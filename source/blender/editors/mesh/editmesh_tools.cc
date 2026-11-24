@@ -30,6 +30,7 @@
 #include "BLI_math_matrix.h"
 #include "BLI_math_rotation.h"
 #include "BLI_math_vector.h"
+#include "BLI_memory_utils.hh"
 #include "BLI_rand.h"
 #include "BLI_sort_utils.h"
 
@@ -44,6 +45,9 @@
 #include "BKE_material.hh"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_types.hh"
+#include "BKE_modifier.hh"
+#include "BKE_multires.hh"
+#include "BKE_multires_sculpt_layers.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -430,6 +434,93 @@ enum {
   MESH_DELETE_EDGE_FACE = 3,
   MESH_DELETE_ONLY_FACE = 4,
 };
+
+/** Remap modifier-owned Sculpt Extended payloads after a separated BMesh has
+ * replaced the duplicate object's Mesh. The duplicate initially owns a deep
+ * copy in the source corner order, while the hidden stable corner IDs copied
+ * by BMesh describe the surviving subset and its new order. */
+static void mesh_separate_remap_multires(Object &source, Object &destination)
+{
+  Mesh *mesh = id_cast<Mesh *>(destination.data);
+  if (mesh == nullptr) {
+    return;
+  }
+
+  ModifierData *source_md = static_cast<ModifierData *>(source.modifiers.first);
+  for (ModifierData &destination_md : destination.modifiers) {
+    if (!source_md) {
+      break;
+    }
+    ModifierData *current_source_md = source_md;
+    source_md = source_md->next;
+    if (destination_md.type != eModifierType_Multires ||
+        current_source_md->type != eModifierType_Multires)
+    {
+      continue;
+    }
+    auto &source_mmd = reinterpret_cast<MultiresModifierData &>(*current_source_md);
+    auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(destination_md);
+    if (bke::multires_layers::has_persistent_companions(destination_mmd) &&
+        !bke::multires_layers::remap_after_topology_edit(destination_mmd, *mesh))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(
+          &destination, &destination_md, "Sculpt layer separation remap failed; REC disabled");
+      continue;
+    }
+    if (const char *error = multiresModifier_rebaseAfterSeparate(
+            &source, &source_mmd, &destination, &destination_mmd))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&destination, &destination_md, "%s", error);
+    }
+  }
+}
+
+static Mesh *mesh_separate_snapshot_source(Object &source)
+{
+  Mesh *mesh = id_cast<Mesh *>(source.data);
+  if (!mesh) {
+    return nullptr;
+  }
+  bool has_multires = false;
+  for (ModifierData &md : source.modifiers) {
+    if (md.type == eModifierType_Multires) {
+      has_multires = true;
+      break;
+    }
+  }
+  return has_multires ? BKE_mesh_copy_for_eval(*mesh) : nullptr;
+}
+
+static void mesh_separate_rebase_remaining(Main *bmain,
+                                           Object &source,
+                                           Mesh *source_mesh_before)
+{
+  if (!source_mesh_before) {
+    return;
+  }
+  Object source_before = dna::shallow_copy(source);
+  source_before.data = &source_mesh_before->id;
+
+  /* Publish the remaining BMesh now, while the pre-separation cage is still
+   * available for tangent-frame conversion. Keeping free_data false also
+   * updates the live BMesh identities for the eventual Edit Mode exit. */
+  EDBM_mesh_load_ex(bmain, &source, false);
+  for (ModifierData &md : source.modifiers) {
+    if (md.type != eModifierType_Multires) {
+      continue;
+    }
+    auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(md);
+    if (const char *error = multiresModifier_rebaseAfterSeparate(
+            &source_before, &destination_mmd, &source, &destination_mmd))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&source, &md, "%s", error);
+    }
+  }
+  BKE_id_free(nullptr, source_mesh_before);
+}
 
 static void edbm_report_delete_info(ReportList *reports,
                                     const int totelem_old[3],
@@ -4202,6 +4293,7 @@ static Base *mesh_separate_tagged(
     Main *bmain, Scene *scene, ViewLayer *view_layer, Base *base_old, BMesh *bm_old)
 {
   Object *obedit = base_old->object;
+  Mesh *source_mesh_before = mesh_separate_snapshot_source(*obedit);
   BMeshCreateParams create_params{};
   create_params.use_toolflags = true;
   BMesh *bm_new = BM_mesh_create(&bm_mesh_allocsize_default, &create_params);
@@ -4258,6 +4350,9 @@ static Base *mesh_separate_tagged(
   BMeshToMeshParams to_mesh_params{};
   BM_mesh_bm_to_me(bmain, bm_new, id_cast<Mesh *>(base_new->object->data), &to_mesh_params);
 
+  mesh_separate_remap_multires(*obedit, *base_new->object);
+  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before);
+
   BM_mesh_free(bm_new);
   (id_cast<Mesh *>(base_new->object->data))->runtime->edit_mesh = nullptr;
 
@@ -4285,6 +4380,7 @@ static Base *mesh_separate_arrays(Main *bmain,
   const bool use_custom_normals = (bm_old->lnor_spacearr != nullptr);
 
   Object *obedit = base_old->object;
+  Mesh *source_mesh_before = mesh_separate_snapshot_source(*obedit);
 
   BMeshCreateParams create_params{};
   BMesh *bm_new = BM_mesh_create(&bm_new_allocsize, &create_params);
@@ -4324,6 +4420,9 @@ static Base *mesh_separate_arrays(Main *bmain,
   }
   BMeshToMeshParams to_mesh_params{};
   BM_mesh_bm_to_me(bmain, bm_new, id_cast<Mesh *>(base_new->object->data), &to_mesh_params);
+
+  mesh_separate_remap_multires(*obedit, *base_new->object);
+  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before);
 
   BM_mesh_free(bm_new);
   (id_cast<Mesh *>(base_new->object->data))->runtime->edit_mesh = nullptr;

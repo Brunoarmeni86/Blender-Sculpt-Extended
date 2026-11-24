@@ -21,6 +21,7 @@
 #include "BKE_subdiv_ccg.hh"
 
 #include <vector>
+#include <unordered_map>
 #include <cstring>
 #include <algorithm>
 #include <cmath>
@@ -1273,6 +1274,155 @@ static bke::multires_layers::conform::Frame multires_conform_frame(
     }
   }
   return frame;
+}
+
+const char *multiresModifier_rebaseAfterSeparate(Object *source,
+                                                 MultiresModifierData *source_mmd,
+                                                 Object *destination,
+                                                 MultiresModifierData *destination_mmd)
+{
+  using namespace bke::multires_layers::conform;
+  if (!source || !source_mmd || !destination || !destination_mmd) {
+    return "Missing Multires separation source or destination";
+  }
+  Mesh *source_mesh = id_cast<Mesh *>(source->data);
+  Mesh *destination_mesh = id_cast<Mesh *>(destination->data);
+  if (!source_mesh || !destination_mesh || source_mmd->totlvl <= 0 ||
+      source_mmd->totlvl != destination_mmd->totlvl)
+  {
+    return "Incompatible Multires separation levels";
+  }
+
+  const bke::AttributeReader<int> source_ids_reader = source_mesh->attributes().lookup<int>(
+      bke::multires_layers::corner_id_attribute, bke::AttrDomain::Corner);
+  const bke::AttributeReader<int> destination_ids_reader =
+      destination_mesh->attributes().lookup<int>(bke::multires_layers::corner_id_attribute,
+                                                 bke::AttrDomain::Corner);
+  if (!source_ids_reader || !destination_ids_reader) {
+    return "Missing stable corner identities after Multires separation";
+  }
+  const VArraySpan<int> source_ids(source_ids_reader.varray);
+  const VArraySpan<int> destination_ids(destination_ids_reader.varray);
+  if (source_ids.size() != source_mesh->corners_num ||
+      destination_ids.size() != destination_mesh->corners_num)
+  {
+    return "Invalid stable corner identities after Multires separation";
+  }
+
+  std::unordered_map<int, int> source_corner_by_id;
+  source_corner_by_id.reserve(source_ids.size());
+  for (const int corner : source_ids.index_range()) {
+    if (source_ids[corner] <= 0 || !source_corner_by_id.emplace(source_ids[corner], corner).second) {
+      return "Ambiguous source corner identities after Multires separation";
+    }
+  }
+  Array<int> destination_to_source(destination_mesh->corners_num, -1);
+  for (const int corner : destination_ids.index_range()) {
+    const auto found = source_corner_by_id.find(destination_ids[corner]);
+    if (found == source_corner_by_id.end()) {
+      return "Separated Multires corner has no source identity";
+    }
+    destination_to_source[corner] = found->second;
+  }
+
+  MultiresModifierData source_evaluator = dna::shallow_copy(*source_mmd);
+  source_evaluator.sculpt_layers = {};
+  MultiresModifierData destination_evaluator = dna::shallow_copy(*destination_mmd);
+  destination_evaluator.sculpt_layers = {};
+  MultiresReshapeContext source_context;
+  if (!multires_reshape_context_create_from_modifier(
+          &source_context, source, &source_evaluator, source_mmd->totlvl))
+  {
+    return "Could not evaluate source Multires tangent frames";
+  }
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&source_context); });
+  MultiresReshapeContext destination_context;
+  if (!multires_reshape_context_create_from_modifier(
+          &destination_context, destination, &destination_evaluator, destination_mmd->totlvl))
+  {
+    return "Could not evaluate separated Multires tangent frames";
+  }
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&destination_context); });
+
+  const int side = bke::subdiv::grid_size_from_level(destination_mmd->totlvl);
+  const int area = side * side;
+  MDisps *destination_base = static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &destination_mesh->corner_data, CD_MDISPS, destination_mesh->corners_num));
+  if (!destination_base) {
+    return "Separated mesh has no native Multires displacement";
+  }
+  for (const int corner : destination_to_source.index_range()) {
+    if (destination_base[corner].level != destination_mmd->totlvl ||
+        destination_base[corner].totdisp != area || !destination_base[corner].disps)
+    {
+      return "Separated mesh has invalid native Multires grids";
+    }
+  }
+  for (const MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
+    if (layer.grids_num != destination_mesh->corners_num || !layer.disps) {
+      return "Separated mesh has invalid Sculpt Layer grids";
+    }
+  }
+
+  /* Validate every frame before publishing any displacement change. */
+  for (const int destination_corner : destination_to_source.index_range()) {
+    const int source_corner = destination_to_source[destination_corner];
+    for (int y = 0; y < side; y++) {
+      for (int x = 0; x < side; x++) {
+        const float u = side == 1 ? 0.0f : float(x) / float(side - 1);
+        const float v = side == 1 ? 0.0f : float(y) / float(side - 1);
+        const Frame before = multires_conform_frame(source_context, {source_corner, u, v});
+        const Frame after = multires_conform_frame(
+            destination_context, {destination_corner, u, v});
+        Mapping mapping;
+        if (!make_mapping(before, after, mapping)) {
+          return "Degenerate tangent frame at separated Multires boundary";
+        }
+      }
+    }
+  }
+
+  for (const int destination_corner : destination_to_source.index_range()) {
+    const int source_corner = destination_to_source[destination_corner];
+    for (int y = 0; y < side; y++) {
+      for (int x = 0; x < side; x++) {
+        const int sample = y * side + x;
+        const float u = side == 1 ? 0.0f : float(x) / float(side - 1);
+        const float v = side == 1 ? 0.0f : float(y) / float(side - 1);
+        const Frame before = multires_conform_frame(source_context, {source_corner, u, v});
+        const Frame after = multires_conform_frame(
+            destination_context, {destination_corner, u, v});
+        Mapping mapping;
+        make_mapping(before, after, mapping);
+        float rebased[3];
+        if (!rebase(mapping, destination_base[destination_corner].disps[sample], true, rebased) ||
+            !preserves(before,
+                       after,
+                       destination_base[destination_corner].disps[sample],
+                       rebased,
+                       true))
+        {
+          return "Native Multires preservation failed after separation";
+        }
+        std::copy_n(rebased, 3, destination_base[destination_corner].disps[sample]);
+
+        for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
+          MDisps &grid = layer.disps[destination_corner];
+          if (!grid.disps) {
+            continue;
+          }
+          if (!rebase(mapping, grid.disps[sample], false, rebased) ||
+              !preserves(before, after, grid.disps[sample], rebased, false))
+          {
+            return "Sculpt Layer preservation failed after separation";
+          }
+          std::copy_n(rebased, 3, grid.disps[sample]);
+        }
+      }
+    }
+  }
+  destination_mesh->tag_positions_changed();
+  return nullptr;
 }
 
 const char *multiresModifier_conform_layers(Object *object,

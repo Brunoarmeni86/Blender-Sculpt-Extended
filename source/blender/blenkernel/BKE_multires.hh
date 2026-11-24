@@ -215,6 +215,13 @@ bool multiresModifier_reshapeFromDeformModifier(Depsgraph *depsgraph,
                                                 ModifierData *deform_md);
 bool multiresModifier_reshapeFromCCG(int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg);
 
+/** Preserve native and Sculpt Layer displacement when Edit Mode separation
+ * changes the Multires limit-surface tangent frames at the new boundary. */
+const char *multiresModifier_rebaseAfterSeparate(Object *source,
+                                                 MultiresModifierData *source_mmd,
+                                                 Object *destination,
+                                                 MultiresModifierData *destination_mmd);
+
 /* Subdivide multi-res displacement once. */
 
 enum class MultiresSubdivideModeType : int8_t {
