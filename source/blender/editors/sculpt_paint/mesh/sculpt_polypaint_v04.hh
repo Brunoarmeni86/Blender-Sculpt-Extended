@@ -21,7 +21,7 @@ static uint64_t color_v04_dabs=0,color_v04_aborts=0,color_v04_paint_dabs=0,color
 static uint64_t pp07_compact_dabs=0,pp07_parallel_dabs=0,pp07_direct_grids=0;
 static uint64_t pp07_topology_hits=0,pp07_topology_misses=0;
 static uint64_t pp07b_grid_dabs=0,pp07b_factor_dabs=0,pp07b_stage_grids=0;
-static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0;
+static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0,pp07b_dirty_nodes=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -740,15 +740,18 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   node_mask.foreach_index([&](const int n){
    for(const int grid:grid_nodes[n].grids())external_grids.erase(grid);
   });
-  if(external_grids.empty())tree.tag_attribute_changed(node_mask,name);
+  const char *dirty_env=std::getenv("BLENDER_PP07B_DIRTY_NODES_V01");
+  const bool selective_dirty=paint&&dirty_env&&std::strcmp(dirty_env,"1")==0;
+  if(external_grids.empty()&&!selective_dirty)tree.tag_attribute_changed(node_mask,name);
   else{
    IndexMaskMemory redraw_memory;
-   const IndexMask all_nodes=bke::pbvh::all_leaf_nodes(tree,redraw_memory);
-   const IndexMask redraw=IndexMask::from_predicate(all_nodes,redraw_memory,[&](const int n){
+   const IndexMask candidates=external_grids.empty()?node_mask:bke::pbvh::all_leaf_nodes(tree,redraw_memory);
+   const IndexMask redraw=IndexMask::from_predicate(candidates,redraw_memory,[&](const int n){
     for(const int grid:grid_nodes[n].grids())if(staged.contains(grid))return true;
     return false;
    },exec_mode::grain_size(1));
    tree.tag_attribute_changed(redraw,name);
+   if(selective_dirty)pp07b_dirty_nodes+=redraw.size();
    if(polypaint_v04_diagnostics_enabled()){
     std::printf("[POLYPAINT_V04_REDRAW] mode=BOUNDARY nodes=%lld external_grids=%llu\n",
       (long long)redraw.size(),(unsigned long long)external_grids.size());std::fflush(stdout);
