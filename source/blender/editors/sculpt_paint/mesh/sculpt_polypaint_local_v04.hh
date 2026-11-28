@@ -44,6 +44,7 @@ struct PaintResult {
   /* Each physical sample is emitted once. Sequential storage avoids one heap
    * allocation and a bucket entry per changed sample on broad Paint dabs. */
   std::vector<std::pair<int,PaintWrite>> writes;
+  std::vector<std::pair<int,RGBA>> deltas;
   size_t samples=0;
   size_t groups=0;
 };
@@ -59,13 +60,19 @@ bool calculate_paint(const Influence &influence,
                      Hidden hidden,
                      PaintResult &result,
                      size_t max_source,
-                     Transform transform)
+                     Transform transform,bool compact_delta=false)
 {
   result=PaintResult{};
   if(influence.size()>max_source)return false;
   for(const auto &entry:influence)if(!std::isfinite(entry.second))return false;
   const size_t reserve_hint=bounded_reserve_hint(influence.size(),influence.size()/8+8,max_source);
-  result.writes.reserve(influence.size());
+  if(compact_delta)result.deltas.reserve(influence.size());
+  else result.writes.reserve(influence.size());
+  auto emit=[&](int i,const RGBA &before,const RGBA &after){
+    if(compact_delta){RGBA d;for(int c=0;c<4;++c)d[c]=after[c]-before[c];
+      result.deltas.emplace_back(i,d);}
+    else result.writes.emplace_back(i,PaintWrite{before,after});
+  };
   std::unordered_set<int> visited;
   visited.max_load_factor(0.7f);
   /* Only seam samples enter this set. Reserving for every active interior
@@ -82,7 +89,6 @@ bool calculate_paint(const Influence &influence,
   for(const auto &active_entry:influence){
     if(active_entry.second<=0)continue;
     const int root=active_entry.first;
-    members.clear();members.push_back(root);
     /* Interior samples cannot be duplicates of a seam sample. Process them
      * without visited-set lookups, duplicate closure, or member sorting. */
     const auto root_copies=duplicates(root);
@@ -97,17 +103,22 @@ bool calculate_paint(const Influence &influence,
       RGBA out;
       if(!transform(root,before,active_entry.second,out))return false;
       for(const float value:out)if(!std::isfinite(value))return false;
-      if(out!=before)result.writes.emplace_back(root,PaintWrite{before,out});
+      if(out!=before)emit(root,before,out);
       continue;
     }
     if(visited.find(root)!=visited.end())continue;
-    for(const int copy:root_copies){
-      if(std::find(members.begin(),members.end(),copy)==members.end())members.push_back(copy);
-    }
+    if(result.samples>=max_source)return false;
+    members.clear();members.push_back(root);
+    auto append_member=[&](int copy){
+      if(std::find(members.begin(),members.end(),copy)!=members.end())return true;
+      if(members.size()>=max_source-result.samples)return false;
+      members.push_back(copy);return true;
+    };
+    for(const int copy:root_copies)if(!append_member(copy))return false;
     for(size_t k=0;k<members.size();k++){
       if(k==0)continue;
       for(const int copy:duplicates(members[k])){
-        if(std::find(members.begin(),members.end(),copy)==members.end())members.push_back(copy);
+        if(!append_member(copy))return false;
       }
     }
     std::sort(members.begin(),members.end());
@@ -140,7 +151,7 @@ bool calculate_paint(const Influence &influence,
     for(size_t member_index=0;member_index<members.size();member_index++){
       const int i=members[member_index];
       const RGBA &before=member_sources[member_index];
-      if(out!=before)result.writes.emplace_back(i,PaintWrite{before,out});
+      if(out!=before)emit(i,before,out);
     }
   }
   return true;
