@@ -17,6 +17,10 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  std::fprintf(out,"\"pp07_compact_dabs\":%llu,\"pp07_parallel_dabs\":%llu,\"pp07_direct_grids\":%llu,\"pp07_topology_hits\":%llu,\"pp07_topology_misses\":%llu,",
    (unsigned long long)pp07_compact_dabs,(unsigned long long)pp07_parallel_dabs,
    (unsigned long long)pp07_direct_grids,(unsigned long long)pp07_topology_hits,(unsigned long long)pp07_topology_misses);
+ std::fprintf(out,"\"pp07b_grid_dabs\":%llu,\"pp07b_factor_dabs\":%llu,\"pp07b_stage_grids\":%llu,\"pp07b_undo_indices\":%llu,\"pp07b_sparse_publish_grids\":%llu,",
+   (unsigned long long)pp07b_grid_dabs,(unsigned long long)pp07b_factor_dabs,
+   (unsigned long long)pp07b_stage_grids,(unsigned long long)pp07b_undo_indices,
+   (unsigned long long)pp07b_sparse_publish_grids);
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
