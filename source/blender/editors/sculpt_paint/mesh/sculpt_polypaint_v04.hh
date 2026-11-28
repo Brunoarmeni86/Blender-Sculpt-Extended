@@ -21,6 +21,7 @@ static uint64_t color_v04_dabs=0,color_v04_aborts=0,color_v04_paint_dabs=0,color
 static uint64_t pp07_compact_dabs=0,pp07_parallel_dabs=0,pp07_direct_grids=0;
 static uint64_t pp07_topology_hits=0,pp07_topology_misses=0;
 static uint64_t pp07b_grid_dabs=0,pp07b_factor_dabs=0,pp07b_stage_grids=0;
+static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -479,6 +480,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const size_t sampled_count=paint?(grid_paint?grid_paint_result.samples:paint_result.samples):result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
+ const char *undo_env=std::getenv("BLENDER_PP07B_SPARSE_UNDO_V01");
+ const bool sparse_undo=paint&&!cage&&high_side==low_side&&undo_env&&std::strcmp(undo_env,"1")==0;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
@@ -533,6 +536,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    for(auto &entry:delta)std::sort(entry.second.begin(),entry.second.end(),
        [](const auto &a,const auto &b){return a.first<b.first;});
   }
+ const double delta_end=diagnostics?BLI_time_now_seconds():0.0;
  std::map<int,std::unique_ptr<ColorV04GridStage>> staged;
  size_t staged_pixel_total=0;
  size_t full_grid_count=0,patch_grid_count=0;
@@ -654,10 +658,22 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   pp07b_stage_grids+=stage_tasks.size();
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-start;
  }
+ const double undo_start=diagnostics?BLI_time_now_seconds():0.0;
   if(!cage){
+   std::vector<int> undo_indices;
    /* Capture every projected rectangle while the live master still contains
     * the pre-dab colors. Repeated dabs only add pixels not yet in the step. */
    for(const auto &entry:staged){const auto &stage=*entry.second;
+    if(sparse_undo&&!stage.full_grid){
+     const auto &points=delta.at(entry.first);
+     undo_indices.clear();undo_indices.reserve(points.size());
+     for(const auto &point:points)undo_indices.push_back(point.first);
+     if(!undo::capture_color_master_indices_v04(ob,entry.first,undo_indices.data(),undo_indices.size())){
+      color_v04_abort("grid_undo_indices");return;
+     }
+     pp07b_undo_indices+=undo_indices.size();
+     continue;
+    }
     if(!undo::capture_color_master_region_v04(
            ob,entry.first,stage.x0,stage.y0,stage.width,stage.height)){
      color_v04_abort("grid_undo_capture");return;
@@ -695,6 +711,14 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  for(auto &entry:staged){
   auto &live=mmd->sculpt_color_grids[entry.first];auto &stage=*entry.second;
   if(stage.full_grid){MEM_SAFE_DELETE(live.colors);live.colors=stage.colors;stage.colors=nullptr;live.level=master_level;live.totcolor=high_area;}
+  else if(sparse_undo&&delta.at(entry.first).size()<size_t(stage.width)*stage.height/2){
+   /* Sparse direct writes need not republish unchanged patch pixels. */
+   for(const auto &point:delta.at(entry.first)){
+    const int x=point.first%low_side,y=point.first/low_side;
+    std::memcpy(live.colors[point.first],stage.colors[size_t(y-stage.y0)*stage.width+x-stage.x0],sizeof(float[4]));
+   }
+   ++pp07b_sparse_publish_grids;
+  }
   else for(int y=0;y<stage.height;y++){
    std::memcpy(live.colors+size_t(stage.y0+y)*high_side+stage.x0,
                stage.colors+size_t(y)*stage.width,size_t(stage.width)*sizeof(float[4]));
@@ -736,11 +760,12 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(polypaint_v04_diagnostics_enabled()){
   std::printf("[POLYPAINT_V04] level=%d master=%d brush=%d grids=%llu changed=%llu\n",int(mmd->sculptlvl),master_level,int(brush.sculpt_brush_type),(unsigned long long)staged.size(),(unsigned long long)changed_count);std::fflush(stdout);
   std::printf("[POLYPAINT_V04_PROFILE] collect=%.3fms calculate=%.3fms "
-              "stage_init=%.3fms project=%.3fms publish=%.3fms redraw=%.3fms "
+              "stage_init=%.3fms project=%.3fms publish=%.3fms redraw=%.3fms delta_group=%.3fms undo=%.3fms "
               "total=%.3fms full_grids=%llu patch_grids=%llu staged_pixels=%llu\n",
     (collect_end-profile_start)*1000.0,(calculate_end-collect_end)*1000.0,
     stage_init_seconds*1000.0,project_seconds*1000.0,
     (publish_end-publish_start)*1000.0,(redraw_end-redraw_start)*1000.0,
+    (delta_end-calculate_end)*1000.0,(publish_start-undo_start)*1000.0,
     (redraw_end-profile_start)*1000.0,(unsigned long long)full_grid_count,
     (unsigned long long)patch_grid_count,(unsigned long long)staged_pixel_total);
   if(!cage){
