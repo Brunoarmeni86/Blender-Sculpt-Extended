@@ -15,7 +15,7 @@ if (!$Replay) { $Replay = Join-Path $Root 'test_polypaint_pp05_v4.py' }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP05_HR_FIXTURE.blend' }
 $required = @($Exe,$Replay,$Fixture)
 foreach ($mode in $Configurations) {
-    if ($mode -notin @('OFF','ON','GRID','FACTORS','STAGE','TIGHT','UNDO','TOPOLOGY','ON_TOPOLOGY')) { throw "Unknown configuration: $mode" }
+    if ($mode -notin @('OFF','ON','GRID','FACTORS','STAGE','TIGHT','UNDO','DIRTY','TOPOLOGY','ON_TOPOLOGY')) { throw "Unknown configuration: $mode" }
 }
 if (($Configurations | Select-Object -Unique).Count -ne $Configurations.Count) { throw 'Duplicate configurations' }
 foreach ($p in $required) {
@@ -54,7 +54,8 @@ $pp07b = @(
     'BLENDER_PP07B_PARALLEL_FACTORS_V01',
     'BLENDER_PP07B_PARALLEL_STAGE_V01',
     'BLENDER_PP07B_TIGHT_STAGE_V01',
-    'BLENDER_PP07B_SPARSE_UNDO_V01'
+    'BLENDER_PP07B_SPARSE_UNDO_V01',
+    'BLENDER_PP07B_DIRTY_NODES_V01'
 )
 $envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','PP_OUT','PP_RUN')
 $saved = @{}
@@ -68,6 +69,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
         'STAGE' { $pp07b[2] }
         'TIGHT' { $pp07b[3] }
         'UNDO' { $pp07b[4] }
+        'DIRTY' { $pp07b[5] }
         'TOPOLOGY' { $topologyFlag }
         'ON_TOPOLOGY' { $pp07b; $topologyFlag }
     }
