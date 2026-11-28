@@ -61,7 +61,7 @@ bool calculate_paint(const std::unordered_map<int,float> &influence,
     /* Interior samples cannot be duplicates of a seam sample. Process them
      * without visited-set lookups, duplicate closure, or member sorting. */
     const auto root_copies=duplicates(root);
-    if(root_copies.empty()){
+    if(root_copies.size()==0){
       if(result.samples>=max_source)return false;
       RGBA before;
       if(!sample(root,before))return false;

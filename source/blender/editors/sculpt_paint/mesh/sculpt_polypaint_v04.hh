@@ -89,6 +89,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
  std::unordered_map<int,float> factors_by_index;
  factors_by_index.max_load_factor(0.7f);
+ double gather_seconds=0.0,factor_seconds=0.0,index_seconds=0.0;
  Vector<float3> co_buffer;Vector<float> factors,distances;
  bool refused=false;
  const Span<float3> mesh_positions=cage?bke::pbvh::vert_positions_eval(depsgraph,ob):Span<float3>{};
@@ -148,9 +149,18 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   node_mask.foreach_index([&](int n){
    if(refused)return;const auto grids=nodes[n].grids();
    if(uint64_t(grids.size())*low_area>budget/64){refused=true;return;}
+   const double gather_start=diagnostics?BLI_time_now_seconds():0.0;
    const auto co=gather_grids_positions(*ccg,grids,co_buffer);
+   if(diagnostics)gather_seconds+=BLI_time_now_seconds()-gather_start;
+   const double factor_start=diagnostics?BLI_time_now_seconds():0.0;
    calc_factors_common_grids(depsgraph,brush,ob,co,nodes[n],factors,distances);
-   for(int j=0;j<co.size();j++)collect(grids[j/low_area]*low_area+j%low_area,factors[j]);
+   if(diagnostics)factor_seconds+=BLI_time_now_seconds()-factor_start;
+   const double index_start=diagnostics?BLI_time_now_seconds():0.0;
+   for(int j=0;j<co.size();j++){
+    if(factors[j]<=0.0f)continue;
+    collect(grids[j/low_area]*low_area+j%low_area,factors[j]);
+   }
+   if(diagnostics)index_seconds+=BLI_time_now_seconds()-index_start;
   });
  }
  if(refused){color_v04_abort("local_budget");return;}
@@ -178,12 +188,14 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   for(int face:vert_faces[i])for(int c:faces[face])if(corner_verts[c]==i){float v[4];if(!bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,name,c,1,1,v))return false;for(int k=0;k<4;k++)rgba[k]+=v[k];count++;}
   if(!count)return false;for(float &v:rgba)v/=float(count);return true;
  };
- auto duplicates=[&](int i){std::vector<int> out;if(cage)return out;
+ /* Most CCG seam groups fit in a handful of indices. Keep their temporary
+  * duplicate list inline instead of allocating for each boundary sample. */
+ auto duplicates=[&](int i){Vector<int,8> out;if(cage)return out;
   const int local=i%low_area,x=local%low_side,y=local/low_side;
   if(x!=0&&y!=0&&x!=low_side-1&&y!=low_side-1)return out;
   const auto c=SubdivCCGCoord::from_index(key,i);
   SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,c,true,adj);
-  for(const auto &v:adj.duplicates())out.push_back(v.to_index(key));return out;};
+  for(const auto &v:adj.duplicates())out.append(v.to_index(key));return out;};
  auto neighbors=[&](int i){std::vector<int> out;if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.push_back(v);}else{SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.push_back(v.to_index(key));}return out;};
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
  auto weight=[&](int i,int j){if(!smear)return 1.;float3 motion=drag;
@@ -417,6 +429,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     (publish_end-publish_start)*1000.0,(redraw_end-redraw_start)*1000.0,
     (redraw_end-profile_start)*1000.0,(unsigned long long)full_grid_count,
     (unsigned long long)patch_grid_count,(unsigned long long)staged_pixel_total);
+  if(!cage){
+   std::printf("[POLYPAINT_V04_COLLECT] gather=%.3fms factors=%.3fms index=%.3fms\n",
+     gather_seconds*1000.0,factor_seconds*1000.0,index_seconds*1000.0);
+  }
   std::fflush(stdout);
  }
 }
