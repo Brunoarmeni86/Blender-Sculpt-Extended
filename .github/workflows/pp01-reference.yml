@@ -1,0 +1,35 @@
+name: Polypaint reference
+on:
+  push:
+    branches: [experiment/polypaint-compute-performance-v01]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            doc/sculpt_extended/tests
+            source/blender/editors/sculpt_paint/mesh
+      - name: Linux reference
+        if: runner.os == 'Linux'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
+          ./pp01
+      - name: Windows reference
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vc = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp01_factor_stream_reference.cc /Fe:pp01.exe && pp01.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
