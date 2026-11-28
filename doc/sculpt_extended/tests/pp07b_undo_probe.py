@@ -44,7 +44,11 @@ def main():
         brush = sculpt.brush
         if brush.sculpt_brush_type != "PAINT":
             raise RuntimeError("Paint brush not active")
-        ups = bpy.context.tool_settings.unified_paint_settings
+        ups = getattr(sculpt, "unified_paint_settings", None)
+        if ups is None:
+            ups = getattr(bpy.context.tool_settings, "unified_paint_settings", None)
+        if ups is None:
+            raise RuntimeError("Unified paint settings RNA unavailable")
         for prop in ("use_unified_size", "use_unified_strength", "use_unified_color"):
             if hasattr(ups, prop):
                 setattr(ups, prop, False)
@@ -77,24 +81,29 @@ def main():
             stroke.append(dict(location=tuple(co), mouse=mouse, mouse_event=mouse,
                                pressure=1.0, size=180.0, time=i * 0.01,
                                is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
+        print("[PP07B_UNDO_PROBE] BEFORE", flush=True)
         before = snapshot("BEFORE")
         check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
                        ignore_background_click=False), "First Paint stroke")
+        print("[PP07B_UNDO_PROBE] FIRST", flush=True)
         first = snapshot("FIRST")
         if first["colors_hash"] == before["colors_hash"]:
             raise RuntimeError("First Paint stroke did not change colors")
         check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
                        ignore_background_click=False), "Second Paint stroke")
+        print("[PP07B_UNDO_PROBE] SECOND", flush=True)
         second = snapshot("SECOND")
         if second["colors_hash"] == first["colors_hash"]:
             raise RuntimeError("Second Paint stroke did not change colors")
         if second["budget_aborts"] != before["budget_aborts"]:
             raise RuntimeError("Paint aborted")
         check_finished(bpy.ops.ed.undo(), "Undo second stroke")
+        print("[PP07B_UNDO_PROBE] UNDONE", flush=True)
         undone = snapshot("UNDONE")
         if fingerprint(undone) != fingerprint(first):
             raise RuntimeError("Undo differs from first stroke checkpoint")
         check_finished(bpy.ops.ed.redo(), "Redo second stroke")
+        print("[PP07B_UNDO_PROBE] REDONE", flush=True)
         redone = snapshot("REDONE")
         if fingerprint(redone) != fingerprint(second):
             raise RuntimeError("Redo differs from second stroke checkpoint")
