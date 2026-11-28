@@ -307,6 +307,49 @@ int main(){
     if(cache.get_duplicates(17,load)!=std::vector<int>{18}||
        cache.get_neighbors(17,load)!=std::vector<int>{16,18}||calls!=1)return 63;
   }
+  {
+    using namespace blender::ed::sculpt_paint::color::color_project_v04;
+    /* Check signed zeros, cancellation, normal and subnormal values, and
+     * independent SSE2/scalar final staging. */
+    uint32_t rng=0x2487123u;
+    auto random=[&](){rng=rng*1664525u+1013904223u;return rng;};
+    for(int k=0;k<20000;++k){
+      float before[4],delta[4],scalar[4],simd[4],expected[4];
+      double d[4];
+      for(int c=0;c<4;++c){
+        before[c]=float(int(random()%200000)-100000)/65536.f;
+        delta[c]=float(int(random()%200000)-100000)/65536.f;
+        if(k%11==0)before[c]=-0.f;
+        if(k%13==0)delta[c]=-0.f;
+        if(k%17==0)delta[c]=-before[c];
+        if(k%19==0)delta[c]=std::numeric_limits<float>::denorm_min();
+        d[c]=double(delta[c]);
+      }
+      if(!apply_delta(before,d,0.,4,expected)||
+         !apply_direct_rgba(before,delta,scalar,false)||
+         !apply_direct_rgba(before,delta,simd,true))return 64;
+      if(std::memcmp(expected,scalar,sizeof(expected))||std::memcmp(expected,simd,sizeof(expected)))return 65;
+    }
+    float source[81][4],patch[81][4];
+    for(int i=0;i<81;++i)for(int c=0;c<4;++c)source[i][c]=float(i+c)/100.f;
+    float original[81][4];std::memcpy(original,source,sizeof(source));
+    std::vector<std::pair<int,RGBA>> points{{20,{.1f,0.f,-.02f,0.f}},{40,{0.f,.2f,0.f,-.01f}}};
+    for(bool simd:{false,true}){
+      auto values=points;Bounds b;
+      if(!affected_bounds(9,9,points,b,true)||
+         !stage_direct_patch(source,9,b,points,patch)||
+         !prepare_direct_values(source,9,b,values,simd))return 66;
+      for(const auto &p:values){
+        const int x=p.first%9,y=p.first/9;
+        if(std::memcmp(p.second.data(),patch[(y-b.y0)*(b.x1-b.x0+1)+x-b.x0],sizeof(float[4])))return 67;
+      }
+      if(std::memcmp(source,original,sizeof(source)))return 68;
+      source[21][0]=std::numeric_limits<float>::quiet_NaN();
+      if(prepare_direct_values(source,9,b,values,simd))return 69;
+      std::memcpy(source,original,sizeof(source));
+    }
+  }
+  std::cout<<"PP07C_REFERENCE_PASS\n";
   std::cout<<"PP07B_REFERENCE_PASS\n";
   std::cout<<"PP07_REFERENCE_PASS\n";
   std::cout<<"PP06_REFERENCE_PASS\n";
