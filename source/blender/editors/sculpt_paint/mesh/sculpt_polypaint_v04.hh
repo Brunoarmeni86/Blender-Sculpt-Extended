@@ -305,6 +305,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   for(float &value:after)value=std::clamp(value,0.f,1.f);
   return true;
  };
+ const char *stream_env=std::getenv("BLENDER_PP_GRAPH_DELTA_STREAM_V01");
+ const char *contiguous_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
+ const bool graph_stream=!paint&&!cage&&stream_env&&std::strcmp(stream_env,"1")==0&&
+     contiguous_env&&std::strcmp(contiguous_env,"1")==0;
  color_local_v04::Result result;
  color_local_v04::PaintResult paint_result;
  bool calculated=false;
@@ -316,26 +320,28 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  }
  else{
   calculated=color_local_v04::calculate(
-    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true);
+    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream);
  }
  if(!calculated){color_v04_abort("source_or_budget");return;}
   if(cage&&paint){
    std::sort(paint_result.writes.begin(),paint_result.writes.end(),
              [](const auto &a,const auto &b){return a.first<b.first;});
   }
- const size_t changed_count=paint?paint_result.writes.size():result.writes.size();
+ const size_t changed_count=paint?paint_result.writes.size():
+     (graph_stream?result.delta_stream.size():result.writes.size());
  const size_t sampled_count=paint?paint_result.samples:result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
-   if(paint){
+   if(paint||graph_stream){
+    const auto &writes=paint?paint_result.writes:result.delta_stream;
     const char *pp03_env=std::getenv("BLENDER_PP_DELTA_RUN_V01");
     const bool pp03=pp03_env&&std::strcmp(pp03_env,"1")==0;
     int last_grid=-1;
     ColorV04GridDelta *last_delta=nullptr;
-    for(const auto &entry:paint_result.writes){
+    for(const auto &entry:writes){
      V04RGBA d;for(int c=0;c<4;c++)d[c]=entry.second.after[c]-entry.second.before[c];
      const int grid=entry.first/low_area;
      if(!pp03||grid!=last_grid||!last_delta){
