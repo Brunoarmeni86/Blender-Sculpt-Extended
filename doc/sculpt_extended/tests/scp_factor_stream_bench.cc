@@ -13,13 +13,13 @@
 using Entry=std::pair<int,float>;
 using Stream=std::vector<Entry>;
 using Clock=std::chrono::steady_clock;
-static Stream reference(const Stream& in) {
+static Stream reference(const Stream& in, bool sorted=true) {
   std::unordered_map<int,float> m;
   m.max_load_factor(.7f);
   m.reserve(std::min<size_t>(4096,in.size()));
   for(auto e:in) if(std::isfinite(e.second)&&e.second>0) m.emplace(e);
   Stream out(m.begin(),m.end());
-  std::sort(out.begin(),out.end(),[](auto a,auto b){return a.first<b.first;});
+  if(sorted) std::sort(out.begin(),out.end(),[](auto a,auto b){return a.first<b.first;});
   return out;
 }
 static Stream candidate(const Stream& in) {
@@ -38,6 +38,7 @@ template<class F> static double measure(F f,const Stream& in,const Stream& expec
   for(int i=0;i<13;++i) {
     auto t=Clock::now(); auto result=f(in);
     auto end=Clock::now();
+    std::sort(result.begin(),result.end(),[](auto a,auto b){return a.first<b.first;});
     if(result!=expected) {std::cerr<<"MISMATCH\n";std::exit(1);}
     if(i>=2) times.push_back(std::chrono::duration<double,std::milli>(end-t).count());
   }
@@ -54,12 +55,12 @@ int main() {
     }
     if(shuffled)std::shuffle(in.begin(),in.end(),rng);
     auto expected=reference(in);
-    auto a=measure(reference,in,expected),b=measure(candidate,in,expected);
+    auto a=measure([](const Stream& s){return reference(s,false);},in,expected),b=measure(candidate,in,expected);
     std::cout<<n<<" density="<<density<<" shuffled="<<shuffled<<" active="<<expected.size()
              <<" reference_ms="<<a<<" candidate_ms="<<b<<" ratio="<<a/b<<"\n";
   }
   std::cout<<"SCP_FACTOR_STREAM_PASS\n";
 }
-// Scope: sorted factor output only. Reference sorting is not a native V15 cost;
-// do not interpret ratios as Blender speedup. Seam order and native consumers
-// must be audited separately before replacing unordered_map.
+// Reference iteration is unsorted; validation sorting is outside timing.
+// Both paths materialize a vector for comparison; native hash consumers may not.
+// Seam order and native consumers must be audited before integration.
