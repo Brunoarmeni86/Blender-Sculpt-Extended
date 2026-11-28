@@ -303,6 +303,10 @@ bool multires_reshape_context_create_from_modifier(MultiresReshapeContext *resha
                                                    int top_level)
 {
   bke::subdiv::Subdiv *subdiv = multires_reshape_create_subdiv(nullptr, object, mmd);
+  if (subdiv == nullptr) {
+    context_zero(reshape_context);
+    return false;
+  }
 
   const bool result = multires_reshape_context_create_from_subdiv(
       reshape_context, object, mmd, subdiv, top_level);

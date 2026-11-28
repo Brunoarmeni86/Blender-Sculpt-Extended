@@ -512,6 +512,15 @@ static void mesh_separate_rebase_remaining(Main *bmain,
       continue;
     }
     auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(md);
+    Mesh *remaining_mesh = id_cast<Mesh *>(source.data);
+    if (!remaining_mesh ||
+        (bke::multires_layers::has_persistent_companions(destination_mmd) &&
+         !bke::multires_layers::remap_after_topology_edit(destination_mmd, *remaining_mesh)))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&source, &md, "Remaining Sculpt layer separation remap failed; REC disabled");
+      continue;
+    }
     if (const char *error = multiresModifier_rebaseAfterSeparate(
             &source_before, &destination_mmd, &source, &destination_mmd))
     {
