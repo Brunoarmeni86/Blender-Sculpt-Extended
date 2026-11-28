@@ -309,14 +309,16 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *contiguous_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
  const bool graph_stream=!paint&&!cage&&stream_env&&std::strcmp(stream_env,"1")==0&&
      contiguous_env&&std::strcmp(contiguous_env,"1")==0;
+ const char *paint_delta_env=std::getenv("BLENDER_PP07_PAINT_DELTA_V01");
+ const bool compact_paint=paint&&!cage&&paint_delta_env&&std::strcmp(paint_delta_env,"1")==0;
  color_local_v04::Result result;
  color_local_v04::PaintResult paint_result;
  bool calculated=false;
  if(paint){
   if(pp01)calculated=color_local_v04::calculate_paint(
-    factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform);
+    factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform,compact_paint);
   else calculated=color_local_v04::calculate_paint(
-    factors_by_index,sample,duplicates,hidden,paint_result,limit,paint_transform);
+    factors_by_index,sample,duplicates,hidden,paint_result,limit,paint_transform,compact_paint);
  }
  else{
   calculated=color_local_v04::calculate(
@@ -327,7 +329,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    std::sort(paint_result.writes.begin(),paint_result.writes.end(),
              [](const auto &a,const auto &b){return a.first<b.first;});
   }
- const size_t changed_count=paint?paint_result.writes.size():
+ const size_t changed_count=paint?(compact_paint?paint_result.deltas.size():paint_result.writes.size()):
      (graph_stream?result.delta_stream.size():result.writes.size());
  const size_t sampled_count=paint?paint_result.samples:result.sampled_count;
  if(changed_count==0)return;
@@ -335,7 +337,16 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
-   if(paint||graph_stream){
+   if(compact_paint){
+    int last_grid=-1;
+    ColorV04GridDelta *last_delta=nullptr;
+    for(const auto &entry:paint_result.deltas){
+     const int grid=entry.first/low_area;
+     if(grid!=last_grid||!last_delta){last_delta=&delta[grid];last_grid=grid;}
+     last_delta->emplace_back(entry.first%low_area,entry.second);
+    }
+   }
+   else if(paint||graph_stream){
     const auto &writes=paint?paint_result.writes:result.delta_stream;
     const char *pp03_env=std::getenv("BLENDER_PP_DELTA_RUN_V01");
     const bool pp03=pp03_env&&std::strcmp(pp03_env,"1")==0;
