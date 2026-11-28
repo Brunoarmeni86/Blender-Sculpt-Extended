@@ -2,10 +2,12 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 namespace blender::ed::sculpt_paint::color::color_project_v04 {
 struct Bounds { int x0,y0,x1,y1; };
 template<class Delta>
-bool affected_bounds(int high,int low,const Delta &delta,Bounds &bounds)
+bool affected_bounds(int high,int low,const Delta &delta,Bounds &bounds,bool tight_direct=false)
 {
  if(low<2||high<low||(high-1)%(low-1)||delta.empty())return false;
  int min_x=low-1,min_y=low-1,max_x=0,max_y=0;
@@ -17,8 +19,9 @@ bool affected_bounds(int high,int low,const Delta &delta,Bounds &bounds)
   max_x=std::max(max_x,x);max_y=std::max(max_y,y);
  }
  const int ratio=(high-1)/(low-1);
- bounds={std::max(0,(min_x-1)*ratio),std::max(0,(min_y-1)*ratio),
-         std::min(high-1,(max_x+1)*ratio),std::min(high-1,(max_y+1)*ratio)};
+ const int margin=tight_direct&&high==low?0:1;
+ bounds={std::max(0,(min_x-margin)*ratio),std::max(0,(min_y-margin)*ratio),
+         std::min(high-1,(max_x+margin)*ratio),std::min(high-1,(max_y+margin)*ratio)};
  return true;
 }
 /* Apply an already computed delta without changing zero/protected bit patterns. */
@@ -33,6 +36,31 @@ inline bool apply_delta(const float before[4],const double change[4],double prot
   if(!std::isfinite(change[c]))return false;
   if(change[c]!=0)out[c]=float(double(before[c])+change[c]*(1-protection));
   if(!std::isfinite(out[c]))return false;
+ }
+ return true;
+}
+/* PP07B: warm, unhidden equal-level master. Each task owns its output patch.
+ * Validate the same staged source pixels, then apply identical delta arithmetic. */
+template<class Delta>
+bool stage_direct_patch(const float (*source)[4],int side,const Bounds &b,
+                        const Delta &delta,float (*out)[4])
+{
+ if(!source||!out||side<2||side>46340||b.x0<0||b.y0<0||b.x1>=side||b.y1>=side||
+    b.x1<b.x0||b.y1<b.y0)return false;
+ const int width=b.x1-b.x0+1,height=b.y1-b.y0+1;
+ for(int y=0;y<height;++y){
+  const auto *row=source+size_t(b.y0+y)*side+b.x0;
+  auto *dst=out+size_t(y)*width;
+  std::memcpy(dst,row,size_t(width)*sizeof(float[4]));
+  for(int x=0;x<width;++x)for(float value:dst[x])if(!std::isfinite(value))return false;
+ }
+ for(const auto &point:delta){
+  if(point.first<0||point.first>=side*side)return false;
+  const int x=point.first%side,y=point.first/side;
+  if(x<b.x0||x>b.x1||y<b.y0||y>b.y1)return false;
+  float *pixel=out[size_t(y-b.y0)*width+x-b.x0];
+  const double change[4]={double(point.second[0]),double(point.second[1]),double(point.second[2]),double(point.second[3])};
+  if(!apply_delta(pixel,change,0.0,4,pixel))return false;
  }
  return true;
 }
