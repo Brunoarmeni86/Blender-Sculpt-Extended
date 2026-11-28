@@ -78,7 +78,7 @@ def main():
             hit, co, _, _ = ob.ray_cast(origin, direction, depsgraph=dg)
             if not hit:
                 raise RuntimeError(f"Raycast miss at dab {i}")
-            stroke.append(dict(location=tuple(co), mouse=mouse, mouse_event=mouse,
+            stroke.append(dict(name="", location=tuple(co), mouse=mouse, mouse_event=mouse,
                                pressure=1.0, size=180.0, time=i * 0.01,
                                is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
         print("[PP07B_UNDO_PROBE] BEFORE", flush=True)
