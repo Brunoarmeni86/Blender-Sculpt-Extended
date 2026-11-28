@@ -159,10 +159,14 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   };
   struct Group {
     Members members;
+    size_t source_offset=0;
     RGBA mean{};
     float factor=1.0f;
     bool protected_sample=false;
   };
+  const char *storage_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
+  const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
+  std::vector<RGBA> source_colors;
   std::vector<Group> groups;
   std::unordered_map<int,int> owner;
   /* PP06.2: sparse pages indexed by physical sample, with bounded storage.
@@ -200,6 +204,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     const int found=owner_get(first);
     if (found>=0) { return found; }
     Group group;group.members.init(first,pp06);
+    group.source_offset=source_colors.size();
     /* CCG duplicate fans are small. Close transitively, then sort so arithmetic
      * uses the same physical-index order as the full-mesh reference. */
     for (size_t k=0;k<group.members.size();k++) {
@@ -212,14 +217,14 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     std::sort(group.members.begin(),group.members.end());
     for (const int i:group.members) {
       if (owner_get(i)>=0) { return -1; } /* Inconsistent duplicate relation. */
-      if (result.source.size()>=max_source) { return -1; }
+      if ((contiguous?source_colors.size():result.source.size())>=max_source) { return -1; }
       RGBA rgba;
       if (!sample(i,rgba)) { return -1; }
       for (int c=0;c<4;c++) {
         if (!std::isfinite(rgba[c])) { return -1; }
         group.mean[c]+=rgba[c];
       }
-      result.source.emplace(i,rgba);
+      if(contiguous)source_colors.push_back(rgba);else result.source.emplace(i,rgba);
       const auto f=influence.find(i);
       group.factor=std::min(group.factor,f==influence.end()?0.0f:f->second);
       group.protected_sample|=hidden(i);
@@ -241,26 +246,33 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       candidates.push_back(id);
     }
   }
+  const char *adj_env=std::getenv("BLENDER_PP_REUSE_ADJACENCY_V01");
+  const bool reuse=adj_env&&std::strcmp(adj_env,"1")==0;
+  std::vector<int> adjacent_scratch;
   for (const int id:candidates) {
     const int root=groups[id].members.front();
     if(transform){
       RGBA out;
       if(!transform(root,groups[id].mean,groups[id].factor,out))return false;
       for(int c=0;c<4;c++)if(!std::isfinite(out[c]))return false;
-      for(const int i:groups[id].members){
-        const auto &before=result.source.at(i);
+      for(size_t k=0;k<groups[id].members.size();++k){
+        const int i=groups[id].members[k];
+        const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
         if(out!=before)result.writes.emplace(i,out);
       }
       continue;
     }
-    std::vector<int> adjacent;
+    std::vector<int> local_adjacent;
+    auto &adjacent=reuse?adjacent_scratch:local_adjacent;
+    adjacent.clear();
     for (const int n:neighbors(root)) {
       const int other=get_group(n);if (other<0) { return false; }
       if (other!=id && !groups[other].protected_sample) { adjacent.push_back(other); }
     }
     if (two_ring) {
-      const auto first_ring=adjacent;
-      for (const int n:first_ring) {
+      const size_t first_ring_size=adjacent.size();
+      for (size_t ring_index=0;ring_index<first_ring_size;++ring_index) {
+        const int n=adjacent[ring_index];
         const int nroot=groups[n].members.front();
         for (const int physical:neighbors(nroot)) {
           const int other=get_group(physical);if (other<0) { return false; }
@@ -288,11 +300,18 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       out[c]=float(value);
       if (!std::isfinite(value) || !std::isfinite(out[c])) { return false; }
     }
-    for (const int i:groups[id].members) {
-      const RGBA &before=result.source.at(i);
+    for (size_t k=0;k<groups[id].members.size();++k) {
+      const int i=groups[id].members[k];
+      const RGBA &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
       if (out[0]!=before[0] || out[1]!=before[1] || out[2]!=before[2]) {
         RGBA value=out;value[3]=before[3];result.writes.emplace(i,value);
       }
+    }
+  }
+  if(contiguous){
+    for(const auto &group:groups){
+      for(size_t k=0;k<group.members.size();++k)
+        result.source.emplace(group.members[k],source_colors[group.source_offset+k]);
     }
   }
   result.groups=groups.size();return true;
