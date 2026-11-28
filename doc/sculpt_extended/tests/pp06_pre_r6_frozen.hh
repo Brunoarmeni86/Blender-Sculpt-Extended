@@ -1,0 +1,384 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+/* Frozen reference from 6a3e85fba593eb9496c8609d608c88b13bdb0217. Only include path and namespace changed. */
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_blur_v01_math.hh"
+#include <array>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <limits>
+#include <functional>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <mutex>
+#include <cmath>
+#include <cstddef>
+namespace blender::ed::sculpt_paint::color::color_local_pre_r6 {
+using RGBA=std::array<float,4>;
+/* One bounded retained buffer across threads and template instantiations.
+ * The mutex covers only buffer ownership transfers, never graph computation. */
+struct GraphScratch {
+  std::mutex mutex;
+  std::vector<RGBA> colors;
+};
+inline GraphScratch &graph_scratch() {
+  static GraphScratch cache;
+  return cache;
+}
+inline size_t bounded_reserve_hint(size_t count,size_t extra,size_t limit) {
+  if(count>=limit)return limit;
+  return count+std::min(extra,limit-count);
+}
+struct UnitWeight { double operator()(int,int) const { return 1.0; } };
+struct Result {
+  std::unordered_map<int,RGBA> source;
+  std::unordered_map<int,RGBA> writes;
+  size_t groups=0;
+  size_t sampled_count=0;
+};
+struct PaintWrite { RGBA before; RGBA after; };
+struct PaintResult {
+  /* Each physical sample is emitted once. Sequential storage avoids one heap
+   * allocation and a bucket entry per changed sample on broad Paint dabs. */
+  std::vector<std::pair<int,PaintWrite>> writes;
+  size_t samples=0;
+  size_t groups=0;
+};
+
+/* Paint does not need neighbor rings. Fuse duplicate closure, source sampling
+ * and transformation into one pass instead of constructing the generic
+ * group/owner/candidate graph used by Blur and Smear. Shared CCG samples keep
+ * the same conservative minimum influence and averaged source color. */
+template<class Influence,class Sample,class Duplicates,class Hidden,class Transform>
+bool calculate_paint(const Influence &influence,
+                     Sample sample,
+                     Duplicates duplicates,
+                     Hidden hidden,
+                     PaintResult &result,
+                     size_t max_source,
+                     Transform transform)
+{
+  result=PaintResult{};
+  if(influence.size()>max_source)return false;
+  for(const auto &entry:influence)if(!std::isfinite(entry.second))return false;
+  const size_t reserve_hint=bounded_reserve_hint(influence.size(),influence.size()/8+8,max_source);
+  result.writes.reserve(influence.size());
+  std::unordered_set<int> visited;
+  visited.max_load_factor(0.7f);
+  /* Only seam samples enter this set. Reserving for every active interior
+   * sample made broad strokes pay for a second dense hash table. */
+  visited.reserve(std::min<size_t>(reserve_hint,influence.size()/16+64));
+  std::vector<int> members;
+  members.reserve(8);
+  std::vector<RGBA> member_sources;
+  member_sources.reserve(8);
+  /* Paint has no neighbor reduction, so active sample order cannot affect the
+   * result. Iterate the already-built influence table directly instead of
+   * allocating and sorting 100k-300k indices for every symmetry pass. CCG
+   * duplicate members are still sorted locally to preserve their exact mean. */
+  for(const auto &active_entry:influence){
+    if(active_entry.second<=0)continue;
+    const int root=active_entry.first;
+    members.clear();members.push_back(root);
+    /* Interior samples cannot be duplicates of a seam sample. Process them
+     * without visited-set lookups, duplicate closure, or member sorting. */
+    const auto root_copies=duplicates(root);
+    if(root_copies.size()==0){
+      if(result.samples>=max_source)return false;
+      RGBA before;
+      if(!sample(root,before))return false;
+      for(const float value:before)if(!std::isfinite(value))return false;
+      result.samples++;
+      result.groups++;
+      if(hidden(root))continue;
+      RGBA out;
+      if(!transform(root,before,active_entry.second,out))return false;
+      for(const float value:out)if(!std::isfinite(value))return false;
+      if(out!=before)result.writes.emplace_back(root,PaintWrite{before,out});
+      continue;
+    }
+    if(visited.find(root)!=visited.end())continue;
+    for(const int copy:root_copies){
+      if(std::find(members.begin(),members.end(),copy)==members.end())members.push_back(copy);
+    }
+    for(size_t k=0;k<members.size();k++){
+      if(k==0)continue;
+      for(const int copy:duplicates(members[k])){
+        if(std::find(members.begin(),members.end(),copy)==members.end())members.push_back(copy);
+      }
+    }
+    std::sort(members.begin(),members.end());
+    member_sources.clear();
+    RGBA mean{};
+    float factor=1.0f;
+    bool protected_sample=false;
+    for(const int i:members){
+      if(!visited.insert(i).second)return false;
+      if(result.samples>=max_source)return false;
+      RGBA rgba;
+      if(!sample(i,rgba))return false;
+      for(int c=0;c<4;c++){
+        if(!std::isfinite(rgba[c]))return false;
+        mean[c]+=rgba[c];
+        if(!std::isfinite(mean[c]))return false;
+      }
+      result.samples++;
+      member_sources.push_back(rgba);
+      const auto found=influence.find(i);
+      factor=std::min(factor,found==influence.end()?0.0f:found->second);
+      protected_sample|=hidden(i);
+    }
+    result.groups++;
+    if(factor<=0||protected_sample)continue;
+    for(float &value:mean)value/=float(members.size());
+    RGBA out;
+    if(!transform(members.front(),mean,factor,out))return false;
+    for(const float value:out)if(!std::isfinite(value))return false;
+    for(size_t member_index=0;member_index<members.size();member_index++){
+      const int i=members[member_index];
+      const RGBA &before=member_sources[member_index];
+      if(out!=before)result.writes.emplace_back(i,PaintWrite{before,out});
+    }
+  }
+  return true;
+}
+/* Physical indices are stable CCG indices. Duplicate closure includes copies
+ * outside the captured PBVH nodes, whose missing influence is exactly zero.
+ * Source colors are immutable until the caller publishes all staged grids. */
+template<class Sample,class Duplicates,class Neighbors,class Hidden,class Weight=UnitWeight>
+bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
+               Duplicates duplicates,Neighbors neighbors,Hidden hidden,Result &result,
+               Weight weight=Weight{},bool two_ring=false,
+               size_t max_source=std::numeric_limits<size_t>::max(),
+               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false)
+{
+  result=Result{};
+  if (influence.size()>max_source) { return false; }
+  for(const auto &entry:influence)if(!std::isfinite(entry.second))return false;
+  const size_t reserve_hint=bounded_reserve_hint(influence.size(),influence.size()/2+8,max_source);
+  /* Reserve the public map only when needed by the selected storage route. */
+  /* PP06.1: keep singleton groups inline. Seam fans retain arbitrary size. */
+  const char *pp06_env=std::getenv("BLENDER_PP_DENSE_GRAPH_V01");
+  const bool pp06=pp06_env&&std::strcmp(pp06_env,"1")==0;
+  struct Members {
+    int first=0;
+    bool inline_single=false;
+    std::vector<int> heap;
+    size_t size() const { return inline_single?1:heap.size(); }
+    int *begin() { return inline_single?&first:heap.data(); }
+    int *end() { return inline_single?&first+1:heap.data()+heap.size(); }
+    int front() const { return inline_single?first:heap.front(); }
+    int operator[](size_t i) const { return inline_single?first:heap[i]; }
+    void push_back(int value) {
+      if(inline_single){heap.push_back(first);inline_single=false;}
+      heap.push_back(value);
+    }
+    void init(int value,bool compact) {
+      if(compact){first=value;inline_single=true;}else{heap.push_back(value);}
+    }
+  };
+  struct Group {
+    Members members;
+    size_t source_offset=0;
+    RGBA mean{};
+    float factor=1.0f;
+    bool protected_sample=false;
+  };
+  const char *storage_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
+  const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
+  if(!contiguous)result.source.reserve(reserve_hint);
+  const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
+  const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
+  std::vector<RGBA> source_colors;
+  if(scratch&&contiguous){
+    auto &cache=graph_scratch();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    source_colors.swap(cache.colors);
+  }
+  source_colors.clear();
+  struct ReturnColors {
+    std::vector<RGBA> &local;
+    bool enabled;
+    ~ReturnColors(){
+      if(!enabled||local.capacity()>8ull*1024*1024/sizeof(RGBA))return;
+      local.clear();
+      auto &cache=graph_scratch();
+      std::lock_guard<std::mutex> lock(cache.mutex);
+      if(local.capacity()>cache.colors.capacity())local.swap(cache.colors);
+    }
+  } return_colors{source_colors,scratch&&contiguous};
+  std::vector<Group> groups;
+  std::unordered_map<int,int> owner;
+  /* PP06.2: sparse pages indexed by physical sample, with bounded storage.
+   * Keep the original map as fallback for negative or widely scattered IDs. */
+  const char *page_env=std::getenv("BLENDER_PP_PAGED_OWNER_V01");
+  const bool paged=page_env&&std::strcmp(page_env,"1")==0;
+  constexpr int page_size=256;
+  constexpr size_t max_pages=8192;
+  std::unordered_map<int,std::array<int,page_size>> pages;
+  groups.reserve(influence.size());
+  if(!paged)owner.reserve(reserve_hint);
+  int cached_page=-1;
+  std::array<int,page_size> *cached_slots=nullptr;
+  auto owner_get=[&](int i)->int {
+    if(paged&&i>=0){
+      const int key=i/page_size;
+      if(cached_slots&&cached_page==key)return (*cached_slots)[i%page_size];
+      const auto p=pages.find(key);
+      if(p!=pages.end()){
+        cached_page=key;cached_slots=&p->second;
+        return (*cached_slots)[i%page_size];
+      }
+    }
+    const auto f=owner.find(i);
+    return f==owner.end()?-1:f->second;
+  };
+  auto owner_put=[&](int i,int id){
+    if(paged&&i>=0){
+      const int key=i/page_size;
+      if(cached_slots&&cached_page==key){(*cached_slots)[i%page_size]=id;return;}
+      auto p=pages.find(key);
+      if(p==pages.end()&&pages.size()<max_pages){
+        p=pages.try_emplace(i/page_size).first;
+        p->second.fill(-1);
+      }
+      if(p!=pages.end()){
+        cached_page=key;cached_slots=&p->second;
+        (*cached_slots)[i%page_size]=id;
+        return;
+      }
+    }
+    owner.emplace(i,id);
+  };
+  auto get_group=[&](const int first)->int {
+    const int found=owner_get(first);
+    if (found>=0) { return found; }
+    Group group;group.members.init(first,pp06);
+    group.source_offset=source_colors.size();
+    /* CCG duplicate fans are small. Close transitively, then sort so arithmetic
+     * uses the same physical-index order as the full-mesh reference. */
+    for (size_t k=0;k<group.members.size();k++) {
+      for (const int copy:duplicates(group.members[k])) {
+        if (std::find(group.members.begin(),group.members.end(),copy)==group.members.end()) {
+          group.members.push_back(copy);
+        }
+      }
+    }
+    std::sort(group.members.begin(),group.members.end());
+    for (const int i:group.members) {
+      if (owner_get(i)>=0) { return -1; } /* Inconsistent duplicate relation. */
+      if ((contiguous?source_colors.size():result.source.size())>=max_source) { return -1; }
+      RGBA rgba;
+      if (!sample(i,rgba)) { return -1; }
+      for (int c=0;c<4;c++) {
+        if (!std::isfinite(rgba[c])) { return -1; }
+        group.mean[c]+=rgba[c];
+        if(!std::isfinite(group.mean[c]))return -1;
+      }
+      if(contiguous)source_colors.push_back(rgba);else result.source.emplace(i,rgba);
+      const auto f=influence.find(i);
+      group.factor=std::min(group.factor,f==influence.end()?0.0f:f->second);
+      group.protected_sample|=hidden(i);
+    }
+    for (int c=0;c<4;c++) { group.mean[c]/=float(group.members.size()); }
+    if(groups.size()>=size_t(std::numeric_limits<int>::max()))return -1;
+    const int id=int(groups.size());
+    for (const int i:group.members) { owner_put(i,id); }
+    groups.push_back(std::move(group));return id;
+  };
+  std::vector<int> active;
+  active.reserve(influence.size());
+  for (const auto &entry:influence) { if (entry.second>0) { active.push_back(entry.first); } }
+  std::sort(active.begin(),active.end());
+  std::vector<int> candidates;
+  candidates.reserve(active.size());
+  for (const int i:active) {
+    const int id=get_group(i);if (id<0) { return false; }
+    if (groups[id].members.front()==i && groups[id].factor>0 && !groups[id].protected_sample) {
+      candidates.push_back(id);
+    }
+  }
+  const char *adj_env=std::getenv("BLENDER_PP_REUSE_ADJACENCY_V01");
+  const bool reuse=adj_env&&std::strcmp(adj_env,"1")==0;
+  std::vector<int> adjacent_scratch;
+  /* Emit the old value alongside each changed sample, avoiding a second
+   * traversal of all source groups in the native changed-only route. */
+  auto emit=[&](int i,const RGBA &before,const RGBA &after){
+    result.writes.emplace(i,after);
+    if(contiguous&&changed_source_only)result.source.emplace(i,before);
+  };
+  for (const int id:candidates) {
+    const int root=groups[id].members.front();
+    if(transform){
+      RGBA out;
+      if(!transform(root,groups[id].mean,groups[id].factor,out))return false;
+      for(int c=0;c<4;c++)if(!std::isfinite(out[c]))return false;
+      for(size_t k=0;k<groups[id].members.size();++k){
+        const int i=groups[id].members[k];
+        const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
+        if(out!=before)emit(i,before,out);
+      }
+      continue;
+    }
+    std::vector<int> local_adjacent;
+    auto &adjacent=reuse?adjacent_scratch:local_adjacent;
+    adjacent.clear();
+    for (const int n:neighbors(root)) {
+      const int other=get_group(n);if (other<0) { return false; }
+      if (other!=id && !groups[other].protected_sample) { adjacent.push_back(other); }
+    }
+    if (two_ring) {
+      const size_t first_ring_size=adjacent.size();
+      for (size_t ring_index=0;ring_index<first_ring_size;++ring_index) {
+        const int n=adjacent[ring_index];
+        const int nroot=groups[n].members.front();
+        for (const int physical:neighbors(nroot)) {
+          const int other=get_group(physical);if (other<0) { return false; }
+          if (other!=id && !groups[other].protected_sample) { adjacent.push_back(other); }
+        }
+      }
+    }
+    std::sort(adjacent.begin(),adjacent.end(),[&](int a,int b) {
+      return groups[a].members.front()<groups[b].members.front();
+    });
+    adjacent.erase(std::unique(adjacent.begin(),adjacent.end()),adjacent.end());
+    if (adjacent.empty()) { continue; }
+    double sum[3]={0,0,0},total_weight=0;
+    for (const int n:adjacent) {
+      const double w=weight(root,groups[n].members.front());
+      if (!std::isfinite(w) || w<0) { return false; }
+      total_weight+=w;
+      for (int c=0;c<3;c++) { sum[c]+=double(groups[n].mean[c])*w; }
+    }
+    if (!std::isfinite(total_weight))return false;
+    if (total_weight<=0) { continue; }
+    RGBA out=groups[id].mean;
+    for (int c=0;c<3;c++) {
+      const double value=double(out[c])*(1.0-double(groups[id].factor))+
+          sum[c]/total_weight*double(groups[id].factor);
+      out[c]=float(value);
+      if (!std::isfinite(value) || !std::isfinite(out[c])) { return false; }
+    }
+    for (size_t k=0;k<groups[id].members.size();++k) {
+      const int i=groups[id].members[k];
+      const RGBA &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
+      if (out[0]!=before[0] || out[1]!=before[1] || out[2]!=before[2]) {
+        RGBA value=out;value[3]=before[3];emit(i,before,value);
+      }
+    }
+  }
+  result.sampled_count=contiguous?source_colors.size():result.source.size();
+  if(contiguous&&!changed_source_only){
+    result.source.reserve(source_colors.size());
+    for(const auto &group:groups){
+      for(size_t k=0;k<group.members.size();++k){
+        const int i=group.members[k];
+        result.source.emplace(i,source_colors[group.source_offset+k]);
+      }
+    }
+  }
+  result.groups=groups.size();return true;
+}
+}
