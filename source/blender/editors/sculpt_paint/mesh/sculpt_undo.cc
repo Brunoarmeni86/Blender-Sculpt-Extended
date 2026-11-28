@@ -2046,7 +2046,7 @@ static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierDat
 }
 
 static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
-    Depsgraph *depsgraph, Object &object, StepData &step_data)
+    Depsgraph * /*depsgraph*/, Object &object, StepData &step_data)
 {
   /* Lower-level CCG Undo does not need (and must not be gated by) a top-level
    * persistent snapshot. Route it before the persistent-only eligibility guard.
