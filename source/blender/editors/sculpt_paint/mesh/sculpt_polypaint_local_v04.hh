@@ -18,6 +18,7 @@ struct Result {
   std::unordered_map<int,RGBA> source;
   std::unordered_map<int,RGBA> writes;
   size_t groups=0;
+  size_t sampled_count=0;
 };
 struct PaintWrite { RGBA before; RGBA after; };
 struct PaintResult {
@@ -131,7 +132,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
                Duplicates duplicates,Neighbors neighbors,Hidden hidden,Result &result,
                Weight weight=Weight{},bool two_ring=false,
                size_t max_source=std::numeric_limits<size_t>::max(),
-               std::function<bool(int,const RGBA&,float,RGBA&)> transform={})
+               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false)
 {
   result=Result{};
   if (influence.size()>max_source) { return false; }
@@ -323,11 +324,15 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       }
     }
   }
+  result.sampled_count=contiguous?source_colors.size():result.source.size();
   if(contiguous){
-    result.source.reserve(source_colors.size());
+    result.source.reserve(changed_source_only?result.writes.size():source_colors.size());
     for(const auto &group:groups){
-      for(size_t k=0;k<group.members.size();++k)
-        result.source.emplace(group.members[k],source_colors[group.source_offset+k]);
+      for(size_t k=0;k<group.members.size();++k){
+        const int i=group.members[k];
+        if(!changed_source_only||result.writes.find(i)!=result.writes.end())
+          result.source.emplace(i,source_colors[group.source_offset+k]);
+      }
     }
   }
   result.groups=groups.size();return true;
