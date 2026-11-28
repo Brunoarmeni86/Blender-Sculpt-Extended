@@ -2,7 +2,9 @@
 #include <atomic>
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_local_v04.hh"
+#include "pp06_pre_r6_frozen.hh"
 #include <iostream>
+namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
 static void flag(const char *name,bool on){
 #ifdef _WIN32
@@ -25,6 +27,10 @@ int main(){
     for(auto f:flags)flag(f,false);
     Result ref;if(!run(ref))return 1;
     if(ref.writes.empty())return 2;
+    pre_r6::Result historical;
+    if(!pre_r6::calculate(influence,sample,copies,neighbors,hidden,historical,weight,bool(mode&4),8192))return 31;
+    if(historical.source!=ref.source||historical.writes!=ref.writes||
+       historical.groups!=ref.groups||historical.sampled_count!=ref.sampled_count)return 32;
     for(int mask=1;mask<32;++mask){
       for(int j=0;j<5;++j)flag(flags[j],mask&(1<<j));
       Result got;if(!run(got))return 3;
