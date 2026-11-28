@@ -194,23 +194,33 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   std::unordered_map<int,std::array<int,page_size>> pages;
   groups.reserve(influence.size());
   if(!paged)owner.reserve(reserve_hint);
+  int cached_page=-1;
+  std::array<int,page_size> *cached_slots=nullptr;
   auto owner_get=[&](int i)->int {
     if(paged&&i>=0){
-      const auto p=pages.find(i/page_size);
-      if(p!=pages.end())return p->second[i%page_size];
+      const int key=i/page_size;
+      if(cached_slots&&cached_page==key)return (*cached_slots)[i%page_size];
+      const auto p=pages.find(key);
+      if(p!=pages.end()){
+        cached_page=key;cached_slots=&p->second;
+        return (*cached_slots)[i%page_size];
+      }
     }
     const auto f=owner.find(i);
     return f==owner.end()?-1:f->second;
   };
   auto owner_put=[&](int i,int id){
     if(paged&&i>=0){
-      auto p=pages.find(i/page_size);
+      const int key=i/page_size;
+      if(cached_slots&&cached_page==key){(*cached_slots)[i%page_size]=id;return;}
+      auto p=pages.find(key);
       if(p==pages.end()&&pages.size()<max_pages){
         p=pages.try_emplace(i/page_size).first;
         p->second.fill(-1);
       }
       if(p!=pages.end()){
-        p->second[i%page_size]=id;
+        cached_page=key;cached_slots=&p->second;
+        (*cached_slots)[i%page_size]=id;
         return;
       }
     }
