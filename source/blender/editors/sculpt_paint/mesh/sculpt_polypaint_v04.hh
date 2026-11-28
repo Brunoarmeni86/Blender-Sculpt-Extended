@@ -102,7 +102,22 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *pp02_env=std::getenv("BLENDER_PP_DIRECT_GRID_V01");
  const bool pp02=paint&&!cage&&pp02_env&&std::strcmp(pp02_env,"1")==0;
  size_t pp02_direct_nodes=0,pp02_copied_nodes=0;
+ const char *pp04_env=std::getenv("BLENDER_PP_FACTOR_CACHE_V01");
+ const bool pp04=pp01&&pp04_env&&std::strcmp(pp04_env,"1")==0;
+ static thread_local PP01FactorStream retained_stream;
  PP01FactorStream factor_stream;
+ if(pp04)factor_stream.swap(retained_stream);
+ factor_stream.clear();
+ struct PP04Return {
+  PP01FactorStream &stream,&retained;
+  bool enabled;
+  ~PP04Return(){
+   if(!enabled)return;
+   stream.clear();
+   if(stream.capacity()<= (8ull*1024*1024)/sizeof(PP01FactorStream::value_type))
+    stream.swap(retained);
+  }
+ } pp04_return{factor_stream,retained_stream,pp04};
  std::unordered_map<int,float> factors_by_index;
  factors_by_index.max_load_factor(0.7f);
  double reserve_seconds=0.0,gather_seconds=0.0,factor_seconds=0.0,index_seconds=0.0;
