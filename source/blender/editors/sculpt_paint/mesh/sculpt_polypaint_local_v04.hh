@@ -13,6 +13,11 @@
 #include <algorithm>
 namespace blender::ed::sculpt_paint::color::color_local_v04 {
 using RGBA=std::array<float,4>;
+/* Shared per-thread cache across all calculate template instantiations. */
+inline std::vector<RGBA> &graph_retained_colors() {
+  static thread_local std::vector<RGBA> colors;
+  return colors;
+}
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
 struct Result {
   std::unordered_map<int,RGBA> source;
@@ -170,7 +175,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   if(!contiguous)result.source.reserve(reserve_hint);
   const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
   const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
-  static thread_local std::vector<RGBA> retained_colors;
+  auto &retained_colors=graph_retained_colors();
   std::vector<RGBA> source_colors;
   if(scratch&&contiguous)source_colors.swap(retained_colors);
   source_colors.clear();
