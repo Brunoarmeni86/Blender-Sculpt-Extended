@@ -275,6 +275,12 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   const char *adj_env=std::getenv("BLENDER_PP_REUSE_ADJACENCY_V01");
   const bool reuse=adj_env&&std::strcmp(adj_env,"1")==0;
   std::vector<int> adjacent_scratch;
+  /* Emit the old value alongside each changed sample, avoiding a second
+   * traversal of all source groups in the native changed-only route. */
+  auto emit=[&](int i,const RGBA &before,const RGBA &after){
+    result.writes.emplace(i,after);
+    if(contiguous&&changed_source_only)result.source.emplace(i,before);
+  };
   for (const int id:candidates) {
     const int root=groups[id].members.front();
     if(transform){
@@ -284,7 +290,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       for(size_t k=0;k<groups[id].members.size();++k){
         const int i=groups[id].members[k];
         const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
-        if(out!=before)result.writes.emplace(i,out);
+        if(out!=before)emit(i,before,out);
       }
       continue;
     }
@@ -330,18 +336,17 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       const int i=groups[id].members[k];
       const RGBA &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
       if (out[0]!=before[0] || out[1]!=before[1] || out[2]!=before[2]) {
-        RGBA value=out;value[3]=before[3];result.writes.emplace(i,value);
+        RGBA value=out;value[3]=before[3];emit(i,before,value);
       }
     }
   }
   result.sampled_count=contiguous?source_colors.size():result.source.size();
-  if(contiguous){
-    result.source.reserve(changed_source_only?result.writes.size():source_colors.size());
+  if(contiguous&&!changed_source_only){
+    result.source.reserve(source_colors.size());
     for(const auto &group:groups){
       for(size_t k=0;k<group.members.size();++k){
         const int i=group.members[k];
-        if(!changed_source_only||result.writes.find(i)!=result.writes.end())
-          result.source.emplace(i,source_colors[group.source_offset+k]);
+        result.source.emplace(i,source_colors[group.source_offset+k]);
       }
     }
   }
