@@ -35,5 +35,27 @@ int main(){
       if(ref.source!=got.source||ref.writes!=got.writes||ref.groups!=got.groups){std::cerr<<"Mismatch "<<mode<<" "<<mask<<"\n";return 4;}
     }
   }
+  for(int mask=0;mask<32;++mask){
+    for(int j=0;j<5;++j)flag(flags[j],mask&(1<<j));
+    std::unordered_map<int,float> factors{{0,1.f},{1,1.f}};
+    auto sample=[](int,RGBA &c){c={.2f,.3f,.4f,1.f};return true;};
+    auto copies=[](int i){return std::vector<int>{1-i};};
+    auto neighbors=[](int){return std::vector<int>{};};
+    auto hidden=[](int){return false;};
+    auto transform=[](int,const RGBA &before,float,RGBA &after){after=before;return true;};
+    Result result;
+    PaintResult paint;
+    for(float invalid:{std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}){
+      factors[1]=invalid;
+      if(calculate(factors,sample,copies,neighbors,hidden,result))return 10;
+      if(calculate_paint(factors,sample,copies,hidden,paint,2,transform))return 11;
+    }
+    factors[1]=1.f;
+    auto overflow=[](int,RGBA &c){c.fill(std::numeric_limits<float>::max());return true;};
+    if(calculate(factors,overflow,copies,neighbors,hidden,result))return 12;
+    if(calculate_paint(factors,overflow,copies,hidden,paint,2,transform))return 13;
+    if(calculate(factors,sample,copies,neighbors,hidden,result,UnitWeight{},false,1))return 14;
+    if(!calculate(factors,sample,copies,neighbors,hidden,result,UnitWeight{},false,2))return 15;
+  }
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
