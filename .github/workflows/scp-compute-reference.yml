@@ -22,6 +22,8 @@ jobs:
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra doc/sculpt_extended/tests/scp_factor_stream_bench.cc -o scp_bench
           ./scp_bench
+          g++ -O3 -std=c++17 -Wall -Wextra doc/sculpt_extended/tests/scp_grid_span_reference.cc -o scp_grid
+          ./scp_grid
       - name: Windows compile and run
         if: runner.os == 'Windows'
         shell: cmd
@@ -33,3 +35,7 @@ jobs:
           cl /O2 /EHsc /std:c++17 doc\sculpt_extended\tests\scp_factor_stream_bench.cc /Fe:scp_bench.exe
           if errorlevel 1 exit /b 1
           scp_bench.exe
+          if errorlevel 1 exit /b 1
+          cl /O2 /EHsc /std:c++17 doc\sculpt_extended\tests\scp_grid_span_reference.cc /Fe:scp_grid.exe
+          if errorlevel 1 exit /b 1
+          scp_grid.exe
