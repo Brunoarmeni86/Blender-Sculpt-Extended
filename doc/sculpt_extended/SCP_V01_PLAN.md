@@ -1,0 +1,14 @@
+# Sculpt Compute Performance V01
+Base: 4489fd423db5fab18989333978184475c6fde078 (V15 integration). Experimental branch only. No merge into V15 or main.
+## Existing work to preserve
+944d0fd bounds factor hash reservation and instruments reserve/gather/factors/index/other. 5fee98c replaces Paint write hash with sequential vector, uses sorted grid deltas, captures projected master rectangles before publication and avoids redundant dense node Undo on supported paths. Do not reimplement these. Dense runtime measurements remain pending according to CONTINUE_V15_MULTIRES_POLYPAINT_20261128.md.
+## Selected work, ordered by evidence
+1. Measure V15 end-to-end Paint at L1-L4 and higher supported levels, narrow/broad dabs, first/warm strokes, seam/cage, masks, texture, symmetry, Undo. Capture existing POLYPAINT_V04_COLLECT and POLYPAINT_UNDO diagnostics, p50/p95, RSS and changed samples. Separate gather, factors, index, projection, staging, Undo, publication and redraw.
+2. Candidate contiguous factor stream for Paint only: preserve first-insertion semantics, compare against unordered_map; no change to Blur/Smear. Benchmark sparse and dense inputs, duplicates and seams. Avoid global dense arrays. Reject if sorting or conversion cancels savings. Standalone candidate first, no native switch until seam traversal and floating-point order are proven equivalent.
+3. Investigate direct grid spans and fused factors with native factor semantics. Do not skip texture, front-face, mask, hidden, pressure, symmetry or clipping. Parallelize only thread-safe stages. Reuse scratch within valid stroke lifetime.
+4. Multires: profile native Smooth/Draw/Grab, CCG normals/stitch, layer commit and Strength. Specialize interior grid kernels only where native code does not already do so. Preserve boundary/halo semantics and Jacobi snapshots. Audit incremental evaluation dependencies before any changes.
+5. GPU only after CPU baseline; include transfer, synchronization, Undo and writeback. CPU fallback mandatory.
+## 5.4 firewall
+No changes to PBVH drawing, node layout, Draw Manager, meshlets, MDI, culling, GPU graphics buffers, DNA or persistent CCG representation. Use native dirty notification and Undo contracts. Compare actual pinned 5.4 source before native integration; compatibility is a design goal, not verified. Keep compute helpers version-independent, adapters small.
+## Acceptance
+Same fixtures and build flags, warmup and repeated measurements; compare reference and candidate end-to-end, not kernel alone. Require no color/geometry/Undo/save-reopen regressions, no new unbounded memory, and a repeatable improvement on targeted workloads. Proposed initial gate: >=15% median improvement on targeted hot stage and >=5% end-to-end, no >5% p95 regression on small strokes (investigate noise). Reject or retain opt-in otherwise. No claimed runtime results until executed. Do not change stable branch.
