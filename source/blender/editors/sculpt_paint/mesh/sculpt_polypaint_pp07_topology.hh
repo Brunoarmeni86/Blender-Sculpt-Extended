@@ -25,7 +25,10 @@ template<class List> class PP07TopologyCache {
   std::vector<Slot> slots_;
   const void *identity_=nullptr;
   int side_=0,grids_=0;
+  uint64_t hits_=0,misses_=0;
  public:
+  uint64_t hits() const { return hits_; }
+  uint64_t misses() const { return misses_; }
   void bind(const void *identity,int side,int grids) {
     if(identity!=identity_||side!=side_||grids!=grids_){
       slots_.clear();
@@ -38,7 +41,8 @@ template<class List> class PP07TopologyCache {
     uint32_t hash=uint32_t(index);
     hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;
     auto &slot=slots_[hash&(capacity-1)];
-    if(slot.index==index)return slot.entry;
+    if(slot.index==index){++hits_;return slot.entry;}
+    ++misses_;
     Entry value=load(index);
     if(size_t(value.duplicates.size())<=max_fan&&size_t(value.neighbors.size())<=max_fan){
       slot.entry=value;slot.index=index;
