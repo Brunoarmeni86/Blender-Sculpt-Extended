@@ -2,6 +2,24 @@
 
 Status on 28 November 2026. Work only in `integration/sculpt-extended-multires-polypaint-v15` at `C:\BlenderDev\blender-physics-v15`. The VS2022/v143 build is `C:\BlenderDev\build-physics-v15`; the V15 installation is `C:\BlenderDev\install-physics-v15`. Do not edit the stable build, `main`, or the D15 Preserve UV branch/worktree as part of this integration.
 
+## Current tested build
+
+- Source checkout: `C:\BlenderDev\blender-physics-v15`
+- Build directory: `C:\BlenderDev\build-physics-v15`
+- Install directory: `C:\BlenderDev\install-physics-v15`
+- Executable to test: `C:\BlenderDev\install-physics-v15\blender.exe`
+- Branch: `integration/sculpt-extended-multires-polypaint-v15`
+- Published branch: <https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/tree/integration/sculpt-extended-multires-polypaint-v15>
+- Tested code state: `39fb5570376` (menu/HR integration), on top of Polypaint commit `5fee98cdeed`. The handoff parent before this documentation-only update is `4489fd423db5fab18989333978184475c6fde078`; use the linked branch tip for the latest documentation commit.
+- Executable build: Blender 5.2.3 LTS, 28 November 2026 at 13:11:43, installed at 14:12, Visual Studio 2022/MSVC v143, CUDA and OptiX enabled.
+- Embedded executable hash: `5fee98cdeeda`, branch marked `modified`. The executable was compiled from the working tree containing the menu and HR extraction integration immediately before commits `39fb5570376` and `4489fd423db`; those two later commit IDs therefore do not appear in `blender --version`.
+
+The build contains the current Multires Polypaint fast path and allocation reductions, HR mask and Face Set extraction, native Sculpt dropdown integration, and Multires split/separate fixes with Sculpt Layer preservation. The source branch is synchronized with `origin` and has no local changes at this checkpoint.
+
+Runtime evidence for the Polypaint line includes L0-L4 coverage, a dense fixture above one million Multires master samples, a broad paint operation around 148,000 changed samples, color/master-data checks and Undo/Redo. The published historical timing improved the factor calculation phase from approximately 0.17-0.19 ms to 0.12 ms and the first dab from 5.74 ms to 4.38 ms. These measurements predate some later allocation commits and must not be presented as a benchmark of the exact final executable.
+
+On the exact installed executable above, native HR Mask Extract, legacy mask fallback, direct HR Face Set extraction, split/separate and separate-only passed. HR extraction covered Undo/Redo and save/reopen; split/separate covered save/reopen. The ordinary Mask and Face Sets menus and the native Mask Extract popup opened in the GUI. A fresh high-resolution Polypaint time/memory matrix, Repeat Last after extraction, and ordinary cursor-driven Face Set Extract remain pending.
+
 ## What is implemented
 
 - The historical Multires split/separate source remap and Sculpt Layer preservation are in commits `75af8b8cc6e` and `d964433b1e0`. Inspect these commits before changing separation. The documents elsewhere in this tree also contain proposals that are not implemented fixes.

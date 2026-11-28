@@ -30,6 +30,10 @@ You are working on **an experimental development branch**, not on the stable rel
 4. Isolate solutions into small auditable commits; annotate uncertain algorithmic claims and benchmarks; preserve non-destructive fallback when unsafe.
 5. Report status with proof: `IDEA`, `PROTOTYPE`, `STATIC-VALIDATED`, `BLENDER-RUNTIME-VALIDATED`, `BENCHMARKED`, `STABLE-CANDIDATE`.
 
+## GitHub build-status record
+
+Every development update published to GitHub must also update the relevant handoff or checkpoint with the exact source checkout, build directory, install directory and executable path; branch and source HEAD; embedded executable hash when it differs from HEAD; build timestamp, Visual Studio/toolset and relevant GPU options; features included; tests actually run and their scope; and checks still pending. Link the published GitHub branch. Never imply that a post-build commit is embedded in an executable: record when a binary was compiled from a modified working tree before the final documentation commits. Keep local logs, temporary `.blend` files and build artifacts out of Git.
+
 ## Useful paths
 - `scripts/startup/sculpt_extended_integrated/masked_remesh.py`
 - `scripts/startup/sculpt_extended_integrated/symmetry_topology_mask.py`
