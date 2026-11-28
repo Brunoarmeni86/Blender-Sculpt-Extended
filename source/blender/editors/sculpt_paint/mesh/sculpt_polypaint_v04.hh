@@ -9,6 +9,7 @@
 #include "BLI_time.h"
 #include "DNA_meshdata_types.h"
 #include <atomic>
+#include <cstdlib>
 #include <set>
 #include "sculpt_polypaint_v04_wet.hh"
 #include "sculpt_polypaint_v04_project.hh"
@@ -59,6 +60,17 @@ struct ColorV04GridDelta : std::vector<std::pair<int,V04RGBA>> {
   return it!=end()&&it->first==index?it:end();
  }
 };
+struct PP01FactorStream : std::vector<std::pair<int,float>> {
+ const_iterator find(int index) const {
+  const auto it=std::lower_bound(begin(),end(),index,[](const auto &entry,int key){return entry.first<key;});
+  return it!=end()&&it->first==index?it:end();
+ }
+ void finalize(){
+  const auto less=[](const auto &a,const auto &b){return a.first<b.first;};
+  if(!std::is_sorted(begin(),end(),less))std::stable_sort(begin(),end(),less);
+  erase(std::unique(begin(),end(),[](const auto &a,const auto &b){return a.first==b.first;}),end());
+ }
+};
 static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Object &ob,const IndexMask &node_mask){
  auto &ss=*ob.runtime->sculpt_session;auto *mmd=color_v04_modifier(ob);
  if(!polypaint_v04_enabled()||!ss.cache||ss.filter_cache||!mmd)return;
@@ -95,6 +107,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!std::isfinite(strength)||strength<=0)return;
  if(paint&&(!std::isfinite(ss.cache->paint_brush.flow)||ss.cache->paint_brush.flow<=0||BKE_brush_alpha_get(&sd.paint,&brush)<=0))return;
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
+ const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
+ const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
+ PP01FactorStream factor_stream;
  std::unordered_map<int,float> factors_by_index;
  factors_by_index.max_load_factor(0.7f);
  double reserve_seconds=0.0,gather_seconds=0.0,factor_seconds=0.0,index_seconds=0.0;
@@ -138,7 +153,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     const float noise=BLI_hash_int_01(h);if(noise>density)f*=density*noise;
    }
   }
-  if(std::isfinite(f)&&f>0){if(factors_by_index.size()>=limit){refused=true;return;}factors_by_index.emplace(i,f);}
+  if(std::isfinite(f)&&f>0){if(factors_by_index.size()>=limit){refused=true;return;}if(pp01)factor_stream.emplace_back(i,f);else factors_by_index.emplace(i,f);}
  };
  if(cage){
   const auto nodes=tree.nodes<bke::pbvh::MeshNode>();
@@ -159,7 +174,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    * grow it, instead of clearing tens of thousands of empty buckets each dab. */
   const size_t initial_factor_capacity=paint&&low_area>=1024 ?
       std::min<size_t>(reserve_hint,4096) : reserve_hint;
-  factors_by_index.reserve(std::min(limit,initial_factor_capacity));
+  if(pp01)factor_stream.reserve(std::min(limit,initial_factor_capacity));
+  else factors_by_index.reserve(std::min(limit,initial_factor_capacity));
   if(diagnostics)reserve_seconds+=BLI_time_now_seconds()-reserve_start;
   node_mask.foreach_index([&](int n){
    if(refused)return;const auto grids=nodes[n].grids();
@@ -179,7 +195,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   });
  }
  if(refused){color_v04_abort("local_budget");return;}
- if(factors_by_index.empty())return;
+ if(pp01)factor_stream.finalize();
+ if(pp01?factor_stream.empty():factors_by_index.empty())return;
+ if(diagnostics&&pp01)std::printf("[PP01_FACTOR_STREAM] samples=%llu\n",(unsigned long long)factor_stream.size());
  const double collect_end=diagnostics?BLI_time_now_seconds():0.0;
  const CCGKey key=cage?CCGKey{}:BKE_subdiv_ccg_key_top_level(*ccg);
  auto hidden=[&](int i){return cage?(!mesh_attributes->hide_vert.is_empty()&&mesh_attributes->hide_vert[i]):(!ccg->grid_hidden.is_empty()&&ccg->grid_hidden[i/low_area][i%low_area]);};
@@ -261,7 +279,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  color_local_v04::PaintResult paint_result;
  bool calculated=false;
  if(paint){
-  calculated=color_local_v04::calculate_paint(
+  if(pp01)calculated=color_local_v04::calculate_paint(
+    factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform);
+  else calculated=color_local_v04::calculate_paint(
     factors_by_index,sample,duplicates,hidden,paint_result,limit,paint_transform);
  }
  else{
