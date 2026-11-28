@@ -24,6 +24,8 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
           ./pp01
+          g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
+          ./pp06
       - name: Windows reference
         if: runner.os == 'Windows'
         shell: pwsh
@@ -32,4 +34,6 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vc = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
           cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp01_factor_stream_reference.cc /Fe:pp01.exe && pp01.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp06_graph_reference.cc /Fe:pp06.exe && pp06.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
