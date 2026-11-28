@@ -31,13 +31,15 @@ inline size_t bounded_reserve_hint(size_t count,size_t extra,size_t limit) {
   return count+std::min(extra,limit-count);
 }
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
+struct PaintWrite { RGBA before; RGBA after; };
 struct Result {
+  /* Optional changed-only stream; maps remain the default public contract. */
+  std::vector<std::pair<int,PaintWrite>> delta_stream;
   std::unordered_map<int,RGBA> source;
   std::unordered_map<int,RGBA> writes;
   size_t groups=0;
   size_t sampled_count=0;
 };
-struct PaintWrite { RGBA before; RGBA after; };
 struct PaintResult {
   /* Each physical sample is emitted once. Sequential storage avoids one heap
    * allocation and a bucket entry per changed sample on broad Paint dabs. */
@@ -151,7 +153,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
                Duplicates duplicates,Neighbors neighbors,Hidden hidden,Result &result,
                Weight weight=Weight{},bool two_ring=false,
                size_t max_source=std::numeric_limits<size_t>::max(),
-               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false)
+               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false,bool emit_delta_stream=false)
 {
   result=Result{};
   if (influence.size()>max_source) { return false; }
@@ -179,6 +181,8 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   };
   const char *storage_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
   const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
+  /* Streaming is explicitly requested and requires contiguous source storage. */
+  if(emit_delta_stream&&(!contiguous||!changed_source_only))return false;
   if(!contiguous)result.source.reserve(reserve_hint);
   const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
   const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
@@ -330,6 +334,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   /* Emit the old value alongside each changed sample, avoiding a second
    * traversal of all source groups in the native changed-only route. */
   auto emit=[&](int i,const RGBA &before,const RGBA &after){
+    if(emit_delta_stream){result.delta_stream.emplace_back(i,PaintWrite{before,after});return;}
     result.writes.emplace(i,after);
     if(contiguous&&changed_source_only)result.source.emplace(i,before);
   };
