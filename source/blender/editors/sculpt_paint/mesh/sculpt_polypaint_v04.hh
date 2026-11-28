@@ -9,6 +9,7 @@
 #include "BKE_customdata.hh"
 #include "BLI_time.h"
 #include "DNA_meshdata_types.h"
+#include "DNA_color_types.h"
 #include <atomic>
 #include <cstdlib>
 #include <set>
@@ -193,11 +194,28 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   else factors_by_index.reserve(std::min(limit,initial_factor_capacity));
   if(diagnostics)reserve_seconds+=BLI_time_now_seconds()-reserve_start;
   const char *parallel_factor_env=std::getenv("BLENDER_PP07B_PARALLEL_FACTORS_V01");
-  const bool parallel_factors=pp01&&density==1.0f&&node_mask.size()>=4&&reserve_hint>=32768&&
-      !ss.cache->automasking&&brush.curve_distance_falloff_preset!=BRUSH_CURVE_CUSTOM&&
-      !BKE_brush_mask_texture_get(&brush,OB_MODE_SCULPT)->tex&&
-      ccg->positions.size()<=std::numeric_limits<int>::max()&&
-      parallel_factor_env&&std::strcmp(parallel_factor_env,"1")==0;
+  const char *factor_guard_env=std::getenv("BLENDER_PP07C_FACTOR_GUARD_V01");
+  const bool factor_guard=factor_guard_env&&std::strcmp(factor_guard_env,"1")==0;
+  const bool factor_requested=paint&&parallel_factor_env&&std::strcmp(parallel_factor_env,"1")==0;
+  /* BKE_curvemapping_evaluateF only reads an initialized curve table and
+   * extension parameters. No curve initialization occurs in the workers. */
+  const bool curve_ready=brush.curve_distance_falloff_preset!=BRUSH_CURVE_CUSTOM||
+       (factor_guard&&brush.curve_distance_falloff&&brush.curve_distance_falloff->cm[0].table);
+  unsigned blocked=0;
+  if(!pp01)blocked|=1u<<0;
+  if(density!=1.0f)blocked|=1u<<1;
+  if(node_mask.size()<(factor_guard?2:4))blocked|=1u<<2;
+  if(reserve_hint<32768)blocked|=1u<<3;
+  if(ss.cache->automasking)blocked|=1u<<4;
+  if(!curve_ready)blocked|=1u<<5;
+  if(BKE_brush_mask_texture_get(&brush,OB_MODE_SCULPT)->tex)blocked|=1u<<6;
+  if(ccg->positions.size()>std::numeric_limits<int>::max())blocked|=1u<<7;
+  if(factor_requested){
+   for(int i=0;i<8;++i)if(blocked&(1u<<i))++pp07c_factor_blocked[i];
+   if(diagnostics)std::printf("[PP07C_FACTOR_GUARD] blocked=%u nodes=%lld candidates=%llu density=%.6g curve=%d\\n",
+       blocked,(long long)node_mask.size(),(unsigned long long)reserve_hint,double(density),int(brush.curve_distance_falloff_preset));
+  }
+  const bool parallel_factors=factor_requested&&blocked==0;
   if(parallel_factors){
    const double start=diagnostics?BLI_time_now_seconds():0.0;
    std::vector<int> work;
