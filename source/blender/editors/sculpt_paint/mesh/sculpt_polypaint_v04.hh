@@ -22,6 +22,8 @@ static uint64_t pp07_compact_dabs=0,pp07_parallel_dabs=0,pp07_direct_grids=0;
 static uint64_t pp07_topology_hits=0,pp07_topology_misses=0;
 static uint64_t pp07b_grid_dabs=0,pp07b_factor_dabs=0,pp07b_stage_grids=0;
 static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0,pp07b_dirty_nodes=0;
+static uint64_t pp07c_direct_grids=0,pp07c_direct_pixels=0,pp07c_adaptive_small_dabs=0;
+static uint64_t pp07c_factor_blocked[8]={};
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -53,7 +55,7 @@ struct ColorV04ScratchPool {
 static thread_local ColorV04ScratchPool color_v04_scratch;
 struct ColorV04GridStage {
  int index=0,side=0,x0=0,y0=0,width=0,height=0;
- bool full_grid=false,reusable=false;
+ bool full_grid=false,reusable=false,direct_values=false;
  size_t capacity=0;
  float (*colors)[4]=nullptr;
  ~ColorV04GridStage(){if(reusable)color_v04_scratch.release(colors,capacity);else MEM_SAFE_DELETE(colors);}
@@ -480,8 +482,12 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const size_t sampled_count=paint?(grid_paint?grid_paint_result.samples:paint_result.samples):result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
+ const char *adaptive_env=std::getenv("BLENDER_PP07C_ADAPTIVE_V01");
+ const bool adaptive=paint&&!cage&&adaptive_env&&std::strcmp(adaptive_env,"1")==0;
+ const bool small_dab=adaptive&&changed_count<16384;
+ if(small_dab)++pp07c_adaptive_small_dabs;
  const char *undo_env=std::getenv("BLENDER_PP07B_SPARSE_UNDO_V01");
- const bool sparse_undo=paint&&!cage&&high_side==low_side&&undo_env&&std::strcmp(undo_env,"1")==0;
+ const bool sparse_undo=paint&&!cage&&high_side==low_side&&!small_dab&&undo_env&&std::strcmp(undo_env,"1")==0;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
@@ -545,15 +551,19 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *tight_env=std::getenv("BLENDER_PP07B_TIGHT_STAGE_V01");
  const bool parallel_stage=paint&&!cage&&high_side==low_side&&changed_count>=16384&&
      stage_env&&std::strcmp(stage_env,"1")==0;
- const bool tight_stage=paint&&!cage&&high_side==low_side&&tight_env&&std::strcmp(tight_env,"1")==0;
+ const bool tight_stage=paint&&!cage&&high_side==low_side&&!small_dab&&tight_env&&std::strcmp(tight_env,"1")==0;
+ const char *values_env=std::getenv("BLENDER_PP07C_DIRECT_VALUES_V01");
+ const char *simd_env=std::getenv("BLENDER_PP07C_SIMD_V01");
+ const bool direct_values=sparse_undo&&values_env&&std::strcmp(values_env,"1")==0;
+ const bool simd=simd_env&&std::strcmp(simd_env,"1")==0;
  struct StageTask {
   const float (*source)[4];
-  const ColorV04GridDelta *points;
+  ColorV04GridDelta *points;
   color_project_v04::Bounds bounds;
   ColorV04GridStage *stage;
  };
  std::vector<StageTask> stage_tasks;
- for(const auto &entry:delta){
+ for(auto &entry:delta){
   const double stage_init_start=diagnostics?BLI_time_now_seconds():0.0;
   const int g=entry.first;
   color_project_v04::Bounds bounds;
@@ -576,6 +586,13 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   auto stage=std::make_unique<ColorV04GridStage>();stage->index=g;stage->side=high_side;
   stage->x0=bounds.x0;stage->y0=bounds.y0;stage->width=patch_width;stage->height=patch_height;
   stage->full_grid=full_grid;stage->reusable=!full_grid;stage->capacity=staged_pixels;
+  if(direct_values&&original.colors&&unhidden){
+   stage->direct_values=true;stage->reusable=false;stage->capacity=0;
+   stage_tasks.push_back({original.colors,&entry.second,bounds,stage.get()});
+   staged.emplace(g,std::move(stage));
+   if(diagnostics)stage_init_seconds+=BLI_time_now_seconds()-stage_init_start;
+   continue;
+  }
   stage->colors=full_grid?MEM_new_array_uninitialized<float[4]>(staged_pixels,"Polypaint V04 staged master"):
                           color_v04_scratch.acquire(staged_pixels);
   if(parallel_stage&&original.colors&&unhidden){
@@ -649,13 +666,19 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   threading::parallel_for(IndexRange(int64_t(stage_tasks.size())),1,[&](const IndexRange range){
    for(const int64_t k:range){
     const auto &task=stage_tasks[size_t(k)];
-    if(!color_project_v04::stage_direct_patch(task.source,high_side,task.bounds,*task.points,task.stage->colors)){
+    const bool ok=task.stage->direct_values?
+       color_project_v04::prepare_direct_values(task.source,high_side,task.bounds,*task.points,simd):
+       color_project_v04::stage_direct_patch(task.source,high_side,task.bounds,*task.points,task.stage->colors);
+    if(!ok){
      failed.store(true,std::memory_order_relaxed);return;
     }
    }
   });
   if(failed.load(std::memory_order_relaxed)){color_v04_abort("parallel_stage");return;}
-  pp07b_stage_grids+=stage_tasks.size();
+  for(const auto &task:stage_tasks){
+   if(task.stage->direct_values){++pp07c_direct_grids;pp07c_direct_pixels+=task.points->size();}
+   else ++pp07b_stage_grids;
+  }
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-start;
  }
  const double undo_start=diagnostics?BLI_time_now_seconds():0.0;
@@ -711,6 +734,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  for(auto &entry:staged){
   auto &live=mmd->sculpt_color_grids[entry.first];auto &stage=*entry.second;
   if(stage.full_grid){MEM_SAFE_DELETE(live.colors);live.colors=stage.colors;stage.colors=nullptr;live.level=master_level;live.totcolor=high_area;}
+  else if(stage.direct_values){
+   for(const auto &point:delta.at(entry.first))
+    std::memcpy(live.colors[point.first],point.second.data(),sizeof(float[4]));
+  }
   else if(sparse_undo&&delta.at(entry.first).size()<size_t(stage.width)*stage.height/2){
    /* Sparse direct writes need not republish unchanged patch pixels. */
    for(const auto &point:delta.at(entry.first)){
@@ -741,7 +768,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    for(const int grid:grid_nodes[n].grids())external_grids.erase(grid);
   });
   const char *dirty_env=std::getenv("BLENDER_PP07B_DIRTY_NODES_V01");
-  const bool selective_dirty=paint&&dirty_env&&std::strcmp(dirty_env,"1")==0;
+  const bool selective_dirty=paint&&!small_dab&&dirty_env&&std::strcmp(dirty_env,"1")==0;
   if(external_grids.empty()&&!selective_dirty)tree.tag_attribute_changed(node_mask,name);
   else{
    IndexMaskMemory redraw_memory;
