@@ -336,7 +336,37 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  color_local_v04::PaintResult paint_result;
  bool calculated=false;
  if(paint){
-  if(pp01)calculated=color_local_v04::calculate_paint(
+  const char *parallel_env=std::getenv("BLENDER_PP07_PARALLEL_PAINT_V01");
+  bool parallel_paint=compact_paint&&pp01&&paint_blend==IMB_BLEND_MIX&&
+      high_side==low_side&&factor_stream.size()>=16384&&parallel_env&&std::strcmp(parallel_env,"1")==0;
+  if(parallel_paint){
+   /* Only immutable, resident master sources may be read by worker threads.
+    * Cold grids use the normal serial path (base sampling may have side effects). */
+   int last_grid=-1;
+   for(const auto &entry:factor_stream){
+    const int g=entry.first/low_area;
+    if(g==last_grid)continue;
+    if(g<0||g>=ccg->grids_num){parallel_paint=false;break;}
+    const auto &grid=mmd->sculpt_color_grids[g];
+    if(!grid.colors||grid.level!=master_level||grid.totcolor!=high_area){parallel_paint=false;break;}
+    last_grid=g;
+   }
+  }
+  if(parallel_paint){
+   const auto interior=[&](int i){
+    const int local=i%low_area,x=local%low_side,y=local/low_side;
+    return x>0&&y>0&&x<low_side-1&&y<low_side-1;
+   };
+   const auto execute=[](size_t count,const auto &fn){
+    threading::parallel_for(IndexRange(int64_t(count)),1,[&](const IndexRange range){
+     for(const int64_t k:range)fn(size_t(k));
+    });
+   };
+   calculated=color_local_v04::calculate_paint_partitioned(
+       factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform,interior,execute);
+   if(diagnostics)std::printf("[PP07_PARALLEL_PAINT] active=%llu\\n",(unsigned long long)factor_stream.size());
+  }
+  else if(pp01)calculated=color_local_v04::calculate_paint(
     factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform,compact_paint);
   else calculated=color_local_v04::calculate_paint(
     factors_by_index,sample,duplicates,hidden,paint_result,limit,paint_transform,compact_paint);
