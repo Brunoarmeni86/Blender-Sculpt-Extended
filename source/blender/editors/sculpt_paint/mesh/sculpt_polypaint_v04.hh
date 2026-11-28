@@ -14,6 +14,7 @@
 #include <set>
 #include "sculpt_polypaint_v04_wet.hh"
 #include "sculpt_polypaint_v04_project.hh"
+#include "sculpt_polypaint_pp07_topology.hh"
 namespace blender::ed::sculpt_paint::color {
 static uint64_t color_v04_wet_samples=0,color_v04_wet_fallbacks=0,color_v04_wet_reuses=0;
 static uint64_t color_v04_dabs=0,color_v04_aborts=0,color_v04_paint_dabs=0,color_v04_blur_dabs=0,color_v04_smear_dabs=0;
@@ -222,6 +223,23 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(diagnostics&&pp01)std::printf("[PP01_FACTOR_STREAM] samples=%llu\n",(unsigned long long)factor_stream.size());
  const double collect_end=diagnostics?BLI_time_now_seconds():0.0;
  const CCGKey key=cage?CCGKey{}:BKE_subdiv_ccg_key_top_level(*ccg);
+ using TopologyCache=PP07TopologyCache<Vector<int,8>>;
+ const char *topology_env=std::getenv("BLENDER_PP07_TOPOLOGY_V01");
+ const bool cache_topology=!cage&&topology_env&&std::strcmp(topology_env,"1")==0;
+ std::shared_ptr<TopologyCache> topology;
+ if(cache_topology){
+  if(!ss.cache->pp07_topology)ss.cache->pp07_topology=std::make_shared<TopologyCache>();
+  topology=std::static_pointer_cast<TopologyCache>(ss.cache->pp07_topology);
+  topology->bind(ccg,low_side,ccg->grids_num);
+ }
+ auto query_topology=[&](int i){
+  TopologyCache::Entry out;
+  SubdivCCGNeighbors adj;
+  BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);
+  for(const auto &v:adj.duplicates())out.duplicates.append(v.to_index(key));
+  for(const auto &v:adj.unique())out.neighbors.append(v.to_index(key));
+  return out;
+ };
  auto hidden=[&](int i){return cage?(!mesh_attributes->hide_vert.is_empty()&&mesh_attributes->hide_vert[i]):(!ccg->grid_hidden.is_empty()&&ccg->grid_hidden[i/low_area][i%low_area]);};
  auto sample=[&](int i,V04RGBA &rgba){
   if(!cage){
@@ -248,6 +266,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  auto duplicates=[&](int i){Vector<int,8> out;if(cage)return out;
   const int local=i%low_area,x=local%low_side,y=local/low_side;
   if(x!=0&&y!=0&&x!=low_side-1&&y!=low_side-1)return out;
+  if(topology)return topology->get(i,query_topology).duplicates;
   const auto c=SubdivCCGCoord::from_index(key,i);
   SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,c,true,adj);
   for(const auto &v:adj.duplicates())out.append(v.to_index(key));return out;};
@@ -259,7 +278,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(x>0&&y>0&&x<low_side-1&&y<low_side-1){
    out.append(i-low_side);out.append(i+low_side);out.append(i-1);out.append(i+1);return out;
   }
- }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
+ }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{if(topology)return topology->get(i,query_topology).neighbors;SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
  auto weight=[&](int i,int j){if(!smear)return 1.;float3 motion=drag;
   if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_PINCH)motion=ss.cache->location_symm-position(i);
@@ -309,6 +328,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *contiguous_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
  const bool graph_stream=!paint&&!cage&&stream_env&&std::strcmp(stream_env,"1")==0&&
      contiguous_env&&std::strcmp(contiguous_env,"1")==0;
+ const char *direct_project_env=std::getenv("BLENDER_PP07_DIRECT_PROJECT_V01");
+ const bool direct_project=paint&&!cage&&high_side==low_side&&direct_project_env&&std::strcmp(direct_project_env,"1")==0;
  const char *paint_delta_env=std::getenv("BLENDER_PP07_PAINT_DELTA_V01");
  const bool compact_paint=paint&&!cage&&paint_delta_env&&std::strcmp(paint_delta_env,"1")==0;
  color_local_v04::Result result;
@@ -439,7 +460,18 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   };
   if(high_side==low_side){
    /* At the master level, interpolation is exactly an indexed delta write. */
-   for(const auto &point:entry.second)if(!project_pixel(point.first%low_side,point.first/low_side,&point.second))return;
+   if(direct_project&&(!hidden_grids||!hidden_grids[g].hidden)){
+    /* The staged source was already validated; no UV/protection lookup is
+     * needed for direct, unhidden master-level writes. Keep delta arithmetic. */
+    for(const auto &point:entry.second){
+     const int x=point.first%low_side,y=point.first/low_side;
+     const size_t i=full_grid?size_t(point.first):size_t(y-bounds.y0)*patch_width+(x-bounds.x0);
+     float *pixel=stage->colors[i];
+     const double change[4]={double(point.second[0]),double(point.second[1]),double(point.second[2]),double(point.second[3])};
+     if(!color_project_v04::apply_delta(pixel,change,0.0,4,pixel))return;
+    }
+   }
+   else for(const auto &point:entry.second)if(!project_pixel(point.first%low_side,point.first/low_side,&point.second))return;
   }else{
    std::atomic_bool projection_failed=false;
    threading::parallel_for(IndexRange(bounds.y0,patch_height),8,[&](const IndexRange rows){
