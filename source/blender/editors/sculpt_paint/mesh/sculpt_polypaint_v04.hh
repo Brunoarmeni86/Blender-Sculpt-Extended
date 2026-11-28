@@ -99,6 +99,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
  const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
  const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
+ const char *pp02_env=std::getenv("BLENDER_PP_DIRECT_GRID_V01");
+ const bool pp02=paint&&!cage&&pp02_env&&std::strcmp(pp02_env,"1")==0;
+ size_t pp02_direct_nodes=0,pp02_copied_nodes=0;
  PP01FactorStream factor_stream;
  std::unordered_map<int,float> factors_by_index;
  factors_by_index.max_load_factor(0.7f);
@@ -171,7 +174,20 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    if(refused)return;const auto grids=nodes[n].grids();
    if(uint64_t(grids.size())*low_area>budget/64){refused=true;return;}
    const double gather_start=diagnostics?BLI_time_now_seconds():0.0;
-   const auto co=gather_grids_positions(*ccg,grids,co_buffer);
+   bool contiguous=pp02&&!grids.is_empty();
+   if(contiguous){
+    const int64_t first=grids[0];
+    contiguous=first>=0&&first+grids.size()<=ccg->grids_num;
+    for(int64_t j=1;contiguous&&j<grids.size();++j)contiguous=int64_t(grids[j])==first+j;
+   }
+   Span<float3> co;
+   if(contiguous){
+    co=Span<float3>(ccg->positions).slice(int64_t(grids[0])*low_area,int64_t(grids.size())*low_area);
+    ++pp02_direct_nodes;
+   }else{
+    co=gather_grids_positions(*ccg,grids,co_buffer);
+    ++pp02_copied_nodes;
+   }
    if(diagnostics)gather_seconds+=BLI_time_now_seconds()-gather_start;
    const double factor_start=diagnostics?BLI_time_now_seconds():0.0;
    calc_factors_common_grids(depsgraph,brush,ob,co,nodes[n],factors,distances);
@@ -185,6 +201,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   });
  }
  if(refused){color_v04_abort("local_budget");return;}
+ if(diagnostics&&pp02)std::printf("[PP02_DIRECT_GRID] direct=%llu copied=%llu\n",(unsigned long long)pp02_direct_nodes,(unsigned long long)pp02_copied_nodes);
  if(pp01)factor_stream.finalize();
  if(pp01?factor_stream.empty():factors_by_index.empty())return;
  if(diagnostics&&pp01)std::printf("[PP01_FACTOR_STREAM] samples=%llu\n",(unsigned long long)factor_stream.size());
