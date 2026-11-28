@@ -242,8 +242,8 @@ int main(){
     blender::ed::sculpt_paint::color::PP01FactorStream factors;
     for(int i=0;i<area*grids;++i)if(!(mode&1)||i%11!=0)
       factors.emplace_back(i,float(i%13+1)/14.f);
-    auto sample=[](int i,RGBA &c){if(i<0||i>=area*grids)return false;c={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;};
-    auto copies=[](int i){
+    auto sample=[=](int i,RGBA &c){if(i<0||i>=area*grids)return false;c={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;};
+    auto copies=[=](int i){
       std::vector<int> v;
       const int g=i/area,x=i%side;
       if(x==0&&(g&1))v.push_back(i-area+side-1);
