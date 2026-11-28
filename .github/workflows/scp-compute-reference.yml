@@ -1,0 +1,33 @@
+name: SCP compute reference
+on:
+  push:
+    branches: [experiment/sculpt-compute-performance-v01]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  factor-stream:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: doc/sculpt_extended/tests
+      - name: Linux compile and run
+        if: runner.os == 'Linux'
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra doc/sculpt_extended/tests/scp_factor_stream_bench.cc -o scp_bench
+          ./scp_bench
+      - name: Windows compile and run
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /O2 /EHsc /std:c++17 doc\sculpt_extended\tests\scp_factor_stream_bench.cc /Fe:scp_bench.exe
+          if errorlevel 1 exit /b 1
+          scp_bench.exe
