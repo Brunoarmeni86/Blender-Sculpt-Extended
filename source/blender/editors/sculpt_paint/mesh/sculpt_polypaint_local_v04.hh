@@ -156,6 +156,69 @@ bool calculate_paint(const Influence &influence,
   }
   return true;
 }
+/* PP07: parallel independent interior samples, then the original serial seam
+ * solver. Influence must be a sorted, unique vector-like factor stream.
+ * The caller guarantees interior samples cannot belong to a seam and that
+ * sample/hidden/transform are read-only and thread-safe for interior samples.
+ * execute must join all chunks before returning. No live color is published. */
+template<class Influence,class Sample,class Duplicates,class Hidden,class Transform,
+         class Interior,class Execute>
+bool calculate_paint_partitioned(const Influence &influence,Sample sample,Duplicates duplicates,
+                                 Hidden hidden,PaintResult &result,size_t max_source,
+                                 Transform transform,Interior interior,Execute execute)
+{
+  result=PaintResult{};
+  if(influence.size()>max_source)return false;
+  constexpr size_t chunk_size=4096;
+  const size_t count=influence.size();
+  const size_t chunks=count/chunk_size+size_t(count%chunk_size!=0);
+  struct Chunk {
+    Influence seam;
+    PaintResult paint;
+    bool ok=true;
+  };
+  std::vector<Chunk> partial(chunks);
+  execute(chunks,[&](size_t k){
+    auto &chunk=partial[k];
+    const size_t begin=k*chunk_size,end=begin+std::min(chunk_size,count-begin);
+    chunk.paint.deltas.reserve(end-begin);
+    for(size_t j=begin;j<end;++j){
+      const auto &entry=influence[j];
+      if(!std::isfinite(entry.second)){chunk.ok=false;return;}
+      if(entry.second<=0)continue;
+      if(!interior(entry.first)){chunk.seam.push_back(entry);continue;}
+      RGBA before,out;
+      if(!sample(entry.first,before)){chunk.ok=false;return;}
+      for(float v:before)if(!std::isfinite(v)){chunk.ok=false;return;}
+      ++chunk.paint.samples;++chunk.paint.groups;
+      if(hidden(entry.first))continue;
+      if(!transform(entry.first,before,entry.second,out)){chunk.ok=false;return;}
+      for(float v:out)if(!std::isfinite(v)){chunk.ok=false;return;}
+      if(out!=before){
+        RGBA delta;
+        for(int c=0;c<4;++c)delta[c]=out[c]-before[c];
+        chunk.paint.deltas.emplace_back(entry.first,delta);
+      }
+    }
+  });
+  Influence seam;
+  size_t changed=0;
+  for(const auto &chunk:partial){
+    if(!chunk.ok||chunk.paint.samples>max_source-result.samples)return false;
+    result.samples+=chunk.paint.samples;
+    result.groups+=chunk.paint.groups;
+    changed+=chunk.paint.deltas.size();
+    seam.insert(seam.end(),chunk.seam.begin(),chunk.seam.end());
+  }
+  PaintResult boundary;
+  if(!calculate_paint(seam,sample,duplicates,hidden,boundary,max_source-result.samples,transform,true))return false;
+  result.samples+=boundary.samples;result.groups+=boundary.groups;
+  result.deltas.reserve(changed+boundary.deltas.size());
+  for(const auto &chunk:partial)
+    result.deltas.insert(result.deltas.end(),chunk.paint.deltas.begin(),chunk.paint.deltas.end());
+  result.deltas.insert(result.deltas.end(),boundary.deltas.begin(),boundary.deltas.end());
+  return true;
+}
 /* Physical indices are stable CCG indices. Duplicate closure includes copies
  * outside the captured PBVH nodes, whose missing influence is exactly zero.
  * Source colors are immutable until the caller publishes all staged grids. */
