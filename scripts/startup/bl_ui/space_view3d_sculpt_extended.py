@@ -69,6 +69,10 @@ class VIEW3D_PT_facesets_rc1(bpy.types.Panel):
         op.active_face_set=context.scene.facesets_rc2_id
         op.add_solidify=context.scene.facesets_rc10_solidify
         op.max_vertices=op.max_faces=context.scene.facesets_rc10_limit
+        op=col.operator('sculpt.multires_hr_extract_v05',text='Extract Mask HR')
+        op.source='MASK'
+        op.add_solidify=context.scene.facesets_rc10_solidify
+        op.max_vertices=op.max_faces=context.scene.facesets_rc10_limit
         self.layout.label(text='Extract usa il livello Sculpt corrente (L1+).')
         self.layout.label(text='Se il layer ha modifiche pendenti: Commit.')
         self.layout.label(text='F3: Face Set Extract seleziona sotto il cursore.')
