@@ -537,12 +537,26 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  size_t staged_pixel_total=0;
  size_t full_grid_count=0,patch_grid_count=0;
  double stage_init_seconds=0.0,project_seconds=0.0;
+ const char *stage_env=std::getenv("BLENDER_PP07B_PARALLEL_STAGE_V01");
+ const char *tight_env=std::getenv("BLENDER_PP07B_TIGHT_STAGE_V01");
+ const bool parallel_stage=paint&&!cage&&high_side==low_side&&changed_count>=16384&&
+     stage_env&&std::strcmp(stage_env,"1")==0;
+ const bool tight_stage=paint&&!cage&&high_side==low_side&&tight_env&&std::strcmp(tight_env,"1")==0;
+ struct StageTask {
+  const float (*source)[4];
+  const ColorV04GridDelta *points;
+  color_project_v04::Bounds bounds;
+  ColorV04GridStage *stage;
+ };
+ std::vector<StageTask> stage_tasks;
  for(const auto &entry:delta){
   const double stage_init_start=diagnostics?BLI_time_now_seconds():0.0;
   const int g=entry.first;
   color_project_v04::Bounds bounds;
-  if(!color_project_v04::affected_bounds(high_side,low_side,entry.second,bounds))return;
   const auto &original=mmd->sculpt_color_grids[g];
+  const bool unhidden=(!hidden_grids||!hidden_grids[g].hidden);
+  if(!color_project_v04::affected_bounds(high_side,low_side,entry.second,bounds,
+       tight_stage&&original.colors&&unhidden))return;
   if(original.colors&&(original.level!=master_level||original.totcolor!=high_area)){
    color_v04_abort("invalid_grid");return;
   }
@@ -560,6 +574,12 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   stage->full_grid=full_grid;stage->reusable=!full_grid;stage->capacity=staged_pixels;
   stage->colors=full_grid?MEM_new_array_uninitialized<float[4]>(staged_pixels,"Polypaint V04 staged master"):
                           color_v04_scratch.acquire(staged_pixels);
+  if(parallel_stage&&original.colors&&unhidden){
+   stage_tasks.push_back({original.colors,&entry.second,bounds,stage.get()});
+   staged.emplace(g,std::move(stage));
+   if(diagnostics)stage_init_seconds+=BLI_time_now_seconds()-stage_init_start;
+   continue;
+  }
   /* Preserve atomic publication and source validation. Dense grids need
    * only a copy of the affected rectangle. A grid without a color master is
    * initialized densely once, because publication must still be atomic. */
@@ -618,6 +638,21 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   }
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-project_start;
   staged.emplace(g,std::move(stage));
+ }
+ if(!stage_tasks.empty()){
+  const double start=diagnostics?BLI_time_now_seconds():0.0;
+  std::atomic_bool failed=false;
+  threading::parallel_for(IndexRange(int64_t(stage_tasks.size())),1,[&](const IndexRange range){
+   for(const int64_t k:range){
+    const auto &task=stage_tasks[size_t(k)];
+    if(!color_project_v04::stage_direct_patch(task.source,high_side,task.bounds,*task.points,task.stage->colors)){
+     failed.store(true,std::memory_order_relaxed);return;
+    }
+   }
+  });
+  if(failed.load(std::memory_order_relaxed)){color_v04_abort("parallel_stage");return;}
+  pp07b_stage_grids+=stage_tasks.size();
+  if(diagnostics)project_seconds+=BLI_time_now_seconds()-start;
  }
   if(!cage){
    /* Capture every projected rectangle while the live master still contains
