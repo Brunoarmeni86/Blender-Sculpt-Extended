@@ -112,6 +112,10 @@ static void neighbor_position_average_interior_grids_impl(const OffsetIndices<in
   PRF_scope(ProfileCategory::Editor);
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   const Span<float3> positions = subdiv_ccg.positions;
+#ifdef WITH_OPENSUBDIV
+  const char *scp_env = std::getenv("BLENDER_SCP_GRID_INTERIOR_V04");
+  const bool use_interior_fast_path = scp_env && scp_env[0] == '1' && scp_env[1] == '\0';
+#endif
 
   BLI_assert(grids.size() * key.grid_area == new_positions.size());
   if constexpr (use_factors) {
@@ -137,6 +141,24 @@ static void neighbor_position_average_interior_grids_impl(const OffsetIndices<in
             continue;
           }
         }
+
+#ifdef WITH_OPENSUBDIV
+        /* SCP V04: strictly interior samples have four same-grid neighbors.
+         * Preserve the native row/column order and per-term multiplication.
+         * All grid edges and corners retain the original topology path. */
+        if (use_interior_fast_path && x > 0 && y > 0 && x < key.grid_size - 1 &&
+            y < key.grid_size - 1)
+        {
+          float3 result(0);
+          const float factor = math::rcp(4.0f);
+          result += positions[vert - key.grid_size] * factor;
+          result += positions[vert + key.grid_size] * factor;
+          result += positions[vert - 1] * factor;
+          result += positions[vert + 1] * factor;
+          new_positions[node_vert_index] = result;
+          continue;
+        }
+#endif
 
         SubdivCCGCoord coord{};
         coord.grid_index = grid;
