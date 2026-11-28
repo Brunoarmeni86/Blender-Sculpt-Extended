@@ -57,5 +57,30 @@ int main(){
     if(calculate(factors,sample,copies,neighbors,hidden,result,UnitWeight{},false,1))return 14;
     if(!calculate(factors,sample,copies,neighbors,hidden,result,UnitWeight{},false,2))return 15;
   }
+  /* Independent expected values: transitive seam 0--1--2, neighbor 3. */
+  for(int mask=0;mask<32;++mask){
+    for(int j=0;j<5;++j)flag(flags[j],mask&(1<<j));
+    std::unordered_map<int,float> factors{{0,1.f},{1,1.f},{2,1.f}};
+    auto sample=[](int i,RGBA &c){c={i==3?1.f:0.f,0.f,0.f,float(i)/4};return true;};
+    auto copies=[](int i){if(i==0)return std::vector<int>{1};if(i==1)return std::vector<int>{0,2};if(i==2)return std::vector<int>{1};return std::vector<int>{};};
+    auto neighbors=[](int i){return i==0?std::vector<int>{3}:std::vector<int>{};};
+    Result r;
+    for(bool protect:{false,true}){
+      auto hidden=[&](int i){return protect&&i==2;};
+      if(!calculate(factors,sample,copies,neighbors,hidden,r,UnitWeight{},false,4,{},true))return 16;
+      if(protect){if(!r.writes.empty()||r.sampled_count!=3)return 17;}
+      else{
+        if(r.writes.size()!=3||r.sampled_count!=4||r.groups!=2)return 18;
+        for(int i=0;i<3;++i){
+          const RGBA expected{1.f,0.f,0.f,float(i)/4};
+          if(r.writes.at(i)!=expected)return 19;
+        }
+      }
+    }
+    factors.erase(2);
+    auto visible=[](int){return false;};
+    if(calculate(factors,sample,copies,neighbors,visible,r,UnitWeight{},false,2))return 20;
+    if(!calculate(factors,sample,copies,neighbors,visible,r,UnitWeight{},false,3)||!r.writes.empty())return 21;
+  }
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
