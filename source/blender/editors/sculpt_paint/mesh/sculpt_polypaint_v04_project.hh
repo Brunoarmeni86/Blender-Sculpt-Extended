@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#  include <emmintrin.h>
+#  define PP07C_HAS_SSE2 1
+#endif
 namespace blender::ed::sculpt_paint::color::color_project_v04 {
 struct Bounds { int x0,y0,x1,y1; };
 template<class Delta>
@@ -64,6 +68,49 @@ bool stage_direct_patch(const float (*source)[4],int side,const Bounds &b,
  }
  return true;
 }
+/* PP07C: direct master projection, with the same double intermediate and
+ * zero-delta bit preservation as apply_delta. SSE2 does not use FMA. */
+inline bool apply_direct_rgba(const float before[4],const float delta[4],float out[4],bool simd)
+{
+ for(int c=0;c<4;++c)if(!std::isfinite(before[c])||!std::isfinite(delta[c]))return false;
+#if defined(PP07C_HAS_SSE2)
+ if(simd){
+  const __m128 b=_mm_loadu_ps(before),d=_mm_loadu_ps(delta);
+  const __m128 lo=_mm_cvtpd_ps(_mm_add_pd(_mm_cvtps_pd(b),_mm_cvtps_pd(d)));
+  const __m128 bh=_mm_movehl_ps(b,b),dh=_mm_movehl_ps(d,d);
+  const __m128 hi=_mm_cvtpd_ps(_mm_add_pd(_mm_cvtps_pd(bh),_mm_cvtps_pd(dh)));
+  const __m128 sum=_mm_movelh_ps(lo,hi),zero=_mm_cmpeq_ps(d,_mm_setzero_ps());
+  _mm_storeu_ps(out,_mm_or_ps(_mm_and_ps(zero,b),_mm_andnot_ps(zero,sum)));
+  for(int c=0;c<4;++c)if(!std::isfinite(out[c]))return false;
+  return true;
+ }
+#else
+ (void)simd;
+#endif
+ const double change[4]={double(delta[0]),double(delta[1]),double(delta[2]),double(delta[3])};
+ return apply_delta(before,change,0.,4,out);
+}
+/* Validate the same ROI as the reference patch, but replace each local delta
+ * with its final RGBA value. No patch allocation and no writes to the live
+ * master until the caller has validated every grid and captured Undo. */
+template<class Delta>
+bool prepare_direct_values(const float (*source)[4],int side,const Bounds &b,
+                           Delta &delta,bool simd)
+{
+ if(!source||side<2||side>46340||b.x0<0||b.y0<0||b.x1>=side||b.y1>=side||
+    b.x1<b.x0||b.y1<b.y0)return false;
+ for(int y=b.y0;y<=b.y1;++y)for(int x=b.x0;x<=b.x1;++x)
+  for(float value:source[size_t(y)*side+x])if(!std::isfinite(value))return false;
+ for(auto &point:delta){
+  if(point.first<0||point.first>=side*side)return false;
+  const int x=point.first%side,y=point.first/side;
+  if(x<b.x0||x>b.x1||y<b.y0||y>b.y1)return false;
+  float out[4];
+  if(!apply_direct_rgba(source[point.first],point.second.data(),out,simd))return false;
+  std::memcpy(point.second.data(),out,sizeof(out));
+ }
+ return true;
+}
 /* Interpolate immutable DELTAS once. Keep the original high-frequency residual.
  * Caller stages the complete output before publishing any live grid. */
 template<class Delta>
@@ -89,3 +136,6 @@ bool sample(const float before[4],int high_side,int low_side,int x,int y,
  return apply_delta(before,change,protection,channels,out);
 }
 }
+#if defined(PP07C_HAS_SSE2)
+#  undef PP07C_HAS_SSE2
+#endif
