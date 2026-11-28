@@ -89,7 +89,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
  std::unordered_map<int,float> factors_by_index;
  factors_by_index.max_load_factor(0.7f);
- double gather_seconds=0.0,factor_seconds=0.0,index_seconds=0.0;
+ double reserve_seconds=0.0,gather_seconds=0.0,factor_seconds=0.0,index_seconds=0.0;
  Vector<float3> co_buffer;Vector<float> factors,distances;
  bool refused=false;
  const Span<float3> mesh_positions=cage?bke::pbvh::vert_positions_eval(depsgraph,ob):Span<float3>{};
@@ -145,7 +145,14 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  }else{
   const auto nodes=tree.nodes<bke::pbvh::GridsNode>();
   size_t reserve_hint=0;node_mask.foreach_index([&](int n){reserve_hint+=size_t(nodes[n].grids().size())*low_area;});
-  factors_by_index.reserve(std::min(limit,reserve_hint));
+  const double reserve_start=diagnostics?BLI_time_now_seconds():0.0;
+  /* PBVH nodes at high Multires levels can contain far more samples than a
+   * normal Paint dab reaches. Start with a bounded table and let broad dabs
+   * grow it, instead of clearing tens of thousands of empty buckets each dab. */
+  const size_t initial_factor_capacity=paint&&low_area>=1024 ?
+      std::min<size_t>(reserve_hint,4096) : reserve_hint;
+  factors_by_index.reserve(std::min(limit,initial_factor_capacity));
+  if(diagnostics)reserve_seconds+=BLI_time_now_seconds()-reserve_start;
   node_mask.foreach_index([&](int n){
    if(refused)return;const auto grids=nodes[n].grids();
    if(uint64_t(grids.size())*low_area>budget/64){refused=true;return;}
@@ -430,8 +437,12 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     (redraw_end-profile_start)*1000.0,(unsigned long long)full_grid_count,
     (unsigned long long)patch_grid_count,(unsigned long long)staged_pixel_total);
   if(!cage){
-   std::printf("[POLYPAINT_V04_COLLECT] gather=%.3fms factors=%.3fms index=%.3fms\n",
-     gather_seconds*1000.0,factor_seconds*1000.0,index_seconds*1000.0);
+   const double collect_seconds=collect_end-profile_start;
+   const double accounted=reserve_seconds+gather_seconds+factor_seconds+index_seconds;
+   std::printf("[POLYPAINT_V04_COLLECT] reserve=%.3fms gather=%.3fms factors=%.3fms "
+               "index=%.3fms other=%.3fms\n",
+     reserve_seconds*1000.0,gather_seconds*1000.0,factor_seconds*1000.0,
+     index_seconds*1000.0,std::max(0.0,collect_seconds-accounted)*1000.0);
   }
   std::fflush(stdout);
  }
