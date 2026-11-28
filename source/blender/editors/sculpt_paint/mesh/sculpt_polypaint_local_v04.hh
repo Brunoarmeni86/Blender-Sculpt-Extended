@@ -136,7 +136,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   result=Result{};
   if (influence.size()>max_source) { return false; }
   const size_t reserve_hint=std::min(max_source,influence.size()+influence.size()/2+8);
-  result.source.reserve(reserve_hint);
+  /* Reserve the public map only when needed by the selected storage route. */
   /* PP06.1: keep singleton groups inline. Seam fans retain arbitrary size. */
   const char *pp06_env=std::getenv("BLENDER_PP_DENSE_GRAPH_V01");
   const bool pp06=pp06_env&&std::strcmp(pp06_env,"1")==0;
@@ -166,7 +166,22 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   };
   const char *storage_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
   const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
+  if(!contiguous)result.source.reserve(reserve_hint);
+  const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
+  const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
+  static thread_local std::vector<RGBA> retained_colors;
   std::vector<RGBA> source_colors;
+  if(scratch&&contiguous)source_colors.swap(retained_colors);
+  source_colors.clear();
+  struct ReturnColors {
+    std::vector<RGBA> &local,&retained;
+    bool enabled;
+    ~ReturnColors(){
+      if(!enabled)return;
+      local.clear();
+      if(local.capacity()<=8ull*1024*1024/sizeof(RGBA))local.swap(retained);
+    }
+  } return_colors{source_colors,retained_colors,scratch&&contiguous};
   std::vector<Group> groups;
   std::unordered_map<int,int> owner;
   /* PP06.2: sparse pages indexed by physical sample, with bounded storage.
@@ -309,6 +324,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     }
   }
   if(contiguous){
+    result.source.reserve(source_colors.size());
     for(const auto &group:groups){
       for(size_t k=0;k<group.members.size();++k)
         result.source.emplace(group.members[k],source_colors[group.source_offset+k]);
