@@ -219,6 +219,78 @@ bool calculate_paint_partitioned(const Influence &influence,Sample sample,Duplic
   result.deltas.insert(result.deltas.end(),boundary.deltas.begin(),boundary.deltas.end());
   return true;
 }
+/* PP07B: grid-owned output, without a second global interior delta stream.
+ * Input must be sorted, unique, non-negative CCG indices. Workers only read
+ * immutable resident master colors. Seam resolution stays serial. */
+struct GridPaintResult {
+  struct Grid {
+    int index=0;
+    size_t begin=0,end=0,samples=0;
+    std::vector<std::pair<int,RGBA>> deltas;
+  };
+  std::vector<Grid> grids;
+  PaintResult boundary;
+  size_t samples=0,groups=0,changed=0;
+};
+template<class Influence,class Sample,class Duplicates,class Hidden,class Transform,
+         class GridSample,class GridHidden,class Execute>
+bool calculate_paint_grids(const Influence &influence,int side,Sample sample,
+                           Duplicates duplicates,Hidden hidden,Transform transform,
+                           GridSample grid_sample,GridHidden grid_hidden,
+                           GridPaintResult &result,size_t max_source,Execute execute)
+{
+  result=GridPaintResult{};
+  if(side<2||side>46340||influence.size()>max_source)return false;
+  const int area=side*side;
+  Influence seam;
+  int previous=-1;
+  for(size_t j=0;j<influence.size();++j){
+    const auto &entry=influence[j];
+    if(entry.first<0||entry.first<=previous||!std::isfinite(entry.second))return false;
+    previous=entry.first;
+    const int grid=entry.first/area;
+    if(result.grids.empty()||result.grids.back().index!=grid)
+      result.grids.push_back({grid,j,j+1,0,{}});
+    else result.grids.back().end=j+1;
+    const int local=entry.first%area,x=local%side,y=local/side;
+    if(x==0||y==0||x==side-1||y==side-1)seam.push_back(entry);
+  }
+  std::vector<unsigned char> failed(result.grids.size(),0);
+  execute(result.grids.size(),[&](size_t k){
+    auto &g=result.grids[k];
+    g.deltas.reserve(g.end-g.begin);
+    const int base=g.index*area;
+    for(size_t j=g.begin;j<g.end;++j){
+      const auto &entry=influence[j];
+      if(entry.second<=0)continue;
+      const int local=entry.first-base,x=local%side,y=local/side;
+      if(x==0||y==0||x==side-1||y==side-1)continue;
+      RGBA before,out;
+      if(!grid_sample(g.index,local,before)){failed[k]=1;return;}
+      for(float v:before)if(!std::isfinite(v)){failed[k]=1;return;}
+      ++g.samples;
+      if(grid_hidden(g.index,local))continue;
+      if(!transform(entry.first,before,entry.second,out)){failed[k]=1;return;}
+      for(float v:out)if(!std::isfinite(v)){failed[k]=1;return;}
+      if(out!=before){
+        RGBA d;
+        for(int c=0;c<4;++c)d[c]=out[c]-before[c];
+        g.deltas.emplace_back(local,d);
+      }
+    }
+  });
+  for(size_t k=0;k<result.grids.size();++k){
+    const auto &g=result.grids[k];
+    if(failed[k]||g.samples>max_source-result.samples)return false;
+    result.samples+=g.samples;result.groups+=g.samples;result.changed+=g.deltas.size();
+  }
+  if(!calculate_paint(seam,sample,duplicates,hidden,result.boundary,
+                      max_source-result.samples,transform,true))return false;
+  result.samples+=result.boundary.samples;
+  result.groups+=result.boundary.groups;
+  result.changed+=result.boundary.deltas.size();
+  return true;
+}
 /* Physical indices are stable CCG indices. Duplicate closure includes copies
  * outside the captured PBVH nodes, whose missing influence is exactly zero.
  * Source colors are immutable until the caller publishes all staged grids. */
