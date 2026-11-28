@@ -274,6 +274,18 @@ static wmOperatorStatus hr_extract_exec_v05(bContext *C,wmOperator *op)
       RNA_int_get(op->ptr,"max_vertices"),RNA_int_get(op->ptr,"max_faces"),
       RNA_boolean_get(op->ptr,"add_solidify"),RNA_float_get(op->ptr,"thickness"));
 }
+bool hr_mask_extract_requested(const Object &object)
+{
+  const SculptSession *ss = object.runtime ? object.runtime->sculpt_session : nullptr;
+  return hr_extract_enabled_v05() && object.mode == OB_MODE_SCULPT && ss &&
+         ss->subdiv_ccg && ss->multires_modifier;
+}
+wmOperatorStatus hr_mask_extract_from_native(bContext *C,wmOperator *op)
+{
+  return hr_extract_execute_v05(C,op,false,1,RNA_float_get(op->ptr,"mask_threshold"),
+      RNA_int_get(op->ptr,"hr_max_vertices"),RNA_int_get(op->ptr,"hr_max_faces"),
+      RNA_boolean_get(op->ptr,"add_solidify"),RNA_float_get(op->ptr,"hr_thickness"));
+}
 bool rc10_extract_requested(const Object &object)
 {
   const auto *mmd=bke::facesets_visibility_rc2::modifier(object);

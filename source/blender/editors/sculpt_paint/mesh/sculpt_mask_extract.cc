@@ -31,6 +31,9 @@
 #include "RNA_access.hh"
 #include "RNA_define.hh"
 
+#include "UI_interface_layout.hh"
+#include "UI_resources.hh"
+
 #include "WM_api.hh"
 #include "WM_types.hh"
 
@@ -49,6 +52,8 @@
 namespace blender::ed::sculpt_paint {
 
 namespace face_set {
+bool hr_mask_extract_requested(const Object &object);
+wmOperatorStatus hr_mask_extract_from_native(bContext *C,wmOperator *op);
 bool rc10_extract_requested(const Object &object);
 wmOperatorStatus rc10_extract_from_native(bContext *C,wmOperator *op,const wmEvent *event);
 }
@@ -259,6 +264,12 @@ static void geometry_extract_tag_face_set(BMesh *bm, GeometryExtractParams *para
 static wmOperatorStatus paint_mask_extract_exec(bContext *C, wmOperator *op)
 {
   Object *ob = CTX_data_active_object(C);
+  const bool multires_hr = RNA_boolean_get(op->ptr, "use_multires_hr") ||
+                            (ob && face_set::hr_mask_extract_requested(*ob));
+  if (multires_hr) {
+    RNA_boolean_set(op->ptr, "use_multires_hr", true);
+    return face_set::hr_mask_extract_from_native(C,op);
+  }
   Mesh *mesh = id_cast<Mesh *>(ob->data);
   if (!mesh->attributes().contains(".sculpt_mask")) {
     return OPERATOR_CANCELLED;
@@ -285,8 +296,33 @@ static wmOperatorStatus paint_mask_extract_exec(bContext *C, wmOperator *op)
 
 static wmOperatorStatus paint_mask_extract_invoke(bContext *C, wmOperator *op, const wmEvent *e)
 {
+  const Object *ob = CTX_data_active_object(C);
+  const bool multires_hr = ob && face_set::hr_mask_extract_requested(*ob);
+  RNA_boolean_set(op->ptr, "use_multires_hr", multires_hr);
   return WM_operator_props_popup_confirm_ex(
-      C, op, e, IFACE_("Create Mesh From Paint Mask"), IFACE_("Extract"));
+      C, op, e, multires_hr ? IFACE_("Create Mesh From Multires Mask") :
+                             IFACE_("Create Mesh From Paint Mask"), IFACE_("Extract"));
+}
+
+static void paint_mask_extract_ui(bContext *C, wmOperator *op)
+{
+  ui::Layout &layout = *op->layout;
+  layout.use_property_split_set(true);
+  layout.use_property_decorate_set(false);
+  layout.prop(op->ptr, "mask_threshold", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (RNA_boolean_get(op->ptr, "use_multires_hr")) {
+    layout.prop(op->ptr, "hr_max_vertices", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    layout.prop(op->ptr, "hr_max_faces", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    layout.prop(op->ptr, "add_solidify", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (RNA_boolean_get(op->ptr, "add_solidify")) {
+      layout.prop(op->ptr, "hr_thickness", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
+    return;
+  }
+  layout.prop(op->ptr, "add_boundary_loop", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  layout.prop(op->ptr, "smooth_iterations", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  layout.prop(op->ptr, "apply_shrinkwrap", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  layout.prop(op->ptr, "add_solidify", UI_ITEM_NONE, std::nullopt, ICON_NONE);
 }
 
 static void geometry_extract_props(StructRNA *srna)
@@ -327,6 +363,7 @@ void SCULPT_OT_paint_mask_extract(wmOperatorType *ot)
   ot->poll = geometry_extract_poll;
   ot->invoke = paint_mask_extract_invoke;
   ot->exec = paint_mask_extract_exec;
+  ot->ui = paint_mask_extract_ui;
 
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
 
@@ -342,6 +379,15 @@ void SCULPT_OT_paint_mask_extract(wmOperatorType *ot)
       1.0f);
 
   geometry_extract_props(ot->srna);
+  PropertyRNA *use_multires_hr = RNA_def_boolean(ot->srna, "use_multires_hr", false,
+                                                  "Use Multires HR", "Use Multires mask samples");
+  RNA_def_property_flag(use_multires_hr, PROP_HIDDEN);
+  RNA_def_int(ot->srna, "hr_max_vertices", 250000, 4, 4000000,
+              "Multires Vertex Limit", "Maximum vertices in the extracted HR mesh", 4, 1000000);
+  RNA_def_int(ot->srna, "hr_max_faces", 250000, 1, 4000000,
+              "Multires Quad Limit", "Maximum quads in the extracted HR mesh", 1, 1000000);
+  RNA_def_float(ot->srna, "hr_thickness", 0.01f, 0.0f, 1000.0f,
+                "Multires Thickness", "Thickness of the extracted HR mesh", 0.0f, 1.0f);
 }
 
 static wmOperatorStatus face_set_extract_invoke(bContext *C, wmOperator *op, const wmEvent *event)

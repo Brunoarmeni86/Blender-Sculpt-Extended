@@ -3909,7 +3909,7 @@ class VIEW3D_MT_sculpt_curves(Menu):
 class VIEW3D_MT_mask(Menu):
     bl_label = "Mask"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         props = layout.operator("paint.mask_flood_fill", text="Fill Mask")
@@ -3974,6 +3974,19 @@ class VIEW3D_MT_mask(Menu):
 
         props = layout.operator("sculpt.paint_mask_extract", text="Mask Extract")
 
+        obj = context.object
+        if obj and obj.type == 'MESH' and obj.mode == 'SCULPT':
+            multires = next((mod for mod in obj.modifiers if mod.type == 'MULTIRES'), None)
+            if multires and multires.sculpt_levels > 0:
+                layout.separator()
+                layout.prop(context.scene, 'facesets_rc2_id', text="Face Set ID")
+                props = layout.operator("sculpt.multires_face_sets_hr_mask", text="Mask Face Set")
+                props.mode = 'REPLACE'
+                props.active_face_set = context.scene.facesets_rc2_id
+                props = layout.operator("sculpt.multires_face_sets_hr_mask", text="Mask Other Face Sets")
+                props.mode = 'OTHERS'
+                props.active_face_set = context.scene.facesets_rc2_id
+
         layout.separator()
 
         props = layout.operator("sculpt.paint_mask_slice", text="Mask Slice")
@@ -4008,7 +4021,7 @@ class VIEW3D_MT_mask(Menu):
 class VIEW3D_MT_face_sets(Menu):
     bl_label = "Face Sets"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         props = layout.operator("sculpt.face_sets_create", text="Face Set from Masked")
@@ -4051,6 +4064,26 @@ class VIEW3D_MT_face_sets(Menu):
         layout.separator()
 
         props = layout.operator("sculpt.face_set_extract", text="Extract Face Set")
+
+        obj = context.object
+        if obj and obj.type == 'MESH' and obj.mode == 'SCULPT':
+            multires = next((mod for mod in obj.modifiers if mod.type == 'MULTIRES'), None)
+            if multires and multires.sculpt_levels > 0:
+                layout.separator()
+                layout.prop(context.scene, 'facesets_rc2_id', text="HR Face Set ID")
+                layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
+                props = layout.operator("sculpt.face_set_change_visibility", text="Hide Face Set ID")
+                props.mode = 'HIDE_ACTIVE'
+                props.active_face_set = context.scene.facesets_rc2_id
+                props = layout.operator("sculpt.face_set_change_visibility", text="Show Face Set ID")
+                props.mode = 'SHOW_ACTIVE'
+                props.active_face_set = context.scene.facesets_rc2_id
+                props = layout.operator("sculpt.face_set_change_visibility", text="Isolate / Show All")
+                props.mode = 'TOGGLE'
+                props.active_face_set = context.scene.facesets_rc2_id
+                layout.operator("sculpt.face_set_box_gesture", text="Face Set Box")
+                layout.operator("sculpt.face_set_lasso_gesture", text="Face Set Lasso")
+                layout.operator("sculpt.face_set_line_gesture", text="Face Set Line")
 
         layout.separator()
 
