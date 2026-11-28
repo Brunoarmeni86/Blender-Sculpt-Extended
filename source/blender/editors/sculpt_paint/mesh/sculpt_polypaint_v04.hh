@@ -316,7 +316,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  }
  else{
   calculated=color_local_v04::calculate(
-    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit);
+    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true);
  }
  if(!calculated){color_v04_abort("source_or_budget");return;}
   if(cage&&paint){
@@ -324,7 +324,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
              [](const auto &a,const auto &b){return a.first<b.first;});
   }
  const size_t changed_count=paint?paint_result.writes.size():result.writes.size();
- const size_t sampled_count=paint?paint_result.samples:result.source.size();
+ const size_t sampled_count=paint?paint_result.samples:result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
  std::unordered_map<int,ColorV04GridDelta> delta;
