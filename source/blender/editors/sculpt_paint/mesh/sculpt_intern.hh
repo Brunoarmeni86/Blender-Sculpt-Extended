@@ -224,6 +224,8 @@ struct StrokeToggleSettings {
  * needed for individual brush strokes.
  */
 struct StrokeCache {
+  /* PP07: immutable CCG topology cached for this stroke only. */
+  std::shared_ptr<void> pp07_topology;
   /* ANCHORED_GEODESIC_V3: read-only surface-path cache during parallel brush sampling. */
   std::shared_ptr<AnchorSurfacePathCache> anchor_surface_path;
   /* V5: independent local footprint per symmetry/radial/tile pass, freed with stroke. */
