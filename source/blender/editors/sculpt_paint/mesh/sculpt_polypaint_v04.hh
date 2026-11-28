@@ -328,7 +328,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
  std::unordered_map<int,ColorV04GridDelta> delta;
- delta.reserve(std::min<size_t>(changed_count,node_mask.size()*8+8));
+ delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
    if(paint){
     const char *pp03_env=std::getenv("BLENDER_PP_DELTA_RUN_V01");
