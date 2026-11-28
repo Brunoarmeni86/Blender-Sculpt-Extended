@@ -40,7 +40,7 @@ $graph = @(
 $envNames = $fixed + $graph + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','PP_OUT','PP_RUN')
 $saved = @{}
 foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
-function Run-PP([string]$Name,[string]$Binary,[string]$Mode) {
+function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($name in $graph) { [Environment]::SetEnvironmentVariable($name,'0','Process') }
     if ($Mode -eq 'ON' -or $Mode -eq 'PRE') {
         $count = if ($Mode -eq 'PRE') { 5 } else { $graph.Count }
@@ -48,18 +48,18 @@ function Run-PP([string]$Name,[string]$Binary,[string]$Mode) {
             [Environment]::SetEnvironmentVariable($graph[$i],'1','Process')
         }
     }
-    $dir = Join-Path $runRoot $Name
+    $dir = Join-Path $runRoot $RunName
     New-Item -ItemType Directory -Path $dir | Out-Null
     $env:PP_OUT = $dir
-    $env:PP_RUN = $Name
-    $args = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $Replay + '"'))
-    Write-Host "Running $Name ($Mode)"
-    $p = Start-Process -FilePath $Binary -ArgumentList $args -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
-    if ($p.ExitCode -ne 0) { throw "$Name failed: exit $($p.ExitCode); see $dir" }
+    $env:PP_RUN = $RunName
+    $processArgs = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $Replay + '"'))
+    Write-Host "Running $RunName ($Mode)"
+    $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "$RunName failed: exit $($p.ExitCode); see $dir" }
     $reports = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File | ForEach-Object {
         try { $obj = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json; if ($obj.status -eq 'COMPLETE') { $_.FullName } } catch {}
     })
-    if ($reports.Count -ne 1) { throw "${Name}: expected exactly one COMPLETE replay report; found $($reports.Count)" }
+    if ($reports.Count -ne 1) { throw "${RunName}: expected exactly one COMPLETE replay report; found $($reports.Count)" }
     Start-Sleep -Seconds 5
 }
 try {
