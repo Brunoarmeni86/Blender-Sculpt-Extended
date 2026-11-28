@@ -35,19 +35,35 @@ template<class List> class PP07TopologyCache {
       identity_=identity;side_=side;grids_=grids;
     }
   }
-  template<class Loader> Entry get(int index,Loader load) {
-    if(index<0)return load(index);
+ private:
+  template<class Loader> const Entry &lookup(int index,Loader &load,Entry &fallback) {
+    if(index<0){fallback=load(index);return fallback;}
     if(slots_.empty())slots_.resize(capacity);
     uint32_t hash=uint32_t(index);
     hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;
     auto &slot=slots_[hash&(capacity-1)];
     if(slot.index==index){++hits_;return slot.entry;}
     ++misses_;
-    Entry value=load(index);
-    if(size_t(value.duplicates.size())<=max_fan&&size_t(value.neighbors.size())<=max_fan){
-      slot.entry=value;slot.index=index;
+    fallback=load(index);
+    if(size_t(fallback.duplicates.size())<=max_fan&&size_t(fallback.neighbors.size())<=max_fan){
+      slot.entry=std::move(fallback);slot.index=index;return slot.entry;
     }
-    return value;
+    return fallback;
+  }
+ public:
+  template<class Loader> Entry get(int index,Loader load) {
+    Entry fallback;
+    return lookup(index,load,fallback);
+  }
+  /* Copy only the requested list. Never return references that could be
+   * invalidated by a later colliding cache lookup in the caller. */
+  template<class Loader> List get_duplicates(int index,Loader load) {
+    Entry fallback;
+    return lookup(index,load,fallback).duplicates;
+  }
+  template<class Loader> List get_neighbors(int index,Loader load) {
+    Entry fallback;
+    return lookup(index,load,fallback).neighbors;
   }
 };
 }
