@@ -51,6 +51,14 @@ struct ColorV04GridStage {
  float (*colors)[4]=nullptr;
  ~ColorV04GridStage(){if(reusable)color_v04_scratch.release(colors,capacity);else MEM_SAFE_DELETE(colors);}
 };
+struct ColorV04GridDelta : std::vector<std::pair<int,V04RGBA>> {
+ using std::vector<std::pair<int,V04RGBA>>::vector;
+ const_iterator find(const int index) const {
+  const auto it=std::lower_bound(begin(),end(),index,
+    [](const auto &entry,int key){return entry.first<key;});
+  return it!=end()&&it->first==index?it:end();
+ }
+};
 static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Object &ob,const IndexMask &node_mask){
  auto &ss=*ob.runtime->sculpt_session;auto *mmd=color_v04_modifier(ob);
  if(!polypaint_v04_enabled()||!ss.cache||ss.filter_cache||!mmd)return;
@@ -261,28 +269,38 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit);
  }
  if(!calculated){color_v04_abort("source_or_budget");return;}
+  if(cage&&paint){
+   std::sort(paint_result.writes.begin(),paint_result.writes.end(),
+             [](const auto &a,const auto &b){return a.first<b.first;});
+  }
  const size_t changed_count=paint?paint_result.writes.size():result.writes.size();
  const size_t sampled_count=paint?paint_result.samples:result.source.size();
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
- using ColorV04GridDelta=std::unordered_map<int,V04RGBA>;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min<size_t>(changed_count,node_mask.size()*8+8));
  if(!cage){
-  if(paint)for(const auto &entry:paint_result.writes){V04RGBA d;for(int c=0;c<4;c++)d[c]=entry.second.after[c]-entry.second.before[c];delta[entry.first/low_area][entry.first%low_area]=d;}
-  else for(const auto &entry:result.writes){V04RGBA d;const auto &before=result.source.at(entry.first);for(int c=0;c<4;c++)d[c]=entry.second[c]-before[c];delta[entry.first/low_area][entry.first%low_area]=d;}
+   if(paint)for(const auto &entry:paint_result.writes){V04RGBA d;for(int c=0;c<4;c++)d[c]=entry.second.after[c]-entry.second.before[c];delta[entry.first/low_area].emplace_back(entry.first%low_area,d);}
+   else for(const auto &entry:result.writes){V04RGBA d;const auto &before=result.source.at(entry.first);for(int c=0;c<4;c++)d[c]=entry.second[c]-before[c];delta[entry.first/low_area].emplace_back(entry.first%low_area,d);}
  }else{
   std::set<int> affected;
   if(paint)for(const auto &entry:paint_result.writes)for(int f:vert_faces[entry.first])affected.insert(f);
   else for(const auto &entry:result.writes)for(int f:vert_faces[entry.first])affected.insert(f);
-  auto vertex_delta=[&](int v){V04RGBA d{};
-   if(paint){const auto it=paint_result.writes.find(v);if(it!=paint_result.writes.end())for(int c=0;c<4;c++)d[c]=it->second.after[c]-it->second.before[c];}
+   auto vertex_delta=[&](int v){V04RGBA d{};
+    if(paint){const auto it=std::lower_bound(
+      paint_result.writes.begin(),paint_result.writes.end(),v,
+      [](const auto &entry,int key){return entry.first<key;});
+     if(it!=paint_result.writes.end()&&it->first==v)for(int c=0;c<4;c++)d[c]=it->second.after[c]-it->second.before[c];}
    else{const auto it=result.writes.find(v);if(it!=result.writes.end())for(int c=0;c<4;c++)d[c]=it->second[c]-result.source.at(v)[c];}
    return d;};
   for(int f:affected){const auto face=faces[f];V04RGBA center{};for(int c:face){auto d=vertex_delta(corner_verts[c]);for(int k=0;k<4;k++)center[k]+=d[k]/float(face.size());}
-   for(int j=0;j<face.size();j++){const int c=face[j];auto a=vertex_delta(corner_verts[c]),b=vertex_delta(corner_verts[face[(j+1)%face.size()]]),d=vertex_delta(corner_verts[face[(j+face.size()-1)%face.size()]]);V04RGBA next,prev;for(int k=0;k<4;k++){next[k]=(a[k]+b[k])*.5f;prev[k]=(a[k]+d[k])*.5f;}delta[c]={{0,center},{1,next},{2,prev},{3,a}};}
+    for(int j=0;j<face.size();j++){const int c=face[j];auto a=vertex_delta(corner_verts[c]),b=vertex_delta(corner_verts[face[(j+1)%face.size()]]),d=vertex_delta(corner_verts[face[(j+face.size()-1)%face.size()]]);V04RGBA next,prev;for(int k=0;k<4;k++){next[k]=(a[k]+b[k])*.5f;prev[k]=(a[k]+d[k])*.5f;}auto &points=delta[c];points.clear();points.emplace_back(0,center);points.emplace_back(1,next);points.emplace_back(2,prev);points.emplace_back(3,a);}
   }
  }
+  if(high_side>low_side){
+   for(auto &entry:delta)std::sort(entry.second.begin(),entry.second.end(),
+       [](const auto &a,const auto &b){return a.first<b.first;});
+  }
  std::map<int,std::unique_ptr<ColorV04GridStage>> staged;
  size_t staged_pixel_total=0;
  size_t full_grid_count=0,patch_grid_count=0;
@@ -357,6 +375,16 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-project_start;
   staged.emplace(g,std::move(stage));
  }
+  if(!cage){
+   /* Capture every projected rectangle while the live master still contains
+    * the pre-dab colors. Repeated dabs only add pixels not yet in the step. */
+   for(const auto &entry:staged){const auto &stage=*entry.second;
+    if(!undo::capture_color_master_region_v04(
+           ob,entry.first,stage.x0,stage.y0,stage.width,stage.height)){
+     color_v04_abort("grid_undo_capture");return;
+    }
+   }
+  }
  if(cage){
   /* Corner colors at a vertex span neighboring PBVH nodes. Capture every
    * affected face before changing the base attribute, even outside the brush

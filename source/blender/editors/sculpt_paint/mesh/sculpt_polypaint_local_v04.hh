@@ -18,7 +18,9 @@ struct Result {
 };
 struct PaintWrite { RGBA before; RGBA after; };
 struct PaintResult {
-  std::unordered_map<int,PaintWrite> writes;
+  /* Each physical sample is emitted once. Sequential storage avoids one heap
+   * allocation and a bucket entry per changed sample on broad Paint dabs. */
+  std::vector<std::pair<int,PaintWrite>> writes;
   size_t samples=0;
   size_t groups=0;
 };
@@ -39,7 +41,6 @@ bool calculate_paint(const std::unordered_map<int,float> &influence,
   result=PaintResult{};
   if(influence.size()>max_source)return false;
   const size_t reserve_hint=std::min(max_source,influence.size()+influence.size()/8+8);
-  result.writes.max_load_factor(0.7f);
   result.writes.reserve(influence.size());
   std::unordered_set<int> visited;
   visited.max_load_factor(0.7f);
@@ -72,7 +73,7 @@ bool calculate_paint(const std::unordered_map<int,float> &influence,
       RGBA out;
       if(!transform(root,before,active_entry.second,out))return false;
       for(const float value:out)if(!std::isfinite(value))return false;
-      if(out!=before)result.writes.emplace(root,PaintWrite{before,out});
+      if(out!=before)result.writes.emplace_back(root,PaintWrite{before,out});
       continue;
     }
     if(visited.find(root)!=visited.end())continue;
@@ -114,7 +115,7 @@ bool calculate_paint(const std::unordered_map<int,float> &influence,
     for(size_t member_index=0;member_index<members.size();member_index++){
       const int i=members[member_index];
       const RGBA &before=member_sources[member_index];
-      if(out!=before)result.writes.emplace(i,PaintWrite{before,out});
+      if(out!=before)result.writes.emplace_back(i,PaintWrite{before,out});
     }
   }
   return true;

@@ -1100,6 +1100,14 @@ static void restore_color_grids(Object &object, StepData &step_data)
   SculptSession &ss = *object.runtime->sculpt_session;
   MultiresModifierData *mmd = ss.multires_modifier;
   SubdivCCG *ccg = ss.subdiv_ccg;
+  /* V04 records only the changed master pixels. Exchange that snapshot before
+   * the caller invalidates the affected draw nodes. */
+  if (step_data.color_master_v04) {
+    if (mmd) {
+      step_data.color_master_v04->exchange(*mmd);
+    }
+    return;
+  }
   /* POLYPAINT_REDO_MASTER_V1: memfile Undo can remove the entire sparse
    * master table. Redo still owns the captured colors in its Sculpt nodes.
    * Recreate the table at the captured master level, never the Sculpt level. */
@@ -3025,6 +3033,17 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
                 if (grid >= 0 && grid < ccg.grids_num) dirty[grid] = true;
               }
             }
+            /* A seam projection can reach a grid outside the original brush
+             * nodes. The sparse master snapshot records those grids too. */
+            if (step_data.color_master_v04) {
+              for (const ColorMasterSnapshotV04::Entry &entry :
+                   step_data.color_master_v04->saved)
+              {
+                if (entry.grid_index >= 0 && entry.grid_index < ccg.grids_num) {
+                  dirty[entry.grid_index] = true;
+                }
+              }
+            }
             const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
             const IndexMask redraw = IndexMask::from_predicate(node_mask, memory,
                 [&](const int i) {
@@ -3540,6 +3559,19 @@ static void fill_node_data_grids(const Object &object,
     }
     case Type::Color: {
       MultiresModifierData *mmd = ss.multires_modifier;
+      /* The V04 brush captures exact master rectangles after calculating the
+       * dab and before publication. A dense copy here scales with every sample
+       * in each PBVH node, even for a very small brush. Keep the node's grid
+       * indices for redraw and let the shared sparse snapshot own the colors. */
+      if (color::polypaint_v04_enabled() && ss.cache && ss.cache->brush &&
+          brush_type_is_paint(ss.cache->brush->sculpt_brush_type) && mmd &&
+          mmd->sculpt_color_grids && mmd->sculpt_color_grids_num == subdiv_ccg.grids_num &&
+          mmd->sculpt_color_level >= std::max(1, int(mmd->sculptlvl)) &&
+          base_mesh.active_color_attribute &&
+          STREQ(mmd->sculpt_color_attribute, base_mesh.active_color_attribute))
+      {
+        break;
+      }
       /* The first color stroke may materialize a previously implicit grid.
        * Capture presence separately, so Undo returns to the base attribute. */
       if (!mmd || mmd->totlvl < 1 || mmd->totlvl > 13) {
@@ -4505,10 +4537,14 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   if (us->data.type == Type::Color && us->data.grids.grids_num != 0) {
     const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
     if (trace && trace[0] && trace[0] != '0') {
-      std::printf("[POLYPAINT_UNDO] event=ENCODE step=%s nodes=%lld grids=%d bytes=%llu\n",
+      std::printf("[POLYPAINT_UNDO] event=ENCODE step=%s nodes=%lld grids=%d "
+                  "node_bytes=%llu master_bytes=%llu total_bytes=%llu\n",
                   us_p->name, static_cast<long long>(us->data.nodes.size()),
                   us->data.grids.grids_num,
-                  static_cast<unsigned long long>(us->data.undo_size));
+                   static_cast<unsigned long long>(us->data.undo_size),
+                   static_cast<unsigned long long>(us->data.color_master_v04 ?
+                       us->data.color_master_v04->memory_bytes() : 0),
+                   static_cast<unsigned long long>(us->step.data_size));
       std::fflush(stdout);
     }
   }
