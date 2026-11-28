@@ -15,10 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ git git-lfs libx11-dev libxi-dev libxxf86vm-dev libxfixes-dev libxrender-dev libgl-dev libxkbcommon-dev libwayland-dev wayland-protocols
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gcc-14 g++-14 git git-lfs libx11-dev libxi-dev libxxf86vm-dev libxfixes-dev libxrender-dev libgl-dev libxkbcommon-dev libwayland-dev wayland-protocols
       - name: Fetch Blender dependency libraries
         run: make update
       - name: Configure native sculpt target
-        run: cmake -S . -B build-scp -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_OPENSUBDIV=ON -DWITH_CYCLES=OFF -DWITH_TESTS=OFF -DWITH_GHOST_WAYLAND=OFF
+        run: cmake -S . -B build-scp -G Ninja -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_BUILD_TYPE=Release -DWITH_OPENSUBDIV=ON -DWITH_CYCLES=OFF -DWITH_TESTS=OFF -DWITH_GHOST_WAYLAND=OFF
       - name: Compile native sculpt translation units
         run: cmake --build build-scp --target bf_editor_sculpt_paint --parallel 2
