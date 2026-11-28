@@ -307,7 +307,20 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min<size_t>(changed_count,node_mask.size()*8+8));
  if(!cage){
-   if(paint)for(const auto &entry:paint_result.writes){V04RGBA d;for(int c=0;c<4;c++)d[c]=entry.second.after[c]-entry.second.before[c];delta[entry.first/low_area].emplace_back(entry.first%low_area,d);}
+   if(paint){
+    const char *pp03_env=std::getenv("BLENDER_PP_DELTA_RUN_V01");
+    const bool pp03=pp03_env&&std::strcmp(pp03_env,"1")==0;
+    int last_grid=-1;
+    ColorV04GridDelta *last_delta=nullptr;
+    for(const auto &entry:paint_result.writes){
+     V04RGBA d;for(int c=0;c<4;c++)d[c]=entry.second.after[c]-entry.second.before[c];
+     const int grid=entry.first/low_area;
+     if(!pp03||grid!=last_grid||!last_delta){
+      last_delta=&delta[grid];last_grid=grid;
+     }
+     last_delta->emplace_back(entry.first%low_area,d);
+    }
+   }
    else for(const auto &entry:result.writes){V04RGBA d;const auto &before=result.source.at(entry.first);for(int c=0;c<4;c++)d[c]=entry.second[c]-before[c];delta[entry.first/low_area].emplace_back(entry.first%low_area,d);}
  }else{
   std::set<int> affected;
