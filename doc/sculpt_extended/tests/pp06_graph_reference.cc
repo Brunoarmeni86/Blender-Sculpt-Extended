@@ -3,6 +3,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_local_v04.hh"
 #include "pp06_pre_r6_frozen.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp07_topology.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_project.hh"
 #include <iostream>
 namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
@@ -153,5 +155,57 @@ int main(){
     }
   }
   flag("BLENDER_PP_ADAPTIVE_OWNER_V01",false);
+  /* PP07: compare compact Paint deltas with the original before/after route.
+   * Include seams, missing influence, hidden members, and high sample counts. */
+  for(int mode=0;mode<8;++mode){
+    std::unordered_map<int,float> factors;
+    for(int i=0;i<65536;++i)if(!(mode&1)||i%11!=0)factors.emplace(i,float(i%13+1)/14.f);
+    auto sample=[](int i,RGBA &c){c={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;};
+    auto copies=[&](int i){std::vector<int> v;if(mode&2){if(i%64==0)v.push_back(i+1);if(i%64==1)v.push_back(i-1);}return v;};
+    auto hidden=[&](int i){return (mode&4)&&i%23==0;};
+    auto transform=[](int,const RGBA &before,float f,RGBA &out){for(int c=0;c<4;++c)out[c]=before[c]*(1-f)+.75f*f;return true;};
+    PaintResult legacy,compact;
+    if(!calculate_paint(factors,sample,copies,hidden,legacy,65536,transform)||
+       !calculate_paint(factors,sample,copies,hidden,compact,65536,transform,true))return 33;
+    if(!compact.writes.empty()||!legacy.deltas.empty()||compact.deltas.size()!=legacy.writes.size()||
+       compact.samples!=legacy.samples||compact.groups!=legacy.groups)return 34;
+    for(size_t i=0;i<legacy.writes.size();++i){
+      const auto &old=legacy.writes[i];const auto &now=compact.deltas[i];
+      if(old.first!=now.first)return 35;
+      for(int c=0;c<4;++c)if(now.second[c]!=old.second.after[c]-old.second.before[c])return 36;
+    }
+  }
+  {
+    using Cache=blender::ed::sculpt_paint::color::PP07TopologyCache<std::vector<int>>;
+    Cache cache;
+    int a=0,b=0,calls=0;
+    auto load=[&](int i){++calls;return Cache::Entry{{i+1},{i-1,i+1}};};
+    cache.bind(&a,33,100);
+    auto first=cache.get(17,load);
+    auto hit=cache.get(17,load);
+    if(calls!=1||first.duplicates!=hit.duplicates||first.neighbors!=hit.neighbors)return 37;
+    cache.bind(&a,33,100);
+    cache.get(17,load);if(calls!=1)return 38;
+    cache.bind(&a,65,100);cache.get(17,load);if(calls!=2)return 39;
+    cache.bind(&b,65,100);cache.get(17,load);if(calls!=3)return 40;
+    cache.bind(&b,65,101);cache.get(17,load);if(calls!=4)return 41;
+    auto big=[&](int){++calls;return Cache::Entry{std::vector<int>(65,1),{}};};
+    cache.get(19,big);cache.get(19,big);if(calls!=6)return 42;
+    for(int i=0;i<20000;++i){
+      auto got=cache.get(i,load);
+      if(got.duplicates!=std::vector<int>{i+1}||got.neighbors!=std::vector<int>{i-1,i+1})return 43;
+    }
+  }
+  {
+    using blender::ed::sculpt_paint::color::color_project_v04::apply_delta;
+    for(int i=0;i<1024;++i){
+      RGBA before{float(i%17)/17.f,-0.f,float(i%13)/13.f,1.f},out{},in_place=before;
+      double delta[4]={double(i%9)/100.,0.,-.1,-.01};
+      if(!apply_delta(before.data(),delta,0.,4,out.data())||
+         !apply_delta(in_place.data(),delta,0.,4,in_place.data())||
+         std::memcmp(out.data(),in_place.data(),sizeof(RGBA))!=0)return 44;
+    }
+  }
+  std::cout<<"PP07_REFERENCE_PASS\n";
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
