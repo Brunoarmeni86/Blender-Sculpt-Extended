@@ -11,12 +11,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <mutex>
 namespace blender::ed::sculpt_paint::color::color_local_v04 {
 using RGBA=std::array<float,4>;
-/* Shared per-thread cache across all calculate template instantiations. */
-inline std::vector<RGBA> &graph_retained_colors() {
-  static thread_local std::vector<RGBA> colors;
-  return colors;
+/* One bounded retained buffer across threads and template instantiations.
+ * The mutex covers only buffer ownership transfers, never graph computation. */
+struct GraphScratch {
+  std::mutex mutex;
+  std::vector<RGBA> colors;
+};
+inline GraphScratch &graph_scratch() {
+  static GraphScratch cache;
+  return cache;
 }
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
 struct Result {
@@ -175,19 +181,24 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   if(!contiguous)result.source.reserve(reserve_hint);
   const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
   const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
-  auto &retained_colors=graph_retained_colors();
   std::vector<RGBA> source_colors;
-  if(scratch&&contiguous)source_colors.swap(retained_colors);
+  if(scratch&&contiguous){
+    auto &cache=graph_scratch();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    source_colors.swap(cache.colors);
+  }
   source_colors.clear();
   struct ReturnColors {
-    std::vector<RGBA> &local,&retained;
+    std::vector<RGBA> &local;
     bool enabled;
     ~ReturnColors(){
-      if(!enabled)return;
+      if(!enabled||local.capacity()>8ull*1024*1024/sizeof(RGBA))return;
       local.clear();
-      if(local.capacity()<=8ull*1024*1024/sizeof(RGBA))local.swap(retained);
+      auto &cache=graph_scratch();
+      std::lock_guard<std::mutex> lock(cache.mutex);
+      if(local.capacity()>cache.colors.capacity())local.swap(cache.colors);
     }
-  } return_colors{source_colors,retained_colors,scratch&&contiguous};
+  } return_colors{source_colors,scratch&&contiguous};
   std::vector<Group> groups;
   std::unordered_map<int,int> owner;
   /* PP06.2: sparse pages indexed by physical sample, with bounded storage.
