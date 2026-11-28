@@ -1318,6 +1318,16 @@ bool capture_color_master_region_v04(
   if(!data->color_master_v04)data->color_master_v04=std::make_unique<ColorMasterSnapshotV04>();
   return data->color_master_v04->capture_region(mmd,grid,x,y,width,height);
 }
+bool capture_color_master_indices_v04(Object &object,const int grid,const int *indices,const size_t count)
+{
+  StepData *data=get_step_data();
+  if(!data||data->type!=Type::Color)return false;
+  auto *md=BKE_modifiers_findby_type(&object,eModifierType_Multires);
+  if(!md)return false;
+  auto &mmd=*reinterpret_cast<MultiresModifierData*>(md);
+  if(!data->color_master_v04)data->color_master_v04=std::make_unique<ColorMasterSnapshotV04>();
+  return data->color_master_v04->capture_indices(mmd,grid,indices,count);
+}
 void attach_facesets_l0_master(std::unique_ptr<FaceSetsL0MasterSnapshot> snapshot)
 {
   StepData *data=get_step_data();
