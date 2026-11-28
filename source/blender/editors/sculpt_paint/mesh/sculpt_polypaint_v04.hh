@@ -18,6 +18,8 @@
 namespace blender::ed::sculpt_paint::color {
 static uint64_t color_v04_wet_samples=0,color_v04_wet_fallbacks=0,color_v04_wet_reuses=0;
 static uint64_t color_v04_dabs=0,color_v04_aborts=0,color_v04_paint_dabs=0,color_v04_blur_dabs=0,color_v04_smear_dabs=0;
+static uint64_t pp07_compact_dabs=0,pp07_parallel_dabs=0,pp07_direct_grids=0;
+static uint64_t pp07_topology_hits=0,pp07_topology_misses=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -232,6 +234,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   topology=std::static_pointer_cast<TopologyCache>(ss.cache->pp07_topology);
   topology->bind(ccg,low_side,ccg->grids_num);
  }
+ const uint64_t topology_hits_before=topology?topology->hits():0;
+ const uint64_t topology_misses_before=topology?topology->misses():0;
  auto query_topology=[&](int i){
   TopologyCache::Entry out;
   SubdivCCGNeighbors adj;
@@ -364,6 +368,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    };
    calculated=color_local_v04::calculate_paint_partitioned(
        factor_stream,sample,duplicates,hidden,paint_result,limit,paint_transform,interior,execute);
+   if(calculated)++pp07_parallel_dabs;
    if(diagnostics)std::printf("[PP07_PARALLEL_PAINT] active=%llu\\n",(unsigned long long)factor_stream.size());
   }
   else if(pp01)calculated=color_local_v04::calculate_paint(
@@ -376,6 +381,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream);
  }
  if(!calculated){color_v04_abort("source_or_budget");return;}
+ if(compact_paint)++pp07_compact_dabs;
+ if(topology){pp07_topology_hits+=topology->hits()-topology_hits_before;pp07_topology_misses+=topology->misses()-topology_misses_before;}
   if(cage&&paint){
    std::sort(paint_result.writes.begin(),paint_result.writes.end(),
              [](const auto &a,const auto &b){return a.first<b.first;});
@@ -491,6 +498,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(high_side==low_side){
    /* At the master level, interpolation is exactly an indexed delta write. */
    if(direct_project&&(!hidden_grids||!hidden_grids[g].hidden)){
+    ++pp07_direct_grids;
     /* The staged source was already validated; no UV/protection lookup is
      * needed for direct, unhidden master-level writes. Keep delta arithmetic. */
     for(const auto &point:entry.second){
