@@ -165,11 +165,40 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   };
   std::vector<Group> groups;
   std::unordered_map<int,int> owner;
+  /* PP06.2: sparse pages indexed by physical sample, with bounded storage.
+   * Keep the original map as fallback for negative or widely scattered IDs. */
+  const char *page_env=std::getenv("BLENDER_PP_PAGED_OWNER_V01");
+  const bool paged=page_env&&std::strcmp(page_env,"1")==0;
+  constexpr int page_size=256;
+  constexpr size_t max_pages=8192;
+  std::unordered_map<int,std::array<int,page_size>> pages;
   groups.reserve(influence.size());
-  owner.reserve(reserve_hint);
+  if(!paged)owner.reserve(reserve_hint);
+  auto owner_get=[&](int i)->int {
+    if(paged&&i>=0){
+      const auto p=pages.find(i/page_size);
+      if(p!=pages.end())return p->second[i%page_size];
+    }
+    const auto f=owner.find(i);
+    return f==owner.end()?-1:f->second;
+  };
+  auto owner_put=[&](int i,int id){
+    if(paged&&i>=0){
+      auto p=pages.find(i/page_size);
+      if(p==pages.end()&&pages.size()<max_pages){
+        p=pages.try_emplace(i/page_size).first;
+        p->second.fill(-1);
+      }
+      if(p!=pages.end()){
+        p->second[i%page_size]=id;
+        return;
+      }
+    }
+    owner.emplace(i,id);
+  };
   auto get_group=[&](const int first)->int {
-    auto found=owner.find(first);
-    if (found!=owner.end()) { return found->second; }
+    const int found=owner_get(first);
+    if (found>=0) { return found; }
     Group group;group.members.init(first,pp06);
     /* CCG duplicate fans are small. Close transitively, then sort so arithmetic
      * uses the same physical-index order as the full-mesh reference. */
@@ -182,7 +211,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     }
     std::sort(group.members.begin(),group.members.end());
     for (const int i:group.members) {
-      if (owner.find(i)!=owner.end()) { return -1; } /* Inconsistent duplicate relation. */
+      if (owner_get(i)>=0) { return -1; } /* Inconsistent duplicate relation. */
       if (result.source.size()>=max_source) { return -1; }
       RGBA rgba;
       if (!sample(i,rgba)) { return -1; }
@@ -197,7 +226,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     }
     for (int c=0;c<4;c++) { group.mean[c]/=float(group.members.size()); }
     const int id=int(groups.size());
-    for (const int i:group.members) { owner.emplace(i,id); }
+    for (const int i:group.members) { owner_put(i,id); }
     groups.push_back(std::move(group));return id;
   };
   std::vector<int> active;
