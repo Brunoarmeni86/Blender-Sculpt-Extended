@@ -38,7 +38,11 @@ def main():
             raise RuntimeError("Expected the existing HR Multires fixture")
         if ob.mode != "SCULPT":
             check_finished(bpy.ops.object.mode_set(mode="SCULPT"), "Sculpt mode")
-        bpy.context.preferences.edit.use_global_undo = True
+        prefs = bpy.context.preferences.edit
+        prefs.use_global_undo = True
+        prefs.undo_steps = max(prefs.undo_steps, 32)
+        prefs.undo_memory_limit = 0
+        print(f"[PP07B_UNDO_PROBE] global_undo={prefs.use_global_undo} steps={prefs.undo_steps} memory_limit={prefs.undo_memory_limit} initial_poll={bpy.ops.ed.undo.poll()}", flush=True)
         check_finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "Paint brush")
         sculpt = bpy.context.tool_settings.sculpt
         brush = sculpt.brush
@@ -83,26 +87,30 @@ def main():
                                is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
         print("[PP07B_UNDO_PROBE] BEFORE", flush=True)
         before = snapshot("BEFORE")
-        check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
+        check_finished(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=stroke, mode="NORMAL",
                        ignore_background_click=False), "First Paint stroke")
-        print("[PP07B_UNDO_PROBE] FIRST", flush=True)
+        print(f"[PP07B_UNDO_PROBE] FIRST undo_poll={bpy.ops.ed.undo.poll()}", flush=True)
         first = snapshot("FIRST")
         if first["colors_hash"] == before["colors_hash"]:
             raise RuntimeError("First Paint stroke did not change colors")
-        check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
+        check_finished(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=stroke, mode="NORMAL",
                        ignore_background_click=False), "Second Paint stroke")
-        print("[PP07B_UNDO_PROBE] SECOND", flush=True)
+        print(f"[PP07B_UNDO_PROBE] SECOND undo_poll={bpy.ops.ed.undo.poll()}", flush=True)
         second = snapshot("SECOND")
         if second["colors_hash"] == first["colors_hash"]:
             raise RuntimeError("Second Paint stroke did not change colors")
         if second["budget_aborts"] != before["budget_aborts"]:
             raise RuntimeError("Paint aborted")
-        check_finished(bpy.ops.ed.undo(), "Undo second stroke")
+        if not bpy.ops.ed.undo.poll():
+            raise RuntimeError(f"Native Sculpt Undo unavailable after two undo-enabled strokes: window={bpy.context.window is not None} screen={bpy.context.screen is not None} mode={bpy.context.mode}")
+        check_finished(bpy.ops.ed.undo("EXEC_DEFAULT", True), "Undo second stroke")
         print("[PP07B_UNDO_PROBE] UNDONE", flush=True)
         undone = snapshot("UNDONE")
         if fingerprint(undone) != fingerprint(first):
             raise RuntimeError("Undo differs from first stroke checkpoint")
-        check_finished(bpy.ops.ed.redo(), "Redo second stroke")
+        if not bpy.ops.ed.redo.poll():
+            raise RuntimeError("Native Sculpt Redo unavailable after Undo")
+        check_finished(bpy.ops.ed.redo("EXEC_DEFAULT", True), "Redo second stroke")
         print("[PP07B_UNDO_PROBE] REDONE", flush=True)
         redone = snapshot("REDONE")
         if fingerprint(redone) != fingerprint(second):
