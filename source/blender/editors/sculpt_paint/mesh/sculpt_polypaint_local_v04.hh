@@ -29,8 +29,8 @@ struct PaintResult {
  * and transformation into one pass instead of constructing the generic
  * group/owner/candidate graph used by Blur and Smear. Shared CCG samples keep
  * the same conservative minimum influence and averaged source color. */
-template<class Sample,class Duplicates,class Hidden,class Transform>
-bool calculate_paint(const std::unordered_map<int,float> &influence,
+template<class Influence,class Sample,class Duplicates,class Hidden,class Transform>
+bool calculate_paint(const Influence &influence,
                      Sample sample,
                      Duplicates duplicates,
                      Hidden hidden,
