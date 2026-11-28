@@ -3,6 +3,7 @@
 #include "sculpt_polypaint_v04_api.hh"
 #include "sculpt_undo.hh"
 #include "sculpt_polypaint_local_v04.hh"
+#include "sculpt_polypaint_factor_stream_v01.hh"
 #include "sculpt_polypaint_smear_v03_math.hh"
 #include "BLI_bitmap.h"
 #include "BKE_customdata.hh"
@@ -58,17 +59,6 @@ struct ColorV04GridDelta : std::vector<std::pair<int,V04RGBA>> {
   const auto it=std::lower_bound(begin(),end(),index,
     [](const auto &entry,int key){return entry.first<key;});
   return it!=end()&&it->first==index?it:end();
- }
-};
-struct PP01FactorStream : std::vector<std::pair<int,float>> {
- const_iterator find(int index) const {
-  const auto it=std::lower_bound(begin(),end(),index,[](const auto &entry,int key){return entry.first<key;});
-  return it!=end()&&it->first==index?it:end();
- }
- void finalize(){
-  const auto less=[](const auto &a,const auto &b){return a.first<b.first;};
-  if(!std::is_sorted(begin(),end(),less))std::stable_sort(begin(),end(),less);
-  erase(std::unique(begin(),end(),[](const auto &a,const auto &b){return a.first==b.first;}),end());
  }
 };
 static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Object &ob,const IndexMask &node_mask){
