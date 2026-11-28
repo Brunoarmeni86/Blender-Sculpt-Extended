@@ -245,6 +245,25 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     const int found=owner_get(first);
     if (found>=0) { return found; }
     Group group;
+    const size_t sampled=contiguous?source_colors.size():result.source.size();
+    if(sampled>=max_source)return -1;
+    const auto first_copies=duplicates(first);
+    if(pp06&&first_copies.size()==0){
+      if(groups.size()>=size_t(std::numeric_limits<int>::max()))return -1;
+      RGBA rgba;
+      if(!sample(first,rgba))return -1;
+      for(float c:rgba)if(!std::isfinite(c))return -1;
+      group.root=first;
+      group.source_offset=source_colors.size();
+      for(int c=0;c<4;++c)group.mean[c]+=rgba[c];
+      const auto f=influence.find(first);
+      group.factor=std::min(1.0f,f==influence.end()?0.0f:f->second);
+      group.protected_sample=hidden(first);
+      if(contiguous)source_colors.push_back(rgba);else result.source.emplace(first,rgba);
+      const int id=int(groups.size());
+      owner_put(first,id);
+      groups.push_back(std::move(group));return id;
+    }
     std::vector<int> local_members;
     auto &members=pp06?member_scratch:local_members;
     members.clear();members.push_back(first);
@@ -254,6 +273,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     for (size_t k=0;k<members.size();k++) {
       for (const int copy:duplicates(members[k])) {
         if (std::find(members.begin(),members.end(),copy)==members.end()) {
+          if(members.size()>=max_source-sampled)return -1;
           members.push_back(copy);
         }
       }
@@ -284,6 +304,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     if(members.size()>1){
       if(member_pool.size()>size_t(std::numeric_limits<int>::max())-members.size())return -1;
       group.member_offset=int(member_pool.size());
+      if(member_pool.capacity()==0)member_pool.reserve(std::min<size_t>(max_source,std::max<size_t>(members.size(),std::min<size_t>(4096,influence.size()/16+8))));
       member_pool.insert(member_pool.end(),members.begin(),members.end());
     }
     groups.push_back(std::move(group));return id;
