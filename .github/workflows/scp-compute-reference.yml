@@ -26,6 +26,8 @@ jobs:
           ./scp_grid
           g++ -O3 -std=c++17 -Wall -Wextra doc/sculpt_extended/tests/scp_fused_paint_reference.cc -o scp_paint
           ./scp_paint
+          g++ -O3 -std=c++17 -Wall -Wextra doc/sculpt_extended/tests/scp_smooth_cache_reference.cc -o scp_smooth
+          ./scp_smooth
       - name: Windows compile and run
         if: runner.os == 'Windows'
         shell: cmd
@@ -45,3 +47,7 @@ jobs:
           cl /O2 /EHsc /std:c++17 doc\sculpt_extended\tests\scp_fused_paint_reference.cc /Fe:scp_paint.exe
           if errorlevel 1 exit /b 1
           scp_paint.exe
+          if errorlevel 1 exit /b 1
+          cl /O2 /EHsc /std:c++17 doc\sculpt_extended\tests\scp_smooth_cache_reference.cc /Fe:scp_smooth.exe
+          if errorlevel 1 exit /b 1
+          scp_smooth.exe
