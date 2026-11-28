@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_local_v04.hh"
+#include <iostream>
+using namespace blender::ed::sculpt_paint::color::color_local_v04;
+static void flag(const char *name,bool on){
+#ifdef _WIN32
+  _putenv_s(name,on?"1":"0");
+#else
+  setenv(name,on?"1":"0",1);
+#endif
+}
+int main(){
+  const char *flags[]={"BLENDER_PP_DENSE_GRAPH_V01","BLENDER_PP_PAGED_OWNER_V01","BLENDER_PP_CONTIGUOUS_SOURCE_V01","BLENDER_PP_REUSE_ADJACENCY_V01","BLENDER_PP_GRAPH_SCRATCH_V01"};
+  for(int mode=0;mode<8;++mode){
+    std::unordered_map<int,float> influence;
+    for(int i=0;i<4096;++i)if(i%7!=0)influence.emplace(i,float(i%13+1)/14);
+    auto sample=[](int i,RGBA &c){if(i<0||i>=4096)return false;c={float(i%17)/17,float(i%31)/31,.4f,float(i%9)/9};return true;};
+    auto copies=[&](int i){std::vector<int> v;if(mode&1){if(i%64==0)v.push_back(i+1);if(i%64==1)v.push_back(i-1);}return v;};
+    auto neighbors=[](int i){std::vector<int> v;for(int d:{-64,-1,1,64})if(i+d>=0&&i+d<4096)v.push_back(i+d);return v;};
+    auto hidden=[&](int i){return (mode&2)&&i%19==0;};
+    auto weight=[](int a,int b){return 1.0/(1+std::abs(a-b));};
+    auto run=[&](Result &r){return calculate(influence,sample,copies,neighbors,hidden,r,weight,bool(mode&4),8192);};
+    for(auto f:flags)flag(f,false);
+    Result ref;if(!run(ref))return 1;
+    if(ref.writes.empty())return 2;
+    for(int mask=1;mask<32;++mask){
+      for(int j=0;j<5;++j)flag(flags[j],mask&(1<<j));
+      Result got;if(!run(got))return 3;
+      if(ref.source!=got.source||ref.writes!=got.writes||ref.groups!=got.groups){std::cerr<<"Mismatch "<<mode<<" "<<mask<<"\n";return 4;}
+    }
+  }
+  std::cout<<"PP06_REFERENCE_PASS\n";
+}
