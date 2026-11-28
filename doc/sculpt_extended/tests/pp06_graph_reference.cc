@@ -1,3 +1,5 @@
+#include <thread>
+#include <atomic>
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_local_v04.hh"
 #include <iostream>
@@ -82,5 +84,27 @@ int main(){
     if(calculate(factors,sample,copies,neighbors,visible,r,UnitWeight{},false,2))return 20;
     if(!calculate(factors,sample,copies,neighbors,visible,r,UnitWeight{},false,3)||!r.writes.empty())return 21;
   }
+  /* Environment is fixed before launching threads. */
+  for(int j=0;j<5;++j)flag(flags[j],true);
+  std::unordered_map<int,float> concurrent_factors;
+  for(int i=0;i<4096;++i)concurrent_factors.emplace(i,1.f);
+  auto cs=[](int i,RGBA &c){c={float(i%17)/17.f,0.f,0.f,1.f};return true;};
+  auto cd=[](int){return std::vector<int>{};};
+  auto cn=[](int i){return std::vector<int>{i-1,i+1};};
+  auto ch=[](int){return false;};
+  Result expected;
+  if(!calculate(concurrent_factors,cs,cd,cn,ch,expected,UnitWeight{},false,8192,{},true))return 22;
+  std::atomic<bool> ok{true};
+  std::vector<std::thread> workers;
+  for(int t=0;t<4;++t)workers.emplace_back([&]{
+    for(int repeat=0;repeat<8;++repeat){
+      Result actual;
+      if(!calculate(concurrent_factors,cs,cd,cn,ch,actual,UnitWeight{},false,8192,{},true)||
+         actual.writes!=expected.writes||actual.source!=expected.source||
+         actual.sampled_count!=expected.sampled_count||actual.groups!=expected.groups)ok.store(false);
+    }
+  });
+  for(auto &worker:workers)worker.join();
+  if(!ok.load())return 23;
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
