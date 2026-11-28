@@ -14,6 +14,9 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  uint64_t colors_hash=1469598103934665603ULL,positions_hash=colors_hash,mask_hash=colors_hash,face_hash=colors_hash,layer_hash=colors_hash,base_color_hash=colors_hash,protection_hash=colors_hash;
  auto hash=[](uint64_t &h,const void *bytes,size_t size){const auto *b=static_cast<const unsigned char*>(bytes);for(size_t i=0;i<size;i++){h^=b[i];h*=1099511628211ULL;}};
  std::fprintf(out,"{\"wet_samples\":%llu,\"wet_fallbacks\":%llu,\"wet_reuses\":%llu,",(unsigned long long)color_v04_wet_samples,(unsigned long long)color_v04_wet_fallbacks,(unsigned long long)color_v04_wet_reuses);
+ std::fprintf(out,"\"pp07_compact_dabs\":%llu,\"pp07_parallel_dabs\":%llu,\"pp07_direct_grids\":%llu,\"pp07_topology_hits\":%llu,\"pp07_topology_misses\":%llu,",
+   (unsigned long long)pp07_compact_dabs,(unsigned long long)pp07_parallel_dabs,
+   (unsigned long long)pp07_direct_grids,(unsigned long long)pp07_topology_hits,(unsigned long long)pp07_topology_misses);
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
