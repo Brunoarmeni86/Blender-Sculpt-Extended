@@ -168,12 +168,14 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     int member_offset=0;
     int member_count=1;
     float factor=1.0f;
-    bool protected_sample=false;
+    bool protected_sample() const { return member_count<0; }
+    size_t count() const { return size_t(member_count<0?-member_count:member_count); }
+    void protect() { if(member_count>0)member_count=-member_count; }
   };
   std::vector<int> member_pool;
   std::vector<int> member_scratch;
   auto member_at=[&](const Group &g,size_t k){
-    return g.member_count==1?g.root:member_pool[size_t(g.member_offset)+k];
+    return g.count()==1?g.root:member_pool[size_t(g.member_offset)+k];
   };
   const char *storage_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
   const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
@@ -258,7 +260,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       for(int c=0;c<4;++c)group.mean[c]+=rgba[c];
       const auto f=influence.find(first);
       group.factor=std::min(1.0f,f==influence.end()?0.0f:f->second);
-      group.protected_sample=hidden(first);
+      if(hidden(first))group.protect();
       if(contiguous)source_colors.push_back(rgba);else result.source.emplace(first,rgba);
       const int id=int(groups.size());
       owner_put(first,id);
@@ -271,7 +273,8 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     /* CCG duplicate fans are small. Close transitively, then sort so arithmetic
      * uses the same physical-index order as the full-mesh reference. */
     for (size_t k=0;k<members.size();k++) {
-      for (const int copy:duplicates(members[k])) {
+      const auto copies=k==0?first_copies:duplicates(members[k]);
+      for (const int copy:copies) {
         if (std::find(members.begin(),members.end(),copy)==members.end()) {
           if(members.size()>=max_source-sampled)return -1;
           members.push_back(copy);
@@ -292,7 +295,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       if(contiguous)source_colors.push_back(rgba);else result.source.emplace(i,rgba);
       const auto f=influence.find(i);
       group.factor=std::min(group.factor,f==influence.end()?0.0f:f->second);
-      group.protected_sample|=hidden(i);
+      if(hidden(i))group.protect();
     }
     for (int c=0;c<4;c++) { group.mean[c]/=float(members.size()); }
     if(groups.size()>=size_t(std::numeric_limits<int>::max()))return -1;
@@ -300,7 +303,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     for (const int i:members) { owner_put(i,id); }
     group.root=members.front();
     if(members.size()>size_t(std::numeric_limits<int>::max()))return -1;
-    group.member_count=int(members.size());
+    group.member_count=group.protected_sample()?-int(members.size()):int(members.size());
     if(members.size()>1){
       if(member_pool.size()>size_t(std::numeric_limits<int>::max())-members.size())return -1;
       group.member_offset=int(member_pool.size());
@@ -317,7 +320,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   candidates.reserve(active.size());
   for (const int i:active) {
     const int id=get_group(i);if (id<0) { return false; }
-    if (groups[id].root==i && groups[id].factor>0 && !groups[id].protected_sample) {
+    if (groups[id].root==i && groups[id].factor>0 && !groups[id].protected_sample()) {
       candidates.push_back(id);
     }
   }
@@ -336,7 +339,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       RGBA out;
       if(!transform(root,groups[id].mean,groups[id].factor,out))return false;
       for(int c=0;c<4;c++)if(!std::isfinite(out[c]))return false;
-      for(size_t k=0;k<size_t(groups[id].member_count);++k){
+      for(size_t k=0;k<groups[id].count();++k){
         const int i=member_at(groups[id],k);
         const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
         if(out!=before)emit(i,before,out);
@@ -348,7 +351,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     adjacent.clear();
     for (const int n:neighbors(root)) {
       const int other=get_group(n);if (other<0) { return false; }
-      if (other!=id && !groups[other].protected_sample) { adjacent.push_back(other); }
+      if (other!=id && !groups[other].protected_sample()) { adjacent.push_back(other); }
     }
     if (two_ring) {
       const size_t first_ring_size=adjacent.size();
@@ -357,7 +360,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
         const int nroot=groups[n].root;
         for (const int physical:neighbors(nroot)) {
           const int other=get_group(physical);if (other<0) { return false; }
-          if (other!=id && !groups[other].protected_sample) { adjacent.push_back(other); }
+          if (other!=id && !groups[other].protected_sample()) { adjacent.push_back(other); }
         }
       }
     }
@@ -382,7 +385,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       out[c]=float(value);
       if (!std::isfinite(value) || !std::isfinite(out[c])) { return false; }
     }
-    for (size_t k=0;k<size_t(groups[id].member_count);++k) {
+    for (size_t k=0;k<groups[id].count();++k) {
       const int i=member_at(groups[id],k);
       const RGBA &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
       if (out[0]!=before[0] || out[1]!=before[1] || out[2]!=before[2]) {
@@ -394,7 +397,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   if(contiguous&&!changed_source_only){
     result.source.reserve(source_colors.size());
     for(const auto &group:groups){
-      for(size_t k=0;k<size_t(group.member_count);++k){
+      for(size_t k=0;k<group.count();++k){
         const int i=member_at(group,k);
         result.source.emplace(i,source_colors[group.source_offset+k]);
       }
