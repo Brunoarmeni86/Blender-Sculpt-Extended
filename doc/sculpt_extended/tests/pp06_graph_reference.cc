@@ -34,6 +34,18 @@ int main(){
       if(compact.writes!=ref.writes||compact.sampled_count!=ref.source.size()||compact.groups!=ref.groups)return 7;
       for(const auto &w:ref.writes){const auto f=compact.source.find(w.first);if(f==compact.source.end()||f->second!=ref.source.at(w.first))return 8;}
       if((mask&4)&&compact.source.size()!=ref.writes.size())return 9;
+      if(mask&4){
+        Result stream;
+        if(!calculate(influence,sample,copies,neighbors,hidden,stream,weight,bool(mode&4),8192,{},true,true))return 24;
+        if(!stream.source.empty()||!stream.writes.empty()||stream.delta_stream.size()!=ref.writes.size()||
+           stream.sampled_count!=ref.sampled_count||stream.groups!=ref.groups)return 25;
+        std::unordered_set<int> seen;
+        for(const auto &entry:stream.delta_stream){
+          if(!seen.insert(entry.first).second)return 26;
+          const auto w=ref.writes.find(entry.first);
+          if(w==ref.writes.end()||w->second!=entry.second.after||ref.source.at(entry.first)!=entry.second.before)return 27;
+        }
+      }
       if(ref.source!=got.source||ref.writes!=got.writes||ref.groups!=got.groups){std::cerr<<"Mismatch "<<mode<<" "<<mask<<"\n";return 4;}
     }
   }
