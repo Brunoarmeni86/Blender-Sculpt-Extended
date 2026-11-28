@@ -338,6 +338,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const bool compact_paint=paint&&!cage&&paint_delta_env&&std::strcmp(paint_delta_env,"1")==0;
  color_local_v04::Result result;
  color_local_v04::PaintResult paint_result;
+ color_local_v04::GridPaintResult grid_paint_result;
+ bool grid_paint=false;
  bool calculated=false;
  if(paint){
   const char *parallel_env=std::getenv("BLENDER_PP07_PARALLEL_PAINT_V01");
@@ -356,7 +358,25 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     last_grid=g;
    }
   }
-  if(parallel_paint){
+  const char *grid_env=std::getenv("BLENDER_PP07B_GRID_PAINT_V01");
+  grid_paint=parallel_paint&&grid_env&&std::strcmp(grid_env,"1")==0;
+  if(grid_paint){
+   const auto grid_sample=[&](int g,int local,V04RGBA &rgba){
+    std::memcpy(rgba.data(),mmd->sculpt_color_grids[g].colors[local],sizeof(float[4]));return true;
+   };
+   const auto grid_hidden=[&](int g,int local){
+    return !ccg->grid_hidden.is_empty()&&bool(ccg->grid_hidden[g][local]);
+   };
+   const auto execute=[](size_t count,const auto &fn){
+    threading::parallel_for(IndexRange(int64_t(count)),1,[&](const IndexRange range){
+     for(const int64_t k:range)fn(size_t(k));
+    });
+   };
+   calculated=color_local_v04::calculate_paint_grids(factor_stream,low_side,sample,duplicates,
+       hidden,paint_transform,grid_sample,grid_hidden,grid_paint_result,limit,execute);
+   if(calculated)++pp07_parallel_dabs;
+  }
+  else if(parallel_paint){
    const auto interior=[&](int i){
     const int local=i%low_area,x=local%low_side,y=local/low_side;
     return x>0&&y>0&&x<low_side-1&&y<low_side-1;
@@ -387,15 +407,23 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    std::sort(paint_result.writes.begin(),paint_result.writes.end(),
              [](const auto &a,const auto &b){return a.first<b.first;});
   }
- const size_t changed_count=paint?(compact_paint?paint_result.deltas.size():paint_result.writes.size()):
+ const size_t changed_count=paint?(grid_paint?grid_paint_result.changed:
+     (compact_paint?paint_result.deltas.size():paint_result.writes.size())):
      (graph_stream?result.delta_stream.size():result.writes.size());
- const size_t sampled_count=paint?paint_result.samples:result.sampled_count;
+ const size_t sampled_count=paint?(grid_paint?grid_paint_result.samples:paint_result.samples):result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
-   if(compact_paint){
+   if(grid_paint){
+    for(auto &g:grid_paint_result.grids)if(!g.deltas.empty()){
+     static_cast<std::vector<std::pair<int,V04RGBA>>&>(delta[g.index])=std::move(g.deltas);
+    }
+    for(const auto &entry:grid_paint_result.boundary.deltas)
+     delta[entry.first/low_area].emplace_back(entry.first%low_area,entry.second);
+   }
+   else if(compact_paint){
     int last_grid=-1;
     ColorV04GridDelta *last_delta=nullptr;
     for(const auto &entry:paint_result.deltas){
