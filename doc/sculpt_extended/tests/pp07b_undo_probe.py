@@ -1,0 +1,122 @@
+"""Native PP07B Paint Undo/Redo smoke test. Run with the existing HR fixture.
+Uses a disposable Blender process; does not save the fixture.
+"""
+import bpy
+import json
+import os
+import traceback
+from pathlib import Path
+from mathutils import Quaternion
+from bpy_extras import view3d_utils
+
+out = Path(os.environ["PP_OUT"])
+run = os.environ.get("PP_RUN", "UNDO")
+out.mkdir(parents=True, exist_ok=True)
+keys = ("colors_hash", "base_color_hash", "positions_hash", "mask_hash",
+        "face_sets_hash", "layer_hash", "protection_hash", "present", "sample_count")
+
+def check_finished(result, label):
+    if result != {"FINISHED"}:
+        raise RuntimeError(f"{label}: {result}")
+
+def snapshot(label):
+    path = out / (run + "_" + label + "_HR.json")
+    check_finished(bpy.ops.sculpt.polypaint_blur_probe_v01(
+        action="SUMMARY", filepath=str(path)), label)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def fingerprint(data):
+    return {key: data[key] for key in keys}
+
+def main():
+    window = bpy.context.window
+    area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+    region = next(r for r in area.regions if r.type == "WINDOW")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        ob = bpy.context.active_object
+        if not ob or ob.type != "MESH":
+            raise RuntimeError("Expected the existing HR Multires fixture")
+        if ob.mode != "SCULPT":
+            check_finished(bpy.ops.object.mode_set(mode="SCULPT"), "Sculpt mode")
+        bpy.context.preferences.edit.use_global_undo = True
+        check_finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "Paint brush")
+        sculpt = bpy.context.tool_settings.sculpt
+        brush = sculpt.brush
+        if brush.sculpt_brush_type != "PAINT":
+            raise RuntimeError("Paint brush not active")
+        ups = bpy.context.tool_settings.unified_paint_settings
+        for prop in ("use_unified_size", "use_unified_strength", "use_unified_color"):
+            if hasattr(ups, prop):
+                setattr(ups, prop, False)
+        brush.size = 180
+        brush.strength = 0.5
+        brush.flow = 1.0
+        brush.density = 1.0
+        brush.wet_mix = 0.0
+        brush.wet_persistence = 0.0
+        brush.color = (0.8, 0.15, 0.05)
+        rv3d = area.spaces.active.region_3d
+        rv3d.view_perspective = "ORTHO"
+        rv3d.view_rotation = Quaternion((1.0, 0.0, 0.0, 0.0))
+        rv3d.view_location = ob.location
+        rv3d.view_distance = 3.2
+        bpy.context.view_layer.update()
+        rv3d.update()
+        inv = ob.matrix_world.inverted()
+        dg = bpy.context.evaluated_depsgraph_get()
+        cx, cy = region.width / 2, region.height / 2
+        stroke = []
+        for i in range(32):
+            mouse = (cx - 80 + 160 * i / 31, cy)
+            origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
+            direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(
+                region, rv3d, mouse)).normalized()
+            hit, co, _, _ = ob.ray_cast(origin, direction, depsgraph=dg)
+            if not hit:
+                raise RuntimeError(f"Raycast miss at dab {i}")
+            stroke.append(dict(location=tuple(co), mouse=mouse, mouse_event=mouse,
+                               pressure=1.0, size=180.0, time=i * 0.01,
+                               is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
+        before = snapshot("BEFORE")
+        check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
+                       ignore_background_click=False), "First Paint stroke")
+        first = snapshot("FIRST")
+        if first["colors_hash"] == before["colors_hash"]:
+            raise RuntimeError("First Paint stroke did not change colors")
+        check_finished(bpy.ops.sculpt.brush_stroke(stroke=stroke, mode="NORMAL",
+                       ignore_background_click=False), "Second Paint stroke")
+        second = snapshot("SECOND")
+        if second["colors_hash"] == first["colors_hash"]:
+            raise RuntimeError("Second Paint stroke did not change colors")
+        if second["budget_aborts"] != before["budget_aborts"]:
+            raise RuntimeError("Paint aborted")
+        check_finished(bpy.ops.ed.undo(), "Undo second stroke")
+        undone = snapshot("UNDONE")
+        if fingerprint(undone) != fingerprint(first):
+            raise RuntimeError("Undo differs from first stroke checkpoint")
+        check_finished(bpy.ops.ed.redo(), "Redo second stroke")
+        redone = snapshot("REDONE")
+        if fingerprint(redone) != fingerprint(second):
+            raise RuntimeError("Redo differs from second stroke checkpoint")
+        if os.environ.get("BLENDER_PP07B_SPARSE_UNDO_V01") == "1":
+            if second.get("pp07b_undo_indices", 0) <= before.get("pp07b_undo_indices", 0):
+                raise RuntimeError("Sparse Undo route not exercised")
+        report = {"run": run, "status": "COMPLETE", "build": bpy.app.build_hash.decode(),
+                  "before": fingerprint(before), "first": fingerprint(first),
+                  "second": fingerprint(second), "undone": fingerprint(undone),
+                  "redone": fingerprint(redone)}
+        (out / (run + "_undo_report.json")).write_text(json.dumps(report), encoding="utf-8")
+        print("[PP07B_UNDO_PROBE] PASS", flush=True)
+
+def execute():
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        import sys
+        sys.stderr.flush()
+        os._exit(1)
+    bpy.ops.wm.quit_blender()
+    return None
+
+bpy.app.timers.register(execute, first_interval=5.0)
