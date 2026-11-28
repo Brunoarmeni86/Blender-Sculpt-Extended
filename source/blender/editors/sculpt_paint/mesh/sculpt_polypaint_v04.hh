@@ -20,6 +20,7 @@ static uint64_t color_v04_wet_samples=0,color_v04_wet_fallbacks=0,color_v04_wet_
 static uint64_t color_v04_dabs=0,color_v04_aborts=0,color_v04_paint_dabs=0,color_v04_blur_dabs=0,color_v04_smear_dabs=0;
 static uint64_t pp07_compact_dabs=0,pp07_parallel_dabs=0,pp07_direct_grids=0;
 static uint64_t pp07_topology_hits=0,pp07_topology_misses=0;
+static uint64_t pp07b_grid_dabs=0,pp07b_factor_dabs=0,pp07b_stage_grids=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -188,7 +189,66 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(pp01)factor_stream.reserve(std::min(limit,initial_factor_capacity));
   else factors_by_index.reserve(std::min(limit,initial_factor_capacity));
   if(diagnostics)reserve_seconds+=BLI_time_now_seconds()-reserve_start;
-  node_mask.foreach_index([&](int n){
+  const char *parallel_factor_env=std::getenv("BLENDER_PP07B_PARALLEL_FACTORS_V01");
+  const bool parallel_factors=pp01&&density==1.0f&&node_mask.size()>=4&&reserve_hint>=32768&&
+      !ss.cache->automasking&&brush.curve_distance_falloff_preset!=BRUSH_CURVE_CUSTOM&&
+      !BKE_brush_mask_texture_get(&brush,OB_MODE_SCULPT)->tex&&
+      ccg->positions.size()<=std::numeric_limits<int>::max()&&
+      parallel_factor_env&&std::strcmp(parallel_factor_env,"1")==0;
+  if(parallel_factors){
+   const double start=diagnostics?BLI_time_now_seconds():0.0;
+   std::vector<int> work;
+   work.reserve(node_mask.size());
+   node_mask.foreach_index([&](int n){work.push_back(n);});
+   /* Keep at most eight node scratch sets live; preserve node and sample order
+    * on merge, including first-insertion semantics of factor_stream.finalize. */
+   for(size_t begin=0;begin<work.size();){
+    size_t end=begin,bytes=0;
+    while(end<work.size()&&end-begin<8){
+     const size_t count=size_t(nodes[work[end]].grids().size())*low_area;
+     if(count>budget/64){refused=true;break;}
+     const size_t cost=count*64;
+     if(end>begin&&cost>budget-bytes)break;
+     bytes+=cost;++end;
+    }
+    if(refused)break;
+    std::vector<PP01FactorStream> local(end-begin);
+    threading::parallel_for(IndexRange(int64_t(local.size())),1,[&](const IndexRange range){
+     for(const int64_t k:range){
+      const int n=work[begin+size_t(k)];const auto grids=nodes[n].grids();
+      Vector<float3> local_co;Vector<float> local_factors,local_distances;
+      bool contiguous=pp02&&!grids.is_empty();
+      if(contiguous){
+       const int64_t first=grids[0];
+       contiguous=first>=0&&first+grids.size()<=ccg->grids_num;
+       for(int64_t j=1;contiguous&&j<grids.size();++j)contiguous=int64_t(grids[j])==first+j;
+      }
+      Span<float3> co;
+      if(contiguous)co=Span<float3>(ccg->positions).slice(int64_t(grids[0])*low_area,int64_t(grids.size())*low_area);
+      else co=gather_grids_positions(*ccg,grids,local_co);
+      calc_factors_common_grids(depsgraph,brush,ob,co,nodes[n],local_factors,local_distances);
+      auto &stream=local[size_t(k)];
+      stream.reserve(std::min<size_t>(size_t(co.size()),4096));
+      int offset=0;
+      for(const int grid:grids){
+       const int base=grid*low_area;
+       for(int pixel=0;pixel<low_area;++pixel){
+        const float factor=local_factors[offset+pixel];
+        if(factor<=0.f)continue;
+        const float f=std::clamp(factor*strength,0.f,1.f);
+        if(std::isfinite(f)&&f>0.f)stream.emplace_back(base+pixel,f);
+       }
+       offset+=low_area;
+      }
+     }
+    });
+    for(auto &stream:local)factor_stream.insert(factor_stream.end(),stream.begin(),stream.end());
+    begin=end;
+   }
+   if(!refused)++pp07b_factor_dabs;
+   if(diagnostics)factor_seconds+=BLI_time_now_seconds()-start;
+  }
+  else node_mask.foreach_index([&](int n){
    if(refused)return;const auto grids=nodes[n].grids();
    if(uint64_t(grids.size())*low_area>budget/64){refused=true;return;}
    const double gather_start=diagnostics?BLI_time_now_seconds():0.0;
@@ -211,9 +271,15 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    calc_factors_common_grids(depsgraph,brush,ob,co,nodes[n],factors,distances);
    if(diagnostics)factor_seconds+=BLI_time_now_seconds()-factor_start;
    const double index_start=diagnostics?BLI_time_now_seconds():0.0;
-   for(int j=0;j<co.size();j++){
-    if(factors[j]<=0.0f)continue;
-    collect(grids[j/low_area]*low_area+j%low_area,factors[j]);
+   int offset=0;
+   for(const int grid:grids){
+    const int base=grid*low_area;
+    for(int pixel=0;pixel<low_area;++pixel){
+     const float factor=factors[offset+pixel];
+     if(factor<=0.f)continue;
+     collect(base+pixel,factor);
+    }
+    offset+=low_area;
    }
    if(diagnostics)index_seconds+=BLI_time_now_seconds()-index_start;
   });
@@ -374,7 +440,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    };
    calculated=color_local_v04::calculate_paint_grids(factor_stream,low_side,sample,duplicates,
        hidden,paint_transform,grid_sample,grid_hidden,grid_paint_result,limit,execute);
-   if(calculated)++pp07_parallel_dabs;
+   if(calculated){++pp07_parallel_dabs;++pp07b_grid_dabs;}
   }
   else if(parallel_paint){
    const auto interior=[&](int i){
