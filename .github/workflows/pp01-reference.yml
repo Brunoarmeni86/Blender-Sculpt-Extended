@@ -24,7 +24,7 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
           ./pp01
-          g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
+          g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
           ./pp06
       - name: Windows reference
         if: runner.os == 'Windows'
@@ -37,3 +37,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp06_graph_reference.cc /Fe:pp06.exe && pp06.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  sanitizers:
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address,undefined,thread]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            doc/sculpt_extended/tests
+            source/blender/editors/sculpt_paint/mesh
+      - name: PP06 sanitizer
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          g++ -std=c++17 -O1 -g -pthread -fno-omit-frame-pointer -fno-pie -no-pie -fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06_sanitized
+          ./pp06_sanitized
