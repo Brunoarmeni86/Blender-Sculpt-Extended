@@ -5,6 +5,7 @@
 #include "pp06_pre_r6_frozen.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp07_topology.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_project.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_factor_stream_v01.hh"
 #include <iostream>
 namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
@@ -205,6 +206,34 @@ int main(){
          !apply_delta(in_place.data(),delta,0.,4,in_place.data())||
          std::memcmp(out.data(),in_place.data(),sizeof(RGBA))!=0)return 44;
     }
+  }
+  /* PP07 parallel dry Paint: independent interior tasks plus serial seams. */
+  for(int mode=0;mode<8;++mode){
+    blender::ed::sculpt_paint::color::PP01FactorStream factors;
+    for(int i=0;i<65536;++i)if(!(mode&1)||i%11!=0)factors.emplace_back(i,float(i%13+1)/14.f);
+    auto sample=[](int i,RGBA &c){c={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;};
+    auto copies=[](int i){std::vector<int> v;if(i%64==0)v.push_back(i+1);if(i%64==1)v.push_back(i-1);return v;};
+    auto interior=[](int i){return i%64>1;};
+    auto hidden=[&](int i){return (mode&2)&&i%23==0;};
+    auto transform=[&](int,const RGBA &before,float f,RGBA &out){for(int c=0;c<4;++c)out[c]=(mode&4)?before[c]:before[c]*(1-f)+.75f*f;return true;};
+    auto execute=[](size_t count,const auto &fn){
+      std::vector<std::thread> threads;
+      for(size_t t=0;t<4;++t)threads.emplace_back([&,t]{for(size_t k=t;k<count;k+=4)fn(k);});
+      for(auto &t:threads)t.join();
+    };
+    PaintResult legacy,parallel;
+    if(!calculate_paint(factors,sample,copies,hidden,legacy,65536,transform,true)||
+       !calculate_paint_partitioned(factors,sample,copies,hidden,parallel,65536,transform,interior,execute))return 45;
+    if(!parallel.writes.empty()||parallel.deltas.size()!=legacy.deltas.size()||
+       parallel.samples!=legacy.samples||parallel.groups!=legacy.groups)return 46;
+    auto less=[](const auto &a,const auto &b){return a.first<b.first;};
+    std::sort(legacy.deltas.begin(),legacy.deltas.end(),less);
+    std::sort(parallel.deltas.begin(),parallel.deltas.end(),less);
+    if(legacy.deltas!=parallel.deltas)return 47;
+    for(size_t i=1;i<parallel.deltas.size();++i)if(parallel.deltas[i-1].first==parallel.deltas[i].first)return 48;
+    auto invalid_sample=[&](int i,RGBA &c){if(i==2)return false;return sample(i,c);};
+    if(calculate_paint_partitioned(factors,invalid_sample,copies,hidden,parallel,65536,transform,interior,execute))return 49;
+    if(calculate_paint_partitioned(factors,sample,copies,hidden,parallel,1,transform,interior,execute))return 50;
   }
   std::cout<<"PP07_REFERENCE_PASS\n";
   std::cout<<"PP06_REFERENCE_PASS\n";
