@@ -12,6 +12,8 @@
 #include <cstring>
 #include <algorithm>
 #include <mutex>
+#include <cmath>
+#include <cstddef>
 namespace blender::ed::sculpt_paint::color::color_local_v04 {
 using RGBA=std::array<float,4>;
 /* One bounded retained buffer across threads and template instantiations.
@@ -23,6 +25,10 @@ struct GraphScratch {
 inline GraphScratch &graph_scratch() {
   static GraphScratch cache;
   return cache;
+}
+inline size_t bounded_reserve_hint(size_t count,size_t extra,size_t limit) {
+  if(count>=limit)return limit;
+  return count+std::min(extra,limit-count);
 }
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
 struct Result {
@@ -55,7 +61,8 @@ bool calculate_paint(const Influence &influence,
 {
   result=PaintResult{};
   if(influence.size()>max_source)return false;
-  const size_t reserve_hint=std::min(max_source,influence.size()+influence.size()/8+8);
+  for(const auto &entry:influence)if(!std::isfinite(entry.second))return false;
+  const size_t reserve_hint=bounded_reserve_hint(influence.size(),influence.size()/8+8,max_source);
   result.writes.reserve(influence.size());
   std::unordered_set<int> visited;
   visited.max_load_factor(0.7f);
@@ -114,6 +121,7 @@ bool calculate_paint(const Influence &influence,
       for(int c=0;c<4;c++){
         if(!std::isfinite(rgba[c]))return false;
         mean[c]+=rgba[c];
+        if(!std::isfinite(mean[c]))return false;
       }
       result.samples++;
       member_sources.push_back(rgba);
@@ -147,7 +155,8 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
 {
   result=Result{};
   if (influence.size()>max_source) { return false; }
-  const size_t reserve_hint=std::min(max_source,influence.size()+influence.size()/2+8);
+  for(const auto &entry:influence)if(!std::isfinite(entry.second))return false;
+  const size_t reserve_hint=bounded_reserve_hint(influence.size(),influence.size()/2+8,max_source);
   /* Reserve the public map only when needed by the selected storage route. */
   /* PP06.1: keep singleton groups inline. Seam fans retain arbitrary size. */
   const char *pp06_env=std::getenv("BLENDER_PP_DENSE_GRAPH_V01");
@@ -265,6 +274,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       for (int c=0;c<4;c++) {
         if (!std::isfinite(rgba[c])) { return -1; }
         group.mean[c]+=rgba[c];
+        if(!std::isfinite(group.mean[c]))return -1;
       }
       if(contiguous)source_colors.push_back(rgba);else result.source.emplace(i,rgba);
       const auto f=influence.find(i);
@@ -272,6 +282,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       group.protected_sample|=hidden(i);
     }
     for (int c=0;c<4;c++) { group.mean[c]/=float(group.members.size()); }
+    if(groups.size()>=size_t(std::numeric_limits<int>::max()))return -1;
     const int id=int(groups.size());
     for (const int i:group.members) { owner_put(i,id); }
     groups.push_back(std::move(group));return id;
@@ -340,6 +351,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       total_weight+=w;
       for (int c=0;c<3;c++) { sum[c]+=double(groups[n].mean[c])*w; }
     }
+    if (!std::isfinite(total_weight))return false;
     if (total_weight<=0) { continue; }
     RGBA out=groups[id].mean;
     for (int c=0;c<3;c++) {
