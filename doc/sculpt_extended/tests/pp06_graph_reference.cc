@@ -26,6 +26,12 @@ int main(){
     for(int mask=1;mask<32;++mask){
       for(int j=0;j<5;++j)flag(flags[j],mask&(1<<j));
       Result got;if(!run(got))return 3;
+      if(ref.sampled_count!=got.sampled_count)return 5;
+      Result compact;
+      if(!calculate(influence,sample,copies,neighbors,hidden,compact,weight,bool(mode&4),8192,{},true))return 6;
+      if(compact.writes!=ref.writes||compact.sampled_count!=ref.source.size()||compact.groups!=ref.groups)return 7;
+      for(const auto &w:ref.writes){const auto f=compact.source.find(w.first);if(f==compact.source.end()||f->second!=ref.source.at(w.first))return 8;}
+      if((mask&4)&&compact.source.size()!=ref.writes.size())return 9;
       if(ref.source!=got.source||ref.writes!=got.writes||ref.groups!=got.groups){std::cerr<<"Mismatch "<<mode<<" "<<mask<<"\n";return 4;}
     }
   }
