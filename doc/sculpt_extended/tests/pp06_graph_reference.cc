@@ -118,5 +118,34 @@ int main(){
   });
   for(auto &worker:workers)worker.join();
   if(!ok.load())return 23;
+  /* Sparse page saturation, dense promotion, negative and INT_MAX indices. */
+  for(int mode=0;mode<3;++mode){
+    std::unordered_map<int,float> factors;
+    if(mode!=1){
+      for(int i=0;i<128;++i){
+        factors.emplace(i,1.f);
+        factors.emplace(std::numeric_limits<int>::max()-i,1.f);
+      }
+    }
+    if(mode!=0)for(int i=0;i<8300;++i)factors.emplace((1000+i)*256,1.f);
+    factors.emplace(-1,1.f);factors.emplace(-256,1.f);
+    auto sample=[](int i,RGBA &c){c={float(i%17+17)/34.f,0.f,0.f,1.f};return true;};
+    auto copies=[](int){return std::vector<int>{};};
+    auto neighbors=[](int i){return std::vector<int>{i==0?1:0};};
+    auto hidden=[](int){return false;};
+    for(auto f:flags)flag(f,false);
+    flag("BLENDER_PP_ADAPTIVE_OWNER_V01",false);
+    Result ref;
+    if(!calculate(factors,sample,copies,neighbors,hidden,ref,UnitWeight{},true,20000))return 28;
+    for(int variant=0;variant<2;++variant){
+      for(auto f:flags)flag(f,true);
+      flag("BLENDER_PP_ADAPTIVE_OWNER_V01",variant!=0);
+      Result got;
+      if(!calculate(factors,sample,copies,neighbors,hidden,got,UnitWeight{},true,20000))return 29;
+      if(got.source!=ref.source||got.writes!=ref.writes||
+         got.groups!=ref.groups||got.sampled_count!=ref.sampled_count)return 30;
+    }
+  }
+  flag("BLENDER_PP_ADAPTIVE_OWNER_V01",false);
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
