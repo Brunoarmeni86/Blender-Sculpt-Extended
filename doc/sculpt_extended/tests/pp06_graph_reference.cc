@@ -235,6 +235,79 @@ int main(){
     if(calculate_paint_partitioned(factors,invalid_sample,copies,hidden,parallel,65536,transform,interior,execute))return 49;
     if(calculate_paint_partitioned(factors,sample,copies,hidden,parallel,1,transform,interior,execute))return 50;
   }
+  /* PP07B grid-owned parallel Paint: realistic grid boundary pairs,
+   * compare every local delta to the serial kernel, including missing factors. */
+  for(int mode=0;mode<8;++mode){
+    constexpr int side=33,area=side*side,grids=64;
+    blender::ed::sculpt_paint::color::PP01FactorStream factors;
+    for(int i=0;i<area*grids;++i)if(!(mode&1)||i%11!=0)
+      factors.emplace_back(i,float(i%13+1)/14.f);
+    auto sample=[](int i,RGBA &c){if(i<0||i>=area*grids)return false;c={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;};
+    auto copies=[](int i){
+      std::vector<int> v;
+      const int g=i/area,x=i%side;
+      if(x==0&&(g&1))v.push_back(i-area+side-1);
+      if(x==side-1&&!(g&1))v.push_back(i+area-side+1);
+      return v;
+    };
+    auto hidden=[&](int i){return (mode&2)&&i%23==0;};
+    auto transform=[&](int,const RGBA &before,float f,RGBA &out){for(int c=0;c<4;++c)out[c]=(mode&4)?before[c]:before[c]*(1-f)+.75f*f;return true;};
+    auto gs=[&](int g,int local,RGBA &c){return sample(g*area+local,c);};
+    auto gh=[&](int g,int local){return hidden(g*area+local);};
+    auto execute=[](size_t count,const auto &fn){
+      std::vector<std::thread> threads;
+      for(size_t t=0;t<4;++t)threads.emplace_back([&,t]{for(size_t k=t;k<count;k+=4)fn(k);});
+      for(auto &t:threads)t.join();
+    };
+    PaintResult legacy;
+    GridPaintResult grid;
+    if(!calculate_paint(factors,sample,copies,hidden,legacy,area*grids,transform,true)||
+       !calculate_paint_grids(factors,side,sample,copies,hidden,transform,gs,gh,grid,area*grids,execute))return 51;
+    if(grid.samples!=legacy.samples||grid.groups!=legacy.groups||grid.changed!=legacy.deltas.size())return 52;
+    std::vector<std::pair<int,RGBA>> flat;
+    for(const auto &g:grid.grids)for(const auto &d:g.deltas)flat.emplace_back(g.index*area+d.first,d.second);
+    flat.insert(flat.end(),grid.boundary.deltas.begin(),grid.boundary.deltas.end());
+    auto less=[](const auto &a,const auto &b){return a.first<b.first;};
+    std::sort(flat.begin(),flat.end(),less);std::sort(legacy.deltas.begin(),legacy.deltas.end(),less);
+    if(flat!=legacy.deltas)return 53;
+    if(calculate_paint_grids(factors,side,sample,copies,hidden,transform,gs,gh,grid,1,execute))return 54;
+    auto bad_sample=[&](int g,int local,RGBA &c){return g==0&&local==34?false:gs(g,local,c);};
+    if(calculate_paint_grids(factors,side,sample,copies,hidden,transform,bad_sample,gh,grid,area*grids,execute))return 55;
+  }
+  {
+    using namespace blender::ed::sculpt_paint::color::color_project_v04;
+    float source[9*9][4],patch[9*9][4];
+    for(int i=0;i<81;++i)for(int c=0;c<4;++c)source[i][c]=float(i+c)/100.f;
+    std::vector<std::pair<int,RGBA>> points{{20,{.1f,0.f,-.02f,0.f}},{40,{0.f,.2f,0.f,-.01f}}};
+    for(bool tight:{false,true}){
+      Bounds b;
+      if(!affected_bounds(9,9,points,b,tight))return 56;
+      if(tight&&(b.x0!=2||b.y0!=2||b.x1!=4||b.y1!=4))return 57;
+      if(!stage_direct_patch(source,9,b,points,patch))return 58;
+      int width=b.x1-b.x0+1;
+      for(int y=b.y0;y<=b.y1;++y)for(int x=b.x0;x<=b.x1;++x){
+        float expected[4];std::memcpy(expected,source[y*9+x],sizeof(expected));
+        for(const auto &p:points)if(p.first==y*9+x){
+          double d[4];for(int c=0;c<4;++c)d[c]=double(p.second[c]);
+          if(!apply_delta(expected,d,0.,4,expected))return 59;
+        }
+        if(std::memcmp(expected,patch[(y-b.y0)*width+x-b.x0],sizeof(expected)))return 60;
+      }
+    }
+    Bounds invalid{0,0,9,8};
+    if(stage_direct_patch(source,9,invalid,points,patch))return 61;
+    Bounds valid{0,0,8,8};
+    source[20][0]=std::numeric_limits<float>::quiet_NaN();
+    if(stage_direct_patch(source,9,valid,points,patch))return 62;
+  }
+  {
+    using Cache=blender::ed::sculpt_paint::color::PP07TopologyCache<std::vector<int>>;
+    Cache cache;int token=0,calls=0;cache.bind(&token,33,64);
+    auto load=[&](int i){++calls;return Cache::Entry{{i+1},{i-1,i+1}};};
+    if(cache.get_duplicates(17,load)!=std::vector<int>{18}||
+       cache.get_neighbors(17,load)!=std::vector<int>{16,18}||calls!=1)return 63;
+  }
+  std::cout<<"PP07B_REFERENCE_PASS\n";
   std::cout<<"PP07_REFERENCE_PASS\n";
   std::cout<<"PP06_REFERENCE_PASS\n";
 }
