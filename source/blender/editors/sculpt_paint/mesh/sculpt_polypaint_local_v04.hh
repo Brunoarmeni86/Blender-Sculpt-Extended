@@ -8,6 +8,9 @@
 #include <vector>
 #include <limits>
 #include <functional>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
 namespace blender::ed::sculpt_paint::color::color_local_v04 {
 using RGBA=std::array<float,4>;
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
@@ -134,8 +137,28 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   if (influence.size()>max_source) { return false; }
   const size_t reserve_hint=std::min(max_source,influence.size()+influence.size()/2+8);
   result.source.reserve(reserve_hint);
+  /* PP06.1: keep singleton groups inline. Seam fans retain arbitrary size. */
+  const char *pp06_env=std::getenv("BLENDER_PP_DENSE_GRAPH_V01");
+  const bool pp06=pp06_env&&std::strcmp(pp06_env,"1")==0;
+  struct Members {
+    int first=0;
+    bool inline_single=false;
+    std::vector<int> heap;
+    size_t size() const { return inline_single?1:heap.size(); }
+    int *begin() { return inline_single?&first:heap.data(); }
+    int *end() { return inline_single?&first+1:heap.data()+heap.size(); }
+    int front() const { return inline_single?first:heap.front(); }
+    int operator[](size_t i) const { return inline_single?first:heap[i]; }
+    void push_back(int value) {
+      if(inline_single){heap.push_back(first);inline_single=false;}
+      heap.push_back(value);
+    }
+    void init(int value,bool compact) {
+      if(compact){first=value;inline_single=true;}else{heap.push_back(value);}
+    }
+  };
   struct Group {
-    std::vector<int> members;
+    Members members;
     RGBA mean{};
     float factor=1.0f;
     bool protected_sample=false;
@@ -147,7 +170,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   auto get_group=[&](const int first)->int {
     auto found=owner.find(first);
     if (found!=owner.end()) { return found->second; }
-    Group group;group.members.push_back(first);
+    Group group;group.members.init(first,pp06);
     /* CCG duplicate fans are small. Close transitively, then sort so arithmetic
      * uses the same physical-index order as the full-mesh reference. */
     for (size_t k=0;k<group.members.size();k++) {
