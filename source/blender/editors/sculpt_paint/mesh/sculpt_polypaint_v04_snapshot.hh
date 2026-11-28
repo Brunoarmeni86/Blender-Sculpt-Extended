@@ -30,7 +30,8 @@ struct ColorMasterSnapshotV04 {
  size_t memory_bytes() const {
   size_t bytes=sizeof(*this)+grid_to_saved.as_span().size_in_bytes()+saved.as_span().size_in_bytes();
   for(const Entry &entry:saved){
-   bytes+=sizeof(Item)+size_t(entry.item->grid.totcolor)*sizeof(float[4]);
+   bytes+=sizeof(Item);
+   if(entry.item->grid.colors)bytes+=size_t(entry.item->grid.totcolor)*sizeof(float[4]);
    bytes+=(entry.captured.size()+7)/8+entry.pixels.as_span().size_in_bytes();
   }
   return bytes;
@@ -44,11 +45,8 @@ struct ColorMasterSnapshotV04 {
   if(level!=mmd.sculpt_color_level||corners!=mmd.sculpt_color_grids_num||attribute!=mmd.sculpt_color_attribute)return false;
   return true;
  }
- bool capture_region(MultiresModifierData &mmd,const int g,const int x0,const int y0,
-                     const int width,const int height){
-  if(!ensure_header(mmd)||g<0||g>=corners||width<1||height<1)return false;
-  const int side=bke::subdiv::grid_size_from_level(level);
-  if(x0<0||y0<0||x0+width>side||y0+height>side)return false;
+ /* Header and grid bounds have already been checked by the capture route. */
+ Entry *ensure_grid(MultiresModifierData &mmd,const int g,const int side){
   int entry_index=grid_to_saved[g];
   if(entry_index==-1){
    Entry entry;entry.grid_index=g;entry.item=std::make_unique<Item>();
@@ -56,20 +54,46 @@ struct ColorMasterSnapshotV04 {
    const auto &live=mmd.sculpt_color_grids[g];
    if(!live.colors){entry.full_exchange=true;}
    else{
-    if(live.level!=level||live.totcolor!=side*side)return false;
+    if(live.level!=level||live.totcolor!=side*side)return nullptr;
     entry.captured.resize(live.totcolor,false);
    }
    entry_index=saved.size();grid_to_saved[g]=entry_index;saved.append(std::move(entry));
   }
   Entry &entry=saved[entry_index];
-  if(entry.full_exchange)return true;
-  auto &live=mmd.sculpt_color_grids[g];
-  if(!live.colors||live.level!=level||live.totcolor!=side*side)return false;
-  for(int y=y0;y<y0+height;y++)for(int x=x0;x<x0+width;x++){
-   const int i=y*side+x;if(entry.captured[i])continue;
-   Entry::Pixel pixel;pixel.index=i;std::memcpy(pixel.color,live.colors[i],sizeof(pixel.color));
-   entry.pixels.append(pixel);entry.captured[i].set();
-  }
+  const auto &live=mmd.sculpt_color_grids[g];
+  if(!entry.full_exchange&&(!live.colors||live.level!=level||live.totcolor!=side*side))return nullptr;
+  return &entry;
+ }
+ static void capture_pixel(Entry &entry,const MultiresColorGrid &live,const int i){
+  if(entry.captured[i])return;
+  Entry::Pixel pixel;pixel.index=i;std::memcpy(pixel.color,live.colors[i],sizeof(pixel.color));
+  entry.pixels.append(pixel);entry.captured[i].set();
+ }
+ bool capture_region(MultiresModifierData &mmd,const int g,const int x0,const int y0,
+                     const int width,const int height){
+  if(!ensure_header(mmd)||g<0||g>=corners||width<1||height<1)return false;
+  const int side=bke::subdiv::grid_size_from_level(level);
+  if(x0<0||y0<0||width>side||height>side||x0>side-width||y0>side-height)return false;
+  Entry *entry=ensure_grid(mmd,g,side);
+  if(!entry)return false;
+  if(entry->full_exchange)return true;
+  const auto &live=mmd.sculpt_color_grids[g];
+  for(int y=y0;y<y0+height;y++)for(int x=x0;x<x0+width;x++)
+   capture_pixel(*entry,live,y*side+x);
+  return true;
+ }
+ /* Equal-level direct projection only: capture exactly the delta indices,
+  * not the unchanged rectangle. The captured bitmap still deduplicates
+  * repeated dabs throughout the undo step. Cold grids retain full exchange. */
+ bool capture_indices(MultiresModifierData &mmd,const int g,const int *indices,const size_t count){
+  if(!ensure_header(mmd)||g<0||g>=corners||!indices||count==0)return false;
+  const int side=bke::subdiv::grid_size_from_level(level),area=side*side;
+  for(size_t k=0;k<count;++k)if(indices[k]<0||indices[k]>=area)return false;
+  Entry *entry=ensure_grid(mmd,g,side);
+  if(!entry)return false;
+  if(entry->full_exchange)return true;
+  const auto &live=mmd.sculpt_color_grids[g];
+  for(size_t k=0;k<count;++k)capture_pixel(*entry,live,indices[k]);
   return true;
  }
  bool exchange(MultiresModifierData &mmd){
