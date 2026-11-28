@@ -1,0 +1,123 @@
+# PP07 V7 native benchmark launcher. All PP01-PP06 flags fixed ON.
+param(
+    [string]$Root = 'C:\BlenderDev',
+    [string]$Exe = '',
+    [string]$Replay = '',
+    [string]$Fixture = '',
+    [string[]]$Configurations = @('OFF','ON'),
+    [ValidateRange(1,10)][int]$Repetitions = 3,
+    [switch]$Profile
+)
+$ErrorActionPreference = 'Stop'
+if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp07\blender.exe' }
+if (!$Replay) { $Replay = Join-Path $Root 'test_polypaint_pp05_v4.py' }
+if (!$Fixture) { $Fixture = Join-Path $Root 'PP05_HR_FIXTURE.blend' }
+$required = @($Exe,$Replay,$Fixture)
+foreach ($mode in $Configurations) {
+    if ($mode -notin @('OFF','ON','COMPACT','PARALLEL','TOPOLOGY','DIRECT')) { throw "Unknown configuration: $mode" }
+}
+if (($Configurations | Select-Object -Unique).Count -ne $Configurations.Count) { throw 'Duplicate configurations' }
+foreach ($p in $required) {
+    if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing input: $p" }
+}
+$runRoot = Join-Path $Root ('PP07_V7_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+New-Item -ItemType Directory -Path $runRoot | Out-Null
+$fixed = @(
+    'BLENDER_SCULPT_POLYPAINT_V04',
+    'BLENDER_SCULPT_POLYPAINT_BLUR_V01',
+    'BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE',
+    'BLENDER_SCULPT_POLYPAINT_CPU',
+    'BLENDER_PP_FACTOR_STREAM_V01',
+    'BLENDER_PP_DIRECT_GRID_V01',
+    'BLENDER_PP_DELTA_RUN_V01',
+    'BLENDER_PP_FACTOR_CACHE_V01',
+    'BLENDER_PP_INTERIOR_NEIGHBORS_V01'
+)
+$graph = @(
+    'BLENDER_PP_DENSE_GRAPH_V01',
+    'BLENDER_PP_PAGED_OWNER_V01',
+    'BLENDER_PP_CONTIGUOUS_SOURCE_V01',
+    'BLENDER_PP_REUSE_ADJACENCY_V01',
+    'BLENDER_PP_GRAPH_SCRATCH_V01',
+    'BLENDER_PP_GRAPH_DELTA_STREAM_V01',
+    'BLENDER_PP_ADAPTIVE_OWNER_V01'
+)
+$pp07 = @(
+    'BLENDER_PP07_PAINT_DELTA_V01',
+    'BLENDER_PP07_PARALLEL_PAINT_V01',
+    'BLENDER_PP07_TOPOLOGY_V01',
+    'BLENDER_PP07_DIRECT_PROJECT_V01'
+)
+$envNames = $fixed + $graph + $pp07 + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','PP_OUT','PP_RUN')
+$saved = @{}
+foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
+    foreach ($flagName in $pp07) { [Environment]::SetEnvironmentVariable($flagName,'0','Process') }
+    $enabled = switch ($Mode) {
+        'ON' { $pp07 }
+        'COMPACT' { $pp07[0] }
+        'PARALLEL' { $pp07[0]; $pp07[1] }
+        'TOPOLOGY' { $pp07[2] }
+        'DIRECT' { $pp07[3] }
+    }
+    foreach ($flagName in $enabled) { [Environment]::SetEnvironmentVariable($flagName,'1','Process') }
+    $dir = Join-Path $runRoot $RunName
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $env:PP_OUT = $dir
+    $env:PP_RUN = $RunName
+    $actualFlags = [ordered]@{}
+    foreach ($flagName in ($fixed + $graph + $pp07 + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'))) {
+        $actualFlags[$flagName] = [Environment]::GetEnvironmentVariable($flagName,'Process')
+    }
+    $actualFlags | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'flags.json') -Encoding UTF8
+    $processArgs = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $Replay + '"'))
+    Write-Host "Running $RunName ($Mode)"
+    $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -PassThru
+    $peakWorking = [int64]0
+    $peakPrivate = [int64]0
+    $samples = 0
+    while (!$p.HasExited) {
+        try {
+            $p.Refresh()
+            $peakWorking = [Math]::Max($peakWorking,[int64]$p.PeakWorkingSet64)
+            $peakPrivate = [Math]::Max($peakPrivate,[int64]$p.PrivateMemorySize64)
+            $samples++
+        } catch {}
+        Start-Sleep -Milliseconds 500
+    }
+    $p.WaitForExit()
+    [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'memory.json') -Encoding UTF8
+    if ($p.ExitCode -ne 0) { throw "$RunName failed: exit $($p.ExitCode); see $dir" }
+    $reports = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File | ForEach-Object {
+        try { $obj = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json; if ($obj.status -eq 'COMPLETE') { $_.FullName } } catch {}
+    })
+    if ($reports.Count -ne 1) { throw "${RunName}: expected exactly one COMPLETE replay report; found $($reports.Count)" }
+    Start-Sleep -Seconds 5
+}
+try {
+    foreach ($flagName in ($fixed + $graph)) { [Environment]::SetEnvironmentVariable($flagName,'1','Process') }
+    $env:BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS = if ($Profile) { '1' } else { '0' }
+    $meta = [ordered]@{
+        fixture = (Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash
+        replay = (Get-FileHash -LiteralPath $Replay -Algorithm SHA256).Hash
+        current = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+        fixed_flags = $fixed
+        graph_flags = $graph
+        pp07_flags = $pp07
+        configurations = $Configurations
+        repetitions = $Repetitions
+        profile = [bool]$Profile
+        note = 'PP01-PP06 fixed ON. Current OFF is not an older binary baseline; singleton refactor is unconditional. Profile runs are not latency baselines.'
+    }
+    $meta | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runRoot 'manifest.json') -Encoding UTF8
+    for ($rep=1; $rep -le $Repetitions; $rep++) {
+        $order = @($Configurations)
+        if ($rep % 2 -eq 0) { [array]::Reverse($order) }
+        foreach ($mode in $order) { Run-PP ("${mode}_${rep}") $Exe $mode }
+    }
+    Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath ($runRoot + '.zip')
+    Write-Host "Results: $runRoot.zip"
+} finally {
+    foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+}
