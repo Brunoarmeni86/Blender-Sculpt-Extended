@@ -6,7 +6,8 @@ param(
     [string]$Fixture = '',
     [string[]]$Configurations = @('OFF','ON'),
     [ValidateRange(1,10)][int]$Repetitions = 3,
-    [switch]$Profile
+    [switch]$Profile,
+    [switch]$NoMemory
 )
 $ErrorActionPreference = 'Stop'
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp07\blender.exe' }
@@ -72,23 +73,32 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $actualFlags | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'flags.json') -Encoding UTF8
     $processArgs = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $Replay + '"'))
     Write-Host "Running $RunName ($Mode)"
-    $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -PassThru
     $peakWorking = [int64]0
     $peakPrivate = [int64]0
     $samples = 0
-    while (!$p.HasExited) {
-        try {
-            $p.Refresh()
-            $peakWorking = [Math]::Max($peakWorking,[int64]$p.PeakWorkingSet64)
-            $peakPrivate = [Math]::Max($peakPrivate,[int64]$p.PrivateMemorySize64)
-            $samples++
-        } catch {}
-        Start-Sleep -Milliseconds 500
+    if ($NoMemory) {
+        $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
+    } else {
+        $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -PassThru
+        # Keep the native process handle open before polling; otherwise Windows
+        # PowerShell can lose access to ExitCode after the process has terminated.
+        $null = $p.Handle
+        while (!$p.WaitForExit(500)) {
+            try {
+                $p.Refresh()
+                $peakWorking = [Math]::Max($peakWorking,[int64]$p.PeakWorkingSet64)
+                $peakPrivate = [Math]::Max($peakPrivate,[int64]$p.PrivateMemorySize64)
+                $samples++
+            } catch {}
+        }
+        $p.WaitForExit()
     }
-    $p.WaitForExit()
-    [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500} |
+    $exitCode = $p.ExitCode
+    $p.Dispose()
+    [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500;memory_monitoring=(-not [bool]$NoMemory);exit_code=$exitCode} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'memory.json') -Encoding UTF8
-    if ($p.ExitCode -ne 0) { throw "$RunName failed: exit $($p.ExitCode); see $dir" }
+    if ($null -eq $exitCode) { throw "$RunName exit code unavailable; inspect $dir and retry with -NoMemory" }
+    if ($exitCode -ne 0) { throw "$RunName failed: exit $exitCode; see $dir" }
     $reports = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File | ForEach-Object {
         try { $obj = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json; if ($obj.status -eq 'COMPLETE') { $_.FullName } } catch {}
     })
@@ -108,6 +118,7 @@ try {
         configurations = $Configurations
         repetitions = $Repetitions
         profile = [bool]$Profile
+        memory_monitoring = (-not [bool]$NoMemory)
         note = 'PP01-PP06 fixed ON. Current OFF is not an older binary baseline; singleton refactor is unconditional. Profile runs are not latency baselines.'
     }
     $meta | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runRoot 'manifest.json') -Encoding UTF8
