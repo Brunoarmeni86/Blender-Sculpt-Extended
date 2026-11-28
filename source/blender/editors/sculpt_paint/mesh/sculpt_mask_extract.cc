@@ -304,7 +304,7 @@ static wmOperatorStatus paint_mask_extract_invoke(bContext *C, wmOperator *op, c
                              IFACE_("Create Mesh From Paint Mask"), IFACE_("Extract"));
 }
 
-static void paint_mask_extract_ui(bContext *C, wmOperator *op)
+static void paint_mask_extract_ui(bContext * /*C*/, wmOperator *op)
 {
   ui::Layout &layout = *op->layout;
   layout.use_property_split_set(true);
