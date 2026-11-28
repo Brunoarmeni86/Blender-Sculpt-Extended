@@ -253,13 +253,13 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   for(const auto &v:adj.duplicates())out.append(v.to_index(key));return out;};
  const char *pp05_env=std::getenv("BLENDER_PP_INTERIOR_NEIGHBORS_V01");
  const bool pp05=!paint&&!cage&&pp05_env&&std::strcmp(pp05_env,"1")==0;
- auto neighbors=[&](int i){std::vector<int> out;
+ auto neighbors=[&](int i){Vector<int,8> out;
  if(pp05){
   const int local=i%low_area,x=local%low_side,y=local/low_side;
   if(x>0&&y>0&&x<low_side-1&&y<low_side-1){
-   return std::vector<int>{i-low_side,i+low_side,i-1,i+1};
+   out.append(i-low_side);out.append(i+low_side);out.append(i-1);out.append(i+1);return out;
   }
- }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.push_back(v);}else{SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.push_back(v.to_index(key));}return out;};
+ }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
  auto weight=[&](int i,int j){if(!smear)return 1.;float3 motion=drag;
   if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_PINCH)motion=ss.cache->location_symm-position(i);
