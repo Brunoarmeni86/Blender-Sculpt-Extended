@@ -1706,7 +1706,7 @@ static bool reference_symmetry_read(const Depsgraph &depsgraph,
 
 /* A bounded ordered composition: custom reference first, object-local second. */
 static bool reference_combined_passes(Object &object, const float4x4 &frame,
-                                     const Sculpt &sd, const Brush &brush,
+                                     const Sculpt & /*sd*/, const Brush & /*brush*/,
                                      bool &combined, Vector<float4x4> &passes,
                                      ReportList *reports)
 {
