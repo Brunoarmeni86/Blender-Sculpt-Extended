@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdlib>
 #include <cstring>
+#include <cstddef>
 namespace blender {
 struct MultiresModifierData;struct Object;struct bContext;struct wmOperator;
 }
@@ -19,5 +20,6 @@ bool remove_attribute_full_v04(bContext *C,wmOperator *op,const char *name);
 namespace undo {
 bool capture_color_master_region_v04(
     Object &object, int grid, int x, int y, int width, int height);
+bool capture_color_master_indices_v04(Object &object,int grid,const int *indices,std::size_t count);
 }
 }
