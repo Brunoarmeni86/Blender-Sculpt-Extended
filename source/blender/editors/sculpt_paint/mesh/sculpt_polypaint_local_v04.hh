@@ -210,8 +210,14 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
    * Keep the original map as fallback for negative or widely scattered IDs. */
   const char *page_env=std::getenv("BLENDER_PP_PAGED_OWNER_V01");
   const bool paged=page_env&&std::strcmp(page_env,"1")==0;
+  const char *adaptive_env=std::getenv("BLENDER_PP_ADAPTIVE_OWNER_V01");
+  const bool adaptive=paged&&adaptive_env&&std::strcmp(adaptive_env,"1")==0;
   constexpr int page_size=256;
   constexpr size_t max_pages=8192;
+  constexpr size_t max_pending_pages=8192;
+  constexpr int promote_count=48;
+  /* Sparse entries remain authoritative until the whole page is migrated. */
+  std::unordered_map<int,int> pending_pages;
   std::unordered_map<int,std::array<int,page_size>> pages;
   groups.reserve(influence.size());
   if(!paged)owner.reserve(reserve_hint);
@@ -235,6 +241,29 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       const int key=i/page_size;
       if(cached_slots&&cached_page==key){(*cached_slots)[i%page_size]=id;return;}
       auto p=pages.find(key);
+      if(adaptive&&p==pages.end()){
+        const auto inserted=owner.emplace(i,id);
+        if(!inserted.second||pages.size()>=max_pages)return;
+        auto pending=pending_pages.find(key);
+        if(pending==pending_pages.end()){
+          if(pending_pages.size()>=max_pending_pages)return;
+          pending=pending_pages.emplace(key,0).first;
+        }
+        if(++pending->second<promote_count)return;
+        p=pages.try_emplace(key).first;
+        p->second.fill(-1);
+        const int base=key*page_size;
+        for(int slot=0;slot<page_size;++slot){
+          const auto old=owner.find(base+slot);
+          if(old!=owner.end()){
+            p->second[slot]=old->second;
+            owner.erase(old);
+          }
+        }
+        pending_pages.erase(pending);
+        cached_page=key;cached_slots=&p->second;
+        return;
+      }
       if(p==pages.end()&&pages.size()<max_pages){
         p=pages.try_emplace(i/page_size).first;
         p->second.fill(-1);
