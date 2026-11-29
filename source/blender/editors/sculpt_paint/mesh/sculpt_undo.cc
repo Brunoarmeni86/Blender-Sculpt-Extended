@@ -39,6 +39,7 @@
 
 #include <limits>
 #include <mutex>
+#include <vector>
 #include "BLI_set.hh"
 #include <zstd.h>
 
@@ -160,6 +161,28 @@ namespace ed::sculpt_paint::undo {
 
 #define NO_ACTIVE_LAYER bke::AttrDomain::Auto
 
+/* FS17: preserve the retained master's uniform/dense representation.
+ * Ownership is exclusive: the snapshot copies dense input once and exchanges
+ * descriptors with the live master on Undo/Redo, without allocating. */
+struct FaceSetGridUndoV17 {
+  std::vector<MultiresFaceSetGrid> grids;
+  FaceSetGridUndoV17() = default;
+  FaceSetGridUndoV17(const FaceSetGridUndoV17 &) = delete;
+  FaceSetGridUndoV17 &operator=(const FaceSetGridUndoV17 &) = delete;
+  ~FaceSetGridUndoV17()
+  {
+    for (auto &grid : grids) { MEM_SAFE_DELETE(grid.ids); }
+  }
+  size_t memory_bytes() const
+  {
+    size_t bytes = sizeof(*this) + grids.capacity() * sizeof(MultiresFaceSetGrid);
+    for (const auto &grid : grids) {
+      if (grid.ids) { bytes += size_t(grid.totid) * sizeof(int); }
+    }
+    return bytes;
+  }
+};
+
 struct Node {
   Array<float3, 0> position;
   Array<float3, 0> orig_position;
@@ -209,6 +232,7 @@ struct Node {
 
   /* High-resolution Multires Face Set master values for this undo node's grids. */
   Array<int, 0> grid_face_sets;
+  std::unique_ptr<FaceSetGridUndoV17> grid_face_sets_v17;
   int grid_face_set_side = 0;
 
   Vector<int> face_indices;
@@ -779,6 +803,13 @@ size_t step_memory_size_get(UndoStep *step)
   const SculptUndoStep *sculpt_step = reinterpret_cast<const SculptUndoStep *>(step);
   const StepData &data = sculpt_step->data;
   size_t size = undo_memory_add(data.undo_size, sculpt_metadata_memory_size(data));
+  /* Pointer exchange changes snapshot density. Count current retained bytes,
+   * not the stale capture-time payload in data.undo_size. */
+  for (const auto &node : data.nodes) {
+    if (node->grid_face_sets_v17) {
+      size = undo_memory_add(size, node->grid_face_sets_v17->memory_bytes());
+    }
+  }
   if (data.position_step_storage) {
     size = undo_memory_add(size, data.position_step_storage->memory_size_get());
   }
@@ -1392,9 +1423,13 @@ static bool restore_face_sets_grids(Object &object, Node &unode)
   }
   const int area = unode.grid_face_set_side * unode.grid_face_set_side;
   /* The snapshot uses the retained master side, not the live Sculpt Level. */
-  if (unode.grid_face_sets.size() != unode.grids.size() * area ||
-      bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level) != unode.grid_face_set_side)
-  {
+  if (bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level) !=
+      unode.grid_face_set_side) {
+    return false;
+  }
+  if (unode.grid_face_sets_v17 ?
+          int64_t(unode.grid_face_sets_v17->grids.size()) != unode.grids.size() :
+          unode.grid_face_sets.size() != int64_t(unode.grids.size()) * area) {
     return false;
   }
 
@@ -1407,6 +1442,17 @@ static bool restore_face_sets_grids(Object &object, Node &unode)
         (stored.ids ? stored.totid != area : stored.totid != 0)) {
       return false;
     }
+  }
+  if (unode.grid_face_sets_v17) {
+    auto &saved = unode.grid_face_sets_v17->grids;
+    for (const auto &grid : saved) {
+      if (grid.level != mmd->sculpt_face_set_level ||
+          (grid.ids ? grid.totid != area : grid.totid != 0)) { return false; }
+    }
+    for (const int i : unode.grids.index_range()) {
+      std::swap(saved[i], mmd->sculpt_face_set_grids[unode.grids[i]]);
+    }
+    return !saved.empty();
   }
   bool modified = false;
   for (const int i : unode.grids.index_range()) {
@@ -3651,9 +3697,41 @@ static void fill_node_data_grids(const Object &object,
       {
         unode.grid_face_set_side = bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
         const int master_area = unode.grid_face_set_side * unode.grid_face_set_side;
-        unode.grid_face_sets.reinitialize(unode.grids.size() * master_area);
+        const char *compact = std::getenv("BLENDER_MULTIRES_FACESETS_COMPACT_UNDO_V17");
+        if (compact && compact[0] == '1' && compact[1] == '\0') {
+          bool valid = true;
+          for (const int grid : unode.grids) {
+            if (grid < 0 || grid >= mmd->sculpt_face_set_grids_num) {
+              valid = false;
+              break;
+            }
+            const auto &stored = mmd->sculpt_face_set_grids[grid];
+            if (stored.level != mmd->sculpt_face_set_level ||
+                (stored.ids ? stored.totid != master_area : stored.totid != 0)) {
+              valid = false;
+              break;
+            }
+          }
+          if (valid) {
+            auto snapshot = std::make_unique<FaceSetGridUndoV17>();
+            snapshot->grids.resize(unode.grids.size());
+            for (const int i : unode.grids.index_range()) {
+              const auto &stored = mmd->sculpt_face_set_grids[unode.grids[i]];
+              auto &saved = snapshot->grids[i];
+              saved = stored;
+              saved.ids = nullptr;
+              if (stored.ids) {
+                saved.ids = MEM_new_array_uninitialized<int>(master_area, "HR compact Face Set Undo");
+                std::copy_n(stored.ids, master_area, saved.ids);
+              }
+            }
+            unode.grid_face_sets_v17 = std::move(snapshot);
+            break;
+          }
+        }
+        unode.grid_face_sets.reinitialize(int64_t(unode.grids.size()) * master_area);
 
-        int offset = 0;
+        int64_t offset = 0;
         for (const int grid : unode.grids) {
           const int *ids = bke::multires_layers::faceset_grid(*mmd, grid);
           const MultiresFaceSetGrid &stored = mmd->sculpt_face_set_grids[grid];
