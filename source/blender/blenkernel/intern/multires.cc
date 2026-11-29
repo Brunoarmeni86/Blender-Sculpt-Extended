@@ -3019,6 +3019,52 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   return true;
 }
 
+bool multires_flush_visibility_for_extract(Object &object)
+{
+  SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg) { return false; }
+  SubdivCCG &ccg = *ss->subdiv_ccg;
+  if (!ccg.dirty.hidden) { return true; }
+  auto *pbvh = bke::object::pbvh_get(object);
+  if (ccg.dirty.coords || !ss->multires_modifier || !pbvh ||
+      pbvh->type() != bke::pbvh::Type::Grids) { return false; }
+  MultiresModifierData *mmd = nullptr;
+  for (ModifierData &md : object.modifiers) {
+    if (&md == &ss->multires_modifier->modifier && md.type == eModifierType_Multires) {
+      mmd = reinterpret_cast<MultiresModifierData *>(&md);
+      break;
+    }
+  }
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (!mmd || !bke::facesets_visibility_rc2::layout(mesh, *mmd) ||
+      ccg.grids_num != mesh.corners_num || ccg.grid_size < 2 ||
+      ccg.grid_area != ccg.grid_size * ccg.grid_size ||
+      ccg.level != mmd->sculptlvl ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != ccg.grid_area))) { return false; }
+  const int high = (1 << (mmd->totlvl - 1)) + 1;
+  /* The legacy path is proven only at the retained top level. RC2 already
+   * defines the lower-level delta import policy. Never guess coarse semantics. */
+  if (ccg.grid_size > high || (high - 1) % (ccg.grid_size - 1) ||
+      (ccg.grid_size != high && !bke::facesets_visibility_rc2::enabled())) {
+    return false;
+  }
+  multires_sculpt_changes_sync(*ss, *pbvh, ccg);
+  if (ss->change_set.topology_changed) { return false; }
+  if (ccg.dirty.masks) {
+    const BitVector<> *subset = ss->change_set.masks_full ? nullptr : &ss->change_set.mask_grids;
+    if (!multires_flush_mask_updates_impl(ccg, mesh, mmd->totlvl, subset)) { return false; }
+    ccg.dirty.masks = false;
+  }
+  if (!bke::facesets_visibility_rc2::import_native(mesh, *mmd, &ccg, 0)) { return false; }
+  ccg.dirty.hidden = false;
+  multires_sculpt_changes_clear(*ss, *pbvh);
+  std::printf("[HR_EXTRACT_VISIBILITY_FLUSH] level=%d top=%d reshape=0\n", ccg.level, mmd->totlvl);
+  std::fflush(stdout);
+  return true;
+}
+
 /* Mask brushes publish their own domain before a later level/geometry change.
  * Native fill/invert tools keep the absolute replacement path. */
 bool multires_flush_mask_brush_updates(Object &object)
