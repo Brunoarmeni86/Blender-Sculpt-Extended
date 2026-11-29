@@ -17,9 +17,11 @@
 
 #include "DNA_brush_types.h"
 #include "DNA_mesh_types.h"
+#include "DNA_modifier_types.h"
 
 #include "BKE_colortools.hh"
 #include "BKE_object_types.hh"
+#include "BKE_multires_sculpt_layers.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -39,6 +41,7 @@
 #include "bmesh.hh"
 
 #include <cmath>
+#include <cstdlib>
 
 namespace blender::ed::sculpt_paint::auto_mask {
 const Cache *active_cache_get(const SculptSession &ss)
@@ -856,6 +859,84 @@ void calc_face_factors(const Depsgraph &depsgraph,
   }
 }
 
+/* HR Face Set automasking uses the same categorical master as drawing and
+ * extraction. No extra per-sample ID array, and no coarse-face fallback
+ * for a valid retained grid. The opt-in is shared by cached and live paths. */
+static const MultiresModifierData *hr_automask_master(const Object &object)
+{
+  const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_AUTOMASK_V17");
+  if (!flag || flag[0] != '1' || flag[1] != '\0' ||
+      !bke::multires_layers::faceset_high_resolution_enabled()) {
+    return nullptr;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_modifier) { return nullptr; }
+  const auto *mmd = ss->multires_modifier;
+  if (!mmd->sculpt_face_set_grids ||
+      mmd->sculpt_face_set_grids_num != ss->subdiv_ccg->grids_num ||
+      mmd->sculpt_face_set_level < 1 || mmd->sculpt_face_set_level > 13 ||
+      ss->subdiv_ccg->grid_size < 2) {
+    return nullptr;
+  }
+  return mmd;
+}
+
+static int hr_automask_id(const MultiresModifierData &mmd,
+                          const CCGKey &key, const int grid, const int offset)
+{
+  const auto &stored = mmd.sculpt_face_set_grids[grid];
+  if (!stored.ids) { return stored.uniform_id; }
+  if (stored.level == key.level && stored.level == mmd.sculpt_face_set_level &&
+      stored.totid == key.grid_area) {
+    return stored.ids[offset];
+  }
+  return bke::multires_layers::faceset_sample(
+      mmd, grid, float(offset % key.grid_size) / float(key.grid_size - 1),
+      float(offset / key.grid_size) / float(key.grid_size - 1), face_set_none_id);
+}
+
+static int automask_active_face_set(const Object &object)
+{
+  if (const auto *mmd = hr_automask_master(object)) {
+    const SculptSession &ss = *object.runtime->sculpt_session;
+    const auto &ccg = *ss.subdiv_ccg;
+    const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+    const int active = ss.active_vert_index();
+    if (active >= 0 && int64_t(active) < int64_t(ccg.grids_num) * key.grid_area) {
+      return hr_automask_id(*mmd, key, active / key.grid_area, active % key.grid_area);
+    }
+    return face_set_none_id;
+  }
+  return face_set::active_face_set_get(object);
+}
+
+/* Categorical boundary: four cardinal samples in grid interiors, native
+ * adjacency (including seam duplicates) on the grid boundary. */
+static bool hr_automask_boundary(const MultiresModifierData &mmd,
+                                 const SubdivCCG &ccg,
+                                 const CCGKey &key, const int grid, const int offset,
+                                 SubdivCCGNeighbors &neighbors)
+{
+  const int side = key.grid_size, x = offset % side, y = offset / side;
+  const int id = hr_automask_id(mmd, key, grid, offset);
+  if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+    if (!mmd.sculpt_face_set_grids[grid].ids) { return false; }
+    const int adjacent[4] = {offset - side, offset + side, offset - 1, offset + 1};
+    for (const int n : adjacent) {
+      if (hr_automask_id(mmd, key, grid, n) != id) { return true; }
+    }
+    return false;
+  }
+  BKE_subdiv_ccg_neighbor_coords_get(ccg, SubdivCCGCoord{grid, short(x), short(y)},
+                                     true, neighbors);
+  for (const auto &n : neighbors.coords) {
+    if (hr_automask_id(mmd, key, n.grid_index, int(n.y) * side + n.x) != id) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void calc_grids_factors(const Depsgraph &depsgraph,
                         const Object &object,
                         const Cache &automasking,
@@ -875,6 +956,8 @@ void calc_grids_factors(const Depsgraph &depsgraph,
   const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
+  const auto *hr_master = hr_automask_master(object);
+  SubdivCCGNeighbors hr_neighbors;
   Span<float3> orig_normals;
   if (automasking.settings.flags &
       (BRUSH_AUTOMASKING_BRUSH_NORMAL | BRUSH_AUTOMASKING_VIEW_NORMAL))
@@ -886,7 +969,7 @@ void calc_grids_factors(const Depsgraph &depsgraph,
   }
 
   for (const int i : grids.index_range()) {
-    const int grid_face_set = face_sets.is_empty() ?
+    const int base_grid_face_set = face_sets.is_empty() ?
                                   face_set_none_id :
                                   face_sets[subdiv_ccg.grid_to_face_map[grids[i]]];
     const int node_start = i * key.grid_area;
@@ -944,6 +1027,10 @@ void calc_grids_factors(const Depsgraph &depsgraph,
         continue;
       }
 
+      const int grid_face_set = hr_master &&
+          (automasking.settings.flags & (BRUSH_AUTOMASKING_FACE_SETS |
+                                         BRUSH_AUTOMASKING_BOUNDARY_FACE_SETS)) ?
+          hr_automask_id(*hr_master, key, grids[i], offset) : base_grid_face_set;
       if (automasking.settings.flags & BRUSH_AUTOMASKING_FACE_SETS) {
         if (automasking.settings.initial_face_set != face_set_none_id &&
             grid_face_set != automasking.settings.initial_face_set)
@@ -972,12 +1059,12 @@ void calc_grids_factors(const Depsgraph &depsgraph,
                       (automasking.settings.initial_face_set == face_set_none_id ||
                        grid_face_set == ss.cache->paint_face_set);
 
-        if (!ignore && !face_set::vert_has_unique_face_set(faces,
-                                                           corner_verts,
-                                                           vert_to_face_map,
-                                                           face_sets,
-                                                           subdiv_ccg,
-                                                           SubdivCCGCoord::from_index(key, vert)))
+        if (!ignore && (hr_master ?
+                            hr_automask_boundary(*hr_master, subdiv_ccg, key, grids[i],
+                                                 offset, hr_neighbors) :
+                            !face_set::vert_has_unique_face_set(faces, corner_verts,
+                                vert_to_face_map, face_sets, subdiv_ccg,
+                                SubdivCCGCoord::from_index(key, vert))))
         {
           factors[node_vert] = 0.0f;
           continue;
@@ -1270,7 +1357,7 @@ static void init_face_sets_masking(const Paint &paint, Object &ob, MutableSpan<f
     return;
   }
 
-  const int active_face_set = face_set::active_face_set_get(ob);
+  const int active_face_set = automask_active_face_set(ob);
   switch (bke::object::pbvh_get(ob)->type()) {
     case bke::pbvh::Type::Mesh: {
       const Mesh &mesh = *id_cast<const Mesh *>(ob.data);
@@ -1291,6 +1378,27 @@ static void init_face_sets_masking(const Paint &paint, Object &ob, MutableSpan<f
       break;
     }
     case bke::pbvh::Type::Grids: {
+      if (const auto *mmd = hr_automask_master(ob)) {
+        const SubdivCCG &ccg = *ob.runtime->sculpt_session->subdiv_ccg;
+        const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+        if (active_face_set == face_set_none_id) { return; }
+        threading::parallel_for(IndexRange(ccg.grids_num), 32, [&](const IndexRange range) {
+          for (const int grid : range) {
+            MutableSpan<float> values = factors.slice(int64_t(grid) * key.grid_area,
+                                                       key.grid_area);
+            if (!mmd->sculpt_face_set_grids[grid].ids) {
+              if (mmd->sculpt_face_set_grids[grid].uniform_id != active_face_set) {
+                values.fill(0.0f);
+              }
+              continue;
+            }
+            for (const int i : values.index_range()) {
+              if (hr_automask_id(*mmd, key, grid, i) != active_face_set) { values[i] = 0.0f; }
+            }
+          }
+        });
+        break;
+      }
       const Mesh &base_mesh = *id_cast<const Mesh *>(ob.data);
       const OffsetIndices<int> faces = base_mesh.faces();
       const bke::AttributeAccessor attributes = base_mesh.attributes();
@@ -1423,6 +1531,9 @@ static void init_boundary_masking_grids(Object &object,
   const bke::AttributeAccessor attributes = mesh.attributes();
   const VArraySpan face_sets = *attributes.lookup<int>(".sculpt_face_set", bke::AttrDomain::Face);
 
+  const auto *hr_master = mode == BoundaryAutomaskMode::FaceSets ?
+                              hr_automask_master(object) : nullptr;
+  SubdivCCGNeighbors hr_neighbors;
   Array<int> edge_distance(positions.size(), EDGE_DISTANCE_INF);
   for (const int i : positions.index_range()) {
     const SubdivCCGCoord coord = SubdivCCGCoord::from_index(key, i);
@@ -1439,8 +1550,12 @@ static void init_boundary_masking_grids(Object &object,
         }
         break;
       case BoundaryAutomaskMode::FaceSets:
-        if (!face_set::vert_has_unique_face_set(
-                faces, corner_verts, vert_to_face_map, face_sets, subdiv_ccg, coord))
+        if (hr_master ? hr_automask_boundary(*hr_master, subdiv_ccg, key,
+                                                coord.grid_index,
+                                                int(coord.y) * key.grid_size + coord.x,
+                                                hr_neighbors) :
+                        !face_set::vert_has_unique_face_set(
+                            faces, corner_verts, vert_to_face_map, face_sets, subdiv_ccg, coord))
         {
           edge_distance[i] = 0;
         }
@@ -1564,7 +1679,7 @@ static void cache_settings_update(Cache &automasking,
                                   const Brush *brush)
 {
   automasking.settings.flags = calc_effective_bits(paint, brush);
-  automasking.settings.initial_face_set = face_set::active_face_set_get(object);
+  automasking.settings.initial_face_set = automask_active_face_set(object);
 
   if (brush && (brush->mesh_automasking_settings->flags & BRUSH_AUTOMASKING_VIEW_NORMAL)) {
     automasking.settings.view_normal_limit = brush->mesh_automasking_settings->view_normal_limit;
@@ -1733,7 +1848,13 @@ std::unique_ptr<Cache> cache_init(const Depsgraph &depsgraph,
 
   /* Avoid precomputing data on the vertex level if the current auto-masking modes do not require
    * it to function. */
-  if (!needs_factors_cache(paint, brush)) {
+  /* Draw Face Sets can change IDs in parallel. Freeze HR boundary factors
+   * before the first dab instead of reading adjacent mutable grids during
+   * worker writes. Other brushes keep the existing lazy path. */
+  const bool freeze_hr_boundary = brush &&
+      brush->sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
+      (mode & BRUSH_AUTOMASKING_BOUNDARY_FACE_SETS) && hr_automask_master(ob);
+  if (!needs_factors_cache(paint, brush) && !freeze_hr_boundary) {
     return automasking;
   }
 
