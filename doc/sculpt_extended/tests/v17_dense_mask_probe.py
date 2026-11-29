@@ -1,0 +1,154 @@
+"""V17 L7 viewport Mask/Hide probe. Never saves the input file.
+Times cover operator execution, not GPU completion; snapshots are untimed.
+"""
+import bpy
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+from mathutils import Quaternion
+from bpy_extras import view3d_utils
+
+out = Path(os.environ["V17_DENSE_OUT"])
+timings = {}
+state = {}
+invariants = ("positions_hash", "colors_hash", "base_color_hash", "face_sets_hash",
+              "layer_hash", "sample_count", "level", "master_level")
+
+def finished(result, name):
+    if result != {"FINISHED"}:
+        raise RuntimeError(f"{name}: {result}")
+
+def timed(name, fn):
+    print(f"[V17_DENSE_BEGIN] {name}", flush=True)
+    t = time.perf_counter()
+    finished(fn(), name)
+    timings[name] = (time.perf_counter() - t) * 1000
+    print(f"[V17_DENSE_TIME] {name} ms={timings[name]:.3f}", flush=True)
+
+def snapshot(name):
+    path = out / (name + "_HR.json")
+    finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="SUMMARY", filepath=str(path)), name)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (data["level"], data["master_level"], data["sample_count"], len(data["present"])) != (7, 7, 6144 * 65 * 65, 6144):
+        raise RuntimeError("Not the original L7 fixture")
+    state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden")}
+    return state[name]
+
+def equal(a, b, keys):
+    for k in keys:
+        if a[k] != b[k]:
+            raise RuntimeError(f"State differs: {k}")
+
+def main():
+    window = bpy.context.window
+    area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+    region = next(r for r in area.regions if r.type == "WINDOW")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        ob = bpy.context.active_object
+        if not ob or ob.type != "MESH":
+            raise RuntimeError("Select the original L7 Multires mesh in the fixture")
+        prefs = bpy.context.preferences.edit
+        prefs.use_global_undo = True
+        prefs.undo_steps = 16
+        prefs.undo_memory_limit = 0
+        if ob.mode != "SCULPT":
+            timed("enter_sculpt", lambda: bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"))
+        finished(bpy.ops.ed.undo_push(message="V17 Dense baseline"), "baseline")
+        finished(bpy.ops.wm.tool_set_by_id(name="builtin_brush.mask", space_type="VIEW_3D"), "Mask tool")
+        sculpt = bpy.context.tool_settings.sculpt
+        brush = sculpt.brush
+        if not brush or brush.sculpt_brush_type != "MASK":
+            raise RuntimeError("Native Mask brush not active")
+        ups = getattr(sculpt, "unified_paint_settings", None)
+        if ups is None:
+            ups = getattr(bpy.context.tool_settings, "unified_paint_settings", None)
+        if ups is not None:
+            for prop in ("use_unified_size", "use_unified_strength"):
+                if hasattr(ups, prop):
+                    setattr(ups, prop, False)
+        brush.size = 180
+        brush.strength = 0.35
+        for axis in ("x", "y", "z"):
+            name = "use_mirror_" + axis
+            if hasattr(ob.data, name):
+                setattr(ob.data, name, False)
+        rv3d = area.spaces.active.region_3d
+        rv3d.view_perspective = "ORTHO"
+        rv3d.view_rotation = Quaternion((1.0, 0.0, 0.0, 0.0))
+        rv3d.view_location = ob.location
+        rv3d.view_distance = 3.2
+        bpy.context.view_layer.update()
+        rv3d.update()
+        inv = ob.matrix_world.inverted()
+        dg = bpy.context.evaluated_depsgraph_get()
+        cx, cy = region.width / 2, region.height / 2
+        stroke = []
+        for i in range(32):
+            mouse = (cx - 80 + 160 * i / 31, cy)
+            origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
+            direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(region, rv3d, mouse)).normalized()
+            hit, co, _, _ = ob.ray_cast(origin, direction, depsgraph=dg)
+            if not hit:
+                raise RuntimeError(f"Raycast miss at dab {i}")
+            stroke.append(dict(name="", location=tuple(co), mouse=mouse, mouse_event=mouse,
+                               pressure=1.0, size=180.0, time=i * 0.01,
+                               is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
+        def dab():
+            return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=stroke, mode="NORMAL",
+                                               ignore_background_click=False)
+        # No mask fill before the first stroke. The fixture may already own
+        # mask storage: cold_start.log decides whether creation occurred.
+        timed("first_mask_stroke", dab)
+        snapshot("FIRST_TOUCH")
+        timed("show_all_initial", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
+        timed("clear_mask", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.0))
+        before = snapshot("BEFORE")
+        timed("warm_mask_stroke_1", dab)
+        first = snapshot("FIRST")
+        equal(before, first, invariants)
+        if before["mask_hash"] == first["mask_hash"]:
+            raise RuntimeError("First warm stroke did not change mask")
+        timed("warm_mask_stroke_2", dab)
+        second = snapshot("SECOND")
+        equal(first, second, invariants)
+        if first["mask_hash"] == second["mask_hash"]:
+            raise RuntimeError("Second warm stroke did not change mask")
+        timed("mask_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+        equal(first, snapshot("UNDONE"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        timed("mask_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+        equal(second, snapshot("REDONE"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        box = dict(xmin=int(cx-70), ymin=int(cy-45), xmax=int(cx+70), ymax=int(cy+45),
+                   use_front_faces_only=False)
+        if not (0 <= box["xmin"] < box["xmax"] < region.width and
+                0 <= box["ymin"] < box["ymax"] < region.height):
+            raise RuntimeError("Viewport too small for hide gesture")
+        timed("hide_box", lambda: bpy.ops.paint.hide_show("EXEC_DEFAULT", True,
+                                                           action="HIDE", area="Inside", **box))
+        hidden = snapshot("HIDDEN")
+        equal(second, hidden, invariants + ("mask_hash",))
+        if not hidden["hidden"] or hidden["protection_hash"] == second["protection_hash"]:
+            raise RuntimeError("Hide gesture did not change protection")
+        timed("show_all", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
+        equal(second, snapshot("SHOWN"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        (out / "dense_report.json").write_text(json.dumps({
+            "timings_ms": timings, "state": state,
+            "direct_mask": os.environ.get("BLENDER_MULTIRES_MASK_DIRECT_V01"),
+            "resolution": [region.width, region.height]
+        }, indent=2), encoding="utf-8")
+        print("V17_DENSE_MASK_HIDE_PASS", flush=True)
+
+def execute():
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.stderr.flush()
+        sys.stdout.flush()
+        os._exit(1)
+    bpy.ops.wm.quit_blender()
+    return None
+
+bpy.app.timers.register(execute, first_interval=5.0)
