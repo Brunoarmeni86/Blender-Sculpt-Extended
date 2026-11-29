@@ -6,6 +6,8 @@
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp07_topology.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_project.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_factor_stream_v01.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp08_stencil.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_smear_v03_math.hh"
 #include <iostream>
 namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
@@ -466,6 +468,123 @@ int main(){
     if(calculate(factors,sample,copies,neighbors,hidden,actual,invalid,true,total,{},true,true,true,execute))return 83;
     flag("BLENDER_PP07_AUDIT_RING_V01",false);
   }
+  /* PP08: warm singleton interiors and mixed cold/seam residuals.
+   * Test exact delta bytes, hidden intermediate paths, independent workers,
+   * support bounds, scratch limits and invalid input rejection. */
+  {
+    namespace pp08=blender::ed::sculpt_paint::color::pp08;
+    namespace smear_math=blender::ed::sculpt_paint::color::smear_v03_math;
+    flag("BLENDER_PP_DENSE_GRAPH_V01",true);
+    flag("BLENDER_PP_CONTIGUOUS_SOURCE_V01",true);
+    flag("BLENDER_PP07_AUDIT_RING_V01",true);
+    GraphExecute parallel=[](size_t count,const std::function<void(size_t)> &fn){
+      std::vector<std::thread> threads;
+      for(size_t t=0;t<4;++t)threads.emplace_back([&,t]{for(size_t k=t;k<count;k+=4)fn(k);});
+      for(auto &t:threads)t.join();
+    };
+    GraphExecute serial=[](size_t count,const std::function<void(size_t)> &fn){
+      for(size_t k=0;k<count;++k)fn(k);
+    };
+    for(int mode=0;mode<32;++mode){
+      const int side=(mode&16)?65:17,area=side*side,grids=8,total=area*grids;
+      const bool two_ring=mode&1;
+      std::unordered_map<int,float> factors;
+      for(int i=total-1;i>=0;--i){
+        if((mode&2)&&i%7==0)continue;
+        factors.emplace(i,float(i%37+1)/31.f);
+      }
+      auto sample=[=](int i,RGBA &rgba){
+        if(i<0||i>=total)return false;
+        rgba={i%37?float(i%31)/31.f:-0.f,
+              i%13?float(i%19)/19.f:std::numeric_limits<float>::denorm_min(),
+              float(i%23)/23.f,i%17?1.f:-0.f};
+        return true;
+      };
+      auto copies=[=](int i){
+        const int g=i/area,x=i%side;
+        if(x==0&&(g&1))return std::vector<int>{i-area+side-1};
+        if(x==side-1&&!(g&1))return std::vector<int>{i+area-side+1};
+        return std::vector<int>{};
+      };
+      auto neighbors=[=](int i){
+        std::vector<int> out;
+        auto add=[&](int p){
+          const int x=p%side,y=(p%area)/side;
+          if(y>0)out.push_back(p-side);
+          if(y<side-1)out.push_back(p+side);
+          if(x>0)out.push_back(p-1);
+          if(x<side-1)out.push_back(p+1);
+        };
+        add(i);
+        for(int p:copies(i))add(p);
+        return out;
+      };
+      auto hidden=[=](int i){return (mode&4)&&(i%11==0||i%29==0);};
+      auto resident=[=](int g){return !(mode&8)||g%3!=0;};
+      auto direct_sample=[=](int i,RGBA &rgba){
+        return i>=0&&i<total&&resident(i/area)&&sample(i,rgba);
+      };
+      auto weight=[=](int i,int j){
+        if(!two_ring)return 1.;
+        const double dx=double(j%side-i%side),dy=double((j%area)/side-(i%area)/side);
+        return smear_math::weight({.65,-.13,.22},{dx,dy,.03*(j%13-i%13)},{.07,-.12,1.});
+      };
+      Result reference,actual,again;
+      const size_t max_source=size_t(total)*2;
+      if(!calculate(factors,sample,copies,neighbors,hidden,reference,weight,two_ring,
+                    max_source,{},true,true,true,parallel))return 84;
+      pp08::Stats stats,again_stats;
+      if(!pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,actual,stats,parallel,true,parallel))return 85;
+      if(!pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 86;
+      if(!stats.roots||!stats.residual||!stats.batches||stats.roots+stats.residual!=factors.size()||
+         actual.sampled_count<reference.sampled_count||actual.sampled_count>max_source||
+         stats.retained_bytes>8ull*1024*1024||actual.compact_deltas.size()!=reference.compact_deltas.size())return 87;
+      auto less=[](const auto &a,const auto &b){return a.first<b.first;};
+      for(auto *result:{&reference,&actual,&again})std::sort(result->compact_deltas.begin(),result->compact_deltas.end(),less);
+      if(again.compact_deltas.size()!=reference.compact_deltas.size())return 88;
+      for(size_t k=0;k<actual.compact_deltas.size();++k){
+        const auto &expected=reference.compact_deltas[k];const auto &p=actual.compact_deltas[k];const auto &q=again.compact_deltas[k];
+        if(p.first!=expected.first||q.first!=expected.first||
+           std::memcmp(p.second.data(),expected.second.data(),sizeof(RGBA))||
+           std::memcmp(q.second.data(),expected.second.data(),sizeof(RGBA))||
+           (k&&actual.compact_deltas[k-1].first==p.first)){
+          std::cerr<<"PP08 mismatch mode="<<mode<<" index="<<expected.first<<"\n";return 89;
+        }
+      }
+      /* Invalid global budget, index, factor and missing resident inputs. */
+      if(pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,1,actual,stats,parallel))return 90;
+      if(!actual.compact_deltas.empty())return 91;
+      auto cold=[](int){return false;};
+      if(pp08::calculate(factors,side,grids,cold,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,actual,stats,parallel))return 92;
+      factors[-1]=1.f;
+      if(pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,actual,stats,parallel))return 93;
+      factors.erase(-1);
+      factors[0]=std::numeric_limits<float>::quiet_NaN();
+      if(pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,actual,stats,parallel))return 94;
+    }
+    /* Hidden first ring blocks second-ring reachability; invalid hidden
+     * neighbors themselves must still be rejected. */
+    constexpr int side=9,i=4*side+4;
+    std::unordered_map<int,float> one{{i,1.f}};
+    auto resident=[](int){return true;};
+    auto copies=[](int){return std::vector<int>{};};
+    auto neighbors=[](int p){return std::vector<int>{p-side,p+side,p-1,p+1};};
+    auto hidden=[](int p){return p==i-side||p==i-1||p==i+1||p==i+side;};
+    auto sample=[](int p,RGBA &c){c={float(p%9)/9.f,.2f,.4f,1.f};return p!=i-2*side;};
+    pp08::Stats stats;Result actual;
+    if(!pp08::calculate(one,side,1,resident,sample,sample,copies,neighbors,hidden,
+                        UnitWeight{},true,81,actual,stats,parallel)||!actual.compact_deltas.empty())return 95;
+    auto bad=[](int p,RGBA &c){c={.1f,.2f,.4f,1.f};return p!=i-side;};
+    if(pp08::calculate(one,side,1,resident,bad,bad,copies,neighbors,hidden,
+                        UnitWeight{},true,81,actual,stats,parallel))return 96;
+  }
+  std::cout<<"PP08_STENCIL_REFERENCE_PASS\n";
   std::cout<<"PP07_AUDIT_REFERENCE_PASS\n";
   std::cout<<"PP07D_REFERENCE_PASS\n";
   std::cout<<"PP07C_REFERENCE_PASS\n";
