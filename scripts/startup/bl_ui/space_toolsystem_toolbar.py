@@ -3973,8 +3973,23 @@ class VIEW3D_PT_tools_active(ToolSelectPanelHelper, Panel):
             _sculpt_tool,
             _defs_sculpt.paint,
             _defs_sculpt.polypaint_fill,
-            _defs_sculpt.mask,
-            _defs_sculpt.draw_face_sets,
+            # V17: brush and gesture variants share the same toolbar flyout.
+            # The first member is the default brush; gestures remain workspace
+            # tools, not brush assets.
+            (
+                _defs_sculpt.mask,
+                _defs_sculpt.mask_border,
+                _defs_sculpt.mask_lasso,
+                _defs_sculpt.mask_line,
+                _defs_sculpt.mask_polyline,
+            ),
+            (
+                _defs_sculpt.draw_face_sets,
+                _defs_sculpt.face_set_box,
+                _defs_sculpt.face_set_lasso,
+                _defs_sculpt.face_set_line,
+                _defs_sculpt.face_set_polyline,
+            ),
             lambda context: (
                 (
                     _defs_sculpt.dyntopo_density,
@@ -3994,22 +4009,10 @@ class VIEW3D_PT_tools_active(ToolSelectPanelHelper, Panel):
             _tools_view3d_add,
             None,
             (
-                _defs_sculpt.mask_border,
-                _defs_sculpt.mask_lasso,
-                _defs_sculpt.mask_line,
-                _defs_sculpt.mask_polyline,
-            ),
-            (
                 _defs_sculpt.hide_border,
                 _defs_sculpt.hide_lasso,
                 _defs_sculpt.hide_line,
                 _defs_sculpt.hide_polyline,
-            ),
-            (
-                _defs_sculpt.face_set_box,
-                _defs_sculpt.face_set_lasso,
-                _defs_sculpt.face_set_line,
-                _defs_sculpt.face_set_polyline,
             ),
             (
                 _defs_sculpt.trim_box,
