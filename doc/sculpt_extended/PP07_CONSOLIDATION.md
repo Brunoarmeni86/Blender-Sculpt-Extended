@@ -453,3 +453,14 @@ Native user feedback: complete launcher improved large-brush Polypaint; Draw Fac
 - Hide: c43ff76 changed-node invalidation; 1f0b9dc/82d8390 uniform visibility fast paths in quad counting and four index builders. Mixed visibility path preserved. Native performance and draw parity not yet verified.
 - CI 46285938452 at b115b76: seven jobs PASS; 524,288 scalar Mask comparisons with legacy arithmetic, plus existing Polypaint reference and sanitizer matrix. Later edits need latest CI check. Native Blender code is not compiled by that workflow. Native smoke scripts now include optional Hide/Create Visible/Extract sequence, Create Masked and Grow/Shrink; these have not been executed. Use original L7 for performance and protection; cube smoke is functional only.
 - Remaining before 5.2.3 release: native cumulative build and regression, first-touch CCG reevaluation attribution/removal if safe, gesture execution validation, lower-level HR editing/visibility, Init/Expand/other unsupported Face Set operations, PP11A–F and V19. Do not mark the whole V17 or PP11 complete, change stable defaults, enable L8, or port to 5.4 yet.
+
+
+### V17 follow-up — material initialization, Undo, visibility and menu audit
+
+- 664cc73: HR Create captures all affected node Undo payload before parallel categorical writes; estimated dense Undo cap 512 MiB. Tags PBVH before Undo finalization and re-tags only the same surviving tree.
+- f082c5b: Init by Material Slots assigns fresh categorical IDs grouped by base material slot, protects hidden HR samples, preserves base geometry and captures affected-node Undo. Legacy HR only at exact retained highest level; other Init modes still explicitly refused. Fresh IDs intentionally avoid collision with hidden groups, unlike native numeric material-index IDs.
+- fe8eece: prefilter HR Hide/Show/Isolate nodes by actual visibility changes; uniform grids use bit-span tests, exact dense grids compare native decisions, lower-level mixed grids fall back conservatively. Avoid allocating per-node scratch/Undo on unaffected nodes. RC2 persistent path retains its existing handling.
+- 11b0910: Extract reads uniform and exact-level categorical IDs directly; different levels retain nearest-sample lookup.
+- 3608d55: explicit-ID visibility and mask menu operations use EXEC_DEFAULT, avoiding cursor override in header menus; expose Replace/Add/Remove/Others mask modes. Existing toolbar tool identifiers verified for all eight gesture tools, actual viewport execution remains a native test.
+- df31fc1: native material-init smoke test; 0375836: CI syntax checks for the two Sculpt Python UI files. Previous checkpoint bad5a14 reference CI run 46286633415 SUCCESS. New native behavior, first stroke latency and memory/performance not verified until cumulative build.
+- Expand, true HR boundary automasking, remaining Init modes, lower-level Grow/Shrink and Create, PP11A-F, V19 remain open. No 5.4 migration yet.
