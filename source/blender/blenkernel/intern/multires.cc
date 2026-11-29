@@ -416,12 +416,18 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       continue;
     }
 
-    const float *src = ccg.masks.data() + grid * ccg.grid_area;
+    const float *src = ccg.masks.data() + int64_t(grid) * ccg.grid_area;
+    /* At an exact level the bilinear weights are 0 or 1. Copy finite
+     * values directly, except signed zero which can differ from interpolation. */
+    const bool exact_level = ccg.grid_size == side && ccg.grid_area == area &&
+                             !(preserve_detail && ccg.level < level);
+    bool signed_zero = false;
     /* Validate only the transaction region. A local mask edit should never scan unrelated grids. */
     for (int i = 0; i < ccg.grid_area; i++) {
       if (!std::isfinite(src[i])) {
         return false;
       }
+      signed_zero |= exact_level && src[i] == 0.0f && std::signbit(src[i]);
     }
 
     GridPaintMask &mask = dst[grid];
@@ -459,6 +465,10 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       MEM_SAFE_DELETE(mask.data);
       mask.data = MEM_new_array_uninitialized<float>(area, "multires mask-only flush");
       mask.level = level;
+    }
+    if (exact_level && !signed_zero && !apply_delta) {
+      std::copy_n(src, area, mask.data);
+      continue;
     }
     for (int y = 0; y < side; y++) {
       const float v = float(y) * float(ccg.grid_size - 1) / float(side - 1);
