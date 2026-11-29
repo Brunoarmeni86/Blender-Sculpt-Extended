@@ -21,7 +21,7 @@ assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
 assert bpy.ops.ed.undo_push(message="Before native Mask Extract HR") == {"FINISHED"}
 assert bpy.ops.sculpt.paint_mask_extract(
     mask_threshold=0.5, add_solidify=False,
-    hr_max_vertices=250000, hr_max_faces=250000) == {"FINISHED"}
+    hr_max_vertices=0, hr_max_faces=0) == {"FINISHED"}
 extracted = bpy.data.objects.get("HR Mask Extract")
 assert extracted is not None and len(extracted.data.polygons) == 96
 assert len(source.data.polygons) == 6
