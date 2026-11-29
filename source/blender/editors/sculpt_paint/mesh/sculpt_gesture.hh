@@ -150,7 +150,7 @@ std::unique_ptr<GestureData> init_from_polyline(bContext *C, wmOperator *op);
 std::unique_ptr<GestureData> init_from_line(bContext *C, const wmOperator *op);
 
 /* Common gesture operator properties. */
-void operator_properties(wmOperatorType *ot, ShapeType shapeType);
+void operator_properties(wmOperatorType *ot, ShapeType shapeType, bool front_faces_default = false);
 
 /* Apply the gesture action to the selected nodes. */
 void apply(bContext &C, GestureData &gesture_data, wmOperator &op);
