@@ -21,12 +21,15 @@ print("HR_FACESET_PREPARED", flush=True)
 # Optional additional native regression: hide other HR regions, create a
 # visible-region Face Set, then extract without leaving Sculpt Mode.
 selected_id = 2
+assert bpy.ops.ed.undo_push(message="Before HR extraction") == {"FINISHED"}
 if os.environ.get("HR_EXTRACT_TEST_PENDING_VISIBILITY") == "1":
     assert bpy.ops.sculpt.face_set_change_visibility(mode="HIDE_ACTIVE", active_face_set=1) == {"FINISHED"}
     assert bpy.ops.sculpt.face_sets_create(mode="VISIBLE") == {"FINISHED"}
     selected_id = 3
     print("HR_CREATE_VISIBLE_PASS", flush=True)
-assert bpy.ops.ed.undo_push(message="Before HR extraction") == {"FINISHED"}
+    # Do not push another explicit memfile checkpoint here: Extract must
+    # consume the visibility changes without a manual Sculpt Mode exit.
+
 # New default is uncapped by user limits, while the native mesh index guard remains.
 props = bpy.ops.sculpt.multires_hr_extract_v05.get_rna_type().properties
 assert props["max_vertices"].default == 0
