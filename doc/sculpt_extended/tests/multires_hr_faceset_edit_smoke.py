@@ -1,0 +1,39 @@
+"""Native V17 smoke: legacy HR master, not RC1/RC10. Run with candidate flags."""
+import bpy
+
+bpy.context.preferences.edit.use_global_undo = True
+bpy.context.preferences.edit.undo_steps = 32
+
+def fixture():
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    bpy.ops.mesh.primitive_cube_add()
+    ob = bpy.context.object
+    ids = ob.data.attributes.new(".sculpt_face_set", "INT", "FACE")
+    for i, item in enumerate(ids.data):
+        item.value = 2 if i == 0 else 1
+    mod = ob.modifiers.new("Multires", "MULTIRES")
+    for _ in range(2):
+        assert bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK") == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    return ob
+
+source = fixture()
+assert bpy.ops.paint.mask_flood_fill(mode="VALUE", value=1.0) == {"FINISHED"}
+assert bpy.ops.sculpt.face_sets_create(mode="MASKED") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert len(bpy.context.object.data.polygons) == 96
+assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
+assert len(source.data.polygons) == 6
+print("HR_CREATE_MASKED_PASS", flush=True)
+
+source = fixture()
+assert bpy.ops.sculpt.face_set_edit(mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.sculpt.face_set_edit(mode="SHRINK", active_face_set=2) == {"FINISHED"}
+assert len(source.data.polygons) == 6
+assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=2) == {"FINISHED"}
+assert len(bpy.context.object.data.polygons) > 0
+assert all(v.value == 2 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
+print("HR_GROW_SHRINK_SMOKE_PASS", flush=True)
