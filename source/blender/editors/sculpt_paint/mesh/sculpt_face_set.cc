@@ -22,6 +22,7 @@
 #include "BLI_array.hh"
 #include "BLI_array_utils.hh"
 #include "BLI_bit_vector.hh"
+#include "BLI_bit_span_ops.hh"
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_function_ref.hh"
 #include "BLI_hash.h"
@@ -891,9 +892,10 @@ Set<int> gather_hidden_face_sets(const Span<bool> hide_poly, const Span<int> fac
   return hidden_face_sets;
 }
 
-/* FS17D: initialize visible HR samples by base material slot. Allocate fresh
- * categorical IDs so protected hidden groups cannot collide with new ones. */
-static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
+/* FS17D: classify base-face regions by native material/topology attributes,
+ * then assign fresh categorical IDs only to visible HR samples. Fine HR
+ * boundary and curvature classification require a separate algorithm. */
+static wmOperatorStatus hr_init_v17(bContext *C, wmOperator *op, const InitMode mode)
 {
   Object &object = *CTX_data_active_object(C);
   Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
@@ -917,7 +919,7 @@ static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
       (!ccg.grid_hidden.is_empty() &&
        (ccg.grid_hidden.size() != ccg.grids_num ||
         ccg.grid_hidden.group_size() != key.grid_area))) {
-    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR material initialization");
+    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR initialization");
     return OPERATOR_CANCELLED;
   }
   for (const int face : ccg.grid_to_face_map) {
@@ -925,24 +927,87 @@ static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
   }
   const int first = bke::multires_layers::faceset_next_available_id(mmd, 2);
   if (first <= 0) { return OPERATOR_CANCELLED; }
-  const VArraySpan<int> materials = *mesh.attributes().lookup_or_default<int>(
-      "material_index", bke::AttrDomain::Face, 0);
+  const auto faces = mesh.faces();
+  const auto attributes = mesh.attributes();
+  Array<bool> face_visible(mesh.faces_num, false);
+  for (const int face : faces.index_range()) {
+    for (const int grid : faces[face]) {
+      if (ccg.grid_hidden.is_empty() || bits::any_bit_unset(ccg.grid_hidden[grid])) {
+        face_visible[face] = true;
+        break;
+      }
+    }
+  }
   Array<int> ids(mesh.faces_num, 0);
-  std::map<int, int> slot_ids;
-  for (const int face : IndexRange(mesh.faces_num)) {
-    const int slot = materials[face];
-    const auto it = slot_ids.find(slot);
-    if (it != slot_ids.end()) {
+  int64_t next = first;
+  if (mode == InitMode::Materials) {
+    const VArraySpan<int> materials = *attributes.lookup_or_default<int>(
+        "material_index", bke::AttrDomain::Face, 0);
+    std::map<int, int> slot_ids;
+    for (const int face : faces.index_range()) {
+      /* Keep stable IDs based on base face order, even for hidden slots. */
+      const int slot = materials[face];
+      auto it = slot_ids.find(slot);
+      if (it == slot_ids.end()) {
+        if (next > INT_MAX) {
+          BKE_report(op->reports, RPT_ERROR, "No unused HR Face Set IDs available");
+          return OPERATOR_CANCELLED;
+        }
+        it = slot_ids.emplace(slot, int(next++)).first;
+      }
       ids[face] = it->second;
-      continue;
     }
-    const int64_t next = int64_t(first) + int64_t(slot_ids.size());
-    if (next > INT_MAX) {
-      BKE_report(op->reports, RPT_ERROR, "No unused HR Face Set IDs available");
-      return OPERATOR_CANCELLED;
+  }
+  else {
+    const auto corner_edges = mesh.corner_edges();
+    if (ss.edge_to_face_map.is_empty()) {
+      ss.edge_to_face_map = bke::mesh::build_edge_to_face_map(
+          faces, corner_edges, mesh.edges_num, ss.edge_to_face_offsets, ss.edge_to_face_indices);
     }
-    ids[face] = int(next);
-    slot_ids.emplace(slot, ids[face]);
+    const float threshold = RNA_float_get(op->ptr, "threshold");
+    const VArraySpan<bool> seams = *attributes.lookup_or_default<bool>(
+        "uv_seam", bke::AttrDomain::Edge, false);
+    const VArraySpan<bool> sharp = *attributes.lookup_or_default<bool>(
+        "sharp_edge", bke::AttrDomain::Edge, false);
+    const VArraySpan<float> creases = *attributes.lookup_or_default<float>(
+        "crease_edge", bke::AttrDomain::Edge, 0.0f);
+    const VArraySpan<float> bevel = *attributes.lookup_or_default<float>(
+        "bevel_weight_edge", bke::AttrDomain::Edge, 0.0f);
+    const Span<float3> normals = mode == InitMode::Normals ? mesh.face_normals() : Span<float3>();
+    const auto connected = [&](const int from, const int edge, const int to) {
+      switch (mode) {
+        case InitMode::LooseParts: return true;
+        case InitMode::UVSeams: return !seams[edge];
+        case InitMode::SharpEdges: return !sharp[edge];
+        case InitMode::Creases: return creases[edge] < threshold;
+        case InitMode::BevelWeight: return bevel[edge] < threshold;
+        case InitMode::Normals:
+          return std::abs(math::dot(normals[from], normals[to])) > threshold;
+        default: return false;
+      }
+    };
+    std::queue<int> queue;
+    for (const int face : faces.index_range()) {
+      if (!face_visible[face] || ids[face] != 0) { continue; }
+      if (next > INT_MAX) {
+        BKE_report(op->reports, RPT_ERROR, "No unused HR Face Set IDs available");
+        return OPERATOR_CANCELLED;
+      }
+      const int group = int(next++);
+      ids[face] = group;
+      queue.push(face);
+      while (!queue.empty()) {
+        const int from = queue.front();
+        queue.pop();
+        for (const int edge : corner_edges.slice(faces[from])) {
+          for (const int to : ss.edge_to_face_map[edge]) {
+            if (!face_visible[to] || ids[to] != 0 || !connected(from, edge, to)) { continue; }
+            ids[to] = group;
+            queue.push(to);
+          }
+        }
+      }
+    }
   }
   auto &tree = *bke::object::pbvh_get(object);
   const auto leaves = tree.nodes<bke::pbvh::GridsNode>();
@@ -965,7 +1030,7 @@ static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
   affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
   constexpr int64_t budget = int64_t(512) * 1024 * 1024;
   if (undo_grids * int64_t(key.grid_area) * sizeof(int) > budget) {
-    BKE_report(op->reports, RPT_ERROR, "HR material initialization estimated Undo budget exceeded");
+    BKE_report(op->reports, RPT_ERROR, "HR initialization estimated Undo budget exceeded");
     return OPERATOR_CANCELLED;
   }
   undo::push_begin(*CTX_data_scene(C), object, op);
@@ -996,8 +1061,8 @@ static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
   WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
   WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
-  BKE_reportf(op->reports, RPT_INFO, "Initialized HR Face Sets from %d material slots",
-              int(slot_ids.size()));
+  BKE_reportf(op->reports, RPT_INFO, "Initialized HR Face Sets from %lld base groups",
+              static_cast<long long>(next - first));
   return OPERATOR_FINISHED;
 }
 
@@ -1009,10 +1074,11 @@ static wmOperatorStatus init_op_exec(bContext *C, wmOperator *op)
 
   const InitMode mode = InitMode(RNA_enum_get(op->ptr, "mode"));
   if (!rc10_tools_enabled() && hr_tools_have_master(ob)) {
-    if (mode == InitMode::Materials) {
-      return hr_init_materials_v17(C, op);
+    if (ELEM(mode, InitMode::Materials, InitMode::LooseParts, InitMode::UVSeams,
+             InitMode::SharpEdges, InitMode::Creases, InitMode::BevelWeight, InitMode::Normals)) {
+      return hr_init_v17(C, op, mode);
     }
-    BKE_report(op->reports, RPT_ERROR, "HR initialization currently supports Material Slots only");
+    BKE_report(op->reports, RPT_ERROR, "Initialization by existing HR Face Set boundaries is not implemented");
     return OPERATOR_CANCELLED;
   }
   if (!base_face_sets_poll(C)) { return OPERATOR_CANCELLED; }
