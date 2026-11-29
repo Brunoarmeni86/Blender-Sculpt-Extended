@@ -16,6 +16,8 @@ param(
     [switch]$NoMemory
 )
 $ErrorActionPreference = 'Stop'
+if ($MemoryAudit -and $NoMemory) { throw 'MemoryAudit requires process memory monitoring' }
+if ($MemoryAudit -and -not ('PP10.VmProbe' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'pp10_vm_probe.cs') }
 if ($UndoBrush -and $UndoBrush -notin @('PAINT','BLUR','SMEAR')) { throw "Unknown Undo brush: $UndoBrush" }
 $UndoBrush = $UndoBrush.ToUpperInvariant()
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp08\blender.exe' }
@@ -146,6 +148,9 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $memoryCsv = Join-Path $dir 'memory_timeline.csv'
     'unix_ms,elapsed_ms,working_set_bytes,private_bytes' | Set-Content -LiteralPath $memoryCsv -Encoding ASCII
     $samples = 0
+    $vmSamples = 0
+    $vmComplete = 0
+    $vmPath = Join-Path $dir 'vm_timeline.jsonl'
     if ($NoMemory) {
         $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
     } else {
@@ -161,14 +166,27 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
                 $samples++
                 ('{0},{1},{2},{3}' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$clock.ElapsedMilliseconds,$p.WorkingSet64,$p.PrivateMemorySize64) | Add-Content -LiteralPath $memoryCsv -Encoding ASCII
             } catch {}
+            if ($MemoryAudit -and ($samples -gt 0) -and ($samples % 4 -eq 1)) {
+                $vmSamples++
+                $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                try {
+                    $census = [PP10.VmProbe]::Capture($p.Handle,[uint64]0)
+                    if ($census.complete) { $vmComplete++ }
+                    $record = [ordered]@{unix_ms=$stamp;elapsed_ms=$clock.ElapsedMilliseconds;census=$census}
+                } catch {
+                    $record = [ordered]@{unix_ms=$stamp;elapsed_ms=$clock.ElapsedMilliseconds;error=$_.Exception.Message}
+                }
+                $record | ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath $vmPath -Encoding UTF8
+            }
         }
         $p.WaitForExit()
     }
     $clock.Stop()
     $exitCode = $p.ExitCode
     $p.Dispose()
-    [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500;wall_seconds=$clock.Elapsed.TotalSeconds;memory_monitoring=(-not [bool]$NoMemory);exit_code=$exitCode} |
+    [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500;wall_seconds=$clock.Elapsed.TotalSeconds;memory_monitoring=(-not [bool]$NoMemory);vm_samples=$vmSamples;vm_complete=$vmComplete;exit_code=$exitCode} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'memory.json') -Encoding UTF8
+    if ($MemoryAudit -and $vmComplete -eq 0) { throw "${RunName}: no complete VM census; inspect vm_timeline.jsonl" }
     if ($null -eq $exitCode) { throw "$RunName exit code unavailable; inspect $dir and retry with -NoMemory" }
     if ($exitCode -ne 0) {
         Get-Content -LiteralPath (Join-Path $dir 'stderr.log') -Tail 60 | Write-Host
