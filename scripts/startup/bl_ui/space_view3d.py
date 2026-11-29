@@ -79,6 +79,12 @@ class VIEW3D_HT_tool_header(Header):
             context, layout,
             tool_key=('VIEW_3D', tool_mode),
         )
+        # V17: persistent tool switching must also be available from the
+        # header while a non-brush gesture tool is active.
+        if tool_mode == 'SCULPT':
+            layout.menu("VIEW3D_MT_sculpt_mask_tool_variants", text="Mask")
+            layout.menu("VIEW3D_MT_sculpt_faceset_tool_variants", text="Face Sets")
+
         # Object Mode Options
         # -------------------
 
@@ -4024,6 +4030,42 @@ class VIEW3D_MT_mask(Menu):
         layout.menu("VIEW3D_MT_random_mask", text="Random Mask")
 
         layout.template_node_operator_asset_menu_items(catalog_path=self.bl_label)
+
+
+def _draw_sculpt_tool_variants(layout, variants):
+    # Execute workspace tool selection rather than invoke a gesture in the
+    # header region. The next viewport drag runs the registered keymap.
+    layout.operator_context = 'EXEC_DEFAULT'
+    for tool_id, label in variants:
+        props = layout.operator("wm.tool_set_by_id", text=label)
+        props.name = tool_id
+        props.space_type = 'VIEW_3D'
+
+
+class VIEW3D_MT_sculpt_mask_tool_variants(Menu):
+    bl_label = "Mask Tools"
+
+    def draw(self, _context):
+        _draw_sculpt_tool_variants(self.layout, (
+            ("builtin_brush.mask", "Paint Mask"),
+            ("builtin.box_mask", "Box Mask"),
+            ("builtin.lasso_mask", "Lasso Mask"),
+            ("builtin.line_mask", "Line Mask"),
+            ("builtin.polyline_mask", "Polyline Mask"),
+        ))
+
+
+class VIEW3D_MT_sculpt_faceset_tool_variants(Menu):
+    bl_label = "Face Set Tools"
+
+    def draw(self, _context):
+        _draw_sculpt_tool_variants(self.layout, (
+            ("builtin_brush.draw_face_sets", "Draw Face Sets"),
+            ("builtin.box_face_set", "Box Face Set"),
+            ("builtin.lasso_face_set", "Lasso Face Set"),
+            ("builtin.line_face_set", "Line Face Set"),
+            ("builtin.polyline_face_set", "Polyline Face Set"),
+        ))
 
 
 class VIEW3D_MT_face_sets(Menu):
@@ -9422,6 +9464,8 @@ classes = (
     VIEW3D_MT_sculpt_trim,
     VIEW3D_MT_add_object,
     VIEW3D_MT_mask,
+    VIEW3D_MT_sculpt_mask_tool_variants,
+    VIEW3D_MT_sculpt_faceset_tool_variants,
     VIEW3D_MT_face_sets,
     VIEW3D_MT_face_sets_init,
     VIEW3D_MT_random_mask,
