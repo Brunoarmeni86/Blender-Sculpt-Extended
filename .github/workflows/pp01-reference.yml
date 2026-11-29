@@ -22,6 +22,8 @@ jobs:
       - name: Linux reference
         if: runner.os == 'Linux'
         run: |
+          python3 -m py_compile doc/sculpt_extended/tests/pp08gi_protection_probe.py
+          echo PP08GI_PYTHON_PARSE_PASS
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
           ./pp01
           g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
@@ -32,10 +34,12 @@ jobs:
         run: |
           $tokens = $null
           $errors = $null
-          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_pp08_l7_v12.ps1').Path
-          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
-          if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
-          Write-Host "PP08_LAUNCHER_PARSE_PASS"
+          foreach ($script in @('run_pp08_l7_v12.ps1','run_pp08gi_v13.ps1')) {
+            $file = (Resolve-Path ("doc/sculpt_extended/tests/" + $script)).Path
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
+            Write-Host ("PP08_LAUNCHER_PARSE_PASS " + $script)
+          }
       - name: Windows reference
         if: runner.os == 'Windows'
         shell: pwsh
