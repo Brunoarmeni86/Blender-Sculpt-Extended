@@ -3990,13 +3990,16 @@ class VIEW3D_MT_mask(Menu):
             multires = next((mod for mod in obj.modifiers if mod.type == 'MULTIRES'), None)
             if multires and multires.sculpt_levels > 0:
                 layout.separator()
-                layout.prop(context.scene, 'facesets_rc2_id', text="Face Set ID")
+                pick_row = layout.row()
+                pick_row.operator_context = 'INVOKE_REGION_WIN'
+                pick_row.operator("sculpt.multires_face_sets_hr_pick", text="Pick Face Set", icon='EYEDROPPER')
+                layout.prop(context.scene, 'facesets_rc2_id', text="Active Face Set ID")
                 mask_row = layout.column()
                 mask_row.operator_context = 'EXEC_DEFAULT'
-                for mode, label in (('REPLACE', "Mask Face Set ID"),
-                                    ('ADD', "Add Face Set ID to Mask"),
-                                    ('REMOVE', "Unmask Face Set ID"),
-                                    ('OTHERS', "Mask Other Face Sets")):
+                for mode, label in (('REPLACE', "Mask Active Face Set"),
+                                    ('ADD', "Add Active Face Set to Mask"),
+                                    ('REMOVE', "Unmask Active Face Set"),
+                                    ('OTHERS', "Isolate Active Face Set (Mask)")):
                     props = mask_row.operator("sculpt.multires_face_sets_hr_mask", text=label)
                     props.mode = mode
                     props.active_face_set = context.scene.facesets_rc2_id
@@ -4120,7 +4123,10 @@ class VIEW3D_MT_face_sets(Menu):
             multires = next((mod for mod in obj.modifiers if mod.type == 'MULTIRES'), None)
             if multires and multires.sculpt_levels > 0:
                 layout.separator()
-                layout.prop(context.scene, 'facesets_rc2_id', text="HR Face Set ID")
+                pick_row = layout.row()
+                pick_row.operator_context = 'INVOKE_REGION_WIN'
+                pick_row.operator("sculpt.multires_face_sets_hr_pick", text="Pick Face Set", icon='EYEDROPPER')
+                layout.prop(context.scene, 'facesets_rc2_id', text="Active Face Set ID")
                 # Explicit-ID route avoids cursor picking from an open dropdown.
                 extract_row = layout.row()
                 extract_row.operator_context = 'EXEC_DEFAULT'
