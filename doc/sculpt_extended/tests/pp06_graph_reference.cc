@@ -565,6 +565,23 @@ int main(){
           std::cerr<<"PP08 mismatch mode="<<mode<<" index="<<expected.first<<"\n";return 89;
         }
       }
+      /* PP09 isolated options, exact per-index output. */
+      for(size_t wave:{size_t(0),size_t(8192),size_t(32768),size_t(131072)}){
+        for(int variant=0;variant<4;++variant){
+          pp08::Options options{bool(variant&1),wave,bool(variant&2)};
+          Result isolated;pp08::Stats isolated_stats;
+          if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                              weight,two_ring,max_source,isolated,isolated_stats,parallel,false,parallel,false,&options))return 101;
+          if(wave&&isolated_stats.work_peak_bytes>wave*sizeof(pp08::Work))return 102;
+          if(!options.cache&&(isolated.pp08h_neighbor_hits||isolated.pp08h_neighbor_misses))return 103;
+          std::sort(isolated.compact_deltas.begin(),isolated.compact_deltas.end(),less);
+          if(isolated.compact_deltas.size()!=reference.compact_deltas.size())return 104;
+          for(size_t k=0;k<isolated.compact_deltas.size();++k){
+            const auto &p=isolated.compact_deltas[k];const auto &q=reference.compact_deltas[k];
+            if(p.first!=q.first||std::memcmp(p.second.data(),q.second.data(),sizeof(RGBA)))return 105;
+          }
+        }
+      }
       /* Invalid global budget, index, factor and missing resident inputs. */
       if(pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
                           weight,two_ring,1,actual,stats,parallel))return 90;
@@ -596,6 +613,7 @@ int main(){
     if(pp08::calculate(one,side,1,resident,bad,bad,copies,neighbors,hidden,
                         UnitWeight{},true,81,actual,stats,parallel))return 96;
   }
+  std::cout<<"PP09_OPTIONS_REFERENCE_PASS\n";
   std::cout<<"PP08_GI_REFERENCE_PASS\n";
   std::cout<<"PP08_STENCIL_REFERENCE_PASS\n";
   std::cout<<"PP07_AUDIT_REFERENCE_PASS\n";
