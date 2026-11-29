@@ -1,9 +1,20 @@
 # PP07 CPU Paint consolidation — PP07D / V10
 
 ## Current handoff — 2026-11-29
+
+### Native validation update — V10
+- Build 3301fed5121d, executable SHA256 4C6E57481D8700DA9ABC50F9B60DB6C0434E28C21E6071A5D3D61D2233194717; fixture SHA256 163E41047FED89FCFFF46E25E92256008145B93B27B3EED74A397A954EC2C996.
+- Performance archive PP07D_V10_20261129_091145_933.zip: six COMPLETE reports, 66 exact same-phase HR fingerprints, validation PASS, exit 0 and empty stderr. 6,690,816 samples at L6/master L6; final color hash 8488552297024360753. Identical replay paths hash 1acab140e5ed880a8219e1ab9ef0bb978d9f755090dc67e4a6f12b7080a4b3d4.
+- Same binary, PP01–PP07C fixed ON, topology OFF. Median of run medians Paint 45: 14.86 -> 14.78 ms; 90: 45.58 -> 34.87 ms; 180: 98.59 -> 79.27 ms. Mean cumulative Paint 802.032567 -> 658.845733 ms (-17.85%); all brushes 11572.772167 -> 11485.926433 ms (~-0.75%). Paint 45 p95 19.51 -> 22.23 ms; investigate variability. Blur/Smear not directly optimized, Smear 90 median 303.63 -> 318.42 ms. Median sampled peak WS 2.553 -> 2.553 GiB; private 4.446 -> 4.501 GiB.
+- Each ON performance run: 309 fused dabs, 9,107,858 interior sample visits, 1,220,533 serial factors, 308 scratch reuses, 279,168 retained scratch bytes. OFF counters zero. Counts are cumulative visits, not unique vertices.
+- Extended Undo archives PP07D_V10_20261129_091531_848.zip and PP07D_V10_20261129_091635_074.zip: same binary and fixture; four COMPLETE reports, 28 exact phase snapshots, zero aborts, exit 0, empty stderr. All seven phase fingerprints match between OFF/ON and repeats. BEFORE == UNDONE_FIRST; FIRST == UNDONE == REDONE_FIRST; SECOND == REDONE. Resident grid count 251 -> 339 -> 339 -> 339 -> 251 -> 339 -> 339, including restoration of presence of 88 newly allocated grids (initial fixture is partially resident, not entirely cold). Hashes BEFORE 16308060565763623695, FIRST 9132119757102872386, SECOND 18337365814110691927. Both ON runs: 64 fused dabs, 1,821,556 interior sample visits, 277,720 serial factors, 63 scratch reuses, 279,168 retained bytes, 2,037,771 sparse Undo index requests. OFF fused counters zero.
+- **Native V10 L6 benchmark and extended Undo/Redo PASS.** Keep PP07D as validated reference checkpoint for the tested configuration. Additional native coverage and full PP01–PP07 audit remain open; do not enable flags globally, remove fallback paths, or advance to PP08 yet.
+
+### Original handoff context (superseded where noted)
+
 - Source checkpoint `3301fed5121db3daf718a88eaeb52865314b1455`.
 - Latest CI for that checkpoint: [run 46240632037](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46240632037), five of five jobs passed. Logs explicitly contain `PP07_REFERENCE_PASS`, `PP07B_REFERENCE_PASS`, `PP07C_REFERENCE_PASS`, `PP07D_REFERENCE_PASS` for Windows MSVC, Linux GCC, ASan, UBSan and TSan.
-- **Native PP07D build and benchmark PENDING.** User is about to compile locally and run the benchmark and extended Undo/Redo. Do not mark native PP07D validated based on CI alone.
+- Native PP07D build, benchmark and extended Undo/Redo were pending at the original handoff; now PASS as recorded above.
 - Freeze implementation while the user runs V10; this update is documentation only. Do not start PP08 until V10 evidence is reviewed and PP07 audit is completed.
 
 ## Verified checkpoints
@@ -27,9 +38,9 @@
 - V10 launcher prints failed logs and compares same-phase HR fingerprints automatically, writing validation.json and retaining ZIP on fingerprint mismatch.
 - Extended V10 Undo probe: Undo both strokes including initial cold master, Redo both, require actual fused/resident path use in ON.
 
-## Native gates still open
-1. Full Blender Release compilation and run V10 OFF/ON with identical L6 fixture and replay. Review medians, p95, each phase fingerprint, activation and memory. Profile time for fused compute is attributed to collect.
-2. Run pp07d_undo_probe.py via V10 launcher. Test full cold/warm Undo/Redo sequence; require exact phase fingerprints. No claim of pass until actual run.
+## Original native gates and remaining coverage
+1. [PASS] Full Blender Release compilation and run V10 OFF/ON with identical L6 fixture and replay. Review medians, p95, each phase fingerprint, activation and memory. Profile time for fused compute is attributed to collect.
+2. [PASS] Run pp07d_undo_probe.py via V10 launcher. Test full cold/warm Undo/Redo sequence; require exact phase fingerprints. No claim of pass until actual run.
 3. Isolate FUSED and SCRATCH if combined change regresses. PP07B/C adaptive thresholds remain empirical.
 4. Additional native coverage: custom curve + masks/hidden seams, automasking/texture fallback, wet and non-MIX fallback, lower-level projection, topology changes, memory pressure, multi-object and multiple attribute Undo/Redo. Standalone TSan does not validate Blender native worker dependencies.
 5. Native drawing remains PBVH node tagging, not partial GPU buffer writes. Full Factors/Paint/Stage kernel fusion across all brush modes and GPU compute are future work. L7/L8 scalability and higher-resolution fixtures belong to PP08.
@@ -76,12 +87,12 @@ Both scripts produce separate PP07D_V10_* archives under C:\BlenderDev on succes
 
 ## V10 acceptance and audit checklist
 
-- [ ] Native build and install succeed; record exact build hash.
-- [ ] Performance: six COMPLETE reports, normally 66 HR snapshots (11 per run), validation.json PASS; same fixture/replay/binary hashes across OFF/ON.
-- [ ] Compare hashes of colors, geometry, masks, face sets, layers, protection, base color and grid presence; sample count and levels unchanged; zero budget aborts. Compare against V9 checkpoints where inputs match.
-- [ ] Undo: two COMPLETE reports, 14 HR snapshots (7 per run), validation.json PASS, two native Undo operations followed by two native Redo operations. BEFORE == UNDONE_FIRST; FIRST == UNDONE == REDONE_FIRST; SECOND == REDONE. Both strokes must change colors. Verify ON actually exercises fused interior samples and sparse Undo. Inspect whether initial grids were cold rather than assuming it.
-- [ ] Compare median per-run medians and p95 for Paint, Blur, Smear at radii 45/90/180; cumulative time, memory, repeat variability. Do not attribute unrelated brush noise to PP07D.
-- [ ] Check pp07d_fused_dabs, pp07d_interior_samples, pp07d_serial_factors, pp07d_scratch_reused, pp07d_scratch_bytes. Expect OFF to have zero PP07D activations; ON must exercise the intended route. Retained scratch target <=16 MiB, not peak process memory.
+- [x] Native build and install succeed; record exact build hash.
+- [x] Performance: six COMPLETE reports, normally 66 HR snapshots (11 per run), validation.json PASS; same fixture/replay/binary hashes across OFF/ON.
+- [x] Compare hashes of colors, geometry, masks, face sets, layers, protection, base color and grid presence; sample count and levels unchanged; zero budget aborts. Compare against V9 checkpoints where inputs match.
+- [x] Undo: two COMPLETE reports, 14 HR snapshots (7 per run), validation.json PASS, two native Undo operations followed by two native Redo operations. BEFORE == UNDONE_FIRST; FIRST == UNDONE == REDONE_FIRST; SECOND == REDONE. Both strokes must change colors. Verify ON actually exercises fused interior samples and sparse Undo. Inspect whether initial grids were cold rather than assuming it.
+- [x] Compare median per-run medians and p95 for Paint, Blur, Smear at radii 45/90/180; cumulative time, memory, repeat variability. Do not attribute unrelated brush noise to PP07D.
+- [x] Check pp07d_fused_dabs, pp07d_interior_samples, pp07d_serial_factors, pp07d_scratch_reused, pp07d_scratch_bytes. Expect OFF to have zero PP07D activations; ON must exercise the intended route. Retained scratch target <=16 MiB, not peak process memory.
 - [ ] If performance regresses, isolate FUSED vs SCRATCH (invoke the PS1 directly with -Configurations @('OFF','FUSED','SCRATCH','ON') from PowerShell; use -Profile separately, not as the timing baseline).
 - [ ] After native gates, audit PP01–PP07 end-to-end: remove demonstrably redundant allocations, review factor and topology cache lifetime, stage/Undo invariants, parallel read/write ownership and guard fallbacks, redraw coverage, memory accounting and signed index limits. Retain bisectable reference routes until coverage is sufficient.
 - [ ] Expand native regression coverage for masks, hidden grids, seam boundaries, custom curves, wet/non-MIX paint, texture and automasking, symmetry, different display/master levels, attribute changes and longer histories. Assess measured benefits before consolidating default flags.
