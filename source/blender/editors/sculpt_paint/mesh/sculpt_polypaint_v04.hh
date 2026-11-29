@@ -32,6 +32,7 @@ static uint64_t pp07audit_graph_dabs=0,pp07audit_graph_pixels=0,pp07audit_parall
 static uint64_t pp08_dabs=0,pp08_roots=0,pp08_residual=0,pp08_support_bound=0,pp08_batches=0,pp08_fallbacks=0,pp08_retained_bytes=0;
 static uint64_t pp08_factor_stream_dabs=0,pp08_factor_stream_samples=0,pp08_factor_map_fallbacks=0;
 static uint64_t pp08_blur_dabs=0,pp08_smear_dabs=0;
+static uint64_t pp08gi_dabs=0,pp08h_hits=0,pp08h_misses=0,pp08i_work_peak=0,pp08i_waves=0,pp08i_released_bytes=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -620,6 +621,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     });
    };
   }
+  const bool gi=enabled("BLENDER_PP08_GI_V01");
   const bool stencil=pp08_requested&&pp05&&compact_graph&&
       (pp08_stream?factor_stream.size():factors_by_index.size())>=4096;
   if(stencil){
@@ -642,7 +644,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    const auto calculate_stencil=[&](const auto &influence){
     return pp08::calculate(influence,low_side,ccg->grids_num,
         resident,direct_sample,sample,duplicates,neighbors,hidden,weight,smear,limit,result,stats,
-        stencil_execute,true,execute);
+        stencil_execute,true,execute,gi);
    };
    calculated=pp08_stream?calculate_stencil(factor_stream):calculate_stencil(factors_by_index);
    /* Conservative support accounting must not turn a valid V11 dab into a
@@ -667,6 +669,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     pp08_roots+=stats.roots;pp08_residual+=stats.residual;
     pp08_support_bound+=stats.support_bound;pp08_batches+=stats.batches;
     pp08_retained_bytes=stats.retained_bytes;
+    if(gi){
+     ++pp08gi_dabs;pp08h_hits+=result.pp08h_neighbor_hits;pp08h_misses+=result.pp08h_neighbor_misses;
+     pp08i_work_peak=std::max(pp08i_work_peak,uint64_t(stats.work_peak_bytes));pp08i_waves+=stats.work_waves;
+    }
    }else{
     ++pp08_fallbacks;result=color_local_v04::Result{};
    }
@@ -762,6 +768,17 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     for(int j=0;j<face.size();j++){const int c=face[j];auto a=vertex_delta(corner_verts[c]),b=vertex_delta(corner_verts[face[(j+1)%face.size()]]),d=vertex_delta(corner_verts[face[(j+face.size()-1)%face.size()]]);V04RGBA next,prev;for(int k=0;k<4;k++){next[k]=(a[k]+b[k])*.5f;prev[k]=(a[k]+d[k])*.5f;}auto &points=delta[c];points.clear();points.emplace_back(0,center);points.emplace_back(1,next);points.emplace_back(2,prev);points.emplace_back(3,a);}
   }
  }
+  if(!paint&&!cage&&compact_graph&&enabled("BLENDER_PP08_GI_V01")){
+   /* All compact graph deltas now belong to per-grid staging. Drop the
+    * redundant global stream and factor map before allocating stages/Undo. */
+   pp08i_released_bytes+=uint64_t(result.compact_deltas.capacity())*sizeof(decltype(result.compact_deltas)::value_type);
+   decltype(result.compact_deltas)().swap(result.compact_deltas);
+   if(!factors_by_index.empty())decltype(factors_by_index)().swap(factors_by_index);
+   if(factor_stream.capacity()>8ull*1024*1024/sizeof(PP01FactorStream::value_type)){
+    pp08i_released_bytes+=uint64_t(factor_stream.capacity())*sizeof(PP01FactorStream::value_type);
+    PP01FactorStream().swap(factor_stream);
+   }
+  }
   if(high_side>low_side){
    for(auto &entry:delta)std::sort(entry.second.begin(),entry.second.end(),
        [](const auto &a,const auto &b){return a.first<b.first;});
