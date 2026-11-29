@@ -36,6 +36,7 @@
 #include "BKE_paint_bvh.hh"
 #include "BKE_paint_bvh_pixels.hh"
 #include "BKE_subdiv_ccg.hh"
+#include "BKE_sculpt_cold_start_profile.hh"
 #include "pbvh_face_indices.hh"
 
 #include "DEG_depsgraph_query.hh"
@@ -470,6 +471,7 @@ static Bounds<float3> calc_face_grid_bounds(const OffsetIndices<int> faces,
 Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 {
   PRF_scope(ProfileCategory::Core);
+  blender::bke::sculpt_cold_v01::Scope memory_trace("pbvh.from_grids", &base_mesh);
   Tree pbvh(Type::Grids);
   const OffsetIndices faces = base_mesh.faces();
   if (faces.is_empty()) {
@@ -536,6 +538,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
         material_index, leaf_limit, 0, -1, bounds, face_centers, 0, face_indices, nodes);
   }
 
+  memory_trace.mark("partition_faces");
   /* Convert face indices into grid indices. */
   pbvh.prim_indices_.reinitialize(faces.total_size());
   {
@@ -570,6 +573,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   pbvh.update_bounds_grids(positions, key.grid_area);
   store_bounds_orig(pbvh);
+  memory_trace.mark("grid_indices_and_bounds");
 
   const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
   if (!grid_hidden.is_empty()) {
@@ -581,6 +585,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   }
 
   update_mask_grids(subdiv_ccg, nodes.index_range(), pbvh);
+  memory_trace.mark("visibility_and_masks");
 
   if (std::getenv("BLENDER_LAYER_RESP_TRACE")) {
     int leaves = 0;
