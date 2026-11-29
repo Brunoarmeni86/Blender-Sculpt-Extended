@@ -3,6 +3,7 @@
 #include "sculpt_polypaint_v04_api.hh"
 #include "sculpt_undo.hh"
 #include "sculpt_polypaint_local_v04.hh"
+#include "sculpt_polypaint_pp08_stencil.hh"
 #include "sculpt_polypaint_factor_stream_v01.hh"
 #include "sculpt_polypaint_smear_v03_math.hh"
 #include "BLI_bitmap.h"
@@ -28,6 +29,7 @@ static uint64_t pp07c_direct_grids=0,pp07c_direct_pixels=0,pp07c_adaptive_small_
 static uint64_t pp07c_factor_blocked[8]={};
 static uint64_t pp07d_fused_dabs=0,pp07d_interior_samples=0,pp07d_serial_factors=0,pp07d_scratch_reused=0,pp07d_scratch_bytes=0;
 static uint64_t pp07audit_graph_dabs=0,pp07audit_graph_pixels=0,pp07audit_parallel_batches=0,pp07audit_graph_stage_grids=0;
+static uint64_t pp08_dabs=0,pp08_roots=0,pp08_residual=0,pp08_support_bound=0,pp08_batches=0,pp08_fallbacks=0,pp08_retained_bytes=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -588,7 +590,55 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     });
    };
   }
-  calculated=color_local_v04::calculate(
+  const bool stencil=pp05&&compact_graph&&high_side==low_side&&
+      factors_by_index.size()>=4096&&enabled("BLENDER_PP_DENSE_GRAPH_V01")&&
+      enabled("BLENDER_PP08_LOCAL_STENCIL_V01");
+  if(stencil){
+   const auto resident=[&](int g){
+    const auto &grid=mmd->sculpt_color_grids[g];
+    return grid.colors&&grid.level==master_level&&grid.totcolor==high_area;
+   };
+   const auto direct_sample=[&](int i,V04RGBA &rgba){
+    const int g=i/low_area;
+    if(!resident(g))return false;
+    std::memcpy(rgba.data(),mmd->sculpt_color_grids[g].colors[i%low_area],sizeof(float[4]));
+    return true;
+   };
+   const color_local_v04::GraphExecute stencil_execute=[](size_t count,const std::function<void(size_t)> &fn){
+    threading::parallel_for(IndexRange(int64_t(count)),1,[&](const IndexRange range){
+     for(const int64_t k:range)fn(size_t(k));
+    });
+   };
+   pp08::Stats stats;
+   calculated=pp08::calculate(factors_by_index,low_side,ccg->grids_num,
+       resident,direct_sample,sample,duplicates,neighbors,hidden,weight,smear,limit,result,stats,
+       stencil_execute,true,execute);
+   /* Conservative support accounting must not turn a valid V11 dab into a
+    * stage-budget rejection. Bound staged pixels by full changed grids,
+    * and retry the original entire dab if the bound is too large. */
+   if(calculated){
+    const size_t remaining=budget-result.sampled_count*sample_work_bytes;
+    const size_t max_grids=remaining/sizeof(float[4])/size_t(high_area);
+    if(max_grids<size_t(ccg->grids_num)){
+     std::unordered_set<int> grids;
+     int last=-1;
+     for(const auto &point:result.compact_deltas){
+      const int g=point.first/low_area;
+      if(g==last)continue;
+      last=g;grids.insert(g);
+      if(grids.size()>max_grids){calculated=false;break;}
+     }
+    }
+   }
+   if(calculated){
+    ++pp08_dabs;pp08_roots+=stats.roots;pp08_residual+=stats.residual;
+    pp08_support_bound+=stats.support_bound;pp08_batches+=stats.batches;
+    pp08_retained_bytes=stats.retained_bytes;
+   }else{
+    ++pp08_fallbacks;result=color_local_v04::Result{};
+   }
+  }
+  if(!calculated)calculated=color_local_v04::calculate(
     factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream,compact_graph,execute);
   if(calculated){
    if(compact_graph){++pp07audit_graph_dabs;pp07audit_graph_pixels+=result.compact_deltas.size();}
