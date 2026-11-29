@@ -138,6 +138,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    if(std::strcmp(wave,"8192")==0)pp09_options.wave_roots=8192;
    else if(std::strcmp(wave,"32768")==0)pp09_options.wave_roots=32768;
    else if(std::strcmp(wave,"131072")==0)pp09_options.wave_roots=131072;
+   else if(std::strcmp(wave,"ADAPTIVE")==0)pp09_options.adaptive_wave=true;
   }
  }
 
