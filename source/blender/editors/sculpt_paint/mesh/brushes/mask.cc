@@ -9,7 +9,10 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 
+#include <cstdlib>
+
 #include "BKE_attribute.hh"
+#include "BKE_ccg.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -138,6 +141,27 @@ static void calc_grids(const Depsgraph &depsgraph,
   auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
 
   calc_brush_texture_factors(ss, brush, positions, factors);
+
+  /* Opt-in direct mask update: grids in a PBVH leaf are disjoint.
+   * Keep the original scalar operation order and the full factor pipeline.
+   * No gather/copy/invert/scatter temporary mask arrays are needed. */
+  const char *direct = std::getenv("BLENDER_MULTIRES_MASK_DIRECT_V01");
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  if (direct && direct[0] == '1' && direct[1] == '\0' &&
+      key.grid_area > 0 &&
+      subdiv_ccg.masks.size() == int64_t(subdiv_ccg.grids_num) * key.grid_area) {
+    MutableSpan<float> masks = subdiv_ccg.masks;
+    for (const int g : grids.index_range()) {
+      MutableSpan<float> values = masks.slice(bke::ccg::grid_range(key, grids[g]));
+      const Span<float> grid_factors = factors.slice(g * key.grid_area, key.grid_area);
+      for (const int i : values.index_range()) {
+        const float current = strength > 0.0f ? 1.0f - values[i] : values[i];
+        values[i] += grid_factors[i] * current * strength;
+        values[i] = std::clamp(values[i], 0.0f, 1.0f);
+      }
+    }
+    return;
+  }
 
   tls.new_masks.resize(positions.size());
   const MutableSpan<float> new_masks = tls.new_masks;
