@@ -4071,6 +4071,12 @@ class VIEW3D_MT_face_sets(Menu):
             if multires and multires.sculpt_levels > 0:
                 layout.separator()
                 layout.prop(context.scene, 'facesets_rc2_id', text="HR Face Set ID")
+                # Explicit-ID route avoids cursor picking from an open dropdown.
+                extract_row = layout.row()
+                extract_row.operator_context = 'EXEC_DEFAULT'
+                props = extract_row.operator("sculpt.multires_hr_extract_v05", text="Extract HR Face Set by ID")
+                props.source = 'FACE_SET'
+                props.active_face_set = context.scene.facesets_rc2_id
                 layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
                 props = layout.operator("sculpt.face_set_change_visibility", text="Hide Face Set ID")
                 props.mode = 'HIDE_ACTIVE'
