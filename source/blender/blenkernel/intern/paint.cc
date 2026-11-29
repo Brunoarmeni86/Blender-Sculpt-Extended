@@ -9,6 +9,7 @@
 /* ALlow using deprecated color for sync legacy. */
 #define DNA_DEPRECATED_ALLOW
 
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -2629,7 +2630,7 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
   /* if multires is active, create a grid paint mask layer if there
    * isn't one already */
   if (mmd && !CustomData_has_layer(&mesh->corner_data, CD_GRID_PAINT_MASK)) {
-    blender::bke::sculpt_cold_v01::event("MASK_STORAGE", "object=%p mode=CREATE_AND_REEVALUATE", static_cast<void *>(ob));
+    blender::bke::sculpt_cold_v01::event("MASK_STORAGE", "object=%p mode=CREATE", static_cast<void *>(ob));
     int level = max_ii(1, mmd->sculptlvl);
     int gridsize = CCG_grid_size(level);
     int gridarea = gridsize * gridsize;
@@ -2683,7 +2684,57 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
       }
     }
     cold_trace.mark("initialize_from_base_mask");
+    /* FIX02: an initially zero mask does not change evaluated positions.
+     * Materialize only the live mask array when the original/evaluated
+     * session layout is unambiguous. All other cases retain native refresh.
+     * Keep this experimental path opt-in until native L7 parity is proven. */
+    const char *inplace = std::getenv("BLENDER_MULTIRES_MASK_INPLACE_INIT_V17");
+    if (inplace && std::strcmp(inplace, "1") == 0 && depsgraph &&
+        ob->runtime->sculpt_session && !ob->id.lib && !mesh->id.lib &&
+        mesh->id.us == 1 && !mesh->key &&
+        ob->modifiers.first == &mmd->modifier && ob->modifiers.last == &mmd->modifier &&
+        level == mmd->totlvl && !mmd->sculpt_displacement_enabled &&
+        !mmd->sculpt_shrinkwrap_enabled) {
+      SculptSession &ss = *ob->runtime->sculpt_session;
+      SubdivCCG *ccg = ss.subdiv_ccg;
+      auto *tree = bke::object::pbvh_get(*ob);
+      Object *eval_ob = DEG_get_evaluated(depsgraph, ob);
+      Mesh *eval_mesh = eval_ob ? BKE_object_get_evaluated_mesh_unchecked(eval_ob) : nullptr;
+      const int64_t samples = int64_t(mesh->corners_num) * gridarea;
+      bool zero_base = true;
+      if (const VArray<float> mask = *attributes.lookup<float>(".sculpt_mask", AttrDomain::Point)) {
+        const VArraySpan<float> values(mask);
+        for (const float v : values) {
+          if (v != 0.0f || std::signbit(v)) { zero_base = false; break; }
+        }
+      }
+      if (zero_base && ccg && tree && tree->type() == bke::pbvh::Type::Grids &&
+          ss.multires_modifier == mmd && !ss.cache && !ss.filter_cache &&
+          eval_mesh && eval_mesh != mesh && eval_mesh->runtime->subdiv_ccg.get() == ccg &&
+          ccg->level == level && ccg->grid_size == gridsize && ccg->grid_area == gridarea &&
+          ccg->grids_num == mesh->corners_num && samples > 0 &&
+          ccg->positions.size() == samples && ccg->masks.is_empty() &&
+          !ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden) {
+        ccg->masks.reinitialize(samples);
+        ccg->masks.fill(0.0f);
+        IndexMaskMemory memory;
+        const IndexMask nodes = bke::pbvh::all_leaf_nodes(*tree, memory);
+        auto leaves = tree->nodes<bke::pbvh::GridsNode>();
+        nodes.foreach_index([&](const int i) {
+          BKE_pbvh_node_fully_masked_set(leaves[i], false);
+          BKE_pbvh_node_fully_unmasked_set(leaves[i], true);
+        });
+        /* A zero mask is not a sculpt edit. Refresh draw data without
+         * inserting every node into the persistent mask-change journal. */
+        if (tree->draw_data) { tree->draw_data->tag_masks_changed(nodes); }
+        cold_trace.mark("initialize_live_zero_mask");
+        blender::bke::sculpt_cold_v01::event("MASK_STORAGE", "object=%p mode=INPLACE_ZERO_INIT samples=%lld",
+          static_cast<void *>(ob), static_cast<long long>(samples));
+        return;
+      }
+    }
     /* The evaluated multires CCG must be updated to contain the new data. */
+    blender::bke::sculpt_cold_v01::event("MASK_STORAGE", "object=%p mode=CREATE_AND_REEVALUATE", static_cast<void *>(ob));
     DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
     if (depsgraph) {
       BKE_scene_graph_evaluated_ensure(depsgraph, bmain);
