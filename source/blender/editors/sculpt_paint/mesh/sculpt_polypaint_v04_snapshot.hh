@@ -101,11 +101,26 @@ struct ColorMasterSnapshotV04 {
    if(!bke::multires_layers::polypaint_attribute_activate(mmd,attribute.c_str()))return false;
   }
   if(!mmd.sculpt_color_grids&&!bke::multires_layers::polypaint_ensure(mmd,level,corners))return false;
-  if(mmd.sculpt_color_level!=level||mmd.sculpt_color_grids_num!=corners)return false;
+  if(mmd.sculpt_color_level!=level||mmd.sculpt_color_grids_num!=corners||!mmd.sculpt_color_grids)return false;
+  if(level<1||level>13)return false;
+  const int side=bke::subdiv::grid_size_from_level(level),area=side*side;
+  /* Validate the entire exchange before touching any live grid. A damaged
+   * later grid must not leave the preceding grids partially undone. */
+  for(const Entry &entry:saved){
+   if(entry.grid_index<0||entry.grid_index>=corners||!entry.item)return false;
+   const auto &live=mmd.sculpt_color_grids[entry.grid_index];
+   if(live.colors&&(live.level!=level||live.totcolor!=area))return false;
+   if(entry.full_exchange){
+    const auto &stored=entry.item->grid;
+    if(stored.colors&&(stored.level!=level||stored.totcolor!=area))return false;
+   }else{
+    if(!live.colors)return false;
+    for(const Entry::Pixel &pixel:entry.pixels)if(pixel.index<0||pixel.index>=area)return false;
+   }
+  }
   for(Entry &entry:saved){
    auto &live=mmd.sculpt_color_grids[entry.grid_index];
    if(entry.full_exchange){std::swap(live,entry.item->grid);continue;}
-   if(!live.colors||live.level!=level)return false;
    for(Entry::Pixel &pixel:entry.pixels)for(int k=0;k<4;k++)std::swap(live.colors[pixel.index][k],pixel.color[k]);
   }
   return true;
