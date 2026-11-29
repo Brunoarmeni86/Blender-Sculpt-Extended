@@ -1338,10 +1338,10 @@ static void hr_average_visible_masks(SubdivCCG &ccg, const CCGKey &key)
   SubdivCCGNeighbors neighbors;
   for (const int grid : IndexRange(ccg.grids_num)) {
     for (const int y : IndexRange(key.grid_size)) {
-      for (const int x : IndexRange(key.grid_size)) {
-        if (x != 0 && y != 0 && x != key.grid_size - 1 && y != key.grid_size - 1) {
-          continue;
-        }
+      /* Same boundary visit order as the full scan, without iterating
+       * over interior samples that cannot have seam duplicates. */
+      const int x_step = (y == 0 || y == key.grid_size - 1) ? 1 : key.grid_size - 1;
+      for (int x = 0; x < key.grid_size; x += x_step) {
         const int local = y * key.grid_size + x;
         if (!ccg.grid_hidden.is_empty() && ccg.grid_hidden[grid][local]) {
           continue;
@@ -1424,9 +1424,28 @@ static wmOperatorStatus hr_mask_exec(bContext *C, wmOperator *op)
   MutableSpan<float> masks = ccg.masks;
   undo::push_nodes(depsgraph, object, nodes, undo::Type::Mask);
   MutableSpan<bke::pbvh::GridsNode> pbvh_nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+  const MultiresModifierData *mmd = rc2_visibility_enabled() ? rc2_source_master(object) :
+                                                             ss.multires_modifier;
   nodes.foreach_index([&](const int node) {
     for (const int grid : pbvh_nodes[node].grids()) {
       MutableSpan<float> grid_mask = masks.slice(bke::ccg::grid_range(key, grid));
+      if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num) {
+        const auto &stored = mmd->sculpt_face_set_grids[grid];
+        if (!stored.ids) {
+          const bool matches = stored.uniform_id == active_id;
+          BKE_subdiv_ccg_foreach_visible_grid_vert(key, ccg.grid_hidden, grid, [&](const int i) {
+            grid_mask[i] = hr_mask_value(mode, grid_mask[i], matches);
+          });
+          continue;
+        }
+        if (stored.level == mmd->sculpt_face_set_level &&
+            stored.level == key.level && stored.totid == key.grid_area) {
+          BKE_subdiv_ccg_foreach_visible_grid_vert(key, ccg.grid_hidden, grid, [&](const int i) {
+            grid_mask[i] = hr_mask_value(mode, grid_mask[i], stored.ids[i] == active_id);
+          });
+          continue;
+        }
+      }
       BKE_subdiv_ccg_foreach_visible_grid_vert(key, ccg.grid_hidden, grid, [&](const int i) {
         grid_mask[i] = hr_mask_value(mode, grid_mask[i],
                                    hr_id_at_sample(object, key, grid, i) == active_id);
