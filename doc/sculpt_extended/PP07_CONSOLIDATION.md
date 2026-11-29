@@ -190,3 +190,46 @@ Mean cumulative stroke times ms OFF/ON: Paint 1577.3164 / 1410.4272; Blur 10426.
 Every run: fused Paint 480 dabs. Every ON run: 945 compact graph dabs, 21,240,446 compact delta emissions, 8,896 parallel reduction batches, 11,872 direct graph stage grids. OFF Audit counters zero. 480 Paint,480 Blur,465 Smear dabs. These are counts of operations/visits, not unique samples.
 
 Decision: full V11 ON is the measured PP08 control. Target local interior graph bypass, bounded read-only stencil jobs and seam/hidden/cold fallback; retain exact arithmetic order and all-or-nothing publication. Do not relax the 512 MiB budget until actual memory accounting and native correctness are validated. L7 Undo/Redo, masks/hidden variation, L8 and PP08 candidate tests remain outstanding. No claim that V12 launcher already contains the PP08 kernel or that single-fixture results cover all sculpt scenarios.
+
+
+## PP08B-F — integrated L7 candidate, 2026-11-29
+
+The PP08 candidate is opt-in via BLENDER_PP08_LOCAL_STENCIL_V01=1; keep the validated V11 installation and the old path. No default enablement or L8 claim. PP08 is a specialized CPU path; no GPU implementation in this checkpoint.
+
+- B: split eligible positive-factor roots into per-grid blocks (up to 1024 roots), and send all other candidates through the complete V11 residual graph. No whole-mesh auxiliary array.
+- C: compact graph factor stream, stable first-insertion semantics, grid ownership validation before collecting, no per-sample hash allocation for strict singleton roots. Convert back to the original factor map when required; the residual graph still uses its existing owner/cache data structures.
+- D/E: read-only parallel stencil jobs for Blur (one ring, four neighbors) and Smear (two rings, up to twelve neighbors), sorted physical-index order and original Smear weighting arithmetic. A halo must remain strictly inside the same grid: margin 2 for Blur, 3 for Smear. A hidden first-ring sample stops expansion through that sample, but its source is validated. Cold grids, seams, cage and different display/master levels remain on the existing path. The generic residual graph and final publication are not made fully parallel.
+- F: retained root/work scratch capped at 4+4 MiB per invoking thread; the existing shared factor-stream cache retains up to 8 MiB. Conservative per-grid support bound plus residual source count (overlap intentionally double counted) and preflight full-grid staging upper bound; if they do not fit, retry the original entire dab before publication. This remains an estimated local-work budget (640 bytes/sample), not a precise process memory limit. Keep 512 MiB fixed for the initial experiment; near-budget work may use fallback. No partial master writes or relaxed budget. Cold-only dabs and small graph dabs use the reference calculation. Existing sparse Undo, stage validation and atomic color publication are retained.
+- Source review: validate CCG area and hidden bitmap layout, unique grid ownership for the factor stream, bounded index arithmetic, no worker cold base sampling, independent mutable weight copies, serial deterministic merge, invalid/duplicate factor rejection. Support/group counts for the hybrid route are conservative estimates, not unique counts. Root/brush/batch/fallback/retention/factor-stream counters are exported.
+- Standalone differential tests: 32 combinations (17/65 side, mixed resident/cold, sparse/dense, hidden, Blur/Smear with actual directional weight), byte-identical compact deltas against V11, serial vs four workers, signed zeros/subnormal input, duplicate, index, nonfinite, hidden-path and budget rejection. Fixed an MSVC lambda-capture test compile failure. Run 46252379346 at ffffa102ac7e: Windows, GCC, ASan, UBSan, TSan all PASS, explicit PP08_STENCIL_REFERENCE_PASS verified in all five logs. Later native glue adds cold/layout checks and per-brush counters. Full Blender build and real fixture tests remain required.
+- Benchmark launcher V12 now compares BASE (old V11 full ON), NEW_OFF (new executable with PP08 disabled), NEW (same new executable with PP08 enabled). Three repeats, identical fixture/replay/budget; require 11 snapshot phases per run, exact fingerprint including hidden and mask fields, no aborts, actual Blur and Smear route activation and compact stream counters in NEW, no activation in NEW_OFF, bounded retained scratch. Failure archive retained. A launcher string replacement error was corrected; Windows PowerShell parse check added to CI.
+
+### Native test commands (one compilation, separate prefix)
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$root = "C:\BlenderDev"
+Set-Location "$root\blender-physics-v15"
+if ((git branch --show-current) -ne "experiment/polypaint-compute-performance-v01") { throw "Wrong branch" }
+git pull --ff-only
+if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { throw "Visual Studio not found" }
+$cmake = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+& $cmake --build "$root\build-physics-v15" --config Release --target blender --parallel 8
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+& $cmake --install "$root\build-physics-v15" --config Release --prefix "$root\install-polypaint-pp08"
+if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+$launcher = ".\doc\sculpt_extended\tests\run_pp08_l7_v12.ps1"
+$base = "$root\install-polypaint-pp07audit\blender.exe"
+$new = "$root\install-polypaint-pp08\blender.exe"
+& $launcher -Exe $base -CandidateExe $new -Repetitions 3 -WorkMB 512
+foreach ($brush in @('PAINT','BLUR','SMEAR')) {
+    & $launcher -Exe $base -CandidateExe $new -Configurations @('BASE','NEW') -UndoBrush $brush -Repetitions 1 -WorkMB 512
+}
+& $launcher -Exe $base -CandidateExe $new -Configurations @('BASE','NEW') -Fixture "$root\PP05_HR_FIXTURE.blend" -ExpectedLevel 6 -Repetitions 1 -WorkMB 512
+```
+
+Acceptance: 9 L7 performance sessions (99 checkpoints), 6 L7 Undo sessions (42 checkpoints), 2 L6 regression sessions (22 checkpoints). Paint is a control; graph routes must be active in Blur and Smear. Compare NEW vs NEW_OFF for actual flag gain and BASE vs NEW_OFF for common code regressions; inspect p50/p95, sampled working/private peaks, wall time, stencil coverage, fallback count and actual per-brush changes. Use separate profiled runs only if needed. No L8 test until L7 correctness, performance and memory review is complete. Further native mask, texture, unequal-level and multi-attribute coverage remains open.
