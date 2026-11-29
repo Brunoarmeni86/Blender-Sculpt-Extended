@@ -1940,9 +1940,175 @@ struct RC10GridStage {
   int *ids = nullptr;
   ~RC10GridStage() { MEM_SAFE_DELETE(ids); }
 };
+static bool hr_edit_v17_requested(const Object &object)
+{
+  const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_EDIT_V17");
+  return flag && flag[0] == '1' && flag[1] == '\0' &&
+         !rc10_tools_enabled() && !rc2_visibility_enabled() && hr_tools_have_master(object);
+}
+
 static bool rc10_edit_poll(bContext *C)
 {
-  return rc10_tools_enabled() ? sculpt_mode_poll(C) : base_face_sets_poll(C);
+  if (!sculpt_mode_poll(C)) { return false; }
+  return rc10_tools_enabled() || hr_edit_v17_requested(*CTX_data_active_object(C)) ||
+         base_face_sets_poll(C);
+}
+
+/* Exact-level synchronous categorical boundary step. Read the original
+ * master throughout staging; never cascade into newly assigned samples.
+ * Only changed grids and their PBVH Undo nodes are materialized. */
+static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bool grow)
+{
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  if (!hr_tools_valid(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid HR Face Set master");
+    return OPERATOR_CANCELLED;
+  }
+  SculptSession &ss = *object.runtime->sculpt_session;
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (ss.cache || ss.filter_cache || mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
+      !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0) {
+    BKE_report(op->reports, RPT_ERROR, "Use a local single-user mesh and Global Undo; finish the stroke first");
+    return OPERATOR_CANCELLED;
+  }
+  const SubdivCCG &ccg = *ss.subdiv_ccg;
+  MultiresModifierData &mmd = *ss.multires_modifier;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  const int side = key.grid_size, area = key.grid_area;
+  if (key.level != mmd.sculpt_face_set_level || key.level != mmd.totlvl ||
+      side < 2 || area != int64_t(side) * side || int64_t(ccg.grids_num) * area > INT_MAX ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != area))) {
+    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR Grow/Shrink V17");
+    return OPERATOR_CANCELLED;
+  }
+  const int active = RNA_int_get(op->ptr, "active_face_set");
+  const bool modify_hidden = RNA_boolean_get(op->ptr, "modify_hidden");
+  if (active <= 0 || !hr_id_present(object, active)) {
+    BKE_report(op->reports, RPT_ERROR, "Choose a Face Set represented at the current level");
+    return OPERATOR_CANCELLED;
+  }
+  const auto visible = [&](const int grid, const int i) {
+    return modify_hidden || ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i];
+  };
+  const auto id_at = [&](const int grid, const int i) {
+    const auto &stored = mmd.sculpt_face_set_grids[grid];
+    return stored.ids ? stored.ids[i] : stored.uniform_id;
+  };
+  /* Bound estimated staging + dense Undo ID payload. This is not a
+   * process-RAM guarantee; allocator and other Undo overhead are separate. */
+  constexpr int64_t budget = int64_t(512) * 1024 * 1024;
+  const int64_t grid_bytes = int64_t(area) * sizeof(int);
+  std::vector<std::unique_ptr<RC10GridStage>> staged;
+  Array<bool> changed_grids(ccg.grids_num, false);
+  SubdivCCGNeighbors adjacent;
+  Vector<int> neighbors;
+  for (const int grid : IndexRange(ccg.grids_num)) {
+    const auto &old = mmd.sculpt_face_set_grids[grid];
+    std::unique_ptr<RC10GridStage> stage;
+    for (const int y : IndexRange(side)) {
+      /* Uniform grids have no interior categorical boundaries. */
+      const int step = (!old.ids && y > 0 && y < side - 1) ? side - 1 : 1;
+      for (int x = 0; x < side; x += step) {
+        const int i = y * side + x;
+        const int current = id_at(grid, i);
+        if (!visible(grid, i) || (grow ? current == active : current != active)) { continue; }
+        int replacement = current;
+        if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+          /* BKE's interior neighbors are exactly the four cardinal samples. */
+          const int indices[4] = {i - side, i + side, i - 1, i + 1};
+          int ids[4], count = 0;
+          for (const int n : indices) {
+            if (visible(grid, n)) { ids[count++] = id_at(grid, n); }
+          }
+          replacement = facesets_rc10_boundary_id(current, active, grow, ids, count);
+        }
+        else {
+          BKE_subdiv_ccg_neighbor_coords_get(
+              ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
+          neighbors.clear();
+          for (const auto &coord : adjacent.coords) {
+            const int n = int(coord.y) * side + coord.x;
+            if (visible(coord.grid_index, n)) {
+              neighbors.append(id_at(coord.grid_index, n));
+            }
+          }
+          replacement = facesets_rc10_boundary_id(
+              current, active, grow, neighbors.data(), neighbors.size());
+        }
+        if (replacement == current) { continue; }
+        if (!stage) {
+          if ((int64_t(staged.size()) + 1) * grid_bytes > budget) {
+            BKE_report(op->reports, RPT_ERROR, "HR Grow/Shrink staging budget exceeded; no changes made");
+            return OPERATOR_CANCELLED;
+          }
+          stage = std::make_unique<RC10GridStage>();
+          stage->corner = grid;
+          stage->ids = MEM_new_array_uninitialized<int>(area, "V17 staged Face Set grid");
+          if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
+          else { std::fill_n(stage->ids, area, old.uniform_id); }
+        }
+        stage->ids[i] = replacement;
+      }
+    }
+    if (stage) {
+      changed_grids[grid] = true;
+      staged.push_back(std::move(stage));
+    }
+  }
+  if (staged.empty()) { return OPERATOR_FINISHED; }
+  auto &tree = *bke::object::pbvh_get(object);
+  IndexMaskMemory memory;
+  const IndexMask nodes = bke::pbvh::all_leaf_nodes(tree, memory);
+  const auto leaves = tree.nodes<bke::pbvh::GridsNode>();
+  const IndexMask affected = IndexMask::from_predicate(
+      nodes, memory, [&](const int node) {
+        for (const int grid : leaves[node].grids()) {
+          if (changed_grids[grid]) { return true; }
+        }
+        return false;
+      }, exec_mode::grain_size(1));
+  int64_t undo_grids = 0;
+  affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
+  if (affected.is_empty() || (int64_t(staged.size()) + undo_grids) * grid_bytes > budget) {
+    BKE_report(op->reports, RPT_ERROR, "HR Grow/Shrink estimated staging and Undo budget exceeded; no changes made");
+    return OPERATOR_CANCELLED;
+  }
+  const int node_count = tree.nodes_num();
+  undo::push_begin(*CTX_data_scene(C), object, op);
+  undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  for (auto &stage : staged) {
+    auto &stored = mmd.sculpt_face_set_grids[stage->corner];
+    const int first = stage->ids[0];
+    const bool uniform = std::all_of(stage->ids, stage->ids + area,
+                                     [&](const int id) { return id == first; });
+    MEM_SAFE_DELETE(stored.ids);
+    if (uniform) {
+      stored.uniform_id = first;
+      stored.totid = 0;
+    }
+    else {
+      stored.ids = stage->ids;
+      stage->ids = nullptr;
+      stored.totid = area;
+    }
+  }
+  tree.tag_face_sets_changed(affected);
+  undo::push_end(object);
+  if (auto *current_tree = bke::object::pbvh_get(object);
+      current_tree && current_tree->nodes_num() == node_count) {
+    current_tree->tag_face_sets_changed(affected);
+  }
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
+  WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+  ed::sculpt_paint::face_set_overlay_check(*C, *op);
+  std::printf("[FACESETS_EDIT_V17] mode=%s grids=%lld undo_grids=%lld nodes=%lld\n",
+              grow ? "GROW" : "SHRINK", static_cast<long long>(staged.size()),
+              static_cast<long long>(undo_grids), static_cast<long long>(affected.size()));
+  std::fflush(stdout);
+  return OPERATOR_FINISHED;
 }
 static wmOperatorStatus rc10_grow_shrink(bContext *C, wmOperator *op, const bool grow)
 {
@@ -2405,6 +2571,14 @@ static bool edit_op_init(bContext *C, wmOperator *op)
 
 static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
 {
+  if (hr_edit_v17_requested(*CTX_data_active_object(C))) {
+    const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
+    if (ELEM(mode, EditMode::Grow, EditMode::Shrink)) {
+      return hr_grow_shrink_v17(C, op, mode == EditMode::Grow);
+    }
+    BKE_report(op->reports, RPT_ERROR, "This HR Face Set geometry operation is not implemented");
+    return OPERATOR_CANCELLED;
+  }
   const auto *rc10_mmd=bke::facesets_visibility_rc2::modifier(*CTX_data_active_object(C));
   if (rc10_tools_enabled() && rc10_mmd && rc10_mmd->sculpt_face_set_grids) {
     const EditMode mode=EditMode(RNA_enum_get(op->ptr,"mode"));
@@ -2467,7 +2641,9 @@ static wmOperatorStatus edit_op_invoke(bContext *C, wmOperator *op, const wmEven
     /* The cursor is not over the mesh. Cancel to avoid editing the last updated face set ID. */
     return OPERATOR_CANCELLED;
   }
-  RNA_int_set(op->ptr, "active_face_set", rc10_tools_enabled() && rc10_master_valid(ob) ? hr_id_at_cursor(ob) : active_face_set_get(ob));
+  const bool hr_pick = (rc10_tools_enabled() && rc10_master_valid(ob)) ||
+                       (hr_edit_v17_requested(ob) && hr_tools_valid(ob));
+  RNA_int_set(op->ptr, "active_face_set", hr_pick ? hr_id_at_cursor(ob) : active_face_set_get(ob));
 
   return edit_op_exec(C, op);
 }
