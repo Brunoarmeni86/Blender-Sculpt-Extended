@@ -34,6 +34,10 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  std::fprintf(out,"\"pp07audit_graph_dabs\":%llu,\"pp07audit_graph_pixels\":%llu,\"pp07audit_parallel_batches\":%llu,\"pp07audit_graph_stage_grids\":%llu,",
    (unsigned long long)pp07audit_graph_dabs,(unsigned long long)pp07audit_graph_pixels,
    (unsigned long long)pp07audit_parallel_batches,(unsigned long long)pp07audit_graph_stage_grids);
+ std::fprintf(out,"\"pp08_dabs\":%llu,\"pp08_roots\":%llu,\"pp08_residual\":%llu,\"pp08_support_bound\":%llu,\"pp08_batches\":%llu,\"pp08_fallbacks\":%llu,\"pp08_retained_bytes\":%llu,",
+   (unsigned long long)pp08_dabs,(unsigned long long)pp08_roots,(unsigned long long)pp08_residual,
+   (unsigned long long)pp08_support_bound,(unsigned long long)pp08_batches,
+   (unsigned long long)pp08_fallbacks,(unsigned long long)pp08_retained_bytes);
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
