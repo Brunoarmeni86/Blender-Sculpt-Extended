@@ -27,22 +27,26 @@ def fixture(with_materials=False, with_sharp=False):
     for _ in range(2):
         assert bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK") == {"FINISHED"}
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    # Background Blender does not initialize its Undo stack on startup.
+    # Establish a fresh baseline for every independent procedural fixture.
+    assert bpy.ops.ed.undo_push(message="V17 HR edit fixture ready") == {"FINISHED"}
+    print("HR_EDIT_FIXTURE_READY", flush=True)
     return ob
 
 source = fixture()
-assert bpy.ops.paint.mask_flood_fill(mode="VALUE", value=1.0) == {"FINISHED"}
-assert bpy.ops.sculpt.face_sets_create(mode="MASKED") == {"FINISHED"}
-assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=1.0) == {"FINISHED"}
+assert bpy.ops.sculpt.face_sets_create("EXEC_DEFAULT", True, mode="MASKED") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=3) == {"FINISHED"}
 assert len(bpy.context.object.data.polygons) == 96
 assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
 print("HR_CREATE_MASKED_PASS", flush=True)
 
 source = fixture()
-assert bpy.ops.sculpt.face_set_edit(mode="GROW", active_face_set=2) == {"FINISHED"}
-assert bpy.ops.sculpt.face_set_edit(mode="SHRINK", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode="SHRINK", active_face_set=2) == {"FINISHED"}
 assert len(source.data.polygons) == 6
-assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
 assert len(bpy.context.object.data.polygons) > 0
 assert all(v.value == 2 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 print("HR_GROW_SHRINK_SMOKE_PASS", flush=True)
@@ -50,8 +54,8 @@ print("HR_GROW_SHRINK_SMOKE_PASS", flush=True)
 # Two material slots must generate two distinct categorical groups without
 # changing the base geometry. Fresh IDs follow the original face order.
 source = fixture(with_materials=True)
-assert bpy.ops.sculpt.face_sets_init(mode="MATERIALS") == {"FINISHED"}
-assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert bpy.ops.sculpt.face_sets_init("EXEC_DEFAULT", True, mode="MATERIALS") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=3) == {"FINISHED"}
 assert len(bpy.context.object.data.polygons) == 16
 assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
@@ -60,8 +64,8 @@ print("HR_INIT_MATERIALS_PASS", flush=True)
 # Each cube face is separated by sharp base edges. The HR grouping should
 # follow those boundaries, rather than generate a single connected group.
 source = fixture(with_sharp=True)
-assert bpy.ops.sculpt.face_sets_init(mode="SHARP_EDGES") == {"FINISHED"}
-assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert bpy.ops.sculpt.face_sets_init("EXEC_DEFAULT", True, mode="SHARP_EDGES") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=3) == {"FINISHED"}
 assert len(bpy.context.object.data.polygons) == 16
 assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
@@ -74,9 +78,9 @@ print("HR_INIT_SHARP_EDGES_PASS", flush=True)
 def extracted_signature(mode, **kwargs):
     source = fixture()
     before = tuple(tuple(v.co) for v in source.data.vertices)
-    assert bpy.ops.sculpt.face_set_edit(mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
+    assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
     assert tuple(tuple(v.co) for v in source.data.vertices) == before
-    assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=2) == {"FINISHED"}
+    assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
     mesh = bpy.context.object.data
     quads = []
     for face in mesh.polygons:
