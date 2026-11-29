@@ -1438,7 +1438,50 @@ static void hr_visibility_update(Depsgraph &depsgraph,
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const auto *mmd = rc2_visibility_enabled() ? rc2_source_master(object) :
                                                  object.runtime->sculpt_session->multires_modifier;
-  hide::grid_hide_update(depsgraph, object, nodes,
+  /* Filter exact-level and uniform grids before allocating any per-node
+   * visibility scratch or Undo. Mixed grids retain the original decision
+   * for every sample; lower-level grids conservatively use the old path. */
+  const auto leaves = bke::object::pbvh_get(object)->nodes<bke::pbvh::GridsNode>();
+  IndexMaskMemory memory;
+  const auto may_change = [&](const int grid) {
+    if (!mmd || !mmd->sculpt_face_set_grids || grid < 0 ||
+        grid >= mmd->sculpt_face_set_grids_num) {
+      return true;
+    }
+    const auto &stored = mmd->sculpt_face_set_grids[grid];
+    const BoundedBitSpan hidden = ccg.grid_hidden.is_empty() ? BoundedBitSpan() :
+                                                               ccg.grid_hidden[grid];
+    if (!stored.ids) {
+      const bool matches = stored.uniform_id == active_id;
+      if (mode == 0) {
+        return matches ? (!hidden.is_empty() && bits::any_bit_set(hidden)) :
+                         (hidden.is_empty() || bits::any_bit_unset(hidden));
+      }
+      if (!matches) { return false; }
+      return mode == 1 ? (!hidden.is_empty() && bits::any_bit_set(hidden)) :
+                         (hidden.is_empty() || bits::any_bit_unset(hidden));
+    }
+    if (stored.level != mmd->sculpt_face_set_level ||
+        stored.level != key.level || stored.totid != key.grid_area) {
+      return true;
+    }
+    for (const int i : IndexRange(key.grid_area)) {
+      const bool old_hidden = !hidden.is_empty() && bool(hidden[i]);
+      if (hr_hide_value(mode, old_hidden, stored.ids[i] == active_id) != old_hidden) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const IndexMask affected = IndexMask::from_predicate(
+      nodes, memory, [&](const int node) {
+        for (const int grid : leaves[node].grids()) {
+          if (may_change(grid)) { return true; }
+        }
+        return false;
+      }, exec_mode::grain_size(1));
+  if (affected.is_empty()) { return; }
+  hide::grid_hide_update(depsgraph, object, affected,
       [&](const int grid, MutableBoundedBitSpan hidden) {
         if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num) {
           const auto &stored = mmd->sculpt_face_set_grids[grid];
