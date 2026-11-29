@@ -51,7 +51,10 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  const bool has_color=mesh.active_color_attribute&&mesh.active_color_attribute[0];
  const char *protect_env=std::getenv("BLENDER_PP08_PROTECTION_PROBE");
  const bool protection_probe=protect_env&&std::strcmp(protect_env,"1")==0&&ss.subdiv_ccg&&
-     mmd->sculptlvl==level&&ss.subdiv_ccg->grid_area==area&&ss.subdiv_ccg->grids_num==mesh.corners_num;
+     mmd->sculptlvl==level&&ss.subdiv_ccg->grid_area==area&&ss.subdiv_ccg->grids_num==mesh.corners_num&&
+     (ss.subdiv_ccg->masks.is_empty()||ss.subdiv_ccg->masks.size()==total)&&
+     (ss.subdiv_ccg->grid_hidden.is_empty()||(ss.subdiv_ccg->grid_hidden.size()==mesh.corners_num&&
+       ss.subdiv_ccg->grid_hidden.group_size()==area));
  uint64_t protected_color_hash=1469598103934665603ULL;
  uint64_t full_mask_samples=0,partial_mask_samples=0,hidden_samples=0,protected_samples=0;
  uint64_t master_bytes=0;
@@ -104,13 +107,23 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  for(const MultiresSculptLayer &layer:mmd->sculpt_layers){hash(layer_hash,layer.name,sizeof(layer.name));hash(layer_hash,&layer.strength,sizeof(layer.strength));if(layer.base_deltas&&layer.base_verts_num>0)hash(layer_hash,layer.base_deltas,size_t(layer.base_verts_num)*sizeof(float[3]));if(layer.disps)for(int g=0;g<layer.grids_num;g++)if(layer.disps[g].disps&&layer.disps[g].totdisp>0)hash(layer_hash,layer.disps[g].disps,size_t(layer.disps[g].totdisp)*sizeof(float[3]));}
  const auto *hidden=static_cast<const MDisps*>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));const auto *masks=static_cast<const GridPaintMask*>(CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
  int full_mask_corners=0;
+ uint64_t displacement_payload=0,persistent_mask_payload=0,hidden_logical_bytes=0;
  for(int g=0;g<mesh.corners_num;g++){
+  if(hidden&&hidden[g].disps&&hidden[g].totdisp>0)displacement_payload+=uint64_t(hidden[g].totdisp)*sizeof(float[3]);
+  if(masks&&masks[g].data&&masks[g].level>=1&&masks[g].level<=13){
+   const int ms=bke::subdiv::grid_size_from_level(masks[g].level);persistent_mask_payload+=uint64_t(ms)*ms*sizeof(float);
+  }
+  if(hidden&&hidden[g].hidden&&hidden[g].level>=1&&hidden[g].level<=13){
+   const int hs=bke::subdiv::grid_size_from_level(hidden[g].level);hidden_logical_bytes+=(uint64_t(hs)*hs+7)/8;
+  }
   if(masks&&masks[g].data&&masks[g].level>=1&&masks[g].level<=13){const int ms=bke::subdiv::grid_size_from_level(masks[g].level);full_mask_corners+=masks[g].data[ms*ms-1]>=1.f;}
   if(hidden&&hidden[g].hidden){const int hs=bke::subdiv::grid_size_from_level(hidden[g].level);for(int j=0;j<hs*hs;j++){const unsigned char bit=BLI_BITMAP_TEST(hidden[g].hidden,j)?1:0;hash(protection_hash,&bit,1);}}
   if(masks&&masks[g].data){const int ms=bke::subdiv::grid_size_from_level(masks[g].level);hash(protection_hash,masks[g].data,size_t(ms)*ms*sizeof(float));}
  }
  if(has_color){const auto base=*mesh.attributes().lookup<ColorGeometry4f>(mesh.active_color_attribute,bke::AttrDomain::Corner);for(int c=0;c<base.size();c++){const auto v=base[c];hash(base_color_hash,&v.r,sizeof(float)*4);}}
- std::fprintf(out,"],\"hr_mask_full_corners\":%d,",full_mask_corners);
+ std::fprintf(out,"],\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
+   full_mask_corners,(unsigned long long)displacement_payload,(unsigned long long)persistent_mask_payload,
+   (unsigned long long)hidden_logical_bytes);
  std::fprintf(out,"\"face_sets_hash\":\"%llu\",\"layer_hash\":\"%llu\",\"protection_hash\":\"%llu\",\"base_color_hash\":\"%llu\",\"mask\":[",(unsigned long long)face_hash,(unsigned long long)layer_hash,(unsigned long long)protection_hash,(unsigned long long)base_color_hash);
  if(!ss.subdiv_ccg){const auto mask=*mesh.attributes().lookup_or_default<float>(".sculpt_mask",bke::AttrDomain::Point,0.f);for(int i=0;i<mesh.verts_num;i++){const float v=mask[i];hash(mask_hash,&v,sizeof(v));if(!summary)std::fprintf(out,"%s%.9g",i?",":"",v);}}
  if(ss.subdiv_ccg)for(int i=0;i<ss.subdiv_ccg->masks.size();i++){const float v=ss.subdiv_ccg->masks[i];hash(mask_hash,&v,sizeof(v));if(!summary)std::fprintf(out,"%s%.9g",i?",":"",v);}
