@@ -4082,6 +4082,13 @@ class VIEW3D_MT_face_sets(Menu):
                 props = extract_row.operator("sculpt.multires_hr_extract_v05", text="Extract HR Face Set by ID")
                 props.source = 'FACE_SET'
                 props.active_face_set = context.scene.facesets_rc2_id
+                edit_row = layout.column()
+                edit_row.operator_context = 'EXEC_DEFAULT'
+                for mode, label in (('GROW', "Grow HR Face Set by ID"),
+                                    ('SHRINK', "Shrink HR Face Set by ID")):
+                    props = edit_row.operator("sculpt.face_set_edit", text=label)
+                    props.mode = mode
+                    props.active_face_set = context.scene.facesets_rc2_id
                 layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
                 props = layout.operator("sculpt.face_set_change_visibility", text="Hide Face Set ID")
                 props.mode = 'HIDE_ACTIVE'
