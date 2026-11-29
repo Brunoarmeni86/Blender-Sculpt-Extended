@@ -1096,7 +1096,25 @@ static bool hr_id_present(const Object &object, const int id)
   }
   const SubdivCCG &ccg = *object.runtime->sculpt_session->subdiv_ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  const auto *mmd = rc2_visibility_enabled() ? rc2_source_master(object) :
+                                                 object.runtime->sculpt_session->multires_modifier;
   for (const int grid : IndexRange(ccg.grids_num)) {
+    /* Uniform master grids need one categorical comparison, not a full scan.
+     * Dense exact-level grids retain the original nearest-sample semantics. */
+    if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num) {
+      const auto &stored = mmd->sculpt_face_set_grids[grid];
+      if (!stored.ids) {
+        if (stored.uniform_id == id) { return true; }
+        continue;
+      }
+      if (stored.level == mmd->sculpt_face_set_level &&
+          mmd->sculpt_face_set_level == key.level && stored.totid == key.grid_area) {
+        for (const int i : IndexRange(key.grid_area)) {
+          if (stored.ids[i] == id) { return true; }
+        }
+        continue;
+      }
+    }
     for (const int i : IndexRange(key.grid_area)) {
       if (hr_id_at_sample(object, key, grid, i) == id) {
         return true;
@@ -1175,8 +1193,27 @@ static void hr_visibility_update(Depsgraph &depsgraph,
     return;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  const auto *mmd = rc2_visibility_enabled() ? rc2_source_master(object) :
+                                                 object.runtime->sculpt_session->multires_modifier;
   hide::grid_hide_update(depsgraph, object, nodes,
       [&](const int grid, MutableBoundedBitSpan hidden) {
+        if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num) {
+          const auto &stored = mmd->sculpt_face_set_grids[grid];
+          if (!stored.ids) {
+            const bool matches = stored.uniform_id == active_id;
+            if (mode == 0) { hidden.set_all(!matches); }
+            else if (matches && mode == 1) { hidden.reset_all(); }
+            else if (matches && mode == 2) { hidden.set_all(); }
+            return;
+          }
+          if (stored.level == mmd->sculpt_face_set_level &&
+              mmd->sculpt_face_set_level == key.level && stored.totid == key.grid_area) {
+            for (const int i : IndexRange(key.grid_area)) {
+              hidden[i].set(hr_hide_value(mode, bool(hidden[i]), stored.ids[i] == active_id));
+            }
+            return;
+          }
+        }
         for (const int i : IndexRange(key.grid_area)) {
           const bool matches = hr_id_at_sample(object, key, grid, i) == active_id;
           hidden[i].set(hr_hide_value(mode, bool(hidden[i]), matches));
@@ -1513,8 +1550,8 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   if (use_hr && (!visibility_valid(object) ||
-      ((active_face_set <= 0 || !hr_id_present(object, active_face_set)) &&
-       !(mode == VisibilityMode::Toggle && visibility_any_hidden(object))))) {
+      (!(mode == VisibilityMode::Toggle && visibility_any_hidden(object)) &&
+       (active_face_set <= 0 || !hr_id_present(object, active_face_set))))) {
     BKE_report(op->reports, RPT_ERROR, "A valid HR master and a Face Set under the cursor are required");
     return OPERATOR_CANCELLED;
   }
