@@ -16,11 +16,16 @@ static const char *hr_extract_build_v05(
     const FunctionRef<bool(int)> hidden_at, const FunctionRef<int(int)> canonical_at,
     const FunctionRef<float3(int)> position_at, HRExtractBuffersV05 &out)
 {
-  if (grids_num <= 0 || side < 2 || side > 4097 || max_vertices < 4 || max_faces < 1 ||
+  if (grids_num <= 0 || side < 2 || side > 4097 ||
+      max_vertices < 0 || (max_vertices > 0 && max_vertices < 4) || max_faces < 0 ||
       !std::isfinite(threshold) || threshold < 0.0f || threshold > 1.0f ||
       int64_t(grids_num) * side * side > INT_MAX) {
     return "Invalid extraction layout or limits";
   }
+  /* Zero means no user cap. Blender's signed corner indices still require
+   * four corners per quad to fit in an int. This is not a RAM guarantee. */
+  const int vertex_limit = max_vertices == 0 ? INT_MAX : max_vertices;
+  const int face_limit = max_faces == 0 ? INT_MAX / 4 : std::min(max_faces, INT_MAX / 4);
   Map<int, int> vertex_by_key;
   const int area = side * side;
   const int total = grids_num * area;
@@ -58,7 +63,7 @@ static const char *hr_extract_build_v05(
         if (!keep) {
           continue;
         }
-        if (out.quads.size() >= max_faces) {
+        if (out.quads.size() >= face_limit) {
           return "Extraction face limit reached; lower the sculpt level or select a smaller region";
         }
         int4 quad;
@@ -71,7 +76,7 @@ static const char *hr_extract_build_v05(
             quad[corner] = *existing;
           }
           else {
-            if (out.positions.size() >= max_vertices) {
+            if (out.positions.size() >= vertex_limit) {
               return "Extraction vertex limit reached; lower the sculpt level or select a smaller region";
             }
             const float3 position = position_at(key);
@@ -314,7 +319,7 @@ wmOperatorStatus rc10_extract_from_native(bContext *C,wmOperator *op,const wmEve
   if (!cursor_geometry_info_update(C,mouse,false)) { return OPERATOR_CANCELLED; }
   const int id=hr_id_at_cursor(object);
   if (id<=0) { return OPERATOR_CANCELLED; }
-  return hr_extract_execute_v05(C,op,true,id,.5f,250000,250000,
+  return hr_extract_execute_v05(C,op,true,id,.5f,0,0,
       RNA_boolean_get(op->ptr,"add_solidify"),.01f);
 }
 
@@ -356,8 +361,8 @@ void SCULPT_OT_multires_hr_extract_v05(wmOperatorType *ot)
   RNA_def_enum(ot->srna, "source", sources, 0, "Source", "Extraction source");
   RNA_def_int(ot->srna, "active_face_set", 1, 1, INT_MAX, "Face Set ID", "Group selected on the surface", 1, INT_MAX);
   RNA_def_float(ot->srna, "mask_threshold", 0.5f, 0, 1, "Mask Threshold", "All four corners must meet this value", 0, 1);
-  RNA_def_int(ot->srna, "max_vertices", 250000, 4, 4000000, "Vertex Limit", "Reject before creating an oversized output", 4, 1000000);
-  RNA_def_int(ot->srna, "max_faces", 250000, 1, 4000000, "Quad Limit", "Reject before creating an oversized output", 1, 1000000);
+  RNA_def_int(ot->srna, "max_vertices", 0, 0, INT_MAX, "Vertex Limit", "Optional cap; zero disables the user limit (memory and mesh index limits still apply)", 0, 1000000);
+  RNA_def_int(ot->srna, "max_faces", 0, 0, INT_MAX / 4, "Quad Limit", "Optional cap; zero disables the user limit (memory and mesh index limits still apply)", 0, 1000000);
   RNA_def_boolean(ot->srna, "add_solidify", false, "Add Thickness", "Add an editable Solidify modifier to the new object");
   RNA_def_float(ot->srna, "thickness", 0.01f, 0, 1000, "Thickness", "World-space thickness on the new identity-transform object", 0, 1);
 }
