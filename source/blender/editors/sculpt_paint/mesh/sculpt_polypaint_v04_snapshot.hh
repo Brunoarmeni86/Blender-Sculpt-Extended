@@ -28,16 +28,17 @@ struct ColorMasterSnapshotV04 {
  Array<int> grid_to_saved;
  Vector<Entry> saved;
  size_t memory_bytes() const {
-  size_t bytes=sizeof(*this)+grid_to_saved.as_span().size_in_bytes()+saved.as_span().size_in_bytes();
+  /* Count allocated capacity conservatively (inline storage may be counted twice). */
+  size_t bytes=sizeof(*this)+grid_to_saved.as_span().size_in_bytes()+size_t(saved.capacity())*sizeof(Entry);
   for(const Entry &entry:saved){
    bytes+=sizeof(Item);
    if(entry.item->grid.colors)bytes+=size_t(entry.item->grid.totcolor)*sizeof(float[4]);
-   bytes+=(entry.captured.size()+7)/8+entry.pixels.as_span().size_in_bytes();
+   bytes+=(size_t(entry.captured.capacity())+7)/8+size_t(entry.pixels.capacity())*sizeof(Entry::Pixel);
   }
   return bytes;
  }
  bool ensure_header(MultiresModifierData &mmd){
-  if(!mmd.sculpt_color_grids||mmd.sculpt_color_level<1||mmd.sculpt_color_level>13)return false;
+  if(!mmd.sculpt_color_grids||mmd.sculpt_color_grids_num<=0||mmd.sculpt_color_level<1||mmd.sculpt_color_level>13)return false;
   if(!level){
    level=mmd.sculpt_color_level;corners=mmd.sculpt_color_grids_num;attribute=mmd.sculpt_color_attribute;
    grid_to_saved.reinitialize(corners);grid_to_saved.fill(-1);
@@ -97,12 +98,12 @@ struct ColorMasterSnapshotV04 {
   return true;
  }
  bool exchange(MultiresModifierData &mmd){
+  if(level<1||level>13||corners<=0||attribute.empty())return false;
   if(attribute!=mmd.sculpt_color_attribute){
    if(!bke::multires_layers::polypaint_attribute_activate(mmd,attribute.c_str()))return false;
   }
   if(!mmd.sculpt_color_grids&&!bke::multires_layers::polypaint_ensure(mmd,level,corners))return false;
   if(mmd.sculpt_color_level!=level||mmd.sculpt_color_grids_num!=corners||!mmd.sculpt_color_grids)return false;
-  if(level<1||level>13)return false;
   const int side=bke::subdiv::grid_size_from_level(level),area=side*side;
   /* Validate the entire exchange before touching any live grid. A damaged
    * later grid must not leave the preceding grids partially undone. */
