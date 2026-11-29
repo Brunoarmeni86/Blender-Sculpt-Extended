@@ -3985,12 +3985,15 @@ class VIEW3D_MT_mask(Menu):
             if multires and multires.sculpt_levels > 0:
                 layout.separator()
                 layout.prop(context.scene, 'facesets_rc2_id', text="Face Set ID")
-                props = layout.operator("sculpt.multires_face_sets_hr_mask", text="Mask Face Set")
-                props.mode = 'REPLACE'
-                props.active_face_set = context.scene.facesets_rc2_id
-                props = layout.operator("sculpt.multires_face_sets_hr_mask", text="Mask Other Face Sets")
-                props.mode = 'OTHERS'
-                props.active_face_set = context.scene.facesets_rc2_id
+                mask_row = layout.column()
+                mask_row.operator_context = 'EXEC_DEFAULT'
+                for mode, label in (('REPLACE', "Mask Face Set ID"),
+                                    ('ADD', "Add Face Set ID to Mask"),
+                                    ('REMOVE', "Unmask Face Set ID"),
+                                    ('OTHERS', "Mask Other Face Sets")):
+                    props = mask_row.operator("sculpt.multires_face_sets_hr_mask", text=label)
+                    props.mode = mode
+                    props.active_face_set = context.scene.facesets_rc2_id
 
         layout.separator()
 
@@ -4090,15 +4093,14 @@ class VIEW3D_MT_face_sets(Menu):
                     props.mode = mode
                     props.active_face_set = context.scene.facesets_rc2_id
                 layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
-                props = layout.operator("sculpt.face_set_change_visibility", text="Hide Face Set ID")
-                props.mode = 'HIDE_ACTIVE'
-                props.active_face_set = context.scene.facesets_rc2_id
-                props = layout.operator("sculpt.face_set_change_visibility", text="Show Face Set ID")
-                props.mode = 'SHOW_ACTIVE'
-                props.active_face_set = context.scene.facesets_rc2_id
-                props = layout.operator("sculpt.face_set_change_visibility", text="Isolate / Show All")
-                props.mode = 'TOGGLE'
-                props.active_face_set = context.scene.facesets_rc2_id
+                visibility_row = layout.column()
+                visibility_row.operator_context = 'EXEC_DEFAULT'
+                for mode, label in (('HIDE_ACTIVE', "Hide Face Set ID"),
+                                    ('SHOW_ACTIVE', "Show Face Set ID"),
+                                    ('TOGGLE', "Isolate ID / Show All")):
+                    props = visibility_row.operator("sculpt.face_set_change_visibility", text=label)
+                    props.mode = mode
+                    props.active_face_set = context.scene.facesets_rc2_id
                 row = layout.column()
                 row.operator_context = 'EXEC_DEFAULT'
                 for tool_id, label in (
