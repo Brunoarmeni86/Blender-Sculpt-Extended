@@ -13,7 +13,7 @@ struct Bounds { int x0,y0,x1,y1; };
 template<class Delta>
 bool affected_bounds(int high,int low,const Delta &delta,Bounds &bounds,bool tight_direct=false)
 {
- if(low<2||high<low||(high-1)%(low-1)||delta.empty())return false;
+ if(low<2||low>46340||high<low||high>46340||(high-1)%(low-1)||delta.empty())return false;
  int min_x=low-1,min_y=low-1,max_x=0,max_y=0;
  for(const auto &point:delta){
   if(point.first<0||point.first>=low*low)return false;
@@ -117,7 +117,7 @@ template<class Delta>
 bool sample(const float before[4],int high_side,int low_side,int x,int y,
             const Delta &delta,double protection,int channels,float out[4])
 {
- if(low_side<2||high_side<low_side||(high_side-1)%(low_side-1)||
+ if(low_side<2||low_side>46340||high_side<low_side||high_side>46340||(high_side-1)%(low_side-1)||
     x<0||y<0||x>=high_side||y>=high_side||channels<3||channels>4||
     !std::isfinite(protection)||protection<0||protection>1)return false;
  const int ratio=(high_side-1)/(low_side-1);
