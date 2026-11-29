@@ -22,9 +22,13 @@ print("HR_FACESET_PREPARED", flush=True)
 # visible-region Face Set, then extract without leaving Sculpt Mode.
 selected_id = 2
 assert bpy.ops.ed.undo_push(message="Before HR extraction") == {"FINISHED"}
-if os.environ.get("HR_EXTRACT_TEST_PENDING_VISIBILITY") == "1":
-    assert bpy.ops.sculpt.face_set_change_visibility(mode="HIDE_ACTIVE", active_face_set=1) == {"FINISHED"}
-    assert bpy.ops.sculpt.face_sets_create(mode="VISIBLE") == {"FINISHED"}
+pending_visibility = os.environ.get("HR_EXTRACT_TEST_PENDING_VISIBILITY") == "1"
+if pending_visibility:
+    # Python operator calls normally suppress automatic Undo registration.
+    # Publish each native Sculpt step as a top-level UI action, without
+    # inserting a Memfile checkpoint or leaving Sculpt Mode before Extract.
+    assert bpy.ops.sculpt.face_set_change_visibility("EXEC_DEFAULT", True, mode="HIDE_ACTIVE", active_face_set=1) == {"FINISHED"}
+    assert bpy.ops.sculpt.face_sets_create("EXEC_DEFAULT", True, mode="VISIBLE") == {"FINISHED"}
     selected_id = 3
     print("HR_CREATE_VISIBLE_PASS", flush=True)
     # Do not push another explicit memfile checkpoint here: Extract must
@@ -34,20 +38,27 @@ if os.environ.get("HR_EXTRACT_TEST_PENDING_VISIBILITY") == "1":
 props = bpy.ops.sculpt.multires_hr_extract_v05.get_rna_type().properties
 assert props["max_vertices"].default == 0
 assert props["max_faces"].default == 0
-result = bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=selected_id)
+# In the pending-visibility case exercise the ordinary operator Undo
+# registration; a manual post-extraction push would duplicate that step.
+result = bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", pending_visibility,
+                                               source="FACE_SET", active_face_set=selected_id)
 assert result == {"FINISHED"}, result
 extracted = [ob for ob in bpy.data.objects if ob != source and ob.type == "MESH"]
 assert len(extracted) == 1 and len(extracted[0].data.polygons) == 16
 assert all(face_set.value == selected_id for face_set in extracted[0].data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
 print("MULTIRES_HR_FACESET_EXTRACT_PASS", len(extracted[0].data.vertices), len(extracted[0].data.polygons), flush=True)
-assert bpy.ops.ed.undo_push(message="After HR extraction") == {"FINISHED"}
+if not pending_visibility:
+    assert bpy.ops.ed.undo_push(message="After HR extraction") == {"FINISHED"}
+print("HR_BEFORE_UNDO", bpy.context.mode, bpy.context.object.name, flush=True)
 assert bpy.ops.ed.undo() == {"FINISHED"}
 print("HR_AFTER_UNDO", [ob.name for ob in bpy.data.objects], flush=True)
-assert bpy.data.objects.get("HR Face Set Extract") is None
+assert bpy.data.objects.get("HR Face Set Extract") is None, "One Undo must remove only the extracted object"
 assert bpy.ops.ed.redo() == {"FINISHED"}
 print("HR_AFTER_REDO", [ob.name for ob in bpy.data.objects], flush=True)
-assert bpy.data.objects.get("HR Face Set Extract") is not None
+restored = bpy.data.objects.get("HR Face Set Extract")
+assert restored is not None and len(restored.data.polygons) == 16
+assert all(v.value == selected_id for v in restored.data.attributes[".sculpt_face_set"].data)
 print("MULTIRES_HR_FACESET_UNDO_REDO_PASS", flush=True)
 path = os.environ.get("HR_EXTRACT_TEST_BLEND")
 if path:
