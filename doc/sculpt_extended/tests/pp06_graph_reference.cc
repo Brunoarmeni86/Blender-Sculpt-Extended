@@ -589,9 +589,12 @@ int main(){
         }
       }
       if(two_ring){
-        auto fast_weight=[=](int i,int j){
+        auto fast_weight=[=,previous=-1,prepared=smear_math::PreparedWeight{}](int i,int j) mutable {
           const double dx=double(j%side-i%side),dy=double((j%area)/side-(i%area)/side);
-          const smear_math::PreparedWeight prepared({.65,-.13,.22},{.07,-.12,1.});
+          if(previous!=i){
+            prepared=smear_math::PreparedWeight({.65,-.13,.22},{.07,-.12,1.});
+            previous=i;
+          }
           return prepared({dx,dy,.03*(j%13-i%13)});
         };
         Result fast;pp08::Stats fast_stats;
@@ -653,6 +656,7 @@ int main(){
     if(pp08::calculate(one,side,1,resident,bad,bad,copies,neighbors,hidden,
                         UnitWeight{},true,81,actual,stats,parallel))return 96;
   }
+  std::cout<<"PP10_PREPARED_SMEAR_REFERENCE_PASS\n";
   std::cout<<"PP09_OPTIONS_REFERENCE_PASS\n";
   std::cout<<"PP08_GI_REFERENCE_PASS\n";
   std::cout<<"PP08_STENCIL_REFERENCE_PASS\n";
