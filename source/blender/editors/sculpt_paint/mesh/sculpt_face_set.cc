@@ -545,10 +545,19 @@ static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const Crea
     BKE_report(op->reports, RPT_INFO, "No visible samples selected");
     return OPERATOR_CANCELLED;
   }
+  /* Snapshot the complete affected node set before any worker changes the
+   * master. This also keeps all Undo allocation ahead of publication. */
+  int64_t undo_grids = 0;
+  affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
+  constexpr int64_t budget = int64_t(512) * 1024 * 1024;
+  if (undo_grids * int64_t(key.grid_area) * sizeof(int) > budget) {
+    BKE_report(op->reports, RPT_ERROR, "HR Create estimated Undo budget exceeded");
+    return OPERATOR_CANCELLED;
+  }
   undo::push_begin(*CTX_data_scene(C), object, op);
+  undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
   threading::EnumerableThreadSpecific<Vector<float>> scratch;
   affected.foreach_index([&](const int node) {
-    undo::push_node(depsgraph, object, &leaves[node], undo::Type::FaceSet);
     Vector<float> &factors = scratch.local();
     factors.resize(key.grid_area);
     for (const int grid : leaves[node].grids()) {
@@ -564,9 +573,10 @@ static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const Crea
       }
     }
   }, exec_mode::grain_size(1));
+  tree.tag_face_sets_changed(IndexMask::from_bools(changed, memory));
   undo::push_end(object);
   if (auto *current_tree = bke::object::pbvh_get(object);
-      current_tree && current_tree->nodes_num() == changed.size()) {
+      current_tree == &tree && current_tree->nodes_num() == changed.size()) {
     current_tree->tag_face_sets_changed(IndexMask::from_bools(changed, memory));
   }
   WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
