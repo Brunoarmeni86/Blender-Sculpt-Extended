@@ -12,6 +12,7 @@ param(
     [ValidateRange(1,10)][int]$Repetitions = 3,
     [switch]$Protection,
     [switch]$Profile,
+    [switch]$MemoryAudit,
     [switch]$NoMemory
 )
 $ErrorActionPreference = 'Stop'
@@ -92,7 +93,7 @@ $audit = @(
     'BLENDER_PP07_AUDIT_GRAPH_PARALLEL_V01',
     'BLENDER_PP07_AUDIT_GRAPH_STAGE_V01'
 )
-$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE')
+$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT')
 $saved = @{}
 foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
@@ -117,6 +118,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $env:BLENDER_PP09_WAVE_ROOTS = switch ($Mode) { 'WAVE8' {'8192'} 'NEW' {'8192'} 'WAVE32' {'32768'} 'WAVE128' {'131072'} 'ADAPTIVE' {'ADAPTIVE'} default {'0'} }
     $env:BLENDER_PP09_DELTA_ALLOC = if ($Mode -in @('DELTA','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP09_RELEASE = if ($Mode -in @('RELEASE','NEW')) { '1' } else { '0' }
+    $env:BLENDER_PP09_MEMORY_AUDIT = if ($MemoryAudit -and $Mode -ne 'BASE') { '1' } else { '0' }
     $env:BLENDER_PP08_PROTECTION_PROBE = if ($Protection) { '1' } else { '0' }
     $env:PP08_REQUIRE_PROTECTION_HASH = if ($Protection -and $Mode -ne 'BASE') { '1' } else { '0' }
     $dir = Join-Path $runRoot $RunName
@@ -127,7 +129,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in ($fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'))) {
         $actualFlags[$flagName] = [Environment]::GetEnvironmentVariable($flagName,'Process')
     }
-    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
     $actualFlags['PP_AUDIT_BRUSH'] = $UndoBrush
     $actualFlags['BLENDER_SCULPT_POLYPAINT_WORK_MB'] = $env:BLENDER_SCULPT_POLYPAINT_WORK_MB
     $actualFlags['BLENDER_PP08_LOCAL_STENCIL_V01'] = $env:BLENDER_PP08_LOCAL_STENCIL_V01
@@ -141,7 +143,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $peakWorking = [int64]0
     $peakPrivate = [int64]0
     $memoryCsv = Join-Path $dir 'memory_timeline.csv'
-    'elapsed_ms,working_set_bytes,private_bytes' | Set-Content -LiteralPath $memoryCsv -Encoding ASCII
+    'unix_ms,elapsed_ms,working_set_bytes,private_bytes' | Set-Content -LiteralPath $memoryCsv -Encoding ASCII
     $samples = 0
     if ($NoMemory) {
         $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
@@ -156,7 +158,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
                 $peakWorking = [Math]::Max($peakWorking,[int64]$p.PeakWorkingSet64)
                 $peakPrivate = [Math]::Max($peakPrivate,[int64]$p.PrivateMemorySize64)
                 $samples++
-                ('{0},{1},{2}' -f $clock.ElapsedMilliseconds,$p.WorkingSet64,$p.PrivateMemorySize64) | Add-Content -LiteralPath $memoryCsv -Encoding ASCII
+                ('{0},{1},{2},{3}' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$clock.ElapsedMilliseconds,$p.WorkingSet64,$p.PrivateMemorySize64) | Add-Content -LiteralPath $memoryCsv -Encoding ASCII
             } catch {}
         }
         $p.WaitForExit()
@@ -212,6 +214,7 @@ try {
         configurations = $Configurations
         repetitions = $Repetitions
         profile = [bool]$Profile
+        memory_audit = [bool]$MemoryAudit
         memory_monitoring = (-not [bool]$NoMemory)
         note = 'BASE optional historical binary; NEW_OFF candidate PP08 control; isolated PP09 options and NEW combined on same candidate binary; PP08 stencil and full prior flags ON throughout. Protection runs check actual masks and hidden samples, not timing. Profile runs are not latency baselines.'
     }
@@ -278,6 +281,12 @@ try {
                     $protectedFingerprint = @($obj.protected_color_hash,$obj.protected_samples,$obj.full_mask_samples,$obj.partial_mask_samples,$obj.hidden_samples) | ConvertTo-Json -Compress
                     if (!$protectedReference.ContainsKey($phase)) { $protectedReference[$phase] = $protectedFingerprint }
                     elseif ($protectedReference[$phase] -cne $protectedFingerprint) { throw "Protected color fingerprint mismatch" }
+                }
+                if ($MemoryAudit -and $directory.Name -notlike 'BASE_*') {
+                    foreach ($key in @('pp09_phase_unix_ms','pp09_memory_dabs','pp09_stage_peak_bytes','pp09_grid_delta_peak_bytes','pp09_factor_capacity_at_stage_peak_bytes','pp09_stage_pool_retained_bytes','pp09_undo_stack_accounted_bytes','pp09_undo_sculpt_accounted_bytes','pp09_undo_color_master_accounted_bytes','pp09_undo_steps')) {
+                        if ($null -eq $obj.PSObject.Properties[$key]) { throw "Missing memory diagnostic $key" }
+                    }
+                    if ($obj.pp09_undo_color_master_accounted_bytes -gt $obj.pp09_undo_sculpt_accounted_bytes -or $obj.pp09_undo_sculpt_accounted_bytes -gt $obj.pp09_undo_stack_accounted_bytes) { throw 'Undo accounting hierarchy invalid' }
                 }
                 $fingerprint = [ordered]@{}
                 foreach ($key in $hashKeys) {
