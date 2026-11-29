@@ -489,7 +489,12 @@ int main(){
         if(j==0)e={0.,0.,0.};
         if(j==11)e[0]=std::numeric_limits<double>::infinity();
         const double a=smear_math::weight(m,e,n),b=prepared(e);
-        if(std::memcmp(&a,&b,sizeof(double)))return 106;
+        if(std::memcmp(&a,&b,sizeof(double))){
+          std::cerr<<"PP10 prepared mismatch k="<<k<<" j="<<j<<" original="<<std::hexfloat<<a
+                   <<" prepared="<<b<<" motion="<<m[0]<<","<<m[1]<<","<<m[2]
+                   <<" normal="<<n[0]<<","<<n[1]<<","<<n[2]<<" edge="<<e[0]<<","<<e[1]<<","<<e[2]<<"\n";
+          return 106;
+        }
       }
     }
     flag("BLENDER_PP_DENSE_GRAPH_V01",true);
