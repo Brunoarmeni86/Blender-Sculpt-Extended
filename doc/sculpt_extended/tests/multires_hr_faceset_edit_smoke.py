@@ -4,7 +4,7 @@ import bpy
 bpy.context.preferences.edit.use_global_undo = True
 bpy.context.preferences.edit.undo_steps = 32
 
-def fixture(with_materials=False):
+def fixture(with_materials=False, with_sharp=False):
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
     bpy.ops.object.select_all(action="SELECT")
@@ -19,6 +19,10 @@ def fixture(with_materials=False):
         ob.data.materials.append(bpy.data.materials.new("HR Init B"))
         for i, face in enumerate(ob.data.polygons):
             face.material_index = 0 if i == 0 else 1
+    if with_sharp:
+        sharp = ob.data.attributes.get("sharp_edge") or ob.data.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
+        for value in sharp.data:
+            value.value = True
     mod = ob.modifiers.new("Multires", "MULTIRES")
     for _ in range(2):
         assert bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK") == {"FINISHED"}
@@ -52,3 +56,13 @@ assert len(bpy.context.object.data.polygons) == 16
 assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
 print("HR_INIT_MATERIALS_PASS", flush=True)
+
+# Each cube face is separated by sharp base edges. The HR grouping should
+# follow those boundaries, rather than generate a single connected group.
+source = fixture(with_sharp=True)
+assert bpy.ops.sculpt.face_sets_init(mode="SHARP_EDGES") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert len(bpy.context.object.data.polygons) == 16
+assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
+assert len(source.data.polygons) == 6
+print("HR_INIT_SHARP_EDGES_PASS", flush=True)
