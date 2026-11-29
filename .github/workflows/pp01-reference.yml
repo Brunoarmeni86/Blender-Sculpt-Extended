@@ -26,6 +26,16 @@ jobs:
           ./pp01
           g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
           ./pp06
+      - name: Parse PP08 launcher with Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_pp08_l7_v12.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
+          Write-Host "PP08_LAUNCHER_PARSE_PASS"
       - name: Windows reference
         if: runner.os == 'Windows'
         shell: pwsh
