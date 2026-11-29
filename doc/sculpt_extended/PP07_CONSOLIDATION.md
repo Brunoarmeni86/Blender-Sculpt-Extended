@@ -309,3 +309,27 @@ L7 mean cumulative ms BASE/NEW_OFF/NEW: Paint 1399.495/1538.514/1592.336; Blur 3
 L7 median sampled WS GiB 6.2335/6.2747/6.2253; private 11.0378/11.1179/11.0606. L6 private 4.3947/4.5661/4.4746. L7 NEW 945 GI dabs, 17,751,133 cache hits / 8,911,812 misses, 8763 waves, max work 163840 bytes, cumulative released vector capacity 518892940 bytes, retained stencil scratch 1822896 vs 5339516 bytes in NEW_OFF. Payload diagnostics L7: CCG positions, normals, persistent displacement each 311500800 bytes; resident color master 55634800 bytes; combined logical 0.922 GiB, masks zero. These counters do not explain all private process memory and must not be added as total allocation or interpreted as cumulative release savings. L6 NEW 631 GI dabs, 9428191 hits/4170417 misses, 2217 waves, work peak 163840, released capacity 173865640. No demonstrated material process RAM reduction.
 
 Protection failed on first BASE Paint setup before any protected checkpoint: TypeError enum "INSIDE" not found in ('OUTSIDE', 'Inside'). This is an operator argument error, not a protected-color failure. Corrected exact case to "Inside" in ed24f1aa9d38. No recompilation needed to rerun protection. Blur/Smear protection not reached. L8 remains blocked pending real protection coverage and memory feasibility.
+
+
+## PP09 — scalability and memory engine (approved 2026-11-29)
+
+Conversation checkpoint: protection reruns reported 9/9 sessions, 63/63 exact snapshots, giving V13 aggregate 21/21 sessions and 195/195 snapshots. Archive IDs 144213_340, 144435_099, 144655_784; raw archives must be independently rechecked before treating this report as a verified release gate. The previous performance regression remains unresolved. Preserve PP08 baseline and GI default OFF.
+
+### PP09A — repeatable fixtures
+- QUICK: deterministic procedural quad fixtures at L3–4; STANDARD: L5–6, regular and irregular base meshes with configurable base face count; STRESS: original L7 fixture unchanged for historical comparisons. L8 remains explicit and blocked pending memory feasibility.
+- Record seed, base topology, subdivision level, sample count, geometry/color/protection hashes, executable hash and feature flags. Never overwrite user fixtures.
+- Exercise Paint, Blur, Smear, masks (full/fractional), hidden regions, boundary crossing and double Undo/Redo. Require nonempty coverage and exact expected fingerprints before accepting performance data.
+- Distinguish geometric resolution from resident color density/coverage where supported; do not silently change color representation.
+
+### PP09B — isolated ablation
+- Independent opt-in switches for residual adjacency cache, stencil waves and early temporary release. Preserve current baseline and existing GI compatibility semantics; no default activation.
+- Compare same executable with all off, each switch individually, and all on; sweep 8192, 32768, 131072 roots and a budget-aware adaptive size. Include interactions only after individual measurements. Deterministic order, transactional publication and fallback must remain unchanged.
+- Interleave paired repeats (minimum three, more when noisy); report median, p95, per-brush and total stroke times, counters and exact snapshots. No speedup claim from mixed-build comparisons alone.
+
+### PP09C — memory attribution
+- Sample process private bytes and working set by lifecycle phase: load, subdivision, sculpt entry, first stroke, repeated strokes, Undo/Redo, exit. Track peaks and retained capacity separately.
+- Attribute Undo, evaluated mesh/depsgraph, CCG/PBVH, persistent displacement, color master, GPU/staging and scratch where instrumentation supports it. Avoid double-counting aliases and distinguish logical payload, allocated capacity and process commit.
+- Report bytes per million geometric and resident color samples. Do not equate 512 MiB estimated-work cap with process RAM cap. Investigate dominant allocations before further scratch reductions.
+- Gate L8 on measured memory headroom, safe cancellation and correctness; do not automatically run it.
+
+Status: roadmap approved; PP09 implementation, native fixture validation and isolated performance/memory measurements pending. No C++ or launcher changes in this documentation checkpoint.
