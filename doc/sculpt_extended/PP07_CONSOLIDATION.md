@@ -257,3 +257,44 @@ Median of three run medians ms BASE / NEW_OFF / NEW: Paint45 34.172/34.330/34.31
 Median sampled peak working set GiB 6.2248/6.2692/6.2333; private GiB 11.0709/11.0647/11.0920; wall seconds 65.0179/64.6405/47.3113. No meaningful process-memory reduction or increase demonstrated; peaks sampled at 500 ms. Every NEW run identical counters: 945 accepted stencil dabs (480 Blur,465 Smear), 63,577,905 local root visits (85.2756% of 74,555,779 positive-factor visits), 10,977,874 residual visits, 76,168 stencil blocks, 76,474,159 conservative support bound sum, zero stencil or factor-map fallbacks, last retained stencil scratch 5,339,516 bytes. NEW_OFF counters all zero. These are cumulative visits, not distinct samples.
 
 Decision: PP08 native performance gate PASS on L7; combined five supplied archives cover 17 completed sessions and 163 exact phase snapshots (including L6 performance and L7 Paint/Blur/Smear double Undo/Redo). Retain PP08 opt-in as validated experimental candidate, not universal default. Next: native fixture with nonempty masks/hidden and seam-crossing strokes; then profile residual graph and prepare memory-safe L8 feasibility (102,242,304 samples, no automatic L8 full replay before process-memory check). GPU not implemented. No claim that 512 MiB limits total Blender process memory.
+
+
+## PP08G-I — protection, residual adjacency and temporary memory candidate
+
+Source checkpoint 17b8bf4c3970. Keep native validated PP08 build 13c25d6d68bd installed separately. All existing PP08 flags remain enabled in the benchmark. New BLENDER_PP08_GI_V01 defaults off.
+
+G: disposable native replay uses actual mask flood and box gestures (full and 0.375 fractional bands) plus a hide box inside the brush footprint but away from the stroke center. Require nonempty persistent protection and hidden data; on candidate require full, fractional and hidden sample counts, unchanged exact protected RGBA hash, unchanged geometry/attributes/protection, actual CCG boundary delta visits during the two tested strokes, changed unprotected color, zero budget abort and exact double Undo/Redo. BASE uses the original exported fields because its executable predates the new protected-color probe. Candidate NEW_OFF/NEW both export and compare protected fingerprints. Native gesture execution has not yet been tested; a failing setup is not a passed protection test. No input fixture is saved or overwritten.
+
+H: optional per-dab direct-mapped cache for residual two-ring physical neighbors: 2048 slots, up to 16 neighbors per slot; preserve original traversal order, do not cache oversized fans, no cross-dab references. Only the serial graph builder owns the cache. Immutable source and original reduction/publication contracts retained.
+
+I: bound temporary stencil work to waves of <=8192 roots, serial deterministic emission into a private result, no publication until all waves succeed. Preserve root and residual order. Release redundant global compact delta vector and factor map after per-grid delta collection, before staging/Undo; large factor streams are released instead of retained. Retention and released-byte counters are estimates/cumulative capacity, not net process RAM savings. Existing 512 MiB estimated-work gate and whole-dab fallback unchanged. New probe reports logical payload sizes of resident master, CCG positions/normals/masks, persistent displacement/mask/hidden; these are not total heap, Undo, PBVH, GPU or allocator measurements. Reviewed subdiv_ccg_alloc_elements and displaced face-batch scratch: full-resolution arrays remain needed; do not change geometric storage until measured. No L8-ready claim.
+
+Standalone differential run 46257780079 (e1f92453107e) passed all five jobs with the new cache/wave kernel. Exact comparisons retain previous 32 combinations, sorted stream, hidden paths, seams, fractional factors, invalid input and serial/parallel results, plus actual cache hits/misses, work cap and multi-wave gate. Later CI at 17b8bf4c3970 checks Windows PowerShell V12/V13 parser and Python py_compile. See run 46258219623 for latest status. Standalone CI does not compile full Blender or run bpy operators.
+
+### Native V13 single-build protocol
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$root = "C:\BlenderDev"
+Set-Location "$root\blender-physics-v15"
+if ((git branch --show-current) -ne "experiment/polypaint-compute-performance-v01") { throw "Wrong branch" }
+git pull --ff-only
+if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { throw "Visual Studio not found" }
+$cmake = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+& $cmake --build "$root\build-physics-v15" --config Release --target blender --parallel 8
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+& $cmake --install "$root\build-physics-v15" --config Release --prefix "$root\install-polypaint-pp08gi"
+if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+$launcher = ".\doc\sculpt_extended\tests\run_pp08gi_v13.ps1"
+& $launcher -Repetitions 3 -WorkMB 512
+& $launcher -Fixture "$root\PP05_HR_FIXTURE.blend" -ExpectedLevel 6 -Repetitions 1 -WorkMB 512
+foreach ($brush in @('PAINT','BLUR','SMEAR')) {
+    & $launcher -Protection -UndoBrush $brush -Repetitions 1 -WorkMB 512
+}
+```
+
+Acceptance: BASE validated PP08 ON, NEW_OFF same candidate GI disabled, NEW same candidate GI enabled; all full previous PP08 flags ON. Nine L7 perf sessions (99 checkpoints), three L6 regression sessions (33 checkpoints), nine protected L7 sessions (63 checkpoints), total 21 sessions / 195 expected HR checkpoints, five archives with PP08_L*_V13 prefix. Compare same-binary NEW_OFF/NEW and historical BASE independently; examine protected hashes, seam coverage, activation, cache hit ratio, bounded work peak, release bytes, p50/p95, sampled private/working set and wall time. Do not equate logical payload estimates or cumulative release counter with process RAM savings. If any test fails, preserve its automatically archived diagnostics. L8 remains deferred until this native gate and memory analysis.
