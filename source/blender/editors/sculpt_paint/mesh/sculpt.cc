@@ -141,6 +141,11 @@ namespace blender {
 static CLG_LogRef LOG = {"sculpt"};
 
 namespace ed::sculpt_paint {
+bool layer_detail_positions_adjusted(const SubdivCCG &ccg)
+{
+  const auto &state = layer_detail_v01::state();
+  return state.active && state.ccg == &ccg;
+}
 void layer_detail_adjust_positions(const SubdivCCG &ccg, Span<int> grids,
                                    MutableSpan<float3> positions)
 {
