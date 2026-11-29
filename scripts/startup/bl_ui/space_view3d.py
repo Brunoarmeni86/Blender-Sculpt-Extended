@@ -3925,13 +3925,18 @@ class VIEW3D_MT_mask(Menu):
 
         layout.separator()
 
-        props = layout.operator("paint.mask_box_gesture", text="Box Mask")
-        props.mode = 'VALUE'
-        props.value = 0
-
-        props = layout.operator("paint.mask_lasso_gesture", text="Lasso Mask")
-        props = layout.operator("paint.mask_line_gesture", text="Line Mask")
-        props = layout.operator("paint.mask_polyline_gesture", text="Polyline Mask")
+        # Select a persistent workspace tool. Gesture operators need the
+        # viewport WINDOW region, not the header/dropdown region.
+        row = layout.column()
+        row.operator_context = 'EXEC_DEFAULT'
+        for tool_id, label in (
+                ("builtin.box_mask", "Box Mask"),
+                ("builtin.lasso_mask", "Lasso Mask"),
+                ("builtin.line_mask", "Line Mask"),
+                ("builtin.polyline_mask", "Polyline Mask")):
+            props = row.operator("wm.tool_set_by_id", text=label)
+            props.name = tool_id
+            props.space_type = 'VIEW_3D'
 
         layout.separator()
 
@@ -4087,9 +4092,16 @@ class VIEW3D_MT_face_sets(Menu):
                 props = layout.operator("sculpt.face_set_change_visibility", text="Isolate / Show All")
                 props.mode = 'TOGGLE'
                 props.active_face_set = context.scene.facesets_rc2_id
-                layout.operator("sculpt.face_set_box_gesture", text="Face Set Box")
-                layout.operator("sculpt.face_set_lasso_gesture", text="Face Set Lasso")
-                layout.operator("sculpt.face_set_line_gesture", text="Face Set Line")
+                row = layout.column()
+                row.operator_context = 'EXEC_DEFAULT'
+                for tool_id, label in (
+                        ("builtin.box_face_set", "Face Set Box"),
+                        ("builtin.lasso_face_set", "Face Set Lasso"),
+                        ("builtin.line_face_set", "Face Set Line"),
+                        ("builtin.polyline_face_set", "Face Set Polyline")):
+                    props = row.operator("wm.tool_set_by_id", text=label)
+                    props.name = tool_id
+                    props.space_type = 'VIEW_3D'
 
         layout.separator()
 
