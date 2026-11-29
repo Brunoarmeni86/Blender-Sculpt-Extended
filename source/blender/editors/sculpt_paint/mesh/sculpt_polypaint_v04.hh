@@ -34,6 +34,9 @@ static uint64_t pp08_factor_stream_dabs=0,pp08_factor_stream_samples=0,pp08_fact
 static uint64_t pp08_blur_dabs=0,pp08_smear_dabs=0;
 static uint64_t pp08gi_dabs=0,pp08h_hits=0,pp08h_misses=0,pp08i_work_peak=0,pp08i_waves=0,pp08i_released_bytes=0;
 static uint64_t pp08g_seam_delta_samples=0;
+static uint64_t pp09_stage_peak=0,pp09_delta_peak=0,pp09_factor_peak=0;
+static uint64_t pp09_memory_dabs=0;
+
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -127,6 +130,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  }
  const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
  const bool pp09=enabled("BLENDER_PP09_V01");
+ const bool memory_audit=enabled("BLENDER_PP09_MEMORY_AUDIT");
  const bool legacy_gi=enabled("BLENDER_PP08_GI_V01");
  const bool pp09_release=pp09?enabled("BLENDER_PP09_RELEASE"):legacy_gi;
  pp08::Options pp09_options;
@@ -948,6 +952,18 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    else ++pp07b_stage_grids;
   }
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-start;
+ }
+ if(memory_audit){
+  uint64_t stage_bytes=0,delta_bytes=0;
+  for(const auto &entry:staged){
+   const auto &stage=*entry.second;
+   if(stage.colors)stage_bytes+=uint64_t(stage.capacity)*sizeof(float[4]);
+  }
+  for(const auto &entry:delta)delta_bytes+=uint64_t(entry.second.capacity())*sizeof(ColorV04GridDelta::value_type);
+  pp09_stage_peak=std::max(pp09_stage_peak,stage_bytes);
+  pp09_delta_peak=std::max(pp09_delta_peak,delta_bytes);
+  pp09_factor_peak=std::max(pp09_factor_peak,uint64_t(factor_stream.capacity())*sizeof(PP01FactorStream::value_type));
+  ++pp09_memory_dabs;
  }
  const double undo_start=diagnostics?BLI_time_now_seconds():0.0;
   if(!cage){
