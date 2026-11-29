@@ -7,6 +7,7 @@ param(
     [switch]$Profile,
     [switch]$FaceSetsAudit,
     [switch]$LegacyMask,
+    [switch]$InPlaceMaskInit,
     [switch]$LegacyFaceSetsAutomask,
     [switch]$LegacyFaceSetsUndo,
     [switch]$NativeSmoke,
@@ -74,6 +75,7 @@ $flags['BLENDER_SCULPT_COLD_START_LOG'] = if ($Profile) { Join-Path $dir 'cold_s
 $flags['BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'] = if ($Profile) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_DRAW_PROFILE_LOG'] = if ($Profile) { Join-Path $dir 'multires_draw.log' } else { $null }
 $flags['BLENDER_MULTIRES_MASK_DIRECT_V01'] = if ($LegacyMask) { '0' } else { '1' }
+$flags['BLENDER_MULTIRES_MASK_INPLACE_INIT_V17'] = if ($InPlaceMaskInit -and !$LegacyMask) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01'] = $flags['BLENDER_MULTIRES_MASK_DIRECT_V01']
 $flags['BLENDER_MULTIRES_FACESETS_DRAW_V01'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_VISIBILITY_V02'] = '1'
