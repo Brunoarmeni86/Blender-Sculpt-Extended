@@ -50,7 +50,7 @@ jobs:
           ./mask_direct
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/facesets_v17_reference.cc -o facesets_v17
           ./facesets_v17
-          python3 -m py_compile doc/sculpt_extended/tests/multires_native_mask_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_edit_smoke.py
+          python3 -m py_compile doc/sculpt_extended/tests/multires_native_mask_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_edit_smoke.py doc/sculpt_extended/tests/v17_dense_mask_probe.py
       - name: Parse PP08 launcher with Windows PowerShell
         if: runner.os == 'Windows'
         shell: powershell
