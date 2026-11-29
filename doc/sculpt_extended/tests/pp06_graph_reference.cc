@@ -6,6 +6,7 @@
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp07_topology.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_project.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_factor_stream_v01.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_smear_v03_math.hh"
 #include <iostream>
 namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
@@ -422,6 +423,67 @@ int main(){
     if(collect_paint_grid(0,side,strength,true,all,invalid,nohide,transform,bad,serial))return 76;
     if(collect_paint_grid(std::numeric_limits<int>::max(),side,strength,false,all,invalid,nohide,transform,bad,serial))return 77;
   }
+  /* Audit: exact prepared Smear weight, including degenerate directions. */
+  {
+    using namespace blender::ed::sculpt_paint::color::smear_v03_math;
+    uint32_t rng=0x673ae31u;
+    auto random=[&](){rng=rng*1664525u+1013904223u;return double(int(rng%200001)-100000)/65536.;};
+    for(int k=0;k<20000;++k){
+      std::array<double,3> motion{random(),random(),random()},edge{random(),random(),random()},normal{random(),random(),random()};
+      if(k%11==0)normal={0.,0.,0.};
+      if(k%13==0)motion={0.,0.,0.};
+      if(k%17==0)edge={0.,0.,0.};
+      if(k%19==0)normal[1]=std::numeric_limits<double>::quiet_NaN();
+      if(k%23==0)motion[0]=std::numeric_limits<double>::infinity();
+      PreparedWeight prepared;prepared.prepare(motion,normal);
+      const double expected=weight(motion,edge,normal),actual=prepared(edge);
+      if(std::memcmp(&expected,&actual,sizeof(double)))return 78;
+    }
+  }
+  /* Audit: differential graph reduction over immutable groups, two rings,
+   * duplicate first-ring representatives, protected groups, and compact deltas. */
+  for(int mode=0;mode<8;++mode){
+    constexpr int width=96,total=width*width;
+    std::unordered_map<int,float> factors;
+    for(int i=0;i<total;++i)if(!(mode&1)||i%11!=0)factors.emplace(i,float(i%17+1)/18.f);
+    auto sample=[=](int i,RGBA &rgba){
+      if(i<0||i>=total)return false;
+      rgba={float(i%31)/31.f,float(i%19)/19.f,.42f,i%17?1.f:-0.f};return true;
+    };
+    auto copies=[=](int i){
+      if(mode&2){if(i%width==0)return std::vector<int>{i+1};if(i%width==1)return std::vector<int>{i-1};}
+      return std::vector<int>{};
+    };
+    auto neighbors=[=](int i){
+      std::vector<int> ns;for(int d:{-width,-1,1,width})if(i+d>=0&&i+d<total){ns.push_back(i+d);ns.push_back(i+d);}
+      return ns;
+    };
+    auto hidden=[=](int i){return (mode&4)&&i%23==0;};
+    auto weight=[=](int a,int b){return 1./(1+std::abs(a-b));};
+    Result reference,actual;
+    flag("BLENDER_PP_CONTIGUOUS_SOURCE_V01",true);
+    flag("BLENDER_PP07_AUDIT_RING_V01",false);
+    if(!calculate(factors,sample,copies,neighbors,hidden,reference,weight,true,total,{},true,true))return 79;
+    flag("BLENDER_PP07_AUDIT_RING_V01",true);
+    GraphExecute execute=[](size_t count,const std::function<void(size_t)> &fn){
+      std::vector<std::thread> threads;
+      for(size_t t=0;t<4;++t)threads.emplace_back([&,t]{for(size_t k=t;k<count;k+=4)fn(k);});
+      for(auto &t:threads)t.join();
+    };
+    if(!calculate(factors,sample,copies,neighbors,hidden,actual,weight,true,total,{},true,true,true,execute))return 80;
+    if(!actual.parallel_batches||actual.sampled_count!=reference.sampled_count||actual.groups!=reference.groups||
+       actual.compact_deltas.size()!=reference.delta_stream.size()||!actual.delta_stream.empty()||
+       !actual.source.empty()||!actual.writes.empty())return 81;
+    for(size_t k=0;k<actual.compact_deltas.size();++k){
+      const auto &p=actual.compact_deltas[k];const auto &q=reference.delta_stream[k];
+      RGBA expected;for(int c=0;c<4;++c)expected[c]=q.second.after[c]-q.second.before[c];
+      if(p.first!=q.first||std::memcmp(p.second.data(),expected.data(),sizeof(RGBA)))return 82;
+    }
+    auto invalid=[](int,int){return std::numeric_limits<double>::quiet_NaN();};
+    if(calculate(factors,sample,copies,neighbors,hidden,actual,invalid,true,total,{},true,true,true,execute))return 83;
+    flag("BLENDER_PP07_AUDIT_RING_V01",false);
+  }
+  std::cout<<"PP07_AUDIT_REFERENCE_PASS\n";
   std::cout<<"PP07D_REFERENCE_PASS\n";
   std::cout<<"PP07C_REFERENCE_PASS\n";
   std::cout<<"PP07B_REFERENCE_PASS\n";
