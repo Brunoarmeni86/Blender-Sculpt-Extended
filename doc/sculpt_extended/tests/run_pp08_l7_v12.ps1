@@ -215,6 +215,9 @@ try {
         $stencilDabs = [int64]0
         $stencilRoots = [int64]0
         $stencilBatches = [int64]0
+        $stencilBlur = [int64]0
+        $stencilSmear = [int64]0
+        $factorStreamDabs = [int64]0
         $stencilCounterPresent = $false
         foreach ($file in @(Get-ChildItem -LiteralPath $directory.FullName -Filter '*_HR.json' -File)) {
             $prefix = $directory.Name + '_'
@@ -227,6 +230,9 @@ try {
                     $stencilDabs = [Math]::Max($stencilDabs,[int64]$obj.pp08_dabs)
                     $stencilRoots = [Math]::Max($stencilRoots,[int64]$obj.pp08_roots)
                     $stencilBatches = [Math]::Max($stencilBatches,[int64]$obj.pp08_batches)
+                    $stencilBlur = [Math]::Max($stencilBlur,[int64]$obj.pp08_blur_dabs)
+                    $stencilSmear = [Math]::Max($stencilSmear,[int64]$obj.pp08_smear_dabs)
+                    $factorStreamDabs = [Math]::Max($factorStreamDabs,[int64]$obj.pp08_factor_stream_dabs)
                     if ([int64]$obj.pp08_retained_bytes -gt 8MB) { $mismatches += "$($directory.Name)/${phase}: stencil scratch retention exceeded 8 MiB" }
                 }
                 $fingerprint = [ordered]@{}
@@ -243,34 +249,12 @@ try {
             } catch { $mismatches += "$($directory.Name)/${phase}: $($_.Exception.Message)" }
         }
         if ($directory.Name -like 'NEW_*' -and !$stencilCounterPresent) { $mismatches += "$($directory.Name): missing PP08 counters" }
-        if ($directory.Name -like 'NEW_OFF_*' -and ($stencilDabs -ne 0 -or $stencilRoots -ne 0 -or $stencilBatches -ne 0)) { $mismatches += "$($directory.Name): disabled stencil route unexpectedly active" }
-        if ($directory.Name -match '^NEW_[0-9]+
-        if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
-        if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
-        foreach ($phase in $reference.Keys) {
-            if (!$phases.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: missing" }
-            elseif ($reference[$phase] -cne $phases[$phase]) { $mismatches += "$($directory.Name)/${phase}: fingerprint mismatch" }
+        if ($directory.Name -like 'NEW_OFF_*' -and ($stencilDabs -ne 0 -or $stencilRoots -ne 0 -or $stencilBatches -ne 0 -or $factorStreamDabs -ne 0)) { $mismatches += "$($directory.Name): disabled stencil route unexpectedly active" }
+        if ($directory.Name -match '^NEW_[0-9]+$' -and $UndoBrush -ne 'PAINT') {
+            if ($stencilDabs -le 0 -or $stencilRoots -le 0 -or $stencilBatches -le 0 -or $factorStreamDabs -le 0) { $mismatches += "$($directory.Name): stencil/compact factor route not exercised" }
+            if ((!$UndoBrush -or $UndoBrush -eq 'BLUR') -and $stencilBlur -le 0) { $mismatches += "$($directory.Name): Blur stencil not exercised" }
+            if ((!$UndoBrush -or $UndoBrush -eq 'SMEAR') -and $stencilSmear -le 0) { $mismatches += "$($directory.Name): Smear stencil not exercised" }
         }
-        foreach ($phase in $phases.Keys) {
-            if (!$reference.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: extra phase" }
-        }
-    }
-    [ordered]@{status=if($mismatches.Count -eq 0){'PASS'}else{'FAIL'}; reference=$referenceName; snapshot_count=$snapshotCount; phases=$reference.Count; mismatches=$mismatches} |
-        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $runRoot 'validation.json') -Encoding UTF8
-    Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath ($runRoot + '.zip')
-    Write-Host "Results: $runRoot.zip"
-    if ($mismatches.Count -ne 0) { throw "HR fingerprint validation failed; see validation.json in $runRoot.zip" }
-    Write-Host "HR fingerprint validation PASS ($snapshotCount snapshots)"
-} catch {
-    $failure = $_
-    [ordered]@{status='FAIL';error=$failure.ToString()} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runRoot 'failure.json') -Encoding UTF8
-    $failedZip = $runRoot + '_FAILED.zip'
-    try { Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath $failedZip -Force; Write-Host "Failure diagnostics: $failedZip" } catch { Write-Warning "Could not archive failure; logs: $runRoot" }
-    throw $failure
-} finally {
-    foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-}
- -and $UndoBrush -ne 'PAINT' -and ($stencilDabs -le 0 -or $stencilRoots -le 0 -or $stencilBatches -le 0)) { $mismatches += "$($directory.Name): stencil route not exercised" }
         $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
         if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
         if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
