@@ -2643,6 +2643,7 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
       gpm->data = MEM_new_array_zeroed<float>(gridarea, "GridPaintMask.data");
     }
 
+    cold_trace.mark("allocate_grid_masks");
     /* If vertices already have mask, copy into multires data. */
     if (const VArray<float> mask = *attributes.lookup<float>(".sculpt_mask", AttrDomain::Point)) {
       const VArraySpan<float> mask_span(mask);
@@ -2670,14 +2671,17 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
         }
       }
     }
+    cold_trace.mark("initialize_from_base_mask");
     /* The evaluated multires CCG must be updated to contain the new data. */
     DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
     if (depsgraph) {
       BKE_scene_graph_evaluated_ensure(depsgraph, bmain);
     }
+    cold_trace.mark("reevaluate_after_mask_creation");
   }
   else {
     attributes.add<float>(".sculpt_mask", AttrDomain::Point, AttributeInitDefaultValue());
+    cold_trace.mark("ensure_base_mask");
   }
 }
 
