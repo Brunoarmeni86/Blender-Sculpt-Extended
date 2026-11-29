@@ -36,6 +36,7 @@ static uint64_t pp08gi_dabs=0,pp08h_hits=0,pp08h_misses=0,pp08i_work_peak=0,pp08
 static uint64_t pp08g_seam_delta_samples=0;
 static uint64_t pp09_stage_peak=0,pp09_delta_peak=0,pp09_factor_peak=0;
 static uint64_t pp09_memory_dabs=0;
+static uint64_t pp10_stable_reuses=0,pp10_stable_grows=0,pp10_stable_evictions=0,pp10_prepared_smear_dabs=0;
 
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
@@ -698,6 +699,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     pp08_roots+=stats.roots;pp08_residual+=stats.residual;
     pp08_support_bound+=stats.support_bound;pp08_batches+=stats.batches;
     pp08_retained_bytes=stats.retained_bytes;
+    pp10_stable_reuses+=stats.stable_reuses;pp10_stable_grows+=stats.stable_grows;
+    pp10_stable_evictions+=stats.stable_evictions;
+    if(prepared_root_weight)++pp10_prepared_smear_dabs;
     if(gi||pp09){
      ++pp08gi_dabs;pp08h_hits+=result.pp08h_neighbor_hits;pp08h_misses+=result.pp08h_neighbor_misses;
      pp08i_work_peak=std::max(pp08i_work_peak,uint64_t(stats.work_peak_bytes));pp08i_waves+=stats.work_waves;
