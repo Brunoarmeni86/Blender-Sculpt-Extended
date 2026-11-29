@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <cstring>
+#include "BLI_bit_span_ops.hh"
 #include "BLI_color.hh"
 #include "BLI_vector_set.hh"
 #include "BLI_time.h"
@@ -1838,11 +1839,15 @@ static int create_tri_index_grids(const Span<int> grid_indices,
 
     const BoundedBitSpan gh = grid_hidden.is_empty() ? BoundedBitSpan() :
                                                        grid_hidden[grid_indices[i]];
+    if (!gh.is_empty() && !bits::any_bit_unset(gh)) {
+      continue;
+    }
+    const bool mixed_visibility = !gh.is_empty() && bits::any_bit_set(gh);
 
     for (int y = 0; y < gridsize - skip; y += skip) {
       for (int x = 0; x < gridsize - skip; x += skip) {
         /* Skip hidden grid face */
-        if (!gh.is_empty() && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
+        if (mixed_visibility && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
           continue;
         }
         /* Indices in a Clockwise QUAD disposition. */
@@ -1875,12 +1880,16 @@ static int create_tri_index_grids_flat_layout(const Span<int> grid_indices,
   for (int i = 0; i < totgrid; i++, offset += grid_vert_len) {
     const BoundedBitSpan gh = grid_hidden.is_empty() ? BoundedBitSpan() :
                                                        grid_hidden[grid_indices[i]];
+    if (!gh.is_empty() && !bits::any_bit_unset(gh)) {
+      continue;
+    }
+    const bool mixed_visibility = !gh.is_empty() && bits::any_bit_set(gh);
 
     uint v0, v1, v2, v3;
     for (int y = 0; y < gridsize - skip; y += skip) {
       for (int x = 0; x < gridsize - skip; x += skip) {
         /* Skip hidden grid face */
-        if (!gh.is_empty() && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
+        if (mixed_visibility && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
           continue;
         }
 
@@ -1931,11 +1940,15 @@ static void create_lines_index_grids(const Span<int> grid_indices,
 
     const BoundedBitSpan gh = grid_hidden.is_empty() ? BoundedBitSpan() :
                                                        grid_hidden[grid_indices[i]];
+    if (!gh.is_empty() && !bits::any_bit_unset(gh)) {
+      continue;
+    }
+    const bool mixed_visibility = !gh.is_empty() && bits::any_bit_set(gh);
 
     for (int y = 0; y < gridsize - skip; y += skip) {
       for (int x = 0; x < gridsize - skip; x += skip) {
         /* Skip hidden grid face */
-        if (!gh.is_empty() && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
+        if (mixed_visibility && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
           continue;
         }
         /* Indices in a Clockwise QUAD disposition. */
@@ -1979,12 +1992,16 @@ static void create_lines_index_grids_flat_layout(const Span<int> grid_indices,
     bool grid_visible = false;
     const BoundedBitSpan gh = grid_hidden.is_empty() ? BoundedBitSpan() :
                                                        grid_hidden[grid_indices[i]];
+    if (!gh.is_empty() && !bits::any_bit_unset(gh)) {
+      continue;
+    }
+    const bool mixed_visibility = !gh.is_empty() && bits::any_bit_set(gh);
 
     uint v0, v1, v2, v3;
     for (int y = 0; y < gridsize - skip; y += skip) {
       for (int x = 0; x < gridsize - skip; x += skip) {
         /* Skip hidden grid face */
-        if (!gh.is_empty() && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
+        if (mixed_visibility && paint_is_grid_face_hidden(gh, gridsize, x, y)) {
           continue;
         }
 
