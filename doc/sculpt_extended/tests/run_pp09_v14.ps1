@@ -26,12 +26,12 @@ if (!$Replay) {
     else { $Replay = Join-Path $Root 'test_polypaint_pp05_v4.py' }
 }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
-if (!$Configurations.Count) { $Configurations = @('NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','DELTA','RELEASE','NEW') }
+if (!$Configurations.Count) { $Configurations = @('NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','DELTA','RELEASE','NEW') }
 $required = @($Exe,$Replay,$Fixture)
 if ($CandidateExe) { $required += $CandidateExe }
 if ($CandidateExe -and ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $CandidateExe -Algorithm SHA256).Hash)) { throw 'Baseline and candidate executable are identical' }
 foreach ($mode in $Configurations) {
-    $allowed = @('BASE','NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','DELTA','RELEASE','NEW')
+    $allowed = @('BASE','NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','DELTA','RELEASE','NEW')
     if ($mode -notin $allowed) { throw "Unknown configuration: $mode" }
 }
 if (($Configurations | Select-Object -Unique).Count -ne $Configurations.Count) { throw 'Duplicate configurations' }
@@ -98,7 +98,7 @@ foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVari
 function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in (@($topologyFlag) + $audit)) { [Environment]::SetEnvironmentVariable($flagName,'0','Process') }
     $enabled = switch ($Mode) {
-        { $_ -in @('CACHE','WAVE8','WAVE32','WAVE128','DELTA','RELEASE') } { $audit }
+        { $_ -in @('CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','DELTA','RELEASE') } { $audit }
         'ON' { $audit }
         'BASE' { $audit }
         'NEW_OFF' { $audit }
@@ -114,7 +114,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $env:BLENDER_PP08_GI_V01 = '0'
     $env:BLENDER_PP09_V01 = if ($Mode -in @('BASE','NEW_OFF')) { '0' } else { '1' }
     $env:BLENDER_PP09_CACHE = if ($Mode -in @('CACHE','NEW')) { '1' } else { '0' }
-    $env:BLENDER_PP09_WAVE_ROOTS = switch ($Mode) { 'WAVE8' {'8192'} 'NEW' {'8192'} 'WAVE32' {'32768'} 'WAVE128' {'131072'} default {'0'} }
+    $env:BLENDER_PP09_WAVE_ROOTS = switch ($Mode) { 'WAVE8' {'8192'} 'NEW' {'8192'} 'WAVE32' {'32768'} 'WAVE128' {'131072'} 'ADAPTIVE' {'ADAPTIVE'} default {'0'} }
     $env:BLENDER_PP09_DELTA_ALLOC = if ($Mode -in @('DELTA','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP09_RELEASE = if ($Mode -in @('RELEASE','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP08_PROTECTION_PROBE = if ($Protection) { '1' } else { '0' }
@@ -338,7 +338,7 @@ try {
             if ($variant -in @('CACHE','NEW') -and (!$UndoBrush -or $UndoBrush -eq 'SMEAR') -and ($giHits -le 0 -or $giMisses -le 0)) { $mismatches += "$($directory.Name): cache not exercised" }
             if ($variant -notin @('RELEASE','NEW') -and $giReleased -ne 0) { $mismatches += "$($directory.Name): release unexpectedly active" }
             if ($variant -in @('RELEASE','NEW') -and $giReleased -le 0) { $mismatches += "$($directory.Name): release not exercised" }
-            $waveLimit = switch ($variant) { 'WAVE8' {8192} 'NEW' {8192} 'WAVE32' {32768} 'WAVE128' {131072} default {0} }
+            $waveLimit = switch ($variant) { 'WAVE8' {8192} 'NEW' {8192} 'WAVE32' {32768} 'WAVE128' {131072} 'ADAPTIVE' {131072} default {0} }
             if ($waveLimit -gt 0 -and ($giPeak -le 0 -or $giPeak -gt ($waveLimit * 20))) { $mismatches += "$($directory.Name): wave capacity outside expected bound" }
         }
         $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
