@@ -173,6 +173,8 @@ def main():
         verify_protection(before, second, "SECOND")
         if second["colors_hash"] == first["colors_hash"]:
             raise RuntimeError("Second test stroke did not change colors")
+        if before.get("protection_probe") and second.get("pp08g_seam_delta_samples", 0) <= before.get("pp08g_seam_delta_samples", 0):
+            raise RuntimeError("Protected replay did not exercise CCG boundary deltas")
         if second["budget_aborts"] != before["budget_aborts"]:
             raise RuntimeError("Brush aborted")
         if not bpy.ops.ed.undo.poll():
@@ -226,7 +228,8 @@ def main():
                   "redone_first": fingerprint(redone_first),
                   "protected": bool(before.get("protection_probe")), "protected_samples": before.get("protected_samples"),
                   "hidden_samples": len(before["hidden"]), "full_mask_samples": before.get("full_mask_samples"),
-                  "partial_mask_samples": before.get("partial_mask_samples")}
+                  "partial_mask_samples": before.get("partial_mask_samples"),
+                  "boundary_delta_visits": second.get("pp08g_seam_delta_samples", 0) - before.get("pp08g_seam_delta_samples", 0)}
         (out / (run + "_undo_report.json")).write_text(json.dumps(report), encoding="utf-8")
         print("[PP08G_PROTECTION] PASS", flush=True)
 
