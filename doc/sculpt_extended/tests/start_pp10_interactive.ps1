@@ -6,7 +6,8 @@ param(
     [ValidateRange(1,8192)][int]$WorkMB = 512,
     [switch]$Profile,
     [switch]$FaceSetsAudit,
-    [switch]$LegacyMask
+    [switch]$LegacyMask,
+    [switch]$LegacyFaceSetsAutomask
 )
 $ErrorActionPreference = 'Stop'
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
@@ -73,6 +74,7 @@ $flags['BLENDER_MULTIRES_FACESETS_DRAW_V01'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_VISIBILITY_V02'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_GESTURES_V03'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_EDIT_V17'] = '1'
+$flags['BLENDER_MULTIRES_FACESETS_AUTOMASK_V17'] = if ($LegacyFaceSetsAutomask) { '0' } else { '1' }
 $flags['BLENDER_MULTIRES_HR_EXTRACT_V05'] = '1'
 $flags['BLENDER_FACESETS_VISIBILITY_RC2'] = '0'
 $flags['BLENDER_FACESETS_GESTURES_RC5'] = '0'
