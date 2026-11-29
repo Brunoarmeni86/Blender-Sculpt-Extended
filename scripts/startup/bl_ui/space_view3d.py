@@ -4131,7 +4131,9 @@ class VIEW3D_MT_face_sets(Menu):
                 edit_row.operator_context = 'EXEC_DEFAULT'
                 for mode, label in (('GROW', "Grow HR Face Set by ID"),
                                     ('SHRINK', "Shrink HR Face Set by ID"),
-                                    ('SMOOTH_BOUNDARY_HR', "Smooth HR Face Set Boundary by ID")):
+                                    ('SMOOTH_BOUNDARY_HR', "Smooth HR Face Set Boundary by ID"),
+                                    ('EXPAND_TOPOLOGY_HR', "Expand HR Face Set by Steps"),
+                                    ('EXPAND_CURVATURE_HR', "Expand HR Face Set with Angle Limit")):
                     props = edit_row.operator("sculpt.face_set_edit", text=label)
                     props.mode = mode
                     props.active_face_set = context.scene.facesets_rc2_id
