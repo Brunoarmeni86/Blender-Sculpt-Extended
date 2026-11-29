@@ -54,6 +54,13 @@ jobs:
             if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
             Write-Host ("PP08_LAUNCHER_PARSE_PASS " + $script)
           }
+      - name: PP10 Windows virtual memory self-test
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Add-Type -Path doc/sculpt_extended/tests/pp10_vm_probe.cs
+          [PP10.VmProbe]::SelfTest()
+          Write-Host PP10_VM_PROBE_PASS
       - name: Windows reference
         if: runner.os == 'Windows'
         shell: pwsh
