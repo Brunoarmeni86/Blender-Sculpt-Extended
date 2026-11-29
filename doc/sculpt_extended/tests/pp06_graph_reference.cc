@@ -349,6 +349,68 @@ int main(){
       std::memcpy(source,original,sizeof(source));
     }
   }
+  /* PP07D: compare resident/cold fused factor consumption with serial Paint.
+   * Include seam groups across cold/warm grid boundaries, sparse factors,
+   * NaNs in factors (filtered by collection), protection, and no-op blends. */
+  for(int mode=0;mode<16;++mode){
+    constexpr int side=33,area=side*side,grids=32;
+    const float strength=.63f;
+    using Stream=blender::ed::sculpt_paint::color::PP01FactorStream;
+    Stream full,serial;
+    auto raw=[=](int i){
+      if((mode&1)&&i%7==0)return 0.f;
+      if(i%97==0)return std::numeric_limits<float>::quiet_NaN();
+      return float(i%37+1)/31.f;
+    };
+    auto sample=[=](int i,RGBA &rgba){
+      if(i<0||i>=area*grids)return false;
+      rgba={float(i%19)/19.f,.4f,float(i%31)/31.f,float(i%7)/7.f};return true;
+    };
+    auto copies=[=](int i){
+      std::vector<int> v;const int g=i/area,x=i%side;
+      if(x==0&&(g&1))v.push_back(i-area+side-1);
+      if(x==side-1&&!(g&1))v.push_back(i+area-side+1);
+      return v;
+    };
+    auto hidden=[=](int i){return (mode&2)&&i%23==0;};
+    auto transform=[=](int,const RGBA &b,float f,RGBA &out){
+      for(int c=0;c<4;++c)out[c]=(mode&4)?b[c]:b[c]*(1-f)+.75f*f;return true;
+    };
+    for(int i=0;i<area*grids;++i){
+      const float f=std::clamp(raw(i)*strength,0.f,1.f);
+      if(std::isfinite(f)&&f>0)full.emplace_back(i,f);
+    }
+    PaintResult legacy,rest;
+    if(!calculate_paint(full,sample,copies,hidden,legacy,area*grids,transform,true))return 70;
+    std::vector<std::pair<int,RGBA>> flat;
+    size_t interiors=0;
+    /* Deliberately collect reverse grid order; final serial stream sorts it. */
+    for(int g=grids-1;g>=0;--g){
+      const bool resident=!(mode&8)||g%3!=0;
+      auto factor=[&](int i){return raw(g*area+i);};
+      auto color=[&](int i,RGBA &c){return resident&&sample(g*area+i,c);};
+      auto protect=[&](int i){return hidden(g*area+i);};
+      GridPaintResult::Grid out;
+      if(!collect_paint_grid(g,side,strength,resident,factor,color,protect,transform,out,serial))return 71;
+      interiors+=out.samples;
+      for(const auto &d:out.deltas)flat.emplace_back(g*area+d.first,d.second);
+    }
+    serial.finalize();
+    if(!calculate_paint(serial,sample,copies,hidden,rest,area*grids-interiors,transform,true))return 72;
+    if(interiors+rest.samples!=legacy.samples||interiors+rest.groups!=legacy.groups)return 73;
+    flat.insert(flat.end(),rest.deltas.begin(),rest.deltas.end());
+    auto less=[](const auto &a,const auto &b){return a.first<b.first;};
+    std::sort(flat.begin(),flat.end(),less);std::sort(legacy.deltas.begin(),legacy.deltas.end(),less);
+    if(flat!=legacy.deltas)return 74;
+    if(serial.size()>=full.size())return 75;
+    GridPaintResult::Grid bad;
+    auto all=[](int){return 1.f;};
+    auto invalid=[](int,RGBA &c){c={0.f,0.f,std::numeric_limits<float>::quiet_NaN(),1.f};return true;};
+    auto nohide=[](int){return false;};
+    if(collect_paint_grid(0,side,strength,true,all,invalid,nohide,transform,bad,serial))return 76;
+    if(collect_paint_grid(std::numeric_limits<int>::max(),side,strength,false,all,invalid,nohide,transform,bad,serial))return 77;
+  }
+  std::cout<<"PP07D_REFERENCE_PASS\n";
   std::cout<<"PP07C_REFERENCE_PASS\n";
   std::cout<<"PP07B_REFERENCE_PASS\n";
   std::cout<<"PP07_REFERENCE_PASS\n";
