@@ -7,6 +7,7 @@
  */
 #include <cstdlib>
 #include "sculpt_expand.hh"
+#include "BKE_multires_sculpt_layers.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
 
@@ -20,6 +21,7 @@
 #include "BLI_math_vector.hh"
 
 #include "DNA_brush_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_object_types.h"
 
 #include "BKE_attribute.hh"
@@ -2943,8 +2945,12 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
   Mesh *mesh = id_cast<Mesh *>(ob.data);
   const char *rc10=std::getenv("BLENDER_FACESETS_TOOLS_RC10");
   const auto *rc10_mmd=bke::facesets_visibility_rc2::modifier(ob);
-  if (rc10 && rc10[0]=='1' && rc10[1]=='\0' && bke::facesets_rc1::enabled() &&
-      rc10_mmd && rc10_mmd->sculpt_face_set_grids &&
+  const bool rc10_hr = rc10 && rc10[0]=='1' && rc10[1]=='\0' &&
+                       bke::facesets_rc1::enabled() && rc10_mmd &&
+                       rc10_mmd->sculpt_face_set_grids;
+  const bool legacy_hr = bke::multires_layers::faceset_high_resolution_enabled() &&
+                         ss.multires_modifier && ss.multires_modifier->sculpt_face_set_grids;
+  if ((rc10_hr || legacy_hr) &&
       TargetType(RNA_enum_get(op->ptr,"target"))==TargetType::FaceSets) {
     BKE_report(op->reports,RPT_ERROR,"Expand Face Sets still edits base faces; use HR Grow/Shrink until the modal HR path is implemented");
     return OPERATOR_CANCELLED;
