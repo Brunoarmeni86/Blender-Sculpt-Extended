@@ -1,4 +1,4 @@
-# Interactive V15: reproduce PP10 reference flags; no factory reset or fixture replay.
+# Cumulative interactive launcher; -NativeSmoke runs isolated factory-startup functional tests.
 param(
     [string]$Root = 'C:\BlenderDev',
     [string]$Exe = '',
@@ -8,7 +8,8 @@ param(
     [switch]$FaceSetsAudit,
     [switch]$LegacyMask,
     [switch]$LegacyFaceSetsAutomask,
-    [switch]$LegacyFaceSetsUndo
+    [switch]$LegacyFaceSetsUndo,
+    [switch]$NativeSmoke
 )
 $ErrorActionPreference = 'Stop'
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
@@ -86,14 +87,50 @@ $flags['BLENDER_FACESETS_BRUSH_V05'] = '0'
 $flags['BLENDER_FACESETS_DISPLAY_V05'] = '0'
 $flags['BLENDER_FACESETS_QUAD_DISPLAY_V06C'] = '0'
 $flags['BLENDER_FACESETS_AUDIT_V01'] = if ($FaceSetsAudit) { '1' } else { '0' }
+if ($NativeSmoke) {
+    $flags['HR_EXTRACT_TEST_PENDING_VISIBILITY'] = '0'
+    $flags['HR_EXTRACT_TEST_BLEND'] = $null
+    $flags['NATIVE_MASK_EXTRACT_TEST_BLEND'] = $null
+}
 $flags | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'flags.json') -Encoding UTF8
 Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'binary.json') -Encoding UTF8
 $saved = @{}
 foreach ($name in $flags.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 try {
     foreach ($name in $flags.Keys) { [Environment]::SetEnvironmentVariable($name,$flags[$name],'Process') }
-    $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
-    Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
+    if ($NativeSmoke) {
+        # Isolated procedural functional smoke; never open or overwrite artist fixtures.
+        $cases = @(
+            @{ Name='mask_extract'; Script='multires_native_mask_extract_smoke.py'; Pending='0'; Markers=@('NATIVE_MASK_EXTRACT_HR_PASS','NATIVE_MASK_EXTRACT_HR_UNDO_REDO_PASS','NATIVE_MASK_EXTRACT_HR_REOPEN_PASS') },
+            @{ Name='faceset_extract'; Script='multires_hr_faceset_extract_smoke.py'; Pending='0'; Markers=@('MULTIRES_HR_FACESET_EXTRACT_PASS','MULTIRES_HR_FACESET_UNDO_REDO_PASS','MULTIRES_HR_FACESET_REOPEN_PASS') },
+            @{ Name='pending_visibility'; Script='multires_hr_faceset_extract_smoke.py'; Pending='1'; Markers=@('HR_CREATE_VISIBLE_PASS','MULTIRES_HR_FACESET_EXTRACT_PASS','MULTIRES_HR_FACESET_UNDO_REDO_PASS') },
+            @{ Name='faceset_edit'; Script='multires_hr_faceset_edit_smoke.py'; Pending='0'; Markers=@('HR_CREATE_MASKED_PASS','HR_GROW_SHRINK_SMOKE_PASS','HR_INIT_MATERIALS_PASS','HR_INIT_SHARP_EDGES_PASS','HR_EXPAND_SMOOTH_PASS') }
+        )
+        $cases | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dir 'smoke_plan.json') -Encoding UTF8
+        foreach ($case in $cases) {
+            $script = Join-Path $PSScriptRoot $case.Script
+            if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw "Missing native smoke script: $script" }
+            $env:HR_EXTRACT_TEST_PENDING_VISIBILITY = $case.Pending
+            [Environment]::SetEnvironmentVariable('HR_EXTRACT_TEST_BLEND', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('NATIVE_MASK_EXTRACT_TEST_BLEND', $null, 'Process')
+            if ($case.Name -eq 'mask_extract') { $env:NATIVE_MASK_EXTRACT_TEST_BLEND = Join-Path $dir 'mask_extract.blend' }
+            if ($case.Name -eq 'faceset_extract') { $env:HR_EXTRACT_TEST_BLEND = Join-Path $dir 'faceset_extract.blend' }
+            $stdout = Join-Path $dir ($case.Name + '.stdout.log')
+            $stderr = Join-Path $dir ($case.Name + '.stderr.log')
+            $quoted = '"' + $script + '"'
+            $p = Start-Process -FilePath $Exe -ArgumentList @('--background','--factory-startup','--python-exit-code','1','--python',$quoted) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if ($p.ExitCode -ne 0) { throw "Native smoke $($case.Name) failed ($($p.ExitCode)); logs: $dir" }
+            $output = Get-Content -LiteralPath $stdout -Raw
+            foreach ($marker in $case.Markers) {
+                if (!$output -or !$output.Contains($marker)) { throw "Native smoke $($case.Name) missing $marker; logs: $dir" }
+            }
+            Write-Host "PASS $($case.Name)"
+        }
+        Write-Host "V17_NATIVE_SMOKE_PASS | logs: $dir"
+    } else {
+        $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
+        Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
+    }
 } finally {
     foreach ($name in $flags.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
 }
