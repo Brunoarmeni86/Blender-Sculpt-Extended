@@ -375,7 +375,8 @@ int main(){
     };
     auto hidden=[=](int i){return (mode&2)&&i%23==0;};
     auto transform=[=](int,const RGBA &b,float f,RGBA &out){
-      for(int c=0;c<4;++c)out[c]=(mode&4)?b[c]:b[c]*(1-f)+.75f*f;return true;
+      for(int c=0;c<4;++c){out[c]=(mode&4)?b[c]:b[c]*(1-f)+.75f*f;}
+      return true;
     };
     for(int i=0;i<area*grids;++i){
       const float f=std::clamp(raw(i)*strength,0.f,1.f);
@@ -437,7 +438,10 @@ int main(){
       if(k%23==0)motion[0]=std::numeric_limits<double>::infinity();
       PreparedWeight prepared;prepared.prepare(motion,normal);
       const double expected=weight(motion,edge,normal),actual=prepared(edge);
-      if(std::memcmp(&expected,&actual,sizeof(double)))return 78;
+      if(std::memcmp(&expected,&actual,sizeof(double))){
+        std::cerr<<"Prepared Smear mismatch k="<<k<<" expected="<<std::hexfloat<<expected<<" actual="<<actual<<"\n";
+        return 78;
+      }
     }
   }
   /* Audit: differential graph reduction over immutable groups, two rings,
