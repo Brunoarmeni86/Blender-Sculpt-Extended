@@ -48,6 +48,8 @@ jobs:
           ./pp06
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/mask_direct_reference.cc -o mask_direct
           ./mask_direct
+          g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/facesets_v17_reference.cc -o facesets_v17
+          ./facesets_v17
           python3 -m py_compile doc/sculpt_extended/tests/multires_native_mask_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_edit_smoke.py
       - name: Parse PP08 launcher with Windows PowerShell
         if: runner.os == 'Windows'
@@ -81,6 +83,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\mask_direct_reference.cc /Fe:mask_direct.exe && mask_direct.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\facesets_v17_reference.cc /Fe:facesets_v17.exe && facesets_v17.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   sanitizers:
     strategy:
       fail-fast: false
@@ -102,6 +106,8 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -g -pthread -fno-omit-frame-pointer -fno-pie -no-pie -fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06_sanitized
           ./pp06_sanitized
+          g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fno-pie -no-pie -fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all doc/sculpt_extended/tests/facesets_v17_reference.cc -o facesets_v17_sanitized
+          ./facesets_v17_sanitized
 
   report-status:
     if: ${{ always() }}
