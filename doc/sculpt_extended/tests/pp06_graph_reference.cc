@@ -574,13 +574,13 @@ int main(){
     std::unordered_map<int,float> one{{i,1.f}};
     auto resident=[](int){return true;};
     auto copies=[](int){return std::vector<int>{};};
-    auto neighbors=[](int p){return std::vector<int>{p-side,p+side,p-1,p+1};};
-    auto hidden=[](int p){return p==i-side||p==i-1||p==i+1||p==i+side;};
-    auto sample=[](int p,RGBA &c){c={float(p%9)/9.f,.2f,.4f,1.f};return p!=i-2*side;};
+    auto neighbors=[=](int p){return std::vector<int>{p-side,p+side,p-1,p+1};};
+    auto hidden=[=](int p){return p==i-side||p==i-1||p==i+1||p==i+side;};
+    auto sample=[=](int p,RGBA &c){c={float(p%9)/9.f,.2f,.4f,1.f};return p!=i-2*side;};
     pp08::Stats stats;Result actual;
     if(!pp08::calculate(one,side,1,resident,sample,sample,copies,neighbors,hidden,
                         UnitWeight{},true,81,actual,stats,parallel)||!actual.compact_deltas.empty())return 95;
-    auto bad=[](int p,RGBA &c){c={.1f,.2f,.4f,1.f};return p!=i-side;};
+    auto bad=[=](int p,RGBA &c){c={.1f,.2f,.4f,1.f};return p!=i-side;};
     if(pp08::calculate(one,side,1,resident,bad,bad,copies,neighbors,hidden,
                         UnitWeight{},true,81,actual,stats,parallel))return 96;
   }
