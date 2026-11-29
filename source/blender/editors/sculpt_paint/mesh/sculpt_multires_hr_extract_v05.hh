@@ -288,8 +288,17 @@ wmOperatorStatus hr_mask_extract_from_native(bContext *C,wmOperator *op)
 }
 bool rc10_extract_requested(const Object &object)
 {
-  const auto *mmd=bke::facesets_visibility_rc2::modifier(object);
-  return rc10_tools_enabled() && mmd && mmd->sculpt_face_set_grids;
+  if (rc10_tools_enabled()) {
+    const auto *mmd=bke::facesets_visibility_rc2::modifier(object);
+    return mmd && mmd->sculpt_face_set_grids;
+  }
+  /* The legacy HR drawing/visibility master is also a valid extraction source.
+   * Route it through the same validated HR executor, without requiring the
+   * experimental RC1/RC10 eligibility limits. Fail closed if layout is invalid. */
+  const SculptSession *ss = object.runtime ? object.runtime->sculpt_session : nullptr;
+  return hr_extract_enabled_v05() &&
+         bke::multires_layers::faceset_high_resolution_enabled() &&
+         ss && ss->multires_modifier && ss->multires_modifier->sculpt_face_set_grids;
 }
 wmOperatorStatus rc10_extract_from_native(bContext *C,wmOperator *op,const wmEvent *event)
 {
