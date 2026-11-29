@@ -47,6 +47,7 @@
 #include "DNA_view3d_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
+#include "DNA_screen_types.h"
 
 #include "BKE_attribute.hh"
 #include "BKE_ccg.hh"
@@ -90,6 +91,7 @@
 
 #include "RNA_access.hh"
 #include "RNA_define.hh"
+#include "RNA_prototypes.hh"
 
 #include "bmesh.hh"
 
@@ -1706,13 +1708,97 @@ static wmOperatorStatus hr_mask_exec(bContext *C, wmOperator *op)
   return OPERATOR_FINISHED;
 }
 
+/* Explicit click after the menu closes. No geometry, mask, or Undo writes. */
+static bool hr_pick_poll(bContext *C)
+{
+  const ARegion *region = CTX_wm_region(C);
+  return region && region->regiontype == RGN_TYPE_WINDOW &&
+         CTX_wm_view3d(C) && CTX_wm_window(C) && hr_tools_poll(C);
+}
+
+static void hr_pick_cancel(bContext *C, wmOperator *op)
+{
+  if (wmWindow *win = CTX_wm_window(C)) {
+    WM_cursor_modal_restore(win);
+  }
+  op->customdata = nullptr;
+}
+
+static wmOperatorStatus hr_pick_modal(bContext *C, wmOperator *op, const wmEvent *event)
+{
+  if (!hr_pick_poll(C) || CTX_data_active_object(C) != op->customdata ||
+      (ELEM(event->type, EVT_ESCKEY, RIGHTMOUSE) && event->val == KM_PRESS)) {
+    hr_pick_cancel(C, op);
+    return OPERATOR_CANCELLED;
+  }
+  if (event->type != LEFTMOUSE || event->val != KM_PRESS) {
+    return OPERATOR_RUNNING_MODAL;
+  }
+  const ARegion &region = *CTX_wm_region(C);
+  const float mouse[2] = {float(event->xy[0] - region.winrct.xmin),
+                          float(event->xy[1] - region.winrct.ymin)};
+  if (mouse[0] < 0 || mouse[1] < 0 || mouse[0] >= region.winx || mouse[1] >= region.winy) {
+    return OPERATOR_RUNNING_MODAL;
+  }
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  if (!hr_tools_valid(object)) {
+    hr_pick_cancel(C, op);
+    return OPERATOR_CANCELLED;
+  }
+  vert_random_access_ensure(object);
+  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const int id = hit ? hr_id_at_cursor(object) : 0;
+  if (id <= 0) {
+    BKE_report(op->reports, RPT_INFO, "Click a visible Face Set, or Esc to cancel");
+    return OPERATOR_RUNNING_MODAL;
+  }
+  Scene &scene = *CTX_data_scene(C);
+  PointerRNA ptr = RNA_pointer_create_discrete(&scene.id, &RNA_Scene, &scene);
+  PropertyRNA *prop = RNA_struct_find_property(&ptr, "facesets_rc2_id");
+  if (!prop) {
+    BKE_report(op->reports, RPT_ERROR, "Face Set ID UI property is unavailable");
+    hr_pick_cancel(C, op);
+    return OPERATOR_CANCELLED;
+  }
+  RNA_property_int_set(&ptr, prop, id);
+  RNA_property_update(C, &ptr, prop);
+  BKE_reportf(op->reports, RPT_INFO, "Active HR Face Set: %d", id);
+  WM_event_add_notifier(C, NC_SCENE | ND_TOOLSETTINGS, &scene);
+  hr_pick_cancel(C, op);
+  return OPERATOR_FINISHED;
+}
+
+static wmOperatorStatus hr_pick_invoke(bContext *C, wmOperator *op, const wmEvent * /*event*/)
+{
+  if (!hr_pick_poll(C)) { return OPERATOR_CANCELLED; }
+  op->customdata = CTX_data_active_object(C);
+  WM_cursor_modal_set(CTX_wm_window(C), WM_CURSOR_EYEDROPPER);
+  BKE_report(op->reports, RPT_INFO, "Click a visible HR Face Set; Esc cancels");
+  WM_event_add_modal_handler(C, op);
+  return OPERATOR_RUNNING_MODAL;
+}
+
+void SCULPT_OT_multires_face_sets_hr_pick(wmOperatorType *ot)
+{
+  ot->name = "Pick HR Face Set";
+  ot->idname = "SCULPT_OT_multires_face_sets_hr_pick";
+  ot->description = "Click a visible HR Face Set to select its ID for subsequent operations";
+  ot->poll = hr_pick_poll;
+  ot->invoke = hr_pick_invoke;
+  ot->modal = hr_pick_modal;
+  ot->cancel = hr_pick_cancel;
+  ot->flag = OPTYPE_DEPENDS_ON_CURSOR;
+}
+
 static wmOperatorStatus hr_mask_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
   Object &object = *CTX_data_active_object(C);
   const float mouse[2] = {float(event->mval[0]), float(event->mval[1])};
   vert_random_access_ensure(object);
-  cursor_geometry_info_update(C, mouse, false);
-  const int id = hr_id_at_cursor(object);
+  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const int id = hit ? hr_id_at_cursor(object) : 0;
   if (id <= 0) {
     BKE_report(op->reports, RPT_ERROR, "Place the cursor over a visible HR Face Set");
     return OPERATOR_CANCELLED;
@@ -1781,8 +1867,8 @@ static wmOperatorStatus hr_state_invoke(bContext *C, wmOperator *op, const wmEve
   Object &object = *CTX_data_active_object(C);
   const float mouse[2] = {float(event->mval[0]), float(event->mval[1])};
   vert_random_access_ensure(object);
-  cursor_geometry_info_update(C, mouse, false);
-  const int id = hr_id_at_cursor(object);
+  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const int id = hit ? hr_id_at_cursor(object) : 0;
   if (id <= 0) {
     BKE_report(op->reports, RPT_ERROR, "Place the cursor over a visible HR Face Set");
     return OPERATOR_CANCELLED;
