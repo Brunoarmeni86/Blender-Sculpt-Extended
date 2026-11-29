@@ -15,6 +15,7 @@ struct Options {
   size_t wave_roots=0;
   bool incremental_delta_allocation=false;
   bool adaptive_wave=false;
+  bool stable_wave_capacity=false;
 };
 struct Root { int index; float factor; };
 struct Work { RGBA delta{}; int status=0; };
@@ -116,8 +117,8 @@ bool calculate(const Influence &influence,int side,int grids,
                const Options *override_options=nullptr)
 {
   const Options options=override_options?*override_options:Options{gi,gi?size_t(8192):size_t(0),gi};
-  if(options.wave_roots && options.wave_roots<1024)return false;
   result=Result{};stats=Stats{};
+  if(options.wave_roots && options.wave_roots<1024)return false;
   const int margin=two_ring?3:2;
   if(!execute||side<2*margin+1||side>46340||grids<=0||
      size_t(grids)>size_t(std::numeric_limits<int>::max())/size_t(side*side)||
@@ -195,8 +196,20 @@ bool calculate(const Influence &influence,int side,int grids,
   const size_t wave_roots=options.adaptive_wave?
       std::min<size_t>(131072,std::max<size_t>(1024,
           std::min(local.roots.size(),max_source/8))):options.wave_roots;
-  if(wave_roots&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
-  if(wave_roots)local.work.reserve(std::min(wave_roots,local.roots.size()));
+  /* PP10: keep a bounded high-water capacity across variable-sized adaptive
+   * dabs. The execution wave size remains unchanged. Round reservations up
+   * to powers of two to avoid allocation churn when the brush moves. */
+  if(wave_roots&&options.adaptive_wave&&options.stable_wave_capacity){
+    constexpr size_t hard_cap=131072;
+    if(local.work.capacity()>hard_cap)std::vector<Work>().swap(local.work);
+    const size_t needed=std::min(wave_roots,local.roots.size());
+    size_t reservation=1024;
+    while(reservation<needed)reservation*=2;
+    if(local.work.capacity()<needed)local.work.reserve(reservation);
+  }else{
+    if(wave_roots&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
+    if(wave_roots)local.work.reserve(std::min(wave_roots,local.roots.size()));
+  }
   for(size_t begin=0;begin<blocks.size();){
     size_t end=begin+1;
     const size_t first=blocks[begin].begin;
