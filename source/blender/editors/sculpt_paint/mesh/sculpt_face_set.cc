@@ -467,6 +467,112 @@ static void clear_face_sets(const Depsgraph &depsgraph, Object &object, const In
   attributes.remove(".sculpt_face_set");
 }
 
+/* FS17A: use the same retained categorical writer and node Undo as Draw
+ * Face Sets. No coarse-face assignment or full-domain temporary ID arrays. */
+static bool hr_tools_have_master(const Object &object);
+static bool hr_tools_valid(const Object &object);
+
+static bool hr_create_poll(bContext *C)
+{
+  if (!sculpt_mode_poll(C)) { return false; }
+  const Object &object = *CTX_data_active_object(C);
+  const auto *ss = object.runtime->sculpt_session;
+  const auto *tree = bke::object::pbvh_get(object);
+  return (hr_tools_have_master(object) && ss && ss->subdiv_ccg && tree &&
+          tree->type() == bke::pbvh::Type::Grids) || base_face_sets_poll(C);
+}
+
+static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const CreateMode mode)
+{
+  if (mode != CreateMode::Masked && mode != CreateMode::Visible) {
+    BKE_report(op->reports, RPT_ERROR, "HR Create currently supports Masked and Visible only");
+    return OPERATOR_CANCELLED;
+  }
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  if (!hr_tools_valid(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid HR Face Set master");
+    return OPERATOR_CANCELLED;
+  }
+  SculptSession &ss = *object.runtime->sculpt_session;
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (ss.cache || ss.filter_cache || mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
+      !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0) {
+    BKE_report(op->reports, RPT_ERROR, "Use a local single-user mesh and Global Undo; finish the stroke first");
+    return OPERATOR_CANCELLED;
+  }
+  SubdivCCG &ccg = *ss.subdiv_ccg;
+  MultiresModifierData &mmd = *ss.multires_modifier;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  const int master_side = (1 << (mmd.sculpt_face_set_level - 1)) + 1;
+  if (key.grid_size < 2 || key.grid_size > master_side ||
+      (master_side - 1) % (key.grid_size - 1) ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != key.grid_area)) ||
+      (mode == CreateMode::Masked &&
+       ccg.masks.size() != int64_t(ccg.grids_num) * key.grid_area)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid HR layout or no sculpt mask");
+    return OPERATOR_CANCELLED;
+  }
+  const int id = bke::multires_layers::faceset_next_available_id(mmd, 2);
+  if (id <= 0) { return OPERATOR_CANCELLED; }
+  auto &tree = *bke::object::pbvh_get(object);
+  MutableSpan<bke::pbvh::GridsNode> leaves = tree.nodes<bke::pbvh::GridsNode>();
+  IndexMaskMemory memory;
+  const IndexMask nodes = bke::pbvh::all_leaf_nodes(tree, memory);
+  Array<bool> changed(tree.nodes_num(), false);
+  const auto selected = [&](const int grid, const int i) {
+    return (ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i]) &&
+           (mode == CreateMode::Visible ||
+            ccg.masks[int64_t(grid) * key.grid_area + i] > 0.5f);
+  };
+  /* Reject empty selections before Undo allocation. */
+  const IndexMask affected = IndexMask::from_predicate(
+      nodes, memory, [&](const int node) {
+        for (const int grid : leaves[node].grids()) {
+          for (const int i : IndexRange(key.grid_area)) {
+            if (selected(grid, i)) { return true; }
+          }
+        }
+        return false;
+      }, exec_mode::grain_size(1));
+  if (affected.is_empty()) {
+    BKE_report(op->reports, RPT_INFO, "No visible samples selected");
+    return OPERATOR_CANCELLED;
+  }
+  undo::push_begin(*CTX_data_scene(C), object, op);
+  threading::EnumerableThreadSpecific<Vector<float>> scratch;
+  affected.foreach_index([&](const int node) {
+    undo::push_node(depsgraph, object, &leaves[node], undo::Type::FaceSet);
+    Vector<float> &factors = scratch.local();
+    factors.resize(key.grid_area);
+    for (const int grid : leaves[node].grids()) {
+      bool any = false;
+      for (const int i : IndexRange(key.grid_area)) {
+        const bool keep = selected(grid, i);
+        factors[i] = keep ? 1.0f : 0.0f;
+        any |= keep;
+      }
+      if (any) {
+        changed[node] = bke::multires_layers::faceset_paint_grid(
+            mmd, grid, key.grid_size, factors.as_span(), 0.5f, id) || changed[node];
+      }
+    }
+  }, exec_mode::grain_size(1));
+  undo::push_end(object);
+  if (auto *current_tree = bke::object::pbvh_get(object);
+      current_tree && current_tree->nodes_num() == changed.size()) {
+    current_tree->tag_face_sets_changed(IndexMask::from_bools(changed, memory));
+  }
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
+  WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+  ed::sculpt_paint::face_set_overlay_check(*C, *op);
+  BKE_reportf(op->reports, RPT_INFO, "Created HR Face Set %d", id);
+  return OPERATOR_FINISHED;
+}
+
 static wmOperatorStatus create_op_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
@@ -474,6 +580,10 @@ static wmOperatorStatus create_op_exec(bContext *C, wmOperator *op)
   Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
 
   const CreateMode mode = CreateMode(RNA_enum_get(op->ptr, "mode"));
+  if (hr_tools_have_master(object)) {
+    return hr_create_region(C, op, mode);
+  }
+  if (!base_face_sets_poll(C)) { return OPERATOR_CANCELLED; }
 
   const View3D *v3d = CTX_wm_view3d(C);
   const Base *base = CTX_data_active_base(C);
@@ -635,7 +745,7 @@ void SCULPT_OT_face_sets_create(wmOperatorType *ot)
   ot->description = "Create a new face set";
 
   ot->exec = create_op_exec;
-  ot->poll = base_face_sets_poll;
+  ot->poll = hr_create_poll;
 
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
 
