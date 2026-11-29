@@ -9,9 +9,12 @@ param(
     [switch]$LegacyMask,
     [switch]$LegacyFaceSetsAutomask,
     [switch]$LegacyFaceSetsUndo,
-    [switch]$NativeSmoke
+    [switch]$NativeSmoke,
+    [switch]$DenseSmoke,
+    [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 $dir = Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
@@ -92,6 +95,14 @@ if ($NativeSmoke) {
     $flags['HR_EXTRACT_TEST_BLEND'] = $null
     $flags['NATIVE_MASK_EXTRACT_TEST_BLEND'] = $null
 }
+if ($DenseSmoke) {
+    if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
+    if (!(Test-Path -LiteralPath $Fixture -PathType Leaf)) { throw "Missing L7 fixture: $Fixture" }
+    $Fixture = (Resolve-Path -LiteralPath $Fixture).Path
+    $flags['V17_DENSE_OUT'] = $dir
+    $fixtureHash = (Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash
+    @{ path = $Fixture; sha256 = $fixtureHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'fixture.json') -Encoding UTF8
+}
 $flags | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'flags.json') -Encoding UTF8
 Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'binary.json') -Encoding UTF8
 $saved = @{}
@@ -127,6 +138,20 @@ try {
             Write-Host "PASS $($case.Name)"
         }
         Write-Host "V17_NATIVE_SMOKE_PASS | logs: $dir"
+    } elseif ($DenseSmoke) {
+        $script = Join-Path $PSScriptRoot 'v17_dense_mask_probe.py'
+        if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw "Missing dense probe: $script" }
+        $stdout = Join-Path $dir 'dense.stdout.log'
+        $stderr = Join-Path $dir 'dense.stderr.log'
+        Write-Host "V17 L7 dense probe | logs: $dir"
+        $p = Start-Process -FilePath $Exe -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $script + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        if ((Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash -ne $fixtureHash) { throw "Original fixture hash changed; logs: $dir" }
+        if ($p.ExitCode -ne 0) { throw "Dense smoke failed ($($p.ExitCode)); logs: $dir" }
+        $output = Get-Content -LiteralPath $stdout -Raw
+        if (!$output -or !$output.Contains('V17_DENSE_MASK_HIDE_PASS') -or !(Test-Path -LiteralPath (Join-Path $dir 'dense_report.json'))) {
+            throw "Dense smoke missing PASS marker or report; logs: $dir"
+        }
+        Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
     } else {
         $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
         Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
