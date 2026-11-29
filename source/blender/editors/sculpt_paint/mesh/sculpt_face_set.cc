@@ -2211,7 +2211,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   const int steps = expand ? RNA_int_get(op->ptr, "expand_steps") : 1;
   const bool use_frontier = steps > 1;
   const float angle = curvature ? RNA_float_get(op->ptr, "expand_max_angle") : 180.0f;
-  const float min_dot = std::cos(angle * float(M_PI / 180.0));
+  const float min_dot = std::cos(angle * 0.01745329251994329577f);
   Object &object = *CTX_data_active_object(C);
   Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
   BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
@@ -2262,7 +2262,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
     if (!curvature) { return true; }
     const float dot = math::dot(ccg.normals[int64_t(grid) * area + i],
                                 ccg.normals[int64_t(other) * area + j]);
-    return std::isfinite(dot) && dot >= min_dot;
+    return std::isfinite(dot) && std::clamp(dot, -1.0f, 1.0f) >= min_dot;
   };
   if (use_frontier && int64_t(ccg.grids_num) * sizeof(int) >= budget) {
     BKE_report(op->reports, RPT_ERROR, "HR expansion grid index budget exceeded");
@@ -2272,9 +2272,9 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   Array<bool> changed_grids(ccg.grids_num, false);
   Array<int> stage_by_grid(use_frontier ? ccg.grids_num : 0, -1);
   std::vector<int> frontier, next_frontier;
-  const auto extra_bytes = [&]() {
-    return int64_t(frontier.capacity() + next_frontier.capacity()) * sizeof(int) +
-           int64_t(stage_by_grid.size()) * sizeof(int);
+  const auto extra_bytes = [&]() -> int64_t {
+    return (int64_t(frontier.capacity()) + int64_t(next_frontier.capacity()) +
+            int64_t(stage_by_grid.size())) * int64_t(sizeof(int));
   };
   const auto append_frontier = [&](std::vector<int> &dst, const int index,
                                    const int64_t stages) {
@@ -2413,7 +2413,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   /* Frontier buffers are no longer needed during Undo capture. */
   std::vector<int>().swap(frontier);
   std::vector<int>().swap(next_frontier);
-  stage_by_grid = {};
+  stage_by_grid = Array<int>();
   if (staged.empty()) { return OPERATOR_FINISHED; }
   auto &tree = *bke::object::pbvh_get(object);
   IndexMaskMemory memory;
