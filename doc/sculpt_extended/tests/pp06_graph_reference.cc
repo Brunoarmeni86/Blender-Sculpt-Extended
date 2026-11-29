@@ -625,6 +625,36 @@ int main(){
           }
         }
       }
+      /* PP10 high-low-high adaptive dab sequence: a smaller stroke must
+       * reuse capacity, not shrink it, and every output stays exact. */
+      if(mode==16||mode==17){
+        pp08::scratch()=pp08::Scratch{};
+        const pp08::Options stable{false,0,false,true,true};
+        auto small=stream;
+        small.resize(2048);
+        size_t high_capacity=0;
+        for(int pass=0;pass<3;++pass){
+          const auto &input=pass==1?small:stream;
+          Result expected,reused;pp08::Stats reuse_stats;
+          if(!calculate(input,sample,copies,neighbors,hidden,expected,weight,two_ring,
+                        max_source,{},true,true,true,parallel))return 110;
+          if(!pp08::calculate(input,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                              weight,two_ring,max_source,reused,reuse_stats,parallel,true,parallel,false,&stable))return 111;
+          if(pass==0){
+            if(reuse_stats.stable_grows!=1||reuse_stats.stable_reuses!=0)return 112;
+            high_capacity=reuse_stats.work_peak_bytes;
+          }else if(reuse_stats.stable_reuses!=1||reuse_stats.stable_grows!=0||
+                   reuse_stats.work_peak_bytes!=high_capacity)return 113;
+          std::sort(expected.compact_deltas.begin(),expected.compact_deltas.end(),less);
+          std::sort(reused.compact_deltas.begin(),reused.compact_deltas.end(),less);
+          if(expected.compact_deltas.size()!=reused.compact_deltas.size())return 114;
+          for(size_t k=0;k<expected.compact_deltas.size();++k){
+            const auto &a=expected.compact_deltas[k];const auto &b=reused.compact_deltas[k];
+            if(a.first!=b.first||std::memcmp(a.second.data(),b.second.data(),sizeof(RGBA)))return 115;
+          }
+        }
+        pp08::scratch()=pp08::Scratch{};
+      }
       /* Invalid global budget, index, factor and missing resident inputs. */
       if(pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
                           weight,two_ring,1,actual,stats,parallel))return 90;
