@@ -41,6 +41,7 @@ jobs:
           echo PP08GI_PYTHON_PARSE_PASS
           python3 -m py_compile scripts/startup/bl_ui/space_view3d.py scripts/startup/bl_ui/space_toolsystem_toolbar.py
           echo V17_UI_PARSE_PASS
+          python3 doc/sculpt_extended/tests/v17_sculpt_tool_menu_reference.py
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
           ./pp01
           g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
