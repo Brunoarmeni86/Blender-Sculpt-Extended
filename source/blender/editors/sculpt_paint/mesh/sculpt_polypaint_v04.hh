@@ -27,6 +27,7 @@ static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0,pp07b_dirty_no
 static uint64_t pp07c_direct_grids=0,pp07c_direct_pixels=0,pp07c_adaptive_small_dabs=0;
 static uint64_t pp07c_factor_blocked[8]={};
 static uint64_t pp07d_fused_dabs=0,pp07d_interior_samples=0,pp07d_serial_factors=0,pp07d_scratch_reused=0,pp07d_scratch_bytes=0;
+static uint64_t pp07audit_graph_dabs=0,pp07audit_graph_pixels=0,pp07audit_parallel_batches=0,pp07audit_graph_stage_grids=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -116,7 +117,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
  const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
  const char *pp02_env=std::getenv("BLENDER_PP_DIRECT_GRID_V01");
- const bool pp02=paint&&!cage&&pp02_env&&std::strcmp(pp02_env,"1")==0;
+ const bool adjusted_positions=!cage&&layer_detail_positions_adjusted(*ccg);
+ const bool pp02=paint&&!cage&&!adjusted_positions&&pp02_env&&std::strcmp(pp02_env,"1")==0;
  size_t pp02_direct_nodes=0,pp02_copied_nodes=0;
  const char *pp04_env=std::getenv("BLENDER_PP_FACTOR_CACHE_V01");
  const bool pp04=pp01&&pp04_env&&std::strcmp(pp04_env,"1")==0;
@@ -236,7 +238,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    if(diagnostics)std::printf("[PP07C_FACTOR_GUARD] blocked=%u nodes=%lld candidates=%llu density=%.6g curve=%d\\n",
        blocked,(long long)node_mask.size(),(unsigned long long)reserve_hint,double(density),int(brush.curve_distance_falloff_preset));
   }
-  const bool parallel_factors=factor_requested&&blocked==0;
+  const bool parallel_factors=factor_requested&&blocked==0&&!adjusted_positions;
   const char *fused_env=std::getenv("BLENDER_PP07D_FUSED_V01");
   const char *scratch_env=std::getenv("BLENDER_PP07D_WORKER_SCRATCH_V01");
   const char *compact_env=std::getenv("BLENDER_PP07_PAINT_DELTA_V01");
@@ -405,6 +407,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  };
  auto hidden=[&](int i){return cage?(!mesh_attributes->hide_vert.is_empty()&&mesh_attributes->hide_vert[i]):(!ccg->grid_hidden.is_empty()&&ccg->grid_hidden[i/low_area][i%low_area]);};
  auto sample=[&](int i,V04RGBA &rgba){
+  if(i<0||int64_t(i)>=(cage?int64_t(mesh.verts_num):ccg->positions.size()))return false;
   if(!cage){
    const auto c=SubdivCCGCoord::from_index(key,i);
    /* Every displayed CCG sample maps to an exact integer sample in the
@@ -442,11 +445,22 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    out.append(i-low_side);out.append(i+low_side);out.append(i-1);out.append(i+1);return out;
   }
  }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{if(topology)return topology->get_neighbors(i,query_topology);SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
+ const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
+ const bool prepared_weight=smear&&enabled("BLENDER_PP07_AUDIT_SMEAR_V01");
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
- auto weight=[&](int i,int j){if(!smear)return 1.;float3 motion=drag;
+ auto weight=[&,previous_root=-1,prepared=smear_v03_math::PreparedWeight{},root_position=float3(0)](int i,int j) mutable {if(!smear)return 1.;float3 motion=drag;
   if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_PINCH)motion=ss.cache->location_symm-position(i);
   else if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_EXPAND)motion=position(i)-ss.cache->location_symm;
-  if(ss.cache->toggle_settings.invert)motion=-motion;const auto edge=position(j)-position(i),no=normal(i);
+  if(ss.cache->toggle_settings.invert)motion=-motion;
+  if(prepared_weight){
+   if(previous_root!=i){
+    root_position=position(i);const auto no=normal(i);
+    prepared.prepare({motion.x,motion.y,motion.z},{no.x,no.y,no.z});previous_root=i;
+   }
+   const auto edge=position(j)-root_position;
+   return prepared({edge.x,edge.y,edge.z});
+  }
+  const auto edge=position(j)-position(i),no=normal(i);
   return smear_v03_math::weight({motion.x,motion.y,motion.z},{edge.x,edge.y,edge.z},{no.x,no.y,no.z});};
  float4 wet_next=ss.cache->paint_brush.wet_mix_prev_color;
 
@@ -481,6 +495,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *contiguous_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
  const bool graph_stream=!paint&&!cage&&stream_env&&std::strcmp(stream_env,"1")==0&&
      contiguous_env&&std::strcmp(contiguous_env,"1")==0;
+ const bool compact_graph=graph_stream&&enabled("BLENDER_PP07_AUDIT_COMPACT_GRAPH_V01");
+ const bool graph_stage=graph_stream&&high_side==low_side&&enabled("BLENDER_PP07_AUDIT_GRAPH_STAGE_V01");
  const char *direct_project_env=std::getenv("BLENDER_PP07_DIRECT_PROJECT_V01");
  const bool direct_project=paint&&!cage&&high_side==low_side&&direct_project_env&&std::strcmp(direct_project_env,"1")==0;
  const char *paint_delta_env=std::getenv("BLENDER_PP07_PAINT_DELTA_V01");
@@ -557,8 +573,20 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     factors_by_index,sample,duplicates,hidden,paint_result,limit,paint_transform,compact_paint);
  }
  else{
+  color_local_v04::GraphExecute execute;
+  if(smear&&graph_stream&&enabled("BLENDER_PP07_AUDIT_GRAPH_PARALLEL_V01")){
+   execute=[](size_t count,const std::function<void(size_t)> &fn){
+    threading::parallel_for(IndexRange(int64_t(count)),128,[&](const IndexRange range){
+     for(const int64_t k:range)fn(size_t(k));
+    });
+   };
+  }
   calculated=color_local_v04::calculate(
-    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream);
+    factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream,compact_graph,execute);
+  if(calculated){
+   if(compact_graph){++pp07audit_graph_dabs;pp07audit_graph_pixels+=result.compact_deltas.size();}
+   pp07audit_parallel_batches+=result.parallel_batches;
+  }
  }
  if(!calculated){color_v04_abort("source_or_budget");return;}
  if(compact_paint)++pp07_compact_dabs;
@@ -569,7 +597,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   }
  const size_t changed_count=paint?(grid_paint?grid_paint_result.changed:
      (compact_paint?paint_result.deltas.size():paint_result.writes.size())):
-     (graph_stream?result.delta_stream.size():result.writes.size());
+     (compact_graph?result.compact_deltas.size():(graph_stream?result.delta_stream.size():result.writes.size()));
  const size_t sampled_count=paint?(grid_paint?grid_paint_result.samples:paint_result.samples):result.sampled_count;
  if(changed_count==0)return;
  const double calculate_end=diagnostics?BLI_time_now_seconds():0.0;
@@ -578,7 +606,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const bool small_dab=adaptive&&changed_count<16384;
  if(small_dab)++pp07c_adaptive_small_dabs;
  const char *undo_env=std::getenv("BLENDER_PP07B_SPARSE_UNDO_V01");
- const bool sparse_undo=paint&&!cage&&high_side==low_side&&!small_dab&&undo_env&&std::strcmp(undo_env,"1")==0;
+ const bool sparse_undo=(paint||graph_stage)&&!cage&&high_side==low_side&&!small_dab&&undo_env&&std::strcmp(undo_env,"1")==0;
  std::unordered_map<int,ColorV04GridDelta> delta;
  delta.reserve(std::min({changed_count,size_t(mesh.corners_num),size_t(node_mask.size())*8+8}));
  if(!cage){
@@ -595,6 +623,14 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     for(const auto &entry:paint_result.deltas){
      const int grid=entry.first/low_area;
      if(grid!=last_grid||!last_delta){last_delta=&delta[grid];last_grid=grid;}
+     last_delta->emplace_back(entry.first%low_area,entry.second);
+    }
+   }
+   else if(compact_graph){
+    int last_grid=-1;ColorV04GridDelta *last_delta=nullptr;
+    for(const auto &entry:result.compact_deltas){
+     const int grid=entry.first/low_area;
+     if(grid!=last_grid||!last_delta){last_grid=grid;last_delta=&delta[grid];}
      last_delta->emplace_back(entry.first%low_area,entry.second);
     }
    }
@@ -642,7 +678,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const char *tight_env=std::getenv("BLENDER_PP07B_TIGHT_STAGE_V01");
  const bool parallel_stage=paint&&!cage&&high_side==low_side&&changed_count>=16384&&
      stage_env&&std::strcmp(stage_env,"1")==0;
- const bool tight_stage=paint&&!cage&&high_side==low_side&&!small_dab&&tight_env&&std::strcmp(tight_env,"1")==0;
+ const bool tight_stage=(paint||graph_stage)&&!cage&&high_side==low_side&&!small_dab&&tight_env&&std::strcmp(tight_env,"1")==0;
  const char *values_env=std::getenv("BLENDER_PP07C_DIRECT_VALUES_V01");
  const char *simd_env=std::getenv("BLENDER_PP07C_SIMD_V01");
  const bool direct_values=sparse_undo&&values_env&&std::strcmp(values_env,"1")==0;
@@ -657,6 +693,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  for(auto &entry:delta){
   const double stage_init_start=diagnostics?BLI_time_now_seconds():0.0;
   const int g=entry.first;
+  if(g<0||g>=mesh.corners_num){color_v04_abort("invalid_delta_grid");return;}
   color_project_v04::Bounds bounds;
   const auto &original=mmd->sculpt_color_grids[g];
   const bool unhidden=(!hidden_grids||!hidden_grids[g].hidden);
@@ -669,8 +706,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   const bool full_grid=!original.colors;
   full_grid_count+=size_t(full_grid);patch_grid_count+=size_t(!full_grid);
   const size_t staged_pixels=full_grid?size_t(high_area):size_t(patch_width)*patch_height;
-  if(!paint&&uint64_t(sampled_count)*sample_work_bytes+
-      (staged_pixel_total+staged_pixels)*sizeof(float[4])>budget){
+  if(!paint&&(sampled_count>budget/sample_work_bytes||
+      staged_pixel_total>(budget-sampled_count*sample_work_bytes)/sizeof(float[4])||
+      staged_pixels>(budget-sampled_count*sample_work_bytes)/sizeof(float[4])-staged_pixel_total)){
    color_v04_abort("stage_budget");return;
   }
   staged_pixel_total+=staged_pixels;
@@ -767,7 +805,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   });
   if(failed.load(std::memory_order_relaxed)){color_v04_abort("parallel_stage");return;}
   for(const auto &task:stage_tasks){
-   if(task.stage->direct_values){++pp07c_direct_grids;pp07c_direct_pixels+=task.points->size();}
+   if(task.stage->direct_values){++pp07c_direct_grids;pp07c_direct_pixels+=task.points->size();if(graph_stage)++pp07audit_graph_stage_grids;}
    else ++pp07b_stage_grids;
   }
   if(diagnostics)project_seconds+=BLI_time_now_seconds()-start;
