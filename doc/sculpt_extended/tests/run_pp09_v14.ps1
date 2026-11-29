@@ -305,33 +305,7 @@ try {
             if ((!$UndoBrush -or $UndoBrush -eq 'SMEAR') -and $stencilSmear -le 0) { $mismatches += "$($directory.Name): Smear stencil not exercised" }
         }
         # Check activation and isolation for every V14 variant.
-        $variant = $directory.Name -replace '_[0-9]+
-        if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
-        if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
-        foreach ($phase in $reference.Keys) {
-            if (!$phases.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: missing" }
-            elseif ($reference[$phase] -cne $phases[$phase]) { $mismatches += "$($directory.Name)/${phase}: fingerprint mismatch" }
-        }
-        foreach ($phase in $phases.Keys) {
-            if (!$reference.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: extra phase" }
-        }
-    }
-    [ordered]@{status=if($mismatches.Count -eq 0){'PASS'}else{'FAIL'}; reference=$referenceName; snapshot_count=$snapshotCount; phases=$reference.Count; mismatches=$mismatches} |
-        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $runRoot 'validation.json') -Encoding UTF8
-    Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath ($runRoot + '.zip')
-    Write-Host "Results: $runRoot.zip"
-    if ($mismatches.Count -ne 0) { throw "HR fingerprint validation failed; see validation.json in $runRoot.zip" }
-    Write-Host "HR fingerprint validation PASS ($snapshotCount snapshots)"
-} catch {
-    $failure = $_
-    [ordered]@{status='FAIL';error=$failure.ToString()} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runRoot 'failure.json') -Encoding UTF8
-    $failedZip = $runRoot + '_FAILED.zip'
-    try { Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath $failedZip -Force; Write-Host "Failure diagnostics: $failedZip" } catch { Write-Warning "Could not archive failure; logs: $runRoot" }
-    throw $failure
-} finally {
-    foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-}
-,''
+        $variant = $directory.Name.Substring(0,$directory.Name.LastIndexOf('_'))
         if ($variant -notin @('BASE','NEW_OFF') -and $UndoBrush -ne 'PAINT') {
             if ($giDabs -le 0 -or $giWaves -le 0) { $mismatches += "$($directory.Name): PP09 stencil not exercised" }
             if ($variant -notin @('CACHE','NEW') -and ($giHits -ne 0 -or $giMisses -ne 0)) { $mismatches += "$($directory.Name): cache unexpectedly active" }
