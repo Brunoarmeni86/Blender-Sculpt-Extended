@@ -31,10 +31,13 @@ inline size_t bounded_reserve_hint(size_t count,size_t extra,size_t limit) {
   return count+std::min(extra,limit-count);
 }
 struct UnitWeight { double operator()(int,int) const { return 1.0; } };
+using GraphExecute=std::function<void(size_t,const std::function<void(size_t)> &)>;
 struct PaintWrite { RGBA before; RGBA after; };
 struct Result {
   /* Optional changed-only stream; maps remain the default public contract. */
   std::vector<std::pair<int,PaintWrite>> delta_stream;
+  std::vector<std::pair<int,RGBA>> compact_deltas;
+  size_t parallel_batches=0;
   std::unordered_map<int,RGBA> source;
   std::unordered_map<int,RGBA> writes;
   size_t groups=0;
@@ -338,7 +341,8 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
                Duplicates duplicates,Neighbors neighbors,Hidden hidden,Result &result,
                Weight weight=Weight{},bool two_ring=false,
                size_t max_source=std::numeric_limits<size_t>::max(),
-               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false,bool emit_delta_stream=false)
+               std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false,bool emit_delta_stream=false,
+               bool compact_delta=false,GraphExecute execute={})
 {
   result=Result{};
   if (influence.size()>max_source) { return false; }
@@ -368,6 +372,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   const bool contiguous=storage_env&&std::strcmp(storage_env,"1")==0;
   /* Streaming is explicitly requested and requires contiguous source storage. */
   if(emit_delta_stream&&(!contiguous||!changed_source_only))return false;
+  if(compact_delta&&!emit_delta_stream)return false;
   if(!contiguous)result.source.reserve(reserve_hint);
   const char *scratch_env=std::getenv("BLENDER_PP_GRAPH_SCRATCH_V01");
   const bool scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
@@ -548,16 +553,122 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   /* Emit the old value alongside each changed sample, avoiding a second
    * traversal of all source groups in the native changed-only route. */
   auto emit=[&](int i,const RGBA &before,const RGBA &after){
+    if(compact_delta){RGBA d;for(int c=0;c<4;++c)d[c]=after[c]-before[c];result.compact_deltas.emplace_back(i,d);return;}
     if(emit_delta_stream){result.delta_stream.emplace_back(i,PaintWrite{before,after});return;}
     result.writes.emplace(i,after);
     if(contiguous&&changed_source_only)result.source.emplace(i,before);
   };
-  for (const int id:candidates) {
+  const char *ring_env=std::getenv("BLENDER_PP07_AUDIT_RING_V01");
+  const bool unique_first=ring_env&&std::strcmp(ring_env,"1")==0;
+  auto adjacency=[&](int id,std::vector<int> &adjacent)->bool {
+    const int root=groups[id].root;
+    adjacent.clear();
+    for(const int n:neighbors(root)){
+      const int other=get_group(n);if(other<0)return false;
+      if(other!=id&&!groups[other].protected_sample())adjacent.push_back(other);
+    }
+    if(two_ring){
+      /* Repeated seam representatives must not expand the same ring twice.
+       * Keep first-occurrence order for lazy group creation and final ordering. */
+      if(unique_first){
+        size_t used=0;
+        for(const int other:adjacent){
+          if(std::find(adjacent.begin(),adjacent.begin()+used,other)==adjacent.begin()+used)
+            adjacent[used++]=other;
+        }
+        adjacent.resize(used);
+      }
+      const size_t first_ring_size=adjacent.size();
+      for(size_t k=0;k<first_ring_size;++k){
+        const int nroot=groups[adjacent[k]].root;
+        for(const int physical:neighbors(nroot)){
+          const int other=get_group(physical);if(other<0)return false;
+          if(other!=id&&!groups[other].protected_sample())adjacent.push_back(other);
+        }
+      }
+    }
+    std::sort(adjacent.begin(),adjacent.end(),[&](int a,int b){return groups[a].root<groups[b].root;});
+    adjacent.erase(std::unique(adjacent.begin(),adjacent.end()),adjacent.end());
+    return true;
+  };
+  /* Graph construction and source sampling stay serial. Only reduction over
+   * fully resolved immutable groups is parallel, with one Weight copy per
+   * candidate and deterministic serial emission. */
+  auto reduce=[&](int id,const int *adjacent,size_t count,Weight &local_weight,RGBA &out)->int {
+    if(!count)return 0;
+    const int root=groups[id].root;
+    double sum[3]={0,0,0},total_weight=0;
+    for(size_t k=0;k<count;++k){
+      const int n=adjacent[k];
+      const double w=local_weight(root,groups[n].root);
+      if(!std::isfinite(w)||w<0)return -1;
+      total_weight+=w;
+      for(int c=0;c<3;++c)sum[c]+=double(groups[n].mean[c])*w;
+    }
+    if(!std::isfinite(total_weight))return -1;
+    if(total_weight<=0)return 0;
+    out=groups[id].mean;
+    for(int c=0;c<3;++c){
+      const double value=double(out[c])*(1.0-double(groups[id].factor))+
+          sum[c]/total_weight*double(groups[id].factor);
+      out[c]=float(value);
+      if(!std::isfinite(value)||!std::isfinite(out[c]))return -1;
+    }
+    return 1;
+  };
+  auto emit_reduction=[&](int id,const RGBA &out){
+    for(size_t k=0;k<groups[id].count();++k){
+      const int i=member_at(groups[id],k);
+      const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
+      if(out[0]!=before[0]||out[1]!=before[1]||out[2]!=before[2]){
+        RGBA value=out;value[3]=before[3];emit(i,before,value);
+      }
+    }
+  };
+  if(execute&&!transform&&contiguous&&emit_delta_stream&&candidates.size()>=4096){
+    struct Job { int id;size_t begin,end;RGBA out{};int status=0; };
+    std::vector<Job> jobs;
+    std::vector<int> edges;
+    jobs.reserve(4096);
+    edges.reserve(4096*16);
+    auto flush=[&]()->bool{
+      if(jobs.empty())return true;
+      execute(jobs.size(),[&](size_t k){
+        auto &job=jobs[k];
+        Weight local_weight=weight;
+        const int *data=job.begin==job.end?nullptr:edges.data()+job.begin;
+        job.status=reduce(job.id,data,job.end-job.begin,local_weight,job.out);
+      });
+      ++result.parallel_batches;
+      for(const auto &job:jobs){
+        if(job.status<0)return false;
+        if(job.status>0)emit_reduction(job.id,job.out);
+      }
+      jobs.clear();edges.clear();return true;
+    };
+    for(const int id:candidates){
+      if(!adjacency(id,adjacent_scratch))return false;
+      if(jobs.size()>=4096||(!jobs.empty()&&edges.size()+adjacent_scratch.size()>262144)){
+        if(!flush())return false;
+      }
+      if(adjacent_scratch.size()>262144){
+        RGBA out;const int status=reduce(id,adjacent_scratch.data(),adjacent_scratch.size(),weight,out);
+        if(status<0)return false;
+        if(status>0)emit_reduction(id,out);
+        continue;
+      }
+      const size_t begin=edges.size();
+      edges.insert(edges.end(),adjacent_scratch.begin(),adjacent_scratch.end());
+      jobs.push_back({id,begin,edges.size()});
+    }
+    if(!flush())return false;
+  }
+  else for(const int id:candidates){
     const int root=groups[id].root;
     if(transform){
       RGBA out;
       if(!transform(root,groups[id].mean,groups[id].factor,out))return false;
-      for(int c=0;c<4;c++)if(!std::isfinite(out[c]))return false;
+      for(int c=0;c<4;++c)if(!std::isfinite(out[c]))return false;
       for(size_t k=0;k<groups[id].count();++k){
         const int i=member_at(groups[id],k);
         const auto &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
@@ -567,50 +678,11 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
     }
     std::vector<int> local_adjacent;
     auto &adjacent=reuse?adjacent_scratch:local_adjacent;
-    adjacent.clear();
-    for (const int n:neighbors(root)) {
-      const int other=get_group(n);if (other<0) { return false; }
-      if (other!=id && !groups[other].protected_sample()) { adjacent.push_back(other); }
-    }
-    if (two_ring) {
-      const size_t first_ring_size=adjacent.size();
-      for (size_t ring_index=0;ring_index<first_ring_size;++ring_index) {
-        const int n=adjacent[ring_index];
-        const int nroot=groups[n].root;
-        for (const int physical:neighbors(nroot)) {
-          const int other=get_group(physical);if (other<0) { return false; }
-          if (other!=id && !groups[other].protected_sample()) { adjacent.push_back(other); }
-        }
-      }
-    }
-    std::sort(adjacent.begin(),adjacent.end(),[&](int a,int b) {
-      return groups[a].root<groups[b].root;
-    });
-    adjacent.erase(std::unique(adjacent.begin(),adjacent.end()),adjacent.end());
-    if (adjacent.empty()) { continue; }
-    double sum[3]={0,0,0},total_weight=0;
-    for (const int n:adjacent) {
-      const double w=weight(root,groups[n].root);
-      if (!std::isfinite(w) || w<0) { return false; }
-      total_weight+=w;
-      for (int c=0;c<3;c++) { sum[c]+=double(groups[n].mean[c])*w; }
-    }
-    if (!std::isfinite(total_weight))return false;
-    if (total_weight<=0) { continue; }
-    RGBA out=groups[id].mean;
-    for (int c=0;c<3;c++) {
-      const double value=double(out[c])*(1.0-double(groups[id].factor))+
-          sum[c]/total_weight*double(groups[id].factor);
-      out[c]=float(value);
-      if (!std::isfinite(value) || !std::isfinite(out[c])) { return false; }
-    }
-    for (size_t k=0;k<groups[id].count();++k) {
-      const int i=member_at(groups[id],k);
-      const RGBA &before=contiguous?source_colors[groups[id].source_offset+k]:result.source.at(i);
-      if (out[0]!=before[0] || out[1]!=before[1] || out[2]!=before[2]) {
-        RGBA value=out;value[3]=before[3];emit(i,before,value);
-      }
-    }
+    if(!adjacency(id,adjacent))return false;
+    RGBA out;
+    const int status=reduce(id,adjacent.data(),adjacent.size(),weight,out);
+    if(status<0)return false;
+    if(status>0)emit_reduction(id,out);
   }
   result.sampled_count=contiguous?source_colors.size():result.source.size();
   if(contiguous&&!changed_source_only){
