@@ -98,3 +98,51 @@ Both scripts produce separate PP07D_V10_* archives under C:\BlenderDev on succes
 - [ ] Expand native regression coverage for masks, hidden grids, seam boundaries, custom curves, wet/non-MIX paint, texture and automasking, symmetry, different display/master levels, attribute changes and longer histories. Assess measured benefits before consolidating default flags.
 - [ ] Publish final PP07 checkpoint and measured results. Only then consider PP08 L7/L8 and later GPU work.
 
+
+
+## PP07 Audit V11 — integrated checkpoint, 2026-11-29
+
+Baseline: native PP07D V10 source 3301fed5121d. Audit optional routes fixed OFF vs all ON in the same V11 binary, PP01–PP07D fixed ON and topology OFF. Shared safety/allocator changes apply in both modes. Keep the historical V10 results for detecting common-path regressions. Do not equate V11 OFF with the historical V10 executable.
+
+Implemented:
+- A: range checks in sampling and staging; reference-position guard for contiguous PBVH reads and parallel factors; overflow-safe staging budget; preflight snapshot header.
+- B/C: compact graph delta output (RGBA difference rather than before/after pair), constant-time removal from scratch pool and retained block-count limit; Undo accounting uses allocated capacities (conservative, may count inline storage twice).
+- D: deduplicate repeated first-ring groups before Smear two-ring expansion; cache root position/motion/normal but preserve legacy Smear weighting arithmetic; optional bounded parallel reduction on immutable graph groups (serial graph build, ordered serial emission, independent weight copies); extend direct equal-level warm unhidden staging to Blur/Smear. Keep all existing seam/hidden/cold/lower-level fallback paths. Graph batch limits are logical counts (4096 jobs and 262144 neighbor IDs), not an overall memory cap. Parallel Smear reduction does not parallelize topology resolution or source gathering.
+- E: five optional flags grouped in the V11 launcher ON mode, individually isolatable RING/SMEAR/COMPACT/PARALLEL/STAGE; not globally enabled. No premature deletion of legacy/reference paths.
+- F: differential reference tests including protected groups, duplicate first-ring representatives, mixed factors and four-worker deterministic output. Native Paint/Blur/Smear two-stroke Undo/Redo probe; Blur/Smear use a real seed Paint stroke before the BEFORE checkpoint to establish local variation.
+- Prepared tangent math was rejected: optimized GCC reference run 46242940837 found a 4-ULP difference at input 4 (0x1.f797bf94ee365p-1 vs 0x1.f797bf94ee369p-1). Reverted to the original weighting arithmetic rather than relaxing numerical acceptance. Only cache root inputs.
+- Code/reference checkpoint 43dd067ec819: CI run 46243081729, five jobs PASS (Windows MSVC, Linux GCC, ASan, UBSan, TSan), explicit PP07_AUDIT_REFERENCE_PASS and PP07D_REFERENCE_PASS in each log. This is standalone C++ validation, not full Blender runtime validation.
+
+### Windows V11 reproduction
+
+Build once from the same existing source/build directories. Use a new installation prefix; never overwrite PP07D V10.
+
+```powershell
+$root = "C:\BlenderDev"
+Set-Location "$root\blender-physics-v15"
+if ((git branch --show-current) -ne "experiment/polypaint-compute-performance-v01") { throw "Wrong branch" }
+git pull --ff-only
+if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { throw "Visual Studio not found" }
+$cmake = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+& $cmake --build "$root\build-physics-v15" --config Release --target blender --parallel 8
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+& $cmake --install "$root\build-physics-v15" --config Release --prefix "$root\install-polypaint-pp07audit"
+if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+& "$root\install-polypaint-pp07audit\blender.exe" --version
+$launcher = ".\doc\sculpt_extended\tests\run_pp07_audit_v11.ps1"
+& $launcher
+foreach ($brush in @('PAINT','BLUR','SMEAR')) {
+    & $launcher -UndoBrush $brush -Repetitions 1 -NoMemory
+}
+```
+
+Expected output: four separate PP07_AUDIT_V11_* ZIP archives (performance, Paint Undo, Blur Undo, Smear Undo). If the script stops, inspect the printed logs and preserve the failed run directory. Acceptance: exact same-phase hashes and presence, no budget aborts, zero exit codes, actual route counters, no meaningful regression in medians/p95 or memory. Compare V11 OFF to V10 separately for shared changes. If an ON regression occurs, isolate flags with -Configurations @('OFF','RING','SMEAR','COMPACT','PARALLEL','STAGE','ON'). Do not use profiling runs as latency baselines.
+
+### Remaining gates
+- Full native compilation, V11 benchmark, all three Undo/Redo probes and activation counts remain unverified.
+- Inspect actual graph-stage and parallel batch counters; native validation must confirm that these routes are exercised. The seeded graph Undo test is not a comprehensive coverage of multi-attribute, texture, masks, wet paint, different Multires levels or longer histories.
+- Recheck high-valence topology, mixed hidden/masked grids, texture and automasking, different display/master levels and attribute switches before default enablement or removal of legacy paths. No claim of exhaustive absence of bugs.
+- No PP08, GPU compute, partial GPU draw uploads or Blender 5.4 port introduced by V11.
