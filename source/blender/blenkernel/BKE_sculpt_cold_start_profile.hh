@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <chrono>
+#include "MEM_guardedalloc.h"
 #include "BLI_time.h"
 
 /* Diagnostic only. No retained Object/CCG/PBVH pointers and no sample traversal. */
@@ -27,6 +29,15 @@ inline void event(const char *kind, const char *format, ...)
   va_start(args, format);
   std::vfprintf(file, format, args);
   va_end(args);
+  const char *memory = std::getenv("BLENDER_PP09_MEMORY_AUDIT");
+  if (memory && memory[0] == '1' && memory[1] == '\0') {
+    const auto unix_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    std::fprintf(file, " unix_ms=%lld guarded_live_bytes=%llu guarded_live_blocks=%llu",
+                 static_cast<long long>(unix_ms),
+                 static_cast<unsigned long long>(MEM_get_memory_in_use()),
+                 static_cast<unsigned long long>(MEM_get_memory_blocks_in_use()));
+  }
   std::fputc('\n', file);
   std::fclose(file);
 }
