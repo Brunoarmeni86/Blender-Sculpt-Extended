@@ -133,16 +133,27 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 if ($LASTEXITCODE -ne 0) { throw "Install failed" }
 & "$root\install-polypaint-pp07audit\blender.exe" --version
 $launcher = ".\doc\sculpt_extended\tests\run_pp07_audit_v11.ps1"
-& $launcher
+powershell -NoProfile -ExecutionPolicy Bypass -File $launcher
 foreach ($brush in @('PAINT','BLUR','SMEAR')) {
-    & $launcher -UndoBrush $brush -Repetitions 1 -NoMemory
+    powershell -NoProfile -ExecutionPolicy Bypass -File $launcher -UndoBrush $brush -Repetitions 1 -NoMemory
 }
 ```
 
 Expected output: four separate PP07_AUDIT_V11_* ZIP archives (performance, Paint Undo, Blur Undo, Smear Undo). If the script stops, inspect the printed logs and preserve the failed run directory. Acceptance: exact same-phase hashes and presence, no budget aborts, zero exit codes, actual route counters, no meaningful regression in medians/p95 or memory. Compare V11 OFF to V10 separately for shared changes. If an ON regression occurs, isolate flags with -Configurations @('OFF','RING','SMEAR','COMPACT','PARALLEL','STAGE','ON'). Do not use profiling runs as latency baselines.
 
 ### Remaining gates
-- Full native compilation, V11 benchmark, all three Undo/Redo probes and activation counts remain unverified.
-- Inspect actual graph-stage and parallel batch counters; native validation must confirm that these routes are exercised. The seeded graph Undo test is not a comprehensive coverage of multi-attribute, texture, masks, wet paint, different Multires levels or longer histories.
+- [PASS] Native build, V11 performance replay, all three brush-specific Undo/Redo probes, graph staging and parallel reduction activation (see verified results below).
+- Graph-stage and parallel batch counters confirmed. The seeded graph Undo test is not comprehensive coverage of multi-attribute, texture, masks, wet paint, different Multires levels or longer histories.
 - Recheck high-valence topology, mixed hidden/masked grids, texture and automasking, different display/master levels and attribute switches before default enablement or removal of legacy paths. No claim of exhaustive absence of bugs.
 - No PP08, GPU compute, partial GPU draw uploads or Blender 5.4 port introduced by V11.
+
+## PP07 Audit V11 — native results (verified 2026-11-29)
+
+- Binary build 7356a785e9ea; SHA256 1DDA2A56517263F29D39532CDAD1FCFF102D13C04BBDC6ED1C51F83DB2BA0573. All four archives share fixture SHA256 163E41047FED89FCFFF46E25E92256008145B93B27B3EED74A397A954EC2C996. Performance replay SHA256 02BABA08A10F04814A90CDF898C5B26CDF0DBA51A239EE28A4546897CF1EE60A; Undo replay 81B3057ADA7051720886D83EDC4384469AF51BF43BFA5C268809B8A9A0A6875E.
+- Performance archive PP07_AUDIT_V11_20261129_094845_653.zip: 6 complete sessions, 66 same-phase fingerprints identical, validation PASS, exit 0, empty stderr, no budget aborts. L6/master L6 6,690,816 samples. Final color hash 8488552297024360753.
+- Audit OFF/ON mean cumulative ms: Paint 638.3353 -> 648.4840 (+1.59% time); Blur 2458.6313 -> 2419.1646 (-1.61%); Smear 8346.2841 -> 4535.4027 (-45.66%); total 11443.2508 -> 7603.0513 (-33.56%, 1.505x). These are sums of recorded stroke timings, not total wall-clock session time.
+- Median of run medians ms (OFF -> ON): Paint45 14.912 -> 14.768; Paint90 34.711 -> 35.183; Paint180 79.487 -> 79.471; Blur45 23.973 -> 24.808; Blur90 84.197 -> 85.147; Blur180 392.242 -> 379.527; Smear45 80.101 -> 80.855; Smear90 309.760 -> 159.631; Smear180 1303.652 -> 668.337. Smear180 p95 1317.480 -> 678.516 ms (median of run p95 values).
+- Median sampled peak WS 2.549 -> 2.567 GiB; private 4.301 -> 4.324 GiB. Every ON run: 945 compact graph dabs, 7,012,168 compact delta emissions, 2,454 parallel batches, 13,732 direct graph stage grids. Audit OFF counters zero, PP07D fused dabs 309 in both. Parallel reduction activated only on Smear90/180 in this replay. Counts are cumulative visits/emissions, not unique samples.
+- Historical V10 ON vs V11 OFF (different binaries, not a paired flag experiment): total mean cumulative 11485.9264 -> 11443.2508 ms (-0.37%). Blur45/90/180 medians increased 6.75%, 8.05%, 5.34% respectively. Cause not isolated; investigate shared-path changes vs measurement variability. V11 ON compared with historical V10 ON is not a controlled single-variable comparison.
+- Undo archives: Paint 095222_577, Blur 095302_572, Smear 095342_764 (full prefix PP07_AUDIT_V11_20261129_). Each has 2 COMPLETE reports and 14 exact fingerprints (7 phases per run), exit 0, empty stderr, no budget aborts. BEFORE == UNDONE_FIRST; FIRST == UNDONE == REDONE_FIRST; SECOND == REDONE for all six sessions; distinct initial/first/second color hashes. Paint grid presence 251 -> 339 -> 339 -> 339 -> 251 -> 339 -> 339. Blur and Smear seeded 339 grids throughout. Paint ON 64 fused dabs and 2,037,771 sparse Undo requests; Blur ON 64 compact graph dabs, 2,055,492 delta emissions/sparse requests, 2,832 graph stage grids; Smear ON 62 compact graph dabs, 2,016,043 delta emissions/sparse requests, 496 parallel batches and 2,742 graph stage grids (counts relative to BEFORE). All audit counters zero for OFF.
+- **Native correctness gates PASS for tested L6 scenarios (12 sessions, 108 snapshots).** Retain V11 as candidate optimized baseline, including all five optional routes for this tested fixture. Do not remove fallbacks or globally enable untested combinations. Before final default flag consolidation, isolate the small-brush regressions and investigate cross-build Blur slowdown. No need to rebuild for isolated flag replay; use existing V11 binary. Further coverage and L7/L8 remain separate gates; no GPU claims.
