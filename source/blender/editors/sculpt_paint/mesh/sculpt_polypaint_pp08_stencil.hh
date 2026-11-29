@@ -105,7 +105,7 @@ bool calculate(const std::unordered_map<int,float> &influence,int side,int grids
                Resident resident,DirectSample direct_sample,Sample sample,Duplicates duplicates,
                Neighbors neighbors,Hidden hidden,Weight weight,bool two_ring,
                size_t max_source,Result &result,Stats &stats,const GraphExecute &execute,
-               bool retain=true)
+               bool retain=true,const GraphExecute &residual_execute={})
 {
   result=Result{};stats=Stats{};
   const int margin=two_ring?3:2;
@@ -175,7 +175,7 @@ bool calculate(const std::unordered_map<int,float> &influence,int side,int grids
   Result rest;
   if(!color_local_v04::calculate(residual,sample,duplicates,neighbors,hidden,rest,
                                   weight,two_ring,max_source-stats.support_bound,{},true,true,true,
-                                  two_ring?execute:GraphExecute{}))return false;
+                                  two_ring?residual_execute:GraphExecute{}))return false;
   local.work.resize(local.roots.size());
   execute(blocks.size(),[&](size_t k){
     const auto block=blocks[k];
