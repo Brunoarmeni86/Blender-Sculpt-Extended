@@ -40,6 +40,8 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
    (unsigned long long)pp08_fallbacks,(unsigned long long)pp08_retained_bytes);
  std::fprintf(out,"\"pp08_factor_stream_dabs\":%llu,\"pp08_factor_stream_samples\":%llu,\"pp08_factor_map_fallbacks\":%llu,",
    (unsigned long long)pp08_factor_stream_dabs,(unsigned long long)pp08_factor_stream_samples,(unsigned long long)pp08_factor_map_fallbacks);
+ std::fprintf(out,"\"pp08_blur_dabs\":%llu,\"pp08_smear_dabs\":%llu,",
+   (unsigned long long)pp08_blur_dabs,(unsigned long long)pp08_smear_dabs);
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
