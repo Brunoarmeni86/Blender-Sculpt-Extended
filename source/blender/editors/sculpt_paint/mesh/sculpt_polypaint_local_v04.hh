@@ -14,6 +14,7 @@
 #include <mutex>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 namespace blender::ed::sculpt_paint::color::color_local_v04 {
 using RGBA=std::array<float,4>;
 /* One bounded retained buffer across threads and template instantiations.
@@ -38,6 +39,7 @@ struct Result {
   std::vector<std::pair<int,PaintWrite>> delta_stream;
   std::vector<std::pair<int,RGBA>> compact_deltas;
   size_t parallel_batches=0;
+  size_t pp08h_neighbor_hits=0,pp08h_neighbor_misses=0;
   std::unordered_map<int,RGBA> source;
   std::unordered_map<int,RGBA> writes;
   size_t groups=0;
@@ -342,7 +344,7 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
                Weight weight=Weight{},bool two_ring=false,
                size_t max_source=std::numeric_limits<size_t>::max(),
                std::function<bool(int,const RGBA&,float,RGBA&)> transform={},bool changed_source_only=false,bool emit_delta_stream=false,
-               bool compact_delta=false,GraphExecute execute={})
+               bool compact_delta=false,GraphExecute execute={},bool cache_neighbors=false)
 {
   result=Result{};
   if (influence.size()>max_source) { return false; }
@@ -560,13 +562,42 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
   };
   const char *ring_env=std::getenv("BLENDER_PP07_AUDIT_RING_V01");
   const bool unique_first=ring_env&&std::strcmp(ring_env,"1")==0;
+  /* PP08H: physical adjacency depends only on this immutable dab topology.
+   * Cache small fans by physical root, not group id. Large fans still use
+   * the original query. The serial builder owns this bounded cache. */
+  struct NeighborSlot { int root=-1; size_t count=0; std::array<int,16> values{}; };
+  constexpr size_t neighbor_slots=2048;
+  std::vector<NeighborSlot> neighbor_cache;
+  if(cache_neighbors&&two_ring)neighbor_cache.resize(neighbor_slots);
+  auto visit_neighbors=[&](int root,const auto &visit)->bool {
+    if(neighbor_cache.empty()){
+      for(int p:neighbors(root))if(!visit(p))return false;
+      return true;
+    }
+    const size_t slot=(uint32_t(root)*2654435761u)>>(32-11);
+    auto &entry=neighbor_cache[slot];
+    if(root>=0&&entry.root==root){
+      ++result.pp08h_neighbor_hits;
+      for(size_t k=0;k<entry.count;++k)if(!visit(entry.values[k]))return false;
+      return true;
+    }
+    ++result.pp08h_neighbor_misses;
+    const auto list=neighbors(root);
+    if(root>=0&&list.size()<=entry.values.size()){
+      entry.root=root;entry.count=size_t(list.size());
+      size_t k=0;for(int p:list)entry.values[k++]=p;
+    }
+    for(int p:list)if(!visit(p))return false;
+    return true;
+  };
   auto adjacency=[&](int id,std::vector<int> &adjacent)->bool {
     const int root=groups[id].root;
     adjacent.clear();
-    for(const int n:neighbors(root)){
+    if(!visit_neighbors(root,[&](int n){
       const int other=get_group(n);if(other<0)return false;
       if(other!=id&&!groups[other].protected_sample())adjacent.push_back(other);
-    }
+      return true;
+    }))return false;
     if(two_ring){
       /* Repeated seam representatives must not expand the same ring twice.
        * Keep first-occurrence order for lazy group creation and final ordering. */
@@ -581,10 +612,11 @@ bool calculate(const std::unordered_map<int,float> &influence,Sample sample,
       const size_t first_ring_size=adjacent.size();
       for(size_t k=0;k<first_ring_size;++k){
         const int nroot=groups[adjacent[k]].root;
-        for(const int physical:neighbors(nroot)){
+        if(!visit_neighbors(nroot,[&](int physical){
           const int other=get_group(physical);if(other<0)return false;
           if(other!=id&&!groups[other].protected_sample())adjacent.push_back(other);
-        }
+          return true;
+        }))return false;
       }
     }
     std::sort(adjacent.begin(),adjacent.end(),[&](int a,int b){return groups[a].root<groups[b].root;});
