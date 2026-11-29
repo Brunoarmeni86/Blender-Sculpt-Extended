@@ -636,7 +636,9 @@ int main(){
         for(int pass=0;pass<3;++pass){
           const auto &input=pass==1?small:stream;
           Result expected,reused;pp08::Stats reuse_stats;
-          if(!calculate(input,sample,copies,neighbors,hidden,expected,weight,two_ring,
+          std::unordered_map<int,float> reference_input;
+          for(const auto &entry:input)reference_input.emplace(entry.first,entry.second);
+          if(!calculate(reference_input,sample,copies,neighbors,hidden,expected,weight,two_ring,
                         max_source,{},true,true,true,parallel))return 110;
           if(!pp08::calculate(input,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
                               weight,two_ring,max_source,reused,reuse_stats,parallel,true,parallel,false,&stable))return 111;
