@@ -31,6 +31,7 @@ static uint64_t pp07d_fused_dabs=0,pp07d_interior_samples=0,pp07d_serial_factors
 static uint64_t pp07audit_graph_dabs=0,pp07audit_graph_pixels=0,pp07audit_parallel_batches=0,pp07audit_graph_stage_grids=0;
 static uint64_t pp08_dabs=0,pp08_roots=0,pp08_residual=0,pp08_support_bound=0,pp08_batches=0,pp08_fallbacks=0,pp08_retained_bytes=0;
 static uint64_t pp08_factor_stream_dabs=0,pp08_factor_stream_samples=0,pp08_factor_map_fallbacks=0;
+static uint64_t pp08_blur_dabs=0,pp08_smear_dabs=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -114,12 +115,16 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!std::isfinite(strength)||strength<=0)return;
  if(paint&&(!std::isfinite(ss.cache->paint_brush.flow)||ss.cache->paint_brush.flow<=0||BKE_brush_alpha_get(&sd.paint,&brush)<=0))return;
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
+ if(!cage&&(ccg->grid_area!=low_area||(!ccg->grid_hidden.is_empty()&&
+     (ccg->grid_hidden.size()!=ccg->grids_num||ccg->grid_hidden.group_size()!=low_area)))){
+  color_v04_abort("invalid_grid_layout");return;
+ }
  /* Every current Paint/Blur/Smear kernel uses signed int physical indices. */
  if(!cage&&ccg->positions.size()>std::numeric_limits<int>::max()){
   color_v04_abort("physical_index_range");return;
  }
  const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
- const bool pp08_requested=!paint&&!cage&&high_side==low_side&&low_side>=17&&
+ bool pp08_requested=!paint&&!cage&&high_side==low_side&&low_side>=17&&
      enabled("BLENDER_PP_INTERIOR_NEIGHBORS_V01")&&enabled("BLENDER_PP_DENSE_GRAPH_V01")&&
      enabled("BLENDER_PP_CONTIGUOUS_SOURCE_V01")&&enabled("BLENDER_PP_GRAPH_DELTA_STREAM_V01")&&
      enabled("BLENDER_PP07_AUDIT_COMPACT_GRAPH_V01")&&enabled("BLENDER_PP08_LOCAL_STENCIL_V01");
@@ -128,13 +133,16 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   /* Each PBVH grid has a unique owner in this route. If this contract is
    * not met, preserve the original first-insertion map behavior. */
   std::unordered_set<int> owners;
-  bool bad_grid=false;
+  bool bad_grid=false,has_resident=false;
   const auto nodes=tree.nodes<bke::pbvh::GridsNode>();
   node_mask.foreach_index([&](int n){for(const int g:nodes[n].grids()){
    if(g<0||g>=ccg->grids_num){bad_grid=true;continue;}
    if(!owners.insert(g).second)pp08_stream=false;
+   const auto &master=mmd->sculpt_color_grids[g];
+   has_resident|=master.colors&&master.level==master_level&&master.totcolor==high_area;
   }});
   if(bad_grid){color_v04_abort("invalid_grid_owner");return;}
+  if(!has_resident){pp08_requested=false;pp08_stream=false;}
  }
  const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
  const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
@@ -655,7 +663,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     }
    }
    if(calculated){
-    ++pp08_dabs;pp08_roots+=stats.roots;pp08_residual+=stats.residual;
+    ++pp08_dabs;if(smear)++pp08_smear_dabs;else ++pp08_blur_dabs;
+    pp08_roots+=stats.roots;pp08_residual+=stats.residual;
     pp08_support_bound+=stats.support_bound;pp08_batches+=stats.batches;
     pp08_retained_bytes=stats.retained_bytes;
    }else{
