@@ -132,7 +132,7 @@ def main():
                        **rect(-90, 12, -20, 66)), "Full mask band")
         check_finished(bpy.ops.paint.mask_box_gesture("EXEC_DEFAULT", True, mode="VALUE", value=0.375,
                        **rect(-10, 12, 58, 66)), "Partial mask band")
-        check_finished(bpy.ops.paint.hide_show("EXEC_DEFAULT", True, action="HIDE", area="INSIDE",
+        check_finished(bpy.ops.paint.hide_show("EXEC_DEFAULT", True, action="HIDE", area="Inside",
                        **rect(20, -66, 90, -12)), "Hidden band")
         bpy.context.view_layer.update()
         rv3d.update()
