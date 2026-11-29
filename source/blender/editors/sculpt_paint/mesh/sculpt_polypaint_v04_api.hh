@@ -18,6 +18,10 @@ bool color_v04_export(bContext *C,wmOperator *op);
 bool remove_attribute_full_v04(bContext *C,wmOperator *op,const char *name);
 }
 namespace undo {
+struct PP09UndoMemory {
+  std::size_t stack_bytes=0, sculpt_bytes=0, color_master_bytes=0, steps=0;
+};
+PP09UndoMemory pp09_undo_memory();
 bool capture_color_master_region_v04(
     Object &object, int grid, int x, int y, int width, int height);
 bool capture_color_master_indices_v04(Object &object,int grid,const int *indices,std::size_t count);
