@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include "BKE_multires_polypaint_l0_v04d.hh"
+#include <chrono>
 namespace blender::ed::sculpt_paint::color {
 inline bool color_v04_export(bContext *C,wmOperator *op){
  Object &ob=*CTX_data_active_object(C);const auto &ss=*ob.runtime->sculpt_session;
@@ -46,6 +47,18 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  std::fprintf(out,"\"pp08gi_dabs\":%llu,\"pp08h_hits\":%llu,\"pp08h_misses\":%llu,\"pp08i_work_peak\":%llu,\"pp08i_waves\":%llu,\"pp08i_released_bytes\":%llu,",
    (unsigned long long)pp08gi_dabs,(unsigned long long)pp08h_hits,(unsigned long long)pp08h_misses,
    (unsigned long long)pp08i_work_peak,(unsigned long long)pp08i_waves,(unsigned long long)pp08i_released_bytes);
+ const char *mem_env=std::getenv("BLENDER_PP09_MEMORY_AUDIT");
+ if(mem_env&&std::strcmp(mem_env,"1")==0){
+  const auto undo_mem=undo::pp09_undo_memory();
+  const auto phase_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  std::fprintf(out,"\"pp09_phase_unix_ms\":%lld,\"pp09_memory_dabs\":%llu,\"pp09_stage_peak_bytes\":%llu,\"pp09_grid_delta_peak_bytes\":%llu,\"pp09_factor_capacity_at_stage_peak_bytes\":%llu,\"pp09_stage_pool_retained_bytes\":%llu,\"pp09_undo_stack_accounted_bytes\":%llu,\"pp09_undo_sculpt_accounted_bytes\":%llu,\"pp09_undo_color_master_accounted_bytes\":%llu,\"pp09_undo_steps\":%llu,",
+    (long long)phase_ms,(unsigned long long)pp09_memory_dabs,
+    (unsigned long long)pp09_stage_peak,(unsigned long long)pp09_delta_peak,
+    (unsigned long long)pp09_factor_peak,(unsigned long long)color_v04_scratch.retained_bytes,
+    (unsigned long long)undo_mem.stack_bytes,(unsigned long long)undo_mem.sculpt_bytes,
+    (unsigned long long)undo_mem.color_master_bytes,(unsigned long long)undo_mem.steps);
+ }
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
