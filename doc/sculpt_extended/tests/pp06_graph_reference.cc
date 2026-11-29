@@ -384,16 +384,28 @@ int main(){
     if(!calculate_paint(full,sample,copies,hidden,legacy,area*grids,transform,true))return 70;
     std::vector<std::pair<int,RGBA>> flat;
     size_t interiors=0;
-    /* Deliberately collect reverse grid order; final serial stream sorts it. */
+    /* Parallel independent grid jobs, then deliberately merge reverse order.
+     * Each task owns its output and only reads the immutable source. */
+    struct Partial { GridPaintResult::Grid out;Stream serial;bool ok=false; };
+    std::vector<Partial> parts(grids);
+    std::vector<std::thread> threads;
+    for(int t=0;t<4;++t)threads.emplace_back([&,t]{
+      for(int g=t;g<grids;g+=4){
+        const bool resident=!(mode&8)||g%3!=0;
+        auto factor=[&](int i){return raw(g*area+i);};
+        auto color=[&](int i,RGBA &c){return resident&&sample(g*area+i,c);};
+        auto protect=[&](int i){return hidden(g*area+i);};
+        auto &p=parts[g];
+        p.ok=collect_paint_grid(g,side,strength,resident,factor,color,protect,transform,p.out,p.serial);
+      }
+    });
+    for(auto &t:threads)t.join();
     for(int g=grids-1;g>=0;--g){
-      const bool resident=!(mode&8)||g%3!=0;
-      auto factor=[&](int i){return raw(g*area+i);};
-      auto color=[&](int i,RGBA &c){return resident&&sample(g*area+i,c);};
-      auto protect=[&](int i){return hidden(g*area+i);};
-      GridPaintResult::Grid out;
-      if(!collect_paint_grid(g,side,strength,resident,factor,color,protect,transform,out,serial))return 71;
-      interiors+=out.samples;
-      for(const auto &d:out.deltas)flat.emplace_back(g*area+d.first,d.second);
+      const auto &p=parts[g];
+      if(!p.ok)return 71;
+      serial.insert(serial.end(),p.serial.begin(),p.serial.end());
+      interiors+=p.out.samples;
+      for(const auto &d:p.out.deltas)flat.emplace_back(g*area+d.first,d.second);
     }
     serial.finalize();
     if(!calculate_paint(serial,sample,copies,hidden,rest,area*grids-interiors,transform,true))return 72;
