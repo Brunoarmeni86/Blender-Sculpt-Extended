@@ -2174,6 +2174,7 @@ enum class EditMode {
   DeleteGeometry = 2,
   FairPositions = 3,
   FairTangency = 4,
+  SmoothBoundaryHR = 5,
 };
 
 /* FACESETS_TOOLS_RC10: explicit master boundary edit, independent of geometric layers. */
@@ -2199,8 +2200,10 @@ static bool rc10_edit_poll(bContext *C)
 /* Exact-level synchronous categorical boundary step. Read the original
  * master throughout staging; never cascade into newly assigned samples.
  * Only changed grids and their PBVH Undo nodes are materialized. */
-static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bool grow)
+static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const EditMode mode)
 {
+  const bool grow = mode == EditMode::Grow;
+  const bool smooth = mode == EditMode::SmoothBoundaryHR;
   Object &object = *CTX_data_active_object(C);
   Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
   BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
@@ -2223,7 +2226,7 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
       side < 2 || area != int64_t(side) * side || int64_t(ccg.grids_num) * area > INT_MAX ||
       (!ccg.grid_hidden.is_empty() &&
        (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != area))) {
-    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR Grow/Shrink V17");
+    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR boundary edit V17");
     return OPERATOR_CANCELLED;
   }
   const int active = RNA_int_get(op->ptr, "active_face_set");
@@ -2256,7 +2259,7 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
       for (int x = 0; x < side; x += step) {
         const int i = y * side + x;
         const int current = id_at(grid, i);
-        if (!visible(grid, i) || (grow ? current == active : current != active)) { continue; }
+        if (!visible(grid, i) || (!smooth && (grow ? current == active : current != active))) { continue; }
         int replacement = current;
         if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
           /* BKE's interior neighbors are exactly the four cardinal samples. */
@@ -2265,7 +2268,8 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
           for (const int n : indices) {
             if (visible(grid, n)) { ids[count++] = id_at(grid, n); }
           }
-          replacement = facesets_rc10_boundary_id(current, active, grow, ids, count);
+          replacement = smooth ? facesets_v17_smooth_id(current, active, ids, count) :
+                                 facesets_rc10_boundary_id(current, active, grow, ids, count);
         }
         else {
           BKE_subdiv_ccg_neighbor_coords_get(
@@ -2277,13 +2281,14 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
               neighbors.append(id_at(coord.grid_index, n));
             }
           }
-          replacement = facesets_rc10_boundary_id(
-              current, active, grow, neighbors.data(), neighbors.size());
+          replacement = smooth ?
+              facesets_v17_smooth_id(current, active, neighbors.data(), int(neighbors.size())) :
+              facesets_rc10_boundary_id(current, active, grow, neighbors.data(), int(neighbors.size()));
         }
         if (replacement == current) { continue; }
         if (!stage) {
           if ((int64_t(staged.size()) + 1) * grid_bytes > budget) {
-            BKE_report(op->reports, RPT_ERROR, "HR Grow/Shrink staging budget exceeded; no changes made");
+            BKE_report(op->reports, RPT_ERROR, "HR boundary edit staging budget exceeded; no changes made");
             return OPERATOR_CANCELLED;
           }
           stage = std::make_unique<RC10GridStage>();
@@ -2315,7 +2320,7 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
   int64_t undo_grids = 0;
   affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
   if (affected.is_empty() || (int64_t(staged.size()) + undo_grids) * grid_bytes > budget) {
-    BKE_report(op->reports, RPT_ERROR, "HR Grow/Shrink estimated staging and Undo budget exceeded; no changes made");
+    BKE_report(op->reports, RPT_ERROR, "HR boundary edit estimated staging and Undo budget exceeded; no changes made");
     return OPERATOR_CANCELLED;
   }
   const int node_count = tree.nodes_num();
@@ -2340,14 +2345,15 @@ static wmOperatorStatus hr_grow_shrink_v17(bContext *C, wmOperator *op, const bo
   tree.tag_face_sets_changed(affected);
   undo::push_end(object);
   if (auto *current_tree = bke::object::pbvh_get(object);
-      current_tree && current_tree->nodes_num() == node_count) {
+      current_tree == &tree && current_tree->nodes_num() == node_count) {
     current_tree->tag_face_sets_changed(affected);
   }
   WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
   WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   std::printf("[FACESETS_EDIT_V17] mode=%s grids=%lld undo_grids=%lld nodes=%lld\n",
-              grow ? "GROW" : "SHRINK", static_cast<long long>(staged.size()),
+              smooth ? "SMOOTH_BOUNDARY" : (grow ? "GROW" : "SHRINK"),
+              static_cast<long long>(staged.size()),
               static_cast<long long>(undo_grids), static_cast<long long>(affected.size()));
   std::fflush(stdout);
   return OPERATOR_FINISHED;
@@ -2815,8 +2821,8 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
 {
   if (hr_edit_v17_requested(*CTX_data_active_object(C))) {
     const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
-    if (ELEM(mode, EditMode::Grow, EditMode::Shrink)) {
-      return hr_grow_shrink_v17(C, op, mode == EditMode::Grow);
+    if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR)) {
+      return hr_boundary_edit_v17(C, op, mode);
     }
     BKE_report(op->reports, RPT_ERROR, "This HR Face Set geometry operation is not implemented");
     return OPERATOR_CANCELLED;
@@ -2826,6 +2832,10 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
     const EditMode mode=EditMode(RNA_enum_get(op->ptr,"mode"));
     if (ELEM(mode,EditMode::Grow,EditMode::Shrink)) { return rc10_grow_shrink(C,op,mode==EditMode::Grow); }
     BKE_report(op->reports,RPT_ERROR,"This HR Face Set geometry operation is not implemented; Grow/Shrink and Extract are separate supported tools");
+    return OPERATOR_CANCELLED;
+  }
+  if (EditMode(RNA_enum_get(op->ptr, "mode")) == EditMode::SmoothBoundaryHR) {
+    BKE_report(op->reports, RPT_ERROR, "Smooth HR Boundary requires the V17 HR Face Set master");
     return OPERATOR_CANCELLED;
   }
   if (!edit_op_init(C, op)) {
@@ -2856,6 +2866,8 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
     case EditMode::FairTangency:
       edit_modify_coordinates(C, ob, active_face_set, mode, op);
       break;
+    case EditMode::SmoothBoundaryHR:
+      return OPERATOR_CANCELLED;
   }
 
   tag_update_overlays(C);
@@ -2917,6 +2929,11 @@ void SCULPT_OT_face_sets_edit(wmOperatorType *ot)
        0,
        "Shrink Face Set",
        "Shrinks the face set boundary by one face based on mesh topology"},
+      {int(EditMode::SmoothBoundaryHR),
+       "SMOOTH_BOUNDARY_HR",
+       0,
+       "Smooth HR Face Set Boundary",
+       "Smooth categorical boundaries of the active HR Face Set without moving geometry"},
       {int(EditMode::DeleteGeometry),
        "DELETE_GEOMETRY",
        0,
