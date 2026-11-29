@@ -23,4 +23,33 @@ inline double weight(const std::array<double,3> &motion,const std::array<double,
   const double direction=std::min(1.0,-dot/std::sqrt(a2*b2));
   return direction*direction;
 }
+/* PP07 audit: reuse the motion tangent and root normal across the entire
+ * ordered neighbor ring. Keep exactly the reference double operations. */
+struct PreparedWeight {
+  std::array<double,3> normal{},motion_tangent{};
+  double n2=0,a2=0;
+  bool valid=false;
+  void prepare(const std::array<double,3> &motion,const std::array<double,3> &n)
+  {
+    normal=n;motion_tangent=motion;n2=0;a2=0;valid=false;
+    double dot=0;
+    for(int c=0;c<3;++c){n2+=normal[c]*normal[c];dot+=motion[c]*normal[c];}
+    if(!std::isfinite(n2)||n2<1e-30)return;
+    for(int c=0;c<3;++c)motion_tangent[c]-=normal[c]*(dot/n2);
+    for(int c=0;c<3;++c)a2+=motion_tangent[c]*motion_tangent[c];
+    valid=std::isfinite(a2)&&a2>=1e-30;
+  }
+  double operator()(std::array<double,3> edge) const
+  {
+    if(!valid)return 0;
+    double projection=0;
+    for(int c=0;c<3;++c)projection+=edge[c]*normal[c];
+    for(int c=0;c<3;++c)edge[c]-=normal[c]*(projection/n2);
+    double b2=0,dot=0;
+    for(int c=0;c<3;++c){b2+=edge[c]*edge[c];dot+=motion_tangent[c]*edge[c];}
+    if(!std::isfinite(b2)||!std::isfinite(dot)||b2<1e-30||dot>=0)return 0;
+    const double direction=std::min(1.0,-dot/std::sqrt(a2*b2));
+    return direction*direction;
+  }
+};
 }
