@@ -151,8 +151,47 @@ try {
         if ($rep % 2 -eq 0) { [array]::Reverse($order) }
         foreach ($mode in $order) { Run-PP ("${mode}_${rep}") $Exe $mode }
     }
+    # Compare every deterministic HR checkpoint across configurations and repetitions.
+    # Route counters and timing fields intentionally differ and are not compared.
+    $hashKeys = @('colors_hash','positions_hash','mask_hash','face_sets_hash','layer_hash','protection_hash','base_color_hash','sample_count','level','master_level','budget_aborts','present')
+    $reference = @{}
+    $referenceName = ''
+    $mismatches = @()
+    $snapshotCount = 0
+    foreach ($directory in @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)) {
+        $phases = @{}
+        foreach ($file in @(Get-ChildItem -LiteralPath $directory.FullName -Filter '*_HR.json' -File)) {
+            $prefix = $directory.Name + '_'
+            if (!$file.Name.StartsWith($prefix)) { continue }
+            $phase = $file.Name.Substring($prefix.Length)
+            try {
+                $obj = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+                $fingerprint = [ordered]@{}
+                foreach ($key in $hashKeys) {
+                    if ($null -eq $obj.PSObject.Properties[$key]) { throw "Missing field $key" }
+                    $fingerprint[$key] = $obj.$key
+                }
+                if ($obj.budget_aborts -ne 0) { $mismatches += "$($directory.Name)/${phase}: budget abort" }
+                $phases[$phase] = ($fingerprint | ConvertTo-Json -Depth 5 -Compress)
+                $snapshotCount++
+            } catch { $mismatches += "$($directory.Name)/${phase}: $($_.Exception.Message)" }
+        }
+        if ($phases.Count -eq 0) { $mismatches += "$($directory.Name): no HR snapshots"; continue }
+        if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
+        foreach ($phase in $reference.Keys) {
+            if (!$phases.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: missing" }
+            elseif ($reference[$phase] -cne $phases[$phase]) { $mismatches += "$($directory.Name)/${phase}: fingerprint mismatch" }
+        }
+        foreach ($phase in $phases.Keys) {
+            if (!$reference.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: extra phase" }
+        }
+    }
+    [ordered]@{status=if($mismatches.Count -eq 0){'PASS'}else{'FAIL'}; reference=$referenceName; snapshot_count=$snapshotCount; phases=$reference.Count; mismatches=$mismatches} |
+        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $runRoot 'validation.json') -Encoding UTF8
     Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath ($runRoot + '.zip')
     Write-Host "Results: $runRoot.zip"
+    if ($mismatches.Count -ne 0) { throw "HR fingerprint validation failed; see validation.json in $runRoot.zip" }
+    Write-Host "HR fingerprint validation PASS ($snapshotCount snapshots)"
 } finally {
     foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
 }
