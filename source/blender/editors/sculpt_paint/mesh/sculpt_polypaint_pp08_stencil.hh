@@ -14,6 +14,7 @@ struct Options {
   bool cache=false;
   size_t wave_roots=0;
   bool incremental_delta_allocation=false;
+  bool adaptive_wave=false;
 };
 struct Root { int index; float factor; };
 struct Work { RGBA delta{}; int status=0; };
@@ -189,7 +190,11 @@ bool calculate(const Influence &influence,int side,int grids,
                                   two_ring?residual_execute:GraphExecute{},options.cache))return false;
   /* PP08I: bounded waves of <= 8192 roots; keep all outputs private until
    * every wave succeeds. The entire dab still reads the immutable master. */
-  const size_t wave_roots=options.wave_roots;
+  /* Adaptive waves scale with the actual dab and available source-work bound.
+   * This caps only Work storage; it is not a process memory budget. */
+  const size_t wave_roots=options.adaptive_wave?
+      std::min<size_t>(131072,std::max<size_t>(1024,
+          std::min(local.roots.size(),max_source/8))):options.wave_roots;
   if(wave_roots&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
   if(wave_roots)local.work.reserve(std::min(wave_roots,local.roots.size()));
   for(size_t begin=0;begin<blocks.size();){
