@@ -2503,6 +2503,22 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_attribute_data(const Object &object,
   const double v3deep_upload_start = v3deep ? BLI_time_now_seconds() : 0.0;
   flush_vbo_data(vbos, mask);
   const double v3deep_end = v3deep ? BLI_time_now_seconds() : 0.0;
+  const char *facesets_audit = std::getenv("BLENDER_FACESETS_AUDIT_V01");
+  if (facesets_audit && facesets_audit[0] == '1' && facesets_audit[1] == '\0' &&
+      !mask.is_empty()) {
+    if (const CustomRequest *type = std::get_if<CustomRequest>(&attr)) {
+      if (*type == CustomRequest::FaceSet) {
+        std::printf("[FACESETS_AUDIT_V01] draw pbvh_type=%d requested=%lld missing=%lld "
+                    "dirty=%lld uploaded_nodes=%lld\n",
+                    int(pbvh.type()), static_cast<long long>(node_mask.size()),
+                    static_cast<long long>(empty_mask.size()),
+                    static_cast<long long>(dirty_mask.size()),
+                    static_cast<long long>(mask.size()));
+        std::fflush(stdout);
+      }
+    }
+  }
+
 
   if (multires_draw_probe) {
     const char *kind = "generic";
