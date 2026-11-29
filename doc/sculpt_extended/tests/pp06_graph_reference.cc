@@ -540,13 +540,16 @@ int main(){
       for(const auto &entry:factors)stream.emplace_back(entry.first,entry.second);
       stream.finalize();
       if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
-                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 86;
+                          weight,two_ring,max_source,again,again_stats,serial,false,serial,true))return 86;
       stream.emplace_back(stream.front());
       if(pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
-                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 97;
+                          weight,two_ring,max_source,again,again_stats,serial,false,serial,true))return 97;
       stream.pop_back();
       if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
-                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 98;
+                          weight,two_ring,max_source,again,again_stats,parallel,true,parallel,true))return 98;
+      if(!again_stats.work_waves||again_stats.work_peak_bytes>8192*sizeof(pp08::Work)||
+         (two_ring&&(!again.pp08h_neighbor_hits||!again.pp08h_neighbor_misses)))return 99;
+      if(again_stats.roots>8192&&again_stats.work_waves<2)return 100;
       if(!stats.roots||!stats.residual||!stats.batches||stats.roots+stats.residual!=factors.size()||
          actual.sampled_count<reference.sampled_count||actual.sampled_count>max_source||
          stats.retained_bytes>8ull*1024*1024||actual.compact_deltas.size()!=reference.compact_deltas.size())return 87;
@@ -593,6 +596,7 @@ int main(){
     if(pp08::calculate(one,side,1,resident,bad,bad,copies,neighbors,hidden,
                         UnitWeight{},true,81,actual,stats,parallel))return 96;
   }
+  std::cout<<"PP08_GI_REFERENCE_PASS\n";
   std::cout<<"PP08_STENCIL_REFERENCE_PASS\n";
   std::cout<<"PP07_AUDIT_REFERENCE_PASS\n";
   std::cout<<"PP07D_REFERENCE_PASS\n";
