@@ -122,11 +122,11 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $env:BLENDER_PP09_RELEASE = if ($Mode -in @('RELEASE','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP10_SMEAR_PREPARED = if ($Mode -in @('SMEAR_PREPARED','PP10_COMBINED')) { '1' } else { '0' }
     $env:BLENDER_PP09_MEMORY_AUDIT = if ($MemoryAudit -and $Mode -ne 'BASE') { '1' } else { '0' }
-    $env:BLENDER_SCULPT_COLD_START_LOG = if ($MemoryAudit -and $Mode -ne 'BASE') { Join-Path $dir 'cold_start.log' } else { $null }
     $env:BLENDER_PP08_PROTECTION_PROBE = if ($Protection) { '1' } else { '0' }
     $env:PP08_REQUIRE_PROTECTION_HASH = if ($Protection -and $Mode -ne 'BASE') { '1' } else { '0' }
     $dir = Join-Path $runRoot $RunName
     New-Item -ItemType Directory -Path $dir | Out-Null
+    $env:BLENDER_SCULPT_COLD_START_LOG = if ($MemoryAudit -and $Mode -ne 'BASE') { Join-Path $dir 'cold_start.log' } else { $null }
     $env:PP_OUT = $dir
     $env:PP_RUN = $RunName
     $actualFlags = [ordered]@{}
@@ -151,6 +151,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $samples = 0
     $vmSamples = 0
     $vmComplete = 0
+    $lastVmSample = 0
     $vmPath = Join-Path $dir 'vm_timeline.jsonl'
     if ($NoMemory) {
         $p = Start-Process -FilePath $Binary -ArgumentList $processArgs -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log') -Wait -PassThru
@@ -167,7 +168,8 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
                 $samples++
                 ('{0},{1},{2},{3}' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$clock.ElapsedMilliseconds,$p.WorkingSet64,$p.PrivateMemorySize64) | Add-Content -LiteralPath $memoryCsv -Encoding ASCII
             } catch {}
-            if ($MemoryAudit -and ($samples -gt 0) -and ($samples % 4 -eq 1)) {
+            if ($MemoryAudit -and ($samples -gt 0) -and ($samples % 4 -eq 1) -and ($samples -ne $lastVmSample)) {
+                $lastVmSample = $samples
                 $vmSamples++
                 $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
                 try {
