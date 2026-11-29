@@ -33,11 +33,14 @@ jobs:
           sparse-checkout: |
             doc/sculpt_extended/tests
             source/blender/editors/sculpt_paint/mesh
+            scripts/startup/bl_ui
       - name: Linux reference
         if: runner.os == 'Linux'
         run: |
           python3 -m py_compile doc/sculpt_extended/tests/pp08gi_protection_probe.py
           echo PP08GI_PYTHON_PARSE_PASS
+          python3 -m py_compile scripts/startup/bl_ui/space_view3d.py scripts/startup/bl_ui/space_toolsystem_toolbar.py
+          echo V17_UI_PARSE_PASS
           g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/pp01_factor_stream_reference.cc -o pp01
           ./pp01
           g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
