@@ -143,6 +143,7 @@ template<typename T>
 void scatter_data_bmesh(Span<T> node_data, const Set<BMVert *, 0> &verts, MutableSpan<T> dst);
 
 /** Fill the output array with all positions in the geometry referenced by the indices. */
+bool layer_detail_positions_adjusted(const SubdivCCG &ccg);
 void layer_detail_adjust_positions(const SubdivCCG &ccg, Span<int> grids,
                                    MutableSpan<float3> positions);
 inline MutableSpan<float3> gather_grids_positions(const SubdivCCG &subdiv_ccg,
