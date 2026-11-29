@@ -383,7 +383,6 @@ void grid_hide_update(Depsgraph &depsgraph,
 
   Array<bool> node_changed(node_mask.min_array_size(), false);
 
-  bool any_changed = false;
   node_mask.foreach_index(
       [&](const int i) {
         const Span<int> grids = nodes[i].grids();
@@ -403,7 +402,6 @@ void grid_hide_update(Depsgraph &depsgraph,
           return;
         }
 
-        any_changed = true;
         undo::push_node(depsgraph, object, &nodes[i], undo::Type::HideVert);
 
         for (const int i : grids.index_range()) {
@@ -420,7 +418,9 @@ void grid_hide_update(Depsgraph &depsgraph,
   if (changed_nodes.is_empty()) {
     return;
   }
-  pbvh.tag_visibility_changed(node_mask);
+  /* Only the nodes whose CCG hidden bits changed need index-buffer rebuilds.
+   * The base-face sync below does not modify CCG hidden bits. */
+  pbvh.tag_visibility_changed(changed_nodes);
   multires_mark_as_modified(&depsgraph, &object, MULTIRES_HIDDEN_MODIFIED);
   BKE_pbvh_sync_visibility_from_verts(object);
 }
