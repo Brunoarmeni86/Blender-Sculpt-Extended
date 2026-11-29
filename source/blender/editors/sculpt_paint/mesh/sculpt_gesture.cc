@@ -40,11 +40,11 @@
 
 namespace blender::ed::sculpt_paint::gesture {
 
-void operator_properties(wmOperatorType *ot, ShapeType shapeType)
+void operator_properties(wmOperatorType *ot, ShapeType shapeType, const bool front_faces_default)
 {
   RNA_def_boolean(ot->srna,
                   "use_front_faces_only",
-                  false,
+                  front_faces_default,
                   "Front Faces Only",
                   "Affect only faces facing towards the view");
 
