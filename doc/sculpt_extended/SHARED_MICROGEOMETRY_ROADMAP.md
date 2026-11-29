@@ -32,3 +32,8 @@ https://github.com/PixarAnimationStudios/OpenSubdiv
 OptiX cluster support must be queried at runtime; do not assume Ampere support or reuse deprecated displacement micromaps. External benchmark claims not verified on our hardware.
 ## Gates
 1/6/25/100M quad fixtures as memory permits; cold/warm p50/p95, RAM/VRAM, upload bytes, dirty region coverage, seam gaps, geometric error, image quality, undo/save/reload, disabled parity. Separate render cache from editable source. Integrate only after independent parity and measured benefit. Coordinate with experiment/extended-baking-engine-v01 and experiment/surface-mapping-displacement-v01.
+
+
+## 5.2.3 stabilization gate — approved 2026-11-29
+
+Supersedes earlier integration sequencing: finish PP11A–E on 5.2.3, PP11F consolidation, local fixes and integrated native regression tests, then freeze a working production 5.2.3 build. G54-00–02 and Shared Microgeometry/MicroDetail/Adaptive LOD integration resume only after this gate. No full 5.4 port, NVIDIA dependency or replacement drawing engine during stabilization. Keep the 5.4-first principle for subsequent deep GPU integration. Reference Actions are not a substitute for native build and artistic tests. See [Polypaint consolidation](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/blob/experiment/polypaint-compute-performance-v01/doc/sculpt_extended/PP07_CONSOLIDATION.md). Roadmap update only.
