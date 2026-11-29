@@ -47,12 +47,13 @@ struct ColorV04ScratchPool {
   for(size_t i=0;i<blocks.size();i++)if(blocks[i].capacity==pixels){best=i;break;}
   if(best==blocks.size())return MEM_new_array_uninitialized<float[4]>(pixels,"Polypaint V04 staged master");
   Block block=blocks[best];retained_bytes-=block.capacity*sizeof(float[4]);
-  blocks.erase(blocks.begin()+best);return block.colors;
+  /* Order is not part of the pool contract; avoid shifting retained blocks. */
+  blocks[best]=blocks.back();blocks.pop_back();return block.colors;
  }
  void release(float (*colors)[4],const size_t capacity){
   if(!colors)return;
   const size_t bytes=capacity*sizeof(float[4]);
-  if(bytes>max_retained_bytes||retained_bytes+bytes>max_retained_bytes){MEM_SAFE_DELETE(colors);return;}
+  if(bytes>max_retained_bytes||retained_bytes>max_retained_bytes-bytes||blocks.size()>=2048){MEM_SAFE_DELETE(colors);return;}
   blocks.push_back({colors,capacity});retained_bytes+=bytes;
  }
 };
