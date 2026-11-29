@@ -505,9 +505,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    out.append(i-low_side);out.append(i+low_side);out.append(i-1);out.append(i+1);return out;
   }
  }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{if(topology)return topology->get_neighbors(i,query_topology);SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
- const bool cached_root_weight=smear&&enabled("BLENDER_PP07_AUDIT_SMEAR_V01");
+ const bool prepared_root_weight=smear&&enabled("BLENDER_PP10_SMEAR_PREPARED");
+ const bool cached_root_weight=smear&&(prepared_root_weight||enabled("BLENDER_PP07_AUDIT_SMEAR_V01"));
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
- auto weight=[&,previous_root=-1,root_position=float3(0),root_motion=float3(0),root_normal=float3(0)](int i,int j) mutable {
+ auto weight=[&,previous_root=-1,root_position=float3(0),root_motion=float3(0),root_normal=float3(0),prepared=smear_v03_math::PreparedWeight{}](int i,int j) mutable {
   if(!smear)return 1.;
   auto motion_at=[&](const float3 &p){
    float3 motion=drag;
@@ -519,8 +520,11 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(cached_root_weight){
    if(previous_root!=i){
     root_position=position(i);root_motion=motion_at(root_position);root_normal=normal(i);previous_root=i;
+    if(prepared_root_weight)prepared=smear_v03_math::PreparedWeight(
+        {root_motion.x,root_motion.y,root_motion.z},{root_normal.x,root_normal.y,root_normal.z});
    }
    const auto edge=position(j)-root_position;
+   if(prepared_root_weight)return prepared({edge.x,edge.y,edge.z});
    return smear_v03_math::weight({root_motion.x,root_motion.y,root_motion.z},
        {edge.x,edge.y,edge.z},{root_normal.x,root_normal.y,root_normal.z});
   }
