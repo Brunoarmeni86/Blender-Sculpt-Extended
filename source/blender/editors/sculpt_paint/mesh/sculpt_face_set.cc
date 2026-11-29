@@ -27,6 +27,8 @@
 #include "BLI_hash.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_matrix.hh"
+#include <map>
+
 #include "BLI_map.hh"
 #include "BLI_math_vector.h"
 #include "BLI_math_vector.hh"
@@ -889,6 +891,116 @@ Set<int> gather_hidden_face_sets(const Span<bool> hide_poly, const Span<int> fac
   return hidden_face_sets;
 }
 
+/* FS17D: initialize visible HR samples by base material slot. Allocate fresh
+ * categorical IDs so protected hidden groups cannot collide with new ones. */
+static wmOperatorStatus hr_init_materials_v17(bContext *C, wmOperator *op)
+{
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  if (!hr_tools_valid(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid HR Face Set master");
+    return OPERATOR_CANCELLED;
+  }
+  SculptSession &ss = *object.runtime->sculpt_session;
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (ss.cache || ss.filter_cache || mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
+      !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0) {
+    BKE_report(op->reports, RPT_ERROR, "Use a local single-user mesh and Global Undo; finish the stroke first");
+    return OPERATOR_CANCELLED;
+  }
+  SubdivCCG &ccg = *ss.subdiv_ccg;
+  MultiresModifierData &mmd = *ss.multires_modifier;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  if (key.level != mmd.sculpt_face_set_level || key.level != mmd.totlvl ||
+      key.grid_area <= 0 || ccg.grid_to_face_map.size() != ccg.grids_num ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != key.grid_area))) {
+    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR material initialization");
+    return OPERATOR_CANCELLED;
+  }
+  for (const int face : ccg.grid_to_face_map) {
+    if (face < 0 || face >= mesh.faces_num) { return OPERATOR_CANCELLED; }
+  }
+  const int first = bke::multires_layers::faceset_next_available_id(mmd, 2);
+  if (first <= 0) { return OPERATOR_CANCELLED; }
+  const VArraySpan<int> materials = *mesh.attributes().lookup_or_default<int>(
+      "material_index", bke::AttrDomain::Face, 0);
+  Array<int> ids(mesh.faces_num, 0);
+  std::map<int, int> slot_ids;
+  for (const int face : IndexRange(mesh.faces_num)) {
+    const int slot = materials[face];
+    const auto it = slot_ids.find(slot);
+    if (it != slot_ids.end()) {
+      ids[face] = it->second;
+      continue;
+    }
+    const int64_t next = int64_t(first) + int64_t(slot_ids.size());
+    if (next > INT_MAX) {
+      BKE_report(op->reports, RPT_ERROR, "No unused HR Face Set IDs available");
+      return OPERATOR_CANCELLED;
+    }
+    ids[face] = int(next);
+    slot_ids.emplace(slot, ids[face]);
+  }
+  auto &tree = *bke::object::pbvh_get(object);
+  const auto leaves = tree.nodes<bke::pbvh::GridsNode>();
+  IndexMaskMemory memory;
+  const IndexMask nodes = bke::pbvh::all_leaf_nodes(tree, memory);
+  const auto visible = [&](const int grid, const int i) {
+    return ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i];
+  };
+  const IndexMask affected = IndexMask::from_predicate(
+      nodes, memory, [&](const int node) {
+        for (const int grid : leaves[node].grids()) {
+          for (const int i : IndexRange(key.grid_area)) {
+            if (visible(grid, i)) { return true; }
+          }
+        }
+        return false;
+      }, exec_mode::grain_size(1));
+  if (affected.is_empty()) { return OPERATOR_CANCELLED; }
+  int64_t undo_grids = 0;
+  affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
+  constexpr int64_t budget = int64_t(512) * 1024 * 1024;
+  if (undo_grids * int64_t(key.grid_area) * sizeof(int) > budget) {
+    BKE_report(op->reports, RPT_ERROR, "HR material initialization estimated Undo budget exceeded");
+    return OPERATOR_CANCELLED;
+  }
+  undo::push_begin(*CTX_data_scene(C), object, op);
+  undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  threading::EnumerableThreadSpecific<Vector<float>> scratch;
+  affected.foreach_index([&](const int node) {
+    Vector<float> &factors = scratch.local();
+    factors.resize(key.grid_area);
+    for (const int grid : leaves[node].grids()) {
+      bool any = false;
+      for (const int i : IndexRange(key.grid_area)) {
+        const bool keep = visible(grid, i);
+        factors[i] = keep ? 1.0f : 0.0f;
+        any |= keep;
+      }
+      if (any) {
+        bke::multires_layers::faceset_paint_grid(
+            mmd, grid, key.grid_size, factors.as_span(), 0.5f,
+            ids[ccg.grid_to_face_map[grid]]);
+      }
+    }
+  }, exec_mode::grain_size(1));
+  tree.tag_face_sets_changed(affected);
+  undo::push_end(object);
+  if (auto *current_tree = bke::object::pbvh_get(object); current_tree == &tree) {
+    current_tree->tag_face_sets_changed(affected);
+  }
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
+  WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+  ed::sculpt_paint::face_set_overlay_check(*C, *op);
+  BKE_reportf(op->reports, RPT_INFO, "Initialized HR Face Sets from %d material slots",
+              int(slot_ids.size()));
+  return OPERATOR_FINISHED;
+}
+
 static wmOperatorStatus init_op_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
@@ -896,6 +1008,14 @@ static wmOperatorStatus init_op_exec(bContext *C, wmOperator *op)
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
 
   const InitMode mode = InitMode(RNA_enum_get(op->ptr, "mode"));
+  if (!rc10_tools_enabled() && hr_tools_have_master(ob)) {
+    if (mode == InitMode::Materials) {
+      return hr_init_materials_v17(C, op);
+    }
+    BKE_report(op->reports, RPT_ERROR, "HR initialization currently supports Material Slots only");
+    return OPERATOR_CANCELLED;
+  }
+  if (!base_face_sets_poll(C)) { return OPERATOR_CANCELLED; }
 
   const View3D *v3d = CTX_wm_view3d(C);
   const Base *base = CTX_data_active_base(C);
@@ -1023,7 +1143,7 @@ void SCULPT_OT_face_sets_init(wmOperatorType *ot)
   ot->description = "Initializes all face sets in the mesh";
 
   ot->exec = init_op_exec;
-  ot->poll = base_face_sets_poll;
+  ot->poll = hr_create_poll;
 
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
 
