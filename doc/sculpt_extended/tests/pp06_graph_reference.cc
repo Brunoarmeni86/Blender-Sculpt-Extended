@@ -536,8 +536,17 @@ int main(){
       pp08::Stats stats,again_stats;
       if(!pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
                           weight,two_ring,max_source,actual,stats,parallel,true,parallel))return 85;
-      if(!pp08::calculate(factors,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+      blender::ed::sculpt_paint::color::PP01FactorStream stream;
+      for(const auto &entry:factors)stream.emplace_back(entry.first,entry.second);
+      stream.finalize();
+      if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
                           weight,two_ring,max_source,again,again_stats,serial,false,serial))return 86;
+      stream.emplace_back(stream.front());
+      if(pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 97;
+      stream.pop_back();
+      if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                          weight,two_ring,max_source,again,again_stats,serial,false,serial))return 98;
       if(!stats.roots||!stats.residual||!stats.batches||stats.roots+stats.residual!=factors.size()||
          actual.sampled_count<reference.sampled_count||actual.sampled_count>max_source||
          stats.retained_bytes>8ull*1024*1024||actual.compact_deltas.size()!=reference.compact_deltas.size())return 87;
