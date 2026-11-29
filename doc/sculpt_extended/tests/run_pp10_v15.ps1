@@ -95,7 +95,7 @@ $audit = @(
     'BLENDER_PP07_AUDIT_GRAPH_PARALLEL_V01',
     'BLENDER_PP07_AUDIT_GRAPH_STAGE_V01'
 )
-$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED')
+$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED','BLENDER_SCULPT_COLD_START_LOG')
 $saved = @{}
 foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
@@ -122,6 +122,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $env:BLENDER_PP09_RELEASE = if ($Mode -in @('RELEASE','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP10_SMEAR_PREPARED = if ($Mode -in @('SMEAR_PREPARED','PP10_COMBINED')) { '1' } else { '0' }
     $env:BLENDER_PP09_MEMORY_AUDIT = if ($MemoryAudit -and $Mode -ne 'BASE') { '1' } else { '0' }
+    $env:BLENDER_SCULPT_COLD_START_LOG = if ($MemoryAudit -and $Mode -ne 'BASE') { Join-Path $dir 'cold_start.log' } else { $null }
     $env:BLENDER_PP08_PROTECTION_PROBE = if ($Protection) { '1' } else { '0' }
     $env:PP08_REQUIRE_PROTECTION_HASH = if ($Protection -and $Mode -ne 'BASE') { '1' } else { '0' }
     $dir = Join-Path $runRoot $RunName
@@ -132,7 +133,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in ($fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'))) {
         $actualFlags[$flagName] = [Environment]::GetEnvironmentVariable($flagName,'Process')
     }
-    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED','BLENDER_SCULPT_COLD_START_LOG')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
     $actualFlags['PP_AUDIT_BRUSH'] = $UndoBrush
     $actualFlags['BLENDER_SCULPT_POLYPAINT_WORK_MB'] = $env:BLENDER_SCULPT_POLYPAINT_WORK_MB
     $actualFlags['BLENDER_PP08_LOCAL_STENCIL_V01'] = $env:BLENDER_PP08_LOCAL_STENCIL_V01
@@ -186,6 +187,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $p.Dispose()
     [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;sample_count=$samples;interval_ms=500;wall_seconds=$clock.Elapsed.TotalSeconds;memory_monitoring=(-not [bool]$NoMemory);vm_samples=$vmSamples;vm_complete=$vmComplete;exit_code=$exitCode} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'memory.json') -Encoding UTF8
+    if ($MemoryAudit -and $Mode -ne 'BASE' -and !(Test-Path -LiteralPath (Join-Path $dir 'cold_start.log'))) { throw "${RunName}: missing cold-start phase trace" }
     if ($MemoryAudit -and $vmComplete -eq 0) { throw "${RunName}: no complete VM census; inspect vm_timeline.jsonl" }
     if ($null -eq $exitCode) { throw "$RunName exit code unavailable; inspect $dir and retry with -NoMemory" }
     if ($exitCode -ne 0) {
