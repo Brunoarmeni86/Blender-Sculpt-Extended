@@ -199,9 +199,21 @@ static wmOperatorStatus hr_extract_execute_v05(bContext *C, wmOperator *op,
   const auto face_set_at = [&](const int index) {
     const int grid = index / key.grid_area, local = index % key.grid_area;
     const int fallback = base_ids[ccg.grid_to_face_map[grid]];
-    return mmd.sculpt_face_set_grids ? bke::multires_layers::faceset_sample(mmd, grid,
+    if (!mmd.sculpt_face_set_grids || grid >= mmd.sculpt_face_set_grids_num ||
+        mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13) {
+      return fallback;
+    }
+    const auto &stored = mmd.sculpt_face_set_grids[grid];
+    if (!stored.ids) {
+      return stored.uniform_id;
+    }
+    if (stored.level == mmd.sculpt_face_set_level &&
+        stored.level == key.level && stored.totid == key.grid_area) {
+      return stored.ids[local];
+    }
+    return bke::multires_layers::faceset_sample(mmd, grid,
         float(local % key.grid_size) / float(key.grid_size - 1),
-        float(local / key.grid_size) / float(key.grid_size - 1), fallback) : fallback;
+        float(local / key.grid_size) / float(key.grid_size - 1), fallback);
   };
   SubdivCCGNeighbors neighbors;
   HRExtractBuffersV05 extracted;
