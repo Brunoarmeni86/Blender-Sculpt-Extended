@@ -1763,7 +1763,17 @@ int count_grid_quads(const BitGroupVector<> &grid_hidden,
   int totquad = 0;
   for (const int grid : grid_indices) {
     const BoundedBitSpan gh = grid_hidden[grid];
-    /* grid hidden are present, have to check each element */
+    /* Uniform visibility needs no per-quad tests. Preserve the existing
+     * display-level loop count and the mixed-grid path. */
+    if (!bits::any_bit_set(gh)) {
+      const int display_side = (gridsize - 1) / skip;
+      totquad += display_side * display_side;
+      continue;
+    }
+    if (!bits::any_bit_unset(gh)) {
+      continue;
+    }
+    /* Mixed grid: check each element. */
     for (int y = 0; y < gridsize - skip; y += skip) {
       for (int x = 0; x < gridsize - skip; x += skip) {
         if (!paint_is_grid_face_hidden(gh, gridsize, x, y)) {
