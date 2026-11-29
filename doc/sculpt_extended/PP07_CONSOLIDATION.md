@@ -157,3 +157,23 @@ Expected output: four separate PP07_AUDIT_V11_* ZIP archives (performance, Paint
 - Historical V10 ON vs V11 OFF (different binaries, not a paired flag experiment): total mean cumulative 11485.9264 -> 11443.2508 ms (-0.37%). Blur45/90/180 medians increased 6.75%, 8.05%, 5.34% respectively. Cause not isolated; investigate shared-path changes vs measurement variability. V11 ON compared with historical V10 ON is not a controlled single-variable comparison.
 - Undo archives: Paint 095222_577, Blur 095302_572, Smear 095342_764 (full prefix PP07_AUDIT_V11_20261129_). Each has 2 COMPLETE reports and 14 exact fingerprints (7 phases per run), exit 0, empty stderr, no budget aborts. BEFORE == UNDONE_FIRST; FIRST == UNDONE == REDONE_FIRST; SECOND == REDONE for all six sessions; distinct initial/first/second color hashes. Paint grid presence 251 -> 339 -> 339 -> 339 -> 251 -> 339 -> 339. Blur and Smear seeded 339 grids throughout. Paint ON 64 fused dabs and 2,037,771 sparse Undo requests; Blur ON 64 compact graph dabs, 2,055,492 delta emissions/sparse requests, 2,832 graph stage grids; Smear ON 62 compact graph dabs, 2,016,043 delta emissions/sparse requests, 496 parallel batches and 2,742 graph stage grids (counts relative to BEFORE). All audit counters zero for OFF.
 - **Native correctness gates PASS for tested L6 scenarios (12 sessions, 108 snapshots).** Retain V11 as candidate optimized baseline, including all five optional routes for this tested fixture. Do not remove fallbacks or globally enable untested combinations. Before final default flag consolidation, isolate the small-brush regressions and investigate cross-build Blur slowdown. No need to rebuild for isolated flag replay; use existing V11 binary. Further coverage and L7/L8 remain separate gates; no GPU claims.
+
+
+## PP07 Audit V11 — isolated flag benchmark, 2026-11-29
+
+Archive PP07_AUDIT_V11_20261129_100014_411.zip, build 7356a785e9ea, same binary/fixture/replay hashes as the preceding V11 performance benchmark. 21 COMPLETE sessions (three per mode), 231 independently checked HR snapshots (11 phases, 21 runs each), exact equality on all 13 fingerprint fields per phase, validation PASS, exit 0 for all runs, empty stderr, no budget aborts. Final color hash 8488552297024360753; 6,690,816 samples. Per-run flags verified: PP01–PP07D fixed ON, topology OFF, only named audit flag enabled in isolated modes, all five ON in ON. Paths hash 1acab140e5ed880a8219e1ab9ef0bb978d9f755090dc67e4a6f12b7080a4b3d4.
+
+Mean cumulative recorded stroke time (ms; smaller is better):
+| Mode | Paint | Blur | Smear | Total | Total reduction vs OFF |
+|---|---:|---:|---:|---:|---:|
+| OFF | 667.47 | 2475.89 | 8427.95 | 11571.30 | 0% |
+| RING | 655.23 | 2426.52 | 8442.31 | 11524.06 | 0.41% |
+| SMEAR | 651.09 | 2436.27 | 8172.89 | 11260.25 | 2.69% |
+| COMPACT | 653.89 | 2412.09 | 8387.29 | 11453.27 | 1.02% |
+| PARALLEL | 649.39 | 2441.71 | 4561.31 | 7652.41 | 33.87% |
+| STAGE | 654.65 | 2443.75 | 8391.84 | 11490.24 | 0.70% |
+| ON | 651.57 | 2413.62 | 4488.35 | 7553.54 | 34.72% |
+
+OFF/ON median of run medians (ms): Paint 45 15.11/15.14, 90 36.18/34.87, 180 80.44/78.87; Blur 45 24.45/24.66, 90 83.55/85.17, 180 388.10/376.45; Smear 45 80.08/80.01, 90 308.82/158.38, 180 1299.93/668.38. Smear 180 median p95 1314.95/680.41 ms. Median sampled peak WS OFF/ON 2.566/2.549 GiB; private 4.483/4.465 GiB. PARALLEL alone recorded 2454 reduction batches, COMPACT alone 945 graph dabs and 7012168 compact delta emissions, STAGE alone 13732 direct stage grids; ON recorded all three counters. No claim that RING/SMEAR route activation was separately counted.
+
+Decision: parallel reduction alone accounts for 97.5% of the absolute total time savings of the full bundle. ON is still 1.29% faster than PARALLEL alone by mean cumulative time; retain full ON as the best tested L6 candidate (including compact delta storage and direct staging), with PARALLEL as the essential optimization. Small standalone gains are not established beyond measurement variation; don't remove fallback or force defaults based on this evidence. Blur's cross-build slowdown versus V10 was not isolated by this same-binary experiment; no claim it is fixed. Full native coverage remains limited to tested L6 scenarios; V11 Undo/Redo separately validated for all three brushes in preceding archives. PP07 performance experiment is complete for this fixture; next PP08 scalability work can use the reproducible full ON configuration while preserving PP07D and reference routes. Begin with L7, measure memory and budget handling before L8; keep additional native coverage gates open. No GPU work or new source changes in this documentation commit.
