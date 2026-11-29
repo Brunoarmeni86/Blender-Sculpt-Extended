@@ -15,3 +15,32 @@ inline int facesets_rc10_boundary_id(const int current, const int active, const 
   }
   return replacement;
 }
+
+/* Binary majority smoothing of the active region only. Hidden samples
+ * are excluded by the caller. Ties retain the current category; when
+ * eroding, select the most common positive other ID, then the lowest ID.
+ * No interpolation, geometry edits, or cascading within a pass. */
+inline int facesets_v17_smooth_id(const int current, const int active,
+                                 const int *neighbors, const int count)
+{
+  if (current <= 0 || active <= 0) { return current; }
+  int yes = 0, no = 0;
+  for (int i = 0; i < count; ++i) {
+    if (neighbors[i] == active) { ++yes; }
+    else if (neighbors[i] > 0) { ++no; }
+  }
+  if (current != active) { return yes > no ? active : current; }
+  if (no <= yes) { return current; }
+  int winner = current, best = 0;
+  for (int i = 0; i < count; ++i) {
+    const int id = neighbors[i];
+    if (id <= 0 || id == active) { continue; }
+    int votes = 0;
+    for (int j = 0; j < count; ++j) { votes += neighbors[j] == id; }
+    if (votes > best || (votes == best && id < winner)) {
+      best = votes;
+      winner = id;
+    }
+  }
+  return winner;
+}
