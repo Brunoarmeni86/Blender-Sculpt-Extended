@@ -8,6 +8,7 @@ using color_local_v04::Result;
 using color_local_v04::GraphExecute;
 struct Stats {
   size_t roots=0, residual=0, support_bound=0, batches=0, retained_bytes=0;
+  size_t work_peak_bytes=0, work_waves=0;
 };
 struct Root { int index; float factor; };
 struct Work { RGBA delta{}; int status=0; };
@@ -105,7 +106,7 @@ bool calculate(const Influence &influence,int side,int grids,
                Resident resident,DirectSample direct_sample,Sample sample,Duplicates duplicates,
                Neighbors neighbors,Hidden hidden,Weight weight,bool two_ring,
                size_t max_source,Result &result,Stats &stats,const GraphExecute &execute,
-               bool retain=true,const GraphExecute &residual_execute={})
+               bool retain=true,const GraphExecute &residual_execute={},bool gi=false)
 {
   result=Result{};stats=Stats{};
   const int margin=two_ring?3:2;
@@ -177,22 +178,37 @@ bool calculate(const Influence &influence,int side,int grids,
   Result rest;
   if(!color_local_v04::calculate(residual,sample,duplicates,neighbors,hidden,rest,
                                   weight,two_ring,max_source-stats.support_bound,{},true,true,true,
-                                  two_ring?residual_execute:GraphExecute{}))return false;
-  local.work.resize(local.roots.size());
-  execute(blocks.size(),[&](size_t k){
-    const auto block=blocks[k];
-    auto worker_sample=direct_sample;auto worker_hidden=hidden;auto worker_weight=weight;
-    for(size_t j=block.begin;j<block.end;++j){
-      const auto &root=local.roots[j];auto &out=local.work[j];
-      out.status=reduce_root(root.index,side,root.factor,two_ring,worker_sample,worker_hidden,
-                             worker_weight,out.delta);
-    }
-  });
-  for(const auto &w:local.work)if(w.status<0)return false;
+                                  two_ring?residual_execute:GraphExecute{},gi))return false;
+  /* PP08I: bounded waves of <= 8192 roots; keep all outputs private until
+   * every wave succeeds. The entire dab still reads the immutable master. */
+  constexpr size_t wave_roots=8192;
+  if(gi&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
+  for(size_t begin=0;begin<blocks.size();){
+    size_t end=begin+1;
+    const size_t first=blocks[begin].begin;
+    while(end<blocks.size()&&(!gi||blocks[end].end-first<=wave_roots))++end;
+    const size_t count=blocks[end-1].end-first;
+    local.work.resize(count);
+    stats.work_peak_bytes=std::max(stats.work_peak_bytes,local.work.capacity()*sizeof(Work));
+    ++stats.work_waves;
+    execute(end-begin,[&](size_t k){
+      const auto block=blocks[begin+k];
+      auto worker_sample=direct_sample;auto worker_hidden=hidden;auto worker_weight=weight;
+      for(size_t j=block.begin;j<block.end;++j){
+        const auto &root=local.roots[j];auto &out=local.work[j-first];
+        out.status=reduce_root(root.index,side,root.factor,two_ring,worker_sample,worker_hidden,
+                               worker_weight,out.delta);
+      }
+    });
+    for(const auto &w:local.work)if(w.status<0)return false;
+    /* Do not reserve space for unchanged roots. Preserve residual-then-root
+     * emission order and avoid keeping a second all-roots work vector. */
+    if(!gi)rest.compact_deltas.reserve(rest.compact_deltas.size()+count);
+    for(size_t k=0;k<count;++k)if(local.work[k].status>0)
+      rest.compact_deltas.emplace_back(local.roots[first+k].index,local.work[k].delta);
+    begin=end;
+  }
   result=std::move(rest);
-  result.compact_deltas.reserve(result.compact_deltas.size()+local.roots.size());
-  for(size_t k=0;k<local.roots.size();++k)if(local.work[k].status>0)
-    result.compact_deltas.emplace_back(local.roots[k].index,local.work[k].delta);
   result.sampled_count+=stats.support_bound;
   /* groups is an estimate on this route, not a unique group count. */
   result.groups+=stats.support_bound;
