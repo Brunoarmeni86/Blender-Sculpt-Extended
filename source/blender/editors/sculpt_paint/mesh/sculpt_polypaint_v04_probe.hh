@@ -42,17 +42,46 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
    (unsigned long long)pp08_factor_stream_dabs,(unsigned long long)pp08_factor_stream_samples,(unsigned long long)pp08_factor_map_fallbacks);
  std::fprintf(out,"\"pp08_blur_dabs\":%llu,\"pp08_smear_dabs\":%llu,",
    (unsigned long long)pp08_blur_dabs,(unsigned long long)pp08_smear_dabs);
+ std::fprintf(out,"\"pp08gi_dabs\":%llu,\"pp08h_hits\":%llu,\"pp08h_misses\":%llu,\"pp08i_work_peak\":%llu,\"pp08i_waves\":%llu,\"pp08i_released_bytes\":%llu,",
+   (unsigned long long)pp08gi_dabs,(unsigned long long)pp08h_hits,(unsigned long long)pp08h_misses,
+   (unsigned long long)pp08i_work_peak,(unsigned long long)pp08i_waves,(unsigned long long)pp08i_released_bytes);
  std::fprintf(out,"\"blur_backend\":4,\"blur_dabs\":%llu,\"smear_dabs\":%llu,\"paint_dabs\":%llu,\"budget_aborts\":%llu,\"level\":%d,\"master_level\":%d,\"master_side\":%d,\"present\":[",(unsigned long long)color_v04_blur_dabs,(unsigned long long)color_v04_smear_dabs,(unsigned long long)color_v04_paint_dabs,(unsigned long long)color_v04_aborts,int(mmd->sculptlvl),int(mmd->sculpt_color_level),side);
  for(int g=0;g<mesh.corners_num;g++)std::fprintf(out,"%s%d",g?",":"",int(mmd->sculpt_color_grids&&mmd->sculpt_color_grids[g].colors));
  std::fprintf(out,"],\"colors\":[");float first[4]={};bool nonuniform=false;
  const bool has_color=mesh.active_color_attribute&&mesh.active_color_attribute[0];
+ const char *protect_env=std::getenv("BLENDER_PP08_PROTECTION_PROBE");
+ const bool protection_probe=protect_env&&std::strcmp(protect_env,"1")==0&&ss.subdiv_ccg&&
+     mmd->sculptlvl==level&&ss.subdiv_ccg->grid_area==area&&ss.subdiv_ccg->grids_num==mesh.corners_num;
+ uint64_t protected_color_hash=1469598103934665603ULL;
+ uint64_t full_mask_samples=0,partial_mask_samples=0,hidden_samples=0,protected_samples=0;
+ uint64_t master_bytes=0;
+ if(mmd->sculpt_color_grids)for(int g=0;g<mesh.corners_num;g++){
+  const auto &grid=mmd->sculpt_color_grids[g];
+  if(grid.colors&&grid.totcolor>0)master_bytes+=uint64_t(grid.totcolor)*sizeof(float[4]);
+ }
+ const uint64_t ccg_positions_bytes=ss.subdiv_ccg?uint64_t(ss.subdiv_ccg->positions.size())*sizeof(float3):0;
+ const uint64_t ccg_normals_bytes=ss.subdiv_ccg?uint64_t(ss.subdiv_ccg->normals.size())*sizeof(float3):0;
+ const uint64_t ccg_masks_bytes=ss.subdiv_ccg?uint64_t(ss.subdiv_ccg->masks.size())*sizeof(float):0;
  for(int g=0;has_color&&g<mesh.corners_num;g++)for(int j=0;j<area;j++){
   float v[4];if(!bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,mesh.active_color_attribute,g,float(j%side)/(side-1),float(j/side)/(side-1),v)){std::fclose(out);return false;}
   for(float c:v)if(!std::isfinite(c)){std::fclose(out);return false;}
+  if(protection_probe){
+   const auto &ccg=*ss.subdiv_ccg;
+   const int i=g*area+j;
+   const float mask=ccg.masks.is_empty()?0.f:ccg.masks[i];
+   const bool hide=!ccg.grid_hidden.is_empty()&&bool(ccg.grid_hidden[g][j]);
+   full_mask_samples+=mask>=1.f;partial_mask_samples+=mask>0.f&&mask<1.f;hidden_samples+=hide;
+   if(hide||mask>=1.f){++protected_samples;hash(protected_color_hash,&i,sizeof(i));hash(protected_color_hash,v,sizeof(v));}
+  }
   hash(colors_hash,v,sizeof(v));if(g==0&&j==0)std::memcpy(first,v,sizeof(v));else nonuniform|=std::memcmp(first,v,sizeof(v))!=0;
   if(!summary)std::fprintf(out,"%s[%.9g,%.9g,%.9g,%.9g]",g||j?",":"",v[0],v[1],v[2],v[3]);
  }
- std::fprintf(out,"],\"l0_preview\":[");
+ std::fprintf(out,"],\"protection_probe\":%s,\"protected_color_hash\":\"%llu\",\"full_mask_samples\":%llu,\"partial_mask_samples\":%llu,\"hidden_samples\":%llu,\"protected_samples\":%llu,",
+   protection_probe?"true":"false",(unsigned long long)protected_color_hash,(unsigned long long)full_mask_samples,
+   (unsigned long long)partial_mask_samples,(unsigned long long)hidden_samples,(unsigned long long)protected_samples);
+ std::fprintf(out,"\"master_payload_bytes\":%llu,\"ccg_positions_payload_bytes\":%llu,\"ccg_normals_payload_bytes\":%llu,\"ccg_masks_payload_bytes\":%llu,\"l0_preview\":[",
+   (unsigned long long)master_bytes,(unsigned long long)ccg_positions_bytes,
+   (unsigned long long)ccg_normals_bytes,(unsigned long long)ccg_masks_bytes);
  if(has_color&&!summary){
   MultiresModifierData implicit{};
   for(int corner=0;corner<mesh.corners_num;corner++){
