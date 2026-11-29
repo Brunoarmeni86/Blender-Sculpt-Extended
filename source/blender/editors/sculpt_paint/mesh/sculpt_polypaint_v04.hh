@@ -447,22 +447,28 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   }
  }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{if(topology)return topology->get_neighbors(i,query_topology);SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
  const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
- const bool prepared_weight=smear&&enabled("BLENDER_PP07_AUDIT_SMEAR_V01");
+ const bool cached_root_weight=smear&&enabled("BLENDER_PP07_AUDIT_SMEAR_V01");
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
- auto weight=[&,previous_root=-1,prepared=smear_v03_math::PreparedWeight{},root_position=float3(0)](int i,int j) mutable {if(!smear)return 1.;float3 motion=drag;
-  if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_PINCH)motion=ss.cache->location_symm-position(i);
-  else if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_EXPAND)motion=position(i)-ss.cache->location_symm;
-  if(ss.cache->toggle_settings.invert)motion=-motion;
-  if(prepared_weight){
+ auto weight=[&,previous_root=-1,root_position=float3(0),root_motion=float3(0),root_normal=float3(0)](int i,int j) mutable {
+  if(!smear)return 1.;
+  auto motion_at=[&](const float3 &p){
+   float3 motion=drag;
+   if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_PINCH)motion=ss.cache->location_symm-p;
+   else if(brush.smear_deform_type==BRUSH_SMEAR_DEFORM_EXPAND)motion=p-ss.cache->location_symm;
+   if(ss.cache->toggle_settings.invert)motion=-motion;
+   return motion;
+  };
+  if(cached_root_weight){
    if(previous_root!=i){
-    root_position=position(i);const auto no=normal(i);
-    prepared.prepare({motion.x,motion.y,motion.z},{no.x,no.y,no.z});previous_root=i;
+    root_position=position(i);root_motion=motion_at(root_position);root_normal=normal(i);previous_root=i;
    }
    const auto edge=position(j)-root_position;
-   return prepared({edge.x,edge.y,edge.z});
+   return smear_v03_math::weight({root_motion.x,root_motion.y,root_motion.z},
+       {edge.x,edge.y,edge.z},{root_normal.x,root_normal.y,root_normal.z});
   }
-  const auto edge=position(j)-position(i),no=normal(i);
-  return smear_v03_math::weight({motion.x,motion.y,motion.z},{edge.x,edge.y,edge.z},{no.x,no.y,no.z});};
+  const auto p=position(i),motion=motion_at(p),edge=position(j)-p,no=normal(i);
+  return smear_v03_math::weight({motion.x,motion.y,motion.z},{edge.x,edge.y,edge.z},{no.x,no.y,no.z});
+ };
  float4 wet_next=ss.cache->paint_brush.wet_mix_prev_color;
 
  const float wet_mix=std::clamp(ss.cache->paint_brush.wet_mix,0.f,1.f);
