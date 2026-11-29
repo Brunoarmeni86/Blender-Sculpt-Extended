@@ -23,6 +23,7 @@
  * it requires the undo push to have the same name as the calling operator.
  */
 #include "sculpt_undo.hh"
+#include "sculpt_polypaint_v04_api.hh"
 #include "sculpt_facesets_l0_snapshot_v02.hh"
 #include "sculpt_layer_delta_smooth_v01.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
@@ -5026,6 +5027,30 @@ void geometry_end(Object &ob)
     }
     WM_file_tag_modified();
   }
+}
+
+PP09UndoMemory pp09_undo_memory()
+{
+  PP09UndoMemory result;
+  UndoStack *stack = ED_undo_stack_get();
+  if (!stack) {
+    return result;
+  }
+  for (UndoStep *step = static_cast<UndoStep *>(stack->steps.first); step; step = step->next) {
+    ++result.steps;
+    const size_t bytes = BKE_undosys_step_data_size_get(step);
+    result.stack_bytes = undo_memory_add(result.stack_bytes, bytes);
+    if (step->type != BKE_UNDOSYS_TYPE_SCULPT) {
+      continue;
+    }
+    result.sculpt_bytes = undo_memory_add(result.sculpt_bytes, bytes);
+    const auto &data = reinterpret_cast<const SculptUndoStep *>(step)->data;
+    if (data.color_master_v04) {
+      result.color_master_bytes = undo_memory_add(result.color_master_bytes,
+                                                   data.color_master_v04->memory_bytes());
+    }
+  }
+  return result;
 }
 
 static wmOperatorStatus undo_memory_audit_exec(bContext * /*C*/, wmOperator *op)
