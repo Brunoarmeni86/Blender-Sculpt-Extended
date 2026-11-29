@@ -48,6 +48,9 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  std::fprintf(out,"\"pp08gi_dabs\":%llu,\"pp08h_hits\":%llu,\"pp08h_misses\":%llu,\"pp08i_work_peak\":%llu,\"pp08i_waves\":%llu,\"pp08i_released_bytes\":%llu,",
    (unsigned long long)pp08gi_dabs,(unsigned long long)pp08h_hits,(unsigned long long)pp08h_misses,
    (unsigned long long)pp08i_work_peak,(unsigned long long)pp08i_waves,(unsigned long long)pp08i_released_bytes);
+ std::fprintf(out,"\"pp10_stable_reuses\":%llu,\"pp10_stable_grows\":%llu,\"pp10_stable_evictions\":%llu,\"pp10_prepared_smear_dabs\":%llu,",
+   (unsigned long long)pp10_stable_reuses,(unsigned long long)pp10_stable_grows,
+   (unsigned long long)pp10_stable_evictions,(unsigned long long)pp10_prepared_smear_dabs);
  const char *mem_env=std::getenv("BLENDER_PP09_MEMORY_AUDIT");
  if(mem_env&&std::strcmp(mem_env,"1")==0){
   const auto undo_mem=undo::pp09_undo_memory();
