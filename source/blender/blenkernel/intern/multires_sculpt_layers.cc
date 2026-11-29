@@ -1765,6 +1765,20 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   if (!grid.ids && grid.uniform_id == id) {
     return false;
   }
+  /* A fully selected live grid owns every retained categorical sample.
+   * Keep it uniform instead of allocating and filling a dense ID array.
+   * Partial coverage continues through the original nearest-owner path. */
+  if (std::all_of(factors.begin(), factors.end(),
+                  [&](const float factor) { return factor > threshold; })) {
+    if (grid.ids && std::all_of(grid.ids, grid.ids + grid.totid,
+                               [&](const int value) { return value == id; })) {
+      return false;
+    }
+    MEM_SAFE_DELETE(grid.ids);
+    grid.uniform_id = id;
+    grid.totid = 0;
+    return true;
+  }
   const int stride = (master_side - 1) / (paint_side - 1);
   bool changed = false;
   for (int y = 0; y < master_side; y++) {
