@@ -22,12 +22,12 @@ if (!$Replay) {
     else { $Replay = Join-Path $Root 'test_polypaint_pp05_v4.py' }
 }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
-if (!$Configurations.Count) { $Configurations = if ($CandidateExe) { @('BASE','NEW') } else { @('OFF','ON') } }
+if (!$Configurations.Count) { $Configurations = if ($CandidateExe) { @('BASE','NEW_OFF','NEW') } else { @('OFF','ON') } }
 $required = @($Exe,$Replay,$Fixture)
 if ($CandidateExe) { $required += $CandidateExe }
 if ($CandidateExe -and ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $CandidateExe -Algorithm SHA256).Hash)) { throw 'Baseline and candidate executable are identical' }
 foreach ($mode in $Configurations) {
-    $allowed = if ($CandidateExe) { @('BASE','NEW') } else { @('OFF','ON','RING','SMEAR','COMPACT','PARALLEL','STAGE') }
+    $allowed = if ($CandidateExe) { @('BASE','NEW_OFF','NEW') } else { @('OFF','ON','RING','SMEAR','COMPACT','PARALLEL','STAGE') }
     if ($mode -notin $allowed) { throw "Unknown configuration: $mode" }
 }
 if (($Configurations | Select-Object -Unique).Count -ne $Configurations.Count) { throw 'Duplicate configurations' }
@@ -96,6 +96,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $enabled = switch ($Mode) {
         'ON' { $audit }
         'BASE' { $audit }
+        'NEW_OFF' { $audit }
         'NEW' { $audit }
         'RING' { $audit[0] }
         'SMEAR' { $audit[1] }
@@ -191,14 +192,14 @@ try {
         repetitions = $Repetitions
         profile = [bool]$Profile
         memory_monitoring = (-not [bool]$NoMemory)
-        note = 'Without CandidateExe: OFF vs ON audit flags on V11. With CandidateExe: BASE vs NEW, both full V11 flags ON; NEW also requests PP08 local stencil (requires implementation and counter verification). Profile runs are not latency baselines.'
+        note = 'Without CandidateExe: OFF vs ON audit flags on V11. With CandidateExe: BASE historical V11, NEW_OFF candidate with stencil disabled, NEW candidate with stencil enabled; all full V11 flags ON. NEW requires actual stencil counters for graph runs. Profile runs are not latency baselines.'
     }
     $meta | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runRoot 'manifest.json') -Encoding UTF8
     for ($rep=1; $rep -le $Repetitions; $rep++) {
         $order = @($Configurations)
         if ($rep % 2 -eq 0) { [array]::Reverse($order) }
         foreach ($mode in $order) {
-            $binary = if ($mode -eq 'NEW') { $CandidateExe } else { $Exe }
+            $binary = if ($mode -in @('NEW_OFF','NEW')) { $CandidateExe } else { $Exe }
             Run-PP ("${mode}_${rep}") $binary $mode
         }
     }
@@ -211,12 +212,23 @@ try {
     $snapshotCount = 0
     foreach ($directory in @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)) {
         $phases = @{}
+        $stencilDabs = [int64]0
+        $stencilRoots = [int64]0
+        $stencilBatches = [int64]0
+        $stencilCounterPresent = $false
         foreach ($file in @(Get-ChildItem -LiteralPath $directory.FullName -Filter '*_HR.json' -File)) {
             $prefix = $directory.Name + '_'
             if (!$file.Name.StartsWith($prefix)) { continue }
             $phase = $file.Name.Substring($prefix.Length)
             try {
                 $obj = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+                if ($null -ne $obj.PSObject.Properties['pp08_dabs']) {
+                    $stencilCounterPresent = $true
+                    $stencilDabs = [Math]::Max($stencilDabs,[int64]$obj.pp08_dabs)
+                    $stencilRoots = [Math]::Max($stencilRoots,[int64]$obj.pp08_roots)
+                    $stencilBatches = [Math]::Max($stencilBatches,[int64]$obj.pp08_batches)
+                    if ([int64]$obj.pp08_retained_bytes -gt 8MB) { $mismatches += "$($directory.Name)/${phase}: stencil scratch retention exceeded 8 MiB" }
+                }
                 $fingerprint = [ordered]@{}
                 foreach ($key in $hashKeys) {
                     if ($null -eq $obj.PSObject.Properties[$key]) { throw "Missing field $key" }
@@ -230,6 +242,35 @@ try {
                 $snapshotCount++
             } catch { $mismatches += "$($directory.Name)/${phase}: $($_.Exception.Message)" }
         }
+        if ($directory.Name -like 'NEW_*' -and !$stencilCounterPresent) { $mismatches += "$($directory.Name): missing PP08 counters" }
+        if ($directory.Name -like 'NEW_OFF_*' -and ($stencilDabs -ne 0 -or $stencilRoots -ne 0 -or $stencilBatches -ne 0)) { $mismatches += "$($directory.Name): disabled stencil route unexpectedly active" }
+        if ($directory.Name -match '^NEW_[0-9]+
+        if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
+        if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
+        foreach ($phase in $reference.Keys) {
+            if (!$phases.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: missing" }
+            elseif ($reference[$phase] -cne $phases[$phase]) { $mismatches += "$($directory.Name)/${phase}: fingerprint mismatch" }
+        }
+        foreach ($phase in $phases.Keys) {
+            if (!$reference.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: extra phase" }
+        }
+    }
+    [ordered]@{status=if($mismatches.Count -eq 0){'PASS'}else{'FAIL'}; reference=$referenceName; snapshot_count=$snapshotCount; phases=$reference.Count; mismatches=$mismatches} |
+        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $runRoot 'validation.json') -Encoding UTF8
+    Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath ($runRoot + '.zip')
+    Write-Host "Results: $runRoot.zip"
+    if ($mismatches.Count -ne 0) { throw "HR fingerprint validation failed; see validation.json in $runRoot.zip" }
+    Write-Host "HR fingerprint validation PASS ($snapshotCount snapshots)"
+} catch {
+    $failure = $_
+    [ordered]@{status='FAIL';error=$failure.ToString()} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runRoot 'failure.json') -Encoding UTF8
+    $failedZip = $runRoot + '_FAILED.zip'
+    try { Compress-Archive -Path (Join-Path $runRoot '*') -DestinationPath $failedZip -Force; Write-Host "Failure diagnostics: $failedZip" } catch { Write-Warning "Could not archive failure; logs: $runRoot" }
+    throw $failure
+} finally {
+    foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+}
+ -and $UndoBrush -ne 'PAINT' -and ($stencilDabs -le 0 -or $stencilRoots -le 0 -or $stencilBatches -le 0)) { $mismatches += "$($directory.Name): stencil route not exercised" }
         $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
         if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
         if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
