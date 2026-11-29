@@ -291,6 +291,45 @@ bool calculate_paint_grids(const Influence &influence,int side,Sample sample,
   result.changed+=result.boundary.deltas.size();
   return true;
 }
+/* PP07D: consume factors immediately after a node has calculated them.
+ * Keep only seam and non-resident factors for the existing serial solver.
+ * Callers guarantee each physical grid is visited exactly once per dab.
+ * Resident colors are read-only and no master pixels are written here. */
+template<class FactorAt,class Sample,class Hidden,class Transform,class Influence>
+bool collect_paint_grid(int grid,int side,float strength,bool resident,
+                        FactorAt factor_at,Sample sample,Hidden hidden,Transform transform,
+                        GridPaintResult::Grid &out,Influence &serial)
+{
+  if(grid<0||side<2||side>46340)return false;
+  const int area=side*side;
+  if(grid>(std::numeric_limits<int>::max()-(area-1))/area)return false;
+  const int base=grid*area;
+  out.index=grid;out.samples=0;out.deltas.clear();
+  for(int y=0;y<side;++y)for(int x=0;x<side;++x){
+    const int local=y*side+x;
+    const float raw=factor_at(local);
+    if(raw<=0.f)continue;
+    const float f=std::clamp(raw*strength,0.f,1.f);
+    if(!std::isfinite(f)||f<=0.f)continue;
+    const int i=base+local;
+    if(!resident||x==0||y==0||x==side-1||y==side-1){
+      serial.emplace_back(i,f);continue;
+    }
+    RGBA before,after;
+    if(!sample(local,before))return false;
+    for(float v:before)if(!std::isfinite(v))return false;
+    ++out.samples;
+    if(hidden(local))continue;
+    if(!transform(i,before,f,after))return false;
+    for(float v:after)if(!std::isfinite(v))return false;
+    if(after!=before){
+      RGBA delta;
+      for(int c=0;c<4;++c)delta[c]=after[c]-before[c];
+      out.deltas.emplace_back(local,delta);
+    }
+  }
+  return true;
+}
 /* Physical indices are stable CCG indices. Duplicate closure includes copies
  * outside the captured PBVH nodes, whose missing influence is exactly zero.
  * Source colors are immutable until the caller publishes all staged grids. */
