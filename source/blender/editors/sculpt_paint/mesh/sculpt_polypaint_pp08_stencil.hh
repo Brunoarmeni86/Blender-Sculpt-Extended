@@ -99,9 +99,9 @@ int reduce_root(int i,int side,float factor,bool two_ring,Sample &sample,Hidden 
  * results. The source bound intentionally double-counts overlap with the
  * residual graph. This is conservative, not a unique-sample count.
  * Resident/DirectSample/Hidden/Weight must be safe for immutable reads. */
-template<class Resident,class DirectSample,class Sample,class Duplicates,class Neighbors,
+template<class Influence,class Resident,class DirectSample,class Sample,class Duplicates,class Neighbors,
          class Hidden,class Weight>
-bool calculate(const std::unordered_map<int,float> &influence,int side,int grids,
+bool calculate(const Influence &influence,int side,int grids,
                Resident resident,DirectSample direct_sample,Sample sample,Duplicates duplicates,
                Neighbors neighbors,Hidden hidden,Weight weight,bool two_ring,
                size_t max_source,Result &result,Stats &stats,const GraphExecute &execute,
@@ -141,11 +141,13 @@ bool calculate(const std::unordered_map<int,float> &influence,int side,int grids
     if(x>=margin&&y>=margin&&x<side-margin&&y<side-margin&&resident(i/area)){
       local.roots.push_back({i,std::min(1.f,entry.second)});
     }else{
-      residual.emplace(i,entry.second);
+      if(!residual.emplace(i,entry.second).second)return false;
     }
   }
   if(local.roots.empty())return false;
-  std::sort(local.roots.begin(),local.roots.end(),[](const Root &a,const Root &b){return a.index<b.index;});
+  const auto less=[](const Root &a,const Root &b){return a.index<b.index;};
+  if(!std::is_sorted(local.roots.begin(),local.roots.end(),less))std::sort(local.roots.begin(),local.roots.end(),less);
+  if(std::adjacent_find(local.roots.begin(),local.roots.end(),[](const Root &a,const Root &b){return a.index==b.index;})!=local.roots.end())return false;
   /* One rectangular support bound per touched grid. No full-mesh allocation.
    * Read only the halo that the original graph would actually visit. */
   struct Block { size_t begin,end; };
