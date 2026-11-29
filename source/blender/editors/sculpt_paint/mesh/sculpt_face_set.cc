@@ -478,8 +478,8 @@ static bool hr_create_poll(bContext *C)
   const Object &object = *CTX_data_active_object(C);
   const auto *ss = object.runtime->sculpt_session;
   const auto *tree = bke::object::pbvh_get(object);
-  return (hr_tools_have_master(object) && ss && ss->subdiv_ccg && tree &&
-          tree->type() == bke::pbvh::Type::Grids) || base_face_sets_poll(C);
+  return (!rc10_tools_enabled() && hr_tools_have_master(object) && ss && ss->subdiv_ccg &&
+          tree && tree->type() == bke::pbvh::Type::Grids) || base_face_sets_poll(C);
 }
 
 static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const CreateMode mode)
@@ -506,8 +506,11 @@ static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const Crea
   MultiresModifierData &mmd = *ss.multires_modifier;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const int master_side = (1 << (mmd.sculpt_face_set_level - 1)) + 1;
-  if (key.grid_size < 2 || key.grid_size > master_side ||
-      (master_side - 1) % (key.grid_size - 1) ||
+  if (key.level != mmd.sculpt_face_set_level || key.level != mmd.totlvl) {
+    BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR Create V17");
+    return OPERATOR_CANCELLED;
+  }
+  if (key.grid_size < 2 || key.grid_size != master_side ||
       (!ccg.grid_hidden.is_empty() &&
        (ccg.grid_hidden.size() != ccg.grids_num ||
         ccg.grid_hidden.group_size() != key.grid_area)) ||
@@ -580,7 +583,7 @@ static wmOperatorStatus create_op_exec(bContext *C, wmOperator *op)
   Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
 
   const CreateMode mode = CreateMode(RNA_enum_get(op->ptr, "mode"));
-  if (hr_tools_have_master(object)) {
+  if (!rc10_tools_enabled() && hr_tools_have_master(object)) {
     return hr_create_region(C, op, mode);
   }
   if (!base_face_sets_poll(C)) { return OPERATOR_CANCELLED; }
