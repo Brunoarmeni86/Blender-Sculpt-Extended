@@ -4,7 +4,7 @@ import bpy
 bpy.context.preferences.edit.use_global_undo = True
 bpy.context.preferences.edit.undo_steps = 32
 
-def fixture():
+def fixture(with_materials=False):
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
     bpy.ops.object.select_all(action="SELECT")
@@ -14,6 +14,11 @@ def fixture():
     ids = ob.data.attributes.new(".sculpt_face_set", "INT", "FACE")
     for i, item in enumerate(ids.data):
         item.value = 2 if i == 0 else 1
+    if with_materials:
+        ob.data.materials.append(bpy.data.materials.new("HR Init A"))
+        ob.data.materials.append(bpy.data.materials.new("HR Init B"))
+        for i, face in enumerate(ob.data.polygons):
+            face.material_index = 0 if i == 0 else 1
     mod = ob.modifiers.new("Multires", "MULTIRES")
     for _ in range(2):
         assert bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK") == {"FINISHED"}
@@ -37,3 +42,13 @@ assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set
 assert len(bpy.context.object.data.polygons) > 0
 assert all(v.value == 2 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 print("HR_GROW_SHRINK_SMOKE_PASS", flush=True)
+
+# Two material slots must generate two distinct categorical groups without
+# changing the base geometry. Fresh IDs follow the original face order.
+source = fixture(with_materials=True)
+assert bpy.ops.sculpt.face_sets_init(mode="MATERIALS") == {"FINISHED"}
+assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=3) == {"FINISHED"}
+assert len(bpy.context.object.data.polygons) == 16
+assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
+assert len(source.data.polygons) == 6
+print("HR_INIT_MATERIALS_PASS", flush=True)
