@@ -9,6 +9,7 @@ using color_local_v04::GraphExecute;
 struct Stats {
   size_t roots=0, residual=0, support_bound=0, batches=0, retained_bytes=0;
   size_t work_peak_bytes=0, work_waves=0;
+  size_t stable_reuses=0,stable_grows=0,stable_evictions=0;
 };
 struct Options {
   bool cache=false;
@@ -201,11 +202,12 @@ bool calculate(const Influence &influence,int side,int grids,
    * to powers of two to avoid allocation churn when the brush moves. */
   if(wave_roots&&options.adaptive_wave&&options.stable_wave_capacity){
     constexpr size_t hard_cap=131072;
-    if(local.work.capacity()>hard_cap)std::vector<Work>().swap(local.work);
+    if(local.work.capacity()>hard_cap){std::vector<Work>().swap(local.work);++stats.stable_evictions;}
     const size_t needed=std::min(wave_roots,local.roots.size());
     size_t reservation=1024;
     while(reservation<needed)reservation*=2;
-    if(local.work.capacity()<needed)local.work.reserve(reservation);
+    if(local.work.capacity()<needed){local.work.reserve(reservation);++stats.stable_grows;}
+    else ++stats.stable_reuses;
   }else{
     if(wave_roots&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
     if(wave_roots)local.work.reserve(std::min(wave_roots,local.roots.size()));
