@@ -30,6 +30,7 @@ static uint64_t pp07c_factor_blocked[8]={};
 static uint64_t pp07d_fused_dabs=0,pp07d_interior_samples=0,pp07d_serial_factors=0,pp07d_scratch_reused=0,pp07d_scratch_bytes=0;
 static uint64_t pp07audit_graph_dabs=0,pp07audit_graph_pixels=0,pp07audit_parallel_batches=0,pp07audit_graph_stage_grids=0;
 static uint64_t pp08_dabs=0,pp08_roots=0,pp08_residual=0,pp08_support_bound=0,pp08_batches=0,pp08_fallbacks=0,pp08_retained_bytes=0;
+static uint64_t pp08_factor_stream_dabs=0,pp08_factor_stream_samples=0,pp08_factor_map_fallbacks=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -117,6 +118,24 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!cage&&ccg->positions.size()>std::numeric_limits<int>::max()){
   color_v04_abort("physical_index_range");return;
  }
+ const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
+ const bool pp08_requested=!paint&&!cage&&high_side==low_side&&low_side>=17&&
+     enabled("BLENDER_PP_INTERIOR_NEIGHBORS_V01")&&enabled("BLENDER_PP_DENSE_GRAPH_V01")&&
+     enabled("BLENDER_PP_CONTIGUOUS_SOURCE_V01")&&enabled("BLENDER_PP_GRAPH_DELTA_STREAM_V01")&&
+     enabled("BLENDER_PP07_AUDIT_COMPACT_GRAPH_V01")&&enabled("BLENDER_PP08_LOCAL_STENCIL_V01");
+ bool pp08_stream=pp08_requested;
+ if(pp08_stream){
+  /* Each PBVH grid has a unique owner in this route. If this contract is
+   * not met, preserve the original first-insertion map behavior. */
+  std::unordered_set<int> owners;
+  bool bad_grid=false;
+  const auto nodes=tree.nodes<bke::pbvh::GridsNode>();
+  node_mask.foreach_index([&](int n){for(const int g:nodes[n].grids()){
+   if(g<0||g>=ccg->grids_num){bad_grid=true;continue;}
+   if(!owners.insert(g).second)pp08_stream=false;
+  }});
+  if(bad_grid){color_v04_abort("invalid_grid_owner");return;}
+ }
  const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
  const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
  const char *pp02_env=std::getenv("BLENDER_PP_DIRECT_GRID_V01");
@@ -124,7 +143,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const bool pp02=paint&&!cage&&!adjusted_positions&&pp02_env&&std::strcmp(pp02_env,"1")==0;
  size_t pp02_direct_nodes=0,pp02_copied_nodes=0;
  const char *pp04_env=std::getenv("BLENDER_PP_FACTOR_CACHE_V01");
- const bool pp04=pp01&&pp04_env&&std::strcmp(pp04_env,"1")==0;
+ const bool pp04=(pp01||pp08_stream)&&pp04_env&&std::strcmp(pp04_env,"1")==0;
  static thread_local PP01FactorStream retained_stream;
  PP01FactorStream factor_stream;
  if(pp04)factor_stream.swap(retained_stream);
@@ -195,7 +214,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     const float noise=BLI_hash_int_01(h);if(noise>density)f*=density*noise;
    }
   }
-  if(std::isfinite(f)&&f>0){if(factors_by_index.size()>=limit){refused=true;return;}if(pp01)factor_stream.emplace_back(i,f);else factors_by_index.emplace(i,f);}
+  if(std::isfinite(f)&&f>0){
+   if(pp01||pp08_stream){if(factor_stream.size()>=limit){refused=true;return;}factor_stream.emplace_back(i,f);}
+   else{if(factors_by_index.size()>=limit){refused=true;return;}factors_by_index.emplace(i,f);}
+  }
  };
  if(cage){
   const auto nodes=tree.nodes<bke::pbvh::MeshNode>();
@@ -214,9 +236,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   /* PBVH nodes at high Multires levels can contain far more samples than a
    * normal Paint dab reaches. Start with a bounded table and let broad dabs
    * grow it, instead of clearing tens of thousands of empty buckets each dab. */
-  const size_t initial_factor_capacity=paint&&low_area>=1024 ?
+  const size_t initial_factor_capacity=(paint||pp08_stream)&&low_area>=1024 ?
       std::min<size_t>(reserve_hint,4096) : reserve_hint;
-  if(pp01)factor_stream.reserve(std::min(limit,initial_factor_capacity));
+  if(pp01||pp08_stream)factor_stream.reserve(std::min(limit,initial_factor_capacity));
   else factors_by_index.reserve(std::min(limit,initial_factor_capacity));
   if(diagnostics)reserve_seconds+=BLI_time_now_seconds()-reserve_start;
   const char *parallel_factor_env=std::getenv("BLENDER_PP07B_PARALLEL_FACTORS_V01");
@@ -384,8 +406,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  }
  if(refused){color_v04_abort("local_budget");return;}
  if(diagnostics&&pp02)std::printf("[PP02_DIRECT_GRID] direct=%llu copied=%llu\n",(unsigned long long)pp02_direct_nodes,(unsigned long long)pp02_copied_nodes);
- if(pp01)factor_stream.finalize();
- if(pp01?(factor_stream.empty()&&grid_paint_result.samples==0):factors_by_index.empty())return;
+ if(pp01||pp08_stream)factor_stream.finalize();
+ if((pp01||pp08_stream)?(factor_stream.empty()&&grid_paint_result.samples==0):factors_by_index.empty())return;
+ if(pp08_stream){++pp08_factor_stream_dabs;pp08_factor_stream_samples+=factor_stream.size();}
  if(diagnostics&&pp01)std::printf("[PP01_FACTOR_STREAM] samples=%llu\n",(unsigned long long)factor_stream.size());
  const double collect_end=diagnostics?BLI_time_now_seconds():0.0;
  const CCGKey key=cage?CCGKey{}:BKE_subdiv_ccg_key_top_level(*ccg);
@@ -448,7 +471,6 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    out.append(i-low_side);out.append(i+low_side);out.append(i-1);out.append(i+1);return out;
   }
  }if(cage){Vector<int> ns;for(int v:vert_neighbors_get_mesh(faces,corner_verts,vert_faces,mesh_attributes->hide_poly,i,ns))out.append(v);}else{if(topology)return topology->get_neighbors(i,query_topology);SubdivCCGNeighbors adj;BKE_subdiv_ccg_neighbor_coords_get(*ccg,SubdivCCGCoord::from_index(key,i),true,adj);for(const auto &v:adj.unique())out.append(v.to_index(key));}return out;};
- const auto enabled=[](const char *name){const char *v=std::getenv(name);return v&&std::strcmp(v,"1")==0;};
  const bool cached_root_weight=smear&&enabled("BLENDER_PP07_AUDIT_SMEAR_V01");
  const float3 drag=brush.stroke_method==BRUSH_STROKE_ANCHORED?ss.cache->grab_delta_symm:ss.cache->location_symm-ss.cache->last_location_symm;
  auto weight=[&,previous_root=-1,root_position=float3(0),root_motion=float3(0),root_normal=float3(0)](int i,int j) mutable {
@@ -590,9 +612,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     });
    };
   }
-  const bool stencil=pp05&&compact_graph&&high_side==low_side&&
-      factors_by_index.size()>=4096&&enabled("BLENDER_PP_DENSE_GRAPH_V01")&&
-      enabled("BLENDER_PP08_LOCAL_STENCIL_V01");
+  const bool stencil=pp08_requested&&pp05&&compact_graph&&
+      (pp08_stream?factor_stream.size():factors_by_index.size())>=4096;
   if(stencil){
    const auto resident=[&](int g){
     const auto &grid=mmd->sculpt_color_grids[g];
@@ -610,9 +631,12 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     });
    };
    pp08::Stats stats;
-   calculated=pp08::calculate(factors_by_index,low_side,ccg->grids_num,
-       resident,direct_sample,sample,duplicates,neighbors,hidden,weight,smear,limit,result,stats,
-       stencil_execute,true,execute);
+   const auto calculate_stencil=[&](const auto &influence){
+    return pp08::calculate(influence,low_side,ccg->grids_num,
+        resident,direct_sample,sample,duplicates,neighbors,hidden,weight,smear,limit,result,stats,
+        stencil_execute,true,execute);
+   };
+   calculated=pp08_stream?calculate_stencil(factor_stream):calculate_stencil(factors_by_index);
    /* Conservative support accounting must not turn a valid V11 dab into a
     * stage-budget rejection. Bound staged pixels by full changed grids,
     * and retry the original entire dab if the bound is too large. */
@@ -638,8 +662,15 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     ++pp08_fallbacks;result=color_local_v04::Result{};
    }
   }
-  if(!calculated)calculated=color_local_v04::calculate(
+  if(!calculated){
+   if(pp08_stream){
+    ++pp08_factor_map_fallbacks;
+    factors_by_index.reserve(factor_stream.size());
+    for(const auto &entry:factor_stream)factors_by_index.emplace(entry.first,entry.second);
+   }
+   calculated=color_local_v04::calculate(
     factors_by_index,sample,duplicates,neighbors,hidden,result,weight,smear,limit,{},true,graph_stream,compact_graph,execute);
+  }
   if(calculated){
    if(compact_graph){++pp07audit_graph_dabs;pp07audit_graph_pixels+=result.compact_deltas.size();}
    pp07audit_parallel_batches+=result.parallel_batches;
