@@ -252,6 +252,9 @@ try {
         $giWaves = [int64]0
         $giPeak = [int64]0
         $giReleased = [int64]0
+        $stableReuses = [int64]0
+        $stableGrows = [int64]0
+        $preparedDabs = [int64]0
         foreach ($file in @(Get-ChildItem -LiteralPath $directory.FullName -Filter '*_HR.json' -File)) {
             $prefix = $directory.Name + '_'
             if (!$file.Name.StartsWith($prefix)) { continue }
@@ -276,6 +279,14 @@ try {
                     $giWaves = [Math]::Max($giWaves,[int64]$obj.pp08i_waves)
                     $giPeak = [Math]::Max($giPeak,[int64]$obj.pp08i_work_peak)
                     $giReleased = [Math]::Max($giReleased,[int64]$obj.pp08i_released_bytes)
+                }
+                if ($directory.Name -notlike 'BASE_*') {
+                    foreach ($key in @('pp10_stable_reuses','pp10_stable_grows','pp10_stable_evictions','pp10_prepared_smear_dabs')) {
+                        if ($null -eq $obj.PSObject.Properties[$key]) { throw "Missing PP10 counter $key" }
+                    }
+                    $stableReuses = [Math]::Max($stableReuses,[int64]$obj.pp10_stable_reuses)
+                    $stableGrows = [Math]::Max($stableGrows,[int64]$obj.pp10_stable_grows)
+                    $preparedDabs = [Math]::Max($preparedDabs,[int64]$obj.pp10_prepared_smear_dabs)
                 }
                 if ($Protection -and $directory.Name -notlike 'BASE_*') {
                     if (!$obj.protection_probe -or $obj.full_mask_samples -le 0 -or $obj.partial_mask_samples -le 0 -or $obj.hidden_samples -le 0 -or $obj.protected_samples -le 0) { throw "Missing actual protection coverage" }
@@ -324,6 +335,14 @@ try {
             if ($variant -in @('RELEASE','NEW') -and $giReleased -le 0) { $mismatches += "$($directory.Name): release not exercised" }
             $waveLimit = switch ($variant) { 'WAVE8' {8192} 'NEW' {8192} 'WAVE32' {32768} 'WAVE128' {131072} 'ADAPTIVE' {131072} 'ADAPTIVE_REUSE' {131072} 'CACHE_REUSE' {131072} 'PP10_COMBINED' {131072} default {0} }
             if ($waveLimit -gt 0 -and ($giPeak -le 0 -or $giPeak -gt ($waveLimit * 20))) { $mismatches += "$($directory.Name): wave capacity outside expected bound" }
+        }
+        if ($variant -ne 'BASE') {
+            if ($variant -in @('ADAPTIVE_REUSE','CACHE_REUSE','PP10_COMBINED') -and $UndoBrush -ne 'PAINT') {
+                if ($stableReuses -le 0) { $mismatches += "$($directory.Name): adaptive capacity reuse not exercised" }
+            } elseif ($stableReuses -ne 0 -or $stableGrows -ne 0) { $mismatches += "$($directory.Name): unexpected adaptive reuse activity" }
+            if ($variant -in @('SMEAR_PREPARED','PP10_COMBINED') -and (!$UndoBrush -or $UndoBrush -eq 'SMEAR')) {
+                if ($preparedDabs -le 0) { $mismatches += "$($directory.Name): prepared Smear not exercised" }
+            } elseif ($preparedDabs -ne 0) { $mismatches += "$($directory.Name): unexpected prepared Smear activity" }
         }
         $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
         if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases"; if ($phases.Count -eq 0) { continue } }
