@@ -161,9 +161,9 @@ static wmOperatorStatus hr_extract_execute_v05(bContext *C, wmOperator *op,
     BKE_report(op->reports, RPT_ERROR, "Commit pending sculpt geometry before HR extraction");
     return OPERATOR_CANCELLED;
   }
-  if (ccg.dirty.hidden) {
+  if (ccg.dirty.hidden && ccg.dirty.coords) {
     BKE_report(op->reports, RPT_ERROR,
-               "Pending visibility must be flushed before HR extraction; V05 will not recompose geometric layers");
+               "Commit pending geometry before extracting after a visibility change");
     return OPERATOR_CANCELLED;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
@@ -216,6 +216,14 @@ static wmOperatorStatus hr_extract_execute_v05(bContext *C, wmOperator *op,
       [&](const int i) { return math::transform_point(world, ccg.positions[i]); }, extracted);
   if (error) {
     BKE_report(op->reports, RPT_ERROR, error);
+    return OPERATOR_CANCELLED;
+  }
+  /* Stage the complete extraction first. Empty/oversized selections must
+   * not publish pending data. This publication leaves live CCG positions,
+   * visibility and layer deltas untouched; no geometric reshape. */
+  if (ccg.dirty.hidden && !multires_flush_visibility_for_extract(source)) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot safely publish pending visibility; use the highest Sculpt Level and commit pending geometry");
     return OPERATOR_CANCELLED;
   }
   const int vertices_num = int(extracted.positions.size());
