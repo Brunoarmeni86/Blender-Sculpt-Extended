@@ -22,6 +22,7 @@
 
 #include "editors/sculpt_paint/mesh/mesh_brush_common.hh"
 #include "editors/sculpt_paint/mesh/paint_mask.hh"
+#include "editors/sculpt_paint/mesh/sculpt_mask_direct_v01_math.hh"
 #include "editors/sculpt_paint/mesh/sculpt_automask.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
 
@@ -155,9 +156,7 @@ static void calc_grids(const Depsgraph &depsgraph,
       MutableSpan<float> values = masks.slice(bke::ccg::grid_range(key, grids[g]));
       const Span<float> grid_factors = factors.slice(g * key.grid_area, key.grid_area);
       for (const int i : values.index_range()) {
-        const float current = strength > 0.0f ? 1.0f - values[i] : values[i];
-        values[i] += grid_factors[i] * current * strength;
-        values[i] = std::clamp(values[i], 0.0f, 1.0f);
+        values[i] = mask_direct_v01::apply(values[i], grid_factors[i], strength);
       }
     }
     return;
