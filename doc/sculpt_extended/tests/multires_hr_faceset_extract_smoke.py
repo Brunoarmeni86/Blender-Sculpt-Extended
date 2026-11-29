@@ -19,6 +19,10 @@ print("HR_FACESET_SUBDIVIDED", flush=True)
 assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
 print("HR_FACESET_PREPARED", flush=True)
 assert bpy.ops.ed.undo_push(message="Before HR extraction") == {"FINISHED"}
+# New default is uncapped by user limits, while the native mesh index guard remains.
+props = bpy.ops.sculpt.multires_hr_extract_v05.get_rna_type().properties
+assert props["max_vertices"].default == 0
+assert props["max_faces"].default == 0
 result = bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=2)
 assert result == {"FINISHED"}, result
 extracted = [ob for ob in bpy.data.objects if ob != source and ob.type == "MESH"]
