@@ -66,3 +66,34 @@ assert len(bpy.context.object.data.polygons) == 16
 assert all(v.value == 3 for v in bpy.context.object.data.attributes[".sculpt_face_set"].data)
 assert len(source.data.polygons) == 6
 print("HR_INIT_SHARP_EDGES_PASS", flush=True)
+
+
+# Compare the explicit expansion against the existing synchronous Grow step
+# on independent identical fixtures. Extraction provides a native observable
+# of the selected HR quads, including their geometry.
+def extracted_signature(mode, **kwargs):
+    source = fixture()
+    before = tuple(tuple(v.co) for v in source.data.vertices)
+    assert bpy.ops.sculpt.face_set_edit(mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
+    assert tuple(tuple(v.co) for v in source.data.vertices) == before
+    assert bpy.ops.sculpt.multires_hr_extract_v05(source="FACE_SET", active_face_set=2) == {"FINISHED"}
+    mesh = bpy.context.object.data
+    quads = []
+    for face in mesh.polygons:
+        quads.append(tuple(sorted(tuple(round(float(c), 6) for c in mesh.vertices[v].co)
+                                  for v in face.vertices)))
+    assert all(v.value == 2 for v in mesh.attributes[".sculpt_face_set"].data)
+    return tuple(sorted(quads))
+
+grow = extracted_signature("GROW")
+expand_one = extracted_signature("EXPAND_TOPOLOGY_HR", expand_steps=1)
+assert grow == expand_one
+expand_two = extracted_signature("EXPAND_TOPOLOGY_HR", expand_steps=2)
+assert set(expand_one).issubset(set(expand_two))
+assert extracted_signature("EXPAND_CURVATURE_HR", expand_steps=2,
+                           expand_max_angle=180.0) == expand_two
+limited = extracted_signature("EXPAND_CURVATURE_HR", expand_steps=2, expand_max_angle=20.0)
+assert set(limited).issubset(set(expand_two))
+smooth = extracted_signature("SMOOTH_BOUNDARY_HR")
+assert smooth
+print("HR_EXPAND_SMOOTH_PASS", len(expand_one), len(expand_two), len(limited), len(smooth), flush=True)
