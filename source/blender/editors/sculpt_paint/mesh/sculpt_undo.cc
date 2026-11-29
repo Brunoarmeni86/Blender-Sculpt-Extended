@@ -25,6 +25,7 @@
 #include "sculpt_undo.hh"
 #include "sculpt_polypaint_v04_api.hh"
 #include "sculpt_facesets_l0_snapshot_v02.hh"
+#include "sculpt_facesets_grid_undo_v17.hh"
 #include "sculpt_layer_delta_smooth_v01.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
 #include "BKE_modifier.hh"
@@ -164,24 +165,14 @@ namespace ed::sculpt_paint::undo {
 /* FS17: preserve the retained master's uniform/dense representation.
  * Ownership is exclusive: the snapshot copies dense input once and exchanges
  * descriptors with the live master on Undo/Redo, without allocating. */
-struct FaceSetGridUndoV17 {
-  std::vector<MultiresFaceSetGrid> grids;
-  FaceSetGridUndoV17() = default;
-  FaceSetGridUndoV17(const FaceSetGridUndoV17 &) = delete;
-  FaceSetGridUndoV17 &operator=(const FaceSetGridUndoV17 &) = delete;
-  ~FaceSetGridUndoV17()
+struct FaceSetGridAllocationV17 {
+  static int *allocate(const int count)
   {
-    for (auto &grid : grids) { MEM_SAFE_DELETE(grid.ids); }
+    return MEM_new_array_uninitialized<int>(count, "HR compact Face Set Undo");
   }
-  size_t memory_bytes() const
-  {
-    size_t bytes = sizeof(*this) + grids.capacity() * sizeof(MultiresFaceSetGrid);
-    for (const auto &grid : grids) {
-      if (grid.ids) { bytes += size_t(grid.totid) * sizeof(int); }
-    }
-    return bytes;
-  }
+  static void free(int *ids) { MEM_delete(ids); }
 };
+using FaceSetGridUndoV17 = FaceSetGridSnapshotV17<MultiresFaceSetGrid, FaceSetGridAllocationV17>;
 
 struct Node {
   Array<float3, 0> position;
@@ -1450,7 +1441,7 @@ static bool restore_face_sets_grids(Object &object, Node &unode)
           (grid.ids ? grid.totid != area : grid.totid != 0)) { return false; }
     }
     for (const int i : unode.grids.index_range()) {
-      std::swap(saved[i], mmd->sculpt_face_set_grids[unode.grids[i]]);
+      unode.grid_face_sets_v17->exchange(i, mmd->sculpt_face_set_grids[unode.grids[i]]);
     }
     return !saved.empty();
   }
@@ -3717,13 +3708,7 @@ static void fill_node_data_grids(const Object &object,
             snapshot->grids.resize(unode.grids.size());
             for (const int i : unode.grids.index_range()) {
               const auto &stored = mmd->sculpt_face_set_grids[unode.grids[i]];
-              auto &saved = snapshot->grids[i];
-              saved = stored;
-              saved.ids = nullptr;
-              if (stored.ids) {
-                saved.ids = MEM_new_array_uninitialized<int>(master_area, "HR compact Face Set Undo");
-                std::copy_n(stored.ids, master_area, saved.ids);
-              }
+              snapshot->capture(i, stored);
             }
             unode.grid_face_sets_v17 = std::move(snapshot);
             break;
