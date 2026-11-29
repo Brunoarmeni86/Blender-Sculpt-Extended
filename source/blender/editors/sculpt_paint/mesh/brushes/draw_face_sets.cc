@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <atomic>
 #include "BKE_modifier.hh"
 #include "MEM_guardedalloc.h"
 #include <variant>
@@ -261,6 +262,16 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
   face_sets.finish();
 }
 
+static bool facesets_audit_enabled()
+{
+  const char *flag = std::getenv("BLENDER_FACESETS_AUDIT_V01");
+  return flag && flag[0] == '1' && flag[1] == '\0';
+}
+
+struct GridWriteAudit {
+  std::atomic<int64_t> grids{0}, selected_samples{0}, changed_grids{0};
+};
+
 struct GridLocalData {
   Vector<int> face_indices;
   Vector<float3> positions;
@@ -275,7 +286,8 @@ static void calc_grids(const Depsgraph &depsgraph,
                        const int face_set_id,
                        const bke::pbvh::GridsNode &node,
                        GridLocalData &tls,
-                       const MutableSpan<int> face_sets)
+                       const MutableSpan<int> face_sets,
+                       GridWriteAudit *audit)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   const StrokeCache &cache = *ss.cache;
@@ -306,10 +318,23 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   if (use_high_resolution_face_sets(object)) {
     const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+    int64_t selected = 0, changed_grids = 0;
     for (const int i : grids.index_range()) {
-      bke::multires_layers::faceset_paint_grid(
+      const auto grid_factors = factors.slice(bke::ccg::grid_range(key, i));
+      if (audit) {
+        for (const float factor : grid_factors) {
+          selected += factor > face_set::FACE_SET_MIN_FADE;
+        }
+      }
+      const bool changed = bke::multires_layers::faceset_paint_grid(
           *ss.multires_modifier, grids[i], key.grid_size,
-          factors.slice(bke::ccg::grid_range(key, i)), face_set::FACE_SET_MIN_FADE, face_set_id);
+          grid_factors, face_set::FACE_SET_MIN_FADE, face_set_id);
+      changed_grids += changed;
+    }
+    if (audit) {
+      audit->grids.fetch_add(grids.size(), std::memory_order_relaxed);
+      audit->selected_samples.fetch_add(selected, std::memory_order_relaxed);
+      audit->changed_grids.fetch_add(changed_grids, std::memory_order_relaxed);
     }
     return;
   }
@@ -334,6 +359,8 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
    * that attribute during an HR stroke can invalidate the evaluated mesh and
    * make a freshly painted grid disappear on the next level evaluation. */
   const bool high_resolution = use_high_resolution_face_sets(object);
+  GridWriteAudit audit;
+  const bool audit_on = facesets_audit_enabled();
   const auto paint_nodes = [&](const MutableSpan<int> base_face_sets) {
     threading::EnumerableThreadSpecific<GridLocalData> all_tls;
     MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -347,7 +374,8 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
                      ss.cache->paint_face_set,
                      nodes[i],
                      tls,
-                     base_face_sets);
+                     base_face_sets,
+                     audit_on ? &audit : nullptr);
         },
         exec_mode::grain_size(1));
   };
@@ -361,6 +389,16 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
     face_sets.finish();
   }
   pbvh.tag_face_sets_changed(node_mask);
+  if (audit_on) {
+    std::printf("[FACESETS_AUDIT_V01] route=%s id=%d nodes_tagged=%lld grids=%lld "
+                "selected_live_samples=%lld changed_master_grids=%lld\n",
+                high_resolution ? "HR" : "BASE", ss.cache->paint_face_set,
+                static_cast<long long>(node_mask.size()),
+                static_cast<long long>(audit.grids.load(std::memory_order_relaxed)),
+                static_cast<long long>(audit.selected_samples.load(std::memory_order_relaxed)),
+                static_cast<long long>(audit.changed_grids.load(std::memory_order_relaxed)));
+    std::fflush(stdout);
+  }
 }
 struct BMeshLocalData {
   Vector<float3> positions;
@@ -514,6 +552,14 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
           bke::multires_layers::faceset_next_available_id(
               *(rc_l0?rc_mmd:object.runtime->sculpt_session->multires_modifier), 2) :
           face_set::find_next_available_id(object);
+    }
+    if (facesets_audit_enabled()) {
+      const auto &session = *object.runtime->sculpt_session;
+      std::printf("[FACESETS_AUDIT_V01] stroke_start hr=%d rc_l0=%d id=%d sculpt_level=%d master_level=%d\n",
+                  int(high_resolution), int(rc_l0), session.cache->paint_face_set,
+                  session.multires_modifier ? int(session.multires_modifier->sculptlvl) : -1,
+                  session.multires_modifier ? int(session.multires_modifier->sculpt_face_set_level) : -1);
+      std::fflush(stdout);
     }
     if (object.runtime->sculpt_session->cache->paint_face_set <= 0) {
       return;
