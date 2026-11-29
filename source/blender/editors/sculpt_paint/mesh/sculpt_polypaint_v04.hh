@@ -25,6 +25,7 @@ static uint64_t pp07b_grid_dabs=0,pp07b_factor_dabs=0,pp07b_stage_grids=0;
 static uint64_t pp07b_undo_indices=0,pp07b_sparse_publish_grids=0,pp07b_dirty_nodes=0;
 static uint64_t pp07c_direct_grids=0,pp07c_direct_pixels=0,pp07c_adaptive_small_dabs=0;
 static uint64_t pp07c_factor_blocked[8]={};
+static uint64_t pp07d_fused_dabs=0,pp07d_interior_samples=0,pp07d_serial_factors=0,pp07d_scratch_reused=0,pp07d_scratch_bytes=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -143,6 +144,19 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  auto position=[&](int i)->float3{return cage?mesh_positions[i]:ccg->positions[i];};
  auto normal=[&](int i)->float3{return cage?mesh_normals[i]:ccg->normals[i];};
  const float density=std::clamp(ss.cache->paint_brush.density,0.f,1.f);
+ float3 primary=ss.cache->toggle_settings.invert?BKE_brush_secondary_color_get(&sd.paint,&brush):BKE_brush_color_get(&sd.paint,&brush);
+ const float paint_alpha=BKE_brush_alpha_get(&sd.paint,&brush)*ss.cache->paint_brush.flow;
+ const IMB_BlendMode paint_blend=IMB_BlendMode(brush.blend);
+ const auto paint_transform=[&](int,const V04RGBA &before,float factor,V04RGBA &after){
+  const float alpha=std::clamp(factor*paint_alpha,0.f,1.f);
+  const float source[4]={primary.x*alpha,primary.y*alpha,primary.z*alpha,alpha};
+  if(paint_blend==IMB_BLEND_MIX)blend_color_mix_float(after.data(),before.data(),source);
+  else IMB_blend_color_float(after.data(),before.data(),source,paint_blend);
+  for(float &value:after)value=std::clamp(value,0.f,1.f);
+  return true;
+ };
+ color_local_v04::GridPaintResult grid_paint_result;
+ bool fused_grid_paint=false;
  auto collect=[&](int i,float factor){
   float f=std::clamp(factor*strength,0.f,1.f);
   if(cage&&f>0){
@@ -216,11 +230,28 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
        blocked,(long long)node_mask.size(),(unsigned long long)reserve_hint,double(density),int(brush.curve_distance_falloff_preset));
   }
   const bool parallel_factors=factor_requested&&blocked==0;
+  const char *fused_env=std::getenv("BLENDER_PP07D_FUSED_V01");
+  const char *scratch_env=std::getenv("BLENDER_PP07D_WORKER_SCRATCH_V01");
+  const char *compact_env=std::getenv("BLENDER_PP07_PAINT_DELTA_V01");
+  fused_grid_paint=parallel_factors&&high_side==low_side&&paint_blend==IMB_BLEND_MIX&&
+     compact_env&&std::strcmp(compact_env,"1")==0&&fused_env&&std::strcmp(fused_env,"1")==0;
+  if(fused_grid_paint){
+   std::unordered_set<int> owners;
+   node_mask.foreach_index([&](int n){for(const int g:nodes[n].grids()){
+    if(g<0||g>=ccg->grids_num||!owners.insert(g).second)fused_grid_paint=false;
+   }});
+  }
   if(parallel_factors){
    const double start=diagnostics?BLI_time_now_seconds():0.0;
    std::vector<int> work;
    work.reserve(node_mask.size());
    node_mask.foreach_index([&](int n){work.push_back(n);});
+   struct FactorScratch { Vector<float3> co;Vector<float> factors,distances; };
+   static thread_local std::array<FactorScratch,8> retained_scratch;
+   std::array<FactorScratch,8> temporary_scratch;
+   const bool reuse_scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
+   auto &scratch=reuse_scratch?retained_scratch:temporary_scratch;
+   if(reuse_scratch&&scratch[0].factors.capacity()>0)++pp07d_scratch_reused;
    /* Keep at most eight node scratch sets live; preserve node and sample order
     * on merge, including first-insertion semantics of factor_stream.finalize. */
    for(size_t begin=0;begin<work.size();){
@@ -233,11 +264,13 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
      bytes+=cost;++end;
     }
     if(refused)break;
-    std::vector<PP01FactorStream> local(end-begin);
+    struct Partial { PP01FactorStream serial;std::vector<color_local_v04::GridPaintResult::Grid> grids;bool ok=true; };
+    std::vector<Partial> local(end-begin);
     threading::parallel_for(IndexRange(int64_t(local.size())),1,[&](const IndexRange range){
      for(const int64_t k:range){
       const int n=work[begin+size_t(k)];const auto grids=nodes[n].grids();
-      Vector<float3> local_co;Vector<float> local_factors,local_distances;
+      auto &buf=scratch[size_t(k)];
+      auto &local_co=buf.co;auto &local_factors=buf.factors;auto &local_distances=buf.distances;
       bool contiguous=pp02&&!grids.is_empty();
       if(contiguous){
        const int64_t first=grids[0];
@@ -248,12 +281,24 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
       if(contiguous)co=Span<float3>(ccg->positions).slice(int64_t(grids[0])*low_area,int64_t(grids.size())*low_area);
       else co=gather_grids_positions(*ccg,grids,local_co);
       calc_factors_common_grids(depsgraph,brush,ob,co,nodes[n],local_factors,local_distances);
-      auto &stream=local[size_t(k)];
+      auto &partial=local[size_t(k)];auto &stream=partial.serial;
       stream.reserve(std::min<size_t>(size_t(co.size()),4096));
       int offset=0;
       for(const int grid:grids){
        const int base=grid*low_area;
-       for(int pixel=0;pixel<low_area;++pixel){
+       if(fused_grid_paint){
+        const auto &master=mmd->sculpt_color_grids[grid];
+        const bool resident=master.colors&&master.level==master_level&&master.totcolor==high_area;
+        color_local_v04::GridPaintResult::Grid output;
+        auto get_factor=[&](int pixel){return local_factors[offset+pixel];};
+        auto get_color=[&](int pixel,V04RGBA &rgba){std::memcpy(rgba.data(),master.colors[pixel],sizeof(float[4]));return true;};
+        auto is_hidden=[&](int pixel){return !ccg->grid_hidden.is_empty()&&bool(ccg->grid_hidden[grid][pixel]);};
+        if(!color_local_v04::collect_paint_grid(grid,low_side,strength,resident,get_factor,get_color,is_hidden,paint_transform,output,stream)){
+         partial.ok=false;break;
+        }
+        if(output.samples)partial.grids.push_back(std::move(output));
+       }
+       else for(int pixel=0;pixel<low_area;++pixel){
         const float factor=local_factors[offset+pixel];
         if(factor<=0.f)continue;
         const float f=std::clamp(factor*strength,0.f,1.f);
@@ -263,8 +308,26 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
       }
      }
     });
-    for(auto &stream:local)factor_stream.insert(factor_stream.end(),stream.begin(),stream.end());
+    for(auto &partial:local){
+     if(!partial.ok){refused=true;break;}
+     factor_stream.insert(factor_stream.end(),partial.serial.begin(),partial.serial.end());
+     for(auto &g:partial.grids){
+      grid_paint_result.samples+=g.samples;grid_paint_result.groups+=g.samples;
+      grid_paint_result.changed+=g.deltas.size();
+      if(!g.deltas.empty())grid_paint_result.grids.push_back(std::move(g));
+     }
+    }
+    if(refused)break;
     begin=end;
+   }
+   if(reuse_scratch){
+    uint64_t retained=0;
+    for(auto &buf:scratch){
+     const uint64_t bytes=uint64_t(buf.co.capacity())*sizeof(float3)+uint64_t(buf.factors.capacity()+buf.distances.capacity())*sizeof(float);
+     if(bytes>2ull*1024*1024){buf.co.clear_and_shrink();buf.factors.clear_and_shrink();buf.distances.clear_and_shrink();}
+     else retained+=bytes;
+    }
+    pp07d_scratch_bytes=retained;
    }
    if(!refused)++pp07b_factor_dabs;
    if(diagnostics)factor_seconds+=BLI_time_now_seconds()-start;
@@ -308,7 +371,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(refused){color_v04_abort("local_budget");return;}
  if(diagnostics&&pp02)std::printf("[PP02_DIRECT_GRID] direct=%llu copied=%llu\n",(unsigned long long)pp02_direct_nodes,(unsigned long long)pp02_copied_nodes);
  if(pp01)factor_stream.finalize();
- if(pp01?factor_stream.empty():factors_by_index.empty())return;
+ if(pp01?(factor_stream.empty()&&grid_paint_result.samples==0):factors_by_index.empty())return;
  if(diagnostics&&pp01)std::printf("[PP01_FACTOR_STREAM] samples=%llu\n",(unsigned long long)factor_stream.size());
  const double collect_end=diagnostics?BLI_time_now_seconds():0.0;
  const CCGKey key=cage?CCGKey{}:BKE_subdiv_ccg_key_top_level(*ccg);
@@ -377,7 +440,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(ss.cache->toggle_settings.invert)motion=-motion;const auto edge=position(j)-position(i),no=normal(i);
   return smear_v03_math::weight({motion.x,motion.y,motion.z},{edge.x,edge.y,edge.z},{no.x,no.y,no.z});};
  float4 wet_next=ss.cache->paint_brush.wet_mix_prev_color;
- float3 primary=ss.cache->toggle_settings.invert?BKE_brush_secondary_color_get(&sd.paint,&brush):BKE_brush_color_get(&sd.paint,&brush);
+
  const float wet_mix=std::clamp(ss.cache->paint_brush.wet_mix,0.f,1.f);
  if(paint&&wet_mix>0){
   wet_v04c::Sample wet_sample;
@@ -405,16 +468,6 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   }
  }
 
- const float paint_alpha=BKE_brush_alpha_get(&sd.paint,&brush)*ss.cache->paint_brush.flow;
- const IMB_BlendMode paint_blend=IMB_BlendMode(brush.blend);
- const auto paint_transform=[&](int,const V04RGBA &before,float factor,V04RGBA &after){
-  const float alpha=std::clamp(factor*paint_alpha,0.f,1.f);
-  const float source[4]={primary.x*alpha,primary.y*alpha,primary.z*alpha,alpha};
-  if(paint_blend==IMB_BLEND_MIX)blend_color_mix_float(after.data(),before.data(),source);
-  else IMB_blend_color_float(after.data(),before.data(),source,paint_blend);
-  for(float &value:after)value=std::clamp(value,0.f,1.f);
-  return true;
- };
  const char *stream_env=std::getenv("BLENDER_PP_GRAPH_DELTA_STREAM_V01");
  const char *contiguous_env=std::getenv("BLENDER_PP_CONTIGUOUS_SOURCE_V01");
  const bool graph_stream=!paint&&!cage&&stream_env&&std::strcmp(stream_env,"1")==0&&
@@ -425,7 +478,6 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const bool compact_paint=paint&&!cage&&paint_delta_env&&std::strcmp(paint_delta_env,"1")==0;
  color_local_v04::Result result;
  color_local_v04::PaintResult paint_result;
- color_local_v04::GridPaintResult grid_paint_result;
  bool grid_paint=false;
  bool calculated=false;
  if(paint){
@@ -446,8 +498,20 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    }
   }
   const char *grid_env=std::getenv("BLENDER_PP07B_GRID_PAINT_V01");
-  grid_paint=parallel_paint&&grid_env&&std::strcmp(grid_env,"1")==0;
-  if(grid_paint){
+  grid_paint=fused_grid_paint||(parallel_paint&&grid_env&&std::strcmp(grid_env,"1")==0);
+  if(fused_grid_paint){
+   const size_t interior=grid_paint_result.samples;
+   calculated=color_local_v04::calculate_paint(factor_stream,sample,duplicates,hidden,
+       grid_paint_result.boundary,limit-interior,paint_transform,true);
+   if(calculated){
+    grid_paint_result.samples+=grid_paint_result.boundary.samples;
+    grid_paint_result.groups+=grid_paint_result.boundary.groups;
+    grid_paint_result.changed+=grid_paint_result.boundary.deltas.size();
+    ++pp07d_fused_dabs;pp07d_interior_samples+=interior;pp07d_serial_factors+=factor_stream.size();
+    ++pp07_parallel_dabs;++pp07b_grid_dabs;
+   }
+  }
+  else if(grid_paint){
    const auto grid_sample=[&](int g,int local,V04RGBA &rgba){
     std::memcpy(rgba.data(),mmd->sculpt_color_grids[g].colors[local],sizeof(float[4]));return true;
    };
