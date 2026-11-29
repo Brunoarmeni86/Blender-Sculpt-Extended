@@ -566,13 +566,13 @@ int main(){
         }
       }
       /* PP09 isolated options, exact per-index output. */
-      for(size_t wave:{size_t(0),size_t(8192),size_t(32768),size_t(131072),size_t(1)}){
+      for(size_t wave:{size_t(0),size_t(8192),size_t(32768),size_t(131072),size_t(1),size_t(2)}){
         for(int variant=0;variant<4;++variant){
-          pp08::Options options{bool(variant&1),wave==1?size_t(0):wave,bool(variant&2),wave==1};
+          pp08::Options options{bool(variant&1),wave<=2?size_t(0):wave,bool(variant&2),wave==1||wave==2,wave==2};
           Result isolated;pp08::Stats isolated_stats;
           if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
-                              weight,two_ring,max_source,isolated,isolated_stats,parallel,false,parallel,false,&options))return 101;
-          if(wave&&isolated_stats.work_peak_bytes>(wave==1?size_t(131072):wave)*sizeof(pp08::Work))return 102;
+                              weight,two_ring,max_source,isolated,isolated_stats,parallel,wave==2,parallel,false,&options))return 101;
+          if(wave&&isolated_stats.work_peak_bytes>(wave<=2?size_t(131072):wave)*sizeof(pp08::Work))return 102;
           if(!options.cache&&(isolated.pp08h_neighbor_hits||isolated.pp08h_neighbor_misses))return 103;
           std::sort(isolated.compact_deltas.begin(),isolated.compact_deltas.end(),less);
           if(isolated.compact_deltas.size()!=reference.compact_deltas.size())return 104;
