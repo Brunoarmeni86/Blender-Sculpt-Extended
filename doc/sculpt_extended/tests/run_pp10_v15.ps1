@@ -27,12 +27,12 @@ if (!$Replay) {
     else { $Replay = Join-Path $Root 'test_polypaint_pp05_v4.py' }
 }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
-if (!$Configurations.Count) { $Configurations = @('NEW_OFF','CACHE','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE') }
+if (!$Configurations.Count) { $Configurations = @('NEW_OFF','CACHE','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE','SMEAR_PREPARED','PP10_COMBINED') }
 $required = @($Exe,$Replay,$Fixture)
 if ($CandidateExe) { $required += $CandidateExe }
 if ($CandidateExe -and ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $CandidateExe -Algorithm SHA256).Hash)) { throw 'Baseline and candidate executable are identical' }
 foreach ($mode in $Configurations) {
-    $allowed = @('BASE','NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE','DELTA','RELEASE','NEW')
+    $allowed = @('BASE','NEW_OFF','CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE','SMEAR_PREPARED','PP10_COMBINED','DELTA','RELEASE','NEW')
     if ($mode -notin $allowed) { throw "Unknown configuration: $mode" }
 }
 if (($Configurations | Select-Object -Unique).Count -ne $Configurations.Count) { throw 'Duplicate configurations' }
@@ -93,13 +93,13 @@ $audit = @(
     'BLENDER_PP07_AUDIT_GRAPH_PARALLEL_V01',
     'BLENDER_PP07_AUDIT_GRAPH_STAGE_V01'
 )
-$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT')
+$envNames = $fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('PP_AUDIT_BRUSH','BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS','BLENDER_SCULPT_POLYPAINT_WORK_MB','BLENDER_PP08_LOCAL_STENCIL_V01','BLENDER_PP08_GI_V01','BLENDER_PP08_PROTECTION_PROBE','PP08_REQUIRE_PROTECTION_HASH','PP_OUT','PP_RUN','BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED')
 $saved = @{}
 foreach ($name in $envNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in (@($topologyFlag) + $audit)) { [Environment]::SetEnvironmentVariable($flagName,'0','Process') }
     $enabled = switch ($Mode) {
-        { $_ -in @('CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE','DELTA','RELEASE') } { $audit }
+        { $_ -in @('CACHE','WAVE8','WAVE32','WAVE128','ADAPTIVE','ADAPTIVE_REUSE','CACHE_REUSE','SMEAR_PREPARED','PP10_COMBINED','DELTA','RELEASE') } { $audit }
         'ON' { $audit }
         'BASE' { $audit }
         'NEW_OFF' { $audit }
@@ -114,10 +114,11 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     $env:BLENDER_PP08_LOCAL_STENCIL_V01 = '1'
     $env:BLENDER_PP08_GI_V01 = '0'
     $env:BLENDER_PP09_V01 = if ($Mode -in @('BASE','NEW_OFF')) { '0' } else { '1' }
-    $env:BLENDER_PP09_CACHE = if ($Mode -in @('CACHE','CACHE_REUSE','NEW')) { '1' } else { '0' }
-    $env:BLENDER_PP09_WAVE_ROOTS = switch ($Mode) { 'WAVE8' {'8192'} 'NEW' {'8192'} 'WAVE32' {'32768'} 'WAVE128' {'131072'} 'ADAPTIVE' {'ADAPTIVE'} 'ADAPTIVE_REUSE' {'ADAPTIVE_REUSE'} 'CACHE_REUSE' {'ADAPTIVE_REUSE'} default {'0'} }
+    $env:BLENDER_PP09_CACHE = if ($Mode -in @('CACHE','CACHE_REUSE','PP10_COMBINED','NEW')) { '1' } else { '0' }
+    $env:BLENDER_PP09_WAVE_ROOTS = switch ($Mode) { 'WAVE8' {'8192'} 'NEW' {'8192'} 'WAVE32' {'32768'} 'WAVE128' {'131072'} 'ADAPTIVE' {'ADAPTIVE'} 'ADAPTIVE_REUSE' {'ADAPTIVE_REUSE'} 'CACHE_REUSE' {'ADAPTIVE_REUSE'} 'PP10_COMBINED' {'ADAPTIVE_REUSE'} default {'0'} }
     $env:BLENDER_PP09_DELTA_ALLOC = if ($Mode -in @('DELTA','NEW')) { '1' } else { '0' }
     $env:BLENDER_PP09_RELEASE = if ($Mode -in @('RELEASE','NEW')) { '1' } else { '0' }
+    $env:BLENDER_PP10_SMEAR_PREPARED = if ($Mode -in @('SMEAR_PREPARED','PP10_COMBINED')) { '1' } else { '0' }
     $env:BLENDER_PP09_MEMORY_AUDIT = if ($MemoryAudit -and $Mode -ne 'BASE') { '1' } else { '0' }
     $env:BLENDER_PP08_PROTECTION_PROBE = if ($Protection) { '1' } else { '0' }
     $env:PP08_REQUIRE_PROTECTION_HASH = if ($Protection -and $Mode -ne 'BASE') { '1' } else { '0' }
@@ -129,7 +130,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in ($fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'))) {
         $actualFlags[$flagName] = [Environment]::GetEnvironmentVariable($flagName,'Process')
     }
-    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+    foreach ($name in @('BLENDER_PP09_V01','BLENDER_PP09_CACHE','BLENDER_PP09_WAVE_ROOTS','BLENDER_PP09_DELTA_ALLOC','BLENDER_PP09_RELEASE','BLENDER_PP09_MEMORY_AUDIT','BLENDER_PP10_SMEAR_PREPARED')) { $actualFlags[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
     $actualFlags['PP_AUDIT_BRUSH'] = $UndoBrush
     $actualFlags['BLENDER_SCULPT_POLYPAINT_WORK_MB'] = $env:BLENDER_SCULPT_POLYPAINT_WORK_MB
     $actualFlags['BLENDER_PP08_LOCAL_STENCIL_V01'] = $env:BLENDER_PP08_LOCAL_STENCIL_V01
@@ -317,11 +318,11 @@ try {
         $variant = $directory.Name.Substring(0,$directory.Name.LastIndexOf('_'))
         if ($variant -notin @('BASE','NEW_OFF') -and $UndoBrush -ne 'PAINT') {
             if ($giDabs -le 0 -or $giWaves -le 0) { $mismatches += "$($directory.Name): PP09 stencil not exercised" }
-            if ($variant -notin @('CACHE','CACHE_REUSE','NEW') -and ($giHits -ne 0 -or $giMisses -ne 0)) { $mismatches += "$($directory.Name): cache unexpectedly active" }
-            if ($variant -in @('CACHE','CACHE_REUSE','NEW') -and (!$UndoBrush -or $UndoBrush -eq 'SMEAR') -and ($giHits -le 0 -or $giMisses -le 0)) { $mismatches += "$($directory.Name): cache not exercised" }
+            if ($variant -notin @('CACHE','CACHE_REUSE','PP10_COMBINED','NEW') -and ($giHits -ne 0 -or $giMisses -ne 0)) { $mismatches += "$($directory.Name): cache unexpectedly active" }
+            if ($variant -in @('CACHE','CACHE_REUSE','PP10_COMBINED','NEW') -and (!$UndoBrush -or $UndoBrush -eq 'SMEAR') -and ($giHits -le 0 -or $giMisses -le 0)) { $mismatches += "$($directory.Name): cache not exercised" }
             if ($variant -notin @('RELEASE','NEW') -and $giReleased -ne 0) { $mismatches += "$($directory.Name): release unexpectedly active" }
             if ($variant -in @('RELEASE','NEW') -and $giReleased -le 0) { $mismatches += "$($directory.Name): release not exercised" }
-            $waveLimit = switch ($variant) { 'WAVE8' {8192} 'NEW' {8192} 'WAVE32' {32768} 'WAVE128' {131072} 'ADAPTIVE' {131072} 'ADAPTIVE_REUSE' {131072} 'CACHE_REUSE' {131072} default {0} }
+            $waveLimit = switch ($variant) { 'WAVE8' {8192} 'NEW' {8192} 'WAVE32' {32768} 'WAVE128' {131072} 'ADAPTIVE' {131072} 'ADAPTIVE_REUSE' {131072} 'CACHE_REUSE' {131072} 'PP10_COMBINED' {131072} default {0} }
             if ($waveLimit -gt 0 -and ($giPeak -le 0 -or $giPeak -gt ($waveLimit * 20))) { $mismatches += "$($directory.Name): wave capacity outside expected bound" }
         }
         $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
