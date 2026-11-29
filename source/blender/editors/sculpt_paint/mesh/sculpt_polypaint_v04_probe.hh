@@ -42,6 +42,7 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
    (unsigned long long)pp08_factor_stream_dabs,(unsigned long long)pp08_factor_stream_samples,(unsigned long long)pp08_factor_map_fallbacks);
  std::fprintf(out,"\"pp08_blur_dabs\":%llu,\"pp08_smear_dabs\":%llu,",
    (unsigned long long)pp08_blur_dabs,(unsigned long long)pp08_smear_dabs);
+ std::fprintf(out,"\"pp08g_seam_delta_samples\":%llu,",(unsigned long long)pp08g_seam_delta_samples);
  std::fprintf(out,"\"pp08gi_dabs\":%llu,\"pp08h_hits\":%llu,\"pp08h_misses\":%llu,\"pp08i_work_peak\":%llu,\"pp08i_waves\":%llu,\"pp08i_released_bytes\":%llu,",
    (unsigned long long)pp08gi_dabs,(unsigned long long)pp08h_hits,(unsigned long long)pp08h_misses,
    (unsigned long long)pp08i_work_peak,(unsigned long long)pp08i_waves,(unsigned long long)pp08i_released_bytes);
