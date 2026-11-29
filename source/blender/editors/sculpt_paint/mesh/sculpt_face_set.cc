@@ -2175,6 +2175,8 @@ enum class EditMode {
   FairPositions = 3,
   FairTangency = 4,
   SmoothBoundaryHR = 5,
+  ExpandTopologyHR = 6,
+  ExpandCurvatureHR = 7,
 };
 
 /* FACESETS_TOOLS_RC10: explicit master boundary edit, independent of geometric layers. */
@@ -2202,8 +2204,14 @@ static bool rc10_edit_poll(bContext *C)
  * Only changed grids and their PBVH Undo nodes are materialized. */
 static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const EditMode mode)
 {
-  const bool grow = mode == EditMode::Grow;
+  const bool expand = ELEM(mode, EditMode::ExpandTopologyHR, EditMode::ExpandCurvatureHR);
+  const bool curvature = mode == EditMode::ExpandCurvatureHR;
+  const bool grow = mode == EditMode::Grow || expand;
   const bool smooth = mode == EditMode::SmoothBoundaryHR;
+  const int steps = expand ? RNA_int_get(op->ptr, "expand_steps") : 1;
+  const bool use_frontier = steps > 1;
+  const float angle = curvature ? RNA_float_get(op->ptr, "expand_max_angle") : 180.0f;
+  const float min_dot = std::cos(angle * float(M_PI / 180.0));
   Object &object = *CTX_data_active_object(C);
   Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
   BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
@@ -2229,6 +2237,10 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
     BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR boundary edit V17");
     return OPERATOR_CANCELLED;
   }
+  if (curvature && ccg.normals.size() != int64_t(ccg.grids_num) * area) {
+    BKE_report(op->reports, RPT_ERROR, "HR curvature expansion requires current CCG normals");
+    return OPERATOR_CANCELLED;
+  }
   const int active = RNA_int_get(op->ptr, "active_face_set");
   const bool modify_hidden = RNA_boolean_get(op->ptr, "modify_hidden");
   if (active <= 0 || !hr_id_present(object, active)) {
@@ -2246,8 +2258,37 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
    * process-RAM guarantee; allocator and other Undo overhead are separate. */
   constexpr int64_t budget = int64_t(512) * 1024 * 1024;
   const int64_t grid_bytes = int64_t(area) * sizeof(int);
+  const auto can_cross = [&](const int grid, const int i, const int other, const int j) {
+    if (!curvature) { return true; }
+    const float dot = math::dot(ccg.normals[int64_t(grid) * area + i],
+                                ccg.normals[int64_t(other) * area + j]);
+    return std::isfinite(dot) && dot >= min_dot;
+  };
+  if (use_frontier && int64_t(ccg.grids_num) * sizeof(int) >= budget) {
+    BKE_report(op->reports, RPT_ERROR, "HR expansion grid index budget exceeded");
+    return OPERATOR_CANCELLED;
+  }
   std::vector<std::unique_ptr<RC10GridStage>> staged;
   Array<bool> changed_grids(ccg.grids_num, false);
+  Array<int> stage_by_grid(use_frontier ? ccg.grids_num : 0, -1);
+  std::vector<int> frontier, next_frontier;
+  const auto extra_bytes = [&]() {
+    return int64_t(frontier.capacity() + next_frontier.capacity()) * sizeof(int) +
+           int64_t(stage_by_grid.size()) * sizeof(int);
+  };
+  const auto append_frontier = [&](std::vector<int> &dst, const int index,
+                                   const int64_t stages) {
+    if (dst.size() == dst.capacity()) {
+      const int64_t used = stages * grid_bytes + extra_bytes();
+      const int64_t room = (budget - used) / int64_t(sizeof(int));
+      if (room <= 0) { return false; }
+      const int64_t add = std::min(room, std::max(int64_t(64), int64_t(dst.capacity())));
+      dst.reserve(dst.capacity() + size_t(add));
+    }
+    if (stages * grid_bytes + extra_bytes() > budget) { return false; }
+    dst.push_back(index);
+    return true;
+  };
   SubdivCCGNeighbors adjacent;
   Vector<int> neighbors;
   for (const int grid : IndexRange(ccg.grids_num)) {
@@ -2266,7 +2307,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           const int indices[4] = {i - side, i + side, i - 1, i + 1};
           int ids[4], count = 0;
           for (const int n : indices) {
-            if (visible(grid, n)) { ids[count++] = id_at(grid, n); }
+            if (visible(grid, n) && can_cross(grid, i, grid, n)) { ids[count++] = id_at(grid, n); }
           }
           replacement = smooth ? facesets_v17_smooth_id(current, active, ids, count) :
                                  facesets_rc10_boundary_id(current, active, grow, ids, count);
@@ -2277,7 +2318,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           neighbors.clear();
           for (const auto &coord : adjacent.coords) {
             const int n = int(coord.y) * side + coord.x;
-            if (visible(coord.grid_index, n)) {
+            if (visible(coord.grid_index, n) && can_cross(grid, i, coord.grid_index, n)) {
               neighbors.append(id_at(coord.grid_index, n));
             }
           }
@@ -2287,7 +2328,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
         }
         if (replacement == current) { continue; }
         if (!stage) {
-          if ((int64_t(staged.size()) + 1) * grid_bytes > budget) {
+          if ((int64_t(staged.size()) + 1) * grid_bytes + extra_bytes() > budget) {
             BKE_report(op->reports, RPT_ERROR, "HR boundary edit staging budget exceeded; no changes made");
             return OPERATOR_CANCELLED;
           }
@@ -2298,13 +2339,81 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           else { std::fill_n(stage->ids, area, old.uniform_id); }
         }
         stage->ids[i] = replacement;
+        if (use_frontier &&
+            !append_frontier(frontier, grid * area + i, int64_t(staged.size()) + 1)) {
+          BKE_report(op->reports, RPT_ERROR, "HR expansion frontier budget exceeded; no changes made");
+          return OPERATOR_CANCELLED;
+        }
       }
     }
     if (stage) {
       changed_grids[grid] = true;
+      if (use_frontier) { stage_by_grid[grid] = int(staged.size()); }
       staged.push_back(std::move(stage));
     }
   }
+  /* The first step scans the unchanged master. Subsequent steps visit only
+   * the preceding frontier, accumulating into staged copies. No live IDs
+   * change before budget/Undo preflight and no same-step cascade occurs. */
+  for (int step = 1; step < steps && !frontier.empty(); ++step) {
+    next_frontier.clear();
+    for (const int index : frontier) {
+      const int grid = index / area, i = index % area;
+      const int x = i % side, y = i / side;
+      const auto visit = [&](const int other, const int j) {
+        if (other < 0 || other >= ccg.grids_num || j < 0 || j >= area ||
+            !visible(other, j) || !can_cross(grid, i, other, j)) { return true; }
+        int stage_index = stage_by_grid[other];
+        if ((stage_index >= 0 ? staged[stage_index]->ids[j] : id_at(other, j)) == active) {
+          return true;
+        }
+        if (stage_index < 0) {
+          if ((int64_t(staged.size()) + 1) * grid_bytes + extra_bytes() > budget) {
+            return false;
+          }
+          auto stage = std::make_unique<RC10GridStage>();
+          stage->corner = other;
+          stage->ids = MEM_new_array_uninitialized<int>(area, "V17 expanded Face Set grid");
+          const auto &old = mmd.sculpt_face_set_grids[other];
+          if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
+          else { std::fill_n(stage->ids, area, old.uniform_id); }
+          stage_index = int(staged.size());
+          stage_by_grid[other] = stage_index;
+          changed_grids[other] = true;
+          staged.push_back(std::move(stage));
+        }
+        if (!append_frontier(next_frontier, other * area + j, int64_t(staged.size()))) {
+          return false;
+        }
+        staged[stage_index]->ids[j] = active;
+        return true;
+      };
+      bool ok = true;
+      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+        const int indices[4] = {i - side, i + side, i - 1, i + 1};
+        for (const int n : indices) { if (!visit(grid, n)) { ok = false; break; } }
+      }
+      else {
+        BKE_subdiv_ccg_neighbor_coords_get(
+            ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
+        for (const auto &coord : adjacent.coords) {
+          if (!visit(coord.grid_index, int(coord.y) * side + coord.x)) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok) {
+        BKE_report(op->reports, RPT_ERROR, "HR expansion staging/frontier budget exceeded; no changes made");
+        return OPERATOR_CANCELLED;
+      }
+    }
+    frontier.swap(next_frontier);
+  }
+  /* Frontier buffers are no longer needed during Undo capture. */
+  std::vector<int>().swap(frontier);
+  std::vector<int>().swap(next_frontier);
+  stage_by_grid = {};
   if (staged.empty()) { return OPERATOR_FINISHED; }
   auto &tree = *bke::object::pbvh_get(object);
   IndexMaskMemory memory;
@@ -2352,7 +2461,8 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   WM_event_add_notifier(C, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   std::printf("[FACESETS_EDIT_V17] mode=%s grids=%lld undo_grids=%lld nodes=%lld\n",
-              smooth ? "SMOOTH_BOUNDARY" : (grow ? "GROW" : "SHRINK"),
+              smooth ? "SMOOTH_BOUNDARY" : (expand ? (curvature ? "EXPAND_CURVATURE" :
+                  "EXPAND_TOPOLOGY") : (grow ? "GROW" : "SHRINK")),
               static_cast<long long>(staged.size()),
               static_cast<long long>(undo_grids), static_cast<long long>(affected.size()));
   std::fflush(stdout);
@@ -2821,7 +2931,8 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
 {
   if (hr_edit_v17_requested(*CTX_data_active_object(C))) {
     const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
-    if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR)) {
+    if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR,
+             EditMode::ExpandTopologyHR, EditMode::ExpandCurvatureHR)) {
       return hr_boundary_edit_v17(C, op, mode);
     }
     BKE_report(op->reports, RPT_ERROR, "This HR Face Set geometry operation is not implemented");
@@ -2834,8 +2945,9 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports,RPT_ERROR,"This HR Face Set geometry operation is not implemented; Grow/Shrink and Extract are separate supported tools");
     return OPERATOR_CANCELLED;
   }
-  if (EditMode(RNA_enum_get(op->ptr, "mode")) == EditMode::SmoothBoundaryHR) {
-    BKE_report(op->reports, RPT_ERROR, "Smooth HR Boundary requires the V17 HR Face Set master");
+  if (ELEM(EditMode(RNA_enum_get(op->ptr, "mode")), EditMode::SmoothBoundaryHR,
+           EditMode::ExpandTopologyHR, EditMode::ExpandCurvatureHR)) {
+    BKE_report(op->reports, RPT_ERROR, "This HR boundary edit requires the V17 HR Face Set master");
     return OPERATOR_CANCELLED;
   }
   if (!edit_op_init(C, op)) {
@@ -2867,6 +2979,8 @@ static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
       edit_modify_coordinates(C, ob, active_face_set, mode, op);
       break;
     case EditMode::SmoothBoundaryHR:
+    case EditMode::ExpandTopologyHR:
+    case EditMode::ExpandCurvatureHR:
       return OPERATOR_CANCELLED;
   }
 
@@ -2934,6 +3048,16 @@ void SCULPT_OT_face_sets_edit(wmOperatorType *ot)
        0,
        "Smooth HR Face Set Boundary",
        "Smooth categorical boundaries of the active HR Face Set without moving geometry"},
+      {int(EditMode::ExpandTopologyHR),
+       "EXPAND_TOPOLOGY_HR",
+       0,
+       "Expand Active HR Face Set by Steps",
+       "Expand the active categorical HR region by a bounded number of adjacency steps"},
+      {int(EditMode::ExpandCurvatureHR),
+       "EXPAND_CURVATURE_HR",
+       0,
+       "Expand Active HR Face Set with Angle Limit",
+       "Expand by adjacency steps, stopping across local normal angles above the limit"},
       {int(EditMode::DeleteGeometry),
        "DELETE_GEOMETRY",
        0,
@@ -2954,6 +3078,10 @@ void SCULPT_OT_face_sets_edit(wmOperatorType *ot)
       {0, nullptr, 0, nullptr, nullptr},
   };
   RNA_def_enum(ot->srna, "mode", modes, int(EditMode::Grow), "Mode", "");
+  RNA_def_int(ot->srna, "expand_steps", 4, 1, 64, "Expansion Steps",
+              "Maximum adjacency steps for explicit HR expansion", 1, 32);
+  RNA_def_float(ot->srna, "expand_max_angle", 45.0f, 0.0f, 180.0f, "Maximum Normal Angle",
+                "Local normal-angle limit in degrees for HR curvature expansion", 0.0f, 180.0f);
   prop = RNA_def_float(ot->srna, "strength", 1.0f, 0.0f, 1.0f, "Strength", "", 0.0f, 1.0f);
   RNA_def_property_translation_context(prop, BLT_I18NCONTEXT_AMOUNT);
 
