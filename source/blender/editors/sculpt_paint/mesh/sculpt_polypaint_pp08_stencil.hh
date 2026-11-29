@@ -183,6 +183,7 @@ bool calculate(const Influence &influence,int side,int grids,
    * every wave succeeds. The entire dab still reads the immutable master. */
   constexpr size_t wave_roots=8192;
   if(gi&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
+  if(gi)local.work.reserve(std::min(wave_roots,local.roots.size()));
   for(size_t begin=0;begin<blocks.size();){
     size_t end=begin+1;
     const size_t first=blocks[begin].begin;
