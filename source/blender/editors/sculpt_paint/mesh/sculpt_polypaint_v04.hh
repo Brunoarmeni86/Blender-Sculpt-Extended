@@ -11,6 +11,7 @@
 #include "DNA_meshdata_types.h"
 #include "DNA_color_types.h"
 #include <atomic>
+#include <array>
 #include <cstdlib>
 #include <set>
 #include "sculpt_polypaint_v04_wet.hh"
@@ -88,7 +89,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!name||!name[0]||!mmd->sculpt_color_grids||mmd->sculpt_color_grids_num!=mesh.corners_num||
     master_level<std::max(1,int(mmd->sculptlvl))||master_level>13||std::strcmp(name,mmd->sculpt_color_attribute)!=0)return;
  color_v04_dabs++;
- const int low_side=cage?2:ccg->grid_size,low_area=low_side*low_side;
+ const int low_side=cage?2:ccg->grid_size;
+ if(low_side<2||low_side>4097)return;
+ const int low_area=low_side*low_side;
  const int high_side=bke::subdiv::grid_size_from_level(master_level),high_area=high_side*high_side;
  if(high_side<low_side||(high_side-1)%(low_side-1))return;
  const auto &brush=*BKE_paint_brush_for_read(&sd.paint);
@@ -106,6 +109,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  if(!std::isfinite(strength)||strength<=0)return;
  if(paint&&(!std::isfinite(ss.cache->paint_brush.flow)||ss.cache->paint_brush.flow<=0||BKE_brush_alpha_get(&sd.paint,&brush)<=0))return;
  if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
+ /* Every current Paint/Blur/Smear kernel uses signed int physical indices. */
+ if(!cage&&ccg->positions.size()>std::numeric_limits<int>::max()){
+  color_v04_abort("physical_index_range");return;
+ }
  const char *pp01_env=std::getenv("BLENDER_PP_FACTOR_STREAM_V01");
  const bool pp01=paint&&!cage&&ss.cache->paint_brush.wet_mix<=0.f&&pp01_env&&std::strcmp(pp01_env,"1")==0;
  const char *pp02_env=std::getenv("BLENDER_PP_DIRECT_GRID_V01");
@@ -238,8 +245,10 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(fused_grid_paint){
    std::unordered_set<int> owners;
    node_mask.foreach_index([&](int n){for(const int g:nodes[n].grids()){
-    if(g<0||g>=ccg->grids_num||!owners.insert(g).second)fused_grid_paint=false;
+    if(g<0||g>=ccg->grids_num){refused=true;continue;}
+    if(!owners.insert(g).second)fused_grid_paint=false;
    }});
+   if(refused){color_v04_abort("invalid_grid_owner");return;}
   }
   if(parallel_factors){
    const double start=diagnostics?BLI_time_now_seconds():0.0;
@@ -251,7 +260,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    std::array<FactorScratch,8> temporary_scratch;
    const bool reuse_scratch=scratch_env&&std::strcmp(scratch_env,"1")==0;
    auto &scratch=reuse_scratch?retained_scratch:temporary_scratch;
-   if(reuse_scratch&&scratch[0].factors.capacity()>0)++pp07d_scratch_reused;
+   if(reuse_scratch&&!scratch[0].factors.is_empty())++pp07d_scratch_reused;
    /* Keep at most eight node scratch sets live; preserve node and sample order
     * on merge, including first-insertion semantics of factor_stream.finalize. */
    for(size_t begin=0;begin<work.size();){
@@ -323,7 +332,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    if(reuse_scratch){
     uint64_t retained=0;
     for(auto &buf:scratch){
-     const uint64_t bytes=uint64_t(buf.co.capacity())*sizeof(float3)+uint64_t(buf.factors.capacity()+buf.distances.capacity())*sizeof(float);
+     const uint64_t bytes=uint64_t(buf.co.capacity())*sizeof(float3)+(uint64_t(buf.factors.capacity())+uint64_t(buf.distances.capacity()))*sizeof(float);
      if(bytes>2ull*1024*1024){buf.co.clear_and_shrink();buf.factors.clear_and_shrink();buf.distances.clear_and_shrink();}
      else retained+=bytes;
     }
@@ -482,7 +491,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  bool calculated=false;
  if(paint){
   const char *parallel_env=std::getenv("BLENDER_PP07_PARALLEL_PAINT_V01");
-  bool parallel_paint=compact_paint&&pp01&&paint_blend==IMB_BLEND_MIX&&
+  bool parallel_paint=!fused_grid_paint&&compact_paint&&pp01&&paint_blend==IMB_BLEND_MIX&&
       high_side==low_side&&factor_stream.size()>=16384&&parallel_env&&std::strcmp(parallel_env,"1")==0;
   if(parallel_paint){
    /* Only immutable, resident master sources may be read by worker threads.
@@ -501,7 +510,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   grid_paint=fused_grid_paint||(parallel_paint&&grid_env&&std::strcmp(grid_env,"1")==0);
   if(fused_grid_paint){
    const size_t interior=grid_paint_result.samples;
-   calculated=color_local_v04::calculate_paint(factor_stream,sample,duplicates,hidden,
+   calculated=interior<=limit&&color_local_v04::calculate_paint(factor_stream,sample,duplicates,hidden,
        grid_paint_result.boundary,limit-interior,paint_transform,true);
    if(calculated){
     grid_paint_result.samples+=grid_paint_result.boundary.samples;
