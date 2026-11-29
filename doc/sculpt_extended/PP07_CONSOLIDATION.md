@@ -368,3 +368,34 @@ Approved shared roadmap: [Shared Microgeometry](https://github.com/Brunoarmeni86
 7. PP17–20 + M08 + MG08–09: color layers and artist tools, shared Cycles/Baking adapters, streaming, NanoMesh/LOD, format and regression consolidation. Rendering snapshots immutable; no renderer-owned editable master, no assumption of shared physical buffers.
 
 Use Windows/Linux reference CI, sanitizers, route activation and native hashes for every meaningful stage. On RTX 3080 query optional capabilities; separate VRAM, host commit, residency and logical payload. Record p50/p95, dirty bytes and cold/warm costs. No full port or implementation of PP11+ in this documentation change.
+
+
+### PP10 V15 — native L7 benchmark checkpoint (2026-11-29)
+
+Native build e8f99a468b6c, original 6144-grid L7 fixture, same candidate executable for ablations, 512 MiB estimated-work cap. Five user-supplied result archives (PP08_L7_V15_20261129_162808_116, 164736_036, 164933_049, 165101_423, 165231_390). Session analysis reports 29/29 completed, 295/295 snapshots validated, no reported fingerprint divergence. Performance 21 sessions (7 configurations x 3), memory audit 2 sessions, protection 6 sessions (Paint/Blur/Smear OFF/combined). Preserve archives locally as evidence; raw ZIPs not uploaded by this documentation commit.
+
+| Configuration | Median total stroke seconds | Relative to NEW_OFF |
+|---|---:|---:|
+| NEW_OFF | 11.736 | reference |
+| CACHE | 11.562 | -1.48% |
+| ADAPTIVE | 11.894 | +1.35% |
+| ADAPTIVE_REUSE | 11.714 | -0.19% |
+| CACHE_REUSE | 11.774 | +0.33% |
+| SMEAR_PREPARED | 13.714 | +16.86% |
+| PP10_COMBINED | 11.392 | -2.93% |
+
+Combined repeats 11.130/11.392/11.393 s; combined median Paint/Blur/Smear 1.448/3.279/6.670 s versus NEW_OFF 1.437/3.191/7.069 s. Three repeats are insufficient for a robust general speedup claim. Prepared-only mode not promoted; combined preferred experimental candidate, not default. Retain NEW_OFF and previous build references. Combined route reports 942 reuse events, 3 grows, 0 evictions, 465 prepared Smear dabs per replay; no stencil fallback reported in performance replays. Protection checks report 38,262 hidden and 38,262 fully masked samples unchanged, 36,624 partial-mask samples equivalent, exact double Undo/Redo and matching other fingerprint fields across tested modes.
+
+Memory audit: 47 complete VM census samples. Peak process private bytes approx 11.073/11.121 GiB (OFF/combined), peak working set 6.254/6.232 GiB, pre-stroke committed private 10.933/10.901 GiB; guarded live 1.059 GiB before and 1.083 GiB after strokes in both. These measures are not additive. OFF committed private jumps from ~2.027 to ~9.859 GiB between ~6.8 and ~8.9 s. Four largest reported private allocation-base groups ~1019.06, 1014.69, 1011.06, 1010.50 MiB (~3.96 GiB total). Grouping alone does not identify an allocator, library, GPU driver or owner; no attribution without call stacks or controlled isolation. VM census is not device VRAM. Major growth precedes the first stroke, so prioritize startup/evaluation/drawing rather than small Polypaint scratch reductions.
+
+Cold-start trace reports two CCG evaluations, OFF 2525/2498 ms and combined 2419/2372 ms; CPU PBVH build 26.6/27.4 ms. Different CCG/Subdiv identities and guarded memory falling before second allocation do not establish simultaneous retention or prove redundant evaluation; check revision, dependency, mask/displacement and ownership invariants before reuse. Sculpt entry 2667/2548 ms (may overlap other phase timings). No L8 test or scaling claim.
+
+### PP11 / M01–M03 — next implementation gates
+
+- PP11A: attribute large private allocation groups using controlled lifecycle snapshots, Windows allocation-stack/heap tracing where available, modules and allocator evidence; distinguish reserve, commit, residency, guarded totals and device memory. Never subtract overlapping domains as an ownership ledger.
+- PP11B: instrument GPU backend/driver, device capabilities, resource creation/free and VRAM accounting where supported; record GPU/backend/build/driver. No NVIDIA-only requirement.
+- PP11C: audit PBVH draw VBO/IBO, staging, upload and lifetime; distinguish CPU tree build from drawing. Reuse upstream Blender 5.4 work rather than create a competing drawing engine.
+- PP11D: trace CCG evaluator lifecycle and depsgraph invalidation; investigate safe reuse only if topology, geometry, displacement, mask and revision contracts match. Preserve Undo/save/reopen and failure fallback.
+- PP11E: controlled original L7 fixture viewport vs background/no draw comparison, identical preparation and explicit phase markers; distinguish unavailable UI operations from equivalent phases. Record cold/warm p50/p95, private committed, working set, guarded and VRAM, dirty bytes. Keep audit separate from timed strokes.
+- PP11F / G54-00: pinned clean 5.4 baseline, verify upstream changes and port order as in Shared Microgeometry roadmap; MG00 license/source/capability audit may proceed independently.
+- Gate: no default promotion, L8, full merge, or source/renderer ownership change until native correctness, measured benefit and memory headroom are demonstrated. PP11 code not implemented by this checkpoint.
