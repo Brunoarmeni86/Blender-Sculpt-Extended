@@ -1056,6 +1056,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                                              SubdivCCGMaskEvaluator *mask_evaluator)
 {
 #ifdef WITH_OPENSUBDIV
+  blender::bke::sculpt_cold_v01::Scope memory_trace("subdiv.ccg_storage", &coarse_mesh);
   /* LAYER_VISIBLE_CCG_BUILD_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool layer_trace = layer_trace_env && layer_trace_env[0] && layer_trace_env[0] != '0';
@@ -1074,8 +1075,10 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
     BLI_assert(subdiv.topology_refiner);
     const double alloc_start = layer_trace ? BLI_time_now_seconds() : 0.0;
     subdiv_ccg_alloc_elements(*subdiv_ccg, subdiv, settings);
+    memory_trace.mark("allocate_elements");
     const double alloc_end = layer_trace ? BLI_time_now_seconds() : 0.0;
     subdiv_ccg_init_faces_neighborhood(*subdiv_ccg);
+    memory_trace.mark("init_face_neighborhood");
     const double neighbors_end = layer_trace ? BLI_time_now_seconds() : 0.0;
     layer_alloc_ms = (alloc_end - alloc_start) * 1000.0;
     layer_neighbors_ms = (neighbors_end - alloc_end) * 1000.0;
@@ -1083,6 +1086,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
       stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
       return nullptr;
     }
+    memory_trace.mark("evaluate_existing");
   }
   stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
   if (layer_trace) {
