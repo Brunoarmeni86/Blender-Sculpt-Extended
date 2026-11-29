@@ -2679,6 +2679,23 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     std::fflush(stdout);
     return true;
   }
+  /* V17 FIX02: the retained legacy HR path also needs attribute-only
+   * visibility publication for ordinary Commit/Undo, not only extraction.
+   * Keep the exact-level guard and never claim to have committed coordinates. */
+  const char *legacy_visibility = BLI_getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
+  if (legacy_visibility && std::strcmp(legacy_visibility, "1") == 0 &&
+      !bke::facesets_visibility_rc2::enabled() && ccg->dirty.hidden &&
+      !ccg->dirty.coords && ccg->level == mmd->totlvl) {
+    if (!multires_flush_visibility_for_extract(*object)) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "HR visibility publication failed; pending data retained");
+      return false;
+    }
+    if (r_local_surface_preserved) { *r_local_surface_preserved = true; }
+    std::printf("[HR_VISIBILITY_COMMIT_V17] geometry=0 reshape=0\n");
+    std::fflush(stdout);
+    return true;
+  }
   /* Masks are an independent persistent domain. Publish them before coordinate
    * commit routing so a pending local layer edit cannot turn a mask stroke into
    * a full geometric reshape. Keep position tracking intact. */
