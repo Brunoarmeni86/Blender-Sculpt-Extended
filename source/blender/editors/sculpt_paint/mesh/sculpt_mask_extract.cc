@@ -382,10 +382,10 @@ void SCULPT_OT_paint_mask_extract(wmOperatorType *ot)
   PropertyRNA *use_multires_hr = RNA_def_boolean(ot->srna, "use_multires_hr", false,
                                                   "Use Multires HR", "Use Multires mask samples");
   RNA_def_property_flag(use_multires_hr, PROP_HIDDEN);
-  RNA_def_int(ot->srna, "hr_max_vertices", 250000, 4, 4000000,
-              "Multires Vertex Limit", "Maximum vertices in the extracted HR mesh", 4, 1000000);
-  RNA_def_int(ot->srna, "hr_max_faces", 250000, 1, 4000000,
-              "Multires Quad Limit", "Maximum quads in the extracted HR mesh", 1, 1000000);
+  RNA_def_int(ot->srna, "hr_max_vertices", 0, 0, INT_MAX,
+              "Multires Vertex Limit", "Optional cap; zero disables the user limit", 0, 1000000);
+  RNA_def_int(ot->srna, "hr_max_faces", 0, 0, INT_MAX / 4,
+              "Multires Quad Limit", "Optional cap; zero disables the user limit", 0, 1000000);
   RNA_def_float(ot->srna, "hr_thickness", 0.01f, 0.0f, 1000.0f,
                 "Multires Thickness", "Thickness of the extracted HR mesh", 0.0f, 1.0f);
 }
