@@ -37,6 +37,7 @@
 #include "BLI_math_vector.h"
 #include "BLI_noise.hh"
 #include "BLI_string.h"
+#include "BLI_task.hh"
 #include "BLI_utildefines.h"
 #include "BLI_vector.hh"
 
@@ -2636,11 +2637,21 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
     GridPaintMask *gmask = static_cast<GridPaintMask *>(CustomData_add_layer(
         &mesh->corner_data, CD_GRID_PAINT_MASK, CD_SET_DEFAULT, mesh->corners_num));
 
-    for (int i = 0; i < mesh->corners_num; i++) {
-      GridPaintMask *gpm = &gmask[i];
-
-      gpm->level = level;
-      gpm->data = MEM_new_array_zeroed<float>(gridarea, "GridPaintMask.data");
+    /* Independent corner allocations: keep the exact native storage layout
+     * and retain the mandatory evaluated-CCG refresh below. */
+    const auto init_masks = [&](const IndexRange range) {
+      for (const int i : range) {
+        GridPaintMask *gpm = &gmask[i];
+        gpm->level = level;
+        gpm->data = MEM_new_array_zeroed<float>(gridarea, "GridPaintMask.data");
+      }
+    };
+    const char *parallel_init = std::getenv("BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01");
+    if (parallel_init && parallel_init[0] == '1' && parallel_init[1] == '\0') {
+      threading::parallel_for(IndexRange(mesh->corners_num), 32, init_masks);
+    }
+    else {
+      init_masks(IndexRange(mesh->corners_num));
     }
 
     cold_trace.mark("allocate_grid_masks");
