@@ -283,7 +283,7 @@ try {
                     elseif ($protectedReference[$phase] -cne $protectedFingerprint) { throw "Protected color fingerprint mismatch" }
                 }
                 if ($MemoryAudit -and $directory.Name -notlike 'BASE_*') {
-                    foreach ($key in @('pp09_phase_unix_ms','pp09_memory_dabs','pp09_stage_peak_bytes','pp09_grid_delta_peak_bytes','pp09_factor_capacity_at_stage_peak_bytes','pp09_stage_pool_retained_bytes','pp09_undo_stack_accounted_bytes','pp09_undo_sculpt_accounted_bytes','pp09_undo_color_master_accounted_bytes','pp09_undo_steps')) {
+                    foreach ($key in @('pp09_phase_unix_ms','pp09_guarded_allocator_live_bytes','pp09_guarded_allocator_live_blocks','pp09_memory_dabs','pp09_stage_peak_bytes','pp09_grid_delta_peak_bytes','pp09_factor_capacity_preundo_peak_bytes','pp09_stage_pool_retained_bytes','pp09_undo_stack_accounted_bytes','pp09_undo_sculpt_accounted_bytes','pp09_undo_color_master_accounted_bytes','pp09_undo_steps')) {
                         if ($null -eq $obj.PSObject.Properties[$key]) { throw "Missing memory diagnostic $key" }
                     }
                     if ($obj.pp09_undo_color_master_accounted_bytes -gt $obj.pp09_undo_sculpt_accounted_bytes -or $obj.pp09_undo_sculpt_accounted_bytes -gt $obj.pp09_undo_stack_accounted_bytes) { throw 'Undo accounting hierarchy invalid' }
