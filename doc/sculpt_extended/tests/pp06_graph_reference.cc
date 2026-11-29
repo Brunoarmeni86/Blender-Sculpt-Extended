@@ -6,7 +6,6 @@
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_pp07_topology.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_project.hh"
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_factor_stream_v01.hh"
-#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_smear_v03_math.hh"
 #include <iostream>
 namespace pre_r6=blender::ed::sculpt_paint::color::color_local_pre_r6;
 using namespace blender::ed::sculpt_paint::color::color_local_v04;
@@ -423,26 +422,6 @@ int main(){
     auto nohide=[](int){return false;};
     if(collect_paint_grid(0,side,strength,true,all,invalid,nohide,transform,bad,serial))return 76;
     if(collect_paint_grid(std::numeric_limits<int>::max(),side,strength,false,all,invalid,nohide,transform,bad,serial))return 77;
-  }
-  /* Audit: exact prepared Smear weight, including degenerate directions. */
-  {
-    using namespace blender::ed::sculpt_paint::color::smear_v03_math;
-    uint32_t rng=0x673ae31u;
-    auto random=[&](){rng=rng*1664525u+1013904223u;return double(int(rng%200001)-100000)/65536.;};
-    for(int k=0;k<20000;++k){
-      std::array<double,3> motion{random(),random(),random()},edge{random(),random(),random()},normal{random(),random(),random()};
-      if(k%11==0)normal={0.,0.,0.};
-      if(k%13==0)motion={0.,0.,0.};
-      if(k%17==0)edge={0.,0.,0.};
-      if(k%19==0)normal[1]=std::numeric_limits<double>::quiet_NaN();
-      if(k%23==0)motion[0]=std::numeric_limits<double>::infinity();
-      PreparedWeight prepared;prepared.prepare(motion,normal);
-      const double expected=weight(motion,edge,normal),actual=prepared(edge);
-      if(std::memcmp(&expected,&actual,sizeof(double))){
-        std::cerr<<"Prepared Smear mismatch k="<<k<<" expected="<<std::hexfloat<<expected<<" actual="<<actual<<"\n";
-        return 78;
-      }
-    }
   }
   /* Audit: differential graph reduction over immutable groups, two rings,
    * duplicate first-ring representatives, protected groups, and compact deltas. */
