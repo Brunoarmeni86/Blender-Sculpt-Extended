@@ -4,13 +4,15 @@ param(
     [string]$Exe = '',
     [string]$Replay = '',
     [string]$Fixture = '',
-    [ValidateSet('','PAINT','BLUR','SMEAR')][string]$UndoBrush = '',
+    [string]$UndoBrush = '',
     [string[]]$Configurations = @('OFF','ON'),
     [ValidateRange(1,10)][int]$Repetitions = 3,
     [switch]$Profile,
     [switch]$NoMemory
 )
 $ErrorActionPreference = 'Stop'
+if ($UndoBrush -and $UndoBrush -notin @('PAINT','BLUR','SMEAR')) { throw "Unknown Undo brush: $UndoBrush" }
+$UndoBrush = $UndoBrush.ToUpperInvariant()
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp07audit\blender.exe' }
 if (!$Replay) {
     if ($UndoBrush) { $Replay = Join-Path $PSScriptRoot 'pp07audit_undo_probe.py' }
@@ -100,6 +102,7 @@ function Run-PP([string]$RunName,[string]$Binary,[string]$Mode) {
     foreach ($flagName in ($fixed + $graph + $pp07 + @($topologyFlag) + $pp07b + $pp07c + $pp07d + $audit + @('BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'))) {
         $actualFlags[$flagName] = [Environment]::GetEnvironmentVariable($flagName,'Process')
     }
+    $actualFlags['PP_AUDIT_BRUSH'] = $UndoBrush
     $actualFlags | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'flags.json') -Encoding UTF8
     $processArgs = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $Replay + '"'))
     Write-Host "Running $RunName ($Mode)"
