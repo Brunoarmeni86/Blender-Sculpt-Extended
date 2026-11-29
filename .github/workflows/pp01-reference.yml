@@ -42,6 +42,9 @@ jobs:
           ./pp01
           g++ -std=c++17 -O2 -Wall -Wextra -pthread doc/sculpt_extended/tests/pp06_graph_reference.cc -o pp06
           ./pp06
+          g++ -std=c++17 -O2 -Wall -Wextra doc/sculpt_extended/tests/mask_direct_reference.cc -o mask_direct
+          ./mask_direct
+          python3 -m py_compile doc/sculpt_extended/tests/multires_native_mask_extract_smoke.py doc/sculpt_extended/tests/multires_hr_faceset_extract_smoke.py
       - name: Parse PP08 launcher with Windows PowerShell
         if: runner.os == 'Windows'
         shell: powershell
@@ -71,6 +74,8 @@ jobs:
           cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp01_factor_stream_reference.cc /Fe:pp01.exe && pp01.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\pp06_graph_reference.cc /Fe:pp06.exe && pp06.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmd /c "call `"$vc`" && cl /nologo /EHsc /O2 /std:c++17 doc\sculpt_extended\tests\mask_direct_reference.cc /Fe:mask_direct.exe && mask_direct.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   sanitizers:
     strategy:
