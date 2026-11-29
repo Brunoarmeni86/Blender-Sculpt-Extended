@@ -474,6 +474,24 @@ int main(){
   {
     namespace pp08=blender::ed::sculpt_paint::color::pp08;
     namespace smear_math=blender::ed::sculpt_paint::color::smear_v03_math;
+    /* Prepared Smear weight must match original bits for degenerate and
+     * varied finite vectors, before testing the complete delta reduction. */
+    for(int k=0;k<4096;++k){
+      std::array<double,3> m={double(k%23-11)*.13,double(k%17-8)*.21,double(k%7-3)*.07};
+      std::array<double,3> n={double(k%9-4)*.17,double(k%11-5)*.11,double(k%13-6)*.23};
+      if(k%31==0)n={0.,0.,0.};
+      if(k%37==0)m={0.,0.,0.};
+      if(k%41==0)n[1]=std::numeric_limits<double>::quiet_NaN();
+      if(k%43==0)m[2]=std::numeric_limits<double>::infinity();
+      const smear_math::PreparedWeight prepared(m,n);
+      for(int j=0;j<12;++j){
+        std::array<double,3> e={double(j-5)*.17,double((k+j)%19-9)*.13,double((k+2*j)%7-3)*.27};
+        if(j==0)e={0.,0.,0.};
+        if(j==11)e[0]=std::numeric_limits<double>::infinity();
+        const double a=smear_math::weight(m,e,n),b=prepared(e);
+        if(std::memcmp(&a,&b,sizeof(double)))return 106;
+      }
+    }
     flag("BLENDER_PP_DENSE_GRAPH_V01",true);
     flag("BLENDER_PP_CONTIGUOUS_SOURCE_V01",true);
     flag("BLENDER_PP07_AUDIT_RING_V01",true);
@@ -563,6 +581,23 @@ int main(){
            std::memcmp(q.second.data(),expected.second.data(),sizeof(RGBA))||
            (k&&actual.compact_deltas[k-1].first==p.first)){
           std::cerr<<"PP08 mismatch mode="<<mode<<" index="<<expected.first<<"\n";return 89;
+        }
+      }
+      if(two_ring){
+        auto fast_weight=[=](int i,int j){
+          const double dx=double(j%side-i%side),dy=double((j%area)/side-(i%area)/side);
+          const smear_math::PreparedWeight prepared({.65,-.13,.22},{.07,-.12,1.});
+          return prepared({dx,dy,.03*(j%13-i%13)});
+        };
+        Result fast;pp08::Stats fast_stats;
+        const pp08::Options options{true,0,false,true,true};
+        if(!pp08::calculate(stream,side,grids,resident,direct_sample,sample,copies,neighbors,hidden,
+                            fast_weight,true,max_source,fast,fast_stats,parallel,true,parallel,false,&options))return 107;
+        std::sort(fast.compact_deltas.begin(),fast.compact_deltas.end(),less);
+        if(fast.compact_deltas.size()!=reference.compact_deltas.size())return 108;
+        for(size_t k=0;k<fast.compact_deltas.size();++k){
+          const auto &p=fast.compact_deltas[k];const auto &q=reference.compact_deltas[k];
+          if(p.first!=q.first||std::memcmp(p.second.data(),q.second.data(),sizeof(RGBA)))return 109;
         }
       }
       /* PP09 isolated options, exact per-index output. */
