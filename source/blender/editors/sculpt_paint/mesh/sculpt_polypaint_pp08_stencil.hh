@@ -10,6 +10,11 @@ struct Stats {
   size_t roots=0, residual=0, support_bound=0, batches=0, retained_bytes=0;
   size_t work_peak_bytes=0, work_waves=0;
 };
+struct Options {
+  bool cache=false;
+  size_t wave_roots=0;
+  bool incremental_delta_allocation=false;
+};
 struct Root { int index; float factor; };
 struct Work { RGBA delta{}; int status=0; };
 struct Scratch {
@@ -106,8 +111,11 @@ bool calculate(const Influence &influence,int side,int grids,
                Resident resident,DirectSample direct_sample,Sample sample,Duplicates duplicates,
                Neighbors neighbors,Hidden hidden,Weight weight,bool two_ring,
                size_t max_source,Result &result,Stats &stats,const GraphExecute &execute,
-               bool retain=true,const GraphExecute &residual_execute={},bool gi=false)
+               bool retain=true,const GraphExecute &residual_execute={},bool gi=false,
+               const Options *override_options=nullptr)
 {
+  const Options options=override_options?*override_options:Options{gi,gi?size_t(8192):size_t(0),gi};
+  if(options.wave_roots && options.wave_roots<1024)return false;
   result=Result{};stats=Stats{};
   const int margin=two_ring?3:2;
   if(!execute||side<2*margin+1||side>46340||grids<=0||
@@ -178,16 +186,16 @@ bool calculate(const Influence &influence,int side,int grids,
   Result rest;
   if(!color_local_v04::calculate(residual,sample,duplicates,neighbors,hidden,rest,
                                   weight,two_ring,max_source-stats.support_bound,{},true,true,true,
-                                  two_ring?residual_execute:GraphExecute{},gi))return false;
+                                  two_ring?residual_execute:GraphExecute{},options.cache))return false;
   /* PP08I: bounded waves of <= 8192 roots; keep all outputs private until
    * every wave succeeds. The entire dab still reads the immutable master. */
-  constexpr size_t wave_roots=8192;
-  if(gi&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
-  if(gi)local.work.reserve(std::min(wave_roots,local.roots.size()));
+  const size_t wave_roots=options.wave_roots;
+  if(wave_roots&&local.work.capacity()>wave_roots)std::vector<Work>().swap(local.work);
+  if(wave_roots)local.work.reserve(std::min(wave_roots,local.roots.size()));
   for(size_t begin=0;begin<blocks.size();){
     size_t end=begin+1;
     const size_t first=blocks[begin].begin;
-    while(end<blocks.size()&&(!gi||blocks[end].end-first<=wave_roots))++end;
+    while(end<blocks.size()&&(!wave_roots||blocks[end].end-first<=wave_roots))++end;
     const size_t count=blocks[end-1].end-first;
     local.work.resize(count);
     stats.work_peak_bytes=std::max(stats.work_peak_bytes,local.work.capacity()*sizeof(Work));
@@ -204,7 +212,7 @@ bool calculate(const Influence &influence,int side,int grids,
     for(const auto &w:local.work)if(w.status<0)return false;
     /* Do not reserve space for unchanged roots. Preserve residual-then-root
      * emission order and avoid keeping a second all-roots work vector. */
-    if(!gi)rest.compact_deltas.reserve(rest.compact_deltas.size()+count);
+    if(!options.incremental_delta_allocation)rest.compact_deltas.reserve(rest.compact_deltas.size()+count);
     for(size_t k=0;k<count;++k)if(local.work[k].status>0)
       rest.compact_deltas.emplace_back(local.roots[first+k].index,local.work[k].delta);
     begin=end;
