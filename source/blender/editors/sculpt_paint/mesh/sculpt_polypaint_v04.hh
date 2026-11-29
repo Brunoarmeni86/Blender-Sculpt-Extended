@@ -33,6 +33,7 @@ static uint64_t pp08_dabs=0,pp08_roots=0,pp08_residual=0,pp08_support_bound=0,pp
 static uint64_t pp08_factor_stream_dabs=0,pp08_factor_stream_samples=0,pp08_factor_map_fallbacks=0;
 static uint64_t pp08_blur_dabs=0,pp08_smear_dabs=0;
 static uint64_t pp08gi_dabs=0,pp08h_hits=0,pp08h_misses=0,pp08i_work_peak=0,pp08i_waves=0,pp08i_released_bytes=0;
+static uint64_t pp08g_seam_delta_samples=0;
 inline MultiresModifierData *color_v04_modifier(Object &ob){
  MultiresModifierData *result=nullptr;
  for(ModifierData &md:ob.modifiers)if(md.type==eModifierType_Multires){if(result)return nullptr;result=reinterpret_cast<MultiresModifierData*>(&md);}
@@ -768,6 +769,14 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     for(int j=0;j<face.size();j++){const int c=face[j];auto a=vertex_delta(corner_verts[c]),b=vertex_delta(corner_verts[face[(j+1)%face.size()]]),d=vertex_delta(corner_verts[face[(j+face.size()-1)%face.size()]]);V04RGBA next,prev;for(int k=0;k<4;k++){next[k]=(a[k]+b[k])*.5f;prev[k]=(a[k]+d[k])*.5f;}auto &points=delta[c];points.clear();points.emplace_back(0,center);points.emplace_back(1,next);points.emplace_back(2,prev);points.emplace_back(3,a);}
   }
  }
+  if(!cage&&enabled("BLENDER_PP08_PROTECTION_PROBE")){
+   /* Evidence that the actual replay reaches CCG patch boundaries, not only
+    * isolated stencil interiors. Diagnostic-only; no changes to publication. */
+   for(const auto &entry:delta)for(const auto &point:entry.second){
+    const int x=point.first%low_side,y=point.first/low_side;
+    if(x==0||y==0||x==low_side-1||y==low_side-1)++pp08g_seam_delta_samples;
+   }
+  }
   if(!paint&&!cage&&compact_graph&&enabled("BLENDER_PP08_GI_V01")){
    /* All compact graph deltas now belong to per-grid staging. Drop the
     * redundant global stream and factor map before allocating stages/Undo. */
