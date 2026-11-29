@@ -71,6 +71,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <limits>
@@ -2329,6 +2330,35 @@ static void bake_single_image(MultiresBakeRender &bake,
       bake, bake_level_mesh, subdiv_ccg, image, image_tile, ibuf, extra_buffers, result);
 }
 
+/* EB01: coarse wall-clock profiling, deliberately outside per-sample loops. */
+class BakeStageTimer {
+  using Clock = std::chrono::steady_clock;
+  bool enabled_;
+  const char *stage_;
+  Clock::time_point start_;
+
+ public:
+  static bool enabled()
+  {
+    const char *value = BLI_getenv("BLENDER_EXTENDED_BAKE_PROFILE");
+    return value && value[0] == '1' && value[1] == '\0';
+  }
+
+  explicit BakeStageTimer(const char *stage)
+      : enabled_(enabled()), stage_(stage),
+        start_(enabled_ ? Clock::now() : Clock::time_point{})
+  {
+  }
+
+  ~BakeStageTimer()
+  {
+    if (enabled_) {
+      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+      std::fprintf(stderr, "[EB01] stage=%s ms=%.3f\n", stage_, ms);
+    }
+  }
+};
+
 static void bake_images(MultiresBakeRender &bake,
                         const Mesh &bake_level_mesh,
                         const SubdivCCG &subdiv_ccg,
@@ -2376,8 +2406,11 @@ static void bake_images(MultiresBakeRender &bake,
           extra_buffers.displacement_center_valid = {};
         }
 
-        bake_single_image(
-            bake, bake_level_mesh, subdiv_ccg, *image, image_tile, *ibuf, extra_buffers, result);
+        {
+          BakeStageTimer timer("tile_evaluate");
+          bake_single_image(
+              bake, bake_level_mesh, subdiv_ccg, *image, image_tile, *ibuf, extra_buffers, result);
+        }
         extra_buffers.quality_pixel_owner = {};
       }
     }
@@ -2588,20 +2621,34 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
                  side * side);
   }
 
-  std::unique_ptr<SubdivCCG> subdiv_ccg = create_subdiv_ccg(*bake.base_mesh,
-                                                            *bake.multires_modifier);
+  BakeStageTimer total_timer("multires_total");
+  std::unique_ptr<SubdivCCG> subdiv_ccg;
+  {
+    BakeStageTimer timer("ccg_create");
+    subdiv_ccg = create_subdiv_ccg(*bake.base_mesh, *bake.multires_modifier);
+  }
 
   Mesh *bake_level_mesh = bake.base_mesh;
   if (bake.multires_modifier->lvl != 0) {
+    BakeStageTimer timer("bake_level_mesh");
     bake_level_mesh = create_bake_level_mesh(*bake.base_mesh, *bake.multires_modifier);
   }
 
   MultiresBakeResult result;
-  initialize_images(bake);
-  bake_images(bake, *bake_level_mesh, *subdiv_ccg, result);
+  {
+    BakeStageTimer timer("image_initialize");
+    initialize_images(bake);
+  }
+  {
+    BakeStageTimer timer("image_evaluate");
+    bake_images(bake, *bake_level_mesh, *subdiv_ccg, result);
+  }
 
   const Mesh *filter_mesh = result.highres_bake_mesh ? result.highres_bake_mesh : bake_level_mesh;
-  finish_images(bake, *filter_mesh, result);
+  {
+    BakeStageTimer timer("image_finish");
+    finish_images(bake, *filter_mesh, result);
+  }
 
   if (result.highres_bake_mesh && result.highres_bake_mesh != bake_level_mesh) {
     BKE_id_free(nullptr, const_cast<Mesh *>(result.highres_bake_mesh));
