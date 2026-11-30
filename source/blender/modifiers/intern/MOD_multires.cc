@@ -332,7 +332,8 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
          * A failed dense read must not masquerade as a valid uniform grid.
          * Keep unknown schemas opaque to the legacy kernel. */
         const bool known_schema = grid.storage_version == 0 || grid.storage_version == 1;
-        const bool valid_level = grid.level >= 1 && grid.level <= 13 &&
+        const int max_schema_level = grid.storage_version == 1 ? 8 : 13;
+        const bool valid_level = grid.level >= 1 && grid.level <= max_schema_level &&
                                  grid.level == mmd->sculpt_face_set_level;
         const int cells = valid_level ? (1 << (grid.level - 1)) : 0;
         const int expected = grid.storage_version == 1 ? cells * cells :
