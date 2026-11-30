@@ -3175,13 +3175,18 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
     return false;
   }
-  if (!base_remap_after_topology_edit(mmd, mesh)) {
+  BaseDeltaRemapPlan base_plan;
+  bool reindex_base = false;
+  if (!prepare_base_topology_remap(mmd, mesh, base_plan, reindex_base)) {
     return false;
   }
 
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
     return false;
   }
+  /* Layer objects retain their addresses during companion ownership transfer.
+   * Publish staged cage deltas only after the companion remap succeeds. */
+  publish_base_topology_remap(mesh, base_plan, reindex_base);
 
   if (r_reset_corners) {
     r_reset_corners->clear();
