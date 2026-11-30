@@ -144,7 +144,7 @@ struct QuadGridView {
   int count = 0;
 };
 
-inline RegionSummary summarize(const QuadGridView grid, const QuadFootprint q)
+inline constexpr RegionSummary summarize(const QuadGridView grid, const QuadFootprint q)
 {
   if (!supported_side(grid.side) || !q.valid()) { return {RegionKind::Invalid, 0}; }
   const int cells = grid.side - 1;
@@ -163,6 +163,68 @@ inline RegionSummary summarize(const QuadGridView grid, const QuadFootprint q)
   }
   return result;
 }
+
+/* Non-owning logical read interface. Domain must be supplied by the
+ * authoritative owner; never infer it from count or uniform storage. */
+enum class GridDomain { Unknown, LegacyPoints, QuadCells };
+
+struct LogicalGridView {
+  GridDomain domain = GridDomain::Unknown;
+  QuadGridView storage;
+};
+
+inline constexpr RegionSummary read_region(const LogicalGridView view, const QuadFootprint q)
+{
+  const QuadGridView g = view.storage;
+  switch (view.domain) {
+    case GridDomain::LegacyPoints:
+      return summarize_legacy_points(g.side, g.ids, g.count, g.uniform_id, q);
+    case GridDomain::QuadCells:
+      return summarize(g, q);
+    default:
+      return {RegionKind::Invalid, 0};
+  }
+}
+
+inline constexpr RegionSummary read_live_cell(const LogicalGridView view,
+                                               const int live_side,
+                                               const int x,
+                                               const int y)
+{
+  return read_region(view, footprint(live_side, view.storage.side, x, y));
+}
+
+inline constexpr RegionSummary read_base_polygon(const LogicalGridView *corners,
+                                                  const int count)
+{
+  if (!corners || count < 3 || !supported_side(corners[0].storage.side)) {
+    return {RegionKind::Invalid, 0};
+  }
+  const int side = corners[0].storage.side;
+  RegionSummary result;
+  for (int i = 0; i < count; ++i) {
+    if (corners[i].storage.side != side) { return {RegionKind::Invalid, 0}; }
+    result = merge(result, read_region(corners[i], {0, 0, side - 1}));
+    if (result.kind == RegionKind::Invalid) { return result; }
+  }
+  return result;
+}
+
+namespace logical_read_contract {
+constexpr LogicalGridView legacy{GridDomain::LegacyPoints, {3, 5, nullptr, 0}};
+constexpr LogicalGridView quad{GridDomain::QuadCells, {3, 5, nullptr, 0}};
+constexpr LogicalGridView unknown{GridDomain::Unknown, {3, 5, nullptr, 0}};
+constexpr LogicalGridView polygon[] = {legacy, quad, legacy};
+constexpr int dense[] = {5, 6, 5, 5};
+constexpr LogicalGridView mixed{GridDomain::QuadCells, {3, 0, dense, 4}};
+static_assert(read_live_cell(legacy, 2, 0, 0).id == 5);
+static_assert(read_live_cell(quad, 2, 0, 0).id == 5);
+static_assert(read_live_cell(unknown, 2, 0, 0).kind == RegionKind::Invalid);
+static_assert(read_live_cell(mixed, 2, 0, 0).kind == RegionKind::Mixed);
+static_assert(read_live_cell(mixed, 3, 1, 0).id == 6);
+static_assert(read_base_polygon(polygon, 3).id == 5);
+static_assert(read_base_polygon(polygon, 2).kind == RegionKind::Invalid);
+}  // namespace logical_read_contract
 
 /* Dense experimental quad writer. Preflight the complete footprint before
  * mutation; protected cells or invalid IDs refuse the entire operation.
