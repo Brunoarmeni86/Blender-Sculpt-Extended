@@ -31,6 +31,9 @@
 #include "BLI_utildefines.h"
 #include <cstdlib>
 #include "BLI_math_base.hh"
+#include "BLI_math_geom.h"
+#include "BLI_math_vector.hh"
+#include <cmath>
 #include "BLI_task.hh"
 
 #include "PRF_profile.hh"
@@ -137,6 +140,37 @@ BLI_NOINLINE static void apply_face_set(const int face_set_id,
   }
 }
 
+/* V18B6a: use the actual polygon surface for the spherical dab distance.
+ * The current PBVH gather is still dab-local. Preserve the existing
+ * hide/mask, clipping, front-face, texture, falloff and Undo routes.
+ * This is not the V18 screen-space capsule or a new categorical master. */
+static void calc_face_surface_distances_v18(const Span<float3> positions,
+                                             const OffsetIndices<int> faces,
+                                             const Span<int> corner_verts,
+                                             const Span<int3> corner_tris,
+                                             const Span<int> face_indices,
+                                             const float3 &center,
+                                             const MutableSpan<float> distances)
+{
+  for (const int i : face_indices.index_range()) {
+    float best = distances[i];
+    for (const int tri_index : bke::mesh::face_triangles_range(faces, face_indices[i])) {
+      const int3 &tri = corner_tris[tri_index];
+      float3 nearest;
+      closest_on_tri_to_point_v3(nearest,
+                                center,
+                                positions[corner_verts[tri[0]]],
+                                positions[corner_verts[tri[1]]],
+                                positions[corner_verts[tri[2]]]);
+      const float candidate = math::distance(center, nearest);
+      if (std::isfinite(candidate)) {
+        best = std::min(best, candidate);
+      }
+    }
+    distances[i] = best;
+  }
+}
+
 static void calc_faces(const Depsgraph &depsgraph,
                        Object &object,
                        const Brush &brush,
@@ -145,6 +179,7 @@ static void calc_faces(const Depsgraph &depsgraph,
                        Span<float3> positions_eval,
                        const bke::pbvh::MeshNode &node,
                        const Span<int> face_indices,
+                       const Span<int3> footprint_tris,
                        MeshLocalData &tls,
                        const MutableSpan<int> face_sets)
 {
@@ -175,6 +210,11 @@ static void calc_faces(const Depsgraph &depsgraph,
   tls.distances.resize(face_indices.size());
   const MutableSpan<float> distances = tls.distances;
   calc_brush_distances(ss, face_centers, eBrushFalloffShape(brush.falloff_shape), distances);
+  if (!footprint_tris.is_empty()) {
+    calc_face_surface_distances_v18(
+        positions_eval, faces, corner_verts, footprint_tris, face_indices,
+        cache.location_symm, distances);
+  }
   filter_distances_with_radius(cache.radius, distances, factors);
   apply_hardness_to_distances(cache, distances);
   calc_brush_strength_factors(cache, brush, distances, factors);
@@ -240,6 +280,29 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
   bke::SpanAttributeWriter<int> face_sets = face_set::ensure_face_sets_mesh(
       *id_cast<Mesh *>(object.data));
 
+  /* Cache tessellation before launching workers. Do not extend an existing
+   * HR-master/base-ID mismatch: when a retained master exists, only the
+   * already validated RC1 write/Undo route may opt in. */
+  const char *footprint_env = std::getenv("BLENDER_MULTIRES_FACESETS_L0_FOOTPRINT_V18");
+  const MultiresModifierData *footprint_mmd = bke::facesets_rc1::modifier(object);
+  const Mesh &footprint_mesh = *id_cast<const Mesh *>(object.data);
+  const bool footprint_enabled = footprint_env && STREQ(footprint_env, "1") &&
+      brush.falloff_shape == PAINT_FALLOFF_SHAPE_SPHERE &&
+      footprint_mmd && footprint_mmd->totlvl > 0 && footprint_mmd->sculptlvl == 0 &&
+      positions_eval.size() == footprint_mesh.verts_num &&
+      (!footprint_mmd->sculpt_face_set_grids ||
+       (bke::facesets_rc1::enabled() &&
+        bke::facesets_rc1::master_valid(object, footprint_mesh, *footprint_mmd)));
+  const Span<int3> footprint_tris = footprint_enabled ? footprint_mesh.corner_tris() :
+                                                       Span<int3>();
+  if (footprint_env && STREQ(footprint_env, "1") && ss.cache->first_time) {
+    std::printf("[FACESETS_L0_FOOTPRINT_V18] active=%d retained_master=%d triangles=%lld\n",
+                int(!footprint_tris.is_empty()),
+                int(footprint_mmd && footprint_mmd->sculpt_face_set_grids),
+                static_cast<long long>(footprint_tris.size()));
+    std::fflush(stdout);
+  }
+
   threading::EnumerableThreadSpecific<MeshLocalData> all_tls;
   MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
   node_mask.foreach_index(
@@ -254,6 +317,7 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
                    positions_eval,
                    nodes[i],
                    face_indices,
+                   footprint_tris,
                    tls,
                    face_sets.span);
       },
