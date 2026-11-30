@@ -428,8 +428,34 @@ static void test_quad_transpose_v18()
   std::printf("FACESETS_V18_QUAD_TRANSPOSE_PASS levels=8\n");
 }
 
+static void test_checked_exchange_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  std::vector<QuadGrid> live = {{3, 1, {1,2,3,4}}, {3, 5, {}}};
+  std::vector<GridDelta> delta = {{0, {3, 9, {}}}, {1, {3, 8, {}}}};
+  const size_t budget = live[0].ids.capacity() * sizeof(int);
+  assert(!exchange_edits_checked(live, delta, 1, 2, budget));
+  assert(!exchange_edits_checked(live, delta, 1, 1, budget - 1));
+  auto invalid = delta;
+  invalid[1].grid = 0;
+  assert(!exchange_edits_checked(live, invalid, 1, 1, budget));
+  invalid = delta;
+  invalid[1].replacement.side = 5;
+  assert(!exchange_edits_checked(live, invalid, 1, 1, budget));
+  assert(live[0].ids == std::vector<int>({1,2,3,4}));
+  assert(live[1].uniform_id == 5 && delta[0].replacement.uniform_id == 9);
+  assert(exchange_edits_checked(live, delta, 1, 1, budget));
+  assert(live[0].ids.empty() && live[0].uniform_id == 9 && live[1].uniform_id == 8);
+  assert(exchange_edits_checked(live, delta, 1, 1, budget));
+  assert(live[0].ids == std::vector<int>({1,2,3,4}) && live[1].uniform_id == 5);
+  assert(exchange_edits_checked(live, delta, 1, 1, budget));
+  assert(live[0].uniform_id == 9 && live[1].uniform_id == 8);
+  std::printf("FACESETS_V18_CHECKED_EXCHANGE_PASS\n");
+}
+
 int main()
 {
+  test_checked_exchange_v18();
   test_quad_transpose_v18();
   test_master_refinement_v18();
   test_fix04_protection_import();
