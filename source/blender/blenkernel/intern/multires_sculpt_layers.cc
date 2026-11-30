@@ -32,6 +32,7 @@
 #include "BKE_lib_id.hh"
 #include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_corner_orientation.hh"
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
 #include "BKE_object_types.hh"
@@ -2982,8 +2983,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
       /* A retained loop ID alone cannot establish grid orientation after Dissolve, Flip
        * or rebuilding a face. Preserve only an unchanged cyclic neighborhood. */
       if (id >= 0 && id < old_corners_num && counts[id] == 1 &&
-          sizes[corner] == face.size() && previous[corner] == ids[prev_corner] &&
-          next[corner] == ids[next_corner])
+          multires_orientation::classify(
+              {ids[corner], previous[corner], next[corner], sizes[corner]},
+              {ids[corner], ids[prev_corner], ids[next_corner], int(face.size())}) ==
+              multires_orientation::Orientation::Unchanged)
       {
         new_to_old[corner] = id;
       }
