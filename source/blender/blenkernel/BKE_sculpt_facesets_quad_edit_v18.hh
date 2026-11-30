@@ -45,24 +45,14 @@ inline LegacyImportResult import_uniform_cells(const int side,
     for (int i = 0; i < count; ++i) {
       if (points[i] <= 0) { return LegacyImportResult::Invalid; }
     }
-    const int cells = side - 1;
-    pending.ids.reserve(cells * cells);
-    for (int y = 0; y < cells; ++y) {
-      for (int x = 0; x < cells; ++x) {
-        const int i = y * side + x;
-        const int id = points[i];
-        if (points[i + 1] != id || points[i + side] != id ||
-            points[i + side + 1] != id) {
-          return LegacyImportResult::Mixed;
-        }
-        pending.ids.push_back(id);
-      }
+    /* Every adjacent pair of cells shares points. If all cells are
+     * individually uniform, the connected grid is globally uniform.
+     * Avoid allocating a dense temporary merely to compact it again. */
+    const int first = points[0];
+    if (!std::all_of(points, points + count, [first](int id) { return id == first; })) {
+      return LegacyImportResult::Mixed;
     }
-    pending.uniform_id = pending.ids.front();
-    if (std::all_of(pending.ids.begin(), pending.ids.end(),
-                    [&](int id) { return id == pending.uniform_id; })) {
-      std::vector<int>().swap(pending.ids);
-    }
+    pending.uniform_id = first;
   }
   out = std::move(pending);
   return LegacyImportResult::Converted;
