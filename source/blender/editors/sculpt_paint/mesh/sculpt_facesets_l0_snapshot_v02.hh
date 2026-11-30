@@ -32,6 +32,29 @@ struct FaceSetsL0MasterSnapshot {
   const char *validate_live(const MultiresModifierData &mmd,const int corners) const {
     if (corners!=corners_num || mmd.totlvl!=top_level)
     { return "FaceSets L0 Undo topology/maximum level changed"; }
+    if (top_level<1 || top_level>13 || corners_num<=0)
+    { return "FaceSets L0 Undo invalid snapshot dimensions"; }
+    const int saved_side=(1<<(top_level-1))+1, saved_area=saved_side*saved_side;
+    const auto valid_saved=[&](const MultiresFaceSetGrid &grid) {
+      return grid.storage_version==0 && grid.level==top_level &&
+             (grid.ids?grid.totid==saved_area:grid.totid==0 && grid.uniform_id>0);
+    };
+    if (whole) {
+      if (!whole_swap || whole_count!=corners_num || whole_level!=top_level)
+      { return "FaceSets L0 Undo invalid saved master layout"; }
+      for (int i=0;i<whole_count;i++) {
+        if (!valid_saved(whole[i])) { return "FaceSets L0 Undo invalid saved master grid"; }
+      }
+    }
+    else if (whole_count!=0 || whole_level!=0)
+    { return "FaceSets L0 Undo invalid absent saved master"; }
+    int previous=-1;
+    for (const Slot &slot:slots) {
+      if (whole_swap || slot.corner<=previous || slot.corner>=corners_num ||
+          !valid_saved(slot.grid))
+      { return "FaceSets L0 Undo invalid saved sparse grid"; }
+      previous=slot.corner;
+    }
     if (!mmd.sculpt_face_set_grids) {
       if (mmd.sculpt_face_set_grids_num!=0 || mmd.sculpt_face_set_level!=0 || !whole_swap || !whole)
       { return "FaceSets L0 Undo found an unexpected absent master"; }
