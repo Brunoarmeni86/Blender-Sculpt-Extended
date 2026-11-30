@@ -527,6 +527,11 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
 {
   int stored_count = -1;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.base_verts_num < 0 ||
+        bool(layer.base_deltas) != (layer.base_verts_num > 0))
+    {
+      return false;
+    }
     if (layer.base_deltas || layer.base_verts_num > 0) {
       if (stored_count >= 0 && stored_count != layer.base_verts_num) {
         return false;
@@ -547,6 +552,9 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
     return false;
   }
   const VArraySpan<int> ids(ids_reader.varray);
+  if (ids.size() != mesh.verts_num) {
+    return false;
+  }
   bool identity = stored_count == mesh.verts_num;
   if (identity) {
     for (const int vertex : ids.index_range()) {
@@ -558,16 +566,15 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
   }
   Array<int> counts(stored_count, 0);
   for (const int stored_id : ids) {
-    const int id = stored_id - 1;
-    if (id >= 0 && id < stored_count) {
-      counts[id]++;
+    if (stored_id > 0 && stored_id <= stored_count) {
+      counts[stored_id - 1]++;
     }
   }
   Array<int> map(mesh.verts_num, -1);
   for (const int vertex : ids.index_range()) {
-    const int id = ids[vertex] - 1;
-    if (id >= 0 && id < stored_count && counts[id] == 1) {
-      map[vertex] = id;
+    const int stored_id = ids[vertex];
+    if (stored_id > 0 && stored_id <= stored_count && counts[stored_id - 1] == 1) {
+      map[vertex] = stored_id - 1;
     }
   }
   if (!base_deltas_remap(mmd, stored_count, map)) {
