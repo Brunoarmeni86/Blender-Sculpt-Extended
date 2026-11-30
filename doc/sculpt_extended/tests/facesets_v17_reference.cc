@@ -370,8 +370,30 @@ static void test_fix04_protection_import()
   std::printf("FACESETS_V18_FIX04_PROTECTION_IMPORT_PASS\n");
 }
 
+static void test_master_refinement_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  const std::vector<QuadGrid> live = {{3, 1, {1, 2, 3, 4}}, {3, 9, {}}};
+  std::vector<QuadGrid> out = {{2, 99, {}}};
+  assert(stage_master_refinement(live, 5, 63, out) == RefineResult::OverBudget);
+  assert(out.size() == 1 && out[0].uniform_id == 99);
+  assert(stage_master_refinement(live, 5, 64, out) == RefineResult::Staged);
+  assert(out.size() == 2 && out[1].ids.empty() && out[1].uniform_id == 9);
+  const std::vector<int> expected = {1,1,2,2,1,1,2,2,3,3,4,4,3,3,4,4};
+  assert(out[0].ids == expected);
+  auto invalid = live;
+  invalid[1].side = 2;
+  assert(stage_master_refinement(invalid, 5, 64, out) == RefineResult::Invalid);
+  assert(out[0].ids == expected);
+  assert(stage_master_refinement(live, 3, 0, out) == RefineResult::Unchanged);
+  assert(stage_master_refinement(live, 2, 64, out) == RefineResult::Invalid);
+  assert(live[0].ids.size() == 4 && out[0].ids == expected);
+  std::printf("FACESETS_V18_MASTER_REFINEMENT_PASS\n");
+}
+
 int main()
 {
+  test_master_refinement_v18();
   test_fix04_protection_import();
   test_quad_writer_fix04();
   test_native_sweep_math_v18();
