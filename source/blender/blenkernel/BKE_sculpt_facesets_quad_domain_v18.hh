@@ -97,6 +97,43 @@ inline constexpr RegionSummary merge(const RegionSummary a, const RegionSummary 
   return a;
 }
 
+/* Read a legacy point footprint including its boundary samples.
+ * Adjacent footprints share boundary points; this is a read-only summary,
+ * never an ownership rule for writing. Mixed IDs remain explicitly mixed. */
+inline constexpr RegionSummary summarize_legacy_points(const int side,
+                                                       const int *ids,
+                                                       const int count,
+                                                       const int uniform_id,
+                                                       const QuadFootprint q)
+{
+  if (!supported_side(side) || !q.valid() || q.x < 0 || q.y < 0 ||
+      q.span >= side || q.x >= side - q.span || q.y >= side - q.span ||
+      (ids ? count != side * side : count != 0)) {
+    return {RegionKind::Invalid, 0};
+  }
+  if (!ids) { return from_id(uniform_id); }
+  RegionSummary result;
+  for (int y = q.y; y <= q.y + q.span; ++y) {
+    for (int x = q.x; x <= q.x + q.span; ++x) {
+      result = merge(result, from_id(ids[y * side + x]));
+      if (result.kind == RegionKind::Invalid) { return result; }
+    }
+  }
+  return result;
+}
+
+namespace legacy_summary_contract {
+constexpr int mixed[] = {1, 1, 1, 1, 1, 2, 1, 1, 2};
+static_assert(summarize_legacy_points(3, mixed, 9, 0, {0, 0, 1}).kind ==
+              RegionKind::Uniform);
+static_assert(summarize_legacy_points(3, mixed, 9, 0, {1, 0, 1}).kind ==
+              RegionKind::Mixed);
+static_assert(summarize_legacy_points(3, mixed, 9, 0, {0, 0, 2}).kind ==
+              RegionKind::Mixed);
+static_assert(summarize_legacy_points(3, mixed, 9, 0, {2, 0, 1}).kind ==
+              RegionKind::Invalid);
+}  // namespace legacy_summary_contract
+
 /* Reference read adapter for an authoritative QUAD-domain grid, not the
  * current V17 point master. Uniform grids can omit their dense allocation.
  * Dense values are row-major (side-1)^2, not side^2. No implicit migration. */
