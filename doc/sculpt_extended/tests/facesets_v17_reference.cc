@@ -27,8 +27,26 @@ int Allocation::live = 0;
 int Allocation::allocations = 0;
 using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, Allocation>;
 
+#include "../../../source/blender/blenkernel/BKE_multires_domain.hh"
+
 static void test_quad_domain_v18()
 {
+  using blender::bke::multires_orientation::Orientation;
+  namespace md = blender::bke::multires_domain;
+  for (int level = 1; level <= 8; ++level) {
+    for (const auto domain : {md::Domain::Points, md::Domain::Cells}) {
+      const int n = md::stride(domain, level);
+      for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+          const int i = md::index(domain, level, x, y, Orientation::Reversed);
+          assert(i == x * n + y);
+          assert(md::index(domain, level, i % n, i / n, Orientation::Reversed) == y * n + x);
+          assert(md::index(domain, level, x, y, Orientation::Incompatible) == -1);
+        }
+      }
+    }
+  }
+  std::printf("MULTIRES_SHARED_DOMAIN_PASS levels=8\n");
   using namespace blender::bke::facesets_quad_v18;
   int level_pairs = 0;
   for (int live = 1; live <= 8; ++live) {
