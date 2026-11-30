@@ -19,6 +19,7 @@ struct FaceSetsL0MasterSnapshot {
   /* Cap copied ID payload per sparse stroke; not a total Undo/RAM limit. */
   static constexpr size_t payload_limit = size_t(512) * 1024 * 1024;
   std::vector<Slot> slots;
+  std::vector<int> corner_binding;
   FaceSetsL0MasterSnapshot()=default;
   FaceSetsL0MasterSnapshot(const FaceSetsL0MasterSnapshot &)=delete;
   FaceSetsL0MasterSnapshot &operator=(const FaceSetsL0MasterSnapshot &)=delete;
@@ -34,6 +35,13 @@ struct FaceSetsL0MasterSnapshot {
     { return "FaceSets L0 Undo topology/maximum level changed"; }
     if (top_level<1 || top_level>13 || corners_num<=0)
     { return "FaceSets L0 Undo invalid snapshot dimensions"; }
+    if (!corner_binding.empty()) {
+      if (!mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=corners_num ||
+          !std::equal(corner_binding.begin(),corner_binding.end(),mmd.sculpt_corner_ids))
+      { return "FaceSets L0 Undo corner binding changed"; }
+    }
+    else if (mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=0)
+    { return "FaceSets L0 Undo legacy binding changed"; }
     const int saved_side=(1<<(top_level-1))+1, saved_area=saved_side*saved_side;
     const auto valid_saved=[&](const MultiresFaceSetGrid &grid) {
       return grid.storage_version==0 && grid.level==top_level &&
@@ -82,6 +90,17 @@ struct FaceSetsL0MasterSnapshot {
       { return "Invalid/duplicate snapshot corner"; }
     }
     corners_num=corners;top_level=int(mmd.totlvl);
+    if (mmd.sculpt_corner_ids) {
+      if (mmd.sculpt_corner_ids_num!=corners)
+      { return "Invalid FaceSets L0 corner binding size"; }
+      corner_binding.assign(mmd.sculpt_corner_ids,mmd.sculpt_corner_ids+corners);
+      std::vector<int> ordered=corner_binding;
+      std::sort(ordered.begin(),ordered.end());
+      if (ordered.front()<=0 || std::adjacent_find(ordered.begin(),ordered.end())!=ordered.end())
+      { return "Invalid FaceSets L0 corner binding IDs"; }
+    }
+    else if (mmd.sculpt_corner_ids_num!=0)
+    { return "Invalid absent FaceSets L0 corner binding"; }
     if (!mmd.sculpt_face_set_grids) {
       if (mmd.sculpt_face_set_grids_num || mmd.sculpt_face_set_level)
       { return "Invalid absent master"; }
@@ -165,7 +184,7 @@ struct FaceSetsL0MasterSnapshot {
     }
   }
   size_t memory_bytes() const {
-    return sizeof(*this)+modifier_name.capacity()+slots.capacity()*sizeof(Slot)+payload_bytes;
+    return sizeof(*this)+modifier_name.capacity()+slots.capacity()*sizeof(Slot)+corner_binding.capacity()*sizeof(int)+payload_bytes;
   }
 };
 /* END_TESTABLE_SNAPSHOT */
