@@ -140,6 +140,41 @@ inline RefineResult stage_master_refinement(const std::vector<QuadGrid> &live,
   return RefineResult::Staged;
 }
 
+/* Stage a categorical transpose only after orientation has been proven by
+ * the caller. Uniform grids need no dense allocation. */
+inline RefineResult stage_transpose(const QuadGrid &source,
+                                    const size_t budget,
+                                    QuadGrid &out)
+{
+  if (!supported_side(source.side)) {
+    return RefineResult::Invalid;
+  }
+  const RegionSummary summary = summarize(source.view(), {0, 0, source.side - 1});
+  if (summary.kind == RegionKind::Invalid || summary.kind == RegionKind::Empty) {
+    return RefineResult::Invalid;
+  }
+  QuadGrid pending;
+  pending.side = source.side;
+  if (summary.kind == RegionKind::Uniform) {
+    pending.uniform_id = summary.id;
+  }
+  else {
+    if (source.ids.size() > budget / sizeof(int)) {
+      return RefineResult::OverBudget;
+    }
+    pending.uniform_id = source.ids.front();
+    pending.ids.resize(source.ids.size());
+    const int cells = source.side - 1;
+    for (int y = 0; y < cells; ++y) {
+      for (int x = 0; x < cells; ++x) {
+        pending.ids[y * cells + x] = source.ids[transposed_cell_index(source.side, x, y)];
+      }
+    }
+  }
+  out = std::move(pending);
+  return RefineResult::Staged;
+}
+
 struct EditRequest {
   int grid = -1;
   QuadFootprint region;
