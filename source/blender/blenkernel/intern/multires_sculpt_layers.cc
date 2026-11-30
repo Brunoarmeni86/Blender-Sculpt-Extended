@@ -2641,6 +2641,30 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
   {
     return false;
   }
+  /* Empty color descriptors are intentionally zeroed for new corners.
+   * Materialized grids must match their owner's level and sample count. */
+  const auto color_layout_valid = [&](const MultiresColorGrid *grids, const int level) {
+    if (!grids) {
+      return true;
+    }
+    const int color_side = subdiv::grid_size_from_level(level);
+    for (int corner = 0; corner < old_corners_num; corner++) {
+      const MultiresColorGrid &grid = grids[corner];
+      if (grid.colors ? (grid.level != level || grid.totcolor != color_side * color_side) :
+                        (grid.totcolor != 0 || (grid.level != 0 && grid.level != level))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!color_layout_valid(mmd.sculpt_color_grids, mmd.sculpt_color_level)) {
+    return false;
+  }
+  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (!color_layout_valid(attribute.grids, attribute.level)) {
+      return false;
+    }
+  }
   if (!faceset_remap_descriptors_valid(mmd, old_corners_num) ||
       faceset_remap_orientation_unproven(mmd)) {
     return false;
