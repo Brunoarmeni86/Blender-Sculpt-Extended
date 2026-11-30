@@ -20,6 +20,7 @@
 #include <cstdio>
 #include "sculpt_layer_delta_smooth_v01.hh"
 #include "sculpt_sample_runs.hh"
+#include "sculpt_facesets_sweep_v18.hh"
 #include "sculpt_layer_detail_v01.hh"
 #include <cmath>
 #include <cstdlib>
@@ -3264,6 +3265,27 @@ static IndexMask pbvh_gather_cursor_update(Object &ob, bool use_original, IndexM
   });
 }
 
+/* Shared eligibility for broad and narrow phases. */
+bool facesets_sweep_v18_active(const Object &object, const Brush &brush)
+{
+  const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_SWEEP_V18");
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  const auto *tree = bke::object::pbvh_get(object);
+  const StrokeCache *cache = ss.cache;
+  return flag && std::strcmp(flag, "1") == 0 && cache && tree &&
+         tree->type() == bke::pbvh::Type::Grids && ss.subdiv_ccg && ss.multires_modifier &&
+         bke::multires_layers::faceset_high_resolution_enabled() &&
+         brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
+         brush.falloff_shape == PAINT_FALLOFF_SHAPE_SPHERE &&
+         ELEM(brush.stroke_method, BRUSH_STROKE_DOTS, BRUSH_STROKE_SPACE) &&
+         brush.deform_target != BRUSH_DEFORM_TARGET_CLOTH_SIM &&
+         !cache->first_time && !cache->toggle_settings.alt_smooth &&
+         !cache->toggle_settings.alt_mask && !cache->supports_gravity &&
+         !cache->reference_symmetry && cache->radial_symmetry_pass == 0 &&
+         cache->tile_pass == 0 &&
+         facesets_sweep_v18::usable(cache->last_location_symm, cache->location_symm, cache->radius);
+}
+
 /** \return All nodes that are potentially within the cursor or brush's area of influence. */
 static IndexMask pbvh_gather_generic(Object &ob,
                                      const Brush &brush,
@@ -3277,11 +3299,18 @@ static IndexMask pbvh_gather_generic(Object &ob,
   const float3 center = ss.cache->location_symm;
   const float radius_sq = math::square(ss.cache->radius * radius_scale);
   const bool ignore_ineffective = brush.sculpt_brush_type != SCULPT_BRUSH_TYPE_MASK;
+  const bool sweep = facesets_sweep_v18_active(ob, brush);
   switch (brush.falloff_shape) {
     case PAINT_FALLOFF_SHAPE_SPHERE: {
       return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
         if (ignore_ineffective && node_fully_masked_or_hidden(node)) {
           return false;
+        }
+        if (sweep) {
+          const Bounds<float3> &bounds = use_original ? node.bounds_orig() : node.bounds();
+          return facesets_sweep_v18::bounds_overlap(ss.cache->last_location_symm,
+                                                   center, bounds.min, bounds.max,
+                                                   ss.cache->radius * radius_scale);
         }
         return node_in_sphere(node, center, radius_sq, use_original);
       });

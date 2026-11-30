@@ -44,6 +44,7 @@
 
 #include "editors/sculpt_paint/mesh/sculpt_face_set.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+#include "editors/sculpt_paint/mesh/sculpt_facesets_sweep_v18.hh"
 #include "editors/sculpt_paint/mesh/sculpt_undo.hh"
 
 #include "ED_sculpt.hh"
@@ -452,7 +453,15 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
-  calc_brush_distances(ss, positions, eBrushFalloffShape(brush.falloff_shape), distances);
+  if (facesets_sweep_v18_active(object, brush)) {
+    for (const int i : positions.index_range()) {
+      distances[i] = float(std::sqrt(facesets_sweep_v18::point_distance_sq(
+          positions[i], cache.last_location_symm, cache.location_symm)));
+    }
+  }
+  else {
+    calc_brush_distances(ss, positions, eBrushFalloffShape(brush.falloff_shape), distances);
+  }
   filter_distances_with_radius(cache.radius, distances, factors);
   apply_hardness_to_distances(cache, distances);
   calc_brush_strength_factors(cache, brush, distances, factors);

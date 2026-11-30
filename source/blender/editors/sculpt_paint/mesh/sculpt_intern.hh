@@ -815,6 +815,7 @@ std::array<int, PAINT_SYMM_AREAS> find_all_symm_verts(
     int original_vert,
     float max_distance = std::numeric_limits<float>::max());
 
+bool facesets_sweep_v18_active(const Object &object, const Brush &brush);
 bool node_fully_masked_or_hidden(const bke::pbvh::Node &node);
 bool node_in_sphere(const bke::pbvh::Node &node,
                     const float3 &location,

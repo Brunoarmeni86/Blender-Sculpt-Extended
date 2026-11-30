@@ -11,6 +11,7 @@ param(
     [switch]$QuadPreview,
     [switch]$L0Footprint,
     [switch]$L0Master,
+    [switch]$FaceSetSweep,
     [switch]$LegacyFaceSetsAutomask,
     [switch]$LegacyFaceSetsUndo,
     [switch]$NativeSmoke,
@@ -97,6 +98,7 @@ $flags['BLENDER_FACESETS_QUAD_DISPLAY_V06C'] = '0'
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18'] = if ($QuadPreview) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_L0_FOOTPRINT_V18'] = if ($L0Footprint) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_L0_MASTER_V18'] = if ($L0Master) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_SWEEP_V18'] = if ($FaceSetSweep) { '1' } else { '0' }
 $flags['BLENDER_FACESETS_AUDIT_V01'] = if ($FaceSetsAudit) { '1' } else { '0' }
 if ($NativeSmoke) {
     $flags['HR_EXTRACT_TEST_PENDING_VISIBILITY'] = '0'

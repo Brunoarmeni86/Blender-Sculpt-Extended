@@ -11,6 +11,7 @@
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_edit_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_adjacency_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_swept_selection_v18.hh"
+#include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_facesets_sweep_v18.hh"
 
 struct Grid {
   int *ids = nullptr;
@@ -256,8 +257,42 @@ static void test_swept_selection_v18()
   std::printf("FACESETS_V18_SWEPT_SELECTION_PASS checks=%d\n", checks);
 }
 
+static void test_native_sweep_math_v18()
+{
+  using namespace blender::ed::sculpt_paint::facesets_sweep_v18;
+  using V = std::array<double, 3>;
+  const V a{-2, 0, 0}, b{2, 0, 0}, p{0, 0.5, 0};
+  assert(usable(a, b, 1));
+  assert(!usable(a, b, 0.99));
+  assert(!usable(a, a, 1));
+  assert(!usable(a, b, 0));
+  assert(!usable(a, V{0, 0, std::numeric_limits<double>::infinity()}, 1));
+  assert(point_distance_sq(p, a, b) == 0.25);
+  assert(point_distance_sq(p, b, a) == 0.25);
+  assert(point_distance_sq(V{3, 0, 0}, a, b) == 1);
+  assert(point_distance_sq(V{3, 0, 0}, b, b) == 1);
+  assert(bounds_overlap(a, b, V{-0.1, 0.4, -0.1}, V{0.1, 0.6, 0.1}, 1));
+  assert(!bounds_overlap(a, b, V{-0.1, 1.1, -0.1}, V{0.1, 2, 0.1}, 1));
+  assert(!bounds_overlap(a, b, V{3.1, -1, -1}, V{4, 1, 1}, 1));
+  int checks = 0;
+  for (int x = -8; x <= 8; ++x) {
+    for (int y = -4; y <= 4; ++y) {
+      for (int z = -4; z <= 4; ++z) {
+        const V q{0.5 * x, 0.5 * y, 0.5 * z};
+        if (point_distance_sq(q, a, b) <= 1) {
+          assert(bounds_overlap(a, b, q, q, 1));
+        }
+        assert(bounds_overlap(a, b, q, q, 1) == bounds_overlap(b, a, q, q, 1));
+        ++checks;
+      }
+    }
+  }
+  std::printf("FACESETS_V18_NATIVE_SWEEP_MATH_PASS checks=%d\n", checks);
+}
+
 int main()
 {
+  test_native_sweep_math_v18();
   test_swept_selection_v18();
   test_quad_adjacency_v18();
   test_quad_edit_v18();
