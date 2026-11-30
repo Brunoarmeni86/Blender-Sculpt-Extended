@@ -3035,6 +3035,15 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
       }
     }
   }
+  if (old_corners_num < 0 || mmd.totlvl < 1 || mmd.totlvl > 13) {
+    return false;
+  }
+  /* Validate cage remap before identity initialization can modify attributes. */
+  BaseDeltaRemapPlan base_plan;
+  bool reindex_base = false;
+  if (!prepare_base_topology_remap(mmd, mesh, base_plan, reindex_base)) {
+    return false;
+  }
   ensure_corner_ids(mmd, mesh);
   const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(corner_id_attribute,
                                                                         AttrDomain::Corner);
@@ -3121,9 +3130,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
   }
   if (identity) {
-    if (!base_remap_after_topology_edit(mmd, mesh)) {
-      return false;
-    }
+    publish_base_topology_remap(mesh, base_plan, reindex_base);
     /* Explicit legacy migration and canonical defaults acquire a serialized
      * binding even when no payload needs to move. */
     if (!mmd.sculpt_corner_ids) {
@@ -3175,12 +3182,6 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
     return false;
   }
-  BaseDeltaRemapPlan base_plan;
-  bool reindex_base = false;
-  if (!prepare_base_topology_remap(mmd, mesh, base_plan, reindex_base)) {
-    return false;
-  }
-
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
     return false;
   }
