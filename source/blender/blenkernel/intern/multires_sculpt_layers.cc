@@ -3161,6 +3161,19 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     stable_ids[corner] = new_to_old[corner] >= 0 ? storage_ids[new_to_old[corner]] : ++next_id;
   }
 
+  /* Stage the complete neighborhood before transferring any grid ownership. */
+  Array<int> staged_previous(mesh.corners_num);
+  Array<int> staged_next(mesh.corners_num);
+  Array<int> staged_sizes(mesh.corners_num);
+  for (const int face_i : faces.index_range()) {
+    const IndexRange face = faces[face_i];
+    for (const int corner : face) {
+      staged_previous[corner] = stable_ids[corner == face.start() ? face.last() : corner - 1];
+      staged_next[corner] = stable_ids[corner == face.last() ? face.start() : corner + 1];
+      staged_sizes[corner] = int(face.size());
+    }
+  }
+
   /* Native Multires displacement is stored directly on the current mesh
    * corners. BMesh preserves CD_MDISPS for surviving loops, while newly
    * created loops have empty/default grids. Validate surviving grids before
@@ -3223,16 +3236,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   SpanAttributeWriter<int> published_sizes =
       mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
           corner_face_size_attribute, AttrDomain::Corner);
-  for (const int face_i : faces.index_range()) {
-    const IndexRange face = faces[face_i];
-    for (const int corner : face) {
-      published_previous.span[corner] =
-          stable_ids[corner == face.start() ? face.last() : corner - 1];
-      published_next.span[corner] =
-          stable_ids[corner == face.last() ? face.start() : corner + 1];
-      published_sizes.span[corner] = face.size();
-    }
-  }
+  published_previous.span.copy_from(staged_previous);
+  published_next.span.copy_from(staged_next);
+  published_sizes.span.copy_from(staged_sizes);
   published_previous.finish();
   published_next.finish();
   published_sizes.finish();
