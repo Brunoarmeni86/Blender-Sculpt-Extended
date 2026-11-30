@@ -2993,6 +2993,13 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     return false;
   }
   if (mmd.totlvl == 0) {
+    /* Reject incompatible L0 descriptors before publishing cage deltas. */
+    for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      if (layer.disps || layer.grids_num != 0 || layer.level != 0 ||
+          !std::isfinite(layer.strength)) {
+        return false;
+      }
+    }
     if (!base_remap_after_topology_edit(mmd, mesh)) {
       return false;
     }
