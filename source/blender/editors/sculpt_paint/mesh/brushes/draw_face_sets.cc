@@ -502,6 +502,8 @@ static bool calc_grids(const Depsgraph &depsgraph,
     for (const int i : grids.index_range()) {
       const auto grid_factors = factors.slice(bke::ccg::grid_range(key, i));
       if (retained_disps &&
+          std::any_of(grid_factors.begin(), grid_factors.end(),
+                      [](float factor) { return factor > face_set::FACE_SET_MIN_FADE; }) &&
           l0_face_protected_v18(IndexRange(grids[i], 1), retained_disps,
                                retained_masks, ss.multires_modifier->totlvl)) {
         continue;
@@ -539,8 +541,6 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
   SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
 
-  undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
-
   /* The HR master is independent of the coarse Face Set attribute. Allocating
    * that attribute during an HR stroke can invalidate the evaluated mesh and
    * make a freshly painted grid disappear on the next level evaluation. */
@@ -571,6 +571,8 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
       if (!retained_disps) { return; }
     }
   }
+  /* No snapshot allocation when lower-level preflight refuses the dab. */
+  undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
   Array<bool> changed(pbvh.nodes_num(), false);
   const auto paint_nodes = [&](const MutableSpan<int> base_face_sets) {
     threading::EnumerableThreadSpecific<GridLocalData> all_tls;

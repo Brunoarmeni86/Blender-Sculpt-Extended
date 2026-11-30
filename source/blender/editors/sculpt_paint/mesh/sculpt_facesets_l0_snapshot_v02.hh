@@ -16,6 +16,8 @@ struct FaceSetsL0MasterSnapshot {
   MultiresFaceSetGrid *whole=nullptr;
   int whole_count=0,whole_level=0;
   size_t payload_bytes=0;
+  /* Cap copied ID payload per sparse stroke; not a total Undo/RAM limit. */
+  static constexpr size_t payload_limit = size_t(512) * 1024 * 1024;
   std::vector<Slot> slots;
   FaceSetsL0MasterSnapshot()=default;
   FaceSetsL0MasterSnapshot(const FaceSetsL0MasterSnapshot &)=delete;
@@ -63,6 +65,13 @@ struct FaceSetsL0MasterSnapshot {
       return nullptr;
     }
     if (const char *error=validate_live(mmd,corners)) { return error; }
+    size_t planned = 0;
+    for (const int corner : sorted) {
+      const auto &source = mmd.sculpt_face_set_grids[corner];
+      const size_t bytes = source.ids ? size_t(source.totid) * sizeof(int) : 0;
+      if (bytes > payload_limit - planned) { return "FaceSets L0 Undo payload budget exceeded"; }
+      planned += bytes;
+    }
     slots.reserve(sorted.size());
     for (const int corner:sorted) {
       slots.push_back({});Slot &slot=slots.back();slot.corner=corner;
@@ -84,6 +93,17 @@ struct FaceSetsL0MasterSnapshot {
     sorted.erase(std::unique(sorted.begin(),sorted.end()),sorted.end());
     for (const int corner:sorted) {
       if (corner<0 || corner>=corners_num) { return "Invalid additional snapshot corner"; }
+    }
+    size_t planned = payload_bytes;
+    if (planned > payload_limit) { return "FaceSets L0 Undo payload budget exceeded"; }
+    for (const int corner : sorted) {
+      const auto found = std::lower_bound(slots.begin(), slots.end(), corner,
+          [](const Slot &slot, int index) { return slot.corner < index; });
+      if (found != slots.end() && found->corner == corner) { continue; }
+      const auto &source = mmd.sculpt_face_set_grids[corner];
+      const size_t bytes = source.ids ? size_t(source.totid) * sizeof(int) : 0;
+      if (bytes > payload_limit - planned) { return "FaceSets L0 Undo payload budget exceeded"; }
+      planned += bytes;
     }
     std::vector<Slot> added;
     for (const int corner:sorted) {

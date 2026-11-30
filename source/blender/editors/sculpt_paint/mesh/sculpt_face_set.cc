@@ -150,7 +150,7 @@ int find_next_available_id(const Mesh &mesh)
         return max;
       },
       [](const int a, const int b) { return std::max(a, b); });
-  return max + 1;
+  return max == INT_MAX ? 0 : max + 1;
 }
 
 int find_next_available_id(Object &object)
@@ -178,7 +178,7 @@ int find_next_available_id(Object &object)
         next_face_set = std::max(next_face_set, fset);
       }
 
-      return next_face_set + 1;
+      return next_face_set == INT_MAX ? 0 : next_face_set + 1;
     }
   }
   BLI_assert_unreachable();
@@ -524,7 +524,7 @@ static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const Crea
     BKE_report(op->reports, RPT_ERROR, "Invalid HR layout or no sculpt mask");
     return OPERATOR_CANCELLED;
   }
-  const int id = bke::multires_layers::faceset_next_available_id(mmd, 2);
+  const int id = bke::multires_layers::faceset_next_available_id(mmd, find_next_available_id(mesh));
   if (id <= 0) { return OPERATOR_CANCELLED; }
   auto &tree = *bke::object::pbvh_get(object);
   MutableSpan<bke::pbvh::GridsNode> leaves = tree.nodes<bke::pbvh::GridsNode>();
@@ -622,9 +622,12 @@ static wmOperatorStatus create_op_exec(bContext *C, wmOperator *op)
 
   BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
 
-  undo::push_begin(scene, object, op);
-
   const int next_face_set = find_next_available_id(object);
+  if (next_face_set <= 0) {
+    BKE_report(op->reports, RPT_ERROR, "No unused Face Set ID is available");
+    return OPERATOR_CANCELLED;
+  }
+  undo::push_begin(scene, object, op);
 
   IndexMaskMemory memory;
   const IndexMask node_mask = bke::pbvh::all_leaf_nodes(pbvh, memory);
@@ -927,7 +930,7 @@ static wmOperatorStatus hr_init_v17(bContext *C, wmOperator *op, const InitMode 
   for (const int face : ccg.grid_to_face_map) {
     if (face < 0 || face >= mesh.faces_num) { return OPERATOR_CANCELLED; }
   }
-  const int first = bke::multires_layers::faceset_next_available_id(mmd, 2);
+  const int first = bke::multires_layers::faceset_next_available_id(mmd, find_next_available_id(mesh));
   if (first <= 0) { return OPERATOR_CANCELLED; }
   const auto faces = mesh.faces();
   const auto attributes = mesh.attributes();
@@ -3720,7 +3723,7 @@ static bool init_operation(gesture::GestureData &gesture_data, wmOperator &op)
     return false;
   }
   const int new_id = (high_resolution || l0) ? bke::multires_layers::faceset_next_available_id(
-      *(l0?rc2_source_master(object):object.runtime->sculpt_session->multires_modifier), 2) : face_set::find_next_available_id(object);
+      *(l0?rc2_source_master(object):object.runtime->sculpt_session->multires_modifier), face_set::find_next_available_id(object)) : face_set::find_next_available_id(object);
   if (new_id <= 0) {
     BKE_report(op.reports, RPT_ERROR, "No unused Face Set ID is available");
     return false;
