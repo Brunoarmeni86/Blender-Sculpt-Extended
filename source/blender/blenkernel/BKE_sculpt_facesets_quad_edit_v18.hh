@@ -21,6 +21,53 @@ struct QuadGrid {
   }
 };
 
+/* Explicit legacy import preview. Mixed corner IDs are reported rather
+ * than silently discarded. Destination remains unchanged on refusal.
+ * This is not a DNA migration: the original point master stays authoritative. */
+enum class LegacyImportResult { Invalid, Mixed, Converted };
+
+inline LegacyImportResult import_uniform_cells(const int side,
+                                                const int *points,
+                                                const int count,
+                                                const int uniform_id,
+                                                QuadGrid &out)
+{
+  if (!supported_side(side) ||
+      (points ? count != side * side : count != 0 || uniform_id <= 0)) {
+    return LegacyImportResult::Invalid;
+  }
+  QuadGrid pending;
+  pending.side = side;
+  if (!points) {
+    pending.uniform_id = uniform_id;
+  }
+  else {
+    for (int i = 0; i < count; ++i) {
+      if (points[i] <= 0) { return LegacyImportResult::Invalid; }
+    }
+    const int cells = side - 1;
+    pending.ids.reserve(cells * cells);
+    for (int y = 0; y < cells; ++y) {
+      for (int x = 0; x < cells; ++x) {
+        const int i = y * side + x;
+        const int id = points[i];
+        if (points[i + 1] != id || points[i + side] != id ||
+            points[i + side + 1] != id) {
+          return LegacyImportResult::Mixed;
+        }
+        pending.ids.push_back(id);
+      }
+    }
+    pending.uniform_id = pending.ids.front();
+    if (std::all_of(pending.ids.begin(), pending.ids.end(),
+                    [&](int id) { return id == pending.uniform_id; })) {
+      std::vector<int>().swap(pending.ids);
+    }
+  }
+  out = std::move(pending);
+  return LegacyImportResult::Converted;
+}
+
 struct EditRequest {
   int grid = -1;
   QuadFootprint region;
