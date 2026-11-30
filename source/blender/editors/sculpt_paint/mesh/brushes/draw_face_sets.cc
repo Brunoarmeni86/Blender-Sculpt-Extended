@@ -798,8 +798,7 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
           (high_resolution || rc_l0) ?
               bke::multires_layers::faceset_next_available_id(
                   *(rc_l0 ? rc_mmd : object.runtime->sculpt_session->multires_modifier),
-                  safe_writes_v18_enabled() ?
-                      next_base_id_v18(*id_cast<const Mesh *>(object.data)) : 2) :
+                  next_base_id_v18(*id_cast<const Mesh *>(object.data))) :
               face_set::find_next_available_id(object);
       if (bridge_l0) {
         std::printf("[FACESETS_L0_MASTER_V18] stroke_id=%d level=%d\n",
