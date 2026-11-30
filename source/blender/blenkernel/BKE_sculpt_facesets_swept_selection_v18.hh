@@ -110,4 +110,18 @@ inline bool swept_quad_hit(Point2 a, Point2 b, double radius,
          swept_triangle_hit(a, b, radius, second);
 }
 
+/* Coverage and protection are independent. A stroke can cross a cell
+ * without touching any corner. Protection is supplied by the caller,
+ * never inferred from radial falloff. Unknown protection fails closed. */
+enum class QuadProtection { Unknown, Clear, Blocked };
+
+inline bool swept_quad_selected(Point2 a, Point2 b, double radius,
+                                const std::array<Point2, 3> &first,
+                                const std::array<Point2, 3> &second,
+                                const QuadProtection protection)
+{
+  return protection == QuadProtection::Clear &&
+         swept_quad_hit(a, b, radius, first, second);
+}
+
 }  // namespace blender::bke::facesets_quad_v18
