@@ -2555,7 +2555,7 @@ static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
   return false;
 }
 
-bool remap_surviving_corners(MultiresModifierData &mmd,
+static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
 {
@@ -2634,6 +2634,18 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   {
     return false;
   }
+  return true;
+}
+
+bool remap_surviving_corners(MultiresModifierData &mmd,
+                            const int old_corners_num,
+                            const Span<int> new_to_old)
+{
+  if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+    return false;
+  }
+  const int side = subdiv::grid_size_from_level(mmd.totlvl);
+  const int area = side * side;
   /* Allocate descriptor arrays before moving any payload ownership.
    * Blender's guarded allocator retains its existing fatal-OOM policy. */
   Vector<MDisps *> staged_layers;
@@ -3105,6 +3117,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
   }
 
+  if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+    return false;
+  }
   if (!base_remap_after_topology_edit(mmd, mesh)) {
     return false;
   }
