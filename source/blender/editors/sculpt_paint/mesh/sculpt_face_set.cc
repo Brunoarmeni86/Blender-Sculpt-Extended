@@ -1748,14 +1748,14 @@ static wmOperatorStatus hr_pick_modal(bContext *C, wmOperator *op, const wmEvent
     return OPERATOR_CANCELLED;
   }
   vert_random_access_ensure(object);
-  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const bool hit = cursor_geometry_info_update(C, mouse, false).has_value();
   const int id = hit ? hr_id_at_cursor(object) : 0;
   if (id <= 0) {
     BKE_report(op->reports, RPT_INFO, "Click a visible Face Set, or Esc to cancel");
     return OPERATOR_RUNNING_MODAL;
   }
   Scene &scene = *CTX_data_scene(C);
-  PointerRNA ptr = RNA_pointer_create_discrete(&scene.id, &RNA_Scene, &scene);
+  PointerRNA ptr = RNA_pointer_create_discrete(&scene.id, RNA_Scene, &scene);
   PropertyRNA *prop = RNA_struct_find_property(&ptr, "facesets_rc2_id");
   if (!prop) {
     BKE_report(op->reports, RPT_ERROR, "Face Set ID UI property is unavailable");
@@ -1789,7 +1789,8 @@ void SCULPT_OT_multires_face_sets_hr_pick(wmOperatorType *ot)
   ot->invoke = hr_pick_invoke;
   ot->modal = hr_pick_modal;
   ot->cancel = hr_pick_cancel;
-  ot->flag = OPTYPE_DEPENDS_ON_CURSOR;
+  /* The modal picker owns cursor selection; avoid the WM cursor-placement preflight. */
+  ot->flag = 0;
 }
 
 static wmOperatorStatus hr_mask_invoke(bContext *C, wmOperator *op, const wmEvent *event)
@@ -1797,7 +1798,7 @@ static wmOperatorStatus hr_mask_invoke(bContext *C, wmOperator *op, const wmEven
   Object &object = *CTX_data_active_object(C);
   const float mouse[2] = {float(event->mval[0]), float(event->mval[1])};
   vert_random_access_ensure(object);
-  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const bool hit = cursor_geometry_info_update(C, mouse, false).has_value();
   const int id = hit ? hr_id_at_cursor(object) : 0;
   if (id <= 0) {
     BKE_report(op->reports, RPT_ERROR, "Place the cursor over a visible HR Face Set");
@@ -1867,7 +1868,7 @@ static wmOperatorStatus hr_state_invoke(bContext *C, wmOperator *op, const wmEve
   Object &object = *CTX_data_active_object(C);
   const float mouse[2] = {float(event->mval[0]), float(event->mval[1])};
   vert_random_access_ensure(object);
-  const bool hit = cursor_geometry_info_update(C, mouse, false);
+  const bool hit = cursor_geometry_info_update(C, mouse, false).has_value();
   const int id = hit ? hr_id_at_cursor(object) : 0;
   if (id <= 0) {
     BKE_report(op->reports, RPT_ERROR, "Place the cursor over a visible HR Face Set");

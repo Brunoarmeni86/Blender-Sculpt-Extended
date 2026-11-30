@@ -2689,12 +2689,23 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
      * session layout is unambiguous. All other cases retain native refresh.
      * Keep this experimental path opt-in until native L7 parity is proven. */
     const char *inplace = std::getenv("BLENDER_MULTIRES_MASK_INPLACE_INIT_V17");
-    if (inplace && std::strcmp(inplace, "1") == 0 && depsgraph &&
-        ob->runtime->sculpt_session && !ob->id.lib && !mesh->id.lib &&
-        mesh->id.us == 1 && !mesh->key &&
-        ob->modifiers.first == &mmd->modifier && ob->modifiers.last == &mmd->modifier &&
-        level == mmd->totlvl && !mmd->sculpt_displacement_enabled &&
-        !mmd->sculpt_shrinkwrap_enabled) {
+    const bool inplace_requested = inplace && std::strcmp(inplace, "1") == 0;
+    const bool single_modifier = ob->modifiers.first == &mmd->modifier &&
+                                 ob->modifiers.last == &mmd->modifier;
+    const bool outer_ok = depsgraph && ob->runtime->sculpt_session && !ob->id.lib &&
+                          !mesh->id.lib && mesh->id.us == 1 && !mesh->key &&
+                          single_modifier && level == mmd->totlvl &&
+                          !mmd->sculpt_displacement_enabled && !mmd->sculpt_shrinkwrap_enabled;
+    if (inplace_requested && !outer_ok) {
+      blender::bke::sculpt_cold_v01::event(
+          "MASK_INIT_GUARD", "phase=outer depsgraph=%d session=%d linked_object=%d linked_mesh=%d "
+          "mesh_users=%d shape_key=%d single_modifier=%d level=%d top=%d displacement=%d shrinkwrap=%d",
+          int(depsgraph != nullptr), int(bool(ob->runtime->sculpt_session)),
+          int(ob->id.lib != nullptr), int(mesh->id.lib != nullptr), int(mesh->id.us),
+          int(mesh->key != nullptr), int(single_modifier), level, int(mmd->totlvl),
+          int(bool(mmd->sculpt_displacement_enabled)), int(bool(mmd->sculpt_shrinkwrap_enabled)));
+    }
+    if (inplace_requested && outer_ok) {
       SculptSession &ss = *ob->runtime->sculpt_session;
       SubdivCCG *ccg = ss.subdiv_ccg;
       auto *tree = bke::object::pbvh_get(*ob);
@@ -2732,6 +2743,21 @@ void BKE_sculpt_mask_layers_ensure(Depsgraph *depsgraph,
           static_cast<void *>(ob), static_cast<long long>(samples));
         return;
       }
+      blender::bke::sculpt_cold_v01::event(
+          "MASK_INIT_GUARD", "phase=inner zero_base=%d ccg=%d tree=%d grids_tree=%d "
+          "same_modifier=%d stroke=%d filter=%d eval_mesh=%d distinct_mesh=%d same_ccg=%d "
+          "layout_match=%d samples=%lld positions_match=%d mask_empty=%d "
+          "dirty_coords=%d dirty_masks=%d dirty_hidden=%d",
+          int(zero_base), int(ccg != nullptr), int(tree != nullptr),
+          int(tree && tree->type() == bke::pbvh::Type::Grids),
+          int(ss.multires_modifier == mmd), int(bool(ss.cache)), int(bool(ss.filter_cache)),
+          int(eval_mesh != nullptr), int(eval_mesh && eval_mesh != mesh),
+          int(eval_mesh && eval_mesh->runtime->subdiv_ccg.get() == ccg),
+          int(ccg && ccg->level == level && ccg->grid_size == gridsize &&
+              ccg->grid_area == gridarea && ccg->grids_num == mesh->corners_num),
+          static_cast<long long>(samples), int(ccg && ccg->positions.size() == samples),
+          int(ccg && ccg->masks.is_empty()), int(ccg && ccg->dirty.coords),
+          int(ccg && ccg->dirty.masks), int(ccg && ccg->dirty.hidden));
     }
     /* The evaluated multires CCG must be updated to contain the new data. */
     blender::bke::sculpt_cold_v01::event("MASK_STORAGE", "object=%p mode=CREATE_AND_REEVALUATE", static_cast<void *>(ob));
