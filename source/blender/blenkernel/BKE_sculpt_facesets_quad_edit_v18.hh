@@ -102,6 +102,44 @@ inline RefineResult stage_refinement(const QuadGrid &source,
   return RefineResult::Staged;
 }
 
+/* Whole-master staging: publish only after every grid succeeds.
+ * Caller must serialize topology and edits until exchange. */
+inline RefineResult stage_master_refinement(const std::vector<QuadGrid> &live,
+                                            const int new_side,
+                                            const size_t budget,
+                                            std::vector<QuadGrid> &out)
+{
+  if (live.empty() || !supported_side(new_side)) {
+    return RefineResult::Invalid;
+  }
+  const int old_side = live.front().side;
+  if (!supported_side(old_side) || new_side < old_side) {
+    return RefineResult::Invalid;
+  }
+  std::vector<QuadGrid> pending;
+  pending.reserve(live.size());
+  size_t remaining = budget;
+  for (const QuadGrid &grid : live) {
+    if (grid.side != old_side) {
+      return RefineResult::Invalid;
+    }
+    QuadGrid replacement;
+    const RefineResult result = stage_refinement(grid, new_side, remaining, replacement);
+    if (result == RefineResult::Invalid || result == RefineResult::OverBudget) {
+      return result;
+    }
+    if (result == RefineResult::Staged) {
+      remaining -= replacement.ids.size() * sizeof(int);
+      pending.push_back(std::move(replacement));
+    }
+  }
+  if (new_side == old_side) {
+    return RefineResult::Unchanged;
+  }
+  out.swap(pending);
+  return RefineResult::Staged;
+}
+
 struct EditRequest {
   int grid = -1;
   QuadFootprint region;
