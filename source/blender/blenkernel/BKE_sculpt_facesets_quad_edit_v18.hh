@@ -276,4 +276,44 @@ inline void exchange_edits(std::vector<QuadGrid> &live, std::vector<GridDelta> &
   }
 }
 
+/* Checked sparse exchange for reference undo/redo. Binding tokens must
+ * identify the same ordered corner topology, not merely the same count.
+ * Preflight every entry before swapping any payload. */
+inline bool exchange_edits_checked(std::vector<QuadGrid> &live,
+                                   std::vector<GridDelta> &delta,
+                                   const uint64_t live_binding,
+                                   const uint64_t snapshot_binding,
+                                   const size_t budget)
+{
+  if (live_binding == 0 || live_binding != snapshot_binding) {
+    return false;
+  }
+  std::vector<int> seen;
+  seen.reserve(delta.size());
+  size_t remaining = budget;
+  for (const GridDelta &entry : delta) {
+    if (entry.grid < 0 || size_t(entry.grid) >= live.size()) {
+      return false;
+    }
+    const QuadGrid &current = live[entry.grid];
+    const QuadGrid &saved = entry.replacement;
+    if (!supported_side(current.side) || current.side != saved.side ||
+        summarize(current.view(), {0, 0, current.side - 1}).kind == RegionKind::Invalid ||
+        summarize(saved.view(), {0, 0, saved.side - 1}).kind == RegionKind::Invalid) {
+      return false;
+    }
+    if (current.ids.capacity() > remaining / sizeof(int)) {
+      return false;
+    }
+    remaining -= current.ids.capacity() * sizeof(int);
+    seen.push_back(entry.grid);
+  }
+  std::sort(seen.begin(), seen.end());
+  if (std::adjacent_find(seen.begin(), seen.end()) != seen.end()) {
+    return false;
+  }
+  exchange_edits(live, delta);
+  return true;
+}
+
 }  // namespace blender::bke::facesets_quad_v18
