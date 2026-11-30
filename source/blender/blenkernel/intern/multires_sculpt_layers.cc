@@ -523,112 +523,6 @@ void base_ensure_vertex_ids(Mesh &mesh)
   ids.finish();
 }
 
-bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
-{
-  int stored_count = -1;
-  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if (layer.base_verts_num < 0 ||
-        bool(layer.base_deltas) != (layer.base_verts_num > 0))
-    {
-      return false;
-    }
-    if (layer.base_deltas || layer.base_verts_num > 0) {
-      if (stored_count >= 0 && stored_count != layer.base_verts_num) {
-        return false;
-      }
-      stored_count = layer.base_verts_num;
-    }
-  }
-  if (stored_count == -1) {
-    /* No cage deltas depend on the old IDs. Reindex even if the attribute survived an edit,
-     * so later creation of L0 deltas starts from the current vertex order. */
-    mesh.attributes_for_write().remove(vertex_id_attribute);
-    base_ensure_vertex_ids(mesh);
-    return true;
-  }
-  const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(vertex_id_attribute,
-                                                                       AttrDomain::Point);
-  if (!ids_reader) {
-    return false;
-  }
-  const VArraySpan<int> ids(ids_reader.varray);
-  if (ids.size() != mesh.verts_num) {
-    return false;
-  }
-  bool identity = stored_count == mesh.verts_num;
-  if (identity) {
-    for (const int vertex : ids.index_range()) {
-      identity &= ids[vertex] == vertex + 1;
-    }
-  }
-  if (identity) {
-    return true;
-  }
-  Array<int> counts(stored_count, 0);
-  for (const int stored_id : ids) {
-    if (stored_id > 0 && stored_id <= stored_count) {
-      counts[stored_id - 1]++;
-    }
-  }
-  Array<int> map(mesh.verts_num, -1);
-  for (const int vertex : ids.index_range()) {
-    const int stored_id = ids[vertex];
-    if (stored_id > 0 && stored_id <= stored_count && counts[stored_id - 1] == 1) {
-      map[vertex] = stored_id - 1;
-    }
-  }
-  if (!base_deltas_remap(mmd, stored_count, map)) {
-    return false;
-  }
-  mesh.attributes_for_write().remove(vertex_id_attribute);
-  base_ensure_vertex_ids(mesh);
-  return true;
-}
-
-bool base_deltas_ensure(MultiresSculptLayer &layer, const int verts_num)
-{
-  if (verts_num < 0 || (layer.base_verts_num != 0 && layer.base_verts_num != verts_num)) {
-    return false;
-  }
-  if (!layer.base_deltas && verts_num > 0) {
-    layer.base_deltas = MEM_new_array_zeroed<float[3]>(verts_num, "sculpt layer cage deltas");
-  }
-  layer.base_verts_num = verts_num;
-  return true;
-}
-
-bool base_deltas_apply(const MultiresModifierData &mmd, const MutableSpan<float3> positions)
-{
-  std::vector<base_math::LayerView> layers;
-  layers.reserve(mmd.sculpt_layers.count());
-  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if ((!layer.base_deltas && layer.base_verts_num == 0) || !is_effective(layer)) {
-      continue;
-    }
-    layers.push_back({layer.base_deltas, layer.base_verts_num, layer.strength, true});
-  }
-  if (layers.empty()) {
-    return true;
-  }
-  return base_math::compose(reinterpret_cast<const float (*)[3]>(positions.data()),
-                            int(positions.size()),
-                            layers,
-                            reinterpret_cast<float (*)[3]>(positions.data()));
-}
-
-bool base_deltas_record(MultiresSculptLayer &layer,
-                        const Span<int> vertices,
-                        const Span<float3> translations)
-{
-  if (!(layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) || vertices.size() != translations.size()) {
-    return false;
-  }
-  return base_math::record(layer.base_deltas, layer.base_verts_num, layer.strength,
-                            vertices.data(),
-                            reinterpret_cast<const float (*)[3]>(translations.data()),
-                            int(vertices.size()));
-}
-
 class BaseDeltaRemapPlan {
   struct Staged {
     MultiresSculptLayer *layer;
@@ -687,6 +581,131 @@ class BaseDeltaRemapPlan {
     ready_ = false;
   }
 };
+
+static bool prepare_base_topology_remap(MultiresModifierData &mmd, Mesh &mesh,
+                                        BaseDeltaRemapPlan &plan, bool &reindex)
+{
+  int stored_count = -1;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.base_verts_num < 0 ||
+        bool(layer.base_deltas) != (layer.base_verts_num > 0))
+    {
+      return false;
+    }
+    if (layer.base_deltas || layer.base_verts_num > 0) {
+      if (stored_count >= 0 && stored_count != layer.base_verts_num) {
+        return false;
+      }
+      stored_count = layer.base_verts_num;
+    }
+  }
+  if (stored_count == -1) {
+    /* No cage deltas depend on the old IDs. Reindex even if the attribute survived an edit,
+     * so later creation of L0 deltas starts from the current vertex order. */
+    reindex = true;
+    return true;
+  }
+  const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(vertex_id_attribute,
+                                                                       AttrDomain::Point);
+  if (!ids_reader) {
+    return false;
+  }
+  const VArraySpan<int> ids(ids_reader.varray);
+  if (ids.size() != mesh.verts_num) {
+    return false;
+  }
+  bool identity = stored_count == mesh.verts_num;
+  if (identity) {
+    for (const int vertex : ids.index_range()) {
+      identity &= ids[vertex] == vertex + 1;
+    }
+  }
+  if (identity) {
+    return true;
+  }
+  Array<int> counts(stored_count, 0);
+  for (const int stored_id : ids) {
+    if (stored_id > 0 && stored_id <= stored_count) {
+      counts[stored_id - 1]++;
+    }
+  }
+  Array<int> map(mesh.verts_num, -1);
+  for (const int vertex : ids.index_range()) {
+    const int stored_id = ids[vertex];
+    if (stored_id > 0 && stored_id <= stored_count && counts[stored_id - 1] == 1) {
+      map[vertex] = stored_id - 1;
+    }
+  }
+  if (!plan.prepare(mmd, stored_count, map)) {
+    return false;
+  }
+  reindex = true;
+  return true;
+}
+
+static void publish_base_topology_remap(Mesh &mesh, BaseDeltaRemapPlan &plan, const bool reindex)
+{
+  plan.publish();
+  if (reindex) {
+    mesh.attributes_for_write().remove(vertex_id_attribute);
+    base_ensure_vertex_ids(mesh);
+  }
+}
+
+bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
+{
+  BaseDeltaRemapPlan plan;
+  bool reindex = false;
+  if (!prepare_base_topology_remap(mmd, mesh, plan, reindex)) {
+    return false;
+  }
+  publish_base_topology_remap(mesh, plan, reindex);
+  return true;
+}
+
+bool base_deltas_ensure(MultiresSculptLayer &layer, const int verts_num)
+{
+  if (verts_num < 0 || (layer.base_verts_num != 0 && layer.base_verts_num != verts_num)) {
+    return false;
+  }
+  if (!layer.base_deltas && verts_num > 0) {
+    layer.base_deltas = MEM_new_array_zeroed<float[3]>(verts_num, "sculpt layer cage deltas");
+  }
+  layer.base_verts_num = verts_num;
+  return true;
+}
+
+bool base_deltas_apply(const MultiresModifierData &mmd, const MutableSpan<float3> positions)
+{
+  std::vector<base_math::LayerView> layers;
+  layers.reserve(mmd.sculpt_layers.count());
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if ((!layer.base_deltas && layer.base_verts_num == 0) || !is_effective(layer)) {
+      continue;
+    }
+    layers.push_back({layer.base_deltas, layer.base_verts_num, layer.strength, true});
+  }
+  if (layers.empty()) {
+    return true;
+  }
+  return base_math::compose(reinterpret_cast<const float (*)[3]>(positions.data()),
+                            int(positions.size()),
+                            layers,
+                            reinterpret_cast<float (*)[3]>(positions.data()));
+}
+
+bool base_deltas_record(MultiresSculptLayer &layer,
+                        const Span<int> vertices,
+                        const Span<float3> translations)
+{
+  if (!(layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) || vertices.size() != translations.size()) {
+    return false;
+  }
+  return base_math::record(layer.base_deltas, layer.base_verts_num, layer.strength,
+                            vertices.data(),
+                            reinterpret_cast<const float (*)[3]>(translations.data()),
+                            int(vertices.size()));
+}
 
 bool base_deltas_remap(MultiresModifierData &mmd,
                        const int old_verts_num,
