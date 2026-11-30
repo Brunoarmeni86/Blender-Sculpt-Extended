@@ -28,6 +28,22 @@ inline constexpr QuadFootprint footprint(const int live_side, const int master_s
   return {x * span, y * span, span};
 }
 
+/* Reversed cyclic corner neighborhoods exchange the two local axes.
+ * This is a categorical permutation, not interpolation. The native caller
+ * must prove the orientation and coordinate convention before using it. */
+inline constexpr int transposed_cell_index(const int side, const int x, const int y)
+{
+  if (!supported_side(side) || x < 0 || y < 0 || x >= side - 1 || y >= side - 1) {
+    return -1;
+  }
+  return x * (side - 1) + y;
+}
+
+static_assert(transposed_cell_index(3, 0, 1) == 1);
+static_assert(transposed_cell_index(3, 1, 0) == 2);
+static_assert(transposed_cell_index(129, 127, 0) == 16256);
+static_assert(transposed_cell_index(3, 2, 0) == -1);
+
 /* Exact categorical refinement: each destination cell inherits its parent.
  * No interpolation, diagonal ownership or destructive downsampling. */
 inline constexpr int refinement_parent_index(const int old_side,
