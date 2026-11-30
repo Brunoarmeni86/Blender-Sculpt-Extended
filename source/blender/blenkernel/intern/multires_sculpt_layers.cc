@@ -3044,7 +3044,11 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (!prepare_base_topology_remap(mmd, mesh, base_plan, reindex_base)) {
     return false;
   }
-  ensure_corner_ids(mmd, mesh);
+  /* Missing identity is not evidence of surviving topology. Initialization
+   * belongs to the explicit grid creation path, not a topology transaction. */
+  if (!mesh.attributes().contains(corner_id_attribute)) {
+    return false;
+  }
   const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(corner_id_attribute,
                                                                         AttrDomain::Corner);
   if (!ids_reader) {
