@@ -2918,9 +2918,6 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
        faceset_remap_orientation_unproven(mmd))) {
     return false;
   }
-  if (r_reset_corners) {
-    r_reset_corners->clear();
-  }
   if (!base_remap_after_topology_edit(mmd, mesh)) {
     return false;
   }
@@ -2928,9 +2925,16 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     /* No corner-grid payload exists at L0. The next grid initialization will
      * establish its own association; vertex identities have a separate map. */
     corner_storage_binding_clear(mmd);
-    return compatible(mmd, mesh);
+    const bool success = compatible(mmd, mesh);
+    if (success && r_reset_corners) {
+      r_reset_corners->clear();
+    }
+    return success;
   }
   if (!has_persistent_companions(mmd)) {
+    if (r_reset_corners) {
+      r_reset_corners->clear();
+    }
     return true;
   }
   int old_corners_num = 0;
@@ -3040,6 +3044,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (!mmd.sculpt_corner_ids) {
       corner_storage_binding_set(mmd, storage_ids);
     }
+    if (r_reset_corners) {
+      r_reset_corners->clear();
+    }
     return true;
   }
 
@@ -3085,6 +3092,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
 
   if (r_reset_corners) {
+    r_reset_corners->clear();
     r_reset_corners->resize(mesh.corners_num, false);
   }
   for (const int new_corner : new_to_old.index_range()) {
