@@ -2550,7 +2550,6 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
 {
-  weight_hot_delta_cache_invalidate();
   if (old_corners_num < 0 || new_to_old.size() > INT_MAX ||
       mmd.totlvl < 1 || mmd.totlvl > 13)
   {
@@ -2607,6 +2606,7 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   }
   /* No recoverable validation failures remain. Stage one layer at a time to
    * limit peak memory while preserving layer identity, name, strength and flags. */
+  weight_hot_delta_cache_invalidate();
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
     MDisps *remapped = new_to_old.is_empty() ? nullptr :
         MEM_new_array_zeroed<MDisps>(new_to_old.size(), "remapped sculpt layer grids");
