@@ -3134,6 +3134,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
   }
   if (identity) {
+    /* Identity mapping still requires valid companion descriptors before publication. */
+    if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+      return false;
+    }
     publish_base_topology_remap(mesh, base_plan, reindex_base);
     /* Explicit legacy migration and canonical defaults acquire a serialized
      * binding even when no payload needs to move. */
