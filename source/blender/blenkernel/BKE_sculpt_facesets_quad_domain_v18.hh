@@ -44,6 +44,30 @@ static_assert(transposed_cell_index(3, 1, 0) == 2);
 static_assert(transposed_cell_index(129, 127, 0) == 16256);
 static_assert(transposed_cell_index(3, 2, 0) == -1);
 
+/* CCG corner grids meet on the outgoing X boundary and incoming Y
+ * boundary. A reversed cyclic corner order exchanges these axes.
+ * Cell indices on the boundary are half-open, unlike CCG point indices.
+ * This helper is pure; native callers must validate corner identity. */
+struct CornerBoundaryCell {
+  int x = -1, y = -1;
+};
+inline constexpr CornerBoundaryCell adjacent_corner_cell(const int side,
+                                                         const int edge_cell,
+                                                         const bool outgoing)
+{
+  if (!supported_side(side) || edge_cell < 0 || edge_cell >= side - 1) {
+    return {};
+  }
+  const int last = side - 2;
+  return outgoing ? CornerBoundaryCell{last, edge_cell} :
+                    CornerBoundaryCell{edge_cell, last};
+}
+static_assert(adjacent_corner_cell(5, 1, true).x == 3);
+static_assert(adjacent_corner_cell(5, 1, true).y == 1);
+static_assert(adjacent_corner_cell(5, 1, false).x == 1);
+static_assert(adjacent_corner_cell(5, 1, false).y == 3);
+static_assert(adjacent_corner_cell(5, 4, true).x == -1);
+
 /* Exact categorical refinement: each destination cell inherits its parent.
  * No interpolation, diagonal ownership or destructive downsampling. */
 inline constexpr int refinement_parent_index(const int old_side,
