@@ -3269,10 +3269,12 @@ static IndexMask pbvh_gather_cursor_update(Object &ob, bool use_original, IndexM
 bool facesets_sweep_v18_active(const Object &object, const Brush &brush)
 {
   const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_SWEEP_V18");
+  if (!flag || std::strcmp(flag, "1") != 0 ||
+      brush.sculpt_brush_type != SCULPT_BRUSH_TYPE_DRAW_FACE_SETS) { return false; }
   const SculptSession &ss = *object.runtime->sculpt_session;
   const auto *tree = bke::object::pbvh_get(object);
   const StrokeCache *cache = ss.cache;
-  return flag && std::strcmp(flag, "1") == 0 && cache && tree &&
+  return cache && tree &&
          tree->type() == bke::pbvh::Type::Grids && ss.subdiv_ccg && ss.multires_modifier &&
          bke::multires_layers::faceset_high_resolution_enabled() &&
          brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
@@ -8202,6 +8204,22 @@ static bool facesets_id_only_flush_v05b(const Sculpt &sd,
       !ss.cache->toggle_settings.alt_smooth && !ss.cache->toggle_settings.alt_mask;
 }
 
+/* Separate from the fixture-only V05 brush. Keep opt-in and exact
+ * Grids/ID-only eligibility, including gravity and alternative modes. */
+static bool facesets_id_only_flush_v18(const Sculpt &sd,
+                                      const Brush &brush,
+                                      const SculptSession &ss)
+{
+  const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_ID_FLUSH_V18");
+  return flag && std::strcmp(flag, "1") == 0 &&
+         bke::multires_layers::faceset_high_resolution_enabled() &&
+         ss.subdiv_ccg && ss.multires_modifier && ss.cache &&
+         brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
+         brush.deform_target != BRUSH_DEFORM_TARGET_CLOTH_SIM &&
+         sd.gravity_factor <= 0.0f && !ss.cache->supports_gravity &&
+         !ss.cache->toggle_settings.alt_smooth && !ss.cache->toggle_settings.alt_mask;
+}
+
 void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("sculpt.update_step", this->object);
@@ -8244,7 +8262,11 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
   if (stroke_profile_enabled) { stroke_profile_brushed = BLI_time_now_seconds(); }
 
   /* ID-only Face Sets never require coordinate smoothing or a geometry flush. */
-  const bool id_only_face_sets=facesets_id_only_flush_v05b(sd,brush,ss);
+  const bool id_only_v18 = facesets_id_only_flush_v18(sd, brush, ss);
+  cache->facesets_v18_id_only_seen |= id_only_v18;
+  cache->facesets_v18_id_only_all_steps &= id_only_v18;
+  const bool id_only_face_sets = facesets_id_only_flush_v05b(sd, brush, ss) ||
+                                 (id_only_v18 && cache->facesets_v18_id_only_all_steps);
   if (!id_only_face_sets &&
       !(color::polypaint_blur_v01_enabled() && brush_type_is_paint(brush.sculpt_brush_type))) {
     sculpt_fix_noise_tear(sd, ob);
@@ -8336,6 +8358,10 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
 
   stroke_modifiers_check(*this->depsgraph, this->vc.rv3d, sd, ob, brush);
 
+  const bool id_only_v18_done = !is_cancel && stroke_started &&
+      ss.cache->facesets_v18_id_only_seen && ss.cache->facesets_v18_id_only_all_steps &&
+      facesets_id_only_flush_v18(sd, *brush, ss);
+
   /* Alt-Smooth. */
   if (ss.cache->toggle_settings.alt_smooth) {
     smooth_brush_toggle_off(&sd.paint, ss.cache);
@@ -8349,7 +8375,8 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
     brush = BKE_paint_brush(&sd.paint);
   }
 
-  const bool id_only_face_sets=facesets_id_only_flush_v05b(sd,*brush,ss);
+  const bool id_only_face_sets = facesets_id_only_flush_v05b(sd, *brush, ss) ||
+                                 id_only_v18_done;
   MEM_delete(ss.cache);
   ss.cache = nullptr;
 
@@ -8376,7 +8403,8 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
   }
   else if (id_only_face_sets) {
     flush_update_done(this->vc, *wm_, ob, UpdateType::FaceSet);
-    std::printf("[FACESETS_BRUSH_V05B] ID-only stroke finished; FaceSet flush, no coordinate dirty tag\n");
+    std::printf("[%s] ID-only stroke finished; FaceSet flush, no coordinate dirty tag\n",
+                id_only_v18_done ? "FACESETS_ID_FLUSH_V18" : "FACESETS_BRUSH_V05B");
     std::fflush(stdout);
   }
   else {

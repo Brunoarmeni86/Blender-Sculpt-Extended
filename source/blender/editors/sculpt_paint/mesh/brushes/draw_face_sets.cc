@@ -38,6 +38,7 @@
 #include "BLI_math_geom.h"
 #include "BLI_math_vector.hh"
 #include <cmath>
+#include <limits>
 #include "BLI_task.hh"
 
 #include "PRF_profile.hh"
@@ -208,7 +209,7 @@ static void calc_face_surface_distances_v18(const Span<float3> positions,
                                              const MutableSpan<float> distances)
 {
   for (const int i : face_indices.index_range()) {
-    float best = distances[i];
+    float best = std::numeric_limits<float>::infinity();
     for (const int tri_index : bke::mesh::face_triangles_range(faces, face_indices[i])) {
       const int3 &tri = corner_tris[tri_index];
       float3 nearest;
@@ -222,7 +223,10 @@ static void calc_face_surface_distances_v18(const Span<float3> positions,
         best = std::min(best, candidate);
       }
     }
-    distances[i] = best;
+    /* A concave polygon center can lie outside its actual surface. Do not
+     * count it as a footprint hit; retain the old metric only for invalid
+     * tessellation where no finite surface distance exists. */
+    if (std::isfinite(best)) { distances[i] = best; }
   }
 }
 

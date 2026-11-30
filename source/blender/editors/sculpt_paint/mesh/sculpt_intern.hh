@@ -351,6 +351,10 @@ struct StrokeCache {
 
   /* The face set being painted. */
   int paint_face_set = face_set_none_id;
+  /* V18: once a stroke uses a geometry/alternate path, final flush must not
+   * be downgraded to FaceSet after the toggles have been restored. */
+  bool facesets_v18_id_only_all_steps = true;
+  bool facesets_v18_id_only_seen = false;
 
   /* Opt-in custom frame; ordinary symmetry has identical arithmetic when disabled. */
   bool reference_symmetry = false;
