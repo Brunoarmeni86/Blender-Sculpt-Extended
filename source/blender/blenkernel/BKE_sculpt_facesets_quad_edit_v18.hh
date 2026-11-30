@@ -28,6 +28,10 @@ struct EditRequest {
   /* Optional retained cell visibility, nonzero = hidden. */
   const uint8_t *hidden = nullptr;
   int hidden_count = 0;
+  /* Optional retained cell mask protection, nonzero = protected.
+   * Caller must derive this independently of stroke falloff. */
+  const uint8_t *masked = nullptr;
+  int masked_count = 0;
 };
 
 struct GridDelta {
@@ -69,16 +73,20 @@ inline EditResult stage_edits(const std::vector<QuadGrid> &live,
     const int count = cells * cells;
     if (summarize(source.view(), {0, 0, cells}).kind == RegionKind::Invalid ||
         summarize(source.view(), req.region).kind == RegionKind::Invalid ||
-        (req.hidden ? req.hidden_count != count : req.hidden_count != 0)) {
+        (req.hidden ? req.hidden_count != count : req.hidden_count != 0) ||
+        (req.masked ? req.masked_count != count : req.masked_count != 0)) {
       return EditResult::Invalid;
     }
     const auto &q = req.region;
+    const auto writable = [&](const int i) {
+      return (!req.hidden || !req.hidden[i]) && (!req.masked || !req.masked[i]);
+    };
     bool changed = false;
     for (int y = q.y; y < q.y + q.span; ++y) {
       for (int x = q.x; x < q.x + q.span; ++x) {
         const int i = y * cells + x;
         const int old_id = source.ids.empty() ? source.uniform_id : source.ids[i];
-        changed |= (!req.hidden || !req.hidden[i]) && old_id != req.new_id;
+        changed |= writable(i) && old_id != req.new_id;
       }
     }
     if (!changed) { continue; }
@@ -90,7 +98,7 @@ inline EditResult stage_edits(const std::vector<QuadGrid> &live,
     for (int y = q.y; y < q.y + q.span; ++y) {
       for (int x = q.x; x < q.x + q.span; ++x) {
         const int i = y * cells + x;
-        if (!req.hidden || !req.hidden[i]) { dst.ids[i] = req.new_id; }
+        if (writable(i)) { dst.ids[i] = req.new_id; }
       }
     }
     const int first = dst.ids.front();
