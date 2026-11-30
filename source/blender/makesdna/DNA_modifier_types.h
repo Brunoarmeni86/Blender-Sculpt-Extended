@@ -1264,7 +1264,10 @@ struct MultiresFaceSetGrid {
   int totid = 0;
   int level = 0;
   int uniform_id = 1;
-  char _pad[4] = {};
+  /* Reserved schema discriminator: 0 = legacy points, 1 = quad cells.
+   * Native producers must keep this at zero until all lifecycle and read
+   * paths support the quad domain. Never infer the schema from totid. */
+  int storage_version = 0;
 };
 
 enum MultiresSculptLayerFlag {
