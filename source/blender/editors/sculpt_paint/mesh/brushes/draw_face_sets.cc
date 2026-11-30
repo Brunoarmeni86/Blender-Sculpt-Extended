@@ -19,6 +19,10 @@
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_sculpt_facesets_dense_probe_v06d.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
+#include "BKE_sculpt_facesets_visibility_rc2.hh"
+#include "BKE_customdata.hh"
+#include "DNA_meshdata_types.h"
+#include "BLI_bitmap.h"
 #include "BKE_ccg.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_mesh.hh"
@@ -103,6 +107,56 @@ static int pick_high_resolution_face_set(const Object &object)
 }
 
 
+/* V18B6b bridge retains the V17 point master; this is not quad migration.
+ * Require an existing exact-top master and native displacement layout for
+ * sparse L0 Undo. Refuse linked/shared/unsupported meshes. */
+static bool l0_master_bridge_v18_enabled()
+{
+  const char *v = std::getenv("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18");
+  return v && STREQ(v, "1");
+}
+
+static bool l0_master_bridge_v18_valid(const Object &object,
+                                      const Mesh &mesh,
+                                      const MultiresModifierData &mmd)
+{
+  return object.type == OB_MESH && !object.id.lib && !object.id.override_library &&
+         !mesh.id.lib && !mesh.id.override_library && mesh.id.us == 1 && !mesh.key &&
+         mmd.sculptlvl == 0 && mmd.totlvl >= 1 && mmd.totlvl <= 8 &&
+         !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+         !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
+         mmd.sculpt_face_set_level == mmd.totlvl &&
+         mesh.attributes().contains(".sculpt_face_set") &&
+         bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num) &&
+         bke::facesets_visibility_rc2::layout(mesh, mmd);
+}
+
+/* A coarse overwrite cannot preserve a partially protected fine region
+ * while also assigning one base category. Conservatively skip that whole
+ * polygon. Read only the persistent native mask/visibility payloads. */
+static bool l0_face_protected_v18(const IndexRange corners,
+                                   const MDisps *disps,
+                                   const GridPaintMask *masks,
+                                   const int top)
+{
+  for (const int c : corners) {
+    if (disps[c].hidden) {
+      for (int i = 0; i < disps[c].totdisp; ++i) {
+        if (BLI_BITMAP_TEST_BOOL(disps[c].hidden, i)) { return true; }
+      }
+    }
+    if (masks) {
+      const auto &mask = masks[c];
+      if (!mask.data || mask.level < 1 || mask.level > unsigned(top)) { return true; }
+      const int side = (1 << (mask.level - 1)) + 1;
+      for (int i = 0; i < side * side; ++i) {
+        if (!std::isfinite(mask.data[i]) || mask.data[i] != 0.0f) { return true; }
+      }
+    }
+  }
+  return false;
+}
+
 struct MeshLocalData {
   Vector<float3> positions;
   Vector<float3> normals;
@@ -180,6 +234,10 @@ static void calc_faces(const Depsgraph &depsgraph,
                        const bke::pbvh::MeshNode &node,
                        const Span<int> face_indices,
                        const Span<int3> footprint_tris,
+                       MultiresModifierData *l0_master,
+                       const bool protect_hr,
+                       const MDisps *hr_disps,
+                       const GridPaintMask *hr_masks,
                        MeshLocalData &tls,
                        const MutableSpan<int> face_sets)
 {
@@ -229,17 +287,24 @@ static void calc_faces(const Depsgraph &depsgraph,
   calc_brush_texture_factors(ss, brush, face_centers, factors);
   scale_factors(factors, strength);
 
+  if (protect_hr) {
+    for (const int i : face_indices.index_range()) {
+      if (factors[i] > face_set::FACE_SET_MIN_FADE &&
+          l0_face_protected_v18(faces[face_indices[i]], hr_disps, hr_masks, l0_master->totlvl)) {
+        factors[i] = 0.0f;
+      }
+    }
+  }
   apply_face_set(face_set_id, face_indices, factors, face_sets);
-  if (bke::facesets_rc1::enabled()) {
-    MultiresModifierData *mmd=bke::facesets_rc1::modifier(object);
-    if (mmd && mmd->totlvl>0 && mmd->sculptlvl==0 && mmd->sculpt_face_set_grids) {
-      for (const int i:face_indices.index_range()) {
-        if (!(factors[i]>face_set::FACE_SET_MIN_FADE)) { continue; }
-        for (const int corner:faces[face_indices[i]]) {
-          auto &grid=mmd->sculpt_face_set_grids[corner];
-          MEM_SAFE_DELETE(grid.ids);
-          grid.totid=0;grid.level=mmd->sculpt_face_set_level;grid.uniform_id=face_set_id;
-        }
+  if (l0_master) {
+    for (const int i : face_indices.index_range()) {
+      if (!(factors[i] > face_set::FACE_SET_MIN_FADE)) { continue; }
+      for (const int corner : faces[face_indices[i]]) {
+        auto &grid = l0_master->sculpt_face_set_grids[corner];
+        MEM_SAFE_DELETE(grid.ids);
+        grid.totid = 0;
+        grid.level = l0_master->sculpt_face_set_level;
+        grid.uniform_id = face_set_id;
       }
     }
   }
@@ -254,10 +319,23 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Span<float3> positions_eval = bke::pbvh::vert_positions_eval(depsgraph, object);
 
-  if (bke::facesets_rc1::enabled()) {
-    MultiresModifierData *mmd=bke::facesets_rc1::modifier(object);
-    if (mmd && mmd->totlvl>0 && mmd->sculptlvl==0 && mmd->sculpt_face_set_grids) {
-      const Mesh &mesh=*id_cast<Mesh *>(object.data);
+  MultiresModifierData *l0_master = bke::facesets_rc1::modifier(object);
+  if (!l0_master || l0_master->totlvl <= 0 || l0_master->sculptlvl != 0 ||
+      !l0_master->sculpt_face_set_grids ||
+      (!bke::facesets_rc1::enabled() && !l0_master_bridge_v18_enabled())) {
+    l0_master = nullptr;
+  }
+  const bool protect_hr = l0_master && l0_master_bridge_v18_enabled() &&
+                          !bke::facesets_rc1::enabled();
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  if (protect_hr && !l0_master_bridge_v18_valid(object, mesh, *l0_master)) { return; }
+  const auto *hr_disps = protect_hr ? static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS)) : nullptr;
+  const auto *hr_masks = protect_hr ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+
+  if (l0_master) {
+      MultiresModifierData *mmd = l0_master;
       Vector<int> corners;
       const Span<bke::pbvh::MeshNode> mesh_nodes=pbvh.nodes<bke::pbvh::MeshNode>();
       node_mask.foreach_index([&](const int node) {
@@ -271,9 +349,8 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
       corners.resize(unique_count);
       if (corners.is_empty()) { return; }
       if (const char *error=undo::capture_facesets_l0_master(*mmd,mesh.corners_num,corners.as_span())) {
-        std::fprintf(stderr,"[FACESETS_RC1] %s; no L0 write\n",error);return;
+        std::fprintf(stderr,"[FACESETS_L0_MASTER] %s; no L0 write\n",error);return;
       }
-    }
   }
   undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
 
@@ -292,7 +369,8 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
       positions_eval.size() == footprint_mesh.verts_num &&
       (!footprint_mmd->sculpt_face_set_grids ||
        (bke::facesets_rc1::enabled() &&
-        bke::facesets_rc1::master_valid(object, footprint_mesh, *footprint_mmd)));
+        bke::facesets_rc1::master_valid(object, footprint_mesh, *footprint_mmd)) ||
+       protect_hr);
   const Span<int3> footprint_tris = footprint_enabled ? footprint_mesh.corner_tris() :
                                                        Span<int3>();
   if (footprint_env && STREQ(footprint_env, "1") && ss.cache->first_time) {
@@ -318,6 +396,10 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
                    nodes[i],
                    face_indices,
                    footprint_tris,
+                   l0_master,
+                   protect_hr,
+                   hr_disps,
+                   hr_masks,
                    tls,
                    face_sets.span);
       },
@@ -584,6 +666,23 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
     }
   }
   const bool high_resolution = use_high_resolution_face_sets(object);
+  MultiresModifierData *bridge_mmd = l0_master_bridge_v18_enabled() &&
+      !bke::facesets_rc1::enabled() &&
+      bke::object::pbvh_get(object)->type() == bke::pbvh::Type::Mesh ?
+          bke::facesets_rc1::modifier(object) : nullptr;
+  const bool bridge_l0 = bridge_mmd && bridge_mmd->sculptlvl == 0 &&
+                         bridge_mmd->sculpt_face_set_grids;
+  if (bridge_l0) {
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    const auto &cache = *object.runtime->sculpt_session->cache;
+    if (!l0_master_bridge_v18_valid(object, mesh, *bridge_mmd) ||
+        cache.toggle_settings.invert) {
+      if (cache.first_time) {
+        std::fprintf(stderr, "[FACESETS_L0_MASTER_V18] unsupported layout or invert; no L0 write\n");
+      }
+      return;
+    }
+  }
   const bool rc_l0=rc_mmd && rc_mmd->totlvl>0 && rc_mmd->sculptlvl==0 &&
       bke::object::pbvh_get(object)->type()==bke::pbvh::Type::Mesh;
   if (rebuild_brush_v05_enabled() && !bke::facesets_rc1::enabled()) {
@@ -612,10 +711,19 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
           pick_high_resolution_face_set(object) : face_set::active_face_set_get(object);
     }
     else {
-      object.runtime->sculpt_session->cache->paint_face_set = (high_resolution || rc_l0) ?
+      object.runtime->sculpt_session->cache->paint_face_set = bridge_l0 ?
           bke::multires_layers::faceset_next_available_id(
-              *(rc_l0?rc_mmd:object.runtime->sculpt_session->multires_modifier), 2) :
-          face_set::find_next_available_id(object);
+              *bridge_mmd, face_set::find_next_available_id(object)) :
+          (high_resolution || rc_l0) ?
+              bke::multires_layers::faceset_next_available_id(
+                  *(rc_l0 ? rc_mmd : object.runtime->sculpt_session->multires_modifier), 2) :
+              face_set::find_next_available_id(object);
+      if (bridge_l0) {
+        std::printf("[FACESETS_L0_MASTER_V18] stroke_id=%d level=%d\n",
+                    object.runtime->sculpt_session->cache->paint_face_set,
+                    int(bridge_mmd->sculpt_face_set_level));
+        std::fflush(stdout);
+      }
     }
     if (facesets_audit_enabled()) {
       const auto &session = *object.runtime->sculpt_session;
