@@ -137,7 +137,15 @@ struct FaceSetsL0MasterSnapshot {
     for (const int corner:sorted) {
       if (corner<0 || corner>=corners_num) { return "Invalid additional snapshot corner"; }
     }
-    size_t planned = payload_bytes;
+    /* Recompute retained payload from the actual descriptors. Exchange may
+     * have changed their sizes since initial capture. Never use the capture
+     * cap to refuse restoration of an already committed edit. */
+    size_t planned = 0;
+    for (const Slot &slot:slots) {
+      const size_t bytes = slot.grid.ids ? size_t(slot.grid.totid)*sizeof(int) : 0;
+      if (bytes > payload_limit - planned) { return "FaceSets L0 Undo payload budget exceeded"; }
+      planned += bytes;
+    }
     if (planned > payload_limit) { return "FaceSets L0 Undo payload budget exceeded"; }
     for (const int corner : sorted) {
       const auto found = std::lower_bound(slots.begin(), slots.end(), corner,
