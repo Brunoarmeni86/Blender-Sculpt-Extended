@@ -391,8 +391,46 @@ static void test_master_refinement_v18()
   std::printf("FACESETS_V18_MASTER_REFINEMENT_PASS\n");
 }
 
+static void test_quad_transpose_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  for (int level = 1; level <= 8; ++level) {
+    const int cells = 1 << (level - 1);
+    QuadGrid source{cells + 1, 1, {}};
+    for (int i = 0; i < cells * cells; ++i) {
+      source.ids.push_back(i + 1);
+    }
+    QuadGrid out{2, 99, {}};
+    if (cells > 1) {
+      assert(stage_transpose(source, source.ids.size() * sizeof(int) - 1, out) ==
+             RefineResult::OverBudget);
+      assert(out.side == 2 && out.uniform_id == 99 && out.ids.empty());
+    }
+    assert(stage_transpose(source, source.ids.size() * sizeof(int), out) ==
+           RefineResult::Staged);
+    if (cells > 1) {
+      for (int y = 0; y < cells; ++y) {
+        for (int x = 0; x < cells; ++x) {
+          assert(out.ids[y * cells + x] == source.ids[x * cells + y]);
+        }
+      }
+      assert(stage_transpose(out, source.ids.size() * sizeof(int), out) ==
+             RefineResult::Staged);
+      assert(out.ids == source.ids);
+    }
+    QuadGrid uniform{cells + 1, 7, {}};
+    assert(stage_transpose(uniform, 0, out) == RefineResult::Staged);
+    assert(out.ids.empty() && out.uniform_id == 7 && out.side == cells + 1);
+    source.ids[0] = 0;
+    assert(stage_transpose(source, 0, out) == RefineResult::Invalid);
+    assert(out.uniform_id == 7 && out.ids.empty());
+  }
+  std::printf("FACESETS_V18_QUAD_TRANSPOSE_PASS levels=8\n");
+}
+
 int main()
 {
+  test_quad_transpose_v18();
   test_master_refinement_v18();
   test_fix04_protection_import();
   test_quad_writer_fix04();
