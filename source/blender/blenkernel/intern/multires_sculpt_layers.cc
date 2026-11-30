@@ -3162,6 +3162,12 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
 
   /* Stage the complete neighborhood before transferring any grid ownership. */
+  multires_transaction::Plan identity_staging(std::numeric_limits<std::size_t>::max());
+  if (!identity_staging.reserve(std::size_t(mesh.corners_num), 3 * sizeof(int)) ||
+      !identity_staging.seal(true))
+  {
+    return false;
+  }
   Array<int> staged_previous(mesh.corners_num);
   Array<int> staged_next(mesh.corners_num);
   Array<int> staged_sizes(mesh.corners_num);
