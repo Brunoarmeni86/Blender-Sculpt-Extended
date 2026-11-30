@@ -629,45 +629,74 @@ bool base_deltas_record(MultiresSculptLayer &layer,
                             int(vertices.size()));
 }
 
-bool base_deltas_remap(MultiresModifierData &mmd,
-                       const int old_verts_num,
-                       const Span<int> new_to_old)
-{
-  if (old_verts_num < 0 || new_to_old.size() > INT_MAX) {
-    return false;
-  }
+class BaseDeltaRemapPlan {
   struct Staged {
     MultiresSculptLayer *layer;
     float (*deltas)[3];
   };
-  std::vector<Staged> staged;
-  const auto discard = [&]() {
-    for (const Staged &item : staged) {
-      MEM_delete(item.deltas);
-    }
-  };
-  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if (!layer.base_deltas && layer.base_verts_num == 0) {
-      continue;
-    }
-    if (layer.base_verts_num != old_verts_num) {
-      discard();
-      return false;
-    }
-    float (*deltas)[3] = new_to_old.is_empty() ? nullptr :
-        MEM_new_array_zeroed<float[3]>(new_to_old.size(), "remapped sculpt layer cage deltas");
-    staged.push_back({&layer, deltas});
-    if (!base_math::remap(layer.base_deltas, old_verts_num, new_to_old.data(),
-                           int(new_to_old.size()), deltas)) {
-      discard();
-      return false;
+  std::vector<Staged> staged_;
+  int count_ = 0;
+  bool ready_ = false;
+
+ public:
+  BaseDeltaRemapPlan() = default;
+  BaseDeltaRemapPlan(const BaseDeltaRemapPlan &) = delete;
+  BaseDeltaRemapPlan &operator=(const BaseDeltaRemapPlan &) = delete;
+  ~BaseDeltaRemapPlan()
+  {
+    for (Staged &item : staged_) {
+      MEM_SAFE_DELETE(item.deltas);
     }
   }
-  for (const Staged &item : staged) {
-    MEM_SAFE_DELETE(item.layer->base_deltas);
-    item.layer->base_deltas = item.deltas;
-    item.layer->base_verts_num = int(new_to_old.size());
+
+  bool prepare(MultiresModifierData &mmd, const int old_verts_num, const Span<int> new_to_old)
+  {
+    if (ready_ || !staged_.empty() || old_verts_num < 0 || new_to_old.size() > INT_MAX) {
+      return false;
+    }
+    count_ = int(new_to_old.size());
+    for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      if (!layer.base_deltas && layer.base_verts_num == 0) {
+        continue;
+      }
+      if (layer.base_verts_num != old_verts_num) {
+        return false;
+      }
+      float (*deltas)[3] = new_to_old.is_empty() ? nullptr :
+          MEM_new_array_zeroed<float[3]>(new_to_old.size(), "remapped sculpt layer cage deltas");
+      staged_.push_back({&layer, deltas});
+      if (!base_math::remap(layer.base_deltas, old_verts_num, new_to_old.data(), count_, deltas)) {
+        return false;
+      }
+    }
+    ready_ = true;
+    return true;
   }
+
+  void publish()
+  {
+    if (!ready_) {
+      return;
+    }
+    for (Staged &item : staged_) {
+      MEM_SAFE_DELETE(item.layer->base_deltas);
+      item.layer->base_deltas = item.deltas;
+      item.layer->base_verts_num = count_;
+      item.deltas = nullptr;
+    }
+    ready_ = false;
+  }
+};
+
+bool base_deltas_remap(MultiresModifierData &mmd,
+                       const int old_verts_num,
+                       const Span<int> new_to_old)
+{
+  BaseDeltaRemapPlan plan;
+  if (!plan.prepare(mmd, old_verts_num, new_to_old)) {
+    return false;
+  }
+  plan.publish();
   return true;
 }
 
