@@ -1225,6 +1225,7 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                                               const MutableSpan<gpu::VertBufPtr> vbos)
 {
   const bool quad_face_sets=facesets_quad_display_v06c(object);
+  const bool rc1_quad_layout = facesets_quad_layout_rc1(object);
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
   const SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
@@ -1305,10 +1306,19 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                     std::fill_n(data,4,color);data+=4;
                   }
                   else {
-                    *data++ = color_for_xy(x, y);
-                    *data++ = color_for_xy(x + 1, y);
-                    *data++ = color_for_xy(x + 1, y + 1);
-                    *data++ = color_for_xy(x, y + 1);
+                    if (mmd && mmd->sculpt_face_set_grids && rc1_quad_layout) {
+                      /* RC1 already uses a flat quad layout. Keep both GPU triangles
+                       * categorical even when the retained-level preview is disabled. */
+                      const uchar4 color = color_for_xy(x, y);
+                      std::fill_n(data, 4, color);
+                      data += 4;
+                    }
+                    else {
+                      *data++ = color_for_xy(x, y);
+                      *data++ = color_for_xy(x + 1, y);
+                      *data++ = color_for_xy(x + 1, y + 1);
+                      *data++ = color_for_xy(x, y + 1);
+                    }
                   }
                 }
               }
