@@ -3187,22 +3187,25 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
    * zero displacement for genuinely new base corners. */
   const int side = subdiv::grid_size_from_level(mmd.totlvl);
   const int area = side * side;
-  MDisps *base = static_cast<MDisps *>(
-      CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
-  if (base == nullptr) {
+  const MDisps *base_read = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (base_read == nullptr) {
     return false;
   }
   for (const int new_corner : new_to_old.index_range()) {
-    if (new_to_old[new_corner] < 0) {
-      continue;
-    }
-    const MDisps &grid = base[new_corner];
-    if (grid.level != mmd.totlvl || grid.totdisp != area || grid.disps == nullptr) {
-      return false;
+    if (new_to_old[new_corner] >= 0) {
+      const MDisps &grid = base_read[new_corner];
+      if (grid.level != mmd.totlvl || grid.totdisp != area || grid.disps == nullptr) {
+        return false;
+      }
     }
   }
-
   if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+    return false;
+  }
+  MDisps *base = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+  if (base == nullptr) {
     return false;
   }
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
