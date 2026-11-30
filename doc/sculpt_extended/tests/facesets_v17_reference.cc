@@ -28,9 +28,23 @@ int Allocation::allocations = 0;
 using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, Allocation>;
 
 #include "../../../source/blender/blenkernel/BKE_multires_domain.hh"
+#include "../../../source/blender/blenkernel/BKE_multires_transaction.hh"
 
 static void test_quad_domain_v18()
 {
+  {
+    using namespace blender::bke::multires_transaction;
+    Plan p(1024);
+    assert(p.reserve(128, 4));
+    assert(!p.reserve(std::numeric_limits<std::size_t>::max(), 4));
+    assert(p.state() == State::Aborted && p.bytes() == 512);
+    Plan invalid(1024);
+    assert(!invalid.seal(false) && !invalid.mark_published());
+    Plan ready(1024);
+    assert(ready.reserve(256, 4) && ready.seal(true));
+    assert(ready.abort() && !ready.mark_published());
+    std::printf("MULTIRES_SHARED_TRANSACTION_PASS\n");
+  }
   using blender::bke::multires_orientation::Orientation;
   namespace md = blender::bke::multires_domain;
   for (int level = 1; level <= 8; ++level) {
