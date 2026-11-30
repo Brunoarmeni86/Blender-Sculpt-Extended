@@ -49,13 +49,20 @@ inline EditResult stage_edits(const std::vector<QuadGrid> &live,
   out.clear();
   std::vector<GridDelta> pending;
   size_t reserved = 0;
+  std::vector<int> requested_grids;
+  requested_grids.reserve(requests.size());
   for (const EditRequest &req : requests) {
-    if (req.grid < 0 || size_t(req.grid) >= live.size() || req.new_id <= 0 ||
-        std::any_of(requests.begin(), requests.end(), [&](const EditRequest &other) {
-          return &other != &req && other.grid == req.grid;
-        })) {
+    if (req.grid < 0 || size_t(req.grid) >= live.size() || req.new_id <= 0) {
       return EditResult::Invalid;
     }
+    requested_grids.push_back(req.grid);
+  }
+  std::sort(requested_grids.begin(), requested_grids.end());
+  if (std::adjacent_find(requested_grids.begin(), requested_grids.end()) !=
+      requested_grids.end()) {
+    return EditResult::Invalid;
+  }
+  for (const EditRequest &req : requests) {
     const QuadGrid &source = live[req.grid];
     if (!supported_side(source.side)) { return EditResult::Invalid; }
     const int cells = source.side - 1;

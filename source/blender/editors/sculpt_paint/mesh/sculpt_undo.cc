@@ -1398,11 +1398,13 @@ static bool restore_face_sets(Object &object,
   return modified;
 }
 
-static bool restore_face_sets_grids(Object &object, Node &unode)
+static bool validate_face_sets_grids_undo(const SculptSession &ss, const Node &unode)
 {
-  SculptSession &ss = *object.runtime->sculpt_session;
-  MultiresModifierData *mmd = ss.multires_modifier;
-  if (!mmd || !mmd->sculpt_face_set_grids || unode.grid_face_set_side <= 0) {
+  const MultiresModifierData *mmd = ss.multires_modifier;
+  if (unode.grid_face_set_side == 0) {
+    return !unode.grid_face_sets_v17 && unode.grid_face_sets.is_empty();
+  }
+  if (!mmd || !mmd->sculpt_face_set_grids || unode.grid_face_set_side < 0) {
     return false;
   }
 
@@ -1435,11 +1437,25 @@ static bool restore_face_sets_grids(Object &object, Node &unode)
     }
   }
   if (unode.grid_face_sets_v17) {
-    auto &saved = unode.grid_face_sets_v17->grids;
+    const auto &saved = unode.grid_face_sets_v17->grids;
     for (const auto &grid : saved) {
       if (grid.level != mmd->sculpt_face_set_level ||
           (grid.ids ? grid.totid != area : grid.totid != 0)) { return false; }
     }
+  }
+  return true;
+}
+
+/* The caller preflights every node before exchanging any base or HR IDs. */
+static bool restore_face_sets_grids(Object &object, Node &unode)
+{
+  SculptSession &ss = *object.runtime->sculpt_session;
+  MultiresModifierData *mmd = ss.multires_modifier;
+  if (unode.grid_face_set_side <= 0) { return false; }
+  BLI_assert(validate_face_sets_grids_undo(ss, unode));
+  const int area = unode.grid_face_set_side * unode.grid_face_set_side;
+  if (unode.grid_face_sets_v17) {
+    auto &saved = unode.grid_face_sets_v17->grids;
     for (const int i : unode.grids.index_range()) {
       unode.grid_face_sets_v17->exchange(i, mmd->sculpt_face_set_grids[unode.grids[i]]);
     }
@@ -3012,12 +3028,32 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
           std::fprintf(stderr,"[FACESETS_SCULPT_L0_V02] %s\n",error);return;
         }
       }
+      const bool grid_undo = use_multires_undo(step_data, ss);
+      if ((grid_undo && pbvh.type() != bke::pbvh::Type::Grids) ||
+          (!grid_undo && pbvh.type() != bke::pbvh::Type::Mesh)) {
+        std::fprintf(stderr, "[FACESETS_UNDO_V18] PBVH layout mismatch; no exchange\n");
+        return;
+      }
+      for (const auto &unode : step_data.nodes) {
+        if (unode->face_sets.size() != unode->face_indices.size() ||
+            std::any_of(unode->face_indices.begin(), unode->face_indices.end(),
+                        [&](int face) { return face < 0 || face >= mesh.faces_num; }) ||
+            (unode->grid_face_set_side != 0 && !grid_undo) ||
+            !validate_face_sets_grids_undo(ss, *unode) ||
+            (grid_undo && std::any_of(unode->grids.begin(), unode->grids.end(),
+                        [&](int grid) { return grid < 0 || grid >= ss.subdiv_ccg->grids_num; }))) {
+          std::fprintf(stderr, "[FACESETS_UNDO_V18] invalid snapshot; no exchange\n");
+          return;
+        }
+      }
       Array<bool> modified_faces(mesh.faces_num, false);
-      bool modified_face_set_grids = false;
+      Array<bool> modified_grids(grid_undo ? ss.subdiv_ccg->grids_num : 0, false);
       for (std::unique_ptr<Node> &unode : step_data.nodes) {
-        restore_face_sets(object, *unode, modified_faces);
-        if (use_multires_undo(step_data, ss)) {
-          modified_face_set_grids |= restore_face_sets_grids(object, *unode);
+        if (!unode->face_indices.is_empty()) {
+          restore_face_sets(object, *unode, modified_faces);
+        }
+        if (grid_undo && restore_face_sets_grids(object, *unode)) {
+          for (const int grid : unode->grids) { modified_grids[grid] = true; }
         }
       }
       if (l0_modifier) {
@@ -3030,12 +3066,11 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
       if (use_multires_undo(step_data, ss)) {
         MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
         const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
-        const IndexMask changed_nodes = modified_face_set_grids ?
-            node_mask :
-            IndexMask::from_predicate(
+        const IndexMask changed_nodes = IndexMask::from_predicate(
                 node_mask,
                 memory,
                 [&](const int i) {
+                  if (indices_contain_true(modified_grids, nodes[i].grids())) { return true; }
                   Vector<int> faces_vector;
                   const Span<int> faces = bke::pbvh::node_face_indices_calc_grids(
                       subdiv_ccg, nodes[i], faces_vector);

@@ -30,6 +30,8 @@
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
 
+#include "BLI_array.hh"
+#include "BLI_index_mask.hh"
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_string.h"
 #include "BLI_utildefines.h"
@@ -112,6 +114,23 @@ static int pick_high_resolution_face_set(const Object &object)
 /* V18B6b bridge retains the V17 point master; this is not quad migration.
  * Require an existing exact-top master and native displacement layout for
  * sparse L0 Undo. Refuse linked/shared/unsupported meshes. */
+static bool safe_writes_v18_enabled()
+{
+  const char *v = std::getenv("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18");
+  return v && STREQ(v, "1");
+}
+
+/* Check exhaustion without signed overflow, and consider base-only IDs
+ * when allocating a retained-master category. */
+static int next_base_id_v18(const Mesh &mesh)
+{
+  const VArraySpan<int> ids = *mesh.attributes().lookup_or_default<int>(
+      ".sculpt_face_set", bke::AttrDomain::Face, 1);
+  int max_id = 1;
+  for (const int id : ids) { max_id = std::max(max_id, id); }
+  return max_id == std::numeric_limits<int>::max() ? 0 : max_id + 1;
+}
+
 static bool l0_master_bridge_v18_enabled()
 {
   const char *v = std::getenv("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18");
@@ -430,7 +449,7 @@ struct GridLocalData {
   Vector<float> distances;
 };
 
-static void calc_grids(const Depsgraph &depsgraph,
+static bool calc_grids(const Depsgraph &depsgraph,
                        Object &object,
                        const Brush &brush,
                        const float strength,
@@ -438,6 +457,8 @@ static void calc_grids(const Depsgraph &depsgraph,
                        const bke::pbvh::GridsNode &node,
                        GridLocalData &tls,
                        const MutableSpan<int> face_sets,
+                       const MDisps *retained_disps,
+                       const GridPaintMask *retained_masks,
                        GridWriteAudit *audit)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
@@ -480,6 +501,11 @@ static void calc_grids(const Depsgraph &depsgraph,
     int64_t selected = 0, changed_grids = 0;
     for (const int i : grids.index_range()) {
       const auto grid_factors = factors.slice(bke::ccg::grid_range(key, i));
+      if (retained_disps &&
+          l0_face_protected_v18(IndexRange(grids[i], 1), retained_disps,
+                               retained_masks, ss.multires_modifier->totlvl)) {
+        continue;
+      }
       if (audit) {
         for (const float factor : grid_factors) {
           selected += factor > face_set::FACE_SET_MIN_FADE;
@@ -495,13 +521,14 @@ static void calc_grids(const Depsgraph &depsgraph,
       audit->selected_samples.fetch_add(selected, std::memory_order_relaxed);
       audit->changed_grids.fetch_add(changed_grids, std::memory_order_relaxed);
     }
-    return;
+    return changed_grids != 0;
   }
 
   tls.face_indices.resize(positions.size());
   MutableSpan<int> face_indices = tls.face_indices;
   face_set::calc_face_indices_grids(subdiv_ccg, grids, face_indices);
   apply_face_set(face_set_id, face_indices, factors, face_sets);
+  return true;  // Base path keeps conservative redraw.
 }
 
 static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
@@ -520,13 +547,38 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
   const bool high_resolution = use_high_resolution_face_sets(object);
   GridWriteAudit audit;
   const bool audit_on = facesets_audit_enabled();
+  const bool safe_writes = high_resolution && safe_writes_v18_enabled();
+  const MDisps *retained_disps = nullptr;
+  const GridPaintMask *retained_masks = nullptr;
+  if (safe_writes) {
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    const auto &mmd = *ss.multires_modifier;
+    const auto &ccg = *ss.subdiv_ccg;
+    if (ccg.level < mmd.sculpt_face_set_level) {
+      /* Lower-resolution factors cannot represent all retained protection.
+       * Conservatively skip protected grids; refuse stale/unknown layout. */
+      if (mmd.sculpt_face_set_level != mmd.totlvl ||
+          !bke::facesets_visibility_rc2::layout(mesh, mmd) ||
+          ccg.dirty.masks || ccg.dirty.hidden ||
+          ccg.grids_num != mesh.corners_num) {
+        std::fprintf(stderr, "[FACESETS_SAFE_WRITES_V18] lower-level protection unavailable; no write\n");
+        return;
+      }
+      retained_disps = static_cast<const MDisps *>(
+          CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+      retained_masks = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+      if (!retained_disps) { return; }
+    }
+  }
+  Array<bool> changed(pbvh.nodes_num(), false);
   const auto paint_nodes = [&](const MutableSpan<int> base_face_sets) {
     threading::EnumerableThreadSpecific<GridLocalData> all_tls;
     MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
     node_mask.foreach_index(
         [&](const int i) {
           GridLocalData &tls = all_tls.local();
-          calc_grids(depsgraph,
+          changed[i] = calc_grids(depsgraph,
                      object,
                      brush,
                      ss.cache->bstrength,
@@ -534,6 +586,8 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
                      nodes[i],
                      tls,
                      base_face_sets,
+                     retained_disps,
+                     retained_masks,
                      audit_on ? &audit : nullptr);
         },
         exec_mode::grain_size(1));
@@ -547,12 +601,18 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
     paint_nodes(face_sets.span);
     face_sets.finish();
   }
-  pbvh.tag_face_sets_changed(node_mask);
+  IndexMaskMemory changed_memory;
+  const IndexMask changed_nodes = safe_writes ?
+      IndexMask::from_predicate(node_mask, changed_memory,
+                                [&](const int i) { return changed[i]; },
+                                exec_mode::grain_size(1)) :
+      node_mask;
+  pbvh.tag_face_sets_changed(changed_nodes);
   if (audit_on) {
     std::printf("[FACESETS_AUDIT_V01] route=%s id=%d nodes_tagged=%lld grids=%lld "
                 "selected_live_samples=%lld changed_master_grids=%lld\n",
                 high_resolution ? "HR" : "BASE", ss.cache->paint_face_set,
-                static_cast<long long>(node_mask.size()),
+                static_cast<long long>(changed_nodes.size()),
                 static_cast<long long>(audit.grids.load(std::memory_order_relaxed)),
                 static_cast<long long>(audit.selected_samples.load(std::memory_order_relaxed)),
                 static_cast<long long>(audit.changed_grids.load(std::memory_order_relaxed)));
@@ -685,6 +745,12 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
           bke::facesets_rc1::modifier(object) : nullptr;
   const bool bridge_l0 = bridge_mmd && bridge_mmd->sculptlvl == 0 &&
                          bridge_mmd->sculpt_face_set_grids;
+  if (l0_master_bridge_v18_enabled() && !bke::facesets_rc1::enabled() &&
+      bke::object::pbvh_get(object)->type() == bke::pbvh::Type::Mesh && !bridge_mmd &&
+      BKE_modifiers_findby_type(&object, eModifierType_Multires)) {
+    std::fprintf(stderr, "[FACESETS_L0_MASTER_V18] unsupported modifier stack; no base fallback\n");
+    return;
+  }
   if (bridge_l0) {
     const Mesh &mesh = *id_cast<const Mesh *>(object.data);
     const auto &cache = *object.runtime->sculpt_session->cache;
@@ -726,10 +792,12 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
     else {
       object.runtime->sculpt_session->cache->paint_face_set = bridge_l0 ?
           bke::multires_layers::faceset_next_available_id(
-              *bridge_mmd, face_set::find_next_available_id(object)) :
+              *bridge_mmd, next_base_id_v18(*id_cast<const Mesh *>(object.data))) :
           (high_resolution || rc_l0) ?
               bke::multires_layers::faceset_next_available_id(
-                  *(rc_l0 ? rc_mmd : object.runtime->sculpt_session->multires_modifier), 2) :
+                  *(rc_l0 ? rc_mmd : object.runtime->sculpt_session->multires_modifier),
+                  safe_writes_v18_enabled() ?
+                      next_base_id_v18(*id_cast<const Mesh *>(object.data)) : 2) :
               face_set::find_next_available_id(object);
       if (bridge_l0) {
         std::printf("[FACESETS_L0_MASTER_V18] stroke_id=%d level=%d\n",
