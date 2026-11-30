@@ -2539,11 +2539,28 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   {
     return false;
   }
-  /* Until all remap consumers support versioned domains, refuse before
-   * moving any layer/color/Face Set payload. In particular, never discard
-   * opaque Face Set data as a side effect of a topology edit. */
-  if (mmd.sculpt_face_set_grids && !faceset_master_valid(mmd, old_corners_num)) {
-    return false;
+  /* Descriptor transfer does not interpret sample ownership. Validate both
+   * known domains before moving any companion payload. Unknown schemas
+   * remain blocked, since removed corners could otherwise discard them. */
+  if (mmd.sculpt_face_set_grids) {
+    const int level = mmd.sculpt_face_set_level;
+    if (mmd.sculpt_face_set_grids_num != old_corners_num || level < 1 || level > 13) {
+      return false;
+    }
+    const int grid_side = subdiv::grid_size_from_level(level);
+    for (int corner = 0; corner < old_corners_num; corner++) {
+      const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
+      if (grid.level != level ||
+          (grid.storage_version != 0 && grid.storage_version != 1) ||
+          (grid.storage_version == 1 && level > 8)) {
+        return false;
+      }
+      const int stride = grid_side - (grid.storage_version == 1 ? 1 : 0);
+      if (grid.ids ? grid.totid != stride * stride :
+                     grid.totid != 0 || grid.uniform_id <= 0) {
+        return false;
+      }
+    }
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (layer.level != mmd.totlvl || layer.grids_num != old_corners_num ||
