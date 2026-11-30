@@ -37,6 +37,7 @@
 #include "BKE_multires_polypaint_l0_v04d.hh"
 #include <atomic>
 #include "BKE_sculpt_facesets_dense_probe_v06d.hh"
+#include "BKE_sculpt_facesets_quad_domain_v18.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv.hh"
@@ -1240,6 +1241,13 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
       !(display && display[0]=='1' && display[1]=='\0')) {
     mmd=nullptr;
   }
+  /* V18B1: read-only preview on existing flat nodes at the retained level.
+   * Do not change geometry/index layout or the persistent sample master. */
+  const char *preview_env = std::getenv("BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18");
+  const bool quad_preview = preview_env && std::strcmp(preview_env, "1") == 0 &&
+                            mmd && mmd->sculpt_face_set_grids &&
+                            mmd->sculpt_face_set_level == key.level &&
+                            bke::facesets_quad_v18::supported_side(key.grid_size);
   ensure_vbos_allocated_grids(object, face_set_format(), use_flat_layout, node_mask, vbos);
   /* FACESETS_HR_DISPLAY_V04: the categorical HR master is authoritative even
    * when no coarse attribute exists. Never synthesize base IDs while drawing. */
@@ -1267,9 +1275,26 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
             };
 
             if (use_flat_layout[i]) {
+              const bool preview_grid = quad_preview && grid >= 0 &&
+                  grid < mmd->sculpt_face_set_grids_num &&
+                  (!mmd->sculpt_face_set_grids[grid].ids ||
+                   (mmd->sculpt_face_set_grids[grid].level == key.level &&
+                    mmd->sculpt_face_set_grids[grid].totid == key.grid_area));
               for (int y = 0; y < key.grid_size - 1; y++) {
                 for (int x = 0; x < key.grid_size - 1; x++) {
-                  if (quad_face_sets) {
+                  if (preview_grid && !quad_face_sets) {
+                    const auto &stored = mmd->sculpt_face_set_grids[grid];
+                    const int index = bke::facesets_quad_v18::legacy_sample_index(
+                        key.grid_size, key.grid_size, x, y);
+                    const int id = stored.ids ? stored.ids[index] : stored.uniform_id;
+                    uchar4 color{UCHAR_MAX};
+                    if (id != color_default) {
+                      BKE_paint_face_set_overlay_color_get(id, color_seed, color);
+                    }
+                    std::fill_n(data, 4, color);
+                    data += 4;
+                  }
+                  else if (quad_face_sets) {
                     const auto &stored=mmd->sculpt_face_set_grids[grid];
                     const int master_side=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
                     const int index=facesets_quad_master_index_v06c(key.grid_size,master_side,x,y);

@@ -2501,7 +2501,13 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   std::vector<int>().swap(frontier);
   std::vector<int>().swap(next_frontier);
   stage_by_grid = Array<int>();
-  if (staged.empty()) { return OPERATOR_FINISHED; }
+  if (staged.empty()) {
+    std::printf("[FACESETS_EDIT_V17] mode=%s active=%d grids=0 reason=NO_CATEGORY_CHANGE\n",
+                smooth ? "SMOOTH_BOUNDARY" : (expand ? "EXPAND" : (grow ? "GROW" : "SHRINK")),
+                active);
+    std::fflush(stdout);
+    return OPERATOR_FINISHED;
+  }
   auto &tree = *bke::object::pbvh_get(object);
   IndexMaskMemory memory;
   const IndexMask nodes = bke::pbvh::all_leaf_nodes(tree, memory);

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <algorithm>
 #include <array>
+#include <vector>
+#include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_domain_v18.hh"
 
 struct Grid {
   int *ids = nullptr;
@@ -20,8 +22,49 @@ int Allocation::live = 0;
 int Allocation::allocations = 0;
 using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, Allocation>;
 
+static void test_quad_domain_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  int level_pairs = 0;
+  for (int live = 1; live <= 8; ++live) {
+    for (int master = live; master <= 8; ++master) {
+      const int ls = (1 << (live - 1)) + 1;
+      const int ms = (1 << (master - 1)) + 1;
+      const int cells = ms - 1;
+      std::vector<int> owners(cells * cells, 0);
+      for (int y = 0; y < ls - 1; ++y) {
+        for (int x = 0; x < ls - 1; ++x) {
+          const QuadFootprint q = footprint(ls, ms, x, y);
+          assert(q.valid() && q.span == (ms - 1) / (ls - 1));
+          const int index = legacy_sample_index(ls, ms, x, y);
+          assert(index >= 0 && index < ms * ms);
+          assert(index % ms >= q.x && index % ms < q.x + q.span);
+          assert(index / ms >= q.y && index / ms < q.y + q.span);
+          if (ls == ms) { assert(index == y * ms + x); }
+          for (int yy = q.y; yy < q.y + q.span; ++yy) {
+            for (int xx = q.x; xx < q.x + q.span; ++xx) {
+              assert(xx >= 0 && xx < cells && yy >= 0 && yy < cells);
+              ++owners[yy * cells + xx];
+            }
+          }
+        }
+      }
+      assert(std::all_of(owners.begin(), owners.end(), [](int n) { return n == 1; }));
+      ++level_pairs;
+    }
+  }
+  assert(!footprint(1, 65, 0, 0).valid());  // L0 is not a CCG grid.
+  assert(!footprint(65, 33, 0, 0).valid());
+  assert(!footprint(4, 65, 0, 0).valid());
+  assert(!footprint(65, 65, 64, 0).valid());
+  assert(!footprint(65, 65, -1, 0).valid());
+  assert(legacy_sample_index(65, 65, 0, 64) == -1);
+  std::printf("FACESETS_V18_QUAD_DOMAIN_PASS level_pairs=%d\n", level_pairs);
+}
+
 int main()
 {
+  test_quad_domain_v18();
   // Exhaustively check four cardinal neighbors, including absent/invalid IDs.
   int combinations = 0;
   for (int current = 1; current <= 3; ++current) {
