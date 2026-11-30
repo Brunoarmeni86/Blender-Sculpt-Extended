@@ -33,6 +33,8 @@
 #include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_corner_orientation.hh"
+#include "BKE_multires_transaction.hh"
+#include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
 #include "BKE_object_types.hh"
@@ -2603,6 +2605,27 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
         return false;
       }
     }
+  }
+  /* Account for descriptor staging only; surviving high-resolution payloads
+   * are transferred, not copied. No arbitrary cap on valid topology edits. */
+  multires_transaction::Plan staging(std::numeric_limits<std::size_t>::max());
+  const std::size_t count = std::size_t(new_to_old.size());
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    (void)layer;
+    if (!staging.reserve(count, sizeof(MDisps))) {
+      return false;
+    }
+  }
+  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (attribute.grids && !staging.reserve(count, sizeof(MultiresColorGrid))) {
+      return false;
+    }
+  }
+  if ((mmd.sculpt_color_grids && !staging.reserve(count, sizeof(MultiresColorGrid))) ||
+      (mmd.sculpt_face_set_grids && !staging.reserve(count, sizeof(MultiresFaceSetGrid))) ||
+      !staging.seal(true))
+  {
+    return false;
   }
   /* No recoverable validation failures remain. Stage one layer at a time to
    * limit peak memory while preserving layer identity, name, strength and flags. */
