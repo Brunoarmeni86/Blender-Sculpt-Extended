@@ -453,8 +453,26 @@ static void test_checked_exchange_v18()
   std::printf("FACESETS_V18_CHECKED_EXCHANGE_PASS\n");
 }
 
+static void test_ordered_binding_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  std::vector<QuadGrid> live = {{3, 1, {}}, {3, 2, {}}};
+  std::vector<GridDelta> delta = {{0, {3, 9, {}}}};
+  assert(!exchange_edits_bound(live, delta, {11,12}, {12,11}, 0));
+  assert(!exchange_edits_bound(live, delta, {11,11}, {11,11}, 0));
+  assert(!exchange_edits_bound(live, delta, {0,12}, {0,12}, 0));
+  assert(!exchange_edits_bound(live, delta, {11}, {11}, 0));
+  assert(live[0].uniform_id == 1 && delta[0].replacement.uniform_id == 9);
+  assert(exchange_edits_bound(live, delta, {11,12}, {11,12}, 0));
+  assert(live[0].uniform_id == 9 && live[1].uniform_id == 2);
+  assert(exchange_edits_bound(live, delta, {11,12}, {11,12}, 0));
+  assert(live[0].uniform_id == 1 && live[1].uniform_id == 2);
+  std::printf("FACESETS_V18_ORDERED_BINDING_PASS\n");
+}
+
 int main()
 {
+  test_ordered_binding_v18();
   test_checked_exchange_v18();
   test_quad_transpose_v18();
   test_master_refinement_v18();
