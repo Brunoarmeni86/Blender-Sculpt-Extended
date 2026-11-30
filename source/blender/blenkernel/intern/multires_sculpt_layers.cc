@@ -2637,13 +2637,9 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
   return true;
 }
 
-bool remap_surviving_corners(MultiresModifierData &mmd,
-                            const int old_corners_num,
-                            const Span<int> new_to_old)
+static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
+                                                const Span<int> new_to_old)
 {
-  if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
-    return false;
-  }
   const int side = subdiv::grid_size_from_level(mmd.totlvl);
   const int area = side * side;
   /* Allocate descriptor arrays before moving any payload ownership.
@@ -2750,6 +2746,17 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   corner_storage_binding_clear(mmd);
   return true;
 }
+
+bool remap_surviving_corners(MultiresModifierData &mmd,
+                            const int old_corners_num,
+                            const Span<int> new_to_old)
+{
+  if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+    return false;
+  }
+  return remap_surviving_corners_prevalidated(mmd, new_to_old);
+}
+
 
 /* A mesh system property survives BMesh replacement, including deleting all vertices.
  * It is a high-water mark, not a grid index. Older full memfile states restore it
@@ -3124,7 +3131,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     return false;
   }
 
-  if (!remap_surviving_corners(mmd, old_corners_num, new_to_old)) {
+  if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
     return false;
   }
 
