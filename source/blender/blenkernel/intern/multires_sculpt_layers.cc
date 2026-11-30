@@ -2539,10 +2539,10 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   {
     return false;
   }
-  if (mmd.sculpt_face_set_grids &&
-      (mmd.sculpt_face_set_grids_num != old_corners_num ||
-       mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13))
-  {
+  /* Until all remap consumers support versioned domains, refuse before
+   * moving any layer/color/Face Set payload. In particular, never discard
+   * opaque Face Set data as a side effect of a topology edit. */
+  if (mmd.sculpt_face_set_grids && !faceset_master_valid(mmd, old_corners_num)) {
     return false;
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
