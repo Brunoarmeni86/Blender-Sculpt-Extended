@@ -127,6 +127,64 @@ inline RegionSummary summarize(const QuadGridView grid, const QuadFootprint q)
   return result;
 }
 
+/* Dense experimental quad writer. Preflight the complete footprint before
+ * mutation; protected cells or invalid IDs refuse the entire operation.
+ * The caller owns allocation, undo, synchronization and publication. */
+enum class QuadWriteResult { Refused, Unchanged, Changed };
+
+inline constexpr QuadWriteResult write_footprint(int *ids,
+                                                 const int count,
+                                                 const int side,
+                                                 const QuadFootprint q,
+                                                 const int id,
+                                                 const bool *protected_cells = nullptr)
+{
+  if (!ids || !supported_side(side) || !q.valid() || id <= 0) {
+    return QuadWriteResult::Refused;
+  }
+  const int cells = side - 1;
+  if (count != cells * cells || q.x < 0 || q.y < 0 || q.span > cells ||
+      q.x > cells - q.span || q.y > cells - q.span) {
+    return QuadWriteResult::Refused;
+  }
+  bool changed = false;
+  for (int y = q.y; y < q.y + q.span; ++y) {
+    for (int x = q.x; x < q.x + q.span; ++x) {
+      const int i = y * cells + x;
+      if (ids[i] <= 0 || (protected_cells && protected_cells[i] && ids[i] != id)) {
+        return QuadWriteResult::Refused;
+      }
+      changed |= ids[i] != id;
+    }
+  }
+  if (!changed) { return QuadWriteResult::Unchanged; }
+  for (int y = q.y; y < q.y + q.span; ++y) {
+    for (int x = q.x; x < q.x + q.span; ++x) {
+      ids[y * cells + x] = id;
+    }
+  }
+  return QuadWriteResult::Changed;
+}
+
+namespace write_contract {
+constexpr bool isolated_cell()
+{
+  int ids[] = {1, 1, 1, 1};
+  return write_footprint(ids, 4, 3, {1, 0, 1}, 2) == QuadWriteResult::Changed &&
+         ids[0] == 1 && ids[1] == 2 && ids[2] == 1 && ids[3] == 1;
+}
+constexpr bool atomic_refusal()
+{
+  int ids[] = {1, 1, 1, 1};
+  const bool protection[] = {false, false, false, true};
+  return write_footprint(ids, 4, 3, {0, 0, 2}, 2, protection) ==
+             QuadWriteResult::Refused &&
+         ids[0] == 1 && ids[1] == 1 && ids[2] == 1 && ids[3] == 1;
+}
+static_assert(isolated_cell());
+static_assert(atomic_refusal());
+}  // namespace write_contract
+
 /* L0 logical polygon = all of its retained corner-grid quad regions.
  * Input must be the contiguous corner range of that polygon. It is read-only
  * and supports n-gons as well as quads; mixed retained data stays intact. */
