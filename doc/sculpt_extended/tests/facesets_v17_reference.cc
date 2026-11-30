@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <vector>
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_domain_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_edit_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_adjacency_v18.hh"
+#include "../../../source/blender/blenkernel/BKE_sculpt_facesets_swept_selection_v18.hh"
 
 struct Grid {
   int *ids = nullptr;
@@ -206,8 +208,57 @@ static void test_quad_adjacency_v18()
   std::printf("FACESETS_V18_QUAD_ADJACENCY_PASS checks=%d\n", checks);
 }
 
+static void test_swept_selection_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  const std::array<Point2, 3> a{{{0, 0}, {10, 0}, {10, 10}}};
+  const std::array<Point2, 3> b{{{0, 0}, {10, 10}, {0, 10}}};
+  auto hit = [&](Point2 p, Point2 q, double r) {
+    return swept_quad_hit(p, q, r, a, b);
+  };
+  assert(hit({5, 5}, {5, 5}, 0.1));   // No vertex or center requirement.
+  assert(hit({1, 8}, {1, 8}, 0.1));
+  assert(hit({-20, 5}, {30, 5}, 0));  // Both dabs miss; segment crosses.
+  assert(!hit({-20, 5}, {-20, 5}, 0.5));
+  assert(!hit({30, 5}, {30, 5}, 0.5));
+  assert(hit({-1, 2}, {-1, 8}, 1));   // Tangent to outer edge.
+  assert(!hit({-1, 2}, {-1, 8}, 0.99));
+  assert(!hit({-1, -1}, {-1, -1}, 1)); // AABB overlap alone insufficient.
+  assert(hit({-1, -1}, {-1, -1}, 1.5));
+  assert(!hit({5, 5}, {5, 5}, -1));
+  auto reversed = a;
+  std::reverse(reversed.begin(), reversed.end());
+  assert(swept_triangle_hit({5, 2}, {5, 2}, 0.1, reversed));
+  const std::array<Point2, 3> thin{{{0, 0}, {100, 0}, {100, 0.01}}};
+  assert(swept_triangle_hit({50, -1}, {50, 1}, 0, thin));
+  const std::array<Point2, 3> line{{{0, 0}, {1, 0}, {2, 0}}};
+  assert(swept_triangle_hit({1, 1}, {1, -1}, 0, line));
+  assert(!swept_triangle_hit({3, 0}, {4, 0}, 0, line));
+  auto invalid = b;
+  invalid[0].x = std::numeric_limits<double>::quiet_NaN();
+  assert(!swept_quad_hit({5, 5}, {5, 5}, 1, a, invalid));
+  assert(!hit({std::numeric_limits<double>::infinity(), 0}, {0, 0}, 1));
+  // Stroke subdivision and orientation invariance on integer fixtures.
+  int checks = 0;
+  for (int y = -2; y <= 12; ++y) {
+    for (int x = -2; x <= 12; ++x) {
+      const Point2 p{double(x - 4), double(y)};
+      const Point2 m{double(x), double(y)};
+      const Point2 q{double(x + 4), double(y)};
+      for (double r : {0.0, 0.5, 1.0}) {
+        const bool whole = hit(p, q, r);
+        assert(whole == hit(q, p, r));
+        assert(whole == (hit(p, m, r) || hit(m, q, r)));
+        ++checks;
+      }
+    }
+  }
+  std::printf("FACESETS_V18_SWEPT_SELECTION_PASS checks=%d\n", checks);
+}
+
 int main()
 {
+  test_swept_selection_v18();
   test_quad_adjacency_v18();
   test_quad_edit_v18();
   test_quad_domain_v18();
