@@ -43,7 +43,8 @@ struct FaceSetsL0MasterSnapshot {
     const int side=(1<<(top_level-1))+1,area=side*side;
     for (int i=0;i<corners_num;i++) {
       const MultiresFaceSetGrid &grid=mmd.sculpt_face_set_grids[i];
-      if (grid.level!=top_level || (grid.ids?grid.totid!=area:grid.totid!=0))
+      if (grid.storage_version!=0 || grid.level!=top_level ||
+          (grid.ids?grid.totid!=area:grid.totid!=0 || grid.uniform_id<=0))
       { return "FaceSets L0 Undo invalid grid"; }
     }
     return nullptr;
