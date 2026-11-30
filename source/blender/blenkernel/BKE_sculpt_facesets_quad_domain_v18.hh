@@ -168,6 +168,49 @@ inline constexpr RegionSummary summarize(const QuadGridView grid, const QuadFoot
  * authoritative owner; never infer it from count or uniform storage. */
 enum class GridDomain { Unknown, LegacyPoints, QuadCells };
 
+/* Proposed serialized schema codes. Zero is reserved for existing
+ * unversioned point storage. Unknown codes must never become writable. */
+inline constexpr GridDomain decode_storage_domain(const int version)
+{
+  switch (version) {
+    case 0: return GridDomain::LegacyPoints;
+    case 1: return GridDomain::QuadCells;
+    default: return GridDomain::Unknown;
+  }
+}
+
+/* Expected dense payload count, or -1 for an unsupported descriptor.
+ * Uniform storage is validated separately and has no dense allocation. */
+inline constexpr int dense_storage_count(const int version, const int side)
+{
+  if (!supported_side(side)) { return -1; }
+  switch (decode_storage_domain(version)) {
+    case GridDomain::LegacyPoints: return side * side;
+    case GridDomain::QuadCells: return (side - 1) * (side - 1);
+    default: return -1;
+  }
+}
+
+inline constexpr bool storage_descriptor_valid(const int version,
+                                               const QuadGridView grid)
+{
+  const int expected = dense_storage_count(version, grid.side);
+  return expected > 0 && (grid.ids ? grid.count == expected :
+                                     grid.count == 0 && grid.uniform_id > 0);
+}
+
+namespace storage_schema_contract {
+constexpr int ids[] = {1, 2, 1, 2};
+static_assert(dense_storage_count(0, 65) == 4225);
+static_assert(dense_storage_count(1, 65) == 4096);
+static_assert(dense_storage_count(2, 65) == -1);
+static_assert(storage_descriptor_valid(0, {3, 1, nullptr, 0}));
+static_assert(storage_descriptor_valid(1, {3, 1, ids, 4}));
+static_assert(!storage_descriptor_valid(0, {3, 1, ids, 4}));
+static_assert(!storage_descriptor_valid(2, {3, 1, nullptr, 0}));
+static_assert(!storage_descriptor_valid(1, {3, 0, nullptr, 0}));
+}  // namespace storage_schema_contract
+
 struct LogicalGridView {
   GridDomain domain = GridDomain::Unknown;
   QuadGridView storage;
