@@ -28,6 +28,31 @@ inline constexpr QuadFootprint footprint(const int live_side, const int master_s
   return {x * span, y * span, span};
 }
 
+/* Exact categorical refinement: each destination cell inherits its parent.
+ * No interpolation, diagonal ownership or destructive downsampling. */
+inline constexpr int refinement_parent_index(const int old_side,
+                                             const int new_side,
+                                             const int x,
+                                             const int y)
+{
+  if (!supported_side(old_side) || !supported_side(new_side) ||
+      new_side < old_side || x < 0 || y < 0 ||
+      x >= new_side - 1 || y >= new_side - 1) {
+    return -1;
+  }
+  const int ratio = (new_side - 1) / (old_side - 1);
+  return (y / ratio) * (old_side - 1) + x / ratio;
+}
+
+static_assert(refinement_parent_index(3, 5, 0, 0) == 0);
+static_assert(refinement_parent_index(3, 5, 1, 1) == 0);
+static_assert(refinement_parent_index(3, 5, 2, 1) == 1);
+static_assert(refinement_parent_index(3, 5, 1, 2) == 2);
+static_assert(refinement_parent_index(3, 5, 3, 3) == 3);
+static_assert(refinement_parent_index(129, 129, 127, 127) == 16383);
+static_assert(refinement_parent_index(5, 3, 0, 0) == -1);
+static_assert(refinement_parent_index(3, 5, 4, 0) == -1);
+
 /* Read-only legacy point-master preview. Lower-coordinate tie convention,
  * matching the old V06C experiment. Not a data migration or an authoritative
  * quad category; outer point samples and mixed regions require a later policy. */
