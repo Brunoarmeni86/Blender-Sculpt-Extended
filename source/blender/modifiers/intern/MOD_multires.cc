@@ -341,7 +341,15 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
         const bool valid_descriptor = known_schema && valid_level &&
                                       (grid.ids ? grid.totid == expected :
                                                   grid.totid == 0 && grid.uniform_id > 0);
-        if (!valid_descriptor ||
+        /* Unknown positive versions may still use the same integer payload
+         * envelope. Preserve bounded opaque data for round trips, but do
+         * not expose it to legacy operators. */
+        const bool opaque_descriptor = grid.storage_version > 1 &&
+                                       grid.level >= 1 && grid.level <= 13 &&
+                                       (grid.ids ? grid.totid > 0 &&
+                                                       grid.totid <= 4097 * 4097 :
+                                                   grid.totid == 0);
+        if ((!valid_descriptor && !opaque_descriptor) ||
             (grid.ids && !BLO_read_array(reader, &grid.ids, grid.totid)))
         {
           grid.ids = nullptr;
