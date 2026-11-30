@@ -297,6 +297,20 @@ inline CachedFlux evaluate_geodesic_cache(const GeodesicCache& c,const Patch& s,
  auto add=[&](std::vector<double>& support,const GeodesicCache::Pair& e,double k){
   support[e.i]+=s.area[e.j]*k;support[e.j]+=s.area[e.i]*k;
  };
+ // Exact interval: one support and one coefficient per pair suffice.
+ // Preserve accumulation order and current area/mask normalization.
+ if(lo==hi){
+  for(const auto& e:c.pairs)add(est,e,kernel(e.distance*mid));
+  for(const auto& e:c.pairs){
+   const auto i=e.i,j=e.j;
+   const double common=c.radius*.02*std::min(s.weight[i],s.weight[j])*s.area[i];
+   const double v=common*(s.area[j]/std::max(est[i],est[j]))*kernel(e.distance*mid);
+   const double f=v*std::clamp(pressure[i]-pressure[j],-1.0,1.0);
+   out.flux[i]-=f;out.flux[j]+=f;
+  }
+  for(std::size_t i=0;i<n;++i)if(s.area[i]>0)out.flux[i]/=s.area[i];
+  return out;
+ }
  for(auto e:c.pairs){
   add(low,e,kernel(e.distance*hi));add(high,e,kernel(e.distance*lo));add(est,e,kernel(e.distance*mid));
  }
