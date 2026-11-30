@@ -3208,7 +3208,36 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (base == nullptr) {
     return false;
   }
+  SpanAttributeWriter<int> published_ids =
+      mesh.attributes_for_write().lookup_for_write_span<int>(
+          corner_id_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> published_previous =
+      mesh.attributes_for_write().lookup_for_write_span<int>(
+          corner_prev_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> published_next =
+      mesh.attributes_for_write().lookup_for_write_span<int>(
+          corner_next_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> published_sizes =
+      mesh.attributes_for_write().lookup_for_write_span<int>(
+          corner_face_size_attribute, AttrDomain::Corner);
+  const bool writers_valid = published_ids && published_previous && published_next &&
+                             published_sizes &&
+                             published_ids.span.size() == mesh.corners_num &&
+                             published_previous.span.size() == mesh.corners_num &&
+                             published_next.span.size() == mesh.corners_num &&
+                             published_sizes.span.size() == mesh.corners_num;
+  if (!writers_valid) {
+    if (published_ids) { published_ids.finish(); }
+    if (published_previous) { published_previous.finish(); }
+    if (published_next) { published_next.finish(); }
+    if (published_sizes) { published_sizes.finish(); }
+    return false;
+  }
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
+    published_ids.finish();
+    published_previous.finish();
+    published_next.finish();
+    published_sizes.finish();
     return false;
   }
   /* Layer objects retain their addresses during companion ownership transfer.
@@ -3231,20 +3260,8 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
 
   corner_id_counter_set(mesh, next_id);
-  SpanAttributeWriter<int> published_ids =
-      mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
-          corner_id_attribute, AttrDomain::Corner);
   published_ids.span.copy_from(stable_ids);
   published_ids.finish();
-  SpanAttributeWriter<int> published_previous =
-      mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
-          corner_prev_attribute, AttrDomain::Corner);
-  SpanAttributeWriter<int> published_next =
-      mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
-          corner_next_attribute, AttrDomain::Corner);
-  SpanAttributeWriter<int> published_sizes =
-      mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
-          corner_face_size_attribute, AttrDomain::Corner);
   published_previous.span.copy_from(staged_previous);
   published_next.span.copy_from(staged_next);
   published_sizes.span.copy_from(staged_sizes);
