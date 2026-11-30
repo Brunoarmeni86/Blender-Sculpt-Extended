@@ -316,4 +316,32 @@ inline bool exchange_edits_checked(std::vector<QuadGrid> &live,
   return true;
 }
 
+/* Exact ordered binding comparison avoids hash collisions and rejects
+ * reordered topology even when the number of corners is unchanged.
+ * The native owner must capture these IDs before the first edit. */
+inline bool ordered_binding_matches(const std::vector<int> &live_ids,
+                                    const std::vector<int> &saved_ids,
+                                    const size_t grid_count)
+{
+  if (grid_count == 0 || live_ids.size() != grid_count || saved_ids != live_ids) {
+    return false;
+  }
+  std::vector<int> sorted = live_ids;
+  std::sort(sorted.begin(), sorted.end());
+  return sorted.front() > 0 &&
+         std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+}
+
+inline bool exchange_edits_bound(std::vector<QuadGrid> &live,
+                                 std::vector<GridDelta> &delta,
+                                 const std::vector<int> &live_ids,
+                                 const std::vector<int> &saved_ids,
+                                 const size_t budget)
+{
+  if (!ordered_binding_matches(live_ids, saved_ids, live.size())) {
+    return false;
+  }
+  return exchange_edits_checked(live, delta, 1, 1, budget);
+}
+
 }  // namespace blender::bke::facesets_quad_v18
