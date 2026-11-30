@@ -147,6 +147,8 @@ struct FaceSetsL0MasterSnapshot {
       planned += bytes;
     }
     if (planned > payload_limit) { return "FaceSets L0 Undo payload budget exceeded"; }
+    std::vector<int> missing;
+    missing.reserve(sorted.size());
     for (const int corner : sorted) {
       const auto found = std::lower_bound(slots.begin(), slots.end(), corner,
           [](const Slot &slot, int index) { return slot.corner < index; });
@@ -155,23 +157,26 @@ struct FaceSetsL0MasterSnapshot {
       const size_t bytes = source.ids ? size_t(source.totid) * sizeof(int) : 0;
       if (bytes > payload_limit - planned) { return "FaceSets L0 Undo payload budget exceeded"; }
       planned += bytes;
+      missing.push_back(corner);
     }
-    std::vector<Slot> added;
-    for (const int corner:sorted) {
-      const auto found=std::lower_bound(slots.begin(),slots.end(),corner,
-          [](const Slot &slot,const int index) { return slot.corner<index; });
-      if (found!=slots.end() && found->corner==corner) { continue; }
-      added.push_back({});Slot &slot=added.back();slot.corner=corner;
-      const MultiresFaceSetGrid &source=mmd.sculpt_face_set_grids[corner];
-      slot.grid=source;slot.grid.ids=nullptr;
+    if (missing.empty()) { return nullptr; }
+    const size_t old_size = slots.size();
+    slots.reserve(old_size + missing.size());
+    for (const int corner : missing) {
+      slots.push_back({});
+      Slot &slot = slots.back();
+      slot.corner = corner;
+      const MultiresFaceSetGrid &source = mmd.sculpt_face_set_grids[corner];
+      slot.grid = source;
+      slot.grid.ids = nullptr;
       if (source.ids) {
-        slot.grid.ids=MEM_new_array<int>(source.totid,"FaceSets RC1 L0 Undo IDs");
-        std::copy_n(source.ids,source.totid,slot.grid.ids);
-        payload_bytes+=size_t(source.totid)*sizeof(int);
+        slot.grid.ids = MEM_new_array<int>(source.totid, "FaceSets RC1 L0 Undo IDs");
+        std::copy_n(source.ids, source.totid, slot.grid.ids);
       }
     }
-    slots.insert(slots.end(),added.begin(),added.end());
-    std::sort(slots.begin(),slots.end(),[](const Slot &a,const Slot &b) {return a.corner<b.corner;});
+    std::inplace_merge(slots.begin(), slots.begin() + old_size, slots.end(),
+        [](const Slot &a, const Slot &b) { return a.corner < b.corner; });
+    payload_bytes = planned;
     return nullptr;
   }
   /* Caller validates before changing base IDs. This exchange cannot allocate. */
