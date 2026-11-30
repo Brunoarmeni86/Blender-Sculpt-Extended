@@ -2529,6 +2529,22 @@ static bool faceset_remap_descriptors_valid(const MultiresModifierData &mmd,
   return true;
 }
 
+/* Corner IDs alone do not prove the orientation of a dense quad grid.
+ * Until the native remap carries old and new cyclic neighborhoods, refuse
+ * topology remaps of quad-domain payloads before moving companion layers. */
+static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
+{
+  if (!mmd.sculpt_face_set_grids) {
+    return false;
+  }
+  for (int corner = 0; corner < mmd.sculpt_face_set_grids_num; corner++) {
+    if (mmd.sculpt_face_set_grids[corner].storage_version == 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool remap_surviving_corners(MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
@@ -2568,7 +2584,8 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   {
     return false;
   }
-  if (!faceset_remap_descriptors_valid(mmd, old_corners_num)) {
+  if (!faceset_remap_descriptors_valid(mmd, old_corners_num) ||
+      faceset_remap_orientation_unproven(mmd)) {
     return false;
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
@@ -2858,7 +2875,8 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
   }
   if (mmd.sculpt_face_set_grids &&
-      !faceset_remap_descriptors_valid(mmd, mmd.sculpt_face_set_grids_num)) {
+      (!faceset_remap_descriptors_valid(mmd, mmd.sculpt_face_set_grids_num) ||
+       faceset_remap_orientation_unproven(mmd))) {
     return false;
   }
   if (r_reset_corners) {
