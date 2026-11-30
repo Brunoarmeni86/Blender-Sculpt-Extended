@@ -290,8 +290,55 @@ static void test_native_sweep_math_v18()
   std::printf("FACESETS_V18_NATIVE_SWEEP_MATH_PASS checks=%d\n", checks);
 }
 
+static void test_quad_writer_fix04()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  int checks = 0;
+  for (int live = 1; live <= 8; ++live) {
+    for (int master = live; master <= 8; ++master) {
+      const int ls = (1 << (live - 1)) + 1;
+      const int ms = (1 << (master - 1)) + 1;
+      const int cells = ms - 1;
+      const auto q = footprint(ls, ms, ls - 2, ls - 2);
+      std::vector<int> ids(cells * cells, 1);
+      const auto before = ids;
+      assert(write_footprint(ids.data(), int(ids.size()), ms, q, 2) ==
+             QuadWriteResult::Changed);
+      for (int y = 0; y < cells; ++y) {
+        for (int x = 0; x < cells; ++x) {
+          const bool inside = x >= q.x && y >= q.y &&
+                              x < q.x + q.span && y < q.y + q.span;
+          assert(ids[y * cells + x] == (inside ? 2 : 1));
+          ++checks;
+        }
+      }
+      assert(write_footprint(ids.data(), int(ids.size()), ms, q, 2) ==
+             QuadWriteResult::Unchanged);
+      assert(write_footprint(ids.data(), int(ids.size()), ms, q, 1) ==
+             QuadWriteResult::Changed);
+      assert(ids == before);
+      assert(write_footprint(ids.data(), int(ids.size()) - 1, ms, q, 2) ==
+             QuadWriteResult::Refused);
+      assert(ids == before);
+    }
+  }
+  int ids[] = {1, 1, 1, 1};
+  const bool protected_cells[] = {false, false, false, true};
+  assert(write_footprint(ids, 4, 3, {0, 0, 2}, 2, protected_cells) ==
+         QuadWriteResult::Refused);
+  assert(std::all_of(ids, ids + 4, [](int id) { return id == 1; }));
+  for (int bits = 0; bits < 16; ++bits) {
+    float factors[4];
+    for (int i = 0; i < 4; ++i) { factors[i] = float((bits >> i) & 1); }
+    assert(cell_selected(factors, 4, 2, 0, 0, 0.5f) == (bits == 15));
+    ++checks;
+  }
+  std::printf("FACESETS_V18_FIX04_QUAD_WRITER_PASS checks=%d\n", checks);
+}
+
 int main()
 {
+  test_quad_writer_fix04();
   test_native_sweep_math_v18();
   test_swept_selection_v18();
   test_quad_adjacency_v18();
