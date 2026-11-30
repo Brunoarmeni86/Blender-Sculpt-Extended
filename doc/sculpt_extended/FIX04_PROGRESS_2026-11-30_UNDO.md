@@ -21,3 +21,13 @@ CI status at update (reference only):
 - 086c4d2e5eed: pending https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46489869471
 
 Next: post-exchange budget policy, native quad lifecycle and cumulative audit. No native build or runtime verification yet.
+
+## C5e7d4a checkpoint
+
+Latest implementation commit: a5182d2afadf891092cdbee3c8e6588d0a2bbdd0. Sparse snapshot extension recomputes retained ID payload from saved descriptors before applying the existing 512 MiB capture cap. This is not a global memory cap; restoration of committed edits must not be refused solely due to capture budget. Existing exchange updates payload accounting. Repeated scans, whole-master memory policy and native quad support remain open.
+
+Updated reference CI status:
+- 086c4d2e5eed: success https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46489869471
+- a5182d2afadf: success https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46490289573
+
+Resume from C5e7d4b: audit snapshot extension cost and accounting, then C5e7d5 native quad lifecycle and C5e7e cumulative audit. Verify legacy-to-bound transition and current mesh identity before enabling native quad writes. FIX05–FIX12 remain pending; full native build and runtime/artistic tests not performed.
