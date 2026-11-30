@@ -8,6 +8,7 @@
 #include <vector>
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_domain_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_edit_v18.hh"
+#include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_adjacency_v18.hh"
 
 struct Grid {
   int *ids = nullptr;
@@ -149,8 +150,65 @@ static void test_quad_edit_v18()
   std::printf("FACESETS_V18_QUAD_EDIT_PASS\n");
 }
 
+static void test_quad_adjacency_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  using E = QuadEdge;
+  int checks = 0;
+  for (int level = 1; level <= 8; ++level) {
+    const int side = (1 << (level - 1)) + 1;
+    const int cells = side - 1;
+    QuadAdjacency graph(9, side);
+    assert(connect_base_face(graph, 0, 4));
+    assert(connect_base_face(graph, 4, 5));
+    assert(graph.connect(0, E::XMax, 4, E::YMax, true));
+    assert(graph.connect(0, E::XMax, 4, E::YMax, true));
+    assert(!graph.connect(0, E::XMax, 8, E::XMax, false));
+    assert(!graph.connect(4, E::YMax, 3, E::YMax, false));
+    assert(!graph.connect(0, E::YMax, 0, E::YMax, false));
+    for (int i = 0; i < cells; ++i) {
+      const QuadAddress a{0, i, 0}, b{1, 0, i};
+      assert(graph.neighbor(a, E::YMin) == b);
+      assert(graph.neighbor(b, E::XMin) == a);
+      const QuadAddress c{0, cells - 1, i}, d{4, cells - 1 - i, cells - 1};
+      assert(graph.neighbor(c, E::XMax) == d);
+      assert(graph.neighbor(d, E::YMax) == c);
+      const QuadAddress open{8, cells - 1, i};
+      assert(!graph.valid(graph.neighbor(open, E::XMax)));
+      if (i + 1 < cells) {
+        const QuadAddress inner{2, i, i}, right{2, i + 1, i};
+        assert(graph.neighbor(inner, E::XMax) == right);
+        assert(graph.neighbor(right, E::XMin) == inner);
+      }
+      ++checks;
+    }
+    assert(!graph.valid(graph.neighbor({99, 0, 0}, E::XMin)));
+    assert(!graph.valid(graph.neighbor({0, -1, 0}, E::XMin)));
+    assert(!graph.valid(graph.neighbor({0, 0, 0}, static_cast<E>(99))));
+    // All four sides and both orientations, including the one-cell grid.
+    for (int ea = 0; ea < 4; ++ea) {
+      for (int eb = 0; eb < 4; ++eb) {
+        for (bool reverse : {false, true}) {
+          QuadAdjacency pair(2, side);
+          assert(pair.connect(0, E(ea), 1, E(eb), reverse));
+          for (int i = 0; i < cells; ++i) {
+            const QuadAddress q{0, ea == 0 ? 0 : ea == 1 ? cells - 1 : i,
+                                  ea == 2 ? 0 : ea == 3 ? cells - 1 : i};
+            const auto n = pair.neighbor(q, E(ea));
+            assert(pair.valid(n) && n.grid == 1);
+            assert(pair.neighbor(n, E(eb)) == q);
+            ++checks;
+          }
+        }
+      }
+    }
+  }
+  std::printf("FACESETS_V18_QUAD_ADJACENCY_PASS checks=%d\n", checks);
+}
+
 int main()
 {
+  test_quad_adjacency_v18();
   test_quad_edit_v18();
   test_quad_domain_v18();
   test_quad_region_summary_v18();
