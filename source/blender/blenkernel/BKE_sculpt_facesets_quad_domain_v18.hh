@@ -38,6 +38,36 @@ inline constexpr int legacy_sample_index(const int live_side, const int master_s
   return q.valid() ? (q.y + q.span / 2) * master_side + q.x + q.span / 2 : -1;
 }
 
+/* Conservative cell selection adapter for point-domain brush factors.
+ * All four corners must pass: a rejected (hidden/masked/clipped) corner
+ * cannot be bypassed by another corner. This is a selection primitive,
+ * not a point-master write adapter. The caller must separately validate
+ * retained-level protection before committing a coarse footprint. */
+inline constexpr bool cell_selected(const float *factors,
+                                    const int count,
+                                    const int side,
+                                    const int x,
+                                    const int y,
+                                    const float threshold)
+{
+  if (!factors || !supported_side(side) || count != side * side ||
+      x < 0 || y < 0 || x >= side - 1 || y >= side - 1) {
+    return false;
+  }
+  const int i = y * side + x;
+  return factors[i] > threshold && factors[i + 1] > threshold &&
+         factors[i + side] > threshold && factors[i + side + 1] > threshold;
+}
+
+namespace selection_contract {
+constexpr float full[] = {1, 1, 1, 1};
+constexpr float blocked[] = {1, 1, 0, 1};
+static_assert(cell_selected(full, 4, 2, 0, 0, 0.5f));
+static_assert(!cell_selected(blocked, 4, 2, 0, 0, 0.5f));
+static_assert(!cell_selected(full, 3, 2, 0, 0, 0.5f));
+static_assert(!cell_selected(full, 4, 2, 1, 0, 0.5f));
+}  // namespace selection_contract
+
 /* A mixed region is not a Face Set ID. Do not silently substitute the
  * first retained ID when reading a coarse face. Empty is an accumulator
  * identity; invalid data is absorbing, including after a mixed result. */
