@@ -328,11 +328,24 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     else {
       for (int i = 0; i < mmd->sculpt_face_set_grids_num; i++) {
         MultiresFaceSetGrid &grid = mmd->sculpt_face_set_grids[i];
-        if (grid.totid > 0 && grid.ids &&
-            !BLO_read_array(reader, &grid.ids, grid.totid))
+        /* Validate the serialized descriptor before reading its payload.
+         * A failed dense read must not masquerade as a valid uniform grid.
+         * Keep unknown schemas opaque to the legacy kernel. */
+        const bool known_schema = grid.storage_version == 0 || grid.storage_version == 1;
+        const bool valid_level = grid.level >= 1 && grid.level <= 13 &&
+                                 grid.level == mmd->sculpt_face_set_level;
+        const int cells = valid_level ? (1 << (grid.level - 1)) : 0;
+        const int expected = grid.storage_version == 1 ? cells * cells :
+                                                        (cells + 1) * (cells + 1);
+        const bool valid_descriptor = known_schema && valid_level &&
+                                      (grid.ids ? grid.totid == expected :
+                                                  grid.totid == 0 && grid.uniform_id > 0);
+        if (!valid_descriptor ||
+            (grid.ids && !BLO_read_array(reader, &grid.ids, grid.totid)))
         {
           grid.ids = nullptr;
           grid.totid = 0;
+          grid.storage_version = -1;
         }
       }
     }
