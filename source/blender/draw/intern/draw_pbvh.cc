@@ -1266,6 +1266,7 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
             if (use_flat_layout[i]) {
               const bool preview_grid = quad_preview && grid >= 0 &&
                   grid < mmd->sculpt_face_set_grids_num &&
+                  mmd->sculpt_face_set_grids[grid].storage_version == 0 &&
                   (!mmd->sculpt_face_set_grids[grid].ids ||
                    (mmd->sculpt_face_set_grids[grid].level == key.level &&
                     mmd->sculpt_face_set_grids[grid].totid == key.grid_area));
@@ -1283,7 +1284,9 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                     std::fill_n(data, 4, color);
                     data += 4;
                   }
-                  else if (quad_face_sets) {
+                  else if (quad_face_sets && mmd && mmd->sculpt_face_set_grids &&
+                           grid >= 0 && grid < mmd->sculpt_face_set_grids_num &&
+                           mmd->sculpt_face_set_grids[grid].storage_version == 0) {
                     const auto &stored=mmd->sculpt_face_set_grids[grid];
                     const int master_side=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
                     const int index = bke::facesets_quad_v18::legacy_sample_index(
@@ -1308,8 +1311,9 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                       uchar4 color = color_for_xy(x, y);
                       if (index >= 0 && grid >= 0 && grid < mmd->sculpt_face_set_grids_num) {
                         const auto &stored = mmd->sculpt_face_set_grids[grid];
-                        if (!stored.ids || (stored.level == mmd->sculpt_face_set_level &&
-                                            index < stored.totid)) {
+                        if (stored.storage_version == 0 &&
+                            (!stored.ids || (stored.level == mmd->sculpt_face_set_level &&
+                                             index < stored.totid))) {
                           const int id = stored.ids ? stored.ids[index] : stored.uniform_id;
                           color = uchar4{UCHAR_MAX};
                           if (id != color_default) {
