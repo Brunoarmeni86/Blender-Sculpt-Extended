@@ -7,6 +7,7 @@
 #include <array>
 #include <vector>
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_domain_v18.hh"
+#include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_edit_v18.hh"
 
 struct Grid {
   int *ids = nullptr;
@@ -105,8 +106,52 @@ static void test_quad_region_summary_v18()
   std::printf("FACESETS_V18_REGION_SUMMARY_PASS\n");
 }
 
+static void test_quad_edit_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  constexpr int side = 5, cells = side - 1, count = cells * cells;
+  std::vector<QuadGrid> live(5, QuadGrid{side, 2, {}});
+  live[0].ids.assign(count, 2);
+  live[0].ids[15] = 8;
+  std::array<uint8_t, count> hidden{};
+  hidden[0] = 1;
+  std::vector<GridDelta> delta;
+  const auto original = live[0].ids;
+  const EditRequest req{0, footprint(3, side, 0, 0), 7, hidden.data(), count};
+  assert(stage_edits(live, {req}, count * sizeof(int), delta) == EditResult::Staged);
+  assert(live[0].ids == original && delta.size() == 1);
+  exchange_edits(live, delta);
+  assert(live[0].ids[0] == 2 && live[0].ids[1] == 7 &&
+         live[0].ids[4] == 7 && live[0].ids[5] == 7);
+  for (int i = 0; i < count; ++i) {
+    if (i != 1 && i != 4 && i != 5) { assert(live[0].ids[i] == original[i]); }
+  }
+  exchange_edits(live, delta);
+  assert(live[0].ids == original);
+  exchange_edits(live, delta);
+  assert(live[0].ids[1] == 7);
+  assert(stage_edits(live, {req}, 0, delta) == EditResult::Unchanged && delta.empty());
+  std::vector<EditRequest> polygon;
+  for (int i = 0; i < 4; ++i) { polygon.push_back({i, {0, 0, cells}, 11}); }
+  const auto before = live[0].ids;
+  assert(stage_edits(live, polygon, count * sizeof(int), delta) == EditResult::OverBudget);
+  assert(delta.empty() && live[0].ids == before && live[1].uniform_id == 2);
+  auto invalid = polygon;
+  invalid.back().grid = 99;
+  assert(stage_edits(live, invalid, 4096, delta) == EditResult::Invalid && delta.empty());
+  assert(stage_edits(live, {req, req}, 4096, delta) == EditResult::Invalid && delta.empty());
+  assert(stage_edits(live, polygon, 4096, delta) == EditResult::Staged && delta.size() == 4);
+  exchange_edits(live, delta);
+  for (int i = 0; i < 4; ++i) { assert(live[i].ids.empty() && live[i].uniform_id == 11); }
+  assert(live[4].ids.empty() && live[4].uniform_id == 2);
+  exchange_edits(live, delta);
+  assert(live[0].ids == before && live[1].ids.empty() && live[1].uniform_id == 2);
+  std::printf("FACESETS_V18_QUAD_EDIT_PASS\n");
+}
+
 int main()
 {
+  test_quad_edit_v18();
   test_quad_domain_v18();
   test_quad_region_summary_v18();
   // Exhaustively check four cardinal neighbors, including absent/invalid IDs.
