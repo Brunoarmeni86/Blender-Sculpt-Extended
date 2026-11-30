@@ -58,6 +58,50 @@ inline LegacyImportResult import_uniform_cells(const int side,
   return LegacyImportResult::Converted;
 }
 
+/* Stage exact refinement without modifying the source or destination on
+ * refusal. Budget covers the dense destination ID payload only. */
+enum class RefineResult { Invalid, OverBudget, Unchanged, Staged };
+
+inline RefineResult stage_refinement(const QuadGrid &source,
+                                     const int new_side,
+                                     const size_t budget,
+                                     QuadGrid &out)
+{
+  if (!supported_side(source.side) || !supported_side(new_side) ||
+      new_side < source.side) {
+    return RefineResult::Invalid;
+  }
+  const RegionSummary summary = summarize(source.view(), {0, 0, source.side - 1});
+  if (summary.kind == RegionKind::Invalid || summary.kind == RegionKind::Empty) {
+    return RefineResult::Invalid;
+  }
+  if (new_side == source.side) {
+    return RefineResult::Unchanged;
+  }
+  QuadGrid pending;
+  pending.side = new_side;
+  if (summary.kind == RegionKind::Uniform) {
+    pending.uniform_id = summary.id;
+  }
+  else {
+    const int cells = new_side - 1;
+    const size_t count = size_t(cells) * cells;
+    if (count > budget / sizeof(int)) {
+      return RefineResult::OverBudget;
+    }
+    pending.uniform_id = source.ids.front();
+    pending.ids.resize(count);
+    for (int y = 0; y < cells; ++y) {
+      for (int x = 0; x < cells; ++x) {
+        pending.ids[y * cells + x] =
+            source.ids[refinement_parent_index(source.side, new_side, x, y)];
+      }
+    }
+  }
+  out = std::move(pending);
+  return RefineResult::Staged;
+}
+
 struct EditRequest {
   int grid = -1;
   QuadFootprint region;
