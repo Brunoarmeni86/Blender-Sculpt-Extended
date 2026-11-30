@@ -1707,7 +1707,7 @@ bool faceset_master_valid(const MultiresModifierData &mmd, const int grids_num)
   const int side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
   for (int corner = 0; corner < grids_num; corner++) {
     const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
-    if (grid.level != mmd.sculpt_face_set_level ||
+    if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
         (grid.ids ? grid.totid != side * side : grid.totid != 0))
     {
       return false;
@@ -1757,7 +1757,7 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
     return false;
   }
   MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
-  if (grid.level != mmd.sculpt_face_set_level ||
+  if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
       (grid.ids ? grid.totid != master_side * master_side : grid.totid != 0))
   {
     return false;
@@ -1817,7 +1817,8 @@ bool faceset_grid_swap(MultiresModifierData &mmd,
   }
   const int side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
   MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
-  if (undo_values.size() != side * side || grid.level != mmd.sculpt_face_set_level ||
+  if (grid.storage_version != 0 || undo_values.size() != side * side ||
+      grid.level != mmd.sculpt_face_set_level ||
       (grid.ids ? grid.totid != side * side : grid.totid != 0))
   {
     return false;
@@ -1914,7 +1915,7 @@ int *faceset_grid_ensure_dense(MultiresModifierData &mmd, const int corner)
   const int side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
   const int area = side * side;
   /* FACESET_DENSE_DESCRIPTOR_GUARD_V01: never expose an undersized existing buffer. */
-  if (grid.level != mmd.sculpt_face_set_level ||
+  if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
       (grid.ids ? grid.totid != area : grid.totid != 0)) {
     return nullptr;
   }
@@ -1932,7 +1933,8 @@ const int *faceset_grid(const MultiresModifierData &mmd, const int corner)
   if (!mmd.sculpt_face_set_grids || corner < 0 || corner >= mmd.sculpt_face_set_grids_num) {
     return nullptr;
   }
-  return mmd.sculpt_face_set_grids[corner].ids;
+  const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
+  return grid.storage_version == 0 ? grid.ids : nullptr;
 }
 
 bool faceset_resample_up(MultiresModifierData &mmd, const int new_level)
@@ -1993,6 +1995,9 @@ int faceset_sample(const MultiresModifierData &mmd,
     return fallback_id;
   }
   const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
+  if (grid.storage_version != 0) {
+    return fallback_id;
+  }
   if (!grid.ids) {
     return grid.uniform_id;
   }
@@ -3945,6 +3950,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
       dst.sculpt_face_set_grids[i].totid = src.sculpt_face_set_grids[i].totid;
       dst.sculpt_face_set_grids[i].level = src.sculpt_face_set_grids[i].level;
       dst.sculpt_face_set_grids[i].uniform_id = src.sculpt_face_set_grids[i].uniform_id;
+      dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;
       if (src.sculpt_face_set_grids[i].ids) {
         dst.sculpt_face_set_grids[i].ids = MEM_dupalloc(src.sculpt_face_set_grids[i].ids);
       }
