@@ -336,8 +336,43 @@ static void test_quad_writer_fix04()
   std::printf("FACESETS_V18_FIX04_QUAD_WRITER_PASS checks=%d\n", checks);
 }
 
+static void test_fix04_protection_import()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  QuadGrid dst{3, 7, {}};
+  const int mixed[] = {1, 1, 2, 1, 1, 2, 1, 1, 2};
+  assert(import_uniform_cells(3, mixed, 9, 0, dst) == LegacyImportResult::Mixed);
+  assert(dst.side == 3 && dst.uniform_id == 7 && dst.ids.empty());
+  assert(import_uniform_cells(3, mixed, 8, 0, dst) == LegacyImportResult::Invalid);
+  assert(dst.uniform_id == 7);
+  const int uniform[] = {2, 2, 2, 2, 2, 2, 2, 2, 2};
+  assert(import_uniform_cells(3, uniform, 9, 0, dst) == LegacyImportResult::Converted);
+  assert(dst.uniform_id == 2 && dst.ids.empty());
+  std::vector<QuadGrid> live{dst};
+  const uint8_t hidden[] = {1, 0, 0, 0};
+  const uint8_t masked[] = {0, 1, 0, 0};
+  std::vector<EditRequest> requests{{0, {0, 0, 2}, 3, hidden, 4, masked, 4}};
+  std::vector<GridDelta> delta;
+  assert(stage_edits(live, requests, 16, delta) == EditResult::Staged);
+  assert(live[0].ids.empty());
+  exchange_edits(live, delta);
+  assert((live[0].ids == std::vector<int>{2, 2, 3, 3}));
+  exchange_edits(live, delta);
+  assert(live[0].ids.empty() && live[0].uniform_id == 2);
+  requests[0].masked_count = 3;
+  assert(stage_edits(live, requests, 16, delta) == EditResult::Invalid);
+  assert(delta.empty() && live[0].ids.empty());
+  const std::array<Point2, 3> a{{{0, 0}, {2, 0}, {2, 2}}};
+  const std::array<Point2, 3> b{{{0, 0}, {2, 2}, {0, 2}}};
+  assert(swept_quad_selected({-1, 1}, {3, 1}, 0.1, a, b, QuadProtection::Clear));
+  assert(!swept_quad_selected({-1, 1}, {3, 1}, 0.1, a, b, QuadProtection::Blocked));
+  assert(!swept_quad_selected({-1, 1}, {3, 1}, 0.1, a, b, QuadProtection::Unknown));
+  std::printf("FACESETS_V18_FIX04_PROTECTION_IMPORT_PASS\n");
+}
+
 int main()
 {
+  test_fix04_protection_import();
   test_quad_writer_fix04();
   test_native_sweep_math_v18();
   test_swept_selection_v18();
