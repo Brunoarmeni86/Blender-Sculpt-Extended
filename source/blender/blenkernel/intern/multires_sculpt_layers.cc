@@ -2627,12 +2627,31 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   {
     return false;
   }
-  /* No recoverable validation failures remain. Stage one layer at a time to
-   * limit peak memory while preserving layer identity, name, strength and flags. */
+  /* Allocate descriptor arrays before moving any payload ownership.
+   * Blender's guarded allocator retains its existing fatal-OOM policy. */
+  Vector<MDisps *> staged_layers;
+  Vector<MultiresColorGrid *> staged_attributes;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    (void)layer;
+    staged_layers.append(new_to_old.is_empty() ? nullptr :
+        MEM_new_array_zeroed<MDisps>(new_to_old.size(), "remapped sculpt layer grids"));
+  }
+  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (attribute.grids) {
+      staged_attributes.append(new_to_old.is_empty() ? nullptr :
+          MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped Paint attribute"));
+    }
+  }
+  MultiresColorGrid *staged_color = !mmd.sculpt_color_grids || new_to_old.is_empty() ? nullptr :
+      MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped polypaint grids");
+  MultiresFaceSetGrid *staged_facesets =
+      !mmd.sculpt_face_set_grids || new_to_old.is_empty() ? nullptr :
+      MEM_new_array<MultiresFaceSetGrid>(new_to_old.size(), "remapped multires face set grids");
+  int layer_index = 0;
+  int attribute_index = 0;
   weight_hot_delta_cache_invalidate();
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    MDisps *remapped = new_to_old.is_empty() ? nullptr :
-        MEM_new_array_zeroed<MDisps>(new_to_old.size(), "remapped sculpt layer grids");
+    MDisps *remapped = staged_layers[layer_index++];
     for (const int new_corner : new_to_old.index_range()) {
       MDisps &dst = remapped[new_corner];
       dst.level = layer.level;
@@ -2657,8 +2676,7 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
   }
   if (mmd.sculpt_color_grids) {
     const int stored_level = mmd.sculpt_color_level;
-    MultiresColorGrid *remapped = new_to_old.is_empty() ? nullptr :
-        MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped polypaint grids");
+    MultiresColorGrid *remapped = staged_color;
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
@@ -2675,8 +2693,7 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
     if (!attribute.grids) {
       continue;
     }
-    MultiresColorGrid *remapped = new_to_old.is_empty() ? nullptr :
-        MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped Paint attribute");
+    MultiresColorGrid *remapped = staged_attributes[attribute_index++];
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
@@ -2692,9 +2709,7 @@ bool remap_surviving_corners(MultiresModifierData &mmd,
     attribute.grids_num = int(new_to_old.size());
   }
   if (mmd.sculpt_face_set_grids) {
-    MultiresFaceSetGrid *remapped = new_to_old.is_empty() ? nullptr :
-        MEM_new_array<MultiresFaceSetGrid>(new_to_old.size(),
-                                                   "remapped multires face set grids");
+    MultiresFaceSetGrid *remapped = staged_facesets;
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
