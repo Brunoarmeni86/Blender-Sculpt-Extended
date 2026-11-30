@@ -2925,10 +2925,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
        faceset_remap_orientation_unproven(mmd))) {
     return false;
   }
-  if (!base_remap_after_topology_edit(mmd, mesh)) {
-    return false;
-  }
   if (mmd.totlvl == 0) {
+    if (!base_remap_after_topology_edit(mmd, mesh)) {
+      return false;
+    }
     /* No corner-grid payload exists at L0. The next grid initialization will
      * establish its own association; vertex identities have a separate map. */
     corner_storage_binding_clear(mmd);
@@ -2939,6 +2939,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     return success;
   }
   if (!has_persistent_companions(mmd)) {
+    if (!base_remap_after_topology_edit(mmd, mesh)) {
+      return false;
+    }
     if (r_reset_corners) {
       r_reset_corners->clear();
     }
@@ -2987,6 +2990,11 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   const VArraySpan<int> previous(previous_reader.varray);
   const VArraySpan<int> next(next_reader.varray);
   const VArraySpan<int> sizes(size_reader.varray);
+  if (previous.size() != mesh.corners_num || next.size() != mesh.corners_num ||
+      sizes.size() != mesh.corners_num)
+  {
+    return false;
+  }
   /* Grid storage follows the OLD mesh array order, not numeric ID order. */
   Array<int> canonical_ids;
   Span<int> storage_ids = old_corner_ids;
@@ -3046,6 +3054,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
   }
   if (identity) {
+    if (!base_remap_after_topology_edit(mmd, mesh)) {
+      return false;
+    }
     /* Explicit legacy migration and canonical defaults acquire a serialized
      * binding even when no payload needs to move. */
     if (!mmd.sculpt_corner_ids) {
@@ -3092,6 +3103,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (grid.level != mmd.totlvl || grid.totdisp != area || grid.disps == nullptr) {
       return false;
     }
+  }
+
+  if (!base_remap_after_topology_edit(mmd, mesh)) {
+    return false;
   }
 
   if (!remap_surviving_corners(mmd, old_corners_num, new_to_old)) {
