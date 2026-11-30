@@ -38,4 +38,80 @@ inline constexpr int legacy_sample_index(const int live_side, const int master_s
   return q.valid() ? (q.y + q.span / 2) * master_side + q.x + q.span / 2 : -1;
 }
 
+/* A mixed region is not a Face Set ID. Do not silently substitute the
+ * first retained ID when reading a coarse face. Empty is an accumulator
+ * identity; invalid data is absorbing, including after a mixed result. */
+enum class RegionKind { Empty, Uniform, Mixed, Invalid };
+
+struct RegionSummary {
+  RegionKind kind = RegionKind::Empty;
+  int id = 0;
+};
+
+inline constexpr RegionSummary from_id(const int id)
+{
+  return id > 0 ? RegionSummary{RegionKind::Uniform, id} :
+                  RegionSummary{RegionKind::Invalid, 0};
+}
+
+inline constexpr RegionSummary merge(const RegionSummary a, const RegionSummary b)
+{
+  if (a.kind == RegionKind::Invalid || b.kind == RegionKind::Invalid) {
+    return {RegionKind::Invalid, 0};
+  }
+  if (a.kind == RegionKind::Empty) { return b; }
+  if (b.kind == RegionKind::Empty) { return a; }
+  if (a.kind == RegionKind::Mixed || b.kind == RegionKind::Mixed || a.id != b.id) {
+    return {RegionKind::Mixed, 0};
+  }
+  return a;
+}
+
+/* Reference read adapter for an authoritative QUAD-domain grid, not the
+ * current V17 point master. Uniform grids can omit their dense allocation.
+ * Dense values are row-major (side-1)^2, not side^2. No implicit migration. */
+struct QuadGridView {
+  int side = 0;
+  int uniform_id = 0;
+  const int *ids = nullptr;
+  int count = 0;
+};
+
+inline RegionSummary summarize(const QuadGridView grid, const QuadFootprint q)
+{
+  if (!supported_side(grid.side) || !q.valid()) { return {RegionKind::Invalid, 0}; }
+  const int cells = grid.side - 1;
+  if (q.x < 0 || q.y < 0 || q.span > cells ||
+      q.x > cells - q.span || q.y > cells - q.span ||
+      (grid.ids ? grid.count != cells * cells : grid.count != 0)) {
+    return {RegionKind::Invalid, 0};
+  }
+  if (!grid.ids) { return from_id(grid.uniform_id); }
+  RegionSummary result;
+  for (int y = q.y; y < q.y + q.span; ++y) {
+    for (int x = q.x; x < q.x + q.span; ++x) {
+      result = merge(result, from_id(grid.ids[y * cells + x]));
+      if (result.kind == RegionKind::Invalid) { return result; }
+    }
+  }
+  return result;
+}
+
+/* L0 logical polygon = all of its retained corner-grid quad regions.
+ * Input must be the contiguous corner range of that polygon. It is read-only
+ * and supports n-gons as well as quads; mixed retained data stays intact. */
+inline RegionSummary summarize_base_face(const QuadGridView *corners, const int count)
+{
+  if (!corners || count < 3) { return {RegionKind::Invalid, 0}; }
+  RegionSummary result;
+  const int side = corners[0].side;
+  if (!supported_side(side)) { return {RegionKind::Invalid, 0}; }
+  for (int i = 0; i < count; ++i) {
+    if (corners[i].side != side) { return {RegionKind::Invalid, 0}; }
+    result = merge(result, summarize(corners[i], {0, 0, side - 1}));
+    if (result.kind == RegionKind::Invalid) { return result; }
+  }
+  return result;
+}
+
 }  // namespace blender::bke::facesets_quad_v18

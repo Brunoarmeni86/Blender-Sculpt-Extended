@@ -62,9 +62,53 @@ static void test_quad_domain_v18()
   std::printf("FACESETS_V18_QUAD_DOMAIN_PASS level_pairs=%d\n", level_pairs);
 }
 
+static void test_quad_region_summary_v18()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  constexpr int side = 5, cells = side - 1;
+  std::array<int, cells * cells> dense;
+  dense.fill(7);
+  const QuadGridView uniform{side, 7, nullptr, 0};
+  const QuadGridView view{side, 0, dense.data(), int(dense.size())};
+  const auto full = footprint(2, side, 0, 0);
+  assert(summarize(uniform, full).id == 7);
+  assert(summarize(view, full).kind == RegionKind::Uniform);
+  dense[3] = 9;
+  const auto original = dense;
+  assert(summarize(view, full).kind == RegionKind::Mixed);
+  assert(summarize(view, footprint(3, side, 0, 0)).id == 7);
+  assert(summarize(view, footprint(3, side, 1, 0)).kind == RegionKind::Mixed);
+  assert(summarize(view, footprint(side, side, 3, 0)).id == 9);
+  QuadGridView corners[] = {uniform, uniform, view, uniform, uniform};
+  assert(summarize_base_face(corners, 5).kind == RegionKind::Mixed);
+  assert(summarize_base_face(corners, 4).kind == RegionKind::Mixed);
+  assert(summarize_base_face(corners, 2).kind == RegionKind::Invalid);
+  assert(dense == original);  // Read-only level switches preserve fine IDs.
+  corners[2] = uniform;
+  assert(summarize_base_face(corners, 5).id == 7);
+  corners[2] = {3, 7, nullptr, 0};
+  assert(summarize_base_face(corners, 5).kind == RegionKind::Invalid);
+  dense[15] = 0;
+  assert(summarize(view, full).kind == RegionKind::Invalid); // mixed must not hide invalid.
+  assert(summarize({side, 7, dense.data(), 3}, full).kind == RegionKind::Invalid);
+  assert(summarize(uniform, {3, 3, 2}).kind == RegionKind::Invalid);
+  assert(summarize({side, 7, nullptr, 1}, full).kind == RegionKind::Invalid);
+  for (int a = 0; a <= 3; ++a) {
+    for (int b = 0; b <= 3; ++b) {
+      for (int c = 0; c <= 3; ++c) {
+        const auto lhs = merge(merge(from_id(a), from_id(b)), from_id(c));
+        const auto rhs = merge(from_id(a), merge(from_id(b), from_id(c)));
+        assert(lhs.kind == rhs.kind && lhs.id == rhs.id);
+      }
+    }
+  }
+  std::printf("FACESETS_V18_REGION_SUMMARY_PASS\n");
+}
+
 int main()
 {
   test_quad_domain_v18();
+  test_quad_region_summary_v18();
   // Exhaustively check four cardinal neighbors, including absent/invalid IDs.
   int combinations = 0;
   for (int current = 1; current <= 3; ++current) {
