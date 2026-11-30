@@ -3172,6 +3172,22 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     stable_ids[corner] = new_to_old[corner] >= 0 ? storage_ids[new_to_old[corner]] : ++next_id;
   }
 
+  /* Stage the binding in RAII storage before transferring any grid ownership.
+   * Publish by ownership transfer, without allocating after companion publication. */
+  struct StagedBinding {
+    int *data = nullptr;
+    ~StagedBinding()
+    {
+      if (data) {
+        MEM_delete(data);
+      }
+    }
+  } staged_binding;
+  if (!stable_ids.is_empty()) {
+    staged_binding.data = MEM_new_array<int>(stable_ids.size(), "Multires staged corner binding");
+    std::copy(stable_ids.begin(), stable_ids.end(), staged_binding.data);
+  }
+
   /* Stage the complete neighborhood before transferring any grid ownership. */
   multires_transaction::Plan identity_staging(std::numeric_limits<std::size_t>::max());
   if (!identity_staging.reserve(std::size_t(mesh.corners_num), 3 * sizeof(int)) ||
@@ -3279,7 +3295,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   published_previous.finish();
   published_next.finish();
   published_sizes.finish();
-  corner_storage_binding_set(mmd, stable_ids.as_span());
+  corner_storage_binding_clear(mmd);
+  mmd.sculpt_corner_ids = staged_binding.data;
+  mmd.sculpt_corner_ids_num = int(stable_ids.size());
+  staged_binding.data = nullptr;
   return true;
 }
 
