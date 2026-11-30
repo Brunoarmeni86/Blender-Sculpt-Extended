@@ -466,18 +466,6 @@ static bool facesets_quad_display_v06c(const Object &object)
       mmd->sculpt_face_set_grids_num==24 &&
       bke::multires_layers::faceset_master_valid(*mmd,24);
 }
-/* The master contains categorical point samples. For this display probe,
- * choose the nearest retained sample to the live quad centre (ties towards the lower coordinate),
- * without changing or downsampling any stored ID. */
-static int facesets_quad_master_index_v06c(const int live_side,const int master_side,
-                                          const int x,const int y)
-{
-  const int stride=(master_side-1)/(live_side-1);
-  const int mx=x*stride+stride/2;
-  const int my=y*stride+stride/2;
-  return my*master_side+mx;
-}
-
 static const GPUVertFormat &face_set_format()
 {
   static const GPUVertFormat format = GPU_vertformat_from_attribute(
@@ -1298,8 +1286,12 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                   else if (quad_face_sets) {
                     const auto &stored=mmd->sculpt_face_set_grids[grid];
                     const int master_side=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
-                    const int index=facesets_quad_master_index_v06c(key.grid_size,master_side,x,y);
-                    const int id=stored.ids?stored.ids[index]:stored.uniform_id;
+                    const int index = bke::facesets_quad_v18::legacy_sample_index(
+                        key.grid_size, master_side, x, y);
+                    const int id = stored.ids ?
+                                       (index >= 0 && index < stored.totid ? stored.ids[index] :
+                                                                             fallback) :
+                                       stored.uniform_id;
                     uchar4 color{UCHAR_MAX};
                     if (id!=color_default) { BKE_paint_face_set_overlay_color_get(id,color_seed,color); }
                     /* Every provoking vertex now carries the same categorical ID. */
@@ -1309,7 +1301,22 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                     if (mmd && mmd->sculpt_face_set_grids && rc1_quad_layout) {
                       /* RC1 already uses a flat quad layout. Keep both GPU triangles
                        * categorical even when the retained-level preview is disabled. */
-                      const uchar4 color = color_for_xy(x, y);
+                      const int master_side = bke::subdiv::grid_size_from_level(
+                          mmd->sculpt_face_set_level);
+                      const int index = bke::facesets_quad_v18::legacy_sample_index(
+                          key.grid_size, master_side, x, y);
+                      uchar4 color = color_for_xy(x, y);
+                      if (index >= 0 && grid >= 0 && grid < mmd->sculpt_face_set_grids_num) {
+                        const auto &stored = mmd->sculpt_face_set_grids[grid];
+                        if (!stored.ids || (stored.level == mmd->sculpt_face_set_level &&
+                                            index < stored.totid)) {
+                          const int id = stored.ids ? stored.ids[index] : stored.uniform_id;
+                          color = uchar4{UCHAR_MAX};
+                          if (id != color_default) {
+                            BKE_paint_face_set_overlay_color_get(id, color_seed, color);
+                          }
+                        }
+                      }
                       std::fill_n(data, 4, color);
                       data += 4;
                     }
