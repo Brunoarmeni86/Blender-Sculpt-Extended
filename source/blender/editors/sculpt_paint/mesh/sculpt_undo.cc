@@ -1137,17 +1137,11 @@ static void restore_color_grids(Object &object, StepData &step_data)
   if (!mmd || !ccg) {
     return;
   }
-  const Mesh &mesh = *id_cast<Mesh *>(object.data);
-  if (mmd->sculpt_color_attribute[0] && mesh.active_color_attribute &&
-      !STREQ(mmd->sculpt_color_attribute, mesh.active_color_attribute) &&
-      !bke::multires_layers::polypaint_attribute_activate(*mmd, mesh.active_color_attribute)) {
-    return;
-  }
-  /* Validate every legacy snapshot before recreating or exchanging any grid. */
+  /* Validate every legacy snapshot before switching or exchanging any master. */
   int snapshot_side = 0;
   for (const std::unique_ptr<Node> &unode : step_data.nodes) {
     const int side = unode->grid_color_side;
-    if (side < 2 || side > 4097 ||
+    if (side < 2 || side > 4097 || ((side - 1) & (side - 2)) ||
         (snapshot_side && snapshot_side != side) ||
         unode->grid_color_present.size() != unode->grids.size() ||
         unode->col.size() != int64_t(unode->grids.size()) * side * side) {
@@ -1159,6 +1153,12 @@ static void restore_color_grids(Object &object, StepData &step_data)
         return;
       }
     }
+  }
+  const Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (mmd->sculpt_color_attribute[0] && mesh.active_color_attribute &&
+      !STREQ(mmd->sculpt_color_attribute, mesh.active_color_attribute) &&
+      !bke::multires_layers::polypaint_attribute_activate(*mmd, mesh.active_color_attribute)) {
+    return;
   }
   if (mmd->sculpt_color_grids &&
       (mmd->sculpt_color_level < 1 || mmd->sculpt_color_level > 13 ||
@@ -1456,7 +1456,7 @@ static bool validate_face_sets_grids_undo(const SculptSession &ss, const Node &u
       return false;
     }
     const MultiresFaceSetGrid &stored = mmd->sculpt_face_set_grids[grid];
-    if (stored.level != mmd->sculpt_face_set_level ||
+    if (stored.storage_version != 0 || stored.level != mmd->sculpt_face_set_level ||
         (stored.ids ? stored.totid != area : stored.totid != 0)) {
       return false;
     }
@@ -3799,7 +3799,7 @@ static void fill_node_data_grids(const Object &object,
               break;
             }
             const auto &stored = mmd->sculpt_face_set_grids[grid];
-            if (stored.level != mmd->sculpt_face_set_level ||
+            if (stored.storage_version != 0 || stored.level != mmd->sculpt_face_set_level ||
                 (stored.ids ? stored.totid != master_area : stored.totid != 0)) {
               valid = false;
               break;
