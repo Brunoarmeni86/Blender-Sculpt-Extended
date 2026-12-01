@@ -3164,6 +3164,11 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
       identity &= new_to_old[corner] == corner;
     }
   }
+  /* Without a persisted binding or explicit old order, canonical numbering
+   * alone cannot prove a topology edit preserved the original payload order. */
+  if (!mmd.sculpt_corner_ids && old_corner_ids.is_empty() && !identity) {
+    return false;
+  }
   if (identity) {
     /* Identity mapping still requires valid companion descriptors before publication. */
     if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
