@@ -322,6 +322,15 @@ inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const Subdi
     for (int y=0;y<low;y++) {
       for (int x=0;x<low;x++) { old[y*low+x]=BLI_BITMAP_TEST_BOOL(grids[c].hidden,y*stride*high+x*stride); }
     }
+    /* If no projected sample changed, the retained fine visibility must
+     * remain untouched. This also avoids a full high-resolution scan for
+     * unaffected grids when publishing a coarse edit. */
+    bool differs = false;
+    for (int i=0;i<low*low;i++) {
+      const bool value = !ccg->grid_hidden.is_empty() && ccg->grid_hidden[c][i];
+      if (value != bool(old[i])) { differs = true; break; }
+    }
+    if (!differs) { continue; }
     for (int y=0;y<high;y++) {
       const int ly=(y+(stride-1)/2)/stride;
       for (int x=0;x<high;x++) {
