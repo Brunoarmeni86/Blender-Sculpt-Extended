@@ -15,6 +15,7 @@ param(
     [switch]$LocalFaceSetRedraw,
     [switch]$L0Footprint,
     [switch]$L0Master,
+    [switch]$CoarseBoundaryT09,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
     [switch]$FaceSetSafeWrites,
@@ -29,6 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
+if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 $dir = Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
@@ -97,6 +99,7 @@ $flags['BLENDER_MULTIRES_FACESETS_DRAW_V01'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_VISIBILITY_V02'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_GESTURES_V03'] = '1'
 $flags['BLENDER_MULTIRES_FACESETS_EDIT_V17'] = '1'
+$flags['BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09'] = if ($CoarseBoundaryT09) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_COMPACT_UNDO_V17'] = if ($LegacyFaceSetsUndo) { '0' } else { '1' }
 $flags['BLENDER_MULTIRES_FACESETS_AUTOMASK_V17'] = if ($LegacyFaceSetsAutomask) { '0' } else { '1' }
 $flags['BLENDER_MULTIRES_HR_EXTRACT_V05'] = '1'
@@ -189,6 +192,9 @@ try {
             if ($L0Master -and (!$output.Contains('T09_L0_HR_ROUNDTRIP_PASS') -or
                 $output -notmatch '\[FACESETS_L0_GESTURE_T09\][^\r\n]*changed_nodes=[1-9][0-9]*')) {
                 throw "L0 master bridge regression missing actual gesture and roundtrip proof; logs: $dir"
+            }
+            if ($CoarseBoundaryT09 -and !$output.Contains('T09_COARSE_BOUNDARY_UNDO_REDO_PASS')) {
+                throw "Coarse boundary regression missing retained master Undo/Redo roundtrip proof; logs: $dir"
             }
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
                 throw "Requested sweep never became active; logs: $dir"
