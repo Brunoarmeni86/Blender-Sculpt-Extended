@@ -3533,8 +3533,20 @@ struct HRBoundaryDrag {
 
 static bool hr_boundary_drag_poll(bContext *C)
 {
-  if (!hr_pick_poll(C)) { return false; }
+  if (!sculpt_mode_poll(C)) { return false; }
   const Object &object = *CTX_data_active_object(C);
+  if (l0_boundary_v17_requested(object)) {
+    const ARegion *region = CTX_wm_region(C);
+    const auto *ss = object.runtime->sculpt_session;
+    const auto *tree = bke::object::pbvh_get(object);
+    const auto *mmd = bke::facesets_visibility_rc2::modifier(object);
+    return region && region->regiontype == RGN_TYPE_WINDOW &&
+           CTX_wm_view3d(C) && CTX_wm_window(C) && ss && !ss->cache && !ss->filter_cache &&
+           tree && tree->type() == bke::pbvh::Type::Mesh && mmd &&
+           bke::facesets_visibility_rc2::legacy_l0_bridge_valid(
+               object, *id_cast<const Mesh *>(object.data), *mmd);
+  }
+  if (!hr_pick_poll(C)) { return false; }
   if (!hr_edit_v17_requested(object)) { return false; }
   const auto &ss = *object.runtime->sculpt_session;
   if (ss.cache || ss.filter_cache || !ss.subdiv_ccg || !ss.multires_modifier) {
@@ -3570,8 +3582,13 @@ static bool hr_boundary_drag_context_valid(bContext *C, const HRBoundaryDrag &dr
       CTX_wm_region(C) != drag.region || !hr_boundary_drag_poll(C)) {
     return false;
   }
+  if (drag.level == 0) {
+    return l0_boundary_v17_requested(*drag.object) &&
+           bke::facesets_visibility_rc2::modifier(*drag.object) == drag.modifier;
+  }
   const auto &ss = *drag.object->runtime->sculpt_session;
-  return ss.multires_modifier == drag.modifier && ss.subdiv_ccg->level == drag.level;
+  return ss.subdiv_ccg && ss.multires_modifier == drag.modifier &&
+         ss.subdiv_ccg->level == drag.level;
 }
 
 static wmOperatorStatus hr_boundary_drag_modal(bContext *C, wmOperator *op, const wmEvent *event)
@@ -3600,7 +3617,8 @@ static wmOperatorStatus hr_boundary_drag_modal(bContext *C, wmOperator *op, cons
     }
     vert_random_access_ensure(*drag->object);
     const int id = cursor_geometry_info_update(C, mouse, false).has_value() ?
-                       hr_id_at_cursor(*drag->object) : 0;
+                       (drag->level == 0 ? active_face_set_get(*drag->object) :
+                                           hr_id_at_cursor(*drag->object)) : 0;
     if (id <= 0) {
       ED_area_status_text(drag->area, "Pick a visible Face Set | Esc: cancel");
       return OPERATOR_RUNNING_MODAL;
@@ -3616,7 +3634,7 @@ static wmOperatorStatus hr_boundary_drag_modal(bContext *C, wmOperator *op, cons
     hr_boundary_drag_cancel(C, op);
     if (steps == 0) { return OPERATOR_CANCELLED; }
     RNA_int_set(op->ptr, "boundary_steps", steps);
-    return hr_boundary_edit_v17(C, op, EditMode(RNA_enum_get(op->ptr, "mode")));
+    return edit_op_exec(C, op);
   }
   if (ELEM(event->type, MOUSEMOVE, INBETWEEN_MOUSEMOVE)) {
     char status[128];
@@ -3636,8 +3654,9 @@ static wmOperatorStatus hr_boundary_drag_invoke(bContext *C, wmOperator *op, con
   drag->object = object;
   drag->area = CTX_wm_area(C);
   drag->region = CTX_wm_region(C);
-  drag->modifier = ss.multires_modifier;
-  drag->level = ss.subdiv_ccg->level;
+  const bool l0 = l0_boundary_v17_requested(*object);
+  drag->modifier = l0 ? bke::facesets_visibility_rc2::modifier(*object) : ss.multires_modifier;
+  drag->level = l0 ? 0 : ss.subdiv_ccg->level;
   op->customdata = drag;
   ED_area_status_text(drag->area, "Click a visible Face Set and drag | Esc: cancel");
   WM_event_add_modal_handler(C, op);
