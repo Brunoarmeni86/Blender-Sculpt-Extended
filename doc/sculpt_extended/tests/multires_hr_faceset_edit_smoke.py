@@ -357,6 +357,10 @@ with tempfile.TemporaryDirectory(prefix="t03_hr_masters_") as folder:
     assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
     assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
     assert master_metadata() == expected
+    # Background file reload discards the explicitly initialized Undo stack.
+    # Recreate the baseline using the public Undo operator, not a bypass.
+    assert bpy.context.object.mode == "OBJECT"
+    assert bpy.ops.ed.undo_push(message="T03 reopened HR masters baseline") == {"FINISHED"}
     assert bpy.ops.sculpt.multires_polypaint_attribute(action="SELECT", name="T03_HR_A") == {"FINISHED"}
     assert master_metadata()[0:2] == ("T03_HR_A", 2)
     assert ("T03_HR_B", 2) in master_metadata()[2]
