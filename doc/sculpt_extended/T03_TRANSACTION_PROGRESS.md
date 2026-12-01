@@ -34,3 +34,9 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 - E13b combined status at checkpoint: [{"context":"Polypaint reference / summary","state":"pending","target_url":"https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46548509136"}]. Dedicated regression and native build/runtime not yet verified.
 - Remaining defect: shared L0–HR coordinator still publishes through the old helper; stage/validate writers before ownership transfer, avoid late refusal, and test identity, empty topology, incompatible descriptors and injected failures. Do not claim atomicity until verified.
 - Continue E13c–E13e, then T04 sparse undo, T05 dirty regions, T06 CCG orientation, T07 gated quad writer, T08 cumulative audit. Keep native quad writer and schema-1 remap gated; never modify main. Check combined status, target run, Linux/Windows jobs and sanitizer logs before advancing. Preserve coverage of color equivalence, duplicates, seams, hidden, L0–HR Face Sets, triangles, Hide/Extract, Mask, pending visibility, undo and memory. Distinguish reference from native compilation/runtime. Stop development after T08 for user review, retaining CI monitoring.
+
+### E13c checkpoint — 2026-12-01
+
+- `e94ea6ee88d7` and `e4aad2a13ae0`: categorical L0 reader validation without domain/type adaptation. Latest reference run [46567683854](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46567683854): all seven jobs success; inspected Linux/Windows and all three sanitizer logs.
+- `7c166e315a96`: reject incompatible existing L0 identity even when no cage deltas exist; CI and dedicated native regression pending.
+- Shared HR publication, writer lifetime and rollback remain unresolved. No native build/runtime proof. Keep quad writer gated. T04–T08 remain open.
