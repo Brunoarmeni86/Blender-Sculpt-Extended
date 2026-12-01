@@ -179,8 +179,19 @@ def main():
                 equal(after, snapshot(label.upper() + "_REDONE"), keys)
                 return after
             painted = verify_edit("faceset_stroke", base, face_dab)
-            verify_edit("faceset_box", painted, lambda: bpy.ops.sculpt.face_set_box_gesture(
+            boxed = verify_edit("faceset_box", painted, lambda: bpy.ops.sculpt.face_set_box_gesture(
                 "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
+            path = [dict(loc=(float(x), float(y)), time=0.01 * i)
+                    for i, (x, y) in enumerate(((cx-60, cy-25), (cx+55, cy-35),
+                                                 (cx+45, cy+30), (cx-45, cy+40),
+                                                 (cx-60, cy-25)))]
+            lassoed = verify_edit("faceset_lasso", boxed, lambda: bpy.ops.sculpt.face_set_lasso_gesture(
+                "EXEC_DEFAULT", True, path=path, use_front_faces_only=True))
+            verify_edit("faceset_line", lassoed, lambda: bpy.ops.sculpt.face_set_line_gesture(
+                "EXEC_DEFAULT", True, xstart=int(cx-60), ystart=int(cy),
+                xend=int(cx+60), yend=int(cy), flip=False,
+                use_limit_to_segment=True, use_front_faces_only=False))
+            print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
             print("T09_DENSE_FACESET_PASS", flush=True)
         (out / "dense_report.json").write_text(json.dumps({
             "timings_ms": timings, "state": state,
