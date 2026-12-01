@@ -7,6 +7,7 @@
  */
 #include "sculpt_face_set.hh"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -3394,42 +3395,72 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
   };
   threading::EnumerableThreadSpecific<TLS> all_tls;
   Array<bool> changed(node_mask.min_array_size(), false);
-  node_mask.foreach_index([&](const int node) {
-    TLS &tls = all_tls.local();
-    const Span<int> grids = nodes[node].grids();
-    const MutableSpan positions = gather_grids_positions(ccg, grids, tls.positions);
-    tls.factors.resize(positions.size());
-    const MutableSpan<float> factors = tls.factors;
-    ed::sculpt_paint::fill_factor_from_hide_and_mask(ccg, grids, factors);
-    filter_region_clip_factors(ss, positions, factors);
-    tls.normals.resize(positions.size());
-    if (ccg.normals.is_empty()) {
-      tls.normals.as_mutable_span().fill(float3(0.0f));
-    }
-    else {
-      gather_grids_normals(ccg, grids, tls.normals.as_mutable_span());
-    }
-    gesture::filter_factors(gesture_data, positions, tls.normals.as_span(), factors);
-    bool touched = false;
-    for (const float factor : factors) {
-      if (factor >= FACE_SET_MIN_FADE) {
-        touched = true;
-        break;
+  /* Compute selection before capturing Undo. The previous worker-side push_node
+   * mutated shared StepData metadata while other workers were also capturing
+   * and writing. Batch staging keeps only a bounded number of node factor
+   * arrays alive and uses the serial-registration push_nodes API. */
+  constexpr int64_t batch_nodes = 32;
+  int64_t captured_nodes = 0;
+  for (int64_t start = 0; start < node_mask.size(); start += batch_nodes) {
+    const IndexMask batch = node_mask.slice(
+        start, std::min<int64_t>(batch_nodes, node_mask.size() - start));
+    Array<Vector<float>> staged(batch.size());
+    batch.foreach_index([&](const int node, const int64_t pos) {
+      TLS &tls = all_tls.local();
+      const Span<int> grids = nodes[node].grids();
+      const MutableSpan positions = gather_grids_positions(ccg, grids, tls.positions);
+      tls.factors.resize(positions.size());
+      const MutableSpan<float> factors = tls.factors;
+      ed::sculpt_paint::fill_factor_from_hide_and_mask(ccg, grids, factors);
+      filter_region_clip_factors(ss, positions, factors);
+      tls.normals.resize(positions.size());
+      if (ccg.normals.is_empty()) {
+        tls.normals.as_mutable_span().fill(float3(0.0f));
+      }
+      else {
+        gather_grids_normals(ccg, grids, tls.normals.as_mutable_span());
+      }
+      gesture::filter_factors(gesture_data, positions, tls.normals.as_span(), factors);
+      if (std::any_of(factors.begin(), factors.end(),
+                      [](float factor) { return factor > FACE_SET_MIN_FADE; })) {
+        staged[pos].extend(factors);
+      }
+    }, exec_mode::grain_size(1));
+    Vector<int> selected;
+    for (const int64_t pos : staged.index_range()) {
+      if (!staged[pos].is_empty()) {
+        selected.append(int(batch[pos]));
       }
     }
-    if (!touched) {
-      return;
+    if (selected.is_empty()) {
+      continue;
     }
-    undo::push_node(depsgraph, object, &nodes[node], undo::Type::FaceSet);
-    for (const int i : grids.index_range()) {
-      changed[node] = bke::multires_layers::faceset_paint_grid(
-          mmd, grids[i], key.grid_size, factors.slice(bke::ccg::grid_range(key, i)),
-          FACE_SET_MIN_FADE, operation.new_face_set_id) || changed[node];
-    }
-    if (operation.hr_changed_nodes && node < operation.hr_changed_nodes_num && changed[node]) {
-      operation.hr_changed_nodes[node] = true;
-    }
-  }, exec_mode::grain_size(1));
+    IndexMaskMemory batch_memory;
+    const IndexMask affected = IndexMask::from_indices(selected.as_span(), batch_memory);
+    undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+    captured_nodes += affected.size();
+    batch.foreach_index([&](const int node, const int64_t pos) {
+      if (staged[pos].is_empty()) {
+        return;
+      }
+      const Span<float> factors = staged[pos].as_span();
+      const Span<int> grids = nodes[node].grids();
+      for (const int i : grids.index_range()) {
+        changed[node] = bke::multires_layers::faceset_paint_grid(
+            mmd, grids[i], key.grid_size, factors.slice(bke::ccg::grid_range(key, i)),
+            FACE_SET_MIN_FADE, operation.new_face_set_id) || changed[node];
+      }
+      if (operation.hr_changed_nodes && node < operation.hr_changed_nodes_num && changed[node]) {
+        operation.hr_changed_nodes[node] = true;
+      }
+    }, exec_mode::grain_size(1));
+  }
+  if (const char *audit = std::getenv("BLENDER_FACESETS_AUDIT_V01");
+      audit && audit[0] == '1' && audit[1] == '\0') {
+    std::printf("[FACESETS_GESTURE_T09] candidates=%lld captured=%lld\n",
+                static_cast<long long>(node_mask.size()),
+                static_cast<long long>(captured_nodes));
+  }
   IndexMaskMemory memory;
   pbvh.tag_face_sets_changed(IndexMask::from_bools(changed, memory));
 }
