@@ -3352,17 +3352,13 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     return false;
   }
   SpanAttributeWriter<int> published_ids =
-      mesh.attributes_for_write().lookup_for_write_span<int>(
-          corner_id_attribute, AttrDomain::Corner);
+      mesh.attributes_for_write().lookup_for_write_span<int>(corner_id_attribute);
   SpanAttributeWriter<int> published_previous =
-      mesh.attributes_for_write().lookup_for_write_span<int>(
-          corner_prev_attribute, AttrDomain::Corner);
+      mesh.attributes_for_write().lookup_for_write_span<int>(corner_prev_attribute);
   SpanAttributeWriter<int> published_next =
-      mesh.attributes_for_write().lookup_for_write_span<int>(
-          corner_next_attribute, AttrDomain::Corner);
+      mesh.attributes_for_write().lookup_for_write_span<int>(corner_next_attribute);
   SpanAttributeWriter<int> published_sizes =
-      mesh.attributes_for_write().lookup_for_write_span<int>(
-          corner_face_size_attribute, AttrDomain::Corner);
+      mesh.attributes_for_write().lookup_for_write_span<int>(corner_face_size_attribute);
   const auto corner_writer_valid = [&](const SpanAttributeWriter<int> &writer) {
     return writer && multires_transaction::writer_valid(
                          true, writer.domain == AttrDomain::Corner,
