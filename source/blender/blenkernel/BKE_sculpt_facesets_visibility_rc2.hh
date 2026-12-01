@@ -5,6 +5,7 @@
 #include <string>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include "BLI_bitmap.h"
 #include "BKE_customdata.hh"
 #include "BKE_attribute.hh"
@@ -39,6 +40,30 @@ inline bool layout(const Mesh &mesh,const MultiresModifierData &mmd)
     if (grids[c].level!=mmd.totlvl || grids[c].totdisp!=side*side) { return false; }
   }
   return true;
+}
+/* Shared conservative retained protection for lower-level categorical edits.
+ * A coarse footprint cannot distinguish fine protected samples. */
+inline bool retained_grid_protected(const MDisps &disps,
+                                    const GridPaintMask *mask,
+                                    const int top)
+{
+  if (top < 1 || top > 8 || disps.level != top ||
+      disps.totdisp != ((1 << (top - 1)) + 1) * ((1 << (top - 1)) + 1)) {
+    return true;
+  }
+  if (disps.hidden) {
+    for (int i = 0; i < disps.totdisp; ++i) {
+      if (BLI_BITMAP_TEST_BOOL(disps.hidden, i)) { return true; }
+    }
+  }
+  if (mask) {
+    if (!mask->data || mask->level < 1 || mask->level > unsigned(top)) { return true; }
+    const int side = (1 << (mask->level - 1)) + 1;
+    for (int i = 0; i < side * side; ++i) {
+      if (!std::isfinite(mask->data[i]) || mask->data[i] != 0.0f) { return true; }
+    }
+  }
+  return false;
 }
 /* Existing MDisps::hidden is serialized natively. No second Face Set ID master. */
 inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
