@@ -3071,6 +3071,23 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
           return;
         }
       }
+      /* Each HR grid must have a single snapshot owner. Exchanging a duplicate
+       * twice would silently corrupt the reversible compact snapshot. */
+      Array<bool> captured_grids(grid_undo ? ss.subdiv_ccg->grids_num : 0, false);
+      if (grid_undo) {
+        for (const auto &unode : step_data.nodes) {
+          if (unode->grid_face_set_side == 0) {
+            continue;
+          }
+          for (const int grid : unode->grids) {
+            if (captured_grids[grid]) {
+              std::fprintf(stderr, "[FACESETS_UNDO_V18] duplicate HR grid; no exchange\n");
+              return;
+            }
+            captured_grids[grid] = true;
+          }
+        }
+      }
       Array<bool> modified_faces(mesh.faces_num, false);
       Array<bool> modified_grids(grid_undo ? ss.subdiv_ccg->grids_num : 0, false);
       for (std::unique_ptr<Node> &unode : step_data.nodes) {
