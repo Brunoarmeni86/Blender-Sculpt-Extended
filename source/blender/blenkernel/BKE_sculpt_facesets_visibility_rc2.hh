@@ -114,6 +114,14 @@ inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &
 inline bool change(Mesh &mesh,const MultiresModifierData &mmd,const int mode,
                    const int id,const bool show_all)
 {
+  /* Point IDs can be retained above the displacement level after Delete
+   * Higher. Never index a differently sized or cell-domain master as
+   * though it shared the MDisps point domain. Reject before allocating. */
+  if (mmd.sculpt_face_set_level != mmd.totlvl ||
+      !multires_layers::faceset_master_valid(mmd, mesh.corners_num) ||
+      !layout(mesh,mmd) || (!show_all && (id <= 0 || mode < 0 || mode > 2))) {
+    return false;
+  }
   if (!ensure(mesh,mmd)) { return false; }
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   for (int c=0;c<mesh.corners_num;c++) {
