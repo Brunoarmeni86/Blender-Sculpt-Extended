@@ -53,3 +53,17 @@ inline int facesets_t09_drag_steps(const int origin, const int current)
   const long long distance = delta < 0 ? -delta : delta;
   return int(std::min(16LL, distance / 12));
 }
+
+/* Aligned coarse lattice, nearest sample with ties toward the larger index.
+ * Only the original source category may be rewritten in its footprint. */
+inline int facesets_t09_lift_index(const int x, const int y, const int side, const int stride)
+{
+  const int sx = std::min((x + stride / 2) / stride, side - 1);
+  const int sy = std::min((y + stride / 2) / stride, side - 1);
+  return sy * side + sx;
+}
+
+inline int facesets_t09_lift_id(const int fine, const int source, const int target)
+{
+  return fine == source ? target : fine;
+}
