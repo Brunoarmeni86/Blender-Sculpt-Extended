@@ -86,15 +86,18 @@ class SparseRegions {
    * Invalid adjacency leaves the set unchanged. */
   template<typename Neighbors> bool expand_one_ring(Neighbors neighbors)
   {
-    SparseRegions staged = *this;
+    std::vector<std::size_t> staged = indices_;
     for (const auto index : indices_) {
       for (const auto neighbor : neighbors(index)) {
-        if (!staged.add(neighbor)) {
+        if (static_cast<std::size_t>(neighbor) >= extent_) {
           return false;
         }
+        staged.push_back(static_cast<std::size_t>(neighbor));
       }
     }
-    indices_.swap(staged.indices_);
+    std::sort(staged.begin(), staged.end());
+    staged.erase(std::unique(staged.begin(), staged.end()), staged.end());
+    indices_.swap(staged);
     return true;
   }
 };
