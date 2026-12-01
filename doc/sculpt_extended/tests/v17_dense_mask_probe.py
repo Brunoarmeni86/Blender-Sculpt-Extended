@@ -141,6 +141,47 @@ def main():
         equal(hidden, snapshot("HIDE_REDONE"), invariants + ("mask_hash", "protection_hash", "hidden"))
         timed("show_all", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
         equal(second, snapshot("SHOWN"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        if os.environ.get("T09_DENSE_FACESET_PROBE") == "1":
+            # Use the same real L7 surface and view as the accepted Mask/Hide
+            # probe. Prime the HR master before recording the Undo baseline.
+            timed("faceset_clear_mask", lambda: bpy.ops.paint.mask_flood_fill(
+                "EXEC_DEFAULT", True, mode="VALUE", value=0.0))
+            finished(bpy.ops.wm.tool_set_by_id(name="builtin_brush.draw_face_sets",
+                                               space_type="VIEW_3D"), "Face Set tool")
+            face_brush = bpy.context.tool_settings.sculpt.brush
+            if not face_brush or face_brush.sculpt_brush_type != "DRAW_FACE_SETS":
+                raise RuntimeError("Native Draw Face Sets brush not active")
+            face_brush.size = 55
+            face_brush.strength = 1.0
+            face_brush.falloff_shape = "SPHERE"
+            face_brush.stroke_method = "SPACE"
+            if hasattr(face_brush, "use_frontface"):
+                face_brush.use_frontface = True
+            sparse_stroke = [dict(stroke[i], size=55.0, is_start=(i == 0))
+                             for i in (0, 10, 20, 31)]
+            def face_dab():
+                return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=sparse_stroke,
+                                                   mode="NORMAL", ignore_background_click=False)
+            timed("faceset_prime", face_dab)
+            base = snapshot("FACESET_BASE")
+            unchanged = tuple(k for k in invariants if k != "face_sets_hash") + (
+                "mask_hash", "protection_hash", "hidden", "hidden_samples")
+            keys = unchanged + ("face_sets_hash",)
+            def verify_edit(label, before_state, operation):
+                timed(label, operation)
+                after = snapshot(label.upper())
+                equal(before_state, after, unchanged)
+                if after["face_sets_hash"] == before_state["face_sets_hash"]:
+                    raise RuntimeError(label + ": no persistent Face Set change")
+                timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                equal(before_state, snapshot(label.upper() + "_UNDONE"), keys)
+                timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                equal(after, snapshot(label.upper() + "_REDONE"), keys)
+                return after
+            painted = verify_edit("faceset_stroke", base, face_dab)
+            verify_edit("faceset_box", painted, lambda: bpy.ops.sculpt.face_set_box_gesture(
+                "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
+            print("T09_DENSE_FACESET_PASS", flush=True)
         (out / "dense_report.json").write_text(json.dumps({
             "timings_ms": timings, "state": state,
             "direct_mask": os.environ.get("BLENDER_MULTIRES_MASK_DIRECT_V01"),
