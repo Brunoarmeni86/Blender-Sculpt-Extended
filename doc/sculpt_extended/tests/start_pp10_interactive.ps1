@@ -186,6 +186,10 @@ try {
                 $output -notmatch '\[FACESETS_GESTURE_T09\][^\r\n]*captured=[1-9][0-9]*') {
                 throw "Dense Face Set smoke missing native HR stroke or gesture proof; logs: $dir"
             }
+            if ($L0Master -and (!$output.Contains('T09_L0_HR_ROUNDTRIP_PASS') -or
+                $output -notmatch '\[FACESETS_L0_GESTURE_T09\][^\r\n]*changed_nodes=[1-9][0-9]*')) {
+                throw "L0 master bridge regression missing actual gesture and roundtrip proof; logs: $dir"
+            }
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
                 throw "Requested sweep never became active; logs: $dir"
             }
