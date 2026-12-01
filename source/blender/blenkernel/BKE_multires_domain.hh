@@ -29,6 +29,28 @@ inline constexpr int index(const Domain domain, const int level, int x, int y,
     default: return -1;
   }
 }
+/* Exact point projection between nested CCG levels. Cells use a footprint,
+ * not this point address. Reject non-dyadic or out-of-range coordinates. */
+inline constexpr int point_projection_stride(const int low, const int high)
+{
+  if (low < 2 || high < low || high > 4097 ||
+      ((low - 1) & (low - 2)) || ((high - 1) & (high - 2))) {
+    return 0;
+  }
+  return (high - 1) / (low - 1);
+}
+inline constexpr int projected_point_index(const int low, const int high,
+                                           const int x, const int y)
+{
+  const int ratio = point_projection_stride(low, high);
+  return ratio && x >= 0 && y >= 0 && x < low && y < low ?
+             y * ratio * high + x * ratio : -1;
+}
+static_assert(projected_point_index(3, 5, 2, 1) == 14);
+static_assert(projected_point_index(3, 5, 1, 2) == 22);
+static_assert(projected_point_index(2, 4097, 1, 1) == 4097 * 4097 - 1);
+static_assert(projected_point_index(4, 7, 1, 1) == -1);
+static_assert(projected_point_index(5, 3, 0, 0) == -1);
 /* Validate materialized color grids and canonical sparse descriptors. */
 inline constexpr bool color_descriptor_valid(const int owner_level,
                                              const int grid_level,
