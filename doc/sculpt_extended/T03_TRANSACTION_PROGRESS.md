@@ -71,3 +71,9 @@ Commit `083f436a6306`: 64 model cases (54 rejected, 10 accepted), including empt
 - E13h fc98d398b1ca: cumulative reference model with five payload families, counter and output bits; seven rejected cases and one publication case. CI pending. This does not execute native mesh writers.
 - Native persistence probe 387fb44f4361 is published but not executed with Blender. Native compilation, real topology edits, fault injection, direct L0/HR displacement/color/Face Set/binding comparison and persistence remain mandatory.
 - E13i checkpoint records partial completion, not T03 acceptance. T04/T05 may be prepared separately but do not integrate or enable quad writer until gates pass. Keep main unchanged.
+
+### Native Windows checkpoint — 2026-12-01
+
+- Build 901efcef4af8 fixes four C2672 errors (single-argument lookup_for_write_span API). Installed Windows Blender 5.2.3 LTS version output confirms exact hash. Reference run [46635815977](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46635815977) 7/7; Linux, Windows and all three sanitizer logs inspected.
+- User-supplied runtime logs: four L2 smoke processes ended with Blender quit; all 14 planned markers plus T03_NATIVE_FACESET_PERSISTENCE_PASS present. Mask extract 98 vertices/96 quads; Face Set extract 25/16; extract undo/redo and reopen, pending visibility flush, masked creation, grow/shrink, material/sharp initialization and expand/smooth pass. Binary SHA256 EA0251CA2837BEED3C46638340F5D5A544831C5E01BB5A9E6D64475D5C066407. Quad preview and L0 master gates off.
+- This validates the tested native paths, not combined topology-edit payload preservation or native rollback. Dense L6–L7, memory, orientation and fault injection remain open. T03 remains open; T04/T05 preparatory only. No atomicity claim.
