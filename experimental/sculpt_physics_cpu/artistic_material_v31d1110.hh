@@ -30,11 +30,16 @@ struct Response {
 // Input drive is separate from native permission and falloff. Caller must
 // apply those once, and validate the final displacement with the host writer.
 // grain_alignment is absolute tangent/grain dot product, not view alignment.
-inline Response evaluate(Material m, double drive, double compaction,
+inline void validate_profile(const Profile &p) {
+ for(double v : {p.yield,p.deposit,p.flow,p.adhesion,p.compression,p.recovery,p.hardening,p.anisotropy})
+  if(!std::isfinite(v)||v<0.||v>1.) throw std::invalid_argument("artistic profile range");
+ if(p.yield>=1.) throw std::invalid_argument("artistic yield must be below one");
+}
+inline Response evaluate(const Profile &p, double drive, double compaction,
                          double grain_alignment) {
  if(!std::isfinite(drive)||!std::isfinite(compaction)||!std::isfinite(grain_alignment))
   throw std::invalid_argument("nonfinite artistic response");
- auto p=profile(m);
+ validate_profile(p);
  drive=std::clamp(drive,0.,1.);
  compaction=std::clamp(compaction,0.,1.);
  grain_alignment=std::clamp(grain_alignment,0.,1.);
@@ -47,17 +52,23 @@ inline Response evaluate(Material m, double drive, double compaction,
          drive*p.compression*p.recovery,
          plastic*p.compression*(1.-p.recovery)};
 }
+inline Response evaluate(Material m,double drive,double compaction,double grain_alignment) {
+ return evaluate(profile(m),drive,compaction,grain_alignment);
+}
 // Persistent, dimensionless compaction proxy. Update only from actual
 // accepted inward displacement, never requested displacement. The elastic
 // fraction must not accumulate as permanent compaction.
-inline double compaction_after_write(Material m,double old,double inward,double radius,
+inline double compaction_after_write(const Profile &p,double old,double inward,double radius,
  double rate_multiplier=1.){
  if(!std::isfinite(old)||old<0||old>1||!std::isfinite(inward)||
     !std::isfinite(radius)||radius<=0||!std::isfinite(rate_multiplier)||rate_multiplier<0)
   throw std::invalid_argument("artistic compaction input");
- const auto p=profile(m);
+ validate_profile(p);
  const double rate=4.*p.compression*(1.-p.recovery)*rate_multiplier;
  const double dose=std::max(0.,inward)/radius;
  return old+(1.-old)*(-std::expm1(-rate*dose));
+}
+inline double compaction_after_write(Material m,double old,double inward,double radius,double rate_multiplier=1.) {
+ return compaction_after_write(profile(m),old,inward,radius,rate_multiplier);
 }
 } // namespace sculpt_physics::artistic_v31d1110
