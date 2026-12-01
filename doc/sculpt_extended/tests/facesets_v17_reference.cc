@@ -809,8 +809,47 @@ static void test_sparse_quad_cell_undo()
   std::printf("FACESETS_V18_SPARSE_CELL_UNDO_PASS cells=64 cycles=16\n");
 }
 
+// T09: model the compact primitive stream, including skipped grids and coarse draws.
+// This is a reference oracle, not a GPU backend test.
+static void test_t09_primitive_pair_mapping()
+{
+  int cases = 0;
+  for (int skip : {1, 2}) {
+    for (unsigned hidden = 0; hidden < 256; ++hidden) {
+      std::vector<std::array<int, 3>> triangles;
+      std::vector<int> quad_ids;
+      for (int grid = 0; grid < 2; ++grid) {
+        for (int y = 0; y < 4; y += skip) {
+          for (int x = 0; x < 4; x += skip) {
+            const int cell = grid * 16 + y * 4 + x;
+            if (hidden & (1u << (cell % 8))) continue;
+            const int v0 = grid * 25 + y * 5 + x;
+            const int v1 = v0 + skip;
+            const int v3 = v0 + skip * 5;
+            const int v2 = v3 + skip;
+            triangles.push_back({v0, v2, v1});
+            triangles.push_back({v0, v3, v2});
+            quad_ids.push_back(cell + 1);
+          }
+        }
+      }
+      assert(triangles.size() == 2 * quad_ids.size());
+      for (size_t p = 0; p < triangles.size(); ++p) {
+        const int v = triangles[p][0];
+        const int grid = v / 25;
+        const int local = v % 25;
+        const int expected = grid * 16 + (local / 5) * 4 + local % 5 + 1;
+        assert(quad_ids[p / 2] == expected);
+      }
+      ++cases;
+    }
+  }
+  std::printf("FACESETS_T09_PRIMITIVE_PAIR_REFERENCE_PASS cases=%d\n", cases);
+}
+
 int main()
 {
+  test_t09_primitive_pair_mapping();
   assert(facesets_t09_drag_steps(100, 100) == 0);
   assert(facesets_t09_drag_steps(100, 111) == 0);
   assert(facesets_t09_drag_steps(100, 112) == 1);
