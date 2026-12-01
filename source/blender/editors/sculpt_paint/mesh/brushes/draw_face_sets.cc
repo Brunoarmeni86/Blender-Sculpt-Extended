@@ -141,15 +141,7 @@ static bool l0_master_bridge_v18_valid(const Object &object,
                                       const Mesh &mesh,
                                       const MultiresModifierData &mmd)
 {
-  return object.type == OB_MESH && !object.id.lib && !object.id.override_library &&
-         !mesh.id.lib && !mesh.id.override_library && mesh.id.us == 1 && !mesh.key &&
-         mmd.sculptlvl == 0 && mmd.totlvl >= 1 && mmd.totlvl <= 8 &&
-         !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
-         !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
-         mmd.sculpt_face_set_level == mmd.totlvl &&
-         mesh.attributes().contains(".sculpt_face_set") &&
-         bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num) &&
-         bke::facesets_visibility_rc2::layout(mesh, mmd);
+  return bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, mmd);
 }
 
 /* A coarse overwrite cannot preserve a partially protected fine region
