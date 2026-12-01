@@ -3608,6 +3608,7 @@ struct FaceSetOperation {
   int new_face_set_id;
   bool high_resolution;
   bool rc5_l0;
+  bool legacy_l0;
   bool rc5_failed;
   /* FACESETS_HR_DISPLAY_V04: union across symmetry passes, freed at gesture_end. */
   bool *hr_changed_nodes;
@@ -3648,7 +3649,10 @@ static bool hr_gesture_poll(bContext *C)
    * Poll before PBVH rebuild: the requested Sculpt level identifies that path. */
   const bool l0=rc5_gestures_enabled() && mmd && mmd->totlvl>0 && mmd->sculptlvl==0 &&
       mesh.id.us==1 && bke::facesets_rc1::eligible(object,mesh,*mmd);
-  return l0 || hr_gesture_requested(object) || base_face_sets_poll(C);
+  const bool legacy_l0 = bke::facesets_visibility_rc2::legacy_l0_bridge_enabled() &&
+      mmd && mmd->sculptlvl == 0 &&
+      bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, *mmd);
+  return l0 || legacy_l0 || hr_gesture_requested(object) || base_face_sets_poll(C);
 }
 
 static bool hr_gesture_prepare(Object &object, wmOperator &op)
@@ -3824,6 +3828,12 @@ static void gesture_begin(bContext &C, wmOperator &op, gesture::GestureData &ges
     Object &object=*gesture_data.vc.obact;
     auto *mmd=const_cast<MultiresModifierData *>(rc2_source_master(object));
     const Mesh &mesh=*id_cast<const Mesh *>(object.data);
+    if (!mmd || (operation.legacy_l0 &&
+                 !bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, *mmd))) {
+      BKE_report(op.reports, RPT_ERROR, "L0 master changed during gesture initialization");
+      operation.rc5_failed = true;
+      return;
+    }
     Vector<int> corners;
     for (const int corner:IndexRange(mesh.corners_num)) { corners.append(corner); }
     if (const char *error=undo::capture_facesets_l0_master(*mmd,mesh.corners_num,corners.as_span())) {
@@ -3846,6 +3856,18 @@ static void gesture_apply_mesh(gesture::GestureData &gesture_data, const IndexMa
   const Span<float3> positions_eval = bke::pbvh::vert_positions_eval(depsgraph, object);
   const OffsetIndices<int> faces = mesh.faces();
   const Span<int> corner_verts = mesh.corner_verts();
+  auto *l0_master = face_set_operation->rc5_l0 ?
+      const_cast<MultiresModifierData *>(rc2_source_master(object)) : nullptr;
+  const auto *retained_disps = face_set_operation->legacy_l0 ? static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS)) : nullptr;
+  const auto *retained_masks = face_set_operation->legacy_l0 ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+  if (face_set_operation->rc5_l0 && (!l0_master ||
+      (face_set_operation->legacy_l0 && (!retained_disps ||
+       !bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, *l0_master))))) {
+    face_set_operation->rc5_failed = true;
+    return;
+  }
   bke::SpanAttributeWriter<int> face_sets = face_set::ensure_face_sets_mesh(mesh);
 
   struct TLS {
@@ -3859,10 +3881,10 @@ static void gesture_apply_mesh(gesture::GestureData &gesture_data, const IndexMa
   threading::EnumerableThreadSpecific<TLS> all_tls;
   if (pbvh.type() == bke::pbvh::Type::Mesh) {
     MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+    undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
     node_mask.foreach_index(
         [&](const int i) {
           TLS &tls = all_tls.local();
-          undo::push_node(depsgraph, *gesture_data.vc.obact, &nodes[i], undo::Type::FaceSet);
           bool any_updated = false;
 
           const Span<int> face_indices = nodes[i].faces();
@@ -3889,13 +3911,26 @@ static void gesture_apply_mesh(gesture::GestureData &gesture_data, const IndexMa
             if (!gesture::is_affected(gesture_data, face_centers[idx], face_normal)) {
               continue;
             }
+            if (retained_disps) {
+              bool protected_face = false;
+              for (const int corner : faces[face]) {
+                if (bke::facesets_visibility_rc2::retained_grid_protected(
+                        retained_disps[corner], retained_masks ? &retained_masks[corner] : nullptr,
+                        l0_master->totlvl)) {
+                  protected_face = true;
+                  break;
+                }
+              }
+              if (protected_face) { continue; }
+            }
             face_sets.span[face] = new_face_set;
-            if (face_set_operation->rc5_l0) {
-              auto *mmd=const_cast<MultiresModifierData *>(rc2_source_master(object));
-              for (const int corner:faces[face]) {
-                auto &grid=mmd->sculpt_face_set_grids[corner];
+            if (l0_master) {
+              for (const int corner : faces[face]) {
+                auto &grid = l0_master->sculpt_face_set_grids[corner];
                 MEM_SAFE_DELETE(grid.ids);
-                grid.totid=0;grid.level=mmd->sculpt_face_set_level;grid.uniform_id=new_face_set;
+                grid.totid = 0;
+                grid.level = l0_master->sculpt_face_set_level;
+                grid.uniform_id = new_face_set;
               }
             }
             any_updated = true;
@@ -4092,6 +4127,19 @@ static bool init_operation(gesture::GestureData &gesture_data, wmOperator &op)
       BKE_report(op.reports,RPT_ERROR,"Unsupported Face Set gesture layout");return false;
     }
   }
+  const bool legacy_l0 = bke::facesets_visibility_rc2::legacy_l0_bridge_enabled() &&
+      mmd && mmd->sculptlvl == 0 && mmd->sculpt_face_set_grids;
+  if (legacy_l0) {
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    const auto &ss = *object.runtime->sculpt_session;
+    if (!bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, *mmd) ||
+        bke::object::pbvh_get(object)->type() != bke::pbvh::Type::Mesh ||
+        ss.cache || ss.filter_cache || !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0) {
+      BKE_report(op.reports, RPT_ERROR, "Invalid legacy L0 Face Set master; no gesture write");
+      return false;
+    }
+    l0 = true;
+  }
   if (high_resolution && !hr_gesture_prepare(object, op)) {
     return false;
   }
@@ -4119,6 +4167,7 @@ static bool init_operation(gesture::GestureData &gesture_data, wmOperator &op)
   face_set_operation->new_face_set_id = new_id;
   face_set_operation->high_resolution = high_resolution;
   face_set_operation->rc5_l0=l0;
+  face_set_operation->legacy_l0=legacy_l0;
   if (high_resolution) {
     face_set_operation->hr_changed_nodes_num = bke::object::pbvh_get(object)->nodes_num();
     face_set_operation->hr_changed_nodes = MEM_new_array_zeroed<bool>(
