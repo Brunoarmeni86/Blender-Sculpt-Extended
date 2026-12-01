@@ -29,6 +29,22 @@ inline constexpr int index(const Domain domain, const int level, int x, int y,
     default: return -1;
   }
 }
+/* Validate materialized color grids and canonical sparse descriptors. */
+inline constexpr bool color_descriptor_valid(const int owner_level,
+                                             const int grid_level,
+                                             const int samples,
+                                             const bool materialized)
+{
+  const int n = side(owner_level);
+  if (!n) {
+    return false;
+  }
+  return materialized ? grid_level == owner_level && samples == n * n :
+                        samples == 0 && (grid_level == 0 || grid_level == owner_level);
+}
+static_assert(color_descriptor_valid(7, 0, 0, false));
+static_assert(!color_descriptor_valid(7, 7, 0, true));
+static_assert(!color_descriptor_valid(14, 0, 0, false));
 static_assert(index(Domain::Points, 3, 1, 2, multires_orientation::Orientation::Reversed) == 7);
 static_assert(index(Domain::Cells, 3, 1, 2, multires_orientation::Orientation::Reversed) == 6);
 static_assert(stride(Domain::Cells, 0) == 0);
