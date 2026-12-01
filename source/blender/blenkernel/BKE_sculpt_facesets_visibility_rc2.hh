@@ -132,6 +132,18 @@ inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &
   }
   return true;
 }
+/* Bulk update complete bitmap words, preserving unused tail bits exactly. */
+inline void set_valid_bits(BLI_bitmap *bitmap, const int area, const bool value)
+{
+  const int word_bits = int(sizeof(BLI_bitmap) * 8);
+  const int full_bits = area - area % word_bits;
+  if (full_bits) {
+    BLI_bitmap_set_all(bitmap, value, full_bits);
+  }
+  for (int i = full_bits; i < area; ++i) {
+    BLI_BITMAP_SET(bitmap, i, value);
+  }
+}
 inline bool change(Mesh &mesh,const MultiresModifierData &mmd,const int mode,
                    const int id,const bool show_all)
 {
@@ -150,13 +162,13 @@ inline bool change(Mesh &mesh,const MultiresModifierData &mmd,const int mode,
     /* Whole-grid decisions require no per-point ID lookup or bitmap RMW.
      * Preserve the existing allocated bitmap and its Undo ownership. */
     if (show_all) {
-      BLI_bitmap_set_all(grids[c].hidden,false,grids[c].totdisp);
+      set_valid_bits(grids[c].hidden,grids[c].totdisp,false);
       continue;
     }
     if (!ids.ids) {
       const bool matches=ids.uniform_id==id;
       if (mode==0 || matches) {
-        BLI_bitmap_set_all(grids[c].hidden,mode==0 ? !matches : mode==2,grids[c].totdisp);
+        set_valid_bits(grids[c].hidden,grids[c].totdisp,mode==0 ? !matches : mode==2);
       }
       continue;
     }
