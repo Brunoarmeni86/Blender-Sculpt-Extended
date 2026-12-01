@@ -5,6 +5,24 @@ namespace blender::bke::multires_orientation {
 
 enum class Orientation { Incompatible, Unchanged, Reversed };
 
+/* Canonical numbering alone cannot establish a changed legacy storage order. */
+inline constexpr bool legacy_remap_allowed(const bool persisted_binding,
+                                           const bool explicit_old_order,
+                                           const bool identity_verified)
+{
+  return persisted_binding || explicit_old_order || identity_verified;
+}
+
+static_assert(!legacy_remap_allowed(false, false, false));
+static_assert(legacy_remap_allowed(false, false, true));
+static_assert(legacy_remap_allowed(false, true, false));
+static_assert(legacy_remap_allowed(false, true, true));
+static_assert(legacy_remap_allowed(true, false, false));
+static_assert(legacy_remap_allowed(true, false, true));
+static_assert(legacy_remap_allowed(true, true, false));
+static_assert(legacy_remap_allowed(true, true, true));
+
+
 struct CornerNeighborhood {
   int id;
   int previous;
