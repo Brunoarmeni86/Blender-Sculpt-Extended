@@ -102,10 +102,12 @@ def main():
         # No mask fill before the first stroke. The fixture may already own
         # mask storage: cold_start.log decides whether creation occurred.
         timed("first_mask_stroke", dab)
-        snapshot("FIRST_TOUCH")
+        first_touch = snapshot("FIRST_TOUCH")
         timed("show_all_initial", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
         timed("clear_mask", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.0))
         before = snapshot("BEFORE")
+        if before["mask_hash"] != first_touch["mask_hash"] and before["protection_hash"] == first_touch["protection_hash"]:
+            raise RuntimeError("Clear Mask changed live values but not retained protection")
         timed("warm_mask_stroke_1", dab)
         first = snapshot("FIRST")
         equal(before, first, invariants)
@@ -131,6 +133,10 @@ def main():
         equal(second, hidden, invariants + ("mask_hash",))
         if not hidden["hidden"] or hidden["protection_hash"] == second["protection_hash"]:
             raise RuntimeError("Hide gesture did not change protection")
+        timed("hide_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+        equal(second, snapshot("HIDE_UNDONE"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        timed("hide_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+        equal(hidden, snapshot("HIDE_REDONE"), invariants + ("mask_hash", "protection_hash", "hidden"))
         timed("show_all", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
         equal(second, snapshot("SHOWN"), invariants + ("mask_hash", "protection_hash", "hidden"))
         (out / "dense_report.json").write_text(json.dumps({
