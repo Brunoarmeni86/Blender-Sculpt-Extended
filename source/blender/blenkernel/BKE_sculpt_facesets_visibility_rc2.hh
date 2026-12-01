@@ -57,7 +57,8 @@ inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
   }
   return true;
 }
-inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &ccg)
+inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &ccg,
+                    std::vector<unsigned char> *changed = nullptr)
 {
   if (!layout(mesh,mmd) || ccg.grids_num!=mesh.corners_num) { return false; }
   const auto *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
@@ -68,11 +69,17 @@ inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &
   const int high=(1<<(mmd.totlvl-1))+1,low=ccg.grid_size;
   if (low<2 || low>high || (high-1)%(low-1)) { return false; }
   const int stride=(high-1)/(low-1);
+  const bool had_bits = !ccg.grid_hidden.is_empty();
   auto &bits=BKE_subdiv_ccg_grid_hidden_ensure(ccg);
+  if (changed) { changed->assign(mesh.corners_num, !had_bits); }
   for (int c=0;c<mesh.corners_num;c++) {
     for (int y=0;y<low;y++) {
       for (int x=0;x<low;x++) {
-        bits[c][y*low+x].set(grids[c].hidden ? BLI_BITMAP_TEST_BOOL(grids[c].hidden,(y*stride)*high+x*stride) : coarse_hidden[corner_faces[c]]);
+        const bool value = grids[c].hidden ? BLI_BITMAP_TEST_BOOL(grids[c].hidden,(y*stride)*high+x*stride) : coarse_hidden[corner_faces[c]];
+        if (bool(bits[c][y*low+x]) != value) {
+          bits[c][y*low+x].set(value);
+          if (changed) { (*changed)[c] = 1; }
+        }
       }
     }
   }
