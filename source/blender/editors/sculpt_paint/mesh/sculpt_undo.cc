@@ -2975,9 +2975,34 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
 
       if (step_data.facesets_visibility) {
         if (!step_data.facesets_visibility->exchange(visibility_mesh,*visibility_mmd)) { return; }
-        if (ss.subdiv_ccg) { bke::facesets_visibility_rc2::project(visibility_mesh,*visibility_mmd,*ss.subdiv_ccg); }
-        else { bke::facesets_visibility_rc2::project_faces(visibility_mesh,*visibility_mmd); }
-        pbvh.tag_visibility_changed(node_mask);
+        if (ss.subdiv_ccg && pbvh.type() == bke::pbvh::Type::Grids) {
+          std::vector<unsigned char> dirty;
+          if (bke::facesets_visibility_rc2::project(visibility_mesh, *visibility_mmd,
+                                                   *ss.subdiv_ccg, &dirty)) {
+            const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+            const IndexMask changed = IndexMask::from_predicate(node_mask, memory, [&](const int i) {
+              for (const int grid : nodes[i].grids()) {
+                if (grid < 0 || size_t(grid) >= dirty.size() || dirty[grid]) {
+                  return true;
+                }
+              }
+              return false;
+            });
+            pbvh.tag_visibility_changed(changed);
+          }
+          else {
+            pbvh.tag_visibility_changed(node_mask);
+          }
+        }
+        else {
+          if (ss.subdiv_ccg) {
+            bke::facesets_visibility_rc2::project(visibility_mesh, *visibility_mmd, *ss.subdiv_ccg);
+          }
+          else {
+            bke::facesets_visibility_rc2::project_faces(visibility_mesh, *visibility_mmd);
+          }
+          pbvh.tag_visibility_changed(node_mask);
+        }
       }
       hide::sync_all_from_faces(object);
       pbvh.update_visibility(object);
