@@ -189,8 +189,55 @@ static void test_staged_payload_ownership()
   std::printf("MULTIRES_STAGED_OWNERSHIP_PASS negative=3 positive=1\n");
 }
 
+/* Cumulative model: five payload families plus counter and output bits.
+ * This deliberately tests the shared Plan, not native Mesh writers. */
+static void test_t03_cumulative_publication()
+{
+  using namespace blender::bke::multires_transaction;
+  const int initial_live = Allocation::live;
+  for (int fault = 0; fault <= 7; ++fault) {
+    std::array<int *, 5> live{}, staged{};
+    for (int i = 0; i < 5; ++i) {
+      live[i] = Allocation::allocate(4);
+      std::fill_n(live[i], 4, i + 1);
+    }
+    const auto original = live;
+    int counter = 42;
+    unsigned reset_bits = 0x5;
+    Plan plan(1024);
+    assert(plan.reserve(20, sizeof(int)));
+    for (int i = 0; i < std::min(fault, 5); ++i) {
+      staged[i] = Allocation::allocate(4);
+      std::fill_n(staged[i], 4, i + 11);
+    }
+    if (plan.seal(fault == 7)) {
+      live.swap(staged);
+      counter = 47;
+      reset_bits = 0xA;
+      assert(plan.mark_published());
+    }
+    assert(counter == (fault == 7 ? 47 : 42));
+    assert(reset_bits == (fault == 7 ? 0xA : 0x5));
+    for (int i = 0; i < 5; ++i) {
+      for (int j = 0; j < 4; ++j) {
+        assert(live[i][j] == i + (fault == 7 ? 11 : 1));
+      }
+      if (fault != 7) {
+        assert(live[i] == original[i]);
+      }
+      if (staged[i]) {
+        Allocation::free(staged[i]);
+      }
+      Allocation::free(live[i]);
+    }
+    assert(Allocation::live == initial_live);
+  }
+  std::printf("MULTIRES_T03_CUMULATIVE_MODEL_PASS negative=7 positive=1\\n");
+}
+
 static void test_quad_domain_v18()
 {
+  test_t03_cumulative_publication();
   test_staged_payload_ownership();
   test_l0_hr_writer_preflight();
   test_corner_identity_contract();
