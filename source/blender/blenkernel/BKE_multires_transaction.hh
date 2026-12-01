@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <cstddef>
+#include <vector>
+#include <algorithm>
 
 namespace blender::bke::multires_transaction {
 
@@ -52,6 +54,47 @@ class Plan {
   {
     if (state_ != State::Ready) { return false; }
     state_ = State::Published;
+    return true;
+  }
+};
+
+/* Sparse capture/dirty index set. Callers must bind indices to the current
+ * topology and supply the correct dependency adjacency before publication. */
+class SparseRegions {
+  std::size_t extent_;
+  std::vector<std::size_t> indices_;
+
+ public:
+  explicit SparseRegions(std::size_t extent) : extent_(extent) {}
+  bool add(std::size_t index)
+  {
+    if (index >= extent_) {
+      return false;
+    }
+    const auto it = std::lower_bound(indices_.begin(), indices_.end(), index);
+    if (it == indices_.end() || *it != index) {
+      indices_.insert(it, index);
+    }
+    return true;
+  }
+  const std::vector<std::size_t> &indices() const { return indices_; }
+  bool reserve_payload(Plan &plan, std::size_t bytes_per_grid) const
+  {
+    return plan.reserve(indices_.size(), bytes_per_grid);
+  }
+  /* One-ring expansion uses the original seed set, never newly added entries.
+   * Invalid adjacency leaves the set unchanged. */
+  template<typename Neighbors> bool expand_one_ring(Neighbors neighbors)
+  {
+    SparseRegions staged = *this;
+    for (const auto index : indices_) {
+      for (const auto neighbor : neighbors(index)) {
+        if (!staged.add(neighbor)) {
+          return false;
+        }
+      }
+    }
+    indices_.swap(staged.indices_);
     return true;
   }
 };
