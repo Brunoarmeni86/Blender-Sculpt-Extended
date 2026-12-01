@@ -30,12 +30,13 @@ inline ToolProfile tool_profile(Action a) {
  }
  throw std::invalid_argument("action");
 }
-inline Target target(const ToolProfile& t,const Profile& p,const Intent& i) {
+inline Target target_from_response(const ToolProfile& t,const Profile& p,const Intent& i,const Response& r) {
  for(double v:{t.deposit,t.sink,t.drag_flow,t.drag_adhesion,t.gather,t.transport,t.relaxation})
   if(!std::isfinite(v)||v<0.||v>2.)throw std::invalid_argument("tool gain");
  if(!std::isfinite(i.native_deposit)||!std::isfinite(i.dose_length)||i.dose_length<0)
   throw std::invalid_argument("invalid intent");
- const auto r=evaluate(p,i.pressure,i.compaction,i.grain_alignment);
+ validate_profile(p);
+ if(!std::isfinite(i.compaction))throw std::invalid_argument("invalid compaction");
  const double d=i.dose_length;
  Target out{};
  // Native deposition is already weighted by native pressure and falloff.
@@ -51,6 +52,9 @@ inline Target target(const ToolProfile& t,const Profile& p,const Intent& i) {
                out.radial_gather,out.transport,out.relaxation})
   if(!std::isfinite(v))throw std::invalid_argument("nonfinite tool target");
  return out;
+}
+inline Target target(const ToolProfile& t,const Profile& p,const Intent& i) {
+ return target_from_response(t,p,i,evaluate(p,i.pressure,i.compaction,i.grain_alignment));
 }
 // Keep legacy entry point and action-specific geometry dispatch unchanged.
 inline Target target(Action a,Material m,const Intent& i) {
