@@ -3300,6 +3300,22 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
   /* Acquire the point writer before borrowing corner storage. Attribute
    * creation may change mesh storage; do not write IDs until HR remap succeeds. */
+  /* Check exact stored metadata, not adapted reader domains. */
+  for (const auto &name : {corner_id_attribute, corner_prev_attribute,
+                           corner_next_attribute, corner_face_size_attribute}) {
+    const auto metadata = mesh.attributes().lookup_meta_data(name);
+    if (!metadata || metadata->domain != AttrDomain::Corner ||
+        metadata->data_type != cpp_type_to_attribute_type(CPPType::get<int>())) {
+      return false;
+    }
+  }
+  if (reindex_base) {
+    const auto metadata = mesh.attributes().lookup_meta_data(vertex_id_attribute);
+    if (metadata && (metadata->domain != AttrDomain::Point ||
+                     metadata->data_type != cpp_type_to_attribute_type(CPPType::get<int>()))) {
+      return false;
+    }
+  }
   const bool base_ids_existed = mesh.attributes().contains(vertex_id_attribute);
   SpanAttributeWriter<int> base_ids;
   const auto discard_base_ids = [&]() {
@@ -3386,7 +3402,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   /* Stage the counter property before moving HR ownership. The system
    * property group itself may be created here, but its counter is not changed
    * until the remap succeeds. */
-  IDProperty *counter_group = IDP_ID_system_properties_ensure(&mesh.id);
+  IDProperty *counter_group = IDP_ID_system_properties_get(&mesh.id);
   IDProperty *counter = IDP_GetPropertyFromGroup_null(counter_group, corner_counter_property);
   struct StagedCounter {
     IDProperty *property = nullptr;
@@ -3429,6 +3445,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
   else {
     /* The name was absent during preflight; mesh mutation is synchronous. */
+    if (!counter_group) {
+      counter_group = IDP_ID_system_properties_ensure(&mesh.id);
+    }
     const bool inserted = IDP_AddToGroup(counter_group, staged_counter.property);
     BLI_assert(inserted);
     if (inserted) {
