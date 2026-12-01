@@ -434,6 +434,61 @@ inline constexpr QuadWriteResult write_live_cell(const int version,
                          footprint(live_side, master_side, x, y), id, protected_cells);
 }
 
+/* Batch preflight for a single retained grid. All footprints must be
+ * writable before any cell is changed. Dirty is reported by the result. */
+inline constexpr QuadWriteResult write_live_batch(const int version,
+                                                  int *ids,
+                                                  const int count,
+                                                  const int master_side,
+                                                  const int live_side,
+                                                  const QuadFootprint *cells,
+                                                  const int cell_count,
+                                                  const int id,
+                                                  const bool *protected_cells = nullptr)
+{
+  if (decode_storage_domain(version) != GridDomain::QuadCells || !ids ||
+      !cells || cell_count <= 0 || id <= 0 || !supported_side(master_side) ||
+      count != (master_side - 1) * (master_side - 1)) {
+    return QuadWriteResult::Refused;
+  }
+  const int width = master_side - 1;
+  for (int k = 0; k < cell_count; ++k) {
+    if (cells[k].span != 1) { return QuadWriteResult::Refused; }
+    const auto q = footprint(live_side, master_side, cells[k].x, cells[k].y);
+    if (!q.valid()) { return QuadWriteResult::Refused; }
+    for (int y = q.y; y < q.y + q.span; ++y) {
+      for (int x = q.x; x < q.x + q.span; ++x) {
+        const int i = y * width + x;
+        if (ids[i] <= 0 || (protected_cells && protected_cells[i] && ids[i] != id)) {
+          return QuadWriteResult::Refused;
+        }
+      }
+    }
+  }
+  bool changed = false;
+  for (int k = 0; k < cell_count; ++k) {
+    changed |= write_live_cell(version, ids, count, master_side, live_side,
+                               cells[k].x, cells[k].y, id, protected_cells) ==
+               QuadWriteResult::Changed;
+  }
+  return changed ? QuadWriteResult::Changed : QuadWriteResult::Unchanged;
+}
+namespace batch_contract {
+constexpr bool reject_late_protection()
+{
+  int ids[] = {1,1,1,1};
+  const QuadFootprint cells[] = {{0,0,1},{1,1,1}};
+  const bool protection[] = {false,false,false,true};
+  return write_live_batch(1, ids, 4, 3, 3, cells, 2, 2, protection) ==
+             QuadWriteResult::Refused &&
+         ids[0] == 1 && ids[3] == 1 &&
+         write_live_batch(1, ids, 4, 3, 3, cells, 2, 2) ==
+             QuadWriteResult::Changed &&
+         ids[0] == 2 && ids[1] == 1 && ids[2] == 1 && ids[3] == 2;
+}
+static_assert(reject_late_protection());
+}  // namespace batch_contract
+
 namespace live_write_contract {
 constexpr bool nested_cell()
 {
