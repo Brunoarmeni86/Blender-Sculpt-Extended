@@ -10,6 +10,8 @@
 
 #include <cstdlib>
 
+#include "GPU_platform.hh"
+
 #include "DNA_modifier_types.h" /* FACESETS_HR_DISPLAY_V04: master is an overlay source. */
 
 #include "BKE_attribute.hh"
@@ -40,6 +42,7 @@ class Sculpts : Overlay {
  private:
   PassSimple sculpt_mask_ = {"SculptMaskAndFaceSet"};
   PassSimple::Sub *mesh_ps_ = nullptr;
+  PassSimple::Sub *grid_quad_ps_ = nullptr;
   PassSimple::Sub *curves_ps_ = nullptr;
 
   PassSimple sculpt_curve_cage_ = {"SculptCage"};
@@ -67,6 +70,7 @@ class Sculpts : Overlay {
       return;
     }
 
+    grid_quad_ps_ = nullptr;
     float curve_cage_opacity = show_curves_cage_ ? state.overlay.sculpt_curves_cage_opacity : 0.0f;
     float face_set_opacity = show_face_set_ ? state.overlay.sculpt_mode_face_sets_opacity : 0.0f;
     float mask_opacity = show_mask_ ? state.overlay.sculpt_mode_mask_opacity : 0.0f;
@@ -83,6 +87,23 @@ class Sculpts : Overlay {
         sub.push_constant("mask_opacity", mask_opacity);
         sub.push_constant("face_sets_opacity", face_set_opacity);
         mesh_ps_ = &sub;
+      }
+      /* T09.8F: shared CCG triangles are (v0,v2,v1) and (v0,v3,v2).
+       * Face Set color is already FLAT in overlay_sculpt_mask_iface.
+       * Select their common first vertex for the overlay only. Mask remains
+       * smooth and geometry, index buffers and other passes stay unchanged.
+       * Initial opt-in restricted to the verified OpenGL state implementation. */
+      const char *quad = std::getenv("BLENDER_MULTIRES_FACESETS_QUAD_SHARED_T09");
+      if (show_face_set_ && quad && quad[0] == '1' && quad[1] == '\0' &&
+          GPU_backend_get_type() == GPU_BACKEND_OPENGL) {
+        auto &sub = sculpt_mask_.sub("GridQuadFaceSets");
+        sub.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_LESS_EQUAL | DRW_STATE_BLEND_MUL |
+                          DRW_STATE_FIRST_VERTEX_CONVENTION,
+                      state.clipping_plane_count);
+        sub.shader_set(res.shaders->sculpt_mesh.get());
+        sub.push_constant("mask_opacity", mask_opacity);
+        sub.push_constant("face_sets_opacity", face_set_opacity);
+        grid_quad_ps_ = &sub;
       }
       {
         auto &sub = sculpt_mask_.sub("Curves");
@@ -248,8 +269,10 @@ class Sculpts : Overlay {
         sculpt_batch_features_ |= SCULPT_BATCH_SKIP_NEUTRAL_OVERLAY;
       }
 
+      PassSimple::Sub *overlay_pass =
+          grid_quad_ps_ && pbvh->type() == bke::pbvh::Type::Grids ? grid_quad_ps_ : mesh_ps_;
       for (SculptBatch &batch : sculpt_batches_get(ob_ref.object, sculpt_batch_features_)) {
-        mesh_ps_->draw(batch.batch, handle);
+        overlay_pass->draw(batch.batch, handle);
       }
     }
     else {
