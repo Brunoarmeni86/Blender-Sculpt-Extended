@@ -1352,6 +1352,13 @@ bool capture_facesets_visibility(Mesh &mesh,const MultiresModifierData &mmd,
   if (!data || !ELEM(data->type,Type::None,Type::HideVert,Type::HideFace) || data->facesets_visibility) { return false; }
   auto saved=std::make_unique<bke::facesets_visibility_rc2::Snapshot>();
   if (!saved->prepare(mesh,mmd,mode,id)) { return false; }
+  const char *trace=std::getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_UNDO_T09");
+  if (trace && std::strcmp(trace,"1")==0) {
+    std::printf("[FACESETS_VISIBILITY_UNDO_T09] sparse=%d captured=%lld total=%d bytes=%lld mode=%d\n",
+                int(saved->sparse), static_cast<long long>(saved->saved.size()),
+                saved->corner_count, static_cast<long long>(saved->memory_bytes()), mode);
+    std::fflush(stdout);
+  }
   data->facesets_visibility=std::move(saved);
   return true;
 }
