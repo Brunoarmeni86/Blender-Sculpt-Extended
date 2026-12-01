@@ -91,3 +91,13 @@ User runtime reports on Windows binary 901efcef4af8: 19 PASS markers including i
 
 ### Native cumulative checkpoint: 21 markers
 Windows 901efcef4af8, script 74303f27e0cd: four runtime logs completed; 21 PASS markers, including T03_NATIVE_DISPLACEMENT_TOPOLOGY_UNDO_PASS and T03_NATIVE_DISPLACEMENT_REMOVE_REOPEN_PASS. L2 disconnected topology only. HR color, connected topology and native rejection remain open. Quad writer disabled.
+
+
+### T08 — cumulative pre-build checkpoint, 2026-12-01
+
+- T04: legacy mask/color index preflight and compact Face Set duplicate grid rejection published; audit 2cb287bba98c moves color snapshot validation before master activation and explicitly refuses non-Point storage on legacy Face Set Undo. This is not whole-step atomic rollback.
+- T05: HR visibility projection reports changed grids; selective tagging is followed by native visibility synchronization. Actual dirty-node/GPU costs and consistency require native verification.
+- T06: shared dyadic projection and orientation helpers published. Native visibility projection/import use the shared stride; categorical radial/coarse adjacency remains reference, not a fully connected native writer.
+- T07: multi-grid preflight a13ec23b19e0 (run 46668866050, 7/7); sparse cell Undo reference 9b916fbff039 (run 46669141065, 7/7, Linux/Windows and all three sanitizer logs include 64 cells/16 cycles). Native shadow bridge ee9f1e275452 (run 46670121559, 7/7) invokes the reference writer from the live brush on temporary storage only; mixed Point inputs are refused. No Quad persistence, migration, native Quad Undo, or publication is enabled.
+- T07.6: 625245e0e249 adds opt-in local HR Point redraw; a9e610153b16 exposes -QuadWriteShadow and -LocalFaceSetRedraw in the interactive launcher. All gates default off. Runs 46670841359, 46670882205 and 46671205257 pending at checkpoint.
+- Next acceptance gate: cumulative native Windows compilation, existing L2 smoke tests, then interactive L6/L7 Mask/Face Sets/Hide/Extract and Undo/Redo, compare baseline and selective redraw, observe shadow PASS on compatible uniform grids. Connected topology and HR master metadata tests must also execute natively. No proof of native Quad persistence, retained-level protection, native rollback, or GPU speedup. Do not enable Quad publication or merge main. T08 is a pre-build audit checkpoint, not final acceptance.
