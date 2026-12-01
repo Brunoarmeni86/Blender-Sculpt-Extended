@@ -161,18 +161,9 @@ static bool l0_face_protected_v18(const IndexRange corners,
                                    const int top)
 {
   for (const int c : corners) {
-    if (disps[c].hidden) {
-      for (int i = 0; i < disps[c].totdisp; ++i) {
-        if (BLI_BITMAP_TEST_BOOL(disps[c].hidden, i)) { return true; }
-      }
-    }
-    if (masks) {
-      const auto &mask = masks[c];
-      if (!mask.data || mask.level < 1 || mask.level > unsigned(top)) { return true; }
-      const int side = (1 << (mask.level - 1)) + 1;
-      for (int i = 0; i < side * side; ++i) {
-        if (!std::isfinite(mask.data[i]) || mask.data[i] != 0.0f) { return true; }
-      }
+    if (bke::facesets_visibility_rc2::retained_grid_protected(
+            disps[c], masks ? &masks[c] : nullptr, top)) {
+      return true;
     }
   }
   return false;
