@@ -30,8 +30,54 @@ using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, A
 #include "../../../source/blender/blenkernel/BKE_multires_domain.hh"
 #include "../../../source/blender/blenkernel/BKE_multires_transaction.hh"
 
+static void test_rejected_transaction_preserves_data()
+{
+  using namespace blender::bke::multires_transaction;
+  namespace md = blender::bke::multires_domain;
+  struct Payload {
+    std::vector<int> l0, hr, binding;
+  };
+  const Payload original{{1, 2, 3}, {4, 5, 6, 7}, {101, 102, 103}};
+  for (int failure = 0; failure < 5; ++failure) {
+    Payload live = original;
+    Payload staged = live;
+    staged.l0[0] = 99;
+    staged.hr[0] = 99;
+    staged.binding[0] = 999;
+    Plan transaction(1024);
+    if (transaction.reserve(failure == 0 ? 1025 : 16, sizeof(int))) {
+      const bool descriptor_valid = md::color_descriptor_valid(
+          failure == 1 ? 14 : 3, failure == 2 ? 4 : 3, failure == 3 ? 24 : 25, true);
+      if (transaction.seal(descriptor_valid && failure != 4) &&
+          transaction.mark_published()) {
+        live = staged;
+      }
+    }
+    assert(transaction.state() == State::Aborted);
+    assert(live.l0 == original.l0);
+    assert(live.hr == original.hr);
+    assert(live.binding == original.binding);
+    assert(!transaction.mark_published());
+  }
+  Payload live = original;
+  Payload staged = original;
+  staged.l0[0] = 99;
+  staged.hr[0] = 99;
+  staged.binding[0] = 999;
+  Plan valid(1024);
+  assert(valid.reserve(16, sizeof(int)));
+  assert(md::color_descriptor_valid(3, 3, 25, true));
+  assert(valid.seal(true));
+  assert(valid.mark_published());
+  live = staged;
+  assert(live.l0 == staged.l0 && live.hr == staged.hr && live.binding == staged.binding);
+  assert(valid.state() == State::Published);
+  std::printf("MULTIRES_REJECTED_TRANSACTION_PASS negative=5 positive=1\n");
+}
+
 static void test_quad_domain_v18()
 {
+  test_rejected_transaction_preserves_data();
   {
     using namespace blender::bke::multires_transaction;
     Plan p(1024);
