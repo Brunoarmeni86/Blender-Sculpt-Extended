@@ -25,3 +25,12 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 - b29fec5bbd87: seven reference cases exercise the actual corner identity lookup, including duplicate stored IDs, ambiguous live copies, unknown IDs and invalid inputs.
 - Ambiguous live copies are counted, not assigned arbitrarily; the native coordinator excludes all copies from retention.
 - Baseline b5cc1460d571: workflow 46546230134, seven jobs successful. New commits require fresh CI verification. Native build/runtime and atomic publication proof remain open.
+
+
+### E13a–E13b checkpoint — 2026-12-01
+
+- `01ae80c765eac`: guard L0 vertex identity writer acquisition, domain and span size. Combined reference status success, run [46547675878](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46547675878).
+- `89d739b5bb85`: standalone L0 remap acquires and validates identity writer before publishing staged cage deltas; no preemptive removal of the old attribute. Invalid writer returns false. This is not a full rollback guarantee for attribute acquisition itself.
+- E13b combined status at checkpoint: [{"context":"Polypaint reference / summary","state":"pending","target_url":"https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46548509136"}]. Dedicated regression and native build/runtime not yet verified.
+- Remaining defect: shared L0–HR coordinator still publishes through the old helper; stage/validate writers before ownership transfer, avoid late refusal, and test identity, empty topology, incompatible descriptors and injected failures. Do not claim atomicity until verified.
+- Continue E13c–E13e, then T04 sparse undo, T05 dirty regions, T06 CCG orientation, T07 gated quad writer, T08 cumulative audit. Keep native quad writer and schema-1 remap gated; never modify main. Check combined status, target run, Linux/Windows jobs and sanitizer logs before advancing. Preserve coverage of color equivalence, duplicates, seams, hidden, L0–HR Face Sets, triangles, Hide/Extract, Mask, pending visibility, undo and memory. Distinguish reference from native compilation/runtime. Stop development after T08 for user review, retaining CI monitoring.
