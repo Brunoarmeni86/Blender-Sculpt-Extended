@@ -3989,6 +3989,10 @@ static void gesture_apply_mesh(gesture::GestureData &gesture_data, const IndexMa
   IndexMaskMemory memory;
   pbvh.tag_face_sets_changed(IndexMask::from_bools(node_changed, memory));
   face_sets.finish();
+  if (face_set_operation->legacy_l0) {
+    std::printf("[FACESETS_L0_GESTURE_T09] changed_nodes=%lld\n",
+                static_cast<long long>(IndexMask::from_bools(node_changed, memory).size()));
+  }
 }
 
 static void gesture_apply_bmesh(gesture::GestureData &gesture_data, const IndexMask &node_mask)
@@ -4198,7 +4202,8 @@ static wmOperatorStatus gesture_box_exec(bContext *C, wmOperator *op)
   }
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   gesture::apply(*C, *gesture_data, *op);
-  return OPERATOR_FINISHED;
+  const auto &operation = *reinterpret_cast<FaceSetOperation *>(gesture_data->operation);
+  return operation.rc5_failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED;
 }
 
 static wmOperatorStatus gesture_lasso_invoke(bContext *C, wmOperator *op, const wmEvent *event)
@@ -4223,7 +4228,8 @@ static wmOperatorStatus gesture_lasso_exec(bContext *C, wmOperator *op)
   }
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   gesture::apply(*C, *gesture_data, *op);
-  return OPERATOR_FINISHED;
+  const auto &operation = *reinterpret_cast<FaceSetOperation *>(gesture_data->operation);
+  return operation.rc5_failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED;
 }
 
 static wmOperatorStatus gesture_line_invoke(bContext *C, wmOperator *op, const wmEvent *event)
@@ -4248,7 +4254,8 @@ static wmOperatorStatus gesture_line_exec(bContext *C, wmOperator *op)
   }
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   gesture::apply(*C, *gesture_data, *op);
-  return OPERATOR_FINISHED;
+  const auto &operation = *reinterpret_cast<FaceSetOperation *>(gesture_data->operation);
+  return operation.rc5_failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED;
 }
 
 static wmOperatorStatus gesture_polyline_invoke(bContext *C, wmOperator *op, const wmEvent *event)
@@ -4273,7 +4280,8 @@ static wmOperatorStatus gesture_polyline_exec(bContext *C, wmOperator *op)
   }
   ed::sculpt_paint::face_set_overlay_check(*C, *op);
   gesture::apply(*C, *gesture_data, *op);
-  return OPERATOR_FINISHED;
+  const auto &operation = *reinterpret_cast<FaceSetOperation *>(gesture_data->operation);
+  return operation.rc5_failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED;
 }
 
 void SCULPT_OT_face_set_polyline_gesture(wmOperatorType *ot)
