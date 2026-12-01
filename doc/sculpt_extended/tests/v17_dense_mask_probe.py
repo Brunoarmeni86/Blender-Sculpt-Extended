@@ -255,6 +255,51 @@ def main():
                 equal(l0_before, snapshot("L0_UNDONE", expected_level=0), keys)
                 timed("l0_faceset_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
                 equal(l0_after, snapshot("L0_REDONE", expected_level=0), keys)
+                if os.environ.get("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09") == "1":
+                    # The L0 gesture establishes a visible base category. Require
+                    # a nontrivial boundary edit and exact restoration in both domains.
+                    def base_ids():
+                        attr = bpy.context.object.data.attributes[".sculpt_face_set"]
+                        return tuple(v.value for v in attr.data)
+                    current_base = base_ids()
+                    for mode in ("GROW", "SHRINK", "SMOOTH_BOUNDARY_HR"):
+                        label = "l0_boundary_" + mode.lower()
+                        changed = False
+                        for active_id in sorted(set(current_base) - {0}):
+                            if active_id < 1:
+                                continue
+                            try:
+                                result = bpy.ops.sculpt.face_set_edit(
+                                    "EXEC_DEFAULT", True, mode=mode,
+                                    active_face_set=active_id, boundary_steps=1)
+                            except RuntimeError as exc:
+                                if "Choose an unprotected Face Set represented at L0" in str(exc):
+                                    continue
+                                raise
+                            finished(result, label)
+                            after = snapshot(label.upper() + "_" + str(active_id), expected_level=0)
+                            equal(l0_after, after, unchanged)
+                            after_base = base_ids()
+                            if after["face_sets_hash"] == l0_after["face_sets_hash"]:
+                                if after_base != current_base:
+                                    raise RuntimeError(label + ": changed base without retained master")
+                                continue
+                            if after_base == current_base:
+                                raise RuntimeError(label + ": changed master without base")
+                            timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                            equal(l0_after, snapshot(label.upper() + "_UNDONE", expected_level=0), keys)
+                            if base_ids() != current_base:
+                                raise RuntimeError(label + ": base Undo differs")
+                            timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                            equal(after, snapshot(label.upper() + "_REDONE", expected_level=0), keys)
+                            if base_ids() != after_base:
+                                raise RuntimeError(label + ": base Redo differs")
+                            l0_after, current_base = after, after_base
+                            changed = True
+                            break
+                        if not changed:
+                            raise RuntimeError(label + ": fixture did not exercise a nontrivial edit")
+                    print("T09_L0_BOUNDARY_UNDO_REDO_PASS", flush=True)
                 timed("l0_return_l7", lambda: (set_level(7), {"FINISHED"})[1])
                 top_after = snapshot("L0_ROUNDTRIP_TOP_AFTER")
                 if top_after["face_sets_hash"] != l0_after["face_sets_hash"]:
