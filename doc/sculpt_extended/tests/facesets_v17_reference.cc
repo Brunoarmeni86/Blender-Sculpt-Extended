@@ -847,8 +847,43 @@ static void test_t09_primitive_pair_mapping()
   std::printf("FACESETS_T09_PRIMITIVE_PAIR_REFERENCE_PASS cases=%d\n", cases);
 }
 
+static void test_t09_coarse_projection()
+{
+  int cases = 0;
+  for (int side : {2, 3, 5, 9}) {
+    for (int stride : {1, 2, 4, 8, 16, 32, 64}) {
+      const int high = (side - 1) * stride + 1;
+      for (int y = 0; y < high; ++y) {
+        for (int x = 0; x < high; ++x) {
+          const int i = facesets_t09_lift_index(x, y, side, stride);
+          assert(i >= 0 && i < side * side);
+          assert(std::abs(x - (i % side) * stride) * 2 <= stride);
+          assert(std::abs(y - (i / side) * stride) * 2 <= stride);
+          if (x % stride == 0 && y % stride == 0) {
+            assert(i == y / stride * side + x / stride);
+          }
+          if (stride > 1 && x % stride == stride / 2) {
+            assert(i % side == x / stride + 1);
+          }
+        }
+      }
+      ++cases;
+    }
+  }
+  for (int fine = 1; fine <= 4; ++fine)
+    for (int source = 1; source <= 4; ++source)
+      for (int target = 1; target <= 4; ++target) {
+        const int out = facesets_t09_lift_id(fine, source, target);
+        assert(out == (fine == source ? target : fine));
+        if (fine != source || target == source) assert(out == fine);
+        ++cases;
+      }
+  std::printf("FACESETS_T09_COARSE_PROJECTION_PASS cases=%d\n", cases);
+}
+
 int main()
 {
+  test_t09_coarse_projection();
   test_t09_primitive_pair_mapping();
   assert(facesets_t09_drag_steps(100, 100) == 0);
   assert(facesets_t09_drag_steps(100, 111) == 0);
