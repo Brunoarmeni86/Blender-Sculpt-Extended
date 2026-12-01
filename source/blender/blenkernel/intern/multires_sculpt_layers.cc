@@ -666,7 +666,23 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
   if (!prepare_base_topology_remap(mmd, mesh, plan, reindex)) {
     return false;
   }
-  publish_base_topology_remap(mesh, plan, reindex);
+  /* Do not discard the old identity attribute before acquiring its replacement.
+   * Keep staged cage deltas unpublished if the writer cannot be acquired. */
+  if (reindex) {
+    SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+        vertex_id_attribute, AttrDomain::Point);
+    if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+      if (ids) {
+        ids.finish();
+      }
+      return false;
+    }
+    for (const int vertex : ids.span.index_range()) {
+      ids.span[vertex] = vertex + 1;
+    }
+    ids.finish();
+  }
+  plan.publish();
   return true;
 }
 
