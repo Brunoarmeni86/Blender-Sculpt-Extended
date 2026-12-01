@@ -75,10 +75,11 @@ print("HR_INIT_SHARP_EDGES_PASS", flush=True)
 # Compare the explicit expansion against the existing synchronous Grow step
 # on independent identical fixtures. Extraction provides a native observable
 # of the selected HR quads, including their geometry.
-def extracted_signature(mode, **kwargs):
+def extracted_signature(mode, repeats=1, **kwargs):
     source = fixture()
     before = tuple(tuple(v.co) for v in source.data.vertices)
-    assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
+    for _ in range(repeats):
+        assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
     assert tuple(tuple(v.co) for v in source.data.vertices) == before
     assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
     mesh = bpy.context.object.data
@@ -101,6 +102,15 @@ assert set(limited).issubset(set(expand_two))
 smooth = extracted_signature("SMOOTH_BOUNDARY_HR")
 assert smooth
 print("HR_EXPAND_SMOOTH_PASS", len(expand_one), len(expand_two), len(limited), len(smooth), flush=True)
+
+# Batched boundary edits must equal repeated independent synchronous passes.
+# Starting from a two-step grown patch avoids trivially eroding an empty group.
+assert extracted_signature("GROW", boundary_steps=2) == expand_two
+assert extracted_signature("SHRINK", boundary_steps=2) == extracted_signature("SHRINK", repeats=2)
+assert extracted_signature("SMOOTH_BOUNDARY_HR", boundary_steps=3) == extracted_signature(
+    "SMOOTH_BOUNDARY_HR", repeats=3)
+print("T09_NATIVE_BOUNDARY_MULTISTEP_PASS", flush=True)
+
 
 
 # T03 native persistence probe: compare extracted HR geometry and category
