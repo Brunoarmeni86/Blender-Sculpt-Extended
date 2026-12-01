@@ -232,11 +232,40 @@ static void test_t03_cumulative_publication()
     }
     assert(Allocation::live == initial_live);
   }
-  std::printf("MULTIRES_T03_CUMULATIVE_MODEL_PASS negative=7 positive=1\\n");
+  std::printf("MULTIRES_T03_CUMULATIVE_MODEL_PASS negative=7 positive=1\n");
+}
+
+static void test_sparse_regions()
+{
+  using namespace blender::bke::multires_transaction;
+  SparseRegions regions(100000);
+  assert(regions.add(10) && regions.add(10) && regions.add(20));
+  assert(!regions.add(100000));
+  assert(regions.indices().size() == 2);
+  Plan exact(128);
+  assert(regions.reserve_payload(exact, 64) && exact.bytes() == 128);
+  Plan insufficient(127);
+  assert(!regions.reserve_payload(insufficient, 64));
+  const auto original = regions.indices();
+  assert(!regions.expand_one_ring([](std::size_t i) {
+    return std::array<std::size_t, 2>{i + 1, 100000};
+  }));
+  assert(regions.indices() == original);
+  assert(regions.expand_one_ring([](std::size_t i) {
+    return std::array<std::size_t, 2>{i - 1, i + 1};
+  }));
+  assert((regions.indices() == std::vector<std::size_t>{9, 10, 11, 19, 20, 21}));
+  SparseRegions empty(0);
+  assert(!empty.add(0));
+  assert(empty.expand_one_ring([](std::size_t i) {
+    return std::array<std::size_t, 1>{i};
+  }));
+  std::printf("MULTIRES_SPARSE_REGIONS_PASS\n");
 }
 
 static void test_quad_domain_v18()
 {
+  test_sparse_regions();
   test_t03_cumulative_publication();
   test_staged_payload_ownership();
   test_l0_hr_writer_preflight();
