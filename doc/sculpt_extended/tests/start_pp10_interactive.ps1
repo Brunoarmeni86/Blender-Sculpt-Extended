@@ -10,6 +10,7 @@ param(
     [switch]$InPlaceMaskInit,
     [switch]$QuadPreview,
     [switch]$QuadLayoutT09,
+    [switch]$QuadSharedT09,
     [ValidateRange(1,134217728)][long]$QuadLayoutMaxVertices = 16777216,
     [switch]$QuadWriteShadow,
     [switch]$LocalFaceSetRedraw,
@@ -29,6 +30,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
+if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT09 must be isolated from duplicated-layout and preview experiments' }
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
@@ -112,6 +114,7 @@ $flags['BLENDER_FACESETS_DISPLAY_V05'] = '0'
 $flags['BLENDER_FACESETS_QUAD_DISPLAY_V06C'] = '0'
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18'] = if ($QuadPreview) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_T09'] = if ($QuadLayoutT09) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_QUAD_SHARED_T09'] = if ($QuadSharedT09) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_MAX_VERTS'] = [string]$QuadLayoutMaxVertices
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_WRITE_SHADOW_V18'] = if ($QuadWriteShadow) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_LOCAL_REDRAW_V18'] = if ($LocalFaceSetRedraw) { '1' } else { '0' }
