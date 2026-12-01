@@ -191,17 +191,55 @@ def main():
                 "EXEC_DEFAULT", True, xstart=int(cx-60), ystart=int(cy),
                 xend=int(cx+60), yend=int(cy), flip=False,
                 use_limit_to_segment=True, use_front_faces_only=False))
+            def set_level(level):
+                finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"), "exit sculpt")
+                obj = bpy.context.active_object
+                mod = next(m for m in obj.modifiers if m.type == "MULTIRES")
+                mod.sculpt_levels = level
+                bpy.context.view_layer.update()
+                finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"), "enter sculpt")
+                bpy.context.view_layer.update()
+                rv3d.update()
+            if os.environ.get("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09") == "1":
+                top_before = snapshot("COARSE_TOP_BEFORE")
+                set_level(3)
+                current = snapshot("COARSE_L3_BEFORE", expected_level=3)
+                if current["face_sets_hash"] != top_before["face_sets_hash"]:
+                    raise RuntimeError("Entering L3 changed retained Face Set hash")
+                # Resolve an actual represented category by using a known base ID.
+                # Try candidates; a successful operator with unchanged hash is not a pass.
+                active_ids = sorted({v.value for v in bpy.context.object.data.attributes[".sculpt_face_set"].data
+                                     if v.value > 0})
+                finished(bpy.ops.ed.undo_push(message="T09 coarse boundary baseline"), "coarse baseline")
+                for mode in ("GROW", "SHRINK", "SMOOTH_BOUNDARY_HR"):
+                    label = "coarse_" + mode.lower()
+                    changed = False
+                    for active_id in active_ids:
+                        result = bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode,
+                                                               active_face_set=active_id, boundary_steps=1)
+                        if result != {"FINISHED"}:
+                            continue
+                        after = snapshot(label.upper() + "_" + str(active_id), expected_level=3)
+                        equal(current, after, unchanged)
+                        if after["face_sets_hash"] == current["face_sets_hash"]:
+                            continue
+                        timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(current, snapshot(label.upper() + "_UNDONE", expected_level=3), keys)
+                        timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                        equal(after, snapshot(label.upper() + "_REDONE", expected_level=3), keys)
+                        current = after
+                        changed = True
+                        break
+                    if not changed:
+                        raise RuntimeError(label + ": fixture did not exercise a nontrivial edit")
+                set_level(7)
+                top_after = snapshot("COARSE_TOP_AFTER")
+                if top_after["face_sets_hash"] != current["face_sets_hash"]:
+                    raise RuntimeError("Returning to L7 changed retained Face Set hash")
+                equal(top_before, top_after, unchanged)
+                print("T09_COARSE_BOUNDARY_UNDO_REDO_PASS", flush=True)
             if os.environ.get("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18") == "1":
                 top_before = snapshot("L0_ROUNDTRIP_TOP_BEFORE")
-                def set_level(level):
-                    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"), "exit sculpt")
-                    obj = bpy.context.active_object
-                    mod = next(m for m in obj.modifiers if m.type == "MULTIRES")
-                    mod.sculpt_levels = level
-                    bpy.context.view_layer.update()
-                    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"), "enter sculpt")
-                    bpy.context.view_layer.update()
-                    rv3d.update()
                 timed("l0_enter", lambda: (set_level(0), {"FINISHED"})[1])
                 l0_before = snapshot("L0_BEFORE", expected_level=0)
                 if l0_before["face_sets_hash"] != top_before["face_sets_hash"]:
