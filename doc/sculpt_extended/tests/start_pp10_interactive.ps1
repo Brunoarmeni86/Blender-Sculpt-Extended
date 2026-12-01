@@ -113,7 +113,7 @@ $flags['BLENDER_MULTIRES_FACESETS_L0_MASTER_V18'] = if ($L0Master) { '1' } else 
 $flags['BLENDER_MULTIRES_FACESETS_SWEEP_V18'] = if ($FaceSetSweep) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_ID_FLUSH_V18'] = if ($FaceSetIDFlush) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18'] = if ($FaceSetSafeWrites) { '1' } else { '0' }
-$flags['BLENDER_FACESETS_AUDIT_V01'] = if ($FaceSetsAudit) { '1' } else { '0' }
+$flags['BLENDER_FACESETS_AUDIT_V01'] = if ($FaceSetsAudit -or $DenseFaceSetSmoke) { '1' } else { '0' }
 if ($NativeSmoke) {
     $flags['HR_EXTRACT_TEST_PENDING_VISIBILITY'] = '0'
     $flags['HR_EXTRACT_TEST_BLEND'] = $null
@@ -175,8 +175,15 @@ try {
         if (!$output -or !$output.Contains('V17_DENSE_MASK_HIDE_PASS') -or !(Test-Path -LiteralPath (Join-Path $dir 'dense_report.json'))) {
             throw "Dense smoke missing PASS marker or report; logs: $dir"
         }
-        if ($DenseFaceSetSmoke -and !$output.Contains('T09_DENSE_FACESET_PASS')) {
-            throw "Dense Face Set smoke missing PASS marker; logs: $dir"
+        if ($DenseFaceSetSmoke) {
+            if (!$output.Contains('T09_DENSE_FACESET_PASS') -or
+                $output -notmatch 'route=HR[^\r\n]*changed_master_grids=[1-9][0-9]*' -or
+                $output -notmatch '\[FACESETS_GESTURE_T09\][^\r\n]*captured=[1-9][0-9]*') {
+                throw "Dense Face Set smoke missing native HR stroke or gesture proof; logs: $dir"
+            }
+            if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
+                throw "Requested sweep never became active; logs: $dir"
+            }
         }
         Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
         if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
