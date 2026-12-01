@@ -663,15 +663,6 @@ static bool prepare_base_topology_remap(MultiresModifierData &mmd, Mesh &mesh,
   return true;
 }
 
-static void publish_base_topology_remap(Mesh &mesh, BaseDeltaRemapPlan &plan, const bool reindex)
-{
-  plan.publish();
-  if (reindex) {
-    mesh.attributes_for_write().remove(vertex_id_attribute);
-    base_ensure_vertex_ids(mesh);
-  }
-}
-
 bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
 {
   BaseDeltaRemapPlan plan;
@@ -3319,9 +3310,27 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
     return false;
   }
+  /* Acquire the point writer before borrowing corner storage. Attribute
+   * creation may change mesh storage; do not write IDs until HR remap succeeds. */
+  SpanAttributeWriter<int> base_ids;
+  if (reindex_base) {
+    base_ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+        vertex_id_attribute, AttrDomain::Point);
+    if (!base_ids || base_ids.domain != AttrDomain::Point ||
+        base_ids.span.size() != mesh.verts_num)
+    {
+      if (base_ids) {
+        base_ids.finish();
+      }
+      return false;
+    }
+  }
   MDisps *base = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
   if (base == nullptr) {
+    if (base_ids) {
+      base_ids.finish();
+    }
     return false;
   }
   SpanAttributeWriter<int> published_ids =
@@ -3351,6 +3360,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (published_previous) { published_previous.finish(); }
     if (published_next) { published_next.finish(); }
     if (published_sizes) { published_sizes.finish(); }
+    if (base_ids) {
+      base_ids.finish();
+    }
     return false;
   }
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
@@ -3358,6 +3370,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     published_previous.finish();
     published_next.finish();
     published_sizes.finish();
+    if (base_ids) {
+      base_ids.finish();
+    }
     return false;
   }
   if (r_reset_corners) {
@@ -3384,9 +3399,14 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   published_previous.finish();
   published_next.finish();
   published_sizes.finish();
-  /* Finish all corner writers and base-grid accesses before changing the vertex
-   * identity attribute. Layer objects retain their addresses across remap. */
-  publish_base_topology_remap(mesh, base_plan, reindex_base);
+  /* All required writers were acquired before HR ownership transfer. */
+  if (base_ids) {
+    for (const int vertex : base_ids.span.index_range()) {
+      base_ids.span[vertex] = vertex + 1;
+    }
+    base_ids.finish();
+  }
+  base_plan.publish();
   corner_storage_binding_clear(mmd);
   mmd.sculpt_corner_ids = staged_binding.data;
   mmd.sculpt_corner_ids_num = int(stable_ids.size());
