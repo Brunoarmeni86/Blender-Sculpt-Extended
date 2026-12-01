@@ -196,6 +196,20 @@ void grids_show_all(Depsgraph &depsgraph, Object &object, const IndexMask &node_
   SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
   const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
 
+  /* An absent live hidden array means every live sample is already visible.
+   * In legacy HR mode, a no-op Show All must not create a pending visibility
+   * edit: the later Undo commit would materialize every retained bitmap.
+   * Keep the RC2 retained-level operation and lower-level semantics intact. */
+  const auto *mmd = object.runtime->sculpt_session->multires_modifier;
+  if (grid_hidden.is_empty() && mmd && subdiv_ccg.level == mmd->totlvl &&
+      !subdiv_ccg.dirty.hidden && !bke::facesets_visibility_rc2::enabled()) {
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    if (bke::facesets_visibility_rc2::layout(mesh, *mmd) &&
+        !bke::facesets_visibility_rc2::any_hidden(mesh, *mmd)) {
+      return;
+    }
+  }
+
   if (!grid_hidden.is_empty()) {
     IndexMaskMemory memory;
     const IndexMask changed_nodes = IndexMask::from_predicate(
