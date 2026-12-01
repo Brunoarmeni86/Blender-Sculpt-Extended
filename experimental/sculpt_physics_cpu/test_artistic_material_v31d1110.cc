@@ -2,11 +2,36 @@
 #include "artistic_build_v31d1114.hh"
 #include "artistic_swept_v31d1111.hh"
 #include "artistic_csr_smooth_v31d1112.hh"
+#include "artistic_domain_v31d1115.hh"
 #include <cstdlib>
 #include <limits>
 using namespace sculpt_physics::artistic_v31d1110;
 static void check(bool b){if(!b)std::abort();}
 int main(){
+ StrokeDomain domain(7,3);
+ const auto domain_material=profile(Material::FirmClay);
+ domain.refresh(7,{{10,0.},{20,.2}});
+ domain.accept(7,domain_material,1.,{{10,.1}});
+ const double retained=domain.compaction(10);
+ check(retained>0.);
+ domain.refresh(7,{{30,.4},{20,0.}});
+ check(!domain.active(10)&&domain.active(30)&&domain.compaction(20)==.2);
+ domain.refresh(7,{{10,0.},{30,0.}});
+ check(domain.compaction(10)==retained&&domain.compaction(30)==.4);
+ bool domain_rejected=false;
+ try{domain.accept(7,domain_material,1.,{{10,.1},{20,.1}});}
+ catch(const std::invalid_argument&){domain_rejected=true;}
+ check(domain_rejected&&domain.compaction(10)==retained);
+ domain_rejected=false;
+ try{domain.refresh(8,{{10,0.}});}catch(const std::invalid_argument&){domain_rejected=true;}
+ check(domain_rejected&&domain.active(30));
+ domain_rejected=false;
+ try{domain.refresh(7,{{40,0.}});}catch(const std::invalid_argument&){domain_rejected=true;}
+ check(domain_rejected&&domain.history_size()==3&&domain.active(10));
+ domain_rejected=false;
+ try{domain.refresh(7,{{10,0.},{10,0.}});}catch(const std::invalid_argument&){domain_rejected=true;}
+ check(domain_rejected&&domain.active(30));
+
  for(int m=0;m<9;++m){
   const auto p=profile(static_cast<Material>(m));
   const auto full=mean_material_response(p,0.,1.,.3,.7);
