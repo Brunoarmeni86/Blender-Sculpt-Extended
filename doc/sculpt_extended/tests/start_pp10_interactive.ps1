@@ -20,6 +20,7 @@ param(
     [switch]$LegacyFaceSetsUndo,
     [switch]$NativeSmoke,
     [switch]$DenseSmoke,
+    [switch]$SkipWintab,
     [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,8 @@ if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: 
 $dir = Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $flags = [ordered]@{}
+# Process-local opt-in; the finally block restores the parent environment.
+$flags['BLENDER_TEST_SKIP_WINTAB'] = if ($SkipWintab) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
