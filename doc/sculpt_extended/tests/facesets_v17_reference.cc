@@ -152,8 +152,46 @@ static void test_l0_hr_writer_preflight()
   std::printf("MULTIRES_L0_HR_WRITER_MODEL_PASS negative=%d positive=%d\n", rejected, accepted);
 }
 
+/* Fault injection for staged ownership, not Blender allocator failure recovery. */
+static void test_staged_payload_ownership()
+{
+  using namespace blender::bke::multires_transaction;
+  const int initial_live = Allocation::live;
+  for (int fault = 0; fault <= 3; ++fault) {
+    std::array<int *, 3> live{}, staged{};
+    for (int i = 0; i < 3; ++i) {
+      live[i] = Allocation::allocate(4);
+      std::fill_n(live[i], 4, i + 1);
+    }
+    const auto original = live;
+    Plan plan(1024);
+    assert(plan.reserve(12, sizeof(int)));
+    for (int i = 0; i < fault; ++i) {
+      staged[i] = Allocation::allocate(4);
+      std::fill_n(staged[i], 4, i + 11);
+    }
+    if (plan.seal(fault == 3)) {
+      live.swap(staged);
+      assert(plan.mark_published());
+    }
+    for (int i = 0; i < 3; ++i) {
+      assert(live[i][0] == i + (fault == 3 ? 11 : 1));
+      if (fault != 3) {
+        assert(live[i] == original[i]);
+      }
+      if (staged[i]) {
+        Allocation::free(staged[i]);
+      }
+      Allocation::free(live[i]);
+    }
+    assert(Allocation::live == initial_live);
+  }
+  std::printf("MULTIRES_STAGED_OWNERSHIP_PASS negative=3 positive=1\n");
+}
+
 static void test_quad_domain_v18()
 {
+  test_staged_payload_ownership();
   test_l0_hr_writer_preflight();
   test_corner_identity_contract();
   test_rejected_transaction_preserves_data();
