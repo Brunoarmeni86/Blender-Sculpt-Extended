@@ -612,9 +612,13 @@ static bool prepare_base_topology_remap(MultiresModifierData &mmd, Mesh &mesh,
     reindex = true;
     return true;
   }
-  const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(vertex_id_attribute,
-                                                                       AttrDomain::Point);
-  if (!ids_reader || ids_reader.domain != AttrDomain::Point) {
+  /* Identity is categorical: never interpolate domains or convert types. */
+  const GAttributeReader raw_ids = mesh.attributes().lookup(vertex_id_attribute);
+  if (!raw_ids || raw_ids.domain != AttrDomain::Point || !raw_ids.varray.type().is<int>()) {
+    return false;
+  }
+  const AttributeReader<int> ids_reader = raw_ids.typed<int>();
+  if (!ids_reader) {
     return false;
   }
   const VArraySpan<int> ids(ids_reader.varray);
