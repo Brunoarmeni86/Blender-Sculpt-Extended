@@ -614,7 +614,7 @@ static bool prepare_base_topology_remap(MultiresModifierData &mmd, Mesh &mesh,
   }
   const AttributeReader<int> ids_reader = mesh.attributes().lookup<int>(vertex_id_attribute,
                                                                        AttrDomain::Point);
-  if (!ids_reader) {
+  if (!ids_reader || ids_reader.domain != AttrDomain::Point) {
     return false;
   }
   const VArraySpan<int> ids(ids_reader.varray);
