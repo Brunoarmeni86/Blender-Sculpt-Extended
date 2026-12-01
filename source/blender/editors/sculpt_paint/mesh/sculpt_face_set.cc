@@ -2041,7 +2041,7 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
   const IndexMask node_mask = bke::pbvh::all_leaf_nodes(pbvh, memory);
 
   if (use_hr && rc3_l0(object)) {
-    if (!undo::capture_facesets_visibility(*mesh,*persistent_mmd)) {
+    if (!undo::capture_facesets_visibility(*mesh,*persistent_mmd,int(mode),active_face_set)) {
       undo::push_end(object);return OPERATOR_CANCELLED;
     }
     /* Capture every base face even when fine hidden bits have no L0 representation. */
@@ -2054,7 +2054,7 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
   }
   else if (use_hr) {
     if (persistent_mmd) {
-      if (!undo::capture_facesets_visibility(*mesh,*persistent_mmd)) {
+      if (!undo::capture_facesets_visibility(*mesh,*persistent_mmd,int(mode),active_face_set)) {
         undo::push_end(object);
         BKE_report(op->reports,RPT_ERROR,"Cannot capture persistent visibility Undo");return OPERATOR_CANCELLED;
       }
