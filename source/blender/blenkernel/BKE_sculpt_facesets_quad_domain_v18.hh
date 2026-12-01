@@ -415,6 +415,41 @@ inline constexpr QuadWriteResult write_footprint(int *ids,
   return QuadWriteResult::Changed;
 }
 
+/* Write a live cell into an explicitly quad-domain retained master.
+ * Unknown and legacy point storage are never writable through this adapter. */
+inline constexpr QuadWriteResult write_live_cell(const int version,
+                                                 int *ids,
+                                                 const int count,
+                                                 const int master_side,
+                                                 const int live_side,
+                                                 const int x,
+                                                 const int y,
+                                                 const int id,
+                                                 const bool *protected_cells = nullptr)
+{
+  if (decode_storage_domain(version) != GridDomain::QuadCells) {
+    return QuadWriteResult::Refused;
+  }
+  return write_footprint(ids, count, master_side,
+                         footprint(live_side, master_side, x, y), id, protected_cells);
+}
+
+namespace live_write_contract {
+constexpr bool nested_cell()
+{
+  int ids[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+  if (write_live_cell(0, ids, 16, 5, 3, 1, 0, 2) != QuadWriteResult::Refused ||
+      write_live_cell(1, ids, 16, 5, 3, 1, 0, 2) != QuadWriteResult::Changed) {
+    return false;
+  }
+  for (int i = 0; i < 16; ++i) {
+    if (ids[i] != ((i / 4 < 2 && i % 4 >= 2) ? 2 : 1)) { return false; }
+  }
+  return write_live_cell(1, ids, 16, 5, 3, 1, 0, 2) == QuadWriteResult::Unchanged;
+}
+static_assert(nested_cell());
+}  // namespace live_write_contract
+
 namespace write_contract {
 constexpr bool isolated_cell()
 {
