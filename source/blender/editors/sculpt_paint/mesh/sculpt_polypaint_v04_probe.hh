@@ -77,7 +77,7 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
      (ss.subdiv_ccg->grid_hidden.is_empty()||(ss.subdiv_ccg->grid_hidden.size()==mesh.corners_num&&
        ss.subdiv_ccg->grid_hidden.group_size()==area));
  uint64_t protected_color_hash=1469598103934665603ULL;
- uint64_t full_mask_samples=0,partial_mask_samples=0,hidden_samples=0,protected_samples=0;
+ uint64_t full_mask_samples=0,partial_mask_samples=0,protected_samples=0;
  uint64_t master_bytes=0;
  if(mmd->sculpt_color_grids)for(int g=0;g<mesh.corners_num;g++){
   const auto &grid=mmd->sculpt_color_grids[g];
@@ -94,15 +94,15 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
    const int i=g*area+j;
    const float mask=ccg.masks.is_empty()?0.f:ccg.masks[i];
    const bool hide=!ccg.grid_hidden.is_empty()&&bool(ccg.grid_hidden[g][j]);
-   full_mask_samples+=mask>=1.f;partial_mask_samples+=mask>0.f&&mask<1.f;hidden_samples+=hide;
+   full_mask_samples+=mask>=1.f;partial_mask_samples+=mask>0.f&&mask<1.f;
    if(hide||mask>=1.f){++protected_samples;hash(protected_color_hash,&i,sizeof(i));hash(protected_color_hash,v,sizeof(v));}
   }
   hash(colors_hash,v,sizeof(v));if(g==0&&j==0)std::memcpy(first,v,sizeof(v));else nonuniform|=std::memcmp(first,v,sizeof(v))!=0;
   if(!summary)std::fprintf(out,"%s[%.9g,%.9g,%.9g,%.9g]",g||j?",":"",v[0],v[1],v[2],v[3]);
  }
- std::fprintf(out,"],\"protection_probe\":%s,\"protected_color_hash\":\"%llu\",\"full_mask_samples\":%llu,\"partial_mask_samples\":%llu,\"hidden_samples\":%llu,\"protected_samples\":%llu,",
+ std::fprintf(out,"],\"protection_probe\":%s,\"protected_color_hash\":\"%llu\",\"full_mask_samples\":%llu,\"partial_mask_samples\":%llu,\"protected_samples\":%llu,",
    protection_probe?"true":"false",(unsigned long long)protected_color_hash,(unsigned long long)full_mask_samples,
-   (unsigned long long)partial_mask_samples,(unsigned long long)hidden_samples,(unsigned long long)protected_samples);
+   (unsigned long long)partial_mask_samples,(unsigned long long)protected_samples);
  std::fprintf(out,"\"master_payload_bytes\":%llu,\"ccg_positions_payload_bytes\":%llu,\"ccg_normals_payload_bytes\":%llu,\"ccg_masks_payload_bytes\":%llu,\"l0_preview\":[",
    (unsigned long long)master_bytes,(unsigned long long)ccg_positions_bytes,
    (unsigned long long)ccg_normals_bytes,(unsigned long long)ccg_masks_bytes);
@@ -120,8 +120,10 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  const auto positions=ss.subdiv_ccg?ss.subdiv_ccg->positions.as_span():mesh.vert_positions();
  for(int i=0;i<positions.size();i++){const auto &v=positions[i];hash(positions_hash,&v.x,sizeof(float)*3);if(!summary)std::fprintf(out,"%s[%.9g,%.9g,%.9g]",i?",":"",v.x,v.y,v.z);}
  std::fprintf(out,"],\"hidden\":[");bool first_hidden=true;
- if(ss.subdiv_ccg&&!ss.subdiv_ccg->grid_hidden.is_empty())for(int g=0;g<ss.subdiv_ccg->grids_num;g++)for(int j=0;j<ss.subdiv_ccg->grid_area;j++)if(ss.subdiv_ccg->grid_hidden[g][j]){std::fprintf(out,"%s%d",first_hidden?"":",",g*ss.subdiv_ccg->grid_area+j);first_hidden=false;}
- if(!ss.subdiv_ccg){const auto hide=*mesh.attributes().lookup_or_default<bool>(".hide_vert",bke::AttrDomain::Point,false);for(int i=0;i<mesh.verts_num;i++)if(hide[i]){std::fprintf(out,"%s%d",first_hidden?"":",",i);first_hidden=false;}}
+ /* Count exactly the indices emitted below, even without the optional color protection probe. */
+ uint64_t hidden_samples=0;
+ if(ss.subdiv_ccg&&!ss.subdiv_ccg->grid_hidden.is_empty())for(int g=0;g<ss.subdiv_ccg->grids_num;g++)for(int j=0;j<ss.subdiv_ccg->grid_area;j++)if(ss.subdiv_ccg->grid_hidden[g][j]){std::fprintf(out,"%s%d",first_hidden?"":",",g*ss.subdiv_ccg->grid_area+j);first_hidden=false;++hidden_samples;}
+ if(!ss.subdiv_ccg){const auto hide=*mesh.attributes().lookup_or_default<bool>(".hide_vert",bke::AttrDomain::Point,false);for(int i=0;i<mesh.verts_num;i++)if(hide[i]){std::fprintf(out,"%s%d",first_hidden?"":",",i);first_hidden=false;++hidden_samples;}}
  const auto ids=*mesh.attributes().lookup_or_default<int>(".sculpt_face_set",bke::AttrDomain::Face,1);
  for(int f=0;f<mesh.faces_num;f++){int id=ids[f];hash(face_hash,&id,sizeof(id));}
  if(bke::multires_layers::faceset_master_valid(*mmd,mesh.corners_num)){const int fs=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);for(int g=0;g<mesh.corners_num;g++)for(int j=0;j<fs*fs;j++){const auto &grid=mmd->sculpt_face_set_grids[g];int id=grid.ids?grid.ids[j]:grid.uniform_id;hash(face_hash,&id,sizeof(id));}}
@@ -142,8 +144,8 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
   if(masks&&masks[g].data){const int ms=bke::subdiv::grid_size_from_level(masks[g].level);hash(protection_hash,masks[g].data,size_t(ms)*ms*sizeof(float));}
  }
  if(has_color){const auto base=*mesh.attributes().lookup<ColorGeometry4f>(mesh.active_color_attribute,bke::AttrDomain::Corner);for(int c=0;c<base.size();c++){const auto v=base[c];hash(base_color_hash,&v.r,sizeof(float)*4);}}
- std::fprintf(out,"],\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
-   full_mask_corners,(unsigned long long)displacement_payload,(unsigned long long)persistent_mask_payload,
+ std::fprintf(out,"],\"hidden_samples\":%llu,\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
+   (unsigned long long)hidden_samples,full_mask_corners,(unsigned long long)displacement_payload,(unsigned long long)persistent_mask_payload,
    (unsigned long long)hidden_logical_bytes);
  std::fprintf(out,"\"face_sets_hash\":\"%llu\",\"layer_hash\":\"%llu\",\"protection_hash\":\"%llu\",\"base_color_hash\":\"%llu\",\"mask\":[",(unsigned long long)face_hash,(unsigned long long)layer_hash,(unsigned long long)protection_hash,(unsigned long long)base_color_hash);
  if(!ss.subdiv_ccg){const auto mask=*mesh.attributes().lookup_or_default<float>(".sculpt_mask",bke::AttrDomain::Point,0.f);for(int i=0;i<mesh.verts_num;i++){const float v=mask[i];hash(mask_hash,&v,sizeof(v));if(!summary)std::fprintf(out,"%s%.9g",i?",":"",v);}}
