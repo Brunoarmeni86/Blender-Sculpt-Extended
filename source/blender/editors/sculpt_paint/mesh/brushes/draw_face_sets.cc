@@ -624,12 +624,13 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
                 static_cast<long long>(changed_nodes.size()),
                 static_cast<long long>(node_mask.size() - changed_nodes.size()));
     std::printf("[FACESETS_AUDIT_V01] route=%s id=%d nodes_tagged=%lld grids=%lld "
-                "selected_live_samples=%lld changed_master_grids=%lld\n",
+                "selected_live_samples=%lld changed_master_grids=%lld sweep=%d\n",
                 high_resolution ? "HR" : "BASE", ss.cache->paint_face_set,
                 static_cast<long long>(changed_nodes.size()),
                 static_cast<long long>(audit.grids.load(std::memory_order_relaxed)),
                 static_cast<long long>(audit.selected_samples.load(std::memory_order_relaxed)),
-                static_cast<long long>(audit.changed_grids.load(std::memory_order_relaxed)));
+                static_cast<long long>(audit.changed_grids.load(std::memory_order_relaxed)),
+                int(facesets_sweep_v18_active(object, brush)));
     std::fflush(stdout);
   }
 }
