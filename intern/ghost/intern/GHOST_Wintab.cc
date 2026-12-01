@@ -8,6 +8,8 @@
 
 #include "GHOST_Wintab.hh"
 
+#include <cstdlib>
+
 GHOST_Wintab *GHOST_Wintab::loadWintabUnsafe(HWND hwnd)
 {
   /* Load Wintab library if available. */
@@ -154,6 +156,14 @@ static int access_violation_exception_filter(unsigned int code, LPEXCEPTION_POIN
 
 GHOST_Wintab *GHOST_Wintab::loadWintab(HWND hwnd)
 {
+  /* Scripted viewport benchmarks do not use tablet packets. Allow the
+   * test launcher to skip a broken vendor DLL before loading it. This is
+   * explicitly opt-in and does not change ordinary tablet preferences. */
+  const char *skip = std::getenv("BLENDER_TEST_SKIP_WINTAB");
+  if (skip && skip[0] == '1' && skip[1] == '\0') {
+    return nullptr;
+  }
+
   /* The only way to get the current handler is by seting a new one. */
   LPTOP_LEVEL_EXCEPTION_FILTER current_filter = SetUnhandledExceptionFilter(nullptr);
   SetUnhandledExceptionFilter(current_filter);
