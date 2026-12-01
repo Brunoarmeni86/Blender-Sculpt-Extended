@@ -604,13 +604,25 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
     face_sets.finish();
   }
   IndexMaskMemory changed_memory;
-  const IndexMask changed_nodes = safe_writes ?
+  /* T07.6: redraw selection is independent of the retained-level write
+   * protection policy. Only HR painting reports exact changed nodes.
+   * Keep the legacy base path and default behavior conservative. */
+  const char *local_redraw = std::getenv("BLENDER_MULTIRES_FACESETS_LOCAL_REDRAW_V18");
+  const bool selective_redraw = safe_writes ||
+      (high_resolution && local_redraw && STREQ(local_redraw, "1"));
+  const IndexMask changed_nodes = selective_redraw ?
       IndexMask::from_predicate(node_mask, changed_memory,
                                 [&](const int i) { return changed[i]; },
                                 exec_mode::grain_size(1)) :
       node_mask;
-  pbvh.tag_face_sets_changed(changed_nodes);
+  if (!changed_nodes.is_empty()) {
+    pbvh.tag_face_sets_changed(changed_nodes);
+  }
   if (audit_on) {
+    std::printf("[FACESETS_REDRAW_V18] selective=%d candidates=%lld dirty=%lld skipped=%lld\n",
+                int(selective_redraw), static_cast<long long>(node_mask.size()),
+                static_cast<long long>(changed_nodes.size()),
+                static_cast<long long>(node_mask.size() - changed_nodes.size()));
     std::printf("[FACESETS_AUDIT_V01] route=%s id=%d nodes_tagged=%lld grids=%lld "
                 "selected_live_samples=%lld changed_master_grids=%lld\n",
                 high_resolution ? "HR" : "BASE", ss.cache->paint_face_set,
