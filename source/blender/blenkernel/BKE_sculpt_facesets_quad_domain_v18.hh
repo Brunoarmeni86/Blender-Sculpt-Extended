@@ -88,6 +88,28 @@ static_assert(radial_boundary_cell(5, 2, false).x == 2);
 static_assert(radial_boundary_cell(5, 2, false).y == 0);
 static_assert(radial_boundary_cell(5, 4, true).x == -1);
 
+/* Coarse edge addresses follow the native CCG edge-point ordering:
+ * outgoing X=max runs from the base vertex to midpoint; incoming Y=max
+ * runs from midpoint to base vertex. Reverse against the canonical edge
+ * direction when the corner vertex is the opposite endpoint. */
+inline constexpr int coarse_edge_cell_index(const int side, const int offset,
+                                             const bool outgoing,
+                                             const bool vertex_is_first)
+{
+  if (!supported_side(side) || offset < 0 || offset >= side - 1) {
+    return -1;
+  }
+  const int half = side - 1;
+  const int local = outgoing ? half - 1 - offset : half + offset;
+  const bool aligned = outgoing ? vertex_is_first : !vertex_is_first;
+  return aligned ? local : 2 * half - 1 - local;
+}
+static_assert(coarse_edge_cell_index(5, 0, true, true) == 3);
+static_assert(coarse_edge_cell_index(5, 3, true, true) == 0);
+static_assert(coarse_edge_cell_index(5, 0, false, true) == 3);
+static_assert(coarse_edge_cell_index(5, 3, false, false) == 7);
+static_assert(coarse_edge_cell_index(5, 4, true, true) == -1);
+
 /* Exact categorical refinement: each destination cell inherits its parent.
  * No interpolation, diagonal ownership or destructive downsampling. */
 inline constexpr int refinement_parent_index(const int old_side,
