@@ -41,6 +41,27 @@ inline bool layout(const Mesh &mesh,const MultiresModifierData &mmd)
   }
   return true;
 }
+/* L0 bridge uses the existing legacy point master, never creates a new
+ * one inside an edit and never silently falls back when validation fails. */
+inline bool legacy_l0_bridge_enabled()
+{
+  const char *value = std::getenv("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18");
+  return value && std::strcmp(value, "1") == 0 && !facesets_rc1::enabled();
+}
+inline bool legacy_l0_bridge_valid(const Object &object,
+                                   const Mesh &mesh,
+                                   const MultiresModifierData &mmd)
+{
+  return object.type == OB_MESH && !object.id.lib && !object.id.override_library &&
+         !mesh.id.lib && !mesh.id.override_library && mesh.id.us == 1 && !mesh.key &&
+         mmd.sculptlvl == 0 && mmd.totlvl >= 1 && mmd.totlvl <= 8 &&
+         !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+         !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
+         mmd.sculpt_face_set_level == mmd.totlvl &&
+         mesh.attributes().contains(".sculpt_face_set") &&
+         multires_layers::faceset_master_valid(mmd, mesh.corners_num) && layout(mesh,mmd);
+}
+
 /* Shared conservative retained protection for lower-level categorical edits.
  * A coarse footprint cannot distinguish fine protected samples. */
 inline bool retained_grid_protected(const MDisps &disps,
