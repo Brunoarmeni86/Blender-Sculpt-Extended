@@ -326,3 +326,38 @@ with tempfile.TemporaryDirectory(prefix="t03_connected_") as folder:
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     assert persistence_signature() == expected
 print("T03_NATIVE_CONNECTED_FACE_REMOVE_PASS", flush=True)
+
+# Native HR master metadata and preflight rejection (not a sample-value oracle).
+source = fixture()
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+os.environ["BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE"] = "1"
+for name, rgb in (("T03_HR_A", (0.2, 0.4, 0.8)), ("T03_HR_B", (0.8, 0.3, 0.1))):
+    assert bpy.ops.sculpt.multires_polypaint_attribute(action="ADD", name=name) == {"FINISHED"}
+    assert bpy.ops.sculpt.multires_polypaint_attribute(action="FILL", name=name, fill_color=rgb) == {"FINISHED"}
+    mod = bpy.context.object.modifiers["Multires"]
+    assert mod.polypaint_attribute == name and mod.polypaint_level == 2
+
+def master_metadata():
+    mod = bpy.context.object.modifiers["Multires"]
+    return (mod.polypaint_attribute, mod.polypaint_level,
+            sorted((a.name, a.level) for a in mod.polypaint_attributes))
+
+expected = master_metadata()
+assert ("T03_HR_A", 2) in expected[2]
+
+try:
+    result = bpy.ops.sculpt.multires_polypaint_attribute(action="ADD", name="T03_HR_B")
+except RuntimeError as exc:
+    assert "valid unique" in str(exc), str(exc)
+else:
+    assert result == {"CANCELLED"}
+assert master_metadata() == expected
+with tempfile.TemporaryDirectory(prefix="t03_hr_masters_") as folder:
+    path = os.path.join(folder, "masters.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert master_metadata() == expected
+    assert bpy.ops.sculpt.multires_polypaint_attribute(action="SELECT", name="T03_HR_A") == {"FINISHED"}
+    assert master_metadata()[0:2] == ("T03_HR_A", 2)
+    assert ("T03_HR_B", 2) in master_metadata()[2]
+print("T03_NATIVE_HR_MASTER_METADATA_PASS", flush=True)
