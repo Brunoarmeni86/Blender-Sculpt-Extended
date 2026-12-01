@@ -31,7 +31,7 @@ inline SweptExposure swept_exposure(const h::Patch& patch,
  return out;
 }
  // Reference bridge: geometric exposure is unpressurized so the material
- // law applies pressure once. Mean pressure is an approximation for a segment.
+ // law applies pressure once. Integrate the material law per contact interval.
  // Native deposition is supplied already integrated by the host.
  inline std::vector<Vec3> swept_geometry_target(const h::Patch& patch,
  Action action,Material material,const std::vector<double>& native_deposit,
@@ -43,20 +43,44 @@ inline SweptExposure swept_exposure(const h::Patch& patch,
  const auto delta=end-start;
  const double length=h::norm(delta);
  const auto dose=integrate({length,seconds,p0,p1,radius});
- auto e=swept_exposure(patch,seeds,start,end,radius,reach,seconds,1,1,visibility,permission);
- auto local=e.moving;
+ const auto n=patch.p.size();
+ if(n>8192||dose.subdivisions>256||compaction.size()!=n||!std::isfinite(h::norm(tool_axis)))
+  throw std::invalid_argument("swept response inputs");
+ std::vector<double> local(n),coverage(n);
+ std::vector<Response> response(n);
+ const auto axis=h::unit(tool_axis);
+ const auto profile_value=profile(material);
+ p0=std::clamp(p0,0.,1.);p1=std::clamp(p1,0.,1.);
  const bool dwell=length==0&&(action==Action::Press||action==Action::Compact||action==Action::Compress);
- if(dwell)for(std::size_t i=0;i<local.size();++i)local[i]=e.time[i]*dwell_speed;
+ const double total=dwell?seconds*dwell_speed:length;
+ for(std::size_t k=0;k<dose.subdivisions;++k){
+  const double a=double(k)/dose.subdivisions,b=double(k+1)/dose.subdivisions;
+  const auto contact=h::swept_contact(patch,seeds,start+delta*a,start+delta*b,radius,reach,visibility,permission);
+  for(std::size_t i=0;i<n;++i){
+   const double w=contact.weight[i]/dose.subdivisions;
+   if(w<=0.)continue;
+   const auto normal=patch.normal[i];
+   const auto tangent=axis-normal*h::dot(axis,normal);
+   const auto q=mean_material_response(profile_value,p0+(p1-p0)*a,p0+(p1-p0)*b,compaction[i],std::abs(h::dot(axis,h::unit(tangent))));
+   auto &v=response[i];
+   coverage[i]+=w;
+   v.deposit+=w*q.deposit;v.transport+=w*q.transport;v.drag+=w*q.drag;
+   v.sink+=w*q.sink;v.elastic_sink+=w*q.elastic_sink;v.plastic_sink+=w*q.plastic_sink;
+  }
+ }
+ for(std::size_t i=0;i<n;++i)if(coverage[i]>0.){
+  local[i]=coverage[i]*total;
+  auto &v=response[i];const double w=coverage[i];
+  v.deposit/=w;v.transport/=w;v.drag/=w;v.sink/=w;v.elastic_sink/=w;v.plastic_sink/=w;
+ }
  auto allowed=patch;
  auto deposit=native_deposit;
  if(deposit.size()!=local.size())throw std::invalid_argument("native deposit size");
  for(std::size_t i=0;i<local.size();++i){
-  if(e.moving[i]==0&&e.time[i]==0){allowed.weight[i]=0;deposit[i]=0;}
+  if(coverage[i]==0||(length==0&&seconds==0)){allowed.weight[i]=0;deposit[i]=0;}
  }
  const double pressure=.5*(std::clamp(p0,0.,1.)+std::clamp(p1,0.,1.));
- const double total=dwell?seconds*dwell_speed:length;
- (void)dose;
  return geometry_target(allowed,action,material,deposit,compaction,tool_axis,
-                        start+delta*.5,total,pressure,radius,&local);
+                        start+delta*.5,total,pressure,radius,&local,nullptr,&response);
  }
 }
