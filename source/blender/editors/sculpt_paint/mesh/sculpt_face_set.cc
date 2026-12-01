@@ -2028,8 +2028,12 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
   }
 
   const MultiresModifierData *persistent_mmd=rc2_visibility_enabled()?rc2_source_master(object):nullptr;
-  if (persistent_mmd && !bke::facesets_visibility_rc2::layout(*mesh,*persistent_mmd)) {
-    BKE_report(op->reports,RPT_ERROR,"Invalid persistent visibility layout; no change");return OPERATOR_CANCELLED;
+  if (persistent_mmd &&
+      (persistent_mmd->sculpt_face_set_level != persistent_mmd->totlvl ||
+       !bke::multires_layers::faceset_master_valid(*persistent_mmd, mesh->corners_num) ||
+       !bke::facesets_visibility_rc2::layout(*mesh,*persistent_mmd))) {
+    BKE_report(op->reports,RPT_ERROR,"Persistent visibility requires a matching point-domain Face Set master; no change");
+    return OPERATOR_CANCELLED;
   }
   undo::push_begin(scene, object, op);
 
