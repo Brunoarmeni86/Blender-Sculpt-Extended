@@ -3264,8 +3264,168 @@ static bool edit_op_init(bContext *C, wmOperator *op)
   return true;
 }
 
+/* L0 uses base topology, but publishes only the source category in each
+ * retained corner grid. Capture both domains before modifying either. */
+static bool l0_boundary_v17_requested(const Object &object)
+{
+  const char *edit = std::getenv("BLENDER_MULTIRES_FACESETS_EDIT_V17");
+  const char *coarse = std::getenv("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09");
+  const auto *mmd = bke::facesets_visibility_rc2::modifier(object);
+  return edit && std::strcmp(edit, "1") == 0 && coarse &&
+         std::strcmp(coarse, "1") == 0 &&
+         bke::facesets_visibility_rc2::legacy_l0_bridge_enabled() &&
+         !rc10_tools_enabled() && !rc2_visibility_enabled() && mmd &&
+         mmd->sculptlvl == 0 && mmd->totlvl > 0;
+}
+
+static wmOperatorStatus l0_boundary_edit_v17(bContext *C, wmOperator *op, const EditMode mode)
+{
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  auto *mmd = const_cast<MultiresModifierData *>(bke::facesets_visibility_rc2::modifier(object));
+  auto *tree = bke::object::pbvh_get(object);
+  const auto *ss = object.runtime->sculpt_session;
+  if (!mmd || !tree || tree->type() != bke::pbvh::Type::Mesh || !ss ||
+      ss->cache || ss->filter_cache || !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0 ||
+      !bke::facesets_visibility_rc2::legacy_l0_bridge_valid(object, mesh, *mmd)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid L0 boundary master or Undo state");
+    return OPERATOR_CANCELLED;
+  }
+  const int active = RNA_int_get(op->ptr, "active_face_set");
+  const bool smooth = mode == EditMode::SmoothBoundaryHR;
+  const bool grow = ELEM(mode, EditMode::Grow, EditMode::ExpandTopologyHR);
+  const int steps = mode == EditMode::ExpandTopologyHR ? RNA_int_get(op->ptr, "expand_steps") :
+                                                         RNA_int_get(op->ptr, "boundary_steps");
+  const auto faces = mesh.faces();
+  const auto verts = mesh.corner_verts();
+  const auto vert_faces = mesh.vert_to_face_map();
+  const auto attrs = mesh.attributes();
+  const auto base_ids = *attrs.lookup_or_default<int>(".sculpt_face_set", bke::AttrDomain::Face, 1);
+  const auto hidden = *attrs.lookup_or_default<bool>(".hide_poly", bke::AttrDomain::Face, false);
+  const auto mask = *attrs.lookup_or_default<float>(".sculpt_mask", bke::AttrDomain::Point, 0.0f);
+  const auto *disps = static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  const auto *masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!disps || active <= 0) { return OPERATOR_CANCELLED; }
+  Array<int> original(mesh.faces_num), current(mesh.faces_num), next(mesh.faces_num);
+  Array<bool> protected_faces(mesh.faces_num, false);
+  bool present = false;
+  for (const int face : faces.index_range()) {
+    original[face] = current[face] = base_ids[face];
+    bool blocked = hidden[face] ||
+        bke::facesets_visibility_rc2::face_id(mesh, *mmd, face) != original[face];
+    for (const int corner : faces[face]) {
+      const float value = mask[verts[corner]];
+      if (!std::isfinite(value) || value != 0.0f ||
+          bke::facesets_visibility_rc2::retained_grid_protected(
+              disps[corner], masks ? &masks[corner] : nullptr, mmd->totlvl)) {
+        blocked = true;
+        break;
+      }
+    }
+    protected_faces[face] = blocked;
+    present |= !blocked && original[face] == active;
+  }
+  if (!present) {
+    BKE_report(op->reports, RPT_ERROR, "Choose an unprotected Face Set represented at L0");
+    return OPERATOR_CANCELLED;
+  }
+  std::vector<int> adjacent;
+  Vector<int> votes;
+  for (int step = 0; step < steps; ++step) {
+    bool any = false;
+    for (const int face : faces.index_range()) {
+      next[face] = current[face];
+      if (protected_faces[face]) { continue; }
+      adjacent.clear();
+      for (const int vertex : verts.slice(faces[face])) {
+        for (const int other : vert_faces[vertex]) {
+          if (other != face && !protected_faces[other]) { adjacent.push_back(other); }
+        }
+      }
+      std::sort(adjacent.begin(), adjacent.end());
+      adjacent.erase(std::unique(adjacent.begin(), adjacent.end()), adjacent.end());
+      votes.clear();
+      for (const int other : adjacent) { votes.append(current[other]); }
+      next[face] = smooth ?
+          facesets_v17_smooth_id(current[face], active, votes.data(), int(votes.size())) :
+          facesets_rc10_boundary_id(current[face], active, grow, votes.data(), int(votes.size()));
+      any |= next[face] != current[face];
+    }
+    std::swap(current, next);
+    if (!any) { break; }
+  }
+  Vector<int> corners;
+  for (const int face : faces.index_range()) {
+    if (current[face] != original[face]) {
+      for (const int corner : faces[face]) { corners.append(corner); }
+    }
+  }
+  if (corners.is_empty()) { return OPERATOR_FINISHED; }
+  IndexMaskMemory memory;
+  const IndexMask nodes = bke::pbvh::all_leaf_nodes(*tree, memory);
+  const auto leaves = tree->nodes<bke::pbvh::MeshNode>();
+  const IndexMask affected = IndexMask::from_predicate(
+      nodes, memory, [&](const int node) {
+        for (const int face : leaves[node].faces()) {
+          if (current[face] != original[face]) { return true; }
+        }
+        return false;
+      }, exec_mode::grain_size(1));
+  if (affected.is_empty()) { return OPERATOR_CANCELLED; }
+  undo::push_begin(*CTX_data_scene(C), object, op);
+  if (const char *error = undo::capture_facesets_l0_master(*mmd, mesh.corners_num, corners.as_span())) {
+    undo::push_end(object);
+    BKE_report(op->reports, RPT_ERROR, error);
+    return OPERATOR_CANCELLED;
+  }
+  undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  auto base = ensure_face_sets_mesh(mesh);
+  for (const int face : faces.index_range()) {
+    if (current[face] == original[face]) { continue; }
+    base.span[face] = current[face];
+    for (const int corner : faces[face]) {
+      auto &grid = mmd->sculpt_face_set_grids[corner];
+      if (!grid.ids) {
+        if (grid.uniform_id == original[face]) { grid.uniform_id = current[face]; }
+        continue;
+      }
+      for (const int i : IndexRange(grid.totid)) {
+        if (grid.ids[i] == original[face]) { grid.ids[i] = current[face]; }
+      }
+    }
+  }
+  base.finish();
+  const int node_count = tree->nodes_num();
+  tree->tag_face_sets_changed(affected);
+  undo::push_end(object);
+  if (auto *current_tree = bke::object::pbvh_get(object);
+      current_tree == tree && current_tree->nodes_num() == node_count) {
+    current_tree->tag_face_sets_changed(affected);
+  }
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object);
+  tag_update_overlays(C);
+  std::printf("[FACESETS_L0_BOUNDARY_T09] corners=%lld nodes=%lld\n",
+              static_cast<long long>(corners.size()), static_cast<long long>(affected.size()));
+  std::fflush(stdout);
+  return OPERATOR_FINISHED;
+}
+
 static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
 {
+  if (l0_boundary_v17_requested(*CTX_data_active_object(C))) {
+    const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
+    if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR,
+             EditMode::ExpandTopologyHR)) {
+      return l0_boundary_edit_v17(C, op, mode);
+    }
+    if (mode == EditMode::ExpandCurvatureHR) {
+      BKE_report(op->reports, RPT_ERROR, "L0 curvature expansion is not implemented");
+      return OPERATOR_CANCELLED;
+    }
+  }
   if (hr_edit_v17_requested(*CTX_data_active_object(C))) {
     const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
     if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR,
