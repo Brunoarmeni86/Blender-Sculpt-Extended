@@ -518,7 +518,7 @@ void base_ensure_vertex_ids(Mesh &mesh)
   }
   SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
       vertex_id_attribute, AttrDomain::Point);
-  if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
+  if (!ids || !multires_transaction::writer_valid(true, ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
     if (ids) {
       ids.finish();
     }
@@ -675,7 +675,7 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
   if (reindex) {
     SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
         vertex_id_attribute, AttrDomain::Point);
-    if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
+    if (!ids || !multires_transaction::writer_valid(true, ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
       if (ids) {
         ids.finish();
       }
@@ -3201,7 +3201,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (reindex_base) {
       SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
           vertex_id_attribute, AttrDomain::Point);
-      if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
+      if (!ids || !multires_transaction::writer_valid(true, ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
         if (ids) {
           ids.finish();
         }
@@ -3300,24 +3300,29 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   }
   /* Acquire the point writer before borrowing corner storage. Attribute
    * creation may change mesh storage; do not write IDs until HR remap succeeds. */
+  const bool base_ids_existed = mesh.attributes().contains(vertex_id_attribute);
   SpanAttributeWriter<int> base_ids;
+  const auto discard_base_ids = [&]() {
+    if (base_ids) {
+      base_ids.finish();
+    }
+    if (reindex_base && !base_ids_existed) {
+      mesh.attributes_for_write().remove(vertex_id_attribute);
+    }
+  };
   if (reindex_base) {
     base_ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
         vertex_id_attribute, AttrDomain::Point);
-    if (!multires_transaction::writer_valid(bool(base_ids), base_ids.domain == AttrDomain::Point, base_ids.span.size(), mesh.verts_num))
+    if (!base_ids || !multires_transaction::writer_valid(true, base_ids.domain == AttrDomain::Point, base_ids.span.size(), mesh.verts_num))
     {
-      if (base_ids) {
-        base_ids.finish();
-      }
+      discard_base_ids();
       return false;
     }
   }
   MDisps *base = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
   if (base == nullptr) {
-    if (base_ids) {
-      base_ids.finish();
-    }
+    discard_base_ids();
     return false;
   }
   SpanAttributeWriter<int> published_ids =
@@ -3346,9 +3351,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (published_previous) { published_previous.finish(); }
     if (published_next) { published_next.finish(); }
     if (published_sizes) { published_sizes.finish(); }
-    if (base_ids) {
-      base_ids.finish();
-    }
+    discard_base_ids();
     return false;
   }
   /* Allocate new base displacement payloads and output bits before moving
@@ -3380,14 +3383,29 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
       staged_reset[corner].set();
     }
   }
+  /* Stage the counter property before moving HR ownership. The system
+   * property group itself may be created here, but its counter is not changed
+   * until the remap succeeds. */
+  IDProperty *counter_group = IDP_ID_system_properties_ensure(&mesh.id);
+  IDProperty *counter = IDP_GetPropertyFromGroup_null(counter_group, corner_counter_property);
+  struct StagedCounter {
+    IDProperty *property = nullptr;
+    ~StagedCounter()
+    {
+      if (property) {
+        IDP_FreeProperty(property);
+      }
+    }
+  } staged_counter;
+  if (!counter) {
+    staged_counter.property = IDP_NewInt(next_id, corner_counter_property);
+  }
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
     published_ids.finish();
     published_previous.finish();
     published_next.finish();
     published_sizes.finish();
-    if (base_ids) {
-      base_ids.finish();
-    }
+    discard_base_ids();
     return false;
   }
   for (const int corner : new_to_old.index_range()) {
@@ -3406,7 +3424,17 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     *r_reset_corners = std::move(staged_reset);
   }
 
-  corner_id_counter_set(mesh, next_id);
+  if (counter) {
+    IDP_int_set(counter, std::max(IDP_int_get(counter), next_id));
+  }
+  else {
+    /* The name was absent during preflight; mesh mutation is synchronous. */
+    const bool inserted = IDP_AddToGroup(counter_group, staged_counter.property);
+    BLI_assert(inserted);
+    if (inserted) {
+      staged_counter.property = nullptr;
+    }
+  }
   published_ids.span.copy_from(stable_ids);
   published_ids.finish();
   published_previous.span.copy_from(staged_previous);
