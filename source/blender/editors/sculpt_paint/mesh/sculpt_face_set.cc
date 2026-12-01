@@ -2848,7 +2848,9 @@ static wmOperatorStatus rc10_grow_shrink(bContext *C, wmOperator *op, const bool
             if (BLI_BITMAP_TEST_BOOL(visibility[c].hidden,vy*visibility_side+vx)) { continue; }
           }
           const int p=y*master_side+x,old_id=old.ids?old.ids[p]:old.uniform_id;
-          if (old_id==after[low]) { continue; }
+          /* A coarse boundary decision may replace its source category,
+           * but must not erase unrelated fine categories inside its footprint. */
+          if (old_id!=before[low] || old_id==after[low]) { continue; }
           if (!stage) {
             stage=std::make_unique<RC10GridStage>();stage->corner=c;
             stage->ids=MEM_new_array_uninitialized<int>(master_area,"RC10 staged Face Set grid");
