@@ -2786,6 +2786,18 @@ static wmOperatorStatus rc10_grow_shrink(bContext *C, wmOperator *op, const bool
         }
       }
       after[f]=facesets_rc10_boundary_id(before[f],active,grow,neighbors.data(),neighbors.size());
+      /* Until L0 has a lossless mixed-grid projection, do not flatten
+       * retained categories unrelated to the coarse source face. */
+      if (after[f]!=before[f]) {
+        for (const int c:faces[f]) {
+          const auto &grid=mmd->sculpt_face_set_grids[c];
+          const bool same=grid.ids ?
+              std::all_of(grid.ids,grid.ids+grid.totid,
+                          [&](const int id) { return id==before[f]; }) :
+              grid.uniform_id==before[f];
+          if (!same) { after[f]=before[f]; break; }
+        }
+      }
       if (after[f]!=before[f]) { changed=true;for (const int c:faces[f]) { corners.append(c); } }
     }
     if (!present) { BKE_report(op->reports,RPT_ERROR,"Face Set is not represented at L0");return OPERATOR_CANCELLED; }
