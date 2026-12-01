@@ -34,7 +34,9 @@ def snapshot(name):
     data = json.loads(path.read_text(encoding="utf-8"))
     if (data["level"], data["master_level"], data["sample_count"], len(data["present"])) != (7, 7, 6144 * 65 * 65, 6144):
         raise RuntimeError("Not the original L7 fixture")
-    state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden")}
+    if data["hidden_samples"] != len(data["hidden"]):
+        raise RuntimeError(f"{name}: hidden_samples differs from visibility list")
+    state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
     return state[name]
 
 def equal(a, b, keys):
