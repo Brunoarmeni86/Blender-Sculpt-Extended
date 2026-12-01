@@ -7,6 +7,41 @@
 using namespace sculpt_physics::artistic_v31d1110;
 static void check(bool b){if(!b)std::abort();}
 int main(){
+ for(int m=0;m<9;++m)for(int a=0;a<8;++a){
+  const auto mat=static_cast<Material>(m);
+  const auto act=static_cast<Action>(a);
+  const Intent in{.2,.1,.7,.3,.6};
+  const auto p=profile(mat);
+  const auto r=evaluate(mat,in.pressure,in.compaction,in.grain_alignment);
+  const double d=in.dose_length;
+  Target expected{};
+  switch(act){
+   case Action::Build: expected.normal_deposit=in.native_deposit*p.deposit/(1.+p.hardening*in.compaction);expected.transport=d*r.transport;break;
+   case Action::Push: expected.tangent_drag=d*r.transport;expected.transport=d*r.transport;break;
+   case Action::Smear: expected.tangent_drag=d*r.drag;expected.transport=.25*d*r.transport;break;
+   case Action::Gather: expected.radial_gather=d*r.drag;expected.transport=d*r.transport;break;
+   case Action::Press: expected.axial_sink=d*r.sink;expected.recoverable_sink=d*r.elastic_sink;expected.transport=d*r.transport;break;
+   case Action::Compress: expected.axial_sink=d*r.sink;expected.recoverable_sink=d*r.elastic_sink;expected.transport=.5*d*r.transport;break;
+   case Action::Compact: expected.axial_sink=1.5*d*r.sink;expected.recoverable_sink=1.5*d*r.elastic_sink;expected.transport=.1*d*r.transport;break;
+   case Action::Melt: expected.relaxation=d*r.transport;break;
+  }
+  const auto got=target(act,mat,in);
+  check(got.normal_deposit==expected.normal_deposit&&got.axial_sink==expected.axial_sink&&
+        got.recoverable_sink==expected.recoverable_sink&&got.tangent_drag==expected.tangent_drag&&
+        got.radial_gather==expected.radial_gather&&got.transport==expected.transport&&got.relaxation==expected.relaxation);
+ }
+ ToolProfile mixed=tool_profile(Action::Press);
+ mixed.drag_adhesion=.5;
+ mixed.gather=.3;
+ const Intent mix_input{0.,.1,1.,0.,1.};
+ auto mix=target(mixed,profile(Material::SoftClay),mix_input);
+ check(mix.axial_sink>0&&mix.tangent_drag>0&&mix.radial_gather>0);
+ mixed.sink=-1.;
+ bool invalid_tool=false;
+ try{target(mixed,profile(Material::SoftClay),mix_input);}
+ catch(const std::invalid_argument&){invalid_tool=true;}
+ check(invalid_tool);
+
  for(int m=0;m<9;++m){
   const auto material=static_cast<Material>(m);
   const auto p=profile(material);
