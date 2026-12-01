@@ -3038,6 +3038,26 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
           /* Both sampled display and authoritative fine masks were exchanged. */
           ss.subdiv_ccg->dirty.masks = false;
         }
+        else if (ss.multires_modifier &&
+                 ss.subdiv_ccg->level == ss.multires_modifier->totlvl &&
+                 !changed_nodes.is_empty()) {
+          /* At the retained level, the live Undo payload is the exact master
+           * snapshot. store_mask_master intentionally avoids a second dense
+           * copy in this case. Publish the exchanged live samples now, just
+           * as stroke completion does, before exposing Undo/Redo to readers.
+           * The lower-level path retains its independent fine snapshot. */
+          if (!multires_flush_mask_brush_updates(object)) {
+            std::fprintf(stderr,
+                         "[MULTIRES_MASK_UNDO_V18] master flush deferred; pending edits retained\n");
+          }
+          else {
+            if (const char *audit = std::getenv("BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS");
+                audit && audit[0] == '1' && audit[1] == '\0') {
+              std::printf("[MULTIRES_MASK_UNDO_V18] exact_level_master_published nodes=%lld\n",
+                          static_cast<long long>(changed_nodes.size()));
+            }
+          }
+        }
       }
       else {
         MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
