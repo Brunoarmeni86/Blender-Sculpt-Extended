@@ -87,3 +87,7 @@ Commit `083f436a6306`: 64 model cases (54 rejected, 10 accepted), including empt
 
 ### Native topology regression checkpoint
 User runtime reports on Windows binary 901efcef4af8: 19 PASS markers including identity edit, disconnected insertion/removal and nonzero reshape displacement insertion. These are L2 observable geometry/category checks, not proof of atomic rollback or HR color preservation. Commit 74303f27e0cd adds removal with displacement, topology undo/redo and reopen checks; runtime pending. Quad writer remains disabled.
+
+
+### Native cumulative checkpoint: 21 markers
+Windows 901efcef4af8, script 74303f27e0cd: four runtime logs completed; 21 PASS markers, including T03_NATIVE_DISPLACEMENT_TOPOLOGY_UNDO_PASS and T03_NATIVE_DISPLACEMENT_REMOVE_REOPEN_PASS. L2 disconnected topology only. HR color, connected topology and native rejection remain open. Quad writer disabled.
