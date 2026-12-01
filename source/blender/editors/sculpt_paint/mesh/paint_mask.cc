@@ -8,6 +8,7 @@
 #include "paint_mask.hh"
 
 #include <cstdlib>
+#include <cstdio>
 
 #include "MEM_guardedalloc.h"
 
@@ -713,6 +714,23 @@ static void invert_mask(Main &bmain, const Scene &scene, Depsgraph &depsgraph, O
   }
 }
 
+/* At the retained level, fill/invert/gesture values are also exact
+ * authoritative mask samples. Lower-level operators keep their existing
+ * absolute replacement and independent fine Undo semantics. */
+static void publish_exact_mask_operator(Object &object)
+{
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (ss && ss->subdiv_ccg && ss->multires_modifier &&
+      ss->subdiv_ccg->dirty.masks && ss->subdiv_ccg->level == ss->multires_modifier->totlvl) {
+    if (!multires_flush_mask_brush_updates(object)) {
+      std::fprintf(stderr, "[MULTIRES_MASK_OPERATOR_V18] master flush deferred; pending edits retained\n");
+    }
+    else {
+      std::printf("[MULTIRES_MASK_OPERATOR_V18] exact_level_master_published\n");
+    }
+  }
+}
+
 static wmOperatorStatus mask_flood_fill_exec(bContext *C, wmOperator *op)
 {
   Main &bmain = *CTX_data_main(C);
@@ -740,6 +758,7 @@ static wmOperatorStatus mask_flood_fill_exec(bContext *C, wmOperator *op)
       break;
   }
 
+  publish_exact_mask_operator(object);
   undo::push_end(object);
 
   tag_update_overlays(C);
@@ -930,6 +949,7 @@ static void gesture_end(bContext &C, gesture::GestureData &gesture_data)
   if (bke::object::pbvh_get(object)->type() == bke::pbvh::Type::Grids) {
     multires_mark_as_modified(depsgraph, &object, MULTIRES_MASK_MODIFIED);
   }
+  publish_exact_mask_operator(object);
   undo::push_end(object);
 }
 
