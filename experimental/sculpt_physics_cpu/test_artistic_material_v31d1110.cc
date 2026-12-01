@@ -371,6 +371,23 @@ int main(){
  auto blocked=swept_exposure(patch,{0,1},{0,0,0},{1,0,0},.2,2,1,1,1,
     {1,0,1},{1,1,0});
  check(blocked.moving[1]==0);
+ // Stationary contact isolates the nonlinear pressure integration from
+ // spatial sampling. A low-to-high ramp crosses FirmClay's yield.
+ const std::vector<double> zeros(patch.p.size(),0.);
+ auto swept_press=[&](double p0,double p1,const std::vector<double>& visible){
+  return swept_geometry_target(patch,Action::Press,Material::FirmClay,zeros,zeros,
+   {0},{0,0,0},{0,0,0},{0,0,1},.2,2.,1.,p0,p1,.01,visible,{1,1,0});
+ };
+ auto ramp=swept_press(0.,.2,{1,1,1});
+ auto mean=swept_press(.1,.1,{1,1,1});
+ auto reversed=swept_press(.2,0.,{1,1,1});
+ auto blocked_press=swept_press(0.,.2,{0,0,0});
+ check(h::norm(ramp[0])>h::norm(mean[0]));
+ for(std::size_t k=0;k<ramp.size();++k){
+  check(h::norm(ramp[k]-reversed[k])<1e-12);
+  check(h::norm(blocked_press[k])==0.);
+ }
+ check(h::norm(ramp[2])==0.);
  auto plane=capture_plane({0,0,-.1},{0,0,1});
  auto scrape=scrape_plane(patch,plane,Material::Mud,{.1,.1,.1},1,1);
  check(scrape[0].z<0 && h::norm(scrape[2])==0);
