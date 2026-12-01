@@ -7,6 +7,31 @@
 using namespace sculpt_physics::artistic_v31d1110;
 static void check(bool b){if(!b)std::abort();}
 int main(){
+ for(int m=0;m<9;++m){
+  const auto material=static_cast<Material>(m);
+  const auto p=profile(material);
+  for(double drive:{0.,.1,.5,1.})for(double state:{0.,.5,1.})for(double grain:{0.,1.}){
+   const auto a=evaluate(material,drive,state,grain);
+   const auto b=evaluate(p,drive,state,grain);
+   check(a.deposit==b.deposit&&a.transport==b.transport&&a.drag==b.drag&&
+         a.sink==b.sink&&a.elastic_sink==b.elastic_sink&&a.plastic_sink==b.plastic_sink);
+   check(compaction_after_write(material,state,.1,1.)==
+         compaction_after_write(p,state,.1,1.));
+  }
+ }
+ auto custom=profile(Material::SoftClay);
+ custom.flow=0.;
+ check(evaluate(custom,1.,0.,1.).transport==0.);
+ custom.yield=1.;
+ bool invalid_profile=false;
+ try{evaluate(custom,1.,0.,1.);}catch(const std::invalid_argument&){invalid_profile=true;}
+ check(invalid_profile);
+ custom.yield=.1;
+ custom.flow=std::numeric_limits<double>::quiet_NaN();
+ invalid_profile=false;
+ try{compaction_after_write(custom,0.,.1,1.);}catch(const std::invalid_argument&){invalid_profile=true;}
+ check(invalid_profile);
+
  auto soft=evaluate(Material::SoftClay,1,0,1);
  auto firm=evaluate(Material::FirmClay,1,0,1);
  auto mud=evaluate(Material::Mud,1,0,1);
