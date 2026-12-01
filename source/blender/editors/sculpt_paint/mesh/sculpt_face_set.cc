@@ -2465,8 +2465,26 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
    * decisions from the previous pass before writing any staged value. */
   for (int step = 1; !grow && step < steps && !frontier.empty(); ++step) {
     next_frontier.clear();
+    /* CCG adjacency is geometric but the master stores separate point
+     * copies at seams. Include all copies of each candidate so a change
+     * cannot miss a reader that uses a different seam representative. */
+    SubdivCCGNeighbors candidate_neighbors;
     const auto collect = [&](const int grid, const int i) {
-      return append_frontier(next_frontier, grid * area + i, int64_t(staged.size()));
+      if (!append_frontier(next_frontier, grid * area + i, int64_t(staged.size()))) {
+        return false;
+      }
+      const int x = i % side, y = i / side;
+      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+        return true;
+      }
+      BKE_subdiv_ccg_neighbor_coords_get(
+          ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, candidate_neighbors);
+      for (const auto &copy : candidate_neighbors.duplicates()) {
+        if (!append_frontier(next_frontier, copy.to_index(key), int64_t(staged.size()))) {
+          return false;
+        }
+      }
+      return true;
     };
     for (const int index : frontier) {
       const int grid = index / area, i = index % area;
