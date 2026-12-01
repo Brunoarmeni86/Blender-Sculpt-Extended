@@ -68,6 +68,26 @@ static_assert(adjacent_corner_cell(5, 1, false).x == 1);
 static_assert(adjacent_corner_cell(5, 1, false).y == 3);
 static_assert(adjacent_corner_cell(5, 4, true).x == -1);
 
+/* Radial seams are the ZERO axes, not the coarse-edge boundaries above.
+ * Native subdiv_ccg.cc neighbor_coords_boundary_inner_get maps y=0 to
+ * next corner x=0, and x=0 to previous corner y=0. Cell adjacency uses
+ * the same edge interval without sharing point ownership. */
+inline constexpr CornerBoundaryCell radial_boundary_cell(const int side,
+                                                           const int edge_cell,
+                                                           const bool next_corner)
+{
+  if (!supported_side(side) || edge_cell < 0 || edge_cell >= side - 1) {
+    return {};
+  }
+  return next_corner ? CornerBoundaryCell{0, edge_cell} :
+                       CornerBoundaryCell{edge_cell, 0};
+}
+static_assert(radial_boundary_cell(5, 2, true).x == 0);
+static_assert(radial_boundary_cell(5, 2, true).y == 2);
+static_assert(radial_boundary_cell(5, 2, false).x == 2);
+static_assert(radial_boundary_cell(5, 2, false).y == 0);
+static_assert(radial_boundary_cell(5, 4, true).x == -1);
+
 /* Exact categorical refinement: each destination cell inherits its parent.
  * No interpolation, diagonal ownership or destructive downsampling. */
 inline constexpr int refinement_parent_index(const int old_side,
