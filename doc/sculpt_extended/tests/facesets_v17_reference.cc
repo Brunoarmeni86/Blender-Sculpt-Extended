@@ -811,6 +811,16 @@ static void test_sparse_quad_cell_undo()
 
 int main()
 {
+  assert(facesets_t09_drag_steps(100, 100) == 0);
+  assert(facesets_t09_drag_steps(100, 111) == 0);
+  assert(facesets_t09_drag_steps(100, 112) == 1);
+  assert(facesets_t09_drag_steps(100, 88) == 1);
+  assert(facesets_t09_drag_steps(100, 148) == 4);
+  assert(facesets_t09_drag_steps(100, 124) == 2);
+  assert(facesets_t09_drag_steps(std::numeric_limits<int>::min(),
+                                std::numeric_limits<int>::max()) == 16);
+  std::printf("FACESETS_T09_DRAG_STEPS_PASS cases=7\n");
+
   test_sparse_quad_cell_undo();
   test_ordered_binding_v18();
   test_checked_exchange_v18();
