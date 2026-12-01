@@ -3217,7 +3217,24 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
       binding = MEM_new_array<int>(storage_ids.size(), "Multires identity corner binding");
       std::copy(storage_ids.begin(), storage_ids.end(), binding);
     }
-    publish_base_topology_remap(mesh, base_plan, reindex_base);
+    /* Identity HR remap has no grid ownership transfer. Validate and publish
+     * the cage identity before installing the staged corner binding. */
+    if (reindex_base) {
+      SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+          vertex_id_attribute, AttrDomain::Point);
+      if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+        if (ids) {
+          ids.finish();
+        }
+        MEM_SAFE_DELETE(binding);
+        return false;
+      }
+      for (const int vertex : ids.span.index_range()) {
+        ids.span[vertex] = vertex + 1;
+      }
+      ids.finish();
+    }
+    base_plan.publish();
     if (needs_binding) {
       corner_storage_binding_clear(mmd);
       mmd.sculpt_corner_ids = binding;
