@@ -219,3 +219,55 @@ with tempfile.TemporaryDirectory(prefix="t03_nonidentity_") as folder:
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     assert persistence_signature() == expected
     print("T03_NATIVE_TOPOLOGY_REMOVE_PASS", flush=True)
+
+
+# T03: seed nonzero displacement using native Multires Reshape.
+source = fixture()
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+def evaluated_positions(ob):
+    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = ev.to_mesh()
+    try:
+        return tuple(tuple(round(float(c), 6) for c in v.co) for v in me.vertices)
+    finally:
+        ev.to_mesh_clear()
+
+flat = evaluated_positions(source)
+ev = source.evaluated_get(bpy.context.evaluated_depsgraph_get())
+target_mesh = bpy.data.meshes.new_from_object(ev)
+target = bpy.data.objects.new("T03 Reshape Target", target_mesh)
+bpy.context.collection.objects.link(target)
+for v in target_mesh.vertices:
+    v.co.z += 0.13 * (1.0 + v.co.x * v.co.y)
+target_mesh.update()
+target.select_set(True)
+source.select_set(True)
+bpy.context.view_layer.objects.active = source
+assert bpy.ops.object.multires_reshape(modifier="Multires") == {"FINISHED"}
+bpy.data.objects.remove(target, do_unlink=True)
+bpy.context.view_layer.update()
+displaced = evaluated_positions(source)
+assert len(displaced) == len(flat)
+assert max(abs(a[2]-b[2]) for a,b in zip(displaced,flat)) > 0.05
+assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+with tempfile.TemporaryDirectory(prefix="t03_displacement_") as folder:
+    path = os.path.join(folder, "displaced.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    expected = persistence_signature()
+    assert expected
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    verts = [bm.verts.new(co) for co in ((10,0,0),(11,0,0),(11,1,0),(10,1,0))]
+    face = bm.faces.new(verts)
+    face[bm.faces.layers.int.get(".sculpt_face_set")] = 99
+    bmesh.update_edit_mesh(bpy.context.object.data, destructive=True)
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    actual = evaluated_positions(bpy.context.object)
+    assert sorted(p for p in actual if p[0] < 5) == sorted(displaced)
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+print("T03_NATIVE_NONZERO_DISPLACEMENT_PASS", flush=True)
