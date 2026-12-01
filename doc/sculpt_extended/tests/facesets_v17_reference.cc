@@ -773,8 +773,45 @@ static void test_ordered_binding_v18()
   std::printf("FACESETS_V18_ORDERED_BINDING_PASS\n");
 }
 
+static void test_sparse_quad_cell_undo()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  std::vector<QuadGrid> live = {{65, 1, std::vector<int>(4096, 1)},
+                                {65, 2, std::vector<int>(4096, 2)}};
+  std::vector<GridDelta> staged = {{0, live[0]}, {1, live[1]}};
+  for (int i = 0; i < 32; ++i) {
+    staged[0].replacement.ids[i * 67] = 3;
+    staged[1].replacement.ids[i * 67 + 1] = 4;
+  }
+  std::vector<SparseCellDelta> delta;
+  const size_t budget = 64 * sizeof(SparseCellDelta);
+  assert(!stage_sparse_cell_undo(live, staged, budget - 1, delta));
+  assert(delta.empty());
+  assert(stage_sparse_cell_undo(live, staged, budget, delta));
+  assert(delta.size() == 64);
+  exchange_edits(live, staged);
+  const auto after = live;
+  assert(!exchange_sparse_cells_bound(live, delta, {11,12}, {12,11}));
+  auto invalid = delta;
+  invalid.back().cell = 4096;
+  assert(!exchange_sparse_cells_bound(live, invalid, {11,12}, {11,12}));
+  assert(live[0].ids == after[0].ids && live[1].ids == after[1].ids);
+  auto duplicate = delta;
+  duplicate.back() = duplicate[duplicate.size() - 2];
+  assert(!exchange_sparse_cells_bound(live, duplicate, {11,12}, {11,12}));
+  for (int i = 0; i < 16; ++i) {
+    assert(exchange_sparse_cells_bound(live, delta, {11,12}, {11,12}));
+    assert(live[0].ids == staged[0].replacement.ids);
+    assert(live[1].ids == staged[1].replacement.ids);
+    assert(exchange_sparse_cells_bound(live, delta, {11,12}, {11,12}));
+    assert(live[0].ids == after[0].ids && live[1].ids == after[1].ids);
+  }
+  std::printf("FACESETS_V18_SPARSE_CELL_UNDO_PASS cells=64 cycles=16\n");
+}
+
 int main()
 {
+  test_sparse_quad_cell_undo();
   test_ordered_binding_v18();
   test_checked_exchange_v18();
   test_quad_transpose_v18();
