@@ -673,11 +673,15 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
   /* Do not discard the old identity attribute before acquiring its replacement.
    * Keep staged cage deltas unpublished if the writer cannot be acquired. */
   if (reindex) {
+    const bool existed = mesh.attributes().contains(vertex_id_attribute);
     SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
         vertex_id_attribute, AttrDomain::Point);
     if (!ids || !multires_transaction::writer_valid(true, ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
       if (ids) {
         ids.finish();
+      }
+      if (!existed) {
+        mesh.attributes_for_write().remove(vertex_id_attribute);
       }
       return false;
     }
@@ -3044,11 +3048,13 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     /* No corner-grid payload exists at L0. The next grid initialization will
      * establish its own association; vertex identities have a separate map. */
     corner_storage_binding_clear(mmd);
-    const bool success = compatible(mmd, mesh);
-    if (success && r_reset_corners) {
+    /* L0 descriptors were checked above and cage counts were validated or
+     * remapped by base_remap_after_topology_edit. No late refusal. */
+    BLI_assert(compatible(mmd, mesh));
+    if (r_reset_corners) {
       r_reset_corners->clear();
     }
-    return success;
+    return true;
   }
   if (!has_persistent_companions(mmd)) {
     if (!base_remap_after_topology_edit(mmd, mesh)) {
@@ -3199,11 +3205,15 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     /* Identity HR remap has no grid ownership transfer. Validate and publish
      * the cage identity before installing the staged corner binding. */
     if (reindex_base) {
+      const bool existed = mesh.attributes().contains(vertex_id_attribute);
       SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
           vertex_id_attribute, AttrDomain::Point);
       if (!ids || !multires_transaction::writer_valid(true, ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
         if (ids) {
           ids.finish();
+        }
+        if (!existed) {
+          mesh.attributes_for_write().remove(vertex_id_attribute);
         }
         MEM_SAFE_DELETE(binding);
         return false;
