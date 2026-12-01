@@ -1143,6 +1143,28 @@ static void restore_color_grids(Object &object, StepData &step_data)
       !bke::multires_layers::polypaint_attribute_activate(*mmd, mesh.active_color_attribute)) {
     return;
   }
+  /* Validate every legacy snapshot before recreating or exchanging any grid. */
+  int snapshot_side = 0;
+  for (const std::unique_ptr<Node> &unode : step_data.nodes) {
+    const int side = unode->grid_color_side;
+    if (side < 2 || side > 4097 ||
+        (snapshot_side && snapshot_side != side) ||
+        unode->grid_color_present.size() != unode->grids.size() ||
+        unode->col.size() != int64_t(unode->grids.size()) * side * side) {
+      return;
+    }
+    snapshot_side = side;
+    for (const int grid : unode->grids) {
+      if (grid < 0 || grid >= ccg->grids_num) {
+        return;
+      }
+    }
+  }
+  if (mmd->sculpt_color_grids &&
+      (mmd->sculpt_color_level < 1 || mmd->sculpt_color_level > 13 ||
+       (snapshot_side && snapshot_side != bke::subdiv::grid_size_from_level(mmd->sculpt_color_level)))) {
+    return;
+  }
   if (!mmd->sculpt_color_grids) {
     int saved_level = 0;
     bool has_saved_colors = false;
