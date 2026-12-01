@@ -260,6 +260,25 @@ static void test_sparse_regions()
   assert(empty.expand_one_ring([](std::size_t i) {
     return std::array<std::size_t, 1>{i};
   }));
+  SparseRegions dense(65536);
+  for (std::size_t i = 0; i < 65536; i += 4) {
+    assert(dense.add(i));
+  }
+  assert(dense.expand_one_ring([](std::size_t i) {
+    return std::array<std::size_t, 5>{i + 3, i + 1, i + 2, i, i + 1};
+  }));
+  assert(dense.indices().size() == 65536);
+  for (std::size_t i = 0; i < 65536; ++i) {
+    assert(dense.indices()[i] == i);
+  }
+  const auto full = dense.indices();
+  assert(!dense.expand_one_ring([](std::size_t i) {
+    return std::array<std::size_t, 2>{i, i + 1};
+  }));
+  assert(dense.indices() == full);
+  Plan dense_budget(65536 * 64);
+  assert(dense.reserve_payload(dense_budget, 64));
+  std::printf("MULTIRES_SPARSE_DENSE_REFERENCE_PASS indices=65536\n");
   std::printf("MULTIRES_SPARSE_REGIONS_PASS\n");
 }
 
