@@ -52,3 +52,8 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 - `42462dfe3d1f`: explicitly require Corner domain on all four HR writers before grid ownership transfer. Existing size and acquisition checks retained.
 - Prior HEAD `e0dae63d87e8` combined status success (run 46587428839); new combined status: [].
 - No new job logs or dedicated regression executed in this iteration. Native compilation and runtime remain unverified. Old L0 publication helper remains in nonidentity path; coordinate writer acquisition and lifetime before removing it. No atomicity claim; keep quad writer gated.
+
+
+### E13d2b — L0 writer preflight in nonidentity HR remap
+
+Code commit `bdcaab9ff78eae42936724ccb1473e49dca4c9db`. Acquire and validate Point identity writer before borrowing corner storage and transferring HR grids; finish on explicit rejection paths; populate IDs only after HR remap succeeds, then publish staged base deltas. Remove obsolete destructive publication helper. Attribute creation and later allocations remain outside a proven atomic transaction. Native compilation, writer lifetime, dedicated regressions and runtime remain unverified. Keep quad writer gated. CI pending verification.
