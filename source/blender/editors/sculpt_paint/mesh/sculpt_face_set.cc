@@ -2307,7 +2307,8 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   const bool curvature = mode == EditMode::ExpandCurvatureHR;
   const bool grow = mode == EditMode::Grow || expand;
   const bool smooth = mode == EditMode::SmoothBoundaryHR;
-  const int steps = expand ? RNA_int_get(op->ptr, "expand_steps") : 1;
+  const int steps = expand ? RNA_int_get(op->ptr, "expand_steps") :
+                             RNA_int_get(op->ptr, "boundary_steps");
   const bool use_frontier = steps > 1;
   const float angle = curvature ? RNA_float_get(op->ptr, "expand_max_angle") : 180.0f;
   const float min_dot = std::cos(angle * 0.01745329251994329577f);
@@ -2415,7 +2416,12 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           BKE_subdiv_ccg_neighbor_coords_get(
               ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
           neighbors.clear();
-          for (const auto &coord : adjacent.coords) {
+          /* Coincident CCG copies are not additional geometric neighbors.
+           * Exclude their votes from majority smoothing; retain legacy
+           * duplicate connectivity for Grow/Shrink. */
+          const Span<SubdivCCGCoord> voting = smooth ? adjacent.unique() :
+                                                          adjacent.coords.as_span();
+          for (const auto &coord : voting) {
             const int n = int(coord.y) * side + coord.x;
             if (visible(coord.grid_index, n) && can_cross(grid, i, coord.grid_index, n)) {
               neighbors.append(id_at(coord.grid_index, n));
@@ -2454,7 +2460,108 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   /* The first step scans the unchanged master. Subsequent steps visit only
    * the preceding frontier, accumulating into staged copies. No live IDs
    * change before budget/Undo preflight and no same-step cascade occurs. */
-  for (int step = 1; step < steps && !frontier.empty(); ++step) {
+  /* Shrink and smooth use a synchronous frontier: changed samples and their
+   * neighbors are the only candidates whose next result can differ. Read all
+   * decisions from the previous pass before writing any staged value. */
+  for (int step = 1; !grow && step < steps && !frontier.empty(); ++step) {
+    next_frontier.clear();
+    const auto collect = [&](const int grid, const int i) {
+      return append_frontier(next_frontier, grid * area + i, int64_t(staged.size()));
+    };
+    for (const int index : frontier) {
+      const int grid = index / area, i = index % area;
+      const int x = i % side, y = i / side;
+      bool ok = collect(grid, i);
+      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+        for (const int n : {i - side, i + side, i - 1, i + 1}) {
+          ok = ok && collect(grid, n);
+        }
+      }
+      else {
+        BKE_subdiv_ccg_neighbor_coords_get(
+            ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
+        for (const auto &coord : adjacent.coords) {
+          ok = ok && collect(coord.grid_index, int(coord.y) * side + coord.x);
+        }
+      }
+      if (!ok) {
+        BKE_report(op->reports, RPT_ERROR, "HR boundary frontier budget exceeded; no changes made");
+        return OPERATOR_CANCELLED;
+      }
+    }
+    std::sort(next_frontier.begin(), next_frontier.end());
+    next_frontier.erase(std::unique(next_frontier.begin(), next_frontier.end()),
+                        next_frontier.end());
+    const auto staged_id = [&](const int grid, const int i) {
+      const int stage = stage_by_grid[grid];
+      return stage >= 0 ? staged[stage]->ids[i] : id_at(grid, i);
+    };
+    if (int64_t(staged.size()) * grid_bytes + extra_bytes() +
+            int64_t(next_frontier.size()) * sizeof(int) > budget) {
+      BKE_report(op->reports, RPT_ERROR, "HR boundary decision budget exceeded; no changes made");
+      return OPERATOR_CANCELLED;
+    }
+    std::vector<int> replacements;
+    replacements.reserve(next_frontier.size());
+    size_t changed_count = 0;
+    for (const int index : next_frontier) {
+      const int grid = index / area, i = index % area;
+      if (!visible(grid, i)) { continue; }
+      const int current = staged_id(grid, i);
+      if (!smooth && current != active) { continue; }
+      const int x = i % side, y = i / side;
+      neighbors.clear();
+      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+        for (const int n : {i - side, i + side, i - 1, i + 1}) {
+          if (visible(grid, n)) { neighbors.append(staged_id(grid, n)); }
+        }
+      }
+      else {
+        BKE_subdiv_ccg_neighbor_coords_get(
+            ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
+        const Span<SubdivCCGCoord> voting = smooth ? adjacent.unique() :
+                                                        adjacent.coords.as_span();
+        for (const auto &coord : voting) {
+          const int n = int(coord.y) * side + coord.x;
+          if (visible(coord.grid_index, n)) {
+            neighbors.append(staged_id(coord.grid_index, n));
+          }
+        }
+      }
+      const int replacement = smooth ?
+          facesets_v17_smooth_id(current, active, neighbors.data(), int(neighbors.size())) :
+          facesets_rc10_boundary_id(current, active, false, neighbors.data(), int(neighbors.size()));
+      if (replacement != current) {
+        next_frontier[changed_count++] = index;
+        replacements.push_back(replacement);
+      }
+    }
+    next_frontier.resize(changed_count);
+    for (size_t pos = 0; pos < changed_count; ++pos) {
+      const int index = next_frontier[pos], grid = index / area, i = index % area;
+      int stage_index = stage_by_grid[grid];
+      if (stage_index < 0) {
+        if ((int64_t(staged.size()) + 1) * grid_bytes + extra_bytes() +
+                int64_t(replacements.capacity()) * sizeof(int) > budget) {
+          BKE_report(op->reports, RPT_ERROR, "HR boundary staging budget exceeded; no changes made");
+          return OPERATOR_CANCELLED;
+        }
+        auto stage = std::make_unique<RC10GridStage>();
+        stage->corner = grid;
+        stage->ids = MEM_new_array_uninitialized<int>(area, "T09 staged Face Set boundary");
+        const auto &old = mmd.sculpt_face_set_grids[grid];
+        if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
+        else { std::fill_n(stage->ids, area, old.uniform_id); }
+        stage_index = int(staged.size());
+        stage_by_grid[grid] = stage_index;
+        changed_grids[grid] = true;
+        staged.push_back(std::move(stage));
+      }
+      staged[stage_index]->ids[i] = replacements[pos];
+    }
+    frontier.swap(next_frontier);
+  }
+  for (int step = 1; grow && step < steps && !frontier.empty(); ++step) {
     next_frontier.clear();
     for (const int index : frontier) {
       const int grid = index / area, i = index % area;
@@ -2513,6 +2620,18 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   std::vector<int>().swap(frontier);
   std::vector<int>().swap(next_frontier);
   stage_by_grid = Array<int>();
+  /* A multi-pass smooth can return a grid to its original state. Do not
+   * capture Undo or invalidate its draw cache for a net no-op. */
+  if (steps > 1) {
+    staged.erase(std::remove_if(staged.begin(), staged.end(), [&](const auto &stage) {
+      const auto &old = mmd.sculpt_face_set_grids[stage->corner];
+      const bool same = old.ids ? std::equal(stage->ids, stage->ids + area, old.ids) :
+          std::all_of(stage->ids, stage->ids + area,
+                      [&](const int id) { return id == old.uniform_id; });
+      if (same) { changed_grids[stage->corner] = false; }
+      return same;
+    }), staged.end());
+  }
   if (staged.empty()) {
     std::printf("[FACESETS_EDIT_V17] mode=%s active=%d grids=0 reason=NO_CATEGORY_CHANGE\n",
                 smooth ? "SMOOTH_BOUNDARY" : (expand ? "EXPAND" : (grow ? "GROW" : "SHRINK")),
@@ -3188,6 +3307,8 @@ void SCULPT_OT_face_sets_edit(wmOperatorType *ot)
       {0, nullptr, 0, nullptr, nullptr},
   };
   RNA_def_enum(ot->srna, "mode", modes, int(EditMode::Grow), "Mode", "");
+  RNA_def_int(ot->srna, "boundary_steps", 1, 1, 16, "Boundary Steps",
+              "Synchronous HR Grow, Shrink or Smooth passes in one Undo transaction", 1, 16);
   RNA_def_int(ot->srna, "expand_steps", 4, 1, 64, "Expansion Steps",
               "Maximum adjacency steps for explicit HR expansion", 1, 32);
   RNA_def_float(ot->srna, "expand_max_angle", 45.0f, 0.0f, 180.0f, "Maximum Normal Angle",
