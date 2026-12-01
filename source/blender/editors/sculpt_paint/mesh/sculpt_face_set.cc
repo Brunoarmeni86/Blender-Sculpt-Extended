@@ -79,6 +79,7 @@
 #include "WM_types.hh"
 
 #include "ED_sculpt.hh"
+#include "ED_screen.hh"
 #include "ED_object.hh"
 #include "ED_undo.hh"
 
@@ -3261,6 +3262,143 @@ static wmOperatorStatus edit_op_invoke(bContext *C, wmOperator *op, const wmEven
   RNA_int_set(op->ptr, "active_face_set", id);
 
   return edit_op_exec(C, op);
+}
+
+/* T09.3: pick once, drag to choose the amount, publish once on release.
+ * This intentionally previews only the step count, not live master writes.
+ * Cancel/reverse while dragging needs no geometry or Undo rollback. */
+struct HRBoundaryDrag {
+  Object *object;
+  ScrArea *area;
+  ARegion *region;
+  const MultiresModifierData *modifier;
+  int level;
+  int start_x;
+  bool dragging;
+};
+
+static bool hr_boundary_drag_poll(bContext *C)
+{
+  if (!hr_pick_poll(C)) { return false; }
+  const Object &object = *CTX_data_active_object(C);
+  if (!hr_edit_v17_requested(object)) { return false; }
+  const auto &ss = *object.runtime->sculpt_session;
+  return !ss.cache && !ss.filter_cache &&
+         ss.subdiv_ccg->level == ss.multires_modifier->totlvl &&
+         ss.subdiv_ccg->level == ss.multires_modifier->sculpt_face_set_level;
+}
+
+static void hr_boundary_drag_cancel(bContext *C, wmOperator *op)
+{
+  auto *drag = static_cast<HRBoundaryDrag *>(op->customdata);
+  if (!drag) { return; }
+  if (CTX_wm_area(C) == drag->area) {
+    ED_area_status_text(drag->area, nullptr);
+  }
+  MEM_delete(drag);
+  op->customdata = nullptr;
+}
+
+static bool hr_boundary_drag_context_valid(bContext *C, const HRBoundaryDrag &drag)
+{
+  if (CTX_data_active_object(C) != drag.object || CTX_wm_area(C) != drag.area ||
+      CTX_wm_region(C) != drag.region || !hr_boundary_drag_poll(C)) {
+    return false;
+  }
+  const auto &ss = *drag.object->runtime->sculpt_session;
+  return ss.multires_modifier == drag.modifier && ss.subdiv_ccg->level == drag.level;
+}
+
+static wmOperatorStatus hr_boundary_drag_modal(bContext *C, wmOperator *op, const wmEvent *event)
+{
+  auto *drag = static_cast<HRBoundaryDrag *>(op->customdata);
+  if (!drag || !hr_boundary_drag_context_valid(C, *drag) ||
+      (ELEM(event->type, EVT_ESCKEY, RIGHTMOUSE) && event->val == KM_PRESS)) {
+    hr_boundary_drag_cancel(C, op);
+    return OPERATOR_CANCELLED;
+  }
+  if (!drag->dragging) {
+    if (event->type != LEFTMOUSE || event->val != KM_PRESS) {
+      return OPERATOR_RUNNING_MODAL;
+    }
+    const ARegion &region = *drag->region;
+    const float mouse[2] = {float(event->xy[0] - region.winrct.xmin),
+                            float(event->xy[1] - region.winrct.ymin)};
+    if (mouse[0] < 0 || mouse[1] < 0 || mouse[0] >= region.winx || mouse[1] >= region.winy) {
+      return OPERATOR_RUNNING_MODAL;
+    }
+    Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+    BKE_sculpt_update_object_for_edit(&depsgraph, drag->object, false);
+    if (!hr_boundary_drag_context_valid(C, *drag)) {
+      hr_boundary_drag_cancel(C, op);
+      return OPERATOR_CANCELLED;
+    }
+    vert_random_access_ensure(*drag->object);
+    const int id = cursor_geometry_info_update(C, mouse, false).has_value() ?
+                       hr_id_at_cursor(*drag->object) : 0;
+    if (id <= 0) {
+      ED_area_status_text(drag->area, "Pick a visible Face Set | Esc: cancel");
+      return OPERATOR_RUNNING_MODAL;
+    }
+    RNA_int_set(op->ptr, "active_face_set", id);
+    drag->start_x = event->xy[0];
+    drag->dragging = true;
+    ED_area_status_text(drag->area, "Drag horizontally | Steps: 0 | Release: apply | Esc: cancel");
+    return OPERATOR_RUNNING_MODAL;
+  }
+  const int steps = facesets_t09_drag_steps(drag->start_x, event->xy[0]);
+  if (event->type == LEFTMOUSE && event->val == KM_RELEASE) {
+    hr_boundary_drag_cancel(C, op);
+    if (steps == 0) { return OPERATOR_CANCELLED; }
+    RNA_int_set(op->ptr, "boundary_steps", steps);
+    return hr_boundary_edit_v17(C, op, EditMode(RNA_enum_get(op->ptr, "mode")));
+  }
+  if (ELEM(event->type, MOUSEMOVE, INBETWEEN_MOUSEMOVE)) {
+    char status[128];
+    std::snprintf(status, sizeof(status),
+                  "Boundary steps: %d / 16 | Release: apply | Esc: cancel", steps);
+    ED_area_status_text(drag->area, status);
+  }
+  return OPERATOR_RUNNING_MODAL;
+}
+
+static wmOperatorStatus hr_boundary_drag_invoke(bContext *C, wmOperator *op, const wmEvent * /*event*/)
+{
+  if (!hr_boundary_drag_poll(C)) { return OPERATOR_CANCELLED; }
+  Object *object = CTX_data_active_object(C);
+  const auto &ss = *object->runtime->sculpt_session;
+  auto *drag = MEM_new_zeroed<HRBoundaryDrag>(__func__);
+  drag->object = object;
+  drag->area = CTX_wm_area(C);
+  drag->region = CTX_wm_region(C);
+  drag->modifier = ss.multires_modifier;
+  drag->level = ss.subdiv_ccg->level;
+  op->customdata = drag;
+  ED_area_status_text(drag->area, "Click a visible Face Set and drag | Esc: cancel");
+  WM_event_add_modal_handler(C, op);
+  return OPERATOR_RUNNING_MODAL;
+}
+
+void SCULPT_OT_multires_face_sets_hr_boundary_drag(wmOperatorType *ot)
+{
+  ot->name = "Drag HR Face Set Boundary";
+  ot->idname = "SCULPT_OT_multires_face_sets_hr_boundary_drag";
+  ot->description = "Pick a visible HR Face Set, drag to select the number of boundary passes, and release to apply";
+  ot->poll = hr_boundary_drag_poll;
+  ot->invoke = hr_boundary_drag_invoke;
+  ot->modal = hr_boundary_drag_modal;
+  ot->cancel = hr_boundary_drag_cancel;
+  ot->flag = OPTYPE_UNDO;
+  static const EnumPropertyItem modes[] = {
+      {int(EditMode::Grow), "GROW", 0, "Grow", "Grow the selected boundary"},
+      {int(EditMode::Shrink), "SHRINK", 0, "Shrink", "Shrink the selected boundary"},
+      {int(EditMode::SmoothBoundaryHR), "SMOOTH_BOUNDARY_HR", 0, "Smooth", "Smooth the selected boundary"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  RNA_def_enum(ot->srna, "mode", modes, int(EditMode::Grow), "Mode", "");
+  RNA_def_int(ot->srna, "active_face_set", 0, 0, INT_MAX, "Active Face Set", "", 0, 64);
+  RNA_def_int(ot->srna, "boundary_steps", 1, 1, 16, "Boundary Steps", "", 1, 16);
+  RNA_def_boolean(ot->srna, "modify_hidden", false, "Modify Hidden", "");
 }
 
 void SCULPT_OT_face_sets_edit(wmOperatorType *ot)
