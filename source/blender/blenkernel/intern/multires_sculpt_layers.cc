@@ -3338,6 +3338,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
           corner_face_size_attribute, AttrDomain::Corner);
   const bool writers_valid = published_ids && published_previous && published_next &&
                              published_sizes &&
+                             published_ids.domain == AttrDomain::Corner &&
+                             published_previous.domain == AttrDomain::Corner &&
+                             published_next.domain == AttrDomain::Corner &&
+                             published_sizes.domain == AttrDomain::Corner &&
                              published_ids.span.size() == mesh.corners_num &&
                              published_previous.span.size() == mesh.corners_num &&
                              published_next.span.size() == mesh.corners_num &&
