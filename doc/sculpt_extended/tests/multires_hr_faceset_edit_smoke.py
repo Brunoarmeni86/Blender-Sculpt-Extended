@@ -269,5 +269,33 @@ with tempfile.TemporaryDirectory(prefix="t03_displacement_") as folder:
     actual = evaluated_positions(bpy.context.object)
     assert sorted(p for p in actual if p[0] < 5) == sorted(displaced)
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    added_path = os.path.join(folder, "displaced_added.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=added_path) == {"FINISHED"}
     assert persistence_signature() == expected
-print("T03_NATIVE_NONZERO_DISPLACEMENT_PASS", flush=True)
+    print("T03_NATIVE_NONZERO_DISPLACEMENT_PASS", flush=True)
+    assert bpy.ops.wm.open_mainfile(filepath=added_path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    assert bpy.ops.ed.undo_push(message="T03 displaced added baseline") == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    added = [v for v in bm.verts if v.co.x > 9]
+    assert len(added) == 4
+    bmesh.ops.delete(bm, geom=added, context="VERTS")
+    bmesh.update_edit_mesh(bpy.context.object.data, destructive=True)
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    assert sorted(evaluated_positions(bpy.context.object)) == sorted(displaced)
+    assert bpy.ops.ed.undo_push(message="T03 displaced removed") == {"FINISHED"}
+    assert bpy.ops.ed.undo() == {"FINISHED"}
+    assert len(bpy.context.object.data.polygons) == 7
+    assert sorted(p for p in evaluated_positions(bpy.context.object) if p[0] < 5) == sorted(displaced)
+    assert bpy.ops.ed.redo() == {"FINISHED"}
+    assert len(bpy.context.object.data.polygons) == 6
+    assert sorted(evaluated_positions(bpy.context.object)) == sorted(displaced)
+    print("T03_NATIVE_DISPLACEMENT_TOPOLOGY_UNDO_PASS", flush=True)
+    removed_path = os.path.join(folder, "displaced_removed.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=removed_path) == {"FINISHED"}
+    assert bpy.ops.wm.open_mainfile(filepath=removed_path) == {"FINISHED"}
+    assert sorted(evaluated_positions(bpy.context.object)) == sorted(displaced)
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+    print("T03_NATIVE_DISPLACEMENT_REMOVE_REOPEN_PASS", flush=True)
