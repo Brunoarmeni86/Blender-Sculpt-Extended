@@ -3,7 +3,9 @@
 #include "artistic_swept_v31d1111.hh"
 namespace sculpt_physics::artistic_v31d1110 {
 struct DomainSweptProposal {
- std::uint64_t revision;
+ std::uint64_t revision,generation;
+ Material material;
+ double radius;
  std::vector<VertexId> ids;
  std::vector<Vec3> motion;
 };
@@ -27,18 +29,19 @@ inline DomainSweptProposal domain_swept_propose(StrokeDomain& domain,
   compaction,seeds,start,end,axis,radius,reach,seconds,p0,p1,dwell_speed,
   visibility,permission);
  domain=std::move(staged);
- return {revision,std::move(ids),std::move(motion)};
+ return {revision,domain.generation(),material,radius,std::move(ids),std::move(motion)};
 }
 // Host reports actual accepted inward motion, not the requested displacement.
 // Geometry transaction and proposal freshness remain host responsibilities.
 inline void domain_swept_accept(StrokeDomain& domain,const DomainSweptProposal& proposal,
- const Profile& material,double radius,const std::vector<double>& inward){
+ const std::vector<double>& inward){
+ if(proposal.generation!=domain.generation())throw std::invalid_argument("stale swept proposal");
  if(inward.size()!=proposal.ids.size())throw std::invalid_argument("accepted shape");
  std::vector<AcceptedDose> doses;
  for(std::size_t i=0;i<inward.size();++i){
   if(!std::isfinite(inward[i])||inward[i]<0)throw std::invalid_argument("accepted inward");
   if(inward[i]>0)doses.push_back({proposal.ids[i],inward[i]});
  }
- domain.accept(proposal.revision,material,radius,doses);
+ domain.accept(proposal.revision,profile(proposal.material),proposal.radius,doses);
 }
 }
