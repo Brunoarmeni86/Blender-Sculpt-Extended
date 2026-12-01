@@ -11,6 +11,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
 #include "BKE_subdiv_ccg.hh"
+#include "BKE_multires_domain.hh"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
 #include "MEM_guardedalloc.h"
@@ -67,8 +68,8 @@ inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &
   const auto coarse_hidden=*mesh.attributes().lookup_or_default<bool>(".hide_poly",AttrDomain::Face,false);
   const auto corner_faces=mesh.corner_to_face_map();
   const int high=(1<<(mmd.totlvl-1))+1,low=ccg.grid_size;
-  if (low<2 || low>high || (high-1)%(low-1)) { return false; }
-  const int stride=(high-1)/(low-1);
+  const int stride=multires_domain::point_projection_stride(low,high);
+  if (!stride) { return false; }
   const bool had_bits = !ccg.grid_hidden.is_empty();
   auto &bits=BKE_subdiv_ccg_grid_hidden_ensure(ccg);
   if (changed) { changed->assign(mesh.corners_num, !had_bits); }
@@ -163,8 +164,8 @@ inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const Subdi
     return true;
   }
   const int high=(1<<(mmd.totlvl-1))+1,low=ccg->grid_size;
-  if (ccg->grids_num!=mesh.corners_num || low<2 || low>high || (high-1)%(low-1)) { return false; }
-  const int stride=(high-1)/(low-1);
+  const int stride=multires_domain::point_projection_stride(low,high);
+  if (ccg->grids_num!=mesh.corners_num || !stride) { return false; }
   std::vector<unsigned char> old(low*low);
   for (int c=0;c<mesh.corners_num;c++) {
     for (int y=0;y<low;y++) {
