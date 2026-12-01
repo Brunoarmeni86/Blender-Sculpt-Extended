@@ -29,6 +29,7 @@ struct wmOperatorType; /* MULTIRES_FACESETS_VISIBILITY_V02 */
 namespace ed::sculpt_paint::face_set {
 
 void SCULPT_OT_multires_face_sets_hr_pick(wmOperatorType *ot);
+void SCULPT_OT_multires_face_sets_hr_boundary_drag(wmOperatorType *ot);
 void SCULPT_OT_multires_face_sets_hr_mask(wmOperatorType *ot);
 void SCULPT_OT_multires_face_sets_hr_state(wmOperatorType *ot);
 void SCULPT_OT_multires_hr_extract_v05(wmOperatorType *ot);
