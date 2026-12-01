@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cmath>
 #include "BLI_bitmap.h"
+#include "BLI_bit_span_ops.hh"
 #include "BKE_customdata.hh"
 #include "BKE_attribute.hh"
 #include "BKE_mesh.hh"
@@ -104,6 +105,20 @@ inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
   }
   return true;
 }
+/* Return true only if every valid source bit equals value. Padding is ignored. */
+inline bool bitmap_all_value(const BLI_bitmap *bitmap, const int area, const bool value)
+{
+  const int word_bits = int(sizeof(BLI_bitmap) * 8);
+  const int full_words = area / word_bits;
+  const BLI_bitmap expected = value ? ~BLI_bitmap(0) : BLI_bitmap(0);
+  for (int w = 0; w < full_words; ++w) {
+    if (bitmap[w] != expected) { return false; }
+  }
+  for (int i = full_words * word_bits; i < area; ++i) {
+    if (BLI_BITMAP_TEST_BOOL(bitmap, i) != value) { return false; }
+  }
+  return true;
+}
 inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &ccg,
                     std::vector<unsigned char> *changed = nullptr)
 {
@@ -120,11 +135,27 @@ inline bool project(const Mesh &mesh,const MultiresModifierData &mmd,SubdivCCG &
   auto &bits=BKE_subdiv_ccg_grid_hidden_ensure(ccg);
   if (changed) { changed->assign(mesh.corners_num, !had_bits); }
   for (int c=0;c<mesh.corners_num;c++) {
+    auto dst = bits[c];
+    const auto *src = grids[c].hidden;
+    /* At exact level a word scan is cheaper than testing each projected point.
+     * At lower levels avoid scanning a large retained bitmap just to classify it. */
+    const bool uniform_value = src ? BLI_BITMAP_TEST_BOOL(src, 0) :
+                                     coarse_hidden[corner_faces[c]];
+    if (!src || (stride == 1 && bitmap_all_value(src, grids[c].totdisp, uniform_value))) {
+      const BoundedBitSpan current = dst;
+      const bool differs = uniform_value ? blender::bits::any_bit_unset(current) :
+                                          blender::bits::any_bit_set(current);
+      if (differs) {
+        dst.set_all(uniform_value);
+        if (changed) { (*changed)[c] = 1; }
+      }
+      continue;
+    }
     for (int y=0;y<low;y++) {
       for (int x=0;x<low;x++) {
-        const bool value = grids[c].hidden ? BLI_BITMAP_TEST_BOOL(grids[c].hidden,(y*stride)*high+x*stride) : coarse_hidden[corner_faces[c]];
-        if (bool(bits[c][y*low+x]) != value) {
-          bits[c][y*low+x].set(value);
+        const bool value = BLI_BITMAP_TEST_BOOL(src,(y*stride)*high+x*stride);
+        if (bool(dst[y*low+x]) != value) {
+          dst[y*low+x].set(value);
           if (changed) { (*changed)[c] = 1; }
         }
       }
