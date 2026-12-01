@@ -443,6 +443,31 @@ static bool facesets_quad_layout_rc1(const Object &object)
   return ss && ss->subdiv_ccg && ss->multires_modifier &&
       bke::facesets_rc1::eligible(object,*id_cast<const Mesh *>(object.data),*ss->multires_modifier);
 }
+/* T09.7: decide the layout from stable CCG dimensions, not from whether
+ * the first brush has already initialized a master. All VBO/IBO consumers
+ * must use the same layout for the lifetime of the PBVH cache.
+ * Explicit opt-in; the vertex limit is not a GPU memory guarantee. */
+static bool facesets_quad_layout_t09(const Object &object)
+{
+  const char *enabled = std::getenv("BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_T09");
+  if (!enabled || std::strcmp(enabled, "1") != 0 ||
+      !bke::multires_layers::faceset_high_resolution_enabled() || object.type != OB_MESH) {
+    return false;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_modifier) { return false; }
+  const SubdivCCG &ccg = *ss->subdiv_ccg;
+  const char *limit_env = std::getenv("BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_MAX_VERTS");
+  unsigned long long limit = 16777216ULL;
+  if (limit_env) {
+    char *end = nullptr;
+    if (limit_env[0] < '0' || limit_env[0] > '9') { return false; }
+    limit = std::strtoull(limit_env, &end, 10);
+    if (!end || *end != '\0' || limit > 134217728ULL) { return false; }
+  }
+  return bke::facesets_quad_v18::quad_layout_fits(ccg.grid_size, ccg.grids_num, limit);
+}
+
 static bool facesets_quad_display_v06c(const Object &object)
 {
   const char *flag=std::getenv("BLENDER_FACESETS_QUAD_DISPLAY_V06C");
@@ -1213,6 +1238,7 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                                               const MutableSpan<gpu::VertBufPtr> vbos)
 {
   const bool quad_face_sets=facesets_quad_display_v06c(object);
+  const bool t09_quad_layout = facesets_quad_layout_t09(object);
   const bool rc1_quad_layout = facesets_quad_layout_rc1(object);
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -1284,15 +1310,18 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                     std::fill_n(data, 4, color);
                     data += 4;
                   }
-                  else if (quad_face_sets && mmd && mmd->sculpt_face_set_grids &&
+                  else if ((quad_face_sets || t09_quad_layout) && mmd && mmd->sculpt_face_set_grids &&
                            grid >= 0 && grid < mmd->sculpt_face_set_grids_num &&
-                           mmd->sculpt_face_set_grids[grid].storage_version == 0) {
+                           mmd->sculpt_face_set_level >= 1 && mmd->sculpt_face_set_level <= 8 &&
+                           mmd->sculpt_face_set_grids[grid].storage_version == 0 &&
+                           mmd->sculpt_face_set_grids[grid].level == mmd->sculpt_face_set_level) {
                     const auto &stored=mmd->sculpt_face_set_grids[grid];
                     const int master_side=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
                     const int index = bke::facesets_quad_v18::legacy_sample_index(
                         key.grid_size, master_side, x, y);
                     const int id = stored.ids ?
-                                       (index >= 0 && index < stored.totid ? stored.ids[index] :
+                                       (index >= 0 && stored.totid == master_side * master_side &&
+                                        index < stored.totid ? stored.ids[index] :
                                                                              fallback) :
                                        stored.uniform_id;
                     uchar4 color{UCHAR_MAX};
@@ -2157,6 +2186,13 @@ static BitVector<> calc_use_flat_layout(const Object &object, const OrigMeshData
       return {};
     case bke::pbvh::Type::Grids: {
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+      if (facesets_quad_layout_t09(object)) {
+        const auto &ccg = *object.runtime->sculpt_session->subdiv_ccg;
+        std::printf("[FACESETS_QUAD_LAYOUT_T09] grids=%d side=%d vertices=%llu\n",
+                    ccg.grids_num, ccg.grid_size,
+                    4ULL * ccg.grids_num * (ccg.grid_size - 1) * (ccg.grid_size - 1));
+        return BitVector<>(nodes.size(), true);
+      }
       if (facesets_quad_display_v06c(object) || facesets_quad_layout_rc1(object)) {
         return BitVector<>(nodes.size(),true);
       }
@@ -2355,7 +2391,7 @@ Span<gpu::IndexBufPtr> DrawCacheImpl::ensure_lines_indices(const Object &object,
             const SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
             const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
             ibos[i] = create_lines_index_grids(
-                key, subdiv_ccg.grid_hidden, coarse && !facesets_quad_display_v06c(object) && !facesets_quad_layout_rc1(object),
+                key, subdiv_ccg.grid_hidden, coarse && !facesets_quad_display_v06c(object) && !facesets_quad_layout_rc1(object) && !facesets_quad_layout_t09(object),
                 nodes[i].grids(), use_flat_layout_[i]);
           },
           exec_mode::grain_size(1));
@@ -2705,7 +2741,7 @@ Span<gpu::IndexBufPtr> DrawCacheImpl::ensure_tri_indices(const Object &object,
           GPU_backend_get_type() == GPU_BACKEND_OPENGL && subdiv_ccg.grid_hidden.is_empty())
       {
         const bool coarse_layout = coarse && !facesets_quad_display_v06c(object) &&
-                                   !facesets_quad_layout_rc1(object);
+                                   !facesets_quad_layout_rc1(object) && !facesets_quad_layout_t09(object);
         /* With no hidden elements, triangle indices depend only on local grid
          * count, resolution, coarse mode and flat/smooth layout. Source IBOs
          * are immutable. Per-node subranges keep existing batch ownership and
@@ -2736,7 +2772,7 @@ Span<gpu::IndexBufPtr> DrawCacheImpl::ensure_tri_indices(const Object &object,
       nodes_to_calculate.foreach_index(
           [&](const int i) {
             ibos[i] = create_tri_index_grids(
-                key, subdiv_ccg.grid_hidden, coarse && !facesets_quad_display_v06c(object) && !facesets_quad_layout_rc1(object),
+                key, subdiv_ccg.grid_hidden, coarse && !facesets_quad_display_v06c(object) && !facesets_quad_layout_rc1(object) && !facesets_quad_layout_t09(object),
                 nodes[i].grids(), use_flat_layout_[i]);
           },
           exec_mode::grain_size(1));
