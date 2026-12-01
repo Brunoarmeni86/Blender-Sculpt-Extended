@@ -518,6 +518,12 @@ void base_ensure_vertex_ids(Mesh &mesh)
   }
   SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
       vertex_id_attribute, AttrDomain::Point);
+  if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+    if (ids) {
+      ids.finish();
+    }
+    return;
+  }
   for (const int vertex : ids.span.index_range()) {
     ids.span[vertex] = vertex + 1;
   }
