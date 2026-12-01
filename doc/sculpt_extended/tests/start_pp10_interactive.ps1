@@ -9,6 +9,8 @@ param(
     [switch]$LegacyMask,
     [switch]$InPlaceMaskInit,
     [switch]$QuadPreview,
+    [switch]$QuadLayoutT09,
+    [ValidateRange(1,134217728)][long]$QuadLayoutMaxVertices = 16777216,
     [switch]$QuadWriteShadow,
     [switch]$LocalFaceSetRedraw,
     [switch]$L0Footprint,
@@ -106,6 +108,8 @@ $flags['BLENDER_FACESETS_BRUSH_V05'] = '0'
 $flags['BLENDER_FACESETS_DISPLAY_V05'] = '0'
 $flags['BLENDER_FACESETS_QUAD_DISPLAY_V06C'] = '0'
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18'] = if ($QuadPreview) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_T09'] = if ($QuadLayoutT09) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_MAX_VERTS'] = [string]$QuadLayoutMaxVertices
 $flags['BLENDER_MULTIRES_FACESETS_QUAD_WRITE_SHADOW_V18'] = if ($QuadWriteShadow) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_LOCAL_REDRAW_V18'] = if ($LocalFaceSetRedraw) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_L0_FOOTPRINT_V18'] = if ($L0Footprint) { '1' } else { '0' }
