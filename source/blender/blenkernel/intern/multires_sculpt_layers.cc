@@ -1910,6 +1910,12 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   {
     return false;
   }
+  /* Empty live footprints must not scan or materialize the retained master.
+   * Keep the strict threshold used by the categorical writer, including NaNs. */
+  if (std::none_of(factors.begin(), factors.end(),
+                   [&](const float factor) { return factor > threshold; })) {
+    return false;
+  }
   faceset_quad_write_shadow(mmd, corner, paint_side, factors, threshold, id);
   if (!grid.ids && grid.uniform_id == id) {
     return false;
