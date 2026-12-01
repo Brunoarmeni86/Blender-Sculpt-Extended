@@ -2926,6 +2926,18 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
       pbvh.update_visibility(object);
       if (BKE_sculpt_multires_active(scene, &object)) {
         multires_mark_as_modified(depsgraph, &object, MULTIRES_HIDDEN_MODIFIED);
+        const char *legacy = std::getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
+        if (legacy && std::strcmp(legacy, "1") == 0 &&
+            !bke::facesets_visibility_rc2::enabled() && !step_data.facesets_visibility &&
+            ss.subdiv_ccg && ss.multires_modifier &&
+            ss.subdiv_ccg->level == ss.multires_modifier->totlvl) {
+          if (!multires_flush_visibility_for_extract(object)) {
+            std::fprintf(stderr, "[MULTIRES_HIDE_UNDO_V18] master flush deferred; pending edits retained\n");
+          }
+          else {
+            std::printf("[MULTIRES_HIDE_UNDO_V18] exact_level_master_published\n");
+          }
+        }
       }
       break;
     }
