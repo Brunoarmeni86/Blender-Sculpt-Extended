@@ -344,30 +344,66 @@ inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const Subdi
 }
 struct Snapshot {
   std::vector<BLI_bitmap *> saved;
+  std::vector<int> corners;
   std::string modifier_name;
-  int level=0,area=0;
+  int level=0,area=0,corner_count=0;
+  bool sparse=false;
   ~Snapshot() { for (auto *p:saved) { MEM_SAFE_DELETE(p); } }
-  bool prepare(Mesh &mesh,const MultiresModifierData &mmd)
+  bool prepare(Mesh &mesh,const MultiresModifierData &mmd,
+               const int mode=-1,const int id=0)
   {
     if (!ensure(mesh,mmd)) { return false; }
     modifier_name=mmd.modifier.name;level=mmd.totlvl;area=((1<<(level-1))+1)*((1<<(level-1))+1);
+    corner_count=mesh.corners_num;
     const auto *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
-    saved.reserve(mesh.corners_num);
-    for (int c=0;c<mesh.corners_num;c++) { saved.push_back(MEM_dupalloc(grids[c].hidden)); }
+    const char *flag=std::getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_UNDO_T09");
+    /* Only active-only operations have a stable exclusion rule independent
+     * of live visibility, Toggle state and coarse projection. Mixed grids
+     * remain conservative candidates. Keep the existing full path otherwise. */
+    sparse=flag && std::strcmp(flag,"1")==0 && (mode==1 || mode==2) && id>0 &&
+           mmd.sculpt_face_set_level==mmd.totlvl &&
+           multires_layers::faceset_master_valid(mmd,mesh.corners_num);
+    if (sparse) {
+      for (int c=0;c<corner_count;c++) {
+        const auto &ids=mmd.sculpt_face_set_grids[c];
+        if (ids.ids || ids.uniform_id==id) { corners.push_back(c); }
+      }
+      /* An empty candidate set retains the previous full snapshot semantics. */
+      if (corners.empty()) { sparse=false; }
+    }
+    if (sparse) {
+      saved.reserve(corners.size());
+      for (const int c:corners) { saved.push_back(MEM_dupalloc(grids[c].hidden)); }
+    }
+    else {
+      saved.reserve(corner_count);
+      for (int c=0;c<corner_count;c++) { saved.push_back(MEM_dupalloc(grids[c].hidden)); }
+    }
     return true;
   }
   bool valid(const Mesh &mesh,const MultiresModifierData &mmd) const
   {
-    return modifier_name==mmd.modifier.name && level==mmd.totlvl &&
-        int(saved.size())==mesh.corners_num && layout(mesh,mmd);
+    if (modifier_name!=mmd.modifier.name || level!=mmd.totlvl ||
+        corner_count!=mesh.corners_num || !layout(mesh,mmd)) { return false; }
+    if (!sparse) { return corners.empty() && int(saved.size())==corner_count; }
+    if (saved.size()!=corners.size() || corners.empty()) { return false; }
+    int previous=-1;
+    for (const int c:corners) {
+      if (c<=previous || c>=corner_count) { return false; }
+      previous=c;
+    }
+    return true;
   }
   bool exchange(Mesh &mesh,const MultiresModifierData &mmd)
   {
     if (!valid(mesh,mmd)) { return false; }
     auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
-    for (int c=0;c<mesh.corners_num;c++) { std::swap(saved[c],grids[c].hidden); }
+    for (size_t i=0;i<saved.size();i++) {
+      const int c=sparse ? corners[i] : int(i);
+      std::swap(saved[i],grids[c].hidden);
+    }
     return true;
   }
-  size_t memory_bytes() const { return sizeof(*this)+modifier_name.capacity()+saved.capacity()*sizeof(BLI_bitmap *)+saved.size()*((area+7)/8+sizeof(BLI_bitmap)); }
+  size_t memory_bytes() const { return sizeof(*this)+modifier_name.capacity()+corners.capacity()*sizeof(int)+saved.capacity()*sizeof(BLI_bitmap *)+saved.size()*((area+7)/8+sizeof(BLI_bitmap)); }
 };
 }
