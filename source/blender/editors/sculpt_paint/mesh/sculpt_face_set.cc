@@ -1458,7 +1458,15 @@ static int hr_id_at_cursor(const Object &object)
     return 0;
   }
   const SubdivCCGCoord coord = SubdivCCGCoord::from_index(key, *active);
-  return hr_id_at_sample(object, key, coord.grid_index, coord.y * key.grid_size + coord.x);
+  const int sample = coord.y * key.grid_size + coord.x;
+  const auto &ccg = *ss.subdiv_ccg;
+  if (!ccg.grid_hidden.is_empty() &&
+      (ccg.grid_hidden.size() != ccg.grids_num ||
+       ccg.grid_hidden.group_size() != key.grid_area ||
+       ccg.grid_hidden[coord.grid_index][sample])) {
+    return 0;
+  }
+  return hr_id_at_sample(object, key, coord.grid_index, sample);
 }
 
 static bool hr_any_hidden(const SubdivCCG &ccg)
@@ -3101,14 +3109,19 @@ static wmOperatorStatus edit_op_invoke(bContext *C, wmOperator *op, const wmEven
 
   /* Update the current active face set and Vertex as the operator can be used directly from the
    * tool without brush cursor. */
+  vert_random_access_ensure(ob);
   const float mval_fl[2] = {float(event->mval[0]), float(event->mval[1])};
-  if (!cursor_geometry_info_update(C, mval_fl, false)) {
+  if (!cursor_geometry_info_update(C, mval_fl, false).has_value()) {
     /* The cursor is not over the mesh. Cancel to avoid editing the last updated face set ID. */
     return OPERATOR_CANCELLED;
   }
   const bool hr_pick = (rc10_tools_enabled() && rc10_master_valid(ob)) ||
                        (hr_edit_v17_requested(ob) && hr_tools_valid(ob));
-  RNA_int_set(op->ptr, "active_face_set", hr_pick ? hr_id_at_cursor(ob) : active_face_set_get(ob));
+  const int id = hr_pick ? hr_id_at_cursor(ob) : active_face_set_get(ob);
+  if (id <= 0) {
+    return OPERATOR_CANCELLED;
+  }
+  RNA_int_set(op->ptr, "active_face_set", id);
 
   return edit_op_exec(C, op);
 }
