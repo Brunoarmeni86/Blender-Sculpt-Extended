@@ -196,6 +196,11 @@ try {
                 $output -notmatch '\[FACESETS_L0_GESTURE_T09\][^\r\n]*changed_nodes=[1-9][0-9]*')) {
                 throw "L0 master bridge regression missing actual gesture and roundtrip proof; logs: $dir"
             }
+            if ($L0Master -and $CoarseBoundaryT09 -and (
+                !$output.Contains('T09_L0_BOUNDARY_UNDO_REDO_PASS') -or
+                $output -notmatch '\[FACESETS_L0_BOUNDARY_T09\][^\r\n]*corners=[1-9][0-9]*')) {
+                throw "L0 boundary regression missing actual master edits or exact Undo/Redo proof; logs: $dir"
+            }
             if ($CoarseBoundaryT09 -and !$output.Contains('T09_COARSE_BOUNDARY_UNDO_REDO_PASS')) {
                 throw "Coarse boundary regression missing retained master Undo/Redo roundtrip proof; logs: $dir"
             }
