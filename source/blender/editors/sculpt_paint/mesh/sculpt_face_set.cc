@@ -2356,12 +2356,39 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   MultiresModifierData &mmd = *ss.multires_modifier;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const int side = key.grid_size, area = key.grid_area;
-  if (key.level != mmd.sculpt_face_set_level || key.level != mmd.totlvl ||
+  const char *coarse_flag = std::getenv("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09");
+  const bool coarse = key.level < mmd.sculpt_face_set_level;
+  if ((coarse && (!coarse_flag || std::strcmp(coarse_flag, "1") != 0)) ||
+      key.level < 1 || key.level > mmd.sculpt_face_set_level ||
+      mmd.sculpt_face_set_level != mmd.totlvl || mmd.totlvl > 13 ||
       side < 2 || area != int64_t(side) * side || int64_t(ccg.grids_num) * area > INT_MAX ||
       (!ccg.grid_hidden.is_empty() &&
        (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != area))) {
     BKE_report(op->reports, RPT_ERROR, "Use the retained highest Sculpt Level for HR boundary edit V17");
     return OPERATOR_CANCELLED;
+  }
+  const int master_side = (1 << (mmd.sculpt_face_set_level - 1)) + 1;
+  const int master_area = master_side * master_side;
+  if (side > master_side || (master_side - 1) % (side - 1)) {
+    BKE_report(op->reports, RPT_ERROR, "Incompatible retained Face Set sampling domain");
+    return OPERATOR_CANCELLED;
+  }
+  const int stride = (master_side - 1) / (side - 1);
+  const auto *retained_disps = coarse ? static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS)) : nullptr;
+  const auto *retained_masks = coarse ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+  if (coarse && (!retained_disps || ccg.dirty.masks || ccg.dirty.hidden ||
+                 !bke::facesets_visibility_rc2::layout(mesh, mmd))) {
+    BKE_report(op->reports, RPT_ERROR, "Retained protection unavailable; no boundary write");
+    return OPERATOR_CANCELLED;
+  }
+  Array<bool> protected_grids(coarse ? ccg.grids_num : 0, false);
+  if (coarse) {
+    for (const int grid : IndexRange(ccg.grids_num)) {
+      protected_grids[grid] = bke::facesets_visibility_rc2::retained_grid_protected(
+          retained_disps[grid], retained_masks ? &retained_masks[grid] : nullptr, mmd.totlvl);
+    }
   }
   if (curvature && ccg.normals.size() != int64_t(ccg.grids_num) * area) {
     BKE_report(op->reports, RPT_ERROR, "HR curvature expansion requires current CCG normals");
@@ -2374,16 +2401,27 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
     return OPERATOR_CANCELLED;
   }
   const auto visible = [&](const int grid, const int i) {
-    return modify_hidden || ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i];
+    return (!coarse || !protected_grids[grid]) &&
+           (modify_hidden || ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i]);
   };
   const auto id_at = [&](const int grid, const int i) {
     const auto &stored = mmd.sculpt_face_set_grids[grid];
-    return stored.ids ? stored.ids[i] : stored.uniform_id;
+    const int p = (i / side) * stride * master_side + (i % side) * stride;
+    return stored.ids ? stored.ids[p] : stored.uniform_id;
   };
   /* Bound estimated staging + dense Undo ID payload. This is not a
    * process-RAM guarantee; allocator and other Undo overhead are separate. */
   constexpr int64_t budget = int64_t(512) * 1024 * 1024;
   const int64_t grid_bytes = int64_t(area) * sizeof(int);
+  const int64_t master_grid_bytes = int64_t(master_area) * sizeof(int);
+  const auto initialize_stage = [&](int *dst, const int grid) {
+    const auto &old = mmd.sculpt_face_set_grids[grid];
+    if (!old.ids) { std::fill_n(dst, area, old.uniform_id); }
+    else if (!coarse) { std::copy_n(old.ids, area, dst); }
+    else {
+      for (const int i : IndexRange(area)) { dst[i] = id_at(grid, i); }
+    }
+  };
   const auto can_cross = [&](const int grid, const int i, const int other, const int j) {
     if (!curvature) { return true; }
     const float dot = math::dot(ccg.normals[int64_t(grid) * area + i],
@@ -2466,8 +2504,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           stage = std::make_unique<RC10GridStage>();
           stage->corner = grid;
           stage->ids = MEM_new_array_uninitialized<int>(area, "V17 staged Face Set grid");
-          if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
-          else { std::fill_n(stage->ids, area, old.uniform_id); }
+          initialize_stage(stage->ids, grid);
         }
         stage->ids[i] = replacement;
         if (use_frontier &&
@@ -2593,9 +2630,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
         auto stage = std::make_unique<RC10GridStage>();
         stage->corner = grid;
         stage->ids = MEM_new_array_uninitialized<int>(area, "T09 staged Face Set boundary");
-        const auto &old = mmd.sculpt_face_set_grids[grid];
-        if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
-        else { std::fill_n(stage->ids, area, old.uniform_id); }
+        initialize_stage(stage->ids, grid);
         stage_index = int(staged.size());
         stage_by_grid[grid] = stage_index;
         changed_grids[grid] = true;
@@ -2624,9 +2659,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           auto stage = std::make_unique<RC10GridStage>();
           stage->corner = other;
           stage->ids = MEM_new_array_uninitialized<int>(area, "V17 expanded Face Set grid");
-          const auto &old = mmd.sculpt_face_set_grids[other];
-          if (old.ids) { std::copy_n(old.ids, area, stage->ids); }
-          else { std::fill_n(stage->ids, area, old.uniform_id); }
+          initialize_stage(stage->ids, other);
           stage_index = int(staged.size());
           stage_by_grid[other] = stage_index;
           changed_grids[other] = true;
@@ -2668,10 +2701,10 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
    * capture Undo or invalidate its draw cache for a net no-op. */
   if (steps > 1) {
     staged.erase(std::remove_if(staged.begin(), staged.end(), [&](const auto &stage) {
-      const auto &old = mmd.sculpt_face_set_grids[stage->corner];
-      const bool same = old.ids ? std::equal(stage->ids, stage->ids + area, old.ids) :
-          std::all_of(stage->ids, stage->ids + area,
-                      [&](const int id) { return id == old.uniform_id; });
+      bool same = true;
+      for (const int i : IndexRange(area)) {
+        if (stage->ids[i] != id_at(stage->corner, i)) { same = false; break; }
+      }
       if (same) { changed_grids[stage->corner] = false; }
       return same;
     }), staged.end());
@@ -2696,9 +2729,31 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
       }, exec_mode::grain_size(1));
   int64_t undo_grids = 0;
   affected.foreach_index([&](const int node) { undo_grids += leaves[node].grids().size(); });
-  if (affected.is_empty() || (int64_t(staged.size()) + undo_grids) * grid_bytes > budget) {
+  if (affected.is_empty() ||
+      (int64_t(staged.size()) + undo_grids) * master_grid_bytes +
+          (coarse ? grid_bytes : 0) > budget) {
     BKE_report(op->reports, RPT_ERROR, "HR boundary edit estimated staging and Undo budget exceeded; no changes made");
     return OPERATOR_CANCELLED;
+  }
+  /* Lift each coarse decision to the retained point domain before any Undo
+   * or live write. Replace only the original category inside its footprint. */
+  if (coarse) {
+    for (auto &stage : staged) {
+      const auto &old = mmd.sculpt_face_set_grids[stage->corner];
+      int *fine = MEM_new_array_uninitialized<int>(master_area, "T09 retained boundary stage");
+      for (const int y : IndexRange(master_side)) {
+        const int sy = std::min((y + stride / 2) / stride, side - 1);
+        for (const int x : IndexRange(master_side)) {
+          const int sx = std::min((x + stride / 2) / stride, side - 1);
+          const int i = sy * side + sx, p = y * master_side + x;
+          const int source = id_at(stage->corner, i);
+          const int value = old.ids ? old.ids[p] : old.uniform_id;
+          fine[p] = value == source ? stage->ids[i] : value;
+        }
+      }
+      MEM_SAFE_DELETE(stage->ids);
+      stage->ids = fine;
+    }
   }
   const int node_count = tree.nodes_num();
   undo::push_begin(*CTX_data_scene(C), object, op);
@@ -2706,7 +2761,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   for (auto &stage : staged) {
     auto &stored = mmd.sculpt_face_set_grids[stage->corner];
     const int first = stage->ids[0];
-    const bool uniform = std::all_of(stage->ids, stage->ids + area,
+    const bool uniform = std::all_of(stage->ids, stage->ids + master_area,
                                      [&](const int id) { return id == first; });
     MEM_SAFE_DELETE(stored.ids);
     if (uniform) {
@@ -2716,7 +2771,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
     else {
       stored.ids = stage->ids;
       stage->ids = nullptr;
-      stored.totid = area;
+      stored.totid = master_area;
     }
   }
   tree.tag_face_sets_changed(affected);
