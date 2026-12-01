@@ -714,6 +714,7 @@ int main()
   assert(facesets_v17_smooth_id(2,2,nullptr,0)==2);
   assert(facesets_v17_smooth_id(0,2,nullptr,0)==0);
   constexpr int area = 65*65;
+  const int allocations_before_snapshot = Allocation::allocations;
   Grid live[3];
   live[1].ids = Allocation::allocate(area);
   live[1].totid = area;
@@ -723,7 +724,7 @@ int main()
     Snapshot snapshot;
     snapshot.grids.resize(3);
     for (int i=0;i<3;++i) snapshot.capture(i,live[i]);
-    assert(Allocation::allocations==2); // One live dense + one dense snapshot.
+    assert(Allocation::allocations - allocations_before_snapshot == 2); // One live dense + one dense snapshot.
     assert(snapshot.grids[0].ids==nullptr && snapshot.grids[2].ids==nullptr);
     const auto captured = snapshot.memory_bytes();
     live[0].ids = Allocation::allocate(area);
