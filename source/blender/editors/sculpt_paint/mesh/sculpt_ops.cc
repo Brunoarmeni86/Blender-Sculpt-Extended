@@ -4226,6 +4226,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_face_sets_from_base);
   WM_operatortype_append(face_set::SCULPT_OT_face_set_change_visibility); /* HR tools V02 */
   WM_operatortype_append(face_set::SCULPT_OT_multires_face_sets_hr_pick);
+  WM_operatortype_append(face_set::SCULPT_OT_multires_face_sets_hr_boundary_drag);
   WM_operatortype_append(face_set::SCULPT_OT_multires_face_sets_hr_mask);
   WM_operatortype_append(face_set::SCULPT_OT_multires_face_sets_hr_state);
   WM_operatortype_append(face_set::SCULPT_OT_multires_hr_extract_v05);
