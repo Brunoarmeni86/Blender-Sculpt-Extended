@@ -9005,6 +9005,15 @@ static wmOperatorStatus sculpt_brush_stroke_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
+  /* Scripted/replayed strokes bypass invoke(), which normally materializes
+   * the mask before the first dab. Prepare it before constructing the
+   * stroke cache or opening its undo transaction. */
+  if (paint_object && paint_brush && brush_type_is_mask(paint_brush->sculpt_brush_type)) {
+    MultiresModifierData *mmd = BKE_sculpt_multires_active(CTX_data_scene(C), paint_object);
+    BKE_sculpt_mask_layers_ensure(
+        CTX_data_depsgraph_pointer(C), CTX_data_main(C), paint_object, mmd);
+  }
+
   const bool non_geometric_brush = sculpt_face_sets_skips_geometry_rec(C, *op) ||
                                    sculpt_mask_skips_geometry_rec(C, *op) ||
       (color::polypaint_blur_v01_enabled() && sculpt_polypaint_skips_geometry_rec(C));
