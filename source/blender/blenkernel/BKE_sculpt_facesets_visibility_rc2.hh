@@ -264,8 +264,12 @@ inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const Subdi
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   if (mode!=0) {
     for (int c=0;c<mesh.corners_num;c++) {
+      if (mode==1 || mode==2) {
+        set_valid_bits(grids[c].hidden,grids[c].totdisp,mode==2);
+        continue;
+      }
       for (int i=0;i<grids[c].totdisp;i++) {
-        const bool value=mode==2 || (mode==3 && !BLI_BITMAP_TEST_BOOL(grids[c].hidden,i));
+        const bool value=mode==3 && !BLI_BITMAP_TEST_BOOL(grids[c].hidden,i);
         BLI_BITMAP_SET(grids[c].hidden,i,value);
       }
     }
