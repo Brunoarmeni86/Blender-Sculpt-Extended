@@ -111,9 +111,10 @@ inline std::vector<Vec3> geometry_target(const h::Patch& s, Action action,
  Material material, const std::vector<double>& native_deposit,
  const std::vector<double>& compaction, Vec3 axis, Vec3 center,
  double dose_length,double pressure,double transport_radius=0,
- const std::vector<double>* exposure=nullptr,h::GeodesicCache* cache=nullptr) {
+ const std::vector<double>* exposure=nullptr,h::GeodesicCache* cache=nullptr,
+ const std::vector<Response>* integrated_response=nullptr) {
  const auto n=s.p.size();
- if(native_deposit.size()!=n||compaction.size()!=n||(exposure&&exposure->size()!=n)||
+ if(native_deposit.size()!=n||compaction.size()!=n||(exposure&&exposure->size()!=n)||(integrated_response&&integrated_response->size()!=n)||
  !std::isfinite(h::norm(axis))||!std::isfinite(h::norm(center)))
   throw std::invalid_argument("artistic patch inputs");
  axis=h::unit(axis);
@@ -124,8 +125,9 @@ inline std::vector<Vec3> geometry_target(const h::Patch& s, Action action,
   const auto normal=s.normal[i];
   const auto tangent=axis-normal*h::dot(axis,normal);
   const double local_dose=exposure?(*exposure)[i]:dose_length*s.weight[i];
-  auto t=target(action,material,{native_deposit[i],local_dose,
-                                 pressure,compaction[i],std::abs(h::dot(axis,h::unit(tangent)))});
+  const Intent intent{native_deposit[i],local_dose,pressure,compaction[i],
+                      std::abs(h::dot(axis,h::unit(tangent)))};
+  auto t=integrated_response?target_from_response(tool_profile(action),profile(material),intent,(*integrated_response)[i]):target(action,material,intent);
   if(dose_length>0)transport_drive[i]=t.transport/dose_length;
   auto radial=center-s.p[i];radial=radial-normal*h::dot(radial,normal);
   auto inward=action==Action::Compress&&h::dot(axis,normal)>0?axis:normal;
