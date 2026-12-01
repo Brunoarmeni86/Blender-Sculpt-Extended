@@ -101,3 +101,38 @@ assert set(limited).issubset(set(expand_two))
 smooth = extracted_signature("SMOOTH_BOUNDARY_HR")
 assert smooth
 print("HR_EXPAND_SMOOTH_PASS", len(expand_one), len(expand_two), len(limited), len(smooth), flush=True)
+
+
+# T03 native persistence probe: compare extracted HR geometry and category
+# across a real blend roundtrip. This is not a fault-injection rollback test.
+import os
+import tempfile
+
+def persistence_signature():
+    ob = bpy.context.object
+    assert bpy.ops.sculpt.multires_hr_extract_v05(
+        "EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
+    mesh = bpy.context.object.data
+    ids = mesh.attributes[".sculpt_face_set"]
+    return tuple(sorted(
+        (ids.data[face.index].value,
+         tuple(sorted(tuple(round(float(c), 6) for c in mesh.vertices[v].co)
+                      for v in face.vertices)))
+        for face in mesh.polygons))
+
+source = fixture()
+assert bpy.ops.sculpt.face_set_edit(
+    "EXEC_DEFAULT", True, mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+base_before = tuple(tuple(v.co) for v in source.data.vertices)
+with tempfile.TemporaryDirectory(prefix="t03_native_") as folder:
+    path = os.path.join(folder, "persistence.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    expected = persistence_signature()
+    assert expected
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert tuple(tuple(v.co) for v in bpy.context.object.data.vertices) == base_before
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+print("T03_NATIVE_FACESET_PERSISTENCE_PASS", flush=True)
