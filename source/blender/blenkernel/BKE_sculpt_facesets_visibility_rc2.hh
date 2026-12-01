@@ -187,7 +187,13 @@ inline bool any_hidden(const Mesh &mesh,const MultiresModifierData &mmd)
   const auto *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
   for (int c=0;c<mesh.corners_num;c++) {
     if (!grids[c].hidden) { continue; }
-    for (int i=0;i<grids[c].totdisp;i++) {
+    /* Ignore padding bits: older files may contain nonzero unused bits. */
+    const int word_bits = int(sizeof(BLI_bitmap) * 8);
+    const int full_words = grids[c].totdisp / word_bits;
+    for (int w=0;w<full_words;w++) {
+      if (grids[c].hidden[w] != 0) { return true; }
+    }
+    for (int i=full_words*word_bits;i<grids[c].totdisp;i++) {
       if (BLI_BITMAP_TEST_BOOL(grids[c].hidden,i)) { return true; }
     }
   }
