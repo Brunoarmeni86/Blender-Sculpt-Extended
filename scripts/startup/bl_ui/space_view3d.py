@@ -4152,6 +4152,13 @@ class VIEW3D_MT_face_sets(Menu):
                     props.mode = mode
                     props.active_face_set = context.scene.facesets_rc2_id
                     props.boundary_steps = 4
+                drag_row = layout.column()
+                drag_row.operator_context = 'INVOKE_REGION_WIN'
+                for mode, label in (('GROW', "Drag Grow HR Face Set"),
+                                    ('SHRINK', "Drag Shrink HR Face Set"),
+                                    ('SMOOTH_BOUNDARY_HR', "Drag Smooth HR Face Set")):
+                    props = drag_row.operator("sculpt.multires_face_sets_hr_boundary_drag", text=label)
+                    props.mode = mode
                 layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
                 visibility_row = layout.column()
                 visibility_row.operator_context = 'EXEC_DEFAULT'
