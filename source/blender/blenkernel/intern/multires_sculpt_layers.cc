@@ -2979,18 +2979,6 @@ bool bind_initialized_corner_grids(MultiresModifierData &mmd, const Mesh &mesh)
 
 /* BMesh owns native Multires interpolation. Keep valid results, even when no Sculpt Layer
  * identity can be recovered. New layer deltas and native base displacement are independent. */
-static bool initialize_missing_base_grid(MDisps &grid, const int level, const int area)
-{
-  if (grid.disps && grid.level == level && grid.totdisp == area) {
-    return false;
-  }
-  MEM_SAFE_DELETE(grid.disps);
-  MEM_SAFE_DELETE(grid.hidden);
-  grid.level = level;
-  grid.totdisp = area;
-  grid.disps = MEM_new_array_zeroed<float[3]>(area, "new multires base corner");
-  return true;
-}
 
 bool remap_after_topology_edit(MultiresModifierData &mmd,
                               Mesh &mesh,
@@ -3363,6 +3351,35 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
     return false;
   }
+  /* Allocate new base displacement payloads and output bits before moving
+   * any companion ownership. On rejection the staged buffers are released. */
+  struct StagedBaseGrids {
+    Array<float (*)[3]> buffers;
+    explicit StagedBaseGrids(const int count) : buffers(count, nullptr) {}
+    ~StagedBaseGrids()
+    {
+      for (auto *buffer : buffers) {
+        if (buffer) {
+          MEM_delete(buffer);
+        }
+      }
+    }
+  } staged_base(mesh.corners_num);
+  BitVector<> staged_reset(r_reset_corners ? mesh.corners_num : 0, false);
+  for (const int corner : new_to_old.index_range()) {
+    if (new_to_old[corner] >= 0) {
+      continue;
+    }
+    const MDisps &grid = base[corner];
+    if (grid.disps && grid.level == mmd.totlvl && grid.totdisp == area) {
+      continue;
+    }
+    staged_base.buffers[corner] = MEM_new_array_zeroed<float[3]>(
+        area, "staged new multires base corner");
+    if (r_reset_corners) {
+      staged_reset[corner].set();
+    }
+  }
   if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
     published_ids.finish();
     published_previous.finish();
@@ -3373,19 +3390,20 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     }
     return false;
   }
-  if (r_reset_corners) {
-    r_reset_corners->clear();
-    r_reset_corners->resize(mesh.corners_num, false);
-  }
-  for (const int new_corner : new_to_old.index_range()) {
-    if (new_to_old[new_corner] >= 0) {
+  for (const int corner : new_to_old.index_range()) {
+    if (!staged_base.buffers[corner]) {
       continue;
     }
-    MDisps &grid = base[new_corner];
-    const bool initialized = initialize_missing_base_grid(grid, mmd.totlvl, area);
-    if (r_reset_corners && initialized) {
-      (*r_reset_corners)[new_corner].set();
-    }
+    MDisps &grid = base[corner];
+    MEM_SAFE_DELETE(grid.disps);
+    MEM_SAFE_DELETE(grid.hidden);
+    grid.level = mmd.totlvl;
+    grid.totdisp = area;
+    grid.disps = staged_base.buffers[corner];
+    staged_base.buffers[corner] = nullptr;
+  }
+  if (r_reset_corners) {
+    *r_reset_corners = std::move(staged_reset);
   }
 
   corner_id_counter_set(mesh, next_id);
