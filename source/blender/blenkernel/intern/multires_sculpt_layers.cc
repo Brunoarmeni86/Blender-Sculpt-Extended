@@ -518,7 +518,7 @@ void base_ensure_vertex_ids(Mesh &mesh)
   }
   SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
       vertex_id_attribute, AttrDomain::Point);
-  if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+  if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
     if (ids) {
       ids.finish();
     }
@@ -675,7 +675,7 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
   if (reindex) {
     SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
         vertex_id_attribute, AttrDomain::Point);
-    if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+    if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
       if (ids) {
         ids.finish();
       }
@@ -3213,7 +3213,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (reindex_base) {
       SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
           vertex_id_attribute, AttrDomain::Point);
-      if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+      if (!multires_transaction::writer_valid(bool(ids), ids.domain == AttrDomain::Point, ids.span.size(), mesh.verts_num)) {
         if (ids) {
           ids.finish();
         }
@@ -3316,8 +3316,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (reindex_base) {
     base_ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
         vertex_id_attribute, AttrDomain::Point);
-    if (!base_ids || base_ids.domain != AttrDomain::Point ||
-        base_ids.span.size() != mesh.verts_num)
+    if (!multires_transaction::writer_valid(bool(base_ids), base_ids.domain == AttrDomain::Point, base_ids.span.size(), mesh.verts_num))
     {
       if (base_ids) {
         base_ids.finish();
