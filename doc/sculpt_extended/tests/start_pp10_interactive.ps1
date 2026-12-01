@@ -177,6 +177,7 @@ try {
         }
         if ($DenseFaceSetSmoke) {
             if (!$output.Contains('T09_DENSE_FACESET_PASS') -or
+                !$output.Contains('T09_DENSE_FACESET_GESTURES_PASS') -or
                 $output -notmatch 'route=HR[^\r\n]*changed_master_grids=[1-9][0-9]*' -or
                 $output -notmatch '\[FACESETS_GESTURE_T09\][^\r\n]*captured=[1-9][0-9]*') {
                 throw "Dense Face Set smoke missing native HR stroke or gesture proof; logs: $dir"
