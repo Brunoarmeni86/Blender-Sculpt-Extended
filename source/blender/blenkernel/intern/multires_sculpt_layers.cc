@@ -3169,11 +3169,18 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
       return false;
     }
+    /* Stage legacy binding before publishing base deltas, even on identity remaps. */
+    const bool needs_binding = !mmd.sculpt_corner_ids;
+    int *binding = nullptr;
+    if (needs_binding && !storage_ids.is_empty()) {
+      binding = MEM_new_array<int>(storage_ids.size(), "Multires identity corner binding");
+      std::copy(storage_ids.begin(), storage_ids.end(), binding);
+    }
     publish_base_topology_remap(mesh, base_plan, reindex_base);
-    /* Explicit legacy migration and canonical defaults acquire a serialized
-     * binding even when no payload needs to move. */
-    if (!mmd.sculpt_corner_ids) {
-      corner_storage_binding_set(mmd, storage_ids);
+    if (needs_binding) {
+      corner_storage_binding_clear(mmd);
+      mmd.sculpt_corner_ids = binding;
+      mmd.sculpt_corner_ids_num = int(storage_ids.size());
     }
     if (r_reset_corners) {
       r_reset_corners->clear();
