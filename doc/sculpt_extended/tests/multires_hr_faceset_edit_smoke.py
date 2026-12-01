@@ -136,3 +136,36 @@ with tempfile.TemporaryDirectory(prefix="t03_native_") as folder:
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     assert persistence_signature() == expected
 print("T03_NATIVE_FACESET_PERSISTENCE_PASS", flush=True)
+
+
+# T03: identity topology roundtrip with simultaneous base color and HR categories.
+# This probes an actual Edit Mode roundtrip, not a destructive topology remap.
+source = fixture()
+assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+mesh = source.data
+color = mesh.color_attributes.new(name="T03ProbeColor", type="FLOAT_COLOR", domain="POINT")
+for i, item in enumerate(color.data):
+    item.color = (i / 8.0, 0.25, 0.75, 1.0)
+
+def base_payload_signature(ob):
+    me = ob.data
+    return (tuple(tuple(v.co) for v in me.vertices),
+            tuple(tuple(p.vertices) for p in me.polygons),
+            tuple(tuple(v.color) for v in me.color_attributes["T03ProbeColor"].data),
+            tuple(v.value for v in me.attributes[".sculpt_face_set"].data))
+
+before = base_payload_signature(source)
+with tempfile.TemporaryDirectory(prefix="t03_edit_roundtrip_") as folder:
+    path = os.path.join(folder, "before.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    expected = persistence_signature()
+    assert expected
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    assert base_payload_signature(bpy.context.object) == before
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+print("T03_NATIVE_EDIT_IDENTITY_PAYLOAD_PASS", flush=True)
