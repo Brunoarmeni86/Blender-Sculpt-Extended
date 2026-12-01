@@ -8,6 +8,10 @@
  */
 #include "paint_hide.hh"
 
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
 #include "MEM_guardedalloc.h"
 
 #include "BLI_array_utils.hh"
@@ -73,7 +77,25 @@ static bool rc4_prepare(Depsgraph &depsgraph,Object &object,const IndexMask &nod
 }
 static void rc4_finish(Object &object,const int mode=0)
 {
-  if (!rc4_supported(object)) { return; }
+  if (!rc4_supported(object)) {
+    /* Legacy HR visibility is also a persistent domain. Publish completed
+     * native Hide/Show operations at the retained level before Undo closes,
+     * rather than waiting for a later unrelated geometry commit. */
+    const char *legacy = std::getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
+    SculptSession *ss = object.runtime->sculpt_session;
+    if (legacy && std::strcmp(legacy, "1") == 0 &&
+        !bke::facesets_visibility_rc2::enabled() && ss && ss->subdiv_ccg &&
+        ss->multires_modifier && ss->subdiv_ccg->dirty.hidden &&
+        ss->subdiv_ccg->level == ss->multires_modifier->totlvl) {
+      if (!multires_flush_visibility_for_extract(object)) {
+        std::fprintf(stderr, "[MULTIRES_HIDE_V18] master flush deferred; pending edits retained\n");
+      }
+      else {
+        std::printf("[MULTIRES_HIDE_V18] exact_level_master_published mode=%d\n", mode);
+      }
+    }
+    return;
+  }
   Mesh &mesh=*id_cast<Mesh *>(object.data);
   const auto *mmd=bke::facesets_visibility_rc2::modifier(object);
   SubdivCCG *ccg=object.runtime->sculpt_session->subdiv_ccg;
