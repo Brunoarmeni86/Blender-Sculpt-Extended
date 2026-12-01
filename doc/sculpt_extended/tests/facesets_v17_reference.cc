@@ -60,6 +60,19 @@ static void test_quad_domain_v18()
       }
     }
   }
+  for (int level = 1; level <= 13; ++level) {
+    const int n = md::side(level);
+    assert(md::color_descriptor_valid(level, level, n * n, true));
+    assert(md::color_descriptor_valid(level, 0, 0, false));
+    assert(md::color_descriptor_valid(level, level, 0, false));
+    assert(!md::color_descriptor_valid(level, level, n * n - 1, true));
+    assert(!md::color_descriptor_valid(level, level + 1, n * n, true));
+    assert(!md::color_descriptor_valid(level, level, 1, false));
+    assert(!md::color_descriptor_valid(level, level + 1, 0, false));
+  }
+  assert(!md::color_descriptor_valid(0, 0, 0, false));
+  assert(!md::color_descriptor_valid(14, 14, 0, true));
+  std::printf("MULTIRES_COLOR_DESCRIPTOR_PASS cases=93\n");
   std::printf("MULTIRES_SHARED_DOMAIN_PASS levels=8\n");
   using namespace blender::bke::facesets_quad_v18;
   int level_pairs = 0;
