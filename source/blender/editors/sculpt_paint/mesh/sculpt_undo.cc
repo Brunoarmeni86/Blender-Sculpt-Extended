@@ -1345,12 +1345,13 @@ static void restore_mask_grids(Object &object, Node &unode, const MutableSpan<bo
   modified_grids.fill_indices(unode.grids.as_span(), true);
 }
 
-bool capture_facesets_visibility(Mesh &mesh,const MultiresModifierData &mmd)
+bool capture_facesets_visibility(Mesh &mesh,const MultiresModifierData &mmd,
+                                 const int mode,const int id)
 {
   StepData *data=get_step_data();
   if (!data || !ELEM(data->type,Type::None,Type::HideVert,Type::HideFace) || data->facesets_visibility) { return false; }
   auto saved=std::make_unique<bke::facesets_visibility_rc2::Snapshot>();
-  if (!saved->prepare(mesh,mmd)) { return false; }
+  if (!saved->prepare(mesh,mmd,mode,id)) { return false; }
   data->facesets_visibility=std::move(saved);
   return true;
 }
