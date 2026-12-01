@@ -1252,6 +1252,10 @@ static void restore_mask_master(Object &object, Node &unode)
   if (grids.is_empty()) { return; }
   const int area = unode.mask_master_side * unode.mask_master_side;
   if (unode.mask_master.size() != int64_t(grids.size()) * area) { return; }
+  /* Validate the complete sparse index set before acquiring or changing any grid. */
+  for (const int grid : grids) {
+    if (grid < 0 || grid >= mesh.corners_num) { return; }
+  }
   auto *stored = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   if (!stored) {
@@ -1260,7 +1264,6 @@ static void restore_mask_master(Object &object, Node &unode)
   }
   if (!stored) { return; }
   for (const int i : grids.index_range()) {
-    if (grids[i] < 0 || grids[i] >= mesh.corners_num) { return; }
     auto &grid = stored[grids[i]];
     if (!grid.data || grid.level != unode.mask_master_level) {
       MEM_SAFE_DELETE(grid.data);
