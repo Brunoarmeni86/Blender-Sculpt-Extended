@@ -35,6 +35,7 @@
 #include "BKE_multires_corner_orientation.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_domain.hh"
+#include "BKE_sculpt_facesets_quad_edit_v18.hh"
 #include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
@@ -1826,6 +1827,64 @@ int faceset_next_available_id(const MultiresModifierData &mmd, const int base_ne
   return maximum == INT_MAX ? 0 : maximum + 1;
 }
 
+/* Diagnostic bridge: exercise the exact live brush selection and quad writer
+ * against temporary cell storage. Never publish it to the DNA point master.
+ * Mixed point data cannot be losslessly imported and is deliberately refused.
+ * Retained Hide/Mask and the full native undo lifecycle are not enabled here. */
+static void faceset_quad_write_shadow(const MultiresModifierData &mmd,
+                                       const int corner,
+                                       const int paint_side,
+                                       const Span<float> factors,
+                                       const float threshold,
+                                       const int id)
+{
+  const char *enabled = BLI_getenv("BLENDER_MULTIRES_FACESETS_QUAD_WRITE_SHADOW_V18");
+  if (!enabled || std::strcmp(enabled, "1") != 0) { return; }
+  namespace quad = blender::bke::facesets_quad_v18;
+  const int master_side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
+  if (!quad::supported_side(master_side) || !quad::supported_side(paint_side) ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mmd.sculpt_face_set_grids_num ||
+      mmd.sculpt_corner_ids[corner] <= 0) { return; }
+  const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
+  quad::QuadGrid imported;
+  if (quad::import_uniform_cells(master_side, grid.ids, grid.totid,
+                                 grid.uniform_id, imported) != quad::LegacyImportResult::Converted) {
+    return;
+  }
+  std::vector<quad::QuadFootprint> cells;
+  for (int y = 0; y < paint_side - 1; ++y) {
+    for (int x = 0; x < paint_side - 1; ++x) {
+      if (quad::cell_selected(factors.data(), int(factors.size()), paint_side, x, y, threshold)) {
+        cells.push_back({x, y, 1});
+      }
+    }
+  }
+  if (cells.empty()) { return; }
+  const int count = (master_side - 1) * (master_side - 1);
+  imported.ids.assign(count, imported.uniform_id);
+  std::vector<quad::QuadGrid> live{imported};
+  std::vector<quad::GridDelta> staged{{0, imported}};
+  const auto result = quad::write_live_batch(1, staged[0].replacement.ids.data(), count,
+                                             master_side, paint_side, cells.data(),
+                                             int(cells.size()), id);
+  if (result != quad::QuadWriteResult::Changed) { return; }
+  std::vector<quad::SparseCellDelta> delta;
+  const std::vector<int> binding{mmd.sculpt_corner_ids[corner]};
+  const bool captured = quad::stage_sparse_cell_undo(
+      live, staged, size_t(count) * sizeof(quad::SparseCellDelta), delta);
+  const auto after = staged[0].replacement.ids;
+  bool passed = false;
+  if (captured) {
+    quad::exchange_edits(live, staged);
+    passed = quad::exchange_sparse_cells_bound(live, delta, binding, binding) &&
+             live[0].ids == imported.ids &&
+             quad::exchange_sparse_cells_bound(live, delta, binding, binding) &&
+             live[0].ids == after;
+  }
+  std::fprintf(stderr, "[FACESETS_QUAD_SHADOW_V18] grid=%d cells=%zu undo=%zu result=%s\n",
+               corner, cells.size(), delta.size(), passed ? "PASS" : "FAIL");
+}
+
 bool faceset_paint_grid(MultiresModifierData &mmd,
                        const int corner,
                        const int paint_side,
@@ -1851,6 +1910,7 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   {
     return false;
   }
+  faceset_quad_write_shadow(mmd, corner, paint_side, factors, threshold, id);
   if (!grid.ids && grid.uniform_id == id) {
     return false;
   }
