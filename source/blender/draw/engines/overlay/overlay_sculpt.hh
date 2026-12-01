@@ -10,7 +10,7 @@
 
 #include <cstdlib>
 
-#include "GPU_platform.hh"
+#include "GPU_context.hh"
 
 #include "DNA_modifier_types.h" /* FACESETS_HR_DISPLAY_V04: master is an overlay source. */
 
