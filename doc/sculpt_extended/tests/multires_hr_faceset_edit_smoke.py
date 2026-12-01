@@ -169,3 +169,53 @@ with tempfile.TemporaryDirectory(prefix="t03_edit_roundtrip_") as folder:
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     assert persistence_signature() == expected
 print("T03_NATIVE_EDIT_IDENTITY_PAYLOAD_PASS", flush=True)
+
+
+# T03 nonidentity probe: append a disconnected quad, then remove it.
+# Existing surface geometry should not change. Base color is not HR Polypaint.
+import bmesh
+assert bpy.ops.wm.read_factory_settings(use_empty=True) == {"FINISHED"}
+source = fixture()
+assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode="GROW", active_face_set=2) == {"FINISHED"}
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+color = source.data.color_attributes.new(name="T03ProbeColor", type="FLOAT_COLOR", domain="POINT")
+for i, item in enumerate(color.data):
+    item.color = (i / 8.0, 0.25, 0.75, 1.0)
+before = base_payload_signature(source)
+with tempfile.TemporaryDirectory(prefix="t03_nonidentity_") as folder:
+    path = os.path.join(folder, "before.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    expected = persistence_signature()
+    assert expected
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    verts = [bm.verts.new(co) for co in ((10,0,0),(11,0,0),(11,1,0),(10,1,0))]
+    face = bm.faces.new(verts)
+    layer = bm.faces.layers.int.get(".sculpt_face_set")
+    assert layer is not None
+    face[layer] = 99
+    bmesh.update_edit_mesh(bpy.context.object.data, destructive=True)
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    after = base_payload_signature(bpy.context.object)
+    assert len(after[0]) == len(before[0]) + 4
+    assert len(after[1]) == len(before[1]) + 1
+    assert tuple(part[:len(old)] for part, old in zip(after, before)) == before
+    added_path = os.path.join(folder, "added.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=added_path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+    print("T03_NATIVE_TOPOLOGY_ADD_PASS", flush=True)
+    assert bpy.ops.wm.open_mainfile(filepath=added_path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    added = [v for v in bm.verts if v.co.x > 9]
+    assert len(added) == 4
+    bmesh.ops.delete(bm, geom=added, context="VERTS")
+    bmesh.update_edit_mesh(bpy.context.object.data, destructive=True)
+    assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+    assert base_payload_signature(bpy.context.object) == before
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+    print("T03_NATIVE_TOPOLOGY_REMOVE_PASS", flush=True)
