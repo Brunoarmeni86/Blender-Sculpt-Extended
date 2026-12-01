@@ -62,3 +62,12 @@ Code commit `bdcaab9ff78eae42936724ccb1473e49dca4c9db`. Acquire and validate Poi
 ### E13e.1 — writer rejection reference matrix
 
 Commit `083f436a6306`: 64 model cases (54 rejected, 10 accepted), including empty topology and optional L0 writer. Run 46618930328: seven jobs successful; Linux/Windows and all three sanitizer logs explicitly report the new marker. E13d2b run 46617619245 also 7/7. This model does not exercise native attribute acquisition or prove rollback. Next: share actual validation predicates with native code, audit writer lifetime and allocation side effects, then T04–T08 in order. Keep native quad writer gated.
+
+
+### E13f–E13i checkpoint — 2026-12-01
+
+- Native staging: b5565f799526 (base grids and reset bits), d75f7dd2abba (counter staging, Point rollback, writer short circuit), 17bfc0cf993a (exact metadata preflight, deferred group creation). Reference run 46625699089: 7/7, all five test logs inspected.
+- E13g partial audit: nonidentity rejection finishes acquired Corner writers and discards newly created Point attribute; staged grid and counter buffers have RAII cleanup. Existing attribute acquisition can still cause COW/tagging. Counter group creation and insertion remain late operations; native pointer lifetime, insertion failure and L0/identity paths need further audit. No atomicity claim.
+- E13h fc98d398b1ca: cumulative reference model with five payload families, counter and output bits; seven rejected cases and one publication case. CI pending. This does not execute native mesh writers.
+- Native persistence probe 387fb44f4361 is published but not executed with Blender. Native compilation, real topology edits, fault injection, direct L0/HR displacement/color/Face Set/binding comparison and persistence remain mandatory.
+- E13i checkpoint records partial completion, not T03 acceptance. T04/T05 may be prepared separately but do not integrate or enable quad writer until gates pass. Keep main unchanged.
