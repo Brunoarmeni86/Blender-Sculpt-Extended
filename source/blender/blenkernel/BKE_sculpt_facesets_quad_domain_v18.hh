@@ -16,6 +16,22 @@ inline constexpr bool supported_side(const int side)
   return side >= 2 && side <= 129 && ((side - 1) & (side - 2)) == 0;
 }
 
+/* Duplicated quad layout costs four vertices per cell, independent of
+ * the number of point samples. Compare before allocating any draw buffers. */
+inline constexpr bool quad_layout_fits(const int side,
+                                       const int grids,
+                                       const unsigned long long max_vertices)
+{
+  if (!supported_side(side) || grids <= 0) { return false; }
+  const unsigned long long per_grid = 4ULL * (side - 1) * (side - 1);
+  return static_cast<unsigned long long>(grids) <= max_vertices / per_grid;
+}
+static_assert(quad_layout_fits(65, 6144, 100663296));
+static_assert(!quad_layout_fits(65, 6144, 100663295));
+static_assert(!quad_layout_fits(65, 6144, 16777216));
+static_assert(!quad_layout_fits(4, 1, 100));
+static_assert(!quad_layout_fits(2, 0, 100));
+
 inline constexpr QuadFootprint footprint(const int live_side, const int master_side,
                                          const int x, const int y)
 {
