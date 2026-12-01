@@ -3377,9 +3377,20 @@ static bool hr_boundary_drag_poll(bContext *C)
   const Object &object = *CTX_data_active_object(C);
   if (!hr_edit_v17_requested(object)) { return false; }
   const auto &ss = *object.runtime->sculpt_session;
-  return !ss.cache && !ss.filter_cache &&
-         ss.subdiv_ccg->level == ss.multires_modifier->totlvl &&
-         ss.subdiv_ccg->level == ss.multires_modifier->sculpt_face_set_level;
+  if (ss.cache || ss.filter_cache || !ss.subdiv_ccg || !ss.multires_modifier) {
+    return false;
+  }
+  const int level = ss.subdiv_ccg->level;
+  const auto &mmd = *ss.multires_modifier;
+  if (level == mmd.totlvl && level == mmd.sculpt_face_set_level) { return true; }
+  const char *flag = std::getenv("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09");
+  if (!flag || std::strcmp(flag, "1") != 0 || level < 1 ||
+      level >= mmd.sculpt_face_set_level || mmd.sculpt_face_set_level != mmd.totlvl ||
+      ss.subdiv_ccg->dirty.masks || ss.subdiv_ccg->dirty.hidden) {
+    return false;
+  }
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  return bke::facesets_visibility_rc2::layout(mesh, mmd);
 }
 
 static void hr_boundary_drag_cancel(bContext *C, wmOperator *op)
