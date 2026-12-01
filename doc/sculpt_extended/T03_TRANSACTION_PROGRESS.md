@@ -57,3 +57,8 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 ### E13d2b — L0 writer preflight in nonidentity HR remap
 
 Code commit `bdcaab9ff78eae42936724ccb1473e49dca4c9db`. Acquire and validate Point identity writer before borrowing corner storage and transferring HR grids; finish on explicit rejection paths; populate IDs only after HR remap succeeds, then publish staged base deltas. Remove obsolete destructive publication helper. Attribute creation and later allocations remain outside a proven atomic transaction. Native compilation, writer lifetime, dedicated regressions and runtime remain unverified. Keep quad writer gated. CI pending verification.
+
+
+### E13e.1 — writer rejection reference matrix
+
+Commit `083f436a6306`: 64 model cases (54 rejected, 10 accepted), including empty topology and optional L0 writer. Run 46618930328: seven jobs successful; Linux/Windows and all three sanitizer logs explicitly report the new marker. E13d2b run 46617619245 also 7/7. This model does not exercise native attribute acquisition or prove rollback. Next: share actual validation predicates with native code, audit writer lifetime and allocation side effects, then T04–T08 in order. Keep native quad writer gated.
