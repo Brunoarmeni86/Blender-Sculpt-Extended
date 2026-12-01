@@ -3675,6 +3675,14 @@ static bool hr_gesture_prepare(Object &object, wmOperator &op)
     BKE_report(op.reports, RPT_ERROR, "HR Face Set and sculpt levels are incompatible");
     return false;
   }
+  const char *safe_writes = std::getenv("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18");
+  if (safe_writes && std::strcmp(safe_writes, "1") == 0 &&
+      key.level < mmd.sculpt_face_set_level &&
+      (mmd.sculpt_face_set_level != mmd.totlvl || ccg.dirty.masks || ccg.dirty.hidden ||
+       !bke::facesets_visibility_rc2::layout(mesh, mmd))) {
+    BKE_report(op.reports, RPT_ERROR, "Retained Face Set protection unavailable; no gesture write");
+    return false;
+  }
   return true;
 }
 
@@ -3689,6 +3697,19 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const Depsgraph &depsgraph = *gesture_data.vc.depsgraph;
   auto &operation = *reinterpret_cast<FaceSetOperation *>(gesture_data.operation);
+  const char *safe_writes = std::getenv("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18");
+  const bool protect_retained = safe_writes && std::strcmp(safe_writes, "1") == 0 &&
+                                key.level < mmd.sculpt_face_set_level;
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  const auto *retained_disps = protect_retained ? static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS)) : nullptr;
+  const auto *retained_masks = protect_retained ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+  if (protect_retained && (!retained_disps || ccg.dirty.masks || ccg.dirty.hidden ||
+                          mmd.sculpt_face_set_level != mmd.totlvl ||
+                          !bke::facesets_visibility_rc2::layout(mesh, mmd))) {
+    return;
+  }
   struct TLS {
     Vector<float3> positions;
     Vector<float3> normals;
@@ -3730,6 +3751,16 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
           const float dot = math::dot(gesture_data.view_normal, tls.normals[i]);
           if (!std::isfinite(dot) || dot <= 0.0f) {
             factors[i] = 0.0f;
+          }
+        }
+      }
+      if (retained_disps) {
+        for (const int i : grids.index_range()) {
+          const int grid = grids[i];
+          if (bke::facesets_visibility_rc2::retained_grid_protected(
+                  retained_disps[grid], retained_masks ? &retained_masks[grid] : nullptr,
+                  mmd.totlvl)) {
+            factors.slice(bke::ccg::grid_range(key, i)).fill(0.0f);
           }
         }
       }
