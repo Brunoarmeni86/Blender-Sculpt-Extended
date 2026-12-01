@@ -344,4 +344,75 @@ inline bool exchange_edits_bound(std::vector<QuadGrid> &live,
   return exchange_edits_checked(live, delta, 1, 1, budget);
 }
 
+/* Dense-to-dense undo stores changed cells only. Uniform transitions remain
+ * on GridDelta, since they change allocation ownership. The owner must use
+ * one representation per grid and serialize capture/publication/exchange. */
+struct SparseCellDelta {
+  int grid;
+  int cell;
+  int side;
+  int saved_id;
+};
+inline bool stage_sparse_cell_undo(const std::vector<QuadGrid> &live,
+                                  const std::vector<GridDelta> &staged,
+                                  const size_t budget,
+                                  std::vector<SparseCellDelta> &out)
+{
+  std::vector<SparseCellDelta> pending;
+  std::vector<int> seen;
+  seen.reserve(staged.size());
+  for (const GridDelta &entry : staged) {
+    if (entry.grid < 0 || size_t(entry.grid) >= live.size()) { return false; }
+    seen.push_back(entry.grid);
+  }
+  std::sort(seen.begin(), seen.end());
+  if (std::adjacent_find(seen.begin(), seen.end()) != seen.end()) { return false; }
+  for (const GridDelta &entry : staged) {
+    const auto &a = live[entry.grid];
+    const auto &b = entry.replacement;
+    if (!supported_side(a.side) || a.side != b.side || a.ids.empty() || b.ids.empty() ||
+        !storage_descriptor_valid(1, a.view()) || !storage_descriptor_valid(1, b.view())) {
+      return false;
+    }
+    for (size_t i = 0; i < a.ids.size(); ++i) {
+      if (a.ids[i] <= 0 || b.ids[i] <= 0) { return false; }
+      if (a.ids[i] != b.ids[i]) {
+        if (pending.size() >= budget / sizeof(SparseCellDelta)) { return false; }
+        pending.push_back({entry.grid, int(i), a.side, a.ids[i]});
+      }
+    }
+  }
+  std::sort(pending.begin(), pending.end(), [](const auto &a, const auto &b) {
+    return a.grid < b.grid || (a.grid == b.grid && a.cell < b.cell);
+  });
+  out.swap(pending);
+  return true;
+}
+
+/* Validate all addresses and ordering before swapping a single category.
+ * The ordered binding must be captured before the first write. */
+inline bool exchange_sparse_cells_bound(std::vector<QuadGrid> &live,
+                                        std::vector<SparseCellDelta> &delta,
+                                        const std::vector<int> &live_ids,
+                                        const std::vector<int> &saved_ids)
+{
+  if (!ordered_binding_matches(live_ids, saved_ids, live.size())) { return false; }
+  int previous_grid = -1, previous_cell = -1;
+  for (const auto &d : delta) {
+    if (d.grid < 0 || size_t(d.grid) >= live.size() || d.saved_id <= 0 ||
+        d.grid < previous_grid || (d.grid == previous_grid && d.cell <= previous_cell)) {
+      return false;
+    }
+    const auto &g = live[d.grid];
+    if (g.side != d.side || !storage_descriptor_valid(1, g.view()) ||
+        d.cell < 0 || size_t(d.cell) >= g.ids.size() || g.ids[d.cell] <= 0) {
+      return false;
+    }
+    previous_grid = d.grid;
+    previous_cell = d.cell;
+  }
+  for (auto &d : delta) { std::swap(live[d.grid].ids[d.cell], d.saved_id); }
+  return true;
+}
+
 }  // namespace blender::bke::facesets_quad_v18
