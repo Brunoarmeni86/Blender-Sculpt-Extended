@@ -20,11 +20,13 @@ param(
     [switch]$LegacyFaceSetsUndo,
     [switch]$NativeSmoke,
     [switch]$DenseSmoke,
+    [switch]$DenseFaceSetSmoke,
     [switch]$SkipWintab,
     [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
+if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 $dir = Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
@@ -32,6 +34,7 @@ New-Item -ItemType Directory -Path $dir | Out-Null
 $flags = [ordered]@{}
 # Process-local opt-in; the finally block restores the parent environment.
 $flags['BLENDER_TEST_SKIP_WINTAB'] = if ($SkipWintab) { '1' } else { '0' }
+$flags['T09_DENSE_FACESET_PROBE'] = if ($DenseFaceSetSmoke) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -172,7 +175,11 @@ try {
         if (!$output -or !$output.Contains('V17_DENSE_MASK_HIDE_PASS') -or !(Test-Path -LiteralPath (Join-Path $dir 'dense_report.json'))) {
             throw "Dense smoke missing PASS marker or report; logs: $dir"
         }
+        if ($DenseFaceSetSmoke -and !$output.Contains('T09_DENSE_FACESET_PASS')) {
+            throw "Dense Face Set smoke missing PASS marker; logs: $dir"
+        }
         Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
+        if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
     } else {
         $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
         Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
