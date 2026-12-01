@@ -7,6 +7,13 @@ namespace blender::bke::multires_transaction {
 /* Non-owning staging contract. Owners allocate and validate all payloads
  * before seal(); publication must consist exclusively of no-fail exchanges.
  * This object does not itself provide rollback or synchronization. */
+/* Shared preflight for acquired attribute spans; zero-sized spans are valid. */
+constexpr bool writer_valid(const bool acquired, const bool domain_matches,
+                            const std::size_t actual, const std::size_t expected)
+{
+  return acquired && domain_matches && actual == expected;
+}
+
 enum class State { Preparing, Ready, Published, Aborted };
 
 class Plan {
