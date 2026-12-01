@@ -7,6 +7,28 @@
 using namespace sculpt_physics::artistic_v31d1110;
 static void check(bool b){if(!b)std::abort();}
 int main(){
+ for(int m=0;m<9;++m){
+  const auto p=profile(static_cast<Material>(m));
+  const auto full=mean_material_response(p,0.,1.,.3,.7);
+  for(int n:{1,8,32,128,256}){
+   Response sum{};
+   for(int k=0;k<n;++k){
+    auto r=mean_material_response(p,double(k)/n,double(k+1)/n,.3,.7);
+    sum.deposit+=r.deposit/n;sum.transport+=r.transport/n;
+    sum.drag+=r.drag/n;sum.sink+=r.sink/n;
+    sum.elastic_sink+=r.elastic_sink/n;sum.plastic_sink+=r.plastic_sink/n;
+   }
+   check(std::abs(sum.deposit-full.deposit)<1e-12&&
+         std::abs(sum.transport-full.transport)<1e-12&&
+         std::abs(sum.drag-full.drag)<1e-12&&std::abs(sum.sink-full.sink)<1e-12&&
+         std::abs(sum.elastic_sink-full.elastic_sink)<1e-12&&
+         std::abs(sum.plastic_sink-full.plastic_sink)<1e-12);
+  }
+  check(mean_material_response(p,1.,0.,.3,.7).sink==full.sink);
+  check(mean_material_response(p,.5,.5,.3,.7).sink==evaluate(p,.5,.3,.7).sink);
+  check(mean_material_response(p,0.,p.yield,.3,.7).plastic_sink==0.);
+ }
+
  for(int m=0;m<9;++m)for(int a=0;a<8;++a){
   const auto mat=static_cast<Material>(m);
   const auto act=static_cast<Action>(a);
