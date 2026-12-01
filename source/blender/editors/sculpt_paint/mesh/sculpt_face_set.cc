@@ -2317,11 +2317,14 @@ static bool hr_edit_v17_requested(const Object &object)
          !rc10_tools_enabled() && !rc2_visibility_enabled() && hr_tools_have_master(object);
 }
 
+static bool l0_boundary_v17_requested(const Object &object);
+
 static bool rc10_edit_poll(bContext *C)
 {
   if (!sculpt_mode_poll(C)) { return false; }
-  return rc10_tools_enabled() || hr_edit_v17_requested(*CTX_data_active_object(C)) ||
-         base_face_sets_poll(C);
+  const Object &object = *CTX_data_active_object(C);
+  return rc10_tools_enabled() || hr_edit_v17_requested(object) ||
+         l0_boundary_v17_requested(object) || base_face_sets_poll(C);
 }
 
 /* Exact-level synchronous categorical boundary step. Read the original
