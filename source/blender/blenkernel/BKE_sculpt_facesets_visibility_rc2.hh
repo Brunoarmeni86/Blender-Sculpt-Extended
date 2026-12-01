@@ -63,6 +63,20 @@ inline bool legacy_l0_bridge_valid(const Object &object,
          multires_layers::faceset_master_valid(mmd, mesh.corners_num) && layout(mesh,mmd);
 }
 
+/* Return true only if every valid source bit equals value. Padding is ignored. */
+inline bool bitmap_all_value(const BLI_bitmap *bitmap, const int area, const bool value)
+{
+  const int word_bits = int(sizeof(BLI_bitmap) * 8);
+  const int full_words = area / word_bits;
+  const BLI_bitmap expected = value ? ~BLI_bitmap(0) : BLI_bitmap(0);
+  for (int w = 0; w < full_words; ++w) {
+    if (bitmap[w] != expected) { return false; }
+  }
+  for (int i = full_words * word_bits; i < area; ++i) {
+    if (BLI_BITMAP_TEST_BOOL(bitmap, i) != value) { return false; }
+  }
+  return true;
+}
 /* Shared conservative retained protection for lower-level categorical edits.
  * A coarse footprint cannot distinguish fine protected samples. */
 inline bool retained_grid_protected(const MDisps &disps,
@@ -74,9 +88,7 @@ inline bool retained_grid_protected(const MDisps &disps,
     return true;
   }
   if (disps.hidden) {
-    for (int i = 0; i < disps.totdisp; ++i) {
-      if (BLI_BITMAP_TEST_BOOL(disps.hidden, i)) { return true; }
-    }
+    if (!bitmap_all_value(disps.hidden, disps.totdisp, false)) { return true; }
   }
   if (mask) {
     if (!mask->data || mask->level < 1 || mask->level > unsigned(top)) { return true; }
@@ -102,20 +114,6 @@ inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
         for (int i=0;i<grids[c].totdisp;i++) { BLI_BITMAP_ENABLE(grids[c].hidden,i); }
       }
     }
-  }
-  return true;
-}
-/* Return true only if every valid source bit equals value. Padding is ignored. */
-inline bool bitmap_all_value(const BLI_bitmap *bitmap, const int area, const bool value)
-{
-  const int word_bits = int(sizeof(BLI_bitmap) * 8);
-  const int full_words = area / word_bits;
-  const BLI_bitmap expected = value ? ~BLI_bitmap(0) : BLI_bitmap(0);
-  for (int w = 0; w < full_words; ++w) {
-    if (bitmap[w] != expected) { return false; }
-  }
-  for (int i = full_words * word_bits; i < area; ++i) {
-    if (BLI_BITMAP_TEST_BOOL(bitmap, i) != value) { return false; }
   }
   return true;
 }
@@ -218,15 +216,7 @@ inline bool any_hidden(const Mesh &mesh,const MultiresModifierData &mmd)
   const auto *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
   for (int c=0;c<mesh.corners_num;c++) {
     if (!grids[c].hidden) { continue; }
-    /* Ignore padding bits: older files may contain nonzero unused bits. */
-    const int word_bits = int(sizeof(BLI_bitmap) * 8);
-    const int full_words = grids[c].totdisp / word_bits;
-    for (int w=0;w<full_words;w++) {
-      if (grids[c].hidden[w] != 0) { return true; }
-    }
-    for (int i=full_words*word_bits;i<grids[c].totdisp;i++) {
-      if (BLI_BITMAP_TEST_BOOL(grids[c].hidden,i)) { return true; }
-    }
+    if (!bitmap_all_value(grids[c].hidden, grids[c].totdisp, false)) { return true; }
   }
   return false;
 }
