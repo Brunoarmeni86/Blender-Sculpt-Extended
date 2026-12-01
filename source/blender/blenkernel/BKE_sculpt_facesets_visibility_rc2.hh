@@ -257,12 +257,9 @@ inline bool import_legacy_exact(Mesh &mesh,const MultiresModifierData &mmd,const
   const auto coarse=*mesh.attributes().lookup_or_default<bool>(".hide_poly",AttrDomain::Face,false);
   const auto corner_faces=mesh.corner_to_face_map();
   for (int c=0;c<mesh.corners_num;c++) {
-    bool any=false;
-    if (!ccg.grid_hidden.is_empty()) {
-      for (int i=0;i<ccg.grid_area;i++) {
-        if (ccg.grid_hidden[c][i]) { any=true; break; }
-      }
-    }
+    const BoundedBitSpan live = ccg.grid_hidden.is_empty() ? BoundedBitSpan() :
+                                                            ccg.grid_hidden[c];
+    const bool any = !live.is_empty() && bits::any_bit_set(live);
     if (!any && !coarse[corner_faces[c]]) {
       MEM_SAFE_DELETE(grids[c].hidden);
       continue;
@@ -270,9 +267,19 @@ inline bool import_legacy_exact(Mesh &mesh,const MultiresModifierData &mmd,const
     if (!grids[c].hidden) {
       grids[c].hidden=BLI_BITMAP_NEW(ccg.grid_area,"Legacy HR visibility");
     }
+    /* Preserve exact import even when PBVH tags are incomplete. Uniform
+     * live grids need only word-level comparison and tail-safe bulk writes. */
+    if (!any || !bits::any_bit_unset(live)) {
+      if (!bitmap_all_value(grids[c].hidden, ccg.grid_area, any)) {
+        set_valid_bits(grids[c].hidden, ccg.grid_area, any);
+      }
+      continue;
+    }
     for (int i=0;i<ccg.grid_area;i++) {
-      const bool value=!ccg.grid_hidden.is_empty() && ccg.grid_hidden[c][i];
-      BLI_BITMAP_SET(grids[c].hidden,i,value);
+      const bool value=bool(live[i]);
+      if (BLI_BITMAP_TEST_BOOL(grids[c].hidden,i)!=value) {
+        BLI_BITMAP_SET(grids[c].hidden,i,value);
+      }
     }
   }
   return true;
