@@ -11,6 +11,7 @@ struct AcceptedDose { VertexId id; double inward; };
 class StrokeDomain {
  std::uint64_t revision_;
  std::size_t budget_;
+ std::uint64_t generation_=0;
  std::unordered_map<VertexId,double> state_;
  std::unordered_set<VertexId> active_;
  public:
@@ -29,8 +30,9 @@ class StrokeDomain {
    next.emplace(v.id,v.compaction);
    if(next.size()>budget_)throw std::invalid_argument("domain history budget");
   }
-  state_.swap(next);active_.swap(active);
+  state_.swap(next);active_.swap(active);++generation_;
  }
+ std::uint64_t generation()const{return generation_;}
  double compaction(VertexId id)const{return state_.at(id);}
  bool active(VertexId id)const{return active_.count(id)!=0;}
  std::size_t history_size()const{return state_.size();}
@@ -47,6 +49,7 @@ class StrokeDomain {
    staged.emplace(d.id,compaction_after_write(p,state_.at(d.id),d.inward,radius));
   }
   for(const auto& v:staged)state_.at(v.first)=v.second;
+  ++generation_;
  }
 };
 }
