@@ -123,7 +123,7 @@ static void test_l0_hr_writer_preflight()
           const bool acquired = i != writer || defect != 0;
           const bool domain_valid = i != writer || defect != 1;
           const int size = i == writer && defect == 2 ? count + 1 : count;
-          valid = valid && acquired && domain_valid && size == count;
+          valid = valid && writer_valid(acquired, domain_valid, size, count);
         }
         Plan plan(1024);
         assert(plan.reserve(std::size_t(count), 2 * sizeof(int)));
