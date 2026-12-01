@@ -2063,9 +2063,30 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
        * cross-level result and is exchanged together with this Undo step. */
       hr_visibility_update(depsgraph, object, node_mask, int(mode), active_face_set);
       bke::facesets_visibility_rc2::change(*mesh,*persistent_mmd,int(mode),active_face_set,show_all);
-      bke::facesets_visibility_rc2::project(*mesh,*persistent_mmd,*ss.subdiv_ccg);
+      std::vector<unsigned char> projected_grids;
+      const bool projected = bke::facesets_visibility_rc2::project(
+          *mesh, *persistent_mmd, *ss.subdiv_ccg, &projected_grids);
       BKE_pbvh_sync_visibility_from_verts(object);
-      pbvh.tag_visibility_changed(node_mask);
+      /* Native grid_hide_update/Show All already tags its own changed nodes.
+       * Only add nodes whose live bits were subsequently changed by projection.
+       * Keep the conservative global fallback on unsupported layouts. */
+      if (projected && projected_grids.size() == size_t(ss.subdiv_ccg->grids_num)) {
+        const auto leaves = pbvh.nodes<bke::pbvh::GridsNode>();
+        IndexMaskMemory projected_memory;
+        const IndexMask projected_nodes = IndexMask::from_predicate(
+            node_mask, projected_memory, [&](const int node) {
+              for (const int grid : leaves[node].grids()) {
+                if (projected_grids[grid]) { return true; }
+              }
+              return false;
+            }, exec_mode::grain_size(1));
+        if (!projected_nodes.is_empty()) {
+          pbvh.tag_visibility_changed(projected_nodes);
+        }
+      }
+      else {
+        pbvh.tag_visibility_changed(node_mask);
+      }
     }
     else { hr_visibility_update(depsgraph, object, node_mask, int(mode), active_face_set); }
   }
