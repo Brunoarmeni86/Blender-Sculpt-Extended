@@ -4143,6 +4143,15 @@ class VIEW3D_MT_face_sets(Menu):
                     props = edit_row.operator("sculpt.face_set_edit", text=label)
                     props.mode = mode
                     props.active_face_set = context.scene.facesets_rc2_id
+                multi_row = layout.column()
+                multi_row.operator_context = 'EXEC_DEFAULT'
+                for mode, label in (('GROW', "Grow HR Boundary (4 Steps)"),
+                                    ('SHRINK', "Shrink HR Boundary (4 Steps)"),
+                                    ('SMOOTH_BOUNDARY_HR', "Smooth HR Boundary (4 Steps)")):
+                    props = multi_row.operator("sculpt.face_set_edit", text=label)
+                    props.mode = mode
+                    props.active_face_set = context.scene.facesets_rc2_id
+                    props.boundary_steps = 4
                 layout.operator("sculpt.facesets_brush_activate_v05", text="Activate HR Face Set Brush")
                 visibility_row = layout.column()
                 visibility_row.operator_context = 'EXEC_DEFAULT'
