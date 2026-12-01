@@ -102,8 +102,59 @@ static void test_rejected_transaction_preserves_data()
   std::printf("MULTIRES_REJECTED_TRANSACTION_PASS negative=5 positive=1\n");
 }
 
+/* Reference model: reject any missing, wrong-domain or wrong-size writer
+ * before publishing either payload. This does not exercise native RNA writers. */
+static void test_l0_hr_writer_preflight()
+{
+  using namespace blender::bke::multires_transaction;
+  int rejected = 0, accepted = 0;
+  for (const int count : {0, 4}) {
+    for (const bool reindex : {false, true}) {
+      for (int fault = -1; fault < 15; ++fault) {
+        const int writer = fault < 0 ? -1 : fault / 3;
+        const int defect = fault < 0 ? -1 : fault % 3;
+        const std::vector<int> original_l0(count, 7), original_hr(count, 11);
+        auto l0 = original_l0, hr = original_hr;
+        auto staged_l0 = l0, staged_hr = hr;
+        std::fill(staged_l0.begin(), staged_l0.end(), 19);
+        std::fill(staged_hr.begin(), staged_hr.end(), 23);
+        bool valid = true;
+        for (int i = reindex ? 0 : 1; i < 5; ++i) {
+          const bool acquired = i != writer || defect != 0;
+          const bool domain_valid = i != writer || defect != 1;
+          const int size = i == writer && defect == 2 ? count + 1 : count;
+          valid = valid && acquired && domain_valid && size == count;
+        }
+        Plan plan(1024);
+        assert(plan.reserve(std::size_t(count), 2 * sizeof(int)));
+        const bool expected = fault < 0 || (!reindex && writer == 0);
+        assert(valid == expected);
+        if (plan.seal(valid)) {
+          assert(plan.mark_published());
+          if (reindex) {
+            l0.swap(staged_l0);
+          }
+          hr.swap(staged_hr);
+          assert(l0 == std::vector<int>(count, reindex ? 19 : 7));
+          assert(hr == std::vector<int>(count, 23));
+          ++accepted;
+        }
+        else {
+          assert(plan.state() == State::Aborted);
+          assert(!plan.mark_published());
+          assert(l0 == original_l0 && hr == original_hr);
+          ++rejected;
+        }
+      }
+    }
+  }
+  assert(rejected == 54 && accepted == 10);
+  std::printf("MULTIRES_L0_HR_WRITER_MODEL_PASS negative=%d positive=%d\n", rejected, accepted);
+}
+
 static void test_quad_domain_v18()
 {
+  test_l0_hr_writer_preflight();
   test_corner_identity_contract();
   test_rejected_transaction_preserves_data();
   {
