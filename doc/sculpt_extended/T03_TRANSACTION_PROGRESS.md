@@ -40,3 +40,9 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 - `e94ea6ee88d7` and `e4aad2a13ae0`: categorical L0 reader validation without domain/type adaptation. Latest reference run [46567683854](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46567683854): all seven jobs success; inspected Linux/Windows and all three sanitizer logs.
 - `7c166e315a96`: reject incompatible existing L0 identity even when no cage deltas exist; CI and dedicated native regression pending.
 - Shared HR publication, writer lifetime and rollback remain unresolved. No native build/runtime proof. Keep quad writer gated. T04–T08 remain open.
+
+### E13d1 — identity HR publication
+
+- `db72d3caccf0`: validate L0 identity writer before publishing cage deltas and staged legacy binding in the identity HR branch; release staged binding on refusal. No remove/recreate of existing vertex IDs in this branch.
+- Prior HEAD `5333ef5b4149`: combined status success, run 46574331832. E13d1 status at checkpoint: [{"context":"Polypaint reference / summary","state":"pending","target_url":"https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46587409535"}].
+- Nonidentity HR branch still uses old helper after grid transfer. Writer acquisition side effects and rollback not proven. Dedicated regression and native compilation/runtime pending. Keep quad writer gated; T03 remains open.
