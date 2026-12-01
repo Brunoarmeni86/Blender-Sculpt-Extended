@@ -147,14 +147,24 @@ inline bool change(Mesh &mesh,const MultiresModifierData &mmd,const int mode,
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   for (int c=0;c<mesh.corners_num;c++) {
     const auto &ids=mmd.sculpt_face_set_grids[c];
+    /* Whole-grid decisions require no per-point ID lookup or bitmap RMW.
+     * Preserve the existing allocated bitmap and its Undo ownership. */
+    if (show_all) {
+      BLI_bitmap_set_all(grids[c].hidden,false,grids[c].totdisp);
+      continue;
+    }
+    if (!ids.ids) {
+      const bool matches=ids.uniform_id==id;
+      if (mode==0 || matches) {
+        BLI_bitmap_set_all(grids[c].hidden,mode==0 ? !matches : mode==2,grids[c].totdisp);
+      }
+      continue;
+    }
     for (int i=0;i<grids[c].totdisp;i++) {
-      const bool matches=(ids.ids?ids.ids[i]:ids.uniform_id)==id;
-      bool hide=BLI_BITMAP_TEST_BOOL(grids[c].hidden,i);
-      if (show_all) { hide=false; }
-      else if (mode==0) { hide=!matches; }
-      else if (mode==1 && matches) { hide=false; }
-      else if (mode==2 && matches) { hide=true; }
-      BLI_BITMAP_SET(grids[c].hidden,i,hide);
+      const bool matches=ids.ids[i]==id;
+      if (mode==0 || matches) {
+        BLI_BITMAP_SET(grids[c].hidden,i,mode==0 ? !matches : mode==2);
+      }
     }
   }
   return true;
