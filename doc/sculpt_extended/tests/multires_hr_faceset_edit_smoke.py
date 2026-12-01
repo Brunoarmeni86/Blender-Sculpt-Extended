@@ -299,3 +299,30 @@ with tempfile.TemporaryDirectory(prefix="t03_displacement_") as folder:
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     assert persistence_signature() == expected
     print("T03_NATIVE_DISPLACEMENT_REMOVE_REOPEN_PASS", flush=True)
+
+# Connected topology: remove one coarse face without deleting its vertices.
+# Check surviving base categories and a save/reopen HR extraction signature.
+source = fixture()
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+before_coords = sorted(tuple(v.co) for v in source.data.vertices)
+assert bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}
+bm = bmesh.from_edit_mesh(source.data)
+layer = bm.faces.layers.int.get(".sculpt_face_set")
+assert layer is not None
+victim = next(f for f in bm.faces if f[layer] == 1)
+bmesh.ops.delete(bm, geom=[victim], context="FACES_ONLY")
+bmesh.update_edit_mesh(source.data, destructive=True)
+assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
+assert len(source.data.polygons) == 5
+assert sorted(tuple(v.co) for v in source.data.vertices) == before_coords
+assert sorted(v.value for v in source.data.attributes[".sculpt_face_set"].data) == [1, 1, 1, 1, 2]
+with tempfile.TemporaryDirectory(prefix="t03_connected_") as folder:
+    path = os.path.join(folder, "connected.blend")
+    assert bpy.ops.wm.save_as_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    expected = persistence_signature()
+    assert expected
+    assert bpy.ops.wm.open_mainfile(filepath=path) == {"FINISHED"}
+    assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
+    assert persistence_signature() == expected
+print("T03_NATIVE_CONNECTED_FACE_REMOVE_PASS", flush=True)
