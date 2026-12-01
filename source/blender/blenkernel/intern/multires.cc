@@ -3084,7 +3084,10 @@ bool multires_flush_visibility_for_extract(Object &object)
     if (!multires_flush_mask_updates_impl(ccg, mesh, mmd->totlvl, subset)) { return false; }
     ccg.dirty.masks = false;
   }
-  if (!bke::facesets_visibility_rc2::import_native(mesh, *mmd, &ccg, 0)) { return false; }
+  const bool imported = !bke::facesets_visibility_rc2::enabled() && ccg.level == mmd->totlvl ?
+      bke::facesets_visibility_rc2::import_legacy_exact(mesh, *mmd, ccg) :
+      bke::facesets_visibility_rc2::import_native(mesh, *mmd, &ccg, 0);
+  if (!imported) { return false; }
   ccg.dirty.hidden = false;
   multires_sculpt_changes_clear(*ss, *pbvh);
   std::printf("[HR_EXTRACT_VISIBILITY_FLUSH] level=%d top=%d reshape=0\n", ccg.level, mmd->totlvl);
