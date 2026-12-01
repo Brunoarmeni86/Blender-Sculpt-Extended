@@ -3652,8 +3652,19 @@ static bool hr_gesture_prepare(Object &object, wmOperator &op)
   SculptSession &ss = *object.runtime->sculpt_session;
   const Mesh &mesh = *id_cast<const Mesh *>(object.data);
   MultiresModifierData &mmd = *ss.multires_modifier;
-  const CCGKey key = BKE_subdiv_ccg_key_top_level(*ss.subdiv_ccg);
-  if (key.grid_size < 2 || ss.subdiv_ccg->grids_num != mesh.corners_num ||
+  const SubdivCCG &ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  const int64_t samples = int64_t(ccg.grids_num) * key.grid_area;
+  if (ss.cache || ss.filter_cache || mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
+      mesh.id.override_library || object.id.override_library ||
+      !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0 ||
+      key.grid_size < 2 || key.grid_area != int64_t(key.grid_size) * key.grid_size ||
+      ccg.grids_num != mesh.corners_num || samples <= 0 || samples > INT_MAX ||
+      ccg.positions.size() != samples ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != samples) ||
+      (!ccg.normals.is_empty() && ccg.normals.size() != samples) ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != key.grid_area)) ||
       !bke::multires_layers::faceset_ensure_from_mesh(mmd, mesh, mmd.totlvl) ||
       !bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num)) {
     BKE_report(op.reports, RPT_ERROR, "Invalid HR Face Set master/layout; gesture cancelled");
@@ -3711,6 +3722,17 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
         gather_grids_normals(ccg, grids, tls.normals.as_mutable_span());
       }
       gesture::filter_factors(gesture_data, positions, tls.normals.as_span(), factors);
+      /* Native Front Faces Only admits zero and non-finite normal dots.
+       * Reject ambiguous samples in the HR categorical path; this is a
+       * normal-facing test, not depth-buffer occlusion. */
+      if (gesture_data.front_faces_only) {
+        for (const int i : factors.index_range()) {
+          const float dot = math::dot(gesture_data.view_normal, tls.normals[i]);
+          if (!std::isfinite(dot) || dot <= 0.0f) {
+            factors[i] = 0.0f;
+          }
+        }
+      }
       if (std::any_of(factors.begin(), factors.end(),
                       [](float factor) { return factor > FACE_SET_MIN_FADE; })) {
         staged[pos].extend(factors);
