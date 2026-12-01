@@ -83,3 +83,7 @@ Commit `083f436a6306`: 64 model cases (54 rejected, 10 accepted), including empt
 - Scripts 95f54e186237 and d124f7089437 executed on existing Windows binary 901efcef4af8. Four stdout logs (5) inspected: 18 PASS markers, four normal Blender quit markers, no traceback or assertion failure. Identity Edit Mode roundtrip, disconnected quad addition/removal, base point colors, base Face Sets and extracted HR signature pass. Quad gates remain off. This is not a new native compilation, nor proof of nonzero displacement, HR color preservation, connected topology or rollback.
 - Reference run 46657905548 for d124f7089437: 7/7 successful; Linux/Windows and all three sanitizer logs inspected. PP01_REFERENCE_PASS on both platforms; cumulative model 7/1, staged ownership 3/1, writer model 54/10, color descriptors 93, smoothing 768 and undo/redo 16. Quad writer reference checks 167497 on Linux. Native quad writer remains disabled.
 - Next: nonzero displacement fixture, HR color and fault-injection tests; T04/T05 native integration after validation. No atomicity claim.
+
+
+### Native topology regression checkpoint
+User runtime reports on Windows binary 901efcef4af8: 19 PASS markers including identity edit, disconnected insertion/removal and nonzero reshape displacement insertion. These are L2 observable geometry/category checks, not proof of atomic rollback or HR color preservation. Commit 74303f27e0cd adds removal with displacement, topology undo/redo and reopen checks; runtime pending. Quad writer remains disabled.
