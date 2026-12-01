@@ -34,6 +34,7 @@
 #include "BKE_multires.hh"
 #include "BKE_multires_corner_orientation.hh"
 #include "BKE_multires_transaction.hh"
+#include "BKE_multires_domain.hh"
 #include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
@@ -2647,11 +2648,10 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
     if (!grids) {
       return true;
     }
-    const int color_side = subdiv::grid_size_from_level(level);
     for (int corner = 0; corner < old_corners_num; corner++) {
       const MultiresColorGrid &grid = grids[corner];
-      if (grid.colors ? (grid.level != level || grid.totcolor != color_side * color_side) :
-                        (grid.totcolor != 0 || (grid.level != 0 && grid.level != level))) {
+      if (!multires_domain::color_descriptor_valid(
+              level, grid.level, grid.totcolor, grid.colors != nullptr)) {
         return false;
       }
     }
