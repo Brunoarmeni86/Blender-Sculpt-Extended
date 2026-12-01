@@ -46,7 +46,8 @@ enum class Type : int8_t {
 struct StepData;
 struct FaceSetsL0MasterSnapshot;
 void attach_facesets_l0_master(std::unique_ptr<FaceSetsL0MasterSnapshot> snapshot);
-bool capture_facesets_visibility(Mesh &mesh,const MultiresModifierData &mmd);
+bool capture_facesets_visibility(Mesh &mesh,const MultiresModifierData &mmd,
+                                 int mode=-1,int id=0);
 const char *capture_facesets_l0_master(MultiresModifierData &mmd,int corners,Span<int> indices);
 
 /** Read-only opt-in native verification operator. */
