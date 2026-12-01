@@ -606,6 +606,15 @@ static bool prepare_base_topology_remap(MultiresModifierData &mmd, Mesh &mesh,
       stored_count = layer.base_verts_num;
     }
   }
+  /* Even without cage deltas, refuse an incompatible existing identity attribute.
+   * Reindexing must not silently replace categorical data of another domain/type. */
+  const GAttributeReader existing_ids = mesh.attributes().lookup(vertex_id_attribute);
+  if (existing_ids &&
+      (existing_ids.domain != AttrDomain::Point || !existing_ids.varray.type().is<int>() ||
+       existing_ids.varray.size() != mesh.verts_num))
+  {
+    return false;
+  }
   if (stored_count == -1) {
     /* No cage deltas depend on the old IDs. Reindex even if the attribute survived an edit,
      * so later creation of L0 deltas starts from the current vertex order. */
