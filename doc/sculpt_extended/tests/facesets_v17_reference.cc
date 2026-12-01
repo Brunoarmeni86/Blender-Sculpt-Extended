@@ -30,6 +30,33 @@ using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, A
 #include "../../../source/blender/blenkernel/BKE_multires_domain.hh"
 #include "../../../source/blender/blenkernel/BKE_multires_transaction.hh"
 
+#include "../../../source/blender/blenkernel/intern/multires_layer_corner_identity.hh"
+
+static void test_corner_identity_contract()
+{
+  using blender::bke::multires_layers::detail::corner_identity_lookup;
+  const int old_ids[] = {101, 202, 303};
+  const int current[] = {303, 101, 101, 404, 0, -1};
+  int map[6] = {};
+  int counts[3] = {};
+  int maximum = 0;
+  assert(corner_identity_lookup(old_ids, 3, current, 6, map, counts, maximum));
+  assert(maximum == 303);
+  assert(map[0] == 2 && map[1] == 0 && map[2] == 0);
+  assert(map[3] == -1 && map[4] == -1 && map[5] == -1);
+  assert(counts[0] == 2 && counts[1] == 0 && counts[2] == 1);
+  const int duplicate[] = {101, 101, 303};
+  const int invalid[] = {101, 0, 303};
+  assert(!corner_identity_lookup(duplicate, 3, current, 6, map, counts, maximum));
+  assert(!corner_identity_lookup(invalid, 3, current, 6, map, counts, maximum));
+  assert(!corner_identity_lookup(nullptr, 3, current, 6, map, counts, maximum));
+  assert(!corner_identity_lookup(old_ids, 3, nullptr, 6, map, counts, maximum));
+  assert(!corner_identity_lookup(old_ids, -1, current, 6, map, counts, maximum));
+  assert(corner_identity_lookup(nullptr, 0, nullptr, 0, nullptr, nullptr, maximum));
+  assert(maximum == 0);
+  std::printf("MULTIRES_CORNER_IDENTITY_PASS cases=7\n");
+}
+
 static void test_rejected_transaction_preserves_data()
 {
   using namespace blender::bke::multires_transaction;
@@ -77,6 +104,7 @@ static void test_rejected_transaction_preserves_data()
 
 static void test_quad_domain_v18()
 {
+  test_corner_identity_contract();
   test_rejected_transaction_preserves_data();
   {
     using namespace blender::bke::multires_transaction;
