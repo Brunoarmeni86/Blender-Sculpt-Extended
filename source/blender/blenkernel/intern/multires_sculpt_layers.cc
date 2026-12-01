@@ -3298,10 +3298,6 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     published_sizes.finish();
     return false;
   }
-  /* Layer objects retain their addresses during companion ownership transfer.
-   * Publish staged cage deltas only after the companion remap succeeds. */
-  publish_base_topology_remap(mesh, base_plan, reindex_base);
-
   if (r_reset_corners) {
     r_reset_corners->clear();
     r_reset_corners->resize(mesh.corners_num, false);
@@ -3326,6 +3322,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   published_previous.finish();
   published_next.finish();
   published_sizes.finish();
+  /* Finish all corner writers and base-grid accesses before changing the vertex
+   * identity attribute. Layer objects retain their addresses across remap. */
+  publish_base_topology_remap(mesh, base_plan, reindex_base);
   corner_storage_binding_clear(mmd);
   mmd.sculpt_corner_ids = staged_binding.data;
   mmd.sculpt_corner_ids_num = int(stable_ids.size());
