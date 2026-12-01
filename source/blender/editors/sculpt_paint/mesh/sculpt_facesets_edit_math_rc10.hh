@@ -44,3 +44,12 @@ inline int facesets_v17_smooth_id(const int current, const int active,
   }
   return winner;
 }
+
+/* Pixel-only interaction mapping. Dragging back reduces the pending amount;
+ * no category changes are published until the release is confirmed. */
+inline int facesets_t09_drag_steps(const int origin, const int current)
+{
+  const long long delta = static_cast<long long>(current) - origin;
+  const long long distance = delta < 0 ? -delta : delta;
+  return int(std::min(16LL, distance / 12));
+}
