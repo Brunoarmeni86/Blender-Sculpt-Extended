@@ -46,3 +46,9 @@ These are incremental changes, not a complete atomic transaction. Next: stage L0
 - `db72d3caccf0`: validate L0 identity writer before publishing cage deltas and staged legacy binding in the identity HR branch; release staged binding on refusal. No remove/recreate of existing vertex IDs in this branch.
 - Prior HEAD `5333ef5b4149`: combined status success, run 46574331832. E13d1 status at checkpoint: [{"context":"Polypaint reference / summary","state":"pending","target_url":"https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/46587409535"}].
 - Nonidentity HR branch still uses old helper after grid transfer. Writer acquisition side effects and rollback not proven. Dedicated regression and native compilation/runtime pending. Keep quad writer gated; T03 remains open.
+
+### E13d2a — nonidentity HR writer preflight
+
+- `42462dfe3d1f`: explicitly require Corner domain on all four HR writers before grid ownership transfer. Existing size and acquisition checks retained.
+- Prior HEAD `e0dae63d87e8` combined status success (run 46587428839); new combined status: [].
+- No new job logs or dedicated regression executed in this iteration. Native compilation and runtime remain unverified. Old L0 publication helper remains in nonidentity path; coordinate writer acquisition and lifetime before removing it. No atomicity claim; keep quad writer gated.
