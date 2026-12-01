@@ -473,6 +473,77 @@ inline constexpr QuadWriteResult write_live_batch(const int version,
   }
   return changed ? QuadWriteResult::Changed : QuadWriteResult::Unchanged;
 }
+/* Caller-owned staged grids: validate every grid before publication.
+ * Dirty flags are written only after successful preflight. Distinct grid
+ * buffers must not alias; the owner supplies stable storage and undo. */
+struct QuadBatchGrid {
+  int *ids;
+  int count;
+  int master_side;
+  int live_side;
+  const QuadFootprint *cells;
+  int cell_count;
+  const bool *protected_cells;
+};
+inline constexpr QuadWriteResult write_grid_batches(const int version,
+                                                     const QuadBatchGrid *grids,
+                                                     const int grid_count,
+                                                     const int id,
+                                                     bool *dirty)
+{
+  if (decode_storage_domain(version) != GridDomain::QuadCells ||
+      !grids || !dirty || grid_count <= 0 || id <= 0) {
+    return QuadWriteResult::Refused;
+  }
+  for (int g = 0; g < grid_count; ++g) {
+    const auto &v = grids[g];
+    if (!v.ids || !v.cells || v.cell_count <= 0 || !supported_side(v.master_side) ||
+        v.count != (v.master_side - 1) * (v.master_side - 1)) {
+      return QuadWriteResult::Refused;
+    }
+    for (int j = 0; j < g; ++j) {
+      if (grids[j].ids == v.ids) { return QuadWriteResult::Refused; }
+    }
+    for (int k = 0; k < v.cell_count; ++k) {
+      const auto q = footprint(v.live_side, v.master_side, v.cells[k].x, v.cells[k].y);
+      if (v.cells[k].span != 1 || !q.valid()) { return QuadWriteResult::Refused; }
+      for (int y = q.y; y < q.y + q.span; ++y) {
+        for (int x = q.x; x < q.x + q.span; ++x) {
+          const int i = y * (v.master_side - 1) + x;
+          if (v.ids[i] <= 0 || (v.protected_cells && v.protected_cells[i] && v.ids[i] != id)) {
+            return QuadWriteResult::Refused;
+          }
+        }
+      }
+    }
+  }
+  bool changed = false;
+  for (int g = 0; g < grid_count; ++g) {
+    const auto &v = grids[g];
+    dirty[g] = write_live_batch(version, v.ids, v.count, v.master_side, v.live_side,
+                                v.cells, v.cell_count, id, v.protected_cells) ==
+               QuadWriteResult::Changed;
+    changed |= dirty[g];
+  }
+  return changed ? QuadWriteResult::Changed : QuadWriteResult::Unchanged;
+}
+namespace multi_grid_contract {
+constexpr bool reject_then_publish()
+{
+  int a[] = {1}, b[] = {1};
+  const QuadFootprint cell[] = {{0,0,1}};
+  const bool protection[] = {true};
+  QuadBatchGrid grids[] = {{a,1,2,2,cell,1,nullptr},{b,1,2,2,cell,1,protection}};
+  bool dirty[] = {false,false};
+  if (write_grid_batches(1, grids, 2, 2, dirty) != QuadWriteResult::Refused ||
+      a[0] != 1 || b[0] != 1 || dirty[0] || dirty[1]) { return false; }
+  grids[1].protected_cells = nullptr;
+  return write_grid_batches(1, grids, 2, 2, dirty) == QuadWriteResult::Changed &&
+         a[0] == 2 && b[0] == 2 && dirty[0] && dirty[1];
+}
+static_assert(reject_then_publish());
+}  // namespace multi_grid_contract
+
 namespace batch_contract {
 constexpr bool reject_late_protection()
 {
