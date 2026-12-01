@@ -2745,13 +2745,12 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
       const auto &old = mmd.sculpt_face_set_grids[stage->corner];
       int *fine = MEM_new_array_uninitialized<int>(master_area, "T09 retained boundary stage");
       for (const int y : IndexRange(master_side)) {
-        const int sy = std::min((y + stride / 2) / stride, side - 1);
         for (const int x : IndexRange(master_side)) {
-          const int sx = std::min((x + stride / 2) / stride, side - 1);
-          const int i = sy * side + sx, p = y * master_side + x;
+          const int i = facesets_t09_lift_index(x, y, side, stride);
+          const int p = y * master_side + x;
           const int source = id_at(stage->corner, i);
           const int value = old.ids ? old.ids[p] : old.uniform_id;
-          fine[p] = value == source ? stage->ids[i] : value;
+          fine[p] = facesets_t09_lift_id(value, source, stage->ids[i]);
         }
       }
       MEM_SAFE_DELETE(stage->ids);
@@ -3396,7 +3395,7 @@ static wmOperatorStatus l0_boundary_edit_v17(bContext *C, wmOperator *op, const 
         continue;
       }
       for (const int i : IndexRange(grid.totid)) {
-        if (grid.ids[i] == original[face]) { grid.ids[i] = current[face]; }
+        grid.ids[i] = facesets_t09_lift_id(grid.ids[i], original[face], current[face]);
       }
     }
   }
