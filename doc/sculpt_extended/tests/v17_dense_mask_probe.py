@@ -28,11 +28,11 @@ def timed(name, fn):
     timings[name] = (time.perf_counter() - t) * 1000
     print(f"[V17_DENSE_TIME] {name} ms={timings[name]:.3f}", flush=True)
 
-def snapshot(name):
+def snapshot(name, expected_level=7):
     path = out / (name + "_HR.json")
     finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="SUMMARY", filepath=str(path)), name)
     data = json.loads(path.read_text(encoding="utf-8"))
-    if (data["level"], data["master_level"], data["sample_count"], len(data["present"])) != (7, 7, 6144 * 65 * 65, 6144):
+    if (data["level"], data["master_level"], data["sample_count"], len(data["present"])) != (expected_level, 7, 6144 * 65 * 65, 6144):
         raise RuntimeError("Not the original L7 fixture")
     if data["hidden_samples"] != len(data["hidden"]):
         raise RuntimeError(f"{name}: hidden_samples differs from visibility list")
@@ -191,6 +191,37 @@ def main():
                 "EXEC_DEFAULT", True, xstart=int(cx-60), ystart=int(cy),
                 xend=int(cx+60), yend=int(cy), flip=False,
                 use_limit_to_segment=True, use_front_faces_only=False))
+            if os.environ.get("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18") == "1":
+                top_before = snapshot("L0_ROUNDTRIP_TOP_BEFORE")
+                def set_level(level):
+                    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"), "exit sculpt")
+                    obj = bpy.context.active_object
+                    mod = next(m for m in obj.modifiers if m.type == "MULTIRES")
+                    mod.sculpt_levels = level
+                    bpy.context.view_layer.update()
+                    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"), "enter sculpt")
+                    bpy.context.view_layer.update()
+                    rv3d.update()
+                timed("l0_enter", lambda: (set_level(0), {"FINISHED"})[1])
+                l0_before = snapshot("L0_BEFORE", expected_level=0)
+                if l0_before["face_sets_hash"] != top_before["face_sets_hash"]:
+                    raise RuntimeError("Entering L0 changed retained Face Set hash")
+                finished(bpy.ops.ed.undo_push(message="T09 L0 gesture baseline"), "L0 baseline")
+                timed("l0_faceset_box", lambda: bpy.ops.sculpt.face_set_box_gesture(
+                    "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
+                l0_after = snapshot("L0_AFTER", expected_level=0)
+                equal(l0_before, l0_after, unchanged)
+                if l0_before["face_sets_hash"] == l0_after["face_sets_hash"]:
+                    raise RuntimeError("L0 gesture did not change Face Set hash")
+                timed("l0_faceset_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                equal(l0_before, snapshot("L0_UNDONE", expected_level=0), keys)
+                timed("l0_faceset_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                equal(l0_after, snapshot("L0_REDONE", expected_level=0), keys)
+                timed("l0_return_l7", lambda: (set_level(7), {"FINISHED"})[1])
+                top_after = snapshot("L0_ROUNDTRIP_TOP_AFTER")
+                if top_after["face_sets_hash"] != l0_after["face_sets_hash"]:
+                    raise RuntimeError("Returning to L7 changed retained Face Set hash")
+                print("T09_L0_HR_ROUNDTRIP_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
             print("T09_DENSE_FACESET_PASS", flush=True)
         (out / "dense_report.json").write_text(json.dumps({
