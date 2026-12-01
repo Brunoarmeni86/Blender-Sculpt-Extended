@@ -138,6 +138,43 @@ inline bool project_faces(Mesh &mesh,const MultiresModifierData &mmd)
 }
 /* Import only cells whose native visibility changed. Unaffected fine bits
  * survive an edit made at a lower level. mode: 0=delta, 1=show all, 2=hide all, 3=invert. */
+/* Exact top-level legacy import. Keep implicit visible corners sparse.
+ * Do not change the RC2 snapshot/ensure contract or lower-level delta rules. */
+inline bool import_legacy_exact(Mesh &mesh,const MultiresModifierData &mmd,const SubdivCCG &ccg)
+{
+  if (!layout(mesh,mmd) || ccg.level!=mmd.totlvl || ccg.grids_num!=mesh.corners_num ||
+      ccg.grid_size!=((1<<(mmd.totlvl-1))+1) || ccg.grid_area!=ccg.grid_size*ccg.grid_size ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size()!=ccg.grids_num || ccg.grid_hidden.group_size()!=ccg.grid_area))) {
+    return false;
+  }
+  auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &mesh.corner_data,CD_MDISPS,mesh.corners_num));
+  if (!grids) { return false; }
+  const auto coarse=*mesh.attributes().lookup_or_default<bool>(".hide_poly",AttrDomain::Face,false);
+  const auto corner_faces=mesh.corner_to_face_map();
+  for (int c=0;c<mesh.corners_num;c++) {
+    bool any=false;
+    if (!ccg.grid_hidden.is_empty()) {
+      for (int i=0;i<ccg.grid_area;i++) {
+        if (ccg.grid_hidden[c][i]) { any=true; break; }
+      }
+    }
+    if (!any && !coarse[corner_faces[c]]) {
+      MEM_SAFE_DELETE(grids[c].hidden);
+      continue;
+    }
+    if (!grids[c].hidden) {
+      grids[c].hidden=BLI_BITMAP_NEW(ccg.grid_area,"Legacy HR visibility");
+    }
+    for (int i=0;i<ccg.grid_area;i++) {
+      const bool value=!ccg.grid_hidden.is_empty() && ccg.grid_hidden[c][i];
+      BLI_BITMAP_SET(grids[c].hidden,i,value);
+    }
+  }
+  return true;
+}
+
 inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const SubdivCCG *ccg,
                           const int mode)
 {
