@@ -79,6 +79,7 @@ $flags['T09_RETAINED_PROTECTION_MATRIX'] = if ($RetainedProtectionT09) { '1' } e
 $flags['T12_SHARED_CHANNEL_MATRIX'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_SHARED_AUDIT'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_MASK_WRITER_T12'] = if ($SharedT12) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_MASK_PREFLIGHT_FAULT_T12'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -337,6 +338,10 @@ try {
                 throw "Mixed sculpt/color/mask/category/visibility history missing PASS; logs: $dir"
             }
             if ($SharedT12) {
+                if ($output -notmatch '\[T12_MASK_PREFLIGHT_FAULT\] result=PASS selected=[1-9]\d* authoritative=0' -or
+                    $output -match '\[T12_MASK_PREFLIGHT_FAULT\] result=FAIL') {
+                    throw "Mask preflight fault evidence missing or changed persistent fingerprint; logs: $dir"
+                }
                 if ($output -notmatch '(?m)^\[T12_MASK_WRITER\] outcome=committed axes=[1357] owner=[1-9]\d* scope_payload=[1-9]\d* content=2 storage=[12] authoritative=0\r?
                 throw "Independent Face Set oracle missing PASS; logs: $dir"
             }

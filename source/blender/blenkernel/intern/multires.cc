@@ -387,7 +387,8 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
                                                const int level,
                                                const BitVector<> *dirty_grids,
                                                const bool preserve_detail = false,
-                                               bke::multires_payload::WriterScope *writer = nullptr)
+                                               bke::multires_payload::WriterScope *writer = nullptr,
+                                               const bool reject_after_preflight = false)
 {
   if (ccg.masks.is_empty()) {
     return true;
@@ -409,6 +410,8 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
   {
     return false;
   }
+  /* Diagnostic fault boundary: no writable descriptor has been acquired. */
+  if (reject_after_preflight) { return false; }
   const void *previous_layer = writer ?
       CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) : nullptr;
   if (writer && !writer->enter()) { return false; }
@@ -3205,6 +3208,52 @@ bool multires_flush_mask_brush_updates(Object &object)
   mp::MutationLedger diagnostic(owner_valid ? ss->multires_owner.epoch() : 0);
   const mp::Stamp stamp = owner_valid ?
       diagnostic.register_payload(bke::multires_changes::Channel::Masks) : mp::Stamp{};
+  /* Synthetic failure after source preflight, before writable acquisition.
+   * Check selected persistent descriptor/value fingerprints and the stamp.
+   * This intentionally adds work only in the opt-in native test, never in
+   * the benchmark or ordinary Sculpt path. No simulated rollback. */
+  const char *fault = requested ? BLI_getenv("BLENDER_MULTIRES_MASK_PREFLIGHT_FAULT_T12") : nullptr;
+  if (stamp.payload && fault && std::strcmp(fault,"1") == 0) {
+    auto fingerprint = [&](uint64_t &hash, int &selected) {
+      hash = 1469598103934665603ULL;
+      selected = 0;
+      const auto *grids = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
+      multires_commit_hash_int(hash, grids != nullptr);
+      if (subset && subset->size() != ccg.grids_num) { return false; }
+      if (ccg.grids_num != mesh.corners_num) { return false; }
+      for (int i=0; i<ccg.grids_num; ++i) {
+        if (subset && !(*subset)[i]) { continue; }
+        ++selected;
+        multires_commit_hash_int(hash,i);
+        if (!grids) { continue; }
+        const GridPaintMask &grid=grids[i];
+        multires_commit_hash_int(hash,grid.level);
+        multires_commit_hash_int(hash,grid.data != nullptr);
+        if (!grid.data) { continue; }
+        if (grid.level<1 || grid.level>13) { return false; }
+        const int side=bke::subdiv::grid_size_from_level(grid.level);
+        for (int j=0; j<side*side; ++j) {
+          multires_commit_hash_float(hash,grid.data[j]);
+        }
+      }
+      return selected>0;
+    };
+    uint64_t before=0,after=0;
+    int count_before=0,count_after=0;
+    mp::WriterScope refused(diagnostic,stamp);
+    const bool captured=fingerprint(before,count_before);
+    const bool rejected=captured && !multires_flush_mask_updates_impl(
+        ccg,mesh,ss->multires_modifier->totlvl,subset,true,&refused,true);
+    const auto refusal=refused.finish(false);
+    const bool unchanged=captured && fingerprint(after,count_after) &&
+        before==after && count_before==count_after && diagnostic.current(stamp);
+    const bool passed=rejected && unchanged && refusal==mp::WriterOutcome::Rejected;
+    std::printf("[T12_MASK_PREFLIGHT_FAULT] result=%s selected=%d authoritative=0\n",
+                passed ? "PASS" : "FAIL", count_before);
+    std::fflush(stdout);
+    if (!passed) { return false; }
+  }
   mp::WriterScope writer(diagnostic, stamp);
   const bool ok = multires_flush_mask_updates_impl(ccg, mesh,
       ss->multires_modifier->totlvl, subset, true, stamp.payload ? &writer : nullptr);
