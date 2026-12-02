@@ -28,6 +28,7 @@
 #include "BLI_utility_mixins.hh"
 #include "BLI_vector.hh"
 #include "BLI_vector_set.hh"
+#include "BKE_multires_change_contract.hh"
 
 namespace blender {
 
@@ -274,6 +275,10 @@ class Tree {
   Vector<int> change_visibility_;
   Vector<int> change_face_sets_;
   Vector<int> change_topology_;
+  /* Color payloads already publish directly to the persistent master. This
+   * bounded journal observes notifications, not a pending color flush. */
+  BitVector<> change_color_bits_;
+  multires_changes::Revisions channel_revisions_;
   /**
    * If true, the visibility status for the corresponding node indices are out of date.
    * \note Values are only meaningful for leaf nodes.
@@ -319,6 +324,8 @@ class Tree {
    * This is a transaction journal, not a draw/update dirty mask.
    */
   IndexMask changed_nodes(ChangeType type, IndexMaskMemory &memory) const;
+  IndexMask changed_color_nodes(IndexMaskMemory &memory) const;
+  const multires_changes::Revisions &channel_revisions() const { return channel_revisions_; }
   void clear_changes();
 
   /** Tag nodes where face or vertex visibility has changed. */
@@ -339,6 +346,8 @@ class Tree {
    * Tag nodes where generic attribute data has changed (not positions, masks, or face sets).
    */
   void tag_attribute_changed(const IndexMask &node_mask, StringRef attribute_name);
+  /** Explicit color notification; generic attributes are not implicitly colors. */
+  void tag_colors_changed(const IndexMask &node_mask, StringRef attribute_name);
 
   /**
    * Run the last step of the BVH bounds recalculation process, propagating updated leaf node
