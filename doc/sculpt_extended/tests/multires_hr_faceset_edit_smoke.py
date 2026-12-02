@@ -4,7 +4,7 @@ import bpy
 bpy.context.preferences.edit.use_global_undo = True
 bpy.context.preferences.edit.undo_steps = 32
 
-def fixture(with_materials=False, with_sharp=False):
+def fixture(with_materials=False, with_sharp=False, levels=2):
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         assert bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}
     bpy.ops.object.select_all(action="SELECT")
@@ -24,7 +24,7 @@ def fixture(with_materials=False, with_sharp=False):
         for value in sharp.data:
             value.value = True
     mod = ob.modifiers.new("Multires", "MULTIRES")
-    for _ in range(2):
+    for _ in range(levels):
         assert bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK") == {"FINISHED"}
     assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
     # Background Blender does not initialize its Undo stack on startup.
@@ -75,8 +75,8 @@ print("HR_INIT_SHARP_EDGES_PASS", flush=True)
 # Compare the explicit expansion against the existing synchronous Grow step
 # on independent identical fixtures. Extraction provides a native observable
 # of the selected HR quads, including their geometry.
-def extracted_signature(mode, repeats=1, prime_grow=0, **kwargs):
-    source = fixture()
+def extracted_signature(mode, repeats=1, prime_grow=0, levels=2, allow_empty=False, **kwargs):
+    source = fixture(levels=levels)
     before = tuple(tuple(v.co) for v in source.data.vertices)
     if prime_grow:
         assert bpy.ops.sculpt.face_set_edit(
@@ -85,7 +85,16 @@ def extracted_signature(mode, repeats=1, prime_grow=0, **kwargs):
     for _ in range(repeats):
         assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
     assert tuple(tuple(v.co) for v in source.data.vertices) == before
-    assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
+    try:
+        assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
+    except RuntimeError as exc:
+        # An empty complete-quad region is a valid observable only in the
+        # explicit extinction regression. Never swallow unrelated errors.
+        if not allow_empty or "No complete visible quad matches" not in str(exc):
+            raise
+        assert bpy.context.object == source
+        assert tuple(tuple(v.co) for v in source.data.vertices) == before
+        return ()
     mesh = bpy.context.object.data
     quads = []
     for face in mesh.polygons:
@@ -110,8 +119,15 @@ print("HR_EXPAND_SMOOTH_PASS", len(expand_one), len(expand_two), len(limited), l
 # Batched boundary edits must equal repeated independent synchronous passes.
 # Starting from a two-step grown patch avoids trivially eroding an empty group.
 assert extracted_signature("GROW", boundary_steps=2) == expand_two
-assert extracted_signature("SHRINK", prime_grow=2, boundary_steps=2) == extracted_signature(
-    "SHRINK", prime_grow=2, repeats=2)
+# L2 native regression: repeated erosion has no complete selected quad.
+# The batch must reach the same extinction, not silently leave four quads.
+assert extracted_signature("SHRINK", prime_grow=2, boundary_steps=2, allow_empty=True) == ()
+assert extracted_signature("SHRINK", prime_grow=2, repeats=2, allow_empty=True) == ()
+# Independently verify a nonempty region at a finer subdivision.
+shrink_batch = extracted_signature("SHRINK", prime_grow=2, boundary_steps=2, levels=3)
+shrink_repeated = extracted_signature("SHRINK", prime_grow=2, repeats=2, levels=3)
+assert shrink_batch and shrink_batch == shrink_repeated
+print("T09_NATIVE_SHRINK_EXTINCTION_PASS", flush=True)
 assert extracted_signature("SMOOTH_BOUNDARY_HR", prime_grow=1, boundary_steps=3) == extracted_signature(
     "SMOOTH_BOUNDARY_HR", prime_grow=1, repeats=3)
 print("T09_NATIVE_BOUNDARY_MULTISTEP_PASS", flush=True)
