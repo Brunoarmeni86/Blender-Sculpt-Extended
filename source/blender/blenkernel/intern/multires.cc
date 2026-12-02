@@ -704,6 +704,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_bits_reset(changes.mask_grids, ccg.grids_num);
   sculpt_change_bits_reset(changes.visibility_grids, ccg.grids_num);
   sculpt_change_bits_reset(changes.face_set_grids, ccg.grids_num);
+  sculpt_change_bits_reset(changes.color_grids, ccg.grids_num);
   changes.positions_full = false;
   changes.masks_full = false;
   changes.visibility_full = false;
@@ -714,6 +715,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   IndexMaskMemory mask_memory;
   IndexMaskMemory visibility_memory;
   IndexMaskMemory face_set_memory;
+  IndexMaskMemory color_memory;
   IndexMaskMemory topology_memory;
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
 
@@ -724,6 +726,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
                                                          visibility_memory);
   const IndexMask face_set_nodes = pbvh.changed_nodes(bke::pbvh::ChangeType::FaceSets,
                                                        face_set_memory);
+  const IndexMask color_nodes = pbvh.changed_color_nodes(color_memory);
   const IndexMask topology_nodes = pbvh.changed_nodes(bke::pbvh::ChangeType::Topology,
                                                        topology_memory);
 
@@ -797,12 +800,16 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(mask_nodes, nodes, changes.mask_grids);
   sculpt_change_mark_grids(visibility_nodes, nodes, changes.visibility_grids);
   sculpt_change_mark_grids(face_set_nodes, nodes, changes.face_set_grids);
+  sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
+  changes.channel_revisions = pbvh.channel_revisions();
 
   /* A dirty CCG domain without a PBVH subset is legal (scripts, rebuilds, non-brush tools).
    * Preserve correctness by explicitly promoting only that domain to a full update. */
-  changes.positions_full = ccg.dirty.coords && position_nodes.is_empty();
-  changes.masks_full = ccg.dirty.masks && mask_nodes.is_empty();
-  changes.visibility_full = ccg.dirty.hidden && visibility_nodes.is_empty();
+  using bke::multires_changes::Footprint;
+  using bke::multires_changes::footprint;
+  changes.positions_full = footprint(ccg.dirty.coords, position_nodes.size()) == Footprint::Full;
+  changes.masks_full = footprint(ccg.dirty.masks, mask_nodes.size()) == Footprint::Full;
+  changes.visibility_full = footprint(ccg.dirty.hidden, visibility_nodes.size()) == Footprint::Full;
   changes.topology_changed = !topology_nodes.is_empty();
   changes.revision++;
 }
@@ -814,6 +821,8 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
   changes.mask_grids.fill(false);
   changes.visibility_grids.fill(false);
   changes.face_set_grids.fill(false);
+  changes.color_grids.fill(false);
+  /* Keep the last observed generation; clearing footprints is not mutation. */
   changes.positions_full = false;
   changes.masks_full = false;
   changes.visibility_full = false;
