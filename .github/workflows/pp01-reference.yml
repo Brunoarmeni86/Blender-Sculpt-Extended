@@ -38,6 +38,7 @@ jobs:
       - name: Linux reference
         if: runner.os == 'Linux'
         run: |
+          python3 doc/sculpt_extended/tests/audit_t12_native_writers.py --self-test
           python3 -m py_compile doc/sculpt_extended/tests/pp08gi_protection_probe.py
           echo PP08GI_PYTHON_PARSE_PASS
           python3 -m py_compile scripts/startup/bl_ui/space_view3d.py scripts/startup/bl_ui/space_toolsystem_toolbar.py

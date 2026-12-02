@@ -1,0 +1,1206 @@
+{
+  "source_revision": "4eee0ec92838b7ea1b74eaba28b725fdb8e7ff01",
+  "coverage_proven": false,
+  "entries": [
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_flush_mask_updates_impl",
+      "line": 383,
+      "channels": "Mask",
+      "event": "SYNC/WRITE",
+      "notes": "CCG -> GridPaintMask; subset or full; validate partial failure and exact changed grids",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_mask_sync_from_base",
+      "line": 499,
+      "channels": "Mask",
+      "event": "SYNC/WRITE",
+      "notes": "L0 -> retained mask; check coarse ownership",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_mask_fill_base",
+      "line": 574,
+      "channels": "Mask",
+      "event": "WRITE/SYNC",
+      "notes": "L0 fill/invert then retained synchronization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_mask_sync_to_base",
+      "line": 601,
+      "channels": "Mask",
+      "event": "SYNC/WRITE",
+      "notes": "retained -> L0 attribute",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_sculpt_layer_commit_top_level_local",
+      "line": 1709,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "local layer solver; distinguish evaluated geometry from committed layer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_flush_sculpt_updates",
+      "line": 2669,
+      "channels": "Positions/Mask/Visibility",
+      "event": "SYNC/WRITE",
+      "notes": "multiple branches; visibility-only fast path, separate mask publication, scratch geometry and final pointer swaps at 3065/3072; failure after mask publication is possible",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_flush_visibility_for_extract",
+      "line": 3093,
+      "channels": "Visibility/Mask",
+      "event": "SYNC/WRITE",
+      "notes": "imports CCG visibility; may flush masks first",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_flush_mask_brush_updates",
+      "line": 3144,
+      "channels": "Mask",
+      "event": "SYNC/WRITE",
+      "notes": "L0 vs grid route",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_force_external_reload",
+      "line": 3229,
+      "channels": "Positions",
+      "event": "RESTORE/VIEW",
+      "notes": "reload boundary; establish external data version",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_del_higher",
+      "line": 3366,
+      "channels": "Positions/Mask/Visibility",
+      "event": "RESIZE/WRITE",
+      "notes": "base grids and hidden data; level change",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_sculpt_layers_delete_higher",
+      "line": 3516,
+      "channels": "Positions",
+      "event": "RESIZE/WRITE",
+      "notes": "layer grids",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multiresModifier_del_levels",
+      "line": 3554,
+      "channels": "All",
+      "event": "TOPOLOGY/RESIZE",
+      "notes": "orchestrates delete higher; cross-channel preflight",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_topology_changed",
+      "line": 3797,
+      "channels": "Positions/Topology",
+      "event": "TOPOLOGY/ALLOCATE",
+      "notes": "creates missing displacement storage after topology change",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "symbol": "multires_ensure_external_read",
+      "line": 3830,
+      "channels": "Positions",
+      "event": "RESTORE/ALLOCATE",
+      "notes": "external displacement materialization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "compact_legacy_zero_grid",
+      "line": 291,
+      "channels": "Positions",
+      "event": "RESIZE",
+      "notes": "implicit zero representation; verify exact equality",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "base_remap_after_topology_edit",
+      "line": 668,
+      "channels": "Positions/Topology",
+      "event": "TOPOLOGY",
+      "notes": "L0 vertex binding",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "base_deltas_ensure",
+      "line": 699,
+      "channels": "Positions",
+      "event": "ALLOCATE",
+      "notes": "L0 layer payload",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "base_deltas_record",
+      "line": 730,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "L0 layer direct recording",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "base_deltas_remap",
+      "line": 743,
+      "channels": "Positions/Topology",
+      "event": "TOPOLOGY/WRITE",
+      "notes": "L0 delta remap",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_clear",
+      "line": 1090,
+      "channels": "Colors",
+      "event": "DELETE",
+      "notes": "active master destruction; distinguish transfer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_attribute_activate",
+      "line": 1147,
+      "channels": "Colors",
+      "event": "METADATA/TRANSFER",
+      "notes": "active/inactive ownership switch; do not identify by current slot",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_attribute_remove",
+      "line": 1195,
+      "channels": "Colors",
+      "event": "DELETE",
+      "notes": "retire specific attribute only",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_attribute_rename",
+      "line": 1216,
+      "channels": "Colors",
+      "event": "METADATA",
+      "notes": "rename must not create new identity",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_attributes_clear",
+      "line": 1237,
+      "channels": "Colors",
+      "event": "DELETE",
+      "notes": "inactive masters",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_ensure",
+      "line": 1255,
+      "channels": "Colors",
+      "event": "ALLOCATE",
+      "notes": "master descriptor creation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_stage_master",
+      "line": 1281,
+      "channels": "Colors",
+      "event": "STAGING",
+      "notes": "separate staged owner; no original commit",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_swap_master",
+      "line": 1362,
+      "channels": "Colors",
+      "event": "EXCHANGE",
+      "notes": "generic swap; classify actual caller and ownership",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_grid_ensure_master",
+      "line": 1369,
+      "channels": "Colors",
+      "event": "ALLOCATE",
+      "notes": "lazy materialization; return writable pointer, not itself proof of final write",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_grid_discard",
+      "line": 1465,
+      "channels": "Colors",
+      "event": "RESIZE",
+      "notes": "dense -> implicit; verify logical equivalence or mark content change",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_resample",
+      "line": 1477,
+      "channels": "Colors",
+      "event": "RESIZE/WRITE",
+      "notes": "level change",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_grid_ensure_from_base",
+      "line": 1664,
+      "channels": "Colors",
+      "event": "ALLOCATE/SYNC",
+      "notes": "lazy seed from base attribute",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "polypaint_write_coarse_sample",
+      "line": 1741,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "coarse sample updates retained master",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_quad_write_shadow",
+      "line": 1835,
+      "channels": "FaceSets",
+      "event": "STAGING",
+      "notes": "existing shadow path; not persistent authority",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_paint_grid",
+      "line": 1889,
+      "channels": "FaceSets",
+      "event": "WRITE/RESIZE",
+      "notes": "actual point master assignment and uniform compaction",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_grid_swap",
+      "line": 1963,
+      "channels": "FaceSets",
+      "event": "RESTORE/WRITE",
+      "notes": "Undo exchange incl uniform/dense",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_clear",
+      "line": 2010,
+      "channels": "FaceSets",
+      "event": "DELETE",
+      "notes": "master destruction",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_ensure_from_mesh",
+      "line": 2024,
+      "channels": "FaceSets",
+      "event": "CREATE/SYNC",
+      "notes": "seed from L0 category",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_grid_ensure_dense",
+      "line": 2080,
+      "channels": "FaceSets",
+      "event": "ALLOCATE",
+      "notes": "writable pointer escape",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "faceset_resample_up",
+      "line": 2095,
+      "channels": "FaceSets",
+      "event": "RESIZE/WRITE",
+      "notes": "level refinement",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "merge_visible_to_base",
+      "line": 2358,
+      "channels": "Positions",
+      "event": "WRITE/DELETE",
+      "notes": "merge layers into base",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "bake_visible_to_base",
+      "line": 2467,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "base bake",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "free_layer",
+      "line": 2521,
+      "channels": "Positions",
+      "event": "DELETE",
+      "notes": "layer payload destruction",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "allocate_layer_grids",
+      "line": 2537,
+      "channels": "Positions",
+      "event": "ALLOCATE",
+      "notes": "descriptor creation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "corner_storage_binding_set",
+      "line": 2593,
+      "channels": "Topology",
+      "event": "TOPOLOGY",
+      "notes": "ordered binding replacement",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "remap_surviving_corners_prevalidated",
+      "line": 2949,
+      "channels": "All",
+      "event": "TOPOLOGY/EXCHANGE",
+      "notes": "heterogeneous remap publication",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "remap_after_topology_edit",
+      "line": 3194,
+      "channels": "All",
+      "event": "TOPOLOGY/EXCHANGE",
+      "notes": "validate orientation and ordered corner ids",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "add",
+      "line": 3693,
+      "channels": "Positions",
+      "event": "CREATE",
+      "notes": "new logical layer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "remove",
+      "line": 3721,
+      "channels": "Positions",
+      "event": "DELETE",
+      "notes": "retire layer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "merge_layers_validated",
+      "line": 3764,
+      "channels": "Positions",
+      "event": "WRITE/DELETE",
+      "notes": "merge destination/source identities",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "move",
+      "line": 4000,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "stack order, not identity",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "group_delete",
+      "line": 4272,
+      "channels": "Positions",
+      "event": "DELETE/METADATA",
+      "notes": "multiple layer lifetimes",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "group_toggle_visibility",
+      "line": 4322,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "composed geometry dependency",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "set_solo",
+      "line": 4434,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "composition",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "set_visible",
+      "line": 4444,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "composition",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "copy_layer",
+      "line": 4473,
+      "channels": "Positions",
+      "event": "CREATE/ALLOCATE",
+      "notes": "copy vs restore depends on caller",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "detach",
+      "line": 4516,
+      "channels": "Positions",
+      "event": "TRANSFER",
+      "notes": "undo detached ownership; not ordinary delete",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "duplicate",
+      "line": 4522,
+      "channels": "Positions",
+      "event": "CREATE",
+      "notes": "new logical layer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "copy",
+      "line": 4547,
+      "channels": "All",
+      "event": "CREATE/COPY",
+      "notes": "original vs evaluated or Undo copy must be distinguished",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "bake_texture_displacement_to_active",
+      "line": 4755,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "direct layer bake",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "grid_ensure_impl",
+      "line": 4856,
+      "channels": "Positions",
+      "event": "ALLOCATE",
+      "notes": "writable pointer escape",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "symbol": "grid_ensure",
+      "line": 4895,
+      "channels": "Positions",
+      "event": "ALLOCATE",
+      "notes": "public writable accessor",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_paint_color.cc",
+      "symbol": "do_paint_brush_grids_cpu_prepared_v02",
+      "line": 694,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "prepared stroke calls coarse writer; audit parallel completion",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_paint_color.cc",
+      "symbol": "do_paint_brush_grids_cpu",
+      "line": 794,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "alternate direct/prepared route; distinguish fallback and no-op",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "symbol": "SculptPaintStroke::done",
+      "line": 8397,
+      "channels": "Mask/Positions",
+      "event": "SYNC/VIEW",
+      "notes": "stroke lifecycle; not a universal writer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "symbol": "sculpt_polypaint_prepare_stroke_master",
+      "line": 8638,
+      "channels": "Colors",
+      "event": "ALLOCATE/TRANSFER",
+      "notes": "attribute activation and preflight",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "symbol": "PositionDeformData::deform",
+      "line": 11133,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "L0 base deltas; direct entry",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "symbol": "hr_boundary_edit_v17",
+      "line": 2840,
+      "channels": "FaceSets",
+      "event": "WRITE/RESIZE",
+      "notes": "direct stored.uniform_id / totid changes bypass common writer",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "symbol": "rc10_grow_shrink",
+      "line": 2943,
+      "channels": "FaceSets",
+      "event": "WRITE/RESIZE",
+      "notes": "direct descriptor replacement",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "symbol": "gesture_apply_mesh",
+      "line": 4283,
+      "channels": "FaceSets",
+      "event": "WRITE/RESIZE",
+      "notes": "direct grid reset in L0 gesture route",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "symbol": "delete_geometry",
+      "line": 3130,
+      "channels": "All",
+      "event": "TOPOLOGY",
+      "notes": "geometry deletion; establish remap/restore coverage",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/brushes/draw_face_sets.cc",
+      "symbol": "do_draw_face_sets_brush_grids",
+      "line": 528,
+      "channels": "FaceSets",
+      "event": "WRITE/VIEW",
+      "notes": "brush route and PBVH tag; prove per-grid publication",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "ensure",
+      "line": 103,
+      "channels": "Visibility",
+      "event": "ALLOCATE",
+      "notes": "MDisps.hidden materialization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "project",
+      "line": 120,
+      "channels": "Visibility",
+      "event": "VIEW",
+      "notes": "master -> CCG, no persistent publication intended",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "change",
+      "line": 176,
+      "channels": "Visibility",
+      "event": "WRITE",
+      "notes": "bitmap modification",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "project_faces",
+      "line": 228,
+      "channels": "Visibility",
+      "event": "SYNC/WRITE",
+      "notes": "retained -> mesh visibility attribute",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "import_legacy_exact",
+      "line": 246,
+      "channels": "Visibility",
+      "event": "SYNC/WRITE",
+      "notes": "legacy CCG -> retained bitmap",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "import_native",
+      "line": 288,
+      "channels": "Visibility",
+      "event": "SYNC/WRITE",
+      "notes": "native import",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_sculpt_facesets_visibility_rc2.hh",
+      "symbol": "exchange",
+      "line": 397,
+      "channels": "Visibility",
+      "event": "RESTORE/WRITE",
+      "notes": "snapshot exchange",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_color_grids",
+      "line": 1121,
+      "channels": "Colors",
+      "event": "RESTORE",
+      "notes": "direct master swap at 1239",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_mask_master",
+      "line": 1268,
+      "channels": "Mask",
+      "event": "RESTORE",
+      "notes": "direct GridPaintMask swap at 1296",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_face_sets",
+      "line": 1411,
+      "channels": "FaceSets",
+      "event": "RESTORE",
+      "notes": "base attribute swap",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_face_sets_grids",
+      "line": 1483,
+      "channels": "FaceSets",
+      "event": "RESTORE",
+      "notes": "retained categorical restore",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_geometry_data",
+      "line": 1618,
+      "channels": "All",
+      "event": "RESTORE/TOPOLOGY",
+      "notes": "mesh data replacement",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_geometry",
+      "line": 1657,
+      "channels": "All",
+      "event": "RESTORE/TOPOLOGY",
+      "notes": "geometry Undo",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "sculpt_layer_undo_deleted_group_restore",
+      "line": 1741,
+      "channels": "Positions",
+      "event": "RESTORE/CREATE",
+      "notes": "layer lifecycle restore",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "sculpt_layer_undo_merged_group_restore",
+      "line": 1820,
+      "channels": "Positions",
+      "event": "RESTORE",
+      "notes": "group merge restoration",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "sculpt_layer_undo_metadata_restore",
+      "line": 1921,
+      "channels": "Positions",
+      "event": "RESTORE/METADATA",
+      "notes": "metadata restoration",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "sculpt_layer_undo_persistent_payload_swap",
+      "line": 2037,
+      "channels": "Positions",
+      "event": "RESTORE",
+      "notes": "direct HR layer payload exchange",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "sculpt_layer_undo_persistent_restore",
+      "line": 2145,
+      "channels": "Positions",
+      "event": "RESTORE",
+      "notes": "persistent restore driver",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_mask_master_step",
+      "line": 2630,
+      "channels": "Mask",
+      "event": "RESTORE/SYNC",
+      "notes": "master restore and L0 synchronization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "restore_list",
+      "line": 2686,
+      "channels": "All",
+      "event": "RESTORE",
+      "notes": "mixed channel driver; direct L0 delta swap 2764; visibility flush 2960",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "step_decode_undo_impl",
+      "line": 4866,
+      "channels": "All",
+      "event": "RESTORE",
+      "notes": "Undo boundary",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "symbol": "step_decode_redo_impl",
+      "line": 4876,
+      "channels": "All",
+      "event": "RESTORE",
+      "notes": "Redo boundary",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "symbol": "allocate_displacement_grid",
+      "line": 619,
+      "channels": "Positions",
+      "event": "ALLOCATE/RESIZE",
+      "notes": "raw storage allocation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "symbol": "ensure_mask_grids",
+      "line": 651,
+      "channels": "Mask",
+      "event": "ALLOCATE",
+      "notes": "grid mask initialization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "symbol": "multires_reshape_ensure_grids",
+      "line": 675,
+      "channels": "Positions/Mask",
+      "event": "ALLOCATE",
+      "notes": "raw reshape allocation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "symbol": "multires_reshape_object_grids_to_tangent_displacement",
+      "line": 810,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "writes through grid element access; original vs scratch context matters",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "symbol": "multiresModifier_reshapeFromCCG",
+      "line": 220,
+      "channels": "Positions/Mask",
+      "event": "WRITE/SYNC",
+      "notes": "may target scratch mesh; classify destination",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "symbol": "multires_stage_subdivided_layer",
+      "line": 713,
+      "channels": "Positions",
+      "event": "STAGING",
+      "notes": "prepublication",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "symbol": "multires_publish_subdivided_layer",
+      "line": 841,
+      "channels": "Positions",
+      "event": "RESIZE/EXCHANGE",
+      "notes": "publish new layer grid descriptors",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "symbol": "multires_publish_empty_subdivided_layer",
+      "line": 879,
+      "channels": "Positions",
+      "event": "RESIZE",
+      "notes": "empty representation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "symbol": "copy_data",
+      "line": 84,
+      "channels": "All",
+      "event": "COPY",
+      "notes": "original/evaluated copy distinguish",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "symbol": "free_data",
+      "line": 109,
+      "channels": "All",
+      "event": "DELETE",
+      "notes": "owner lifetime boundary",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "symbol": "blend_write",
+      "line": 178,
+      "channels": "All",
+      "event": "SERIALIZE",
+      "notes": "not persistent in-memory mutation by itself",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "symbol": "blend_read",
+      "line": 234,
+      "channels": "All",
+      "event": "RESTORE/CREATE",
+      "notes": "fresh runtime identities after read; validation may replace invalid descriptors",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "symbol": "layerSwap_mdisps",
+      "line": 593,
+      "channels": "Positions/Visibility",
+      "event": "TOPOLOGY",
+      "notes": "corner orientation swap",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "symbol": "layerCopy_mdisps",
+      "line": 623,
+      "channels": "Positions/Visibility",
+      "event": "COPY",
+      "notes": "deep copy",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "symbol": "layerFree_mdisps",
+      "line": 644,
+      "channels": "Positions/Visibility",
+      "event": "DELETE",
+      "notes": "free descriptors",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "symbol": "layerRead_mdisps",
+      "line": 659,
+      "channels": "Positions",
+      "event": "RESTORE",
+      "notes": "external payload read",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "symbol": "blend_read_layer_data",
+      "line": 4965,
+      "channels": "Positions/Mask/Visibility",
+      "event": "RESTORE",
+      "notes": "CustomData read",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/bmesh/intern/bmesh_mesh_convert.cc",
+      "symbol": "BM_mesh_bm_to_me",
+      "line": 1889,
+      "channels": "All",
+      "event": "TOPOLOGY",
+      "notes": "topology conversion calls multires_topology_changed",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/undo/memfile_undo.cc",
+      "symbol": "memfile_undosys_step_decode",
+      "line": 151,
+      "channels": "All",
+      "event": "RESTORE",
+      "notes": "global Undo; revoke old owner/payload epochs",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "symbol": "rna_MultiresSculptLayer_strength_set",
+      "line": 1533,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "strength composition and pending commit",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "symbol": "rna_MultiresSculptLayer_visible_set",
+      "line": 2014,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "visibility composition and pending commit",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "symbol": "rna_MultiresModifier_active_layer_set",
+      "line": 2047,
+      "channels": "Positions",
+      "event": "METADATA",
+      "notes": "active layer transition",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "symbol": "rna_MultiresModifier_sculpt_levels_set",
+      "line": 2154,
+      "channels": "Positions/Mask",
+      "event": "VIEW/SYNC",
+      "notes": "level switch commits then mask synchronization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "symbol": "multires_face_sets_from_base_exec",
+      "line": 323,
+      "channels": "FaceSets",
+      "event": "SYNC/WRITE",
+      "notes": "explicit base->master initialization",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "symbol": "sculpt_multires_polypaint_attribute_exec",
+      "line": 645,
+      "channels": "Colors",
+      "event": "TRANSFER/METADATA",
+      "notes": "attribute transaction; inspect failure paths",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "symbol": "object_sculpt_mode_exit",
+      "line": 3100,
+      "channels": "All",
+      "event": "SYNC/VIEW",
+      "notes": "exit flush; do not treat as sole commit",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/paint_mask.cc",
+      "symbol": "publish_exact_mask_operator",
+      "line": 725,
+      "channels": "Mask",
+      "event": "SYNC/WRITE",
+      "notes": "mask operator publication",
+      "status": "candidate-reviewed",
+      "coverage": false
+    }
+  ]
+}
