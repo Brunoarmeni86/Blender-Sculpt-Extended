@@ -25,3 +25,6 @@ Use the existing configured VS2022 build directory belonging to this exact check
 ```
 
 Use -BuildOnly to stop after installation and startup hash verification, or -Benchmark to add T11 A/B. Build logs under T12_Build_*; native reports under T12_Native_Campaign_*. If configure or compilation fails send build.json and configure.log/build.log. If tests fail send campaign.json and logs for failing cases. Do not retry into a partially created install directory; select a fresh path. CI parser check is not execution on the workstation.
+
+### Native process logging on Windows PowerShell 5.1
+CMake and Blender startup run with separate stdout/stderr files and actual exit-code checks. A warning on stderr alone is not a failure. The runner prints log paths before each process; inspect `configure.log`, `configure.stderr.log`, `build.log`, `build.stderr.log`, and startup logs. Use a second PowerShell window with Get-Content -Wait to follow the build log if desired. Prior failed attempts may leave a partially created install directory; use a fresh path, never delete an existing installation automatically.

@@ -10,6 +10,7 @@ param(
     [switch]$SkipWintab
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 't12_native_process.ps1')
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $Fixture = (Resolve-Path -LiteralPath $Fixture).Path
@@ -19,11 +20,13 @@ if ($LASTEXITCODE -ne 0 -or !$head) { throw 'Cannot identify source HEAD' }
 $head = $head.Trim()
 $dirty = @(& git -C $repo status --porcelain --untracked-files=no)
 if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'Require clean tracked source' }
-$build = (& $Exe --background --factory-startup --python-expr "import bpy; print('T12_BUILD_HASH=' + bpy.app.build_hash.decode('ascii'))" 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $build -notmatch 'T12_BUILD_HASH=([0-9a-fA-F]{7,40})') { throw 'Cannot identify installed binary' }
-if (!$head.StartsWith($Matches[1],[StringComparison]::OrdinalIgnoreCase)) { throw 'Binary does not match source HEAD' }
 $dir = Join-Path $Root ('T12_Native_Campaign_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
 New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+$startupArgs = '--background --factory-startup --python-expr "import bpy; print(''T12_BUILD_HASH='' + bpy.app.build_hash.decode(''ascii''))"'
+$startupExit = Invoke-T12NativeProcess -FilePath $Exe -ArgumentLine $startupArgs -LogBase (Join-Path $dir 'startup')
+$build = Get-Content -LiteralPath (Join-Path $dir 'startup.log') -Raw
+if ($startupExit -ne 0 -or $build -notmatch 'T12_BUILD_HASH=([0-9a-fA-F]{7,40})') { throw 'Cannot identify installed binary' }
+if (!$head.StartsWith($Matches[1],[StringComparison]::OrdinalIgnoreCase)) { throw 'Binary does not match source HEAD' }
 $exeHash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
 $fixtureHash = (Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash
 $launch = Join-Path $PSScriptRoot 'start_pp10_interactive.ps1'

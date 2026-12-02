@@ -59,7 +59,7 @@ jobs:
         run: |
           $tokens = $null
           $errors = $null
-          foreach ($script in @('run_pp08_l7_v12.ps1','run_pp08gi_v13.ps1','run_pp09_v14.ps1','run_pp10_v15.ps1','start_pp10_interactive.ps1','run_t09_candidate.ps1','run_t11_ccg_ab.ps1','run_t12_native_campaign.ps1','build_and_run_t12_candidate.ps1')) {
+          foreach ($script in @('run_pp08_l7_v12.ps1','run_pp08gi_v13.ps1','run_pp09_v14.ps1','run_pp10_v15.ps1','start_pp10_interactive.ps1','run_t09_candidate.ps1','run_t11_ccg_ab.ps1','run_t12_native_campaign.ps1','build_and_run_t12_candidate.ps1','t12_native_process.ps1')) {
             $file = (Resolve-Path ("doc/sculpt_extended/tests/" + $script)).Path
             $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
             if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }

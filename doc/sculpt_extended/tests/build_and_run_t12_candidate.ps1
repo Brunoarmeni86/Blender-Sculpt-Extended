@@ -10,6 +10,7 @@ param(
     [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 't12_native_process.ps1')
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $BuildDirectory = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $InstallDirectory = [IO.Path]::GetFullPath($InstallDirectory)
@@ -50,17 +51,18 @@ $oldMP = $env:CL_MPCount
 try {
     $env:CL_MPCount = '2'
     # Existing SDK/library/backend settings stay in CMakeCache.
-    & $cmake -S $repo -B $BuildDirectory "-DCMAKE_INSTALL_PREFIX=$InstallDirectory" 2>&1 |
-        Tee-Object -FilePath (Join-Path $log 'configure.log')
-    if ($LASTEXITCODE -ne 0) { throw 'CMake reconfigure failed' }
-    & $cmake --build $BuildDirectory --config Release --target INSTALL --parallel 2 2>&1 |
-        Tee-Object -FilePath (Join-Path $log 'build.log')
-    if ($LASTEXITCODE -ne 0) { throw 'Native build or INSTALL failed' }
+    $configureArgs = '-S "{0}" -B "{1}" "-DCMAKE_INSTALL_PREFIX={2}"' -f $repo,$BuildDirectory,$InstallDirectory
+    $configureExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $configureArgs -LogBase (Join-Path $log 'configure')
+    if ($configureExit -ne 0) { throw "CMake reconfigure failed (exit $configureExit); inspect configure.log and configure.stderr.log" }
+    $buildArgs = '--build "{0}" --config Release --target INSTALL --parallel 2' -f $BuildDirectory
+    $buildExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $buildArgs -LogBase (Join-Path $log 'build')
+    if ($buildExit -ne 0) { throw "Native build or INSTALL failed (exit $buildExit); inspect build.log and build.stderr.log" }
     $exe = Join-Path $InstallDirectory 'blender.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed blender.exe missing' }
-    $version = (& $exe --background --factory-startup --python-expr "import bpy; print('T12_BUILD_HASH=' + bpy.app.build_hash.decode('ascii'))" 2>&1 | Out-String)
-    $version | Set-Content -LiteralPath (Join-Path $log 'startup.log') -Encoding UTF8
-    if ($LASTEXITCODE -ne 0 -or $version -notmatch 'T12_BUILD_HASH=([0-9a-fA-F]{7,40})' -or
+    $startupArgs = '--background --factory-startup --python-expr "import bpy; print(''T12_BUILD_HASH='' + bpy.app.build_hash.decode(''ascii''))"'
+    $startupExit = Invoke-T12NativeProcess -FilePath $exe -ArgumentLine $startupArgs -LogBase (Join-Path $log 'startup')
+    $version = Get-Content -LiteralPath (Join-Path $log 'startup.log') -Raw
+    if ($startupExit -ne 0 -or $version -notmatch 'T12_BUILD_HASH=([0-9a-fA-F]{7,40})' -or
         !$head.StartsWith($Matches[1],[StringComparison]::OrdinalIgnoreCase)) { throw 'Installed binary startup or source hash mismatch' }
     $now = (& git -C $repo rev-parse HEAD).Trim()
     $changes = @(& git -C $repo status --porcelain --untracked-files=no)
