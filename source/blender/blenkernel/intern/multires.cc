@@ -3088,6 +3088,20 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       }
       t15_trace.mark("shadow_stage");
     }
+    const char *reconstruction_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_RECONSTRUCTION_T15");
+    const bool reconstruction = reconstruction_env && std::strcmp(reconstruction_env, "1") == 0;
+    bool hybrid_observed = false;
+    if (reconstruction) {
+      if (stage) {
+        hybrid_observed = multires_reshape_audit_reconstruction(
+            *mesh, *ccg, mmd->totlvl, stage_grids, Span<float3>(stage.get(), stage_count), true);
+      }
+      if (!hybrid_observed) {
+        std::printf("[T15_NATIVE_RECONSTRUCTION] route=HYBRID result=INCONCLUSIVE "
+                    "reason=scope_or_data authority=0\n");
+      }
+      t15_trace.mark("shadow_reconstruct_hybrid");
+    }
     using GridFingerprint = bke::multires_grid_audit::Fingerprint;
     const char *clean_audit_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_CLEAN_AUDIT_T15");
     const bool clean_audit = clean_audit_env && std::strcmp(clean_audit_env, "1") == 0;
@@ -3119,6 +3133,15 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       return false;
     }
     t15_trace.mark("native_reshape");
+    if (reconstruction && stage) {
+      if (!multires_reshape_audit_reconstruction(
+              *mesh, *ccg, mmd->totlvl, stage_grids, {}, false))
+      {
+        std::printf("[T15_NATIVE_RECONSTRUCTION] route=FULL result=INCONCLUSIVE "
+                    "reason=scope_or_data authority=0\n");
+      }
+      t15_trace.mark("shadow_reconstruct_full");
+    }
     if (stage) {
       multires_journal_compare_native_stage(
           *mesh, *ccg, stage_grids, Span<float3>(stage.get(), stage_count));
