@@ -2699,6 +2699,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
 
 bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
 {
+  blender::bke::sculpt_cold_v01::Scope t15_trace("t15.flush_sculpt_updates", object);
   if (r_local_surface_preserved) {
     *r_local_surface_preserved = false;
   }
@@ -2715,6 +2716,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     return false;
   }
   multires_sculpt_changes_sync(ss, *pbvh, *ccg);
+  t15_trace.mark("sync_footprints");
   SculptChangeSet &changes = ss.change_set;
 
   /* Resolve the modifier which produced this session, not another Multires entry. */
@@ -2832,15 +2834,20 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
         }
       }
     }
+    t15_trace.mark("native_base_preflight");
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
+      t15_trace.mark("native_reshape_failed");
       return false;
     }
+    t15_trace.mark("native_reshape");
     /* Cached layer evaluation was built against the previous native base. */
     bke::multires_layers::weight_hot_delta_cache_invalidate();
+    t15_trace.mark("invalidate_weight_cache");
     if (keep_view) {
       /* Refresh evaluator ownership, not the live arrays/PBVH. */
       bke::subdiv::displacement_attach_from_multires(
           ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
+      t15_trace.mark("rebind_evaluator");
       *r_local_surface_preserved = true;
       std::printf("[T12_NATIVE_BASE_KEEP_CCG] level=%d grids=%d authority=0\n",
                   ccg->level,ccg->grids_num);
@@ -3347,6 +3354,7 @@ bool multires_flush_mask_brush_updates(Object &object)
 
 bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
 {
+  blender::bke::sculpt_cold_v01::Scope t15_trace("t15.refresh_sculpt_ccg", object);
   if (object == nullptr || mmd == nullptr || object->runtime->sculpt_session == nullptr) {
     return false;
   }
@@ -3371,12 +3379,15 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
    * evaluator first. */
   bke::subdiv::displacement_attach_from_multires(
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
+  t15_trace.mark("rebind_evaluator");
 
   /* Refresh the existing CCG in-place. Do not allocate another CCG and do
    * not destroy the Sculpt PBVH. */
   if (!BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr)) {
+    t15_trace.mark("evaluate_failed");
     return false;
   }
+  t15_trace.mark("evaluate_existing");
 
   bke::pbvh::Tree &pbvh = *ss.pbvh;
   const IndexRange all_nodes(pbvh.nodes_num());
@@ -3385,6 +3396,7 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
   pbvh.tag_positions_changed(all_nodes);
   pbvh.update_bounds_grids(ccg->positions, ccg->grid_area);
   pbvh.flush_bounds_to_parents();
+  t15_trace.mark("pbvh_bounds_invalidation");
 
   /* This was an evaluation refresh caused by a layer-stack operation,
    * not a Sculpt stroke. Do not feed the whole mesh into the V3 persistent
