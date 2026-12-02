@@ -566,7 +566,8 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
       mmd->totlvl <= 0 || mmd->sculptlvl != mmd->totlvl ||
       !mmd->sculpt_layers.is_empty() || mmd->sculpt_displacement_enabled ||
       mmd->sculpt_shrinkwrap_enabled ||
-      CustomData_external_test(&mesh->corner_data, CD_MDISPS))
+      /* Legacy API is non-const but only reads the layer flag. */
+      CustomData_external_test(const_cast<CustomData *>(&mesh->corner_data), CD_MDISPS))
   {
     return false;
   }
