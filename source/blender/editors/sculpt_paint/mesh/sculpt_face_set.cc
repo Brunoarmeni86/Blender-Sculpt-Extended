@@ -2526,101 +2526,74 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   /* The first step scans the unchanged master. Subsequent steps visit only
    * the preceding frontier, accumulating into staged copies. No live IDs
    * change before budget/Undo preflight and no same-step cascade occurs. */
-  /* Shrink and smooth use a synchronous frontier: changed samples and their
-   * neighbors are the only candidates whose next result can differ. Read all
-   * decisions from the previous pass before writing any staged value. */
+  /* CCG seam neighbor lists are not guaranteed to be reciprocal. A
+   * frontier built from changed samples can miss a reader on another
+   * grid, making batched erosion differ from repeated native edits.
+   * For correctness, scan the staged state synchronously on later
+   * Shrink/Smooth passes. Store only actual decisions before applying. */
   for (int step = 1; !grow && step < steps && !frontier.empty(); ++step) {
     next_frontier.clear();
-    /* CCG adjacency is geometric but the master stores separate point
-     * copies at seams. Include all copies of each candidate so a change
-     * cannot miss a reader that uses a different seam representative. */
-    SubdivCCGNeighbors candidate_neighbors;
-    const auto collect = [&](const int grid, const int i) {
-      if (!append_frontier(next_frontier, grid * area + i, int64_t(staged.size()))) {
-        return false;
-      }
-      const int x = i % side, y = i / side;
-      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
-        return true;
-      }
-      BKE_subdiv_ccg_neighbor_coords_get(
-          ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, candidate_neighbors);
-      for (const auto &copy : candidate_neighbors.duplicates()) {
-        if (!append_frontier(next_frontier, copy.to_index(key), int64_t(staged.size()))) {
-          return false;
-        }
-      }
-      return true;
-    };
-    for (const int index : frontier) {
-      const int grid = index / area, i = index % area;
-      const int x = i % side, y = i / side;
-      bool ok = collect(grid, i);
-      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
-        for (const int n : {i - side, i + side, i - 1, i + 1}) {
-          ok = ok && collect(grid, n);
-        }
-      }
-      else {
-        BKE_subdiv_ccg_neighbor_coords_get(
-            ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
-        for (const auto &coord : adjacent.coords) {
-          ok = ok && collect(coord.grid_index, int(coord.y) * side + coord.x);
-        }
-      }
-      if (!ok) {
-        BKE_report(op->reports, RPT_ERROR, "HR boundary frontier budget exceeded; no changes made");
-        return OPERATOR_CANCELLED;
-      }
-    }
-    std::sort(next_frontier.begin(), next_frontier.end());
-    next_frontier.erase(std::unique(next_frontier.begin(), next_frontier.end()),
-                        next_frontier.end());
     const auto staged_id = [&](const int grid, const int i) {
       const int stage = stage_by_grid[grid];
       return stage >= 0 ? staged[stage]->ids[i] : id_at(grid, i);
     };
-    if (int64_t(staged.size()) * grid_bytes + extra_bytes() +
-            int64_t(next_frontier.size()) * sizeof(int) > budget) {
-      BKE_report(op->reports, RPT_ERROR, "HR boundary decision budget exceeded; no changes made");
-      return OPERATOR_CANCELLED;
-    }
     std::vector<int> replacements;
-    replacements.reserve(next_frontier.size());
-    size_t changed_count = 0;
-    for (const int index : next_frontier) {
-      const int grid = index / area, i = index % area;
-      if (!visible(grid, i)) { continue; }
-      const int current = staged_id(grid, i);
-      if (!smooth && current != active) { continue; }
-      const int x = i % side, y = i / side;
-      neighbors.clear();
-      if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
-        for (const int n : {i - side, i + side, i - 1, i + 1}) {
-          if (visible(grid, n)) { neighbors.append(staged_id(grid, n)); }
-        }
-      }
-      else {
-        BKE_subdiv_ccg_neighbor_coords_get(
-            ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
-        const Span<SubdivCCGCoord> voting = smooth ? adjacent.unique() :
-                                                        adjacent.coords.as_span();
-        for (const auto &coord : voting) {
-          const int n = int(coord.y) * side + coord.x;
-          if (visible(coord.grid_index, n)) {
-            neighbors.append(staged_id(coord.grid_index, n));
+    for (const int grid : IndexRange(ccg.grids_num)) {
+      if (coarse && protected_grids[grid]) { continue; }
+      const bool uniform = stage_by_grid[grid] < 0 && !mmd.sculpt_face_set_grids[grid].ids;
+      for (const int y_scan : IndexRange(side)) {
+        const int x_step = uniform && y_scan > 0 && y_scan < side - 1 ? side - 1 : 1;
+        for (int x_scan = 0; x_scan < side; x_scan += x_step) {
+        const int i = y_scan * side + x_scan;
+        if (!visible(grid, i)) { continue; }
+        const int current = staged_id(grid, i);
+        if (!smooth && current != active) { continue; }
+        const int x = i % side, y = i / side;
+        neighbors.clear();
+        if (x > 0 && x < side - 1 && y > 0 && y < side - 1) {
+          for (const int n : {i - side, i + side, i - 1, i + 1}) {
+            if (visible(grid, n)) { neighbors.append(staged_id(grid, n)); }
           }
         }
-      }
-      const int replacement = smooth ?
-          facesets_v17_smooth_id(current, active, neighbors.data(), int(neighbors.size())) :
-          facesets_rc10_boundary_id(current, active, false, neighbors.data(), int(neighbors.size()));
-      if (replacement != current) {
-        next_frontier[changed_count++] = index;
-        replacements.push_back(replacement);
+        else {
+          BKE_subdiv_ccg_neighbor_coords_get(
+              ccg, SubdivCCGCoord{grid, short(x), short(y)}, true, adjacent);
+          const Span<SubdivCCGCoord> voting = smooth ? adjacent.unique() :
+                                                          adjacent.coords.as_span();
+          for (const auto &coord : voting) {
+            const int n = int(coord.y) * side + coord.x;
+            if (visible(coord.grid_index, n)) {
+              neighbors.append(staged_id(coord.grid_index, n));
+            }
+          }
+        }
+        const int replacement = smooth ?
+            facesets_v17_smooth_id(current, active, neighbors.data(), int(neighbors.size())) :
+            facesets_rc10_boundary_id(current, active, false, neighbors.data(), int(neighbors.size()));
+        if (replacement != current) {
+          if (replacements.size() == replacements.capacity()) {
+            const int64_t used = int64_t(staged.size()) * grid_bytes + extra_bytes() +
+                                 int64_t(replacements.capacity()) * sizeof(int);
+            const int64_t room = (budget - used) / (2 * int64_t(sizeof(int)));
+            if (room <= 0) {
+              BKE_report(op->reports, RPT_ERROR, "HR boundary decision budget exceeded; no changes made");
+              return OPERATOR_CANCELLED;
+            }
+            const int64_t add = std::min(room, std::max(int64_t(64), int64_t(replacements.capacity())));
+            replacements.reserve(replacements.capacity() + size_t(add));
+          }
+          if (!append_frontier(next_frontier, grid * area + i, int64_t(staged.size())) ||
+              int64_t(staged.size()) * grid_bytes + extra_bytes() +
+                  int64_t(replacements.capacity()) * sizeof(int) > budget) {
+            BKE_report(op->reports, RPT_ERROR, "HR boundary decision budget exceeded; no changes made");
+            return OPERATOR_CANCELLED;
+          }
+          replacements.push_back(replacement);
+        }
+        }
       }
     }
-    next_frontier.resize(changed_count);
+    const size_t changed_count = next_frontier.size();
     for (size_t pos = 0; pos < changed_count; ++pos) {
       const int index = next_frontier[pos], grid = index / area, i = index % area;
       int stage_index = stage_by_grid[grid];
