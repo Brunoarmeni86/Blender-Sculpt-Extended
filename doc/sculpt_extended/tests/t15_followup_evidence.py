@@ -8,7 +8,7 @@ from pathlib import Path
 import unittest
 
 SAMPLES = 25958400
-FULL_CASES = ("J01A", "J01B", "J01C", "J02", "J03", "J04", "J05", "J06",
+FULL_CASES = ("J01A", "J01B", "J01C", "J02", "J03", "J04", "J05", "J06_OFF", "J06", "J06_ALT_OFF", "J06_ALT",
               "J07A", "J07B", "J08", "J08B", "J09", "J09B", "J09C", "J09D",
               "J10", "J10B")
 PROTECTED = ("mask_base_hash", "mask_master_hash", "mask_live_hash",
@@ -63,6 +63,7 @@ def analyze(lines):
     current = None
     completed = None
     clean_rejection = False
+    stroke_contexts = {}
     for line in lines:
         if line.startswith("[MULTIRES_BASE_AUDIT] "):
             row = json.loads(line.split(" ", 1)[1])
@@ -110,6 +111,11 @@ def analyze(lines):
             completed = {"profile": profile, "count": int(count)}
         if line == "T151_CLEAN_REJECTION_PASS":
             clean_rejection = True
+        if line.startswith("T153_STROKE_CONTEXT "):
+            context = json.loads(line.split(" ", 1)[1])
+            if context["label"] in stroke_contexts:
+                raise ValueError("duplicate stroke context")
+            stroke_contexts[context["label"]] = context
         if line.startswith("T15_FOLLOWUP_RESULT "):
             row = json.loads(line.split(" ", 1)[1])
             if row["label"] in records:
@@ -160,6 +166,9 @@ def analyze(lines):
                           for r in comparable_rebuilds)
         expected_condition = {
             "J06": record.get("symmetry_x") is True,
+            "J06_ALT": record.get("symmetry_x") is True,
+            "J06_OFF": record.get("symmetry_x") is False,
+            "J06_ALT_OFF": record.get("symmetry_x") is False,
             "J08": bool(record.get("hidden_samples")),
             "J08B": bool(record.get("hidden_samples")),
             "J09": record.get("mask_nonzero") is True,
@@ -169,6 +178,8 @@ def analyze(lines):
         }.get(label, True)
         report[label] = {
             "domain_fingerprints": "MATCH" if domain_ok else "INCONCLUSIVE",
+            "geometry_effect": ("NONZERO" if record.get("geometry_changed") is True else
+                                "NO_EFFECT" if record.get("geometry_changed") is False else "UNOBSERVED"),
             "journal": "MISMATCH" if bad else
                        ("NONZERO_COVERED" if domain_ok and positive else "INCONCLUSIVE"),
             "windows": sorted(set(positive)),
@@ -184,9 +195,26 @@ def analyze(lines):
         "J01A", "J01B", "J01C") if completed and completed["profile"] == "pilot" else ()
     complete = bool(expected) and current is None and completed["count"] == len(expected) and (
         tuple(report) == expected and set(records) == set(expected))
+    symmetry_pairs = {}
+    for off, on in (("J06_OFF", "J06"), ("J06_ALT_OFF", "J06_ALT")):
+        a, b = stroke_contexts.get(off + "_0"), stroke_contexts.get(on + "_0")
+        if not a or not b:
+            continue
+        same_path = (a["screen_path"] == b["screen_path"] and
+                     all(a[k] == b[k] for k in ("kind", "size", "strength")) and
+                     a["symmetry_x"] is False and b["symmetry_x"] is True)
+        symmetry_pairs[on] = {
+            "same_screen_path_and_brush_settings": same_path,
+            "off_effect": report.get(off, {}).get("geometry_effect", "UNOBSERVED"),
+            "on_effect": report.get(on, {}).get("geometry_effect", "UNOBSERVED"),
+            "off_journal": report.get(off, {}).get("journal", "UNOBSERVED"),
+            "on_journal": report.get(on, {}).get("journal", "UNOBSERVED"),
+            "identical_starting_geometry": False,
+            "reflected_contribution_proven": False
+        }
     return {"cases": report, "complete": complete, "completion_marker": completed,
             "clean_rejection_marker": clean_rejection,
-            "release_acceptance": False}
+            "symmetry_pairs": symmetry_pairs, "release_acceptance": False}
 
 
 class ReferenceTests(unittest.TestCase):
@@ -264,6 +292,15 @@ class ReferenceTests(unittest.TestCase):
     def test_incomplete_cannot_claim_full(self):
         r = analyze(self.direct_fixture() + ["T15_FOLLOWUP_COMPLETE full 18"])
         self.assertFalse(r["complete"])
+
+    def test_no_geometry_effect_not_covered(self):
+        lines = self.direct_fixture()
+        row = json.loads(lines[-1].split(" ", 1)[1])
+        row["geometry_changed"] = False
+        lines[-1] = "T15_FOLLOWUP_RESULT " + json.dumps(row)
+        r = analyze(lines)["cases"]["J01B"]
+        self.assertEqual(r["geometry_effect"], "NO_EFFECT")
+        self.assertEqual(r["journal"], "INCONCLUSIVE")
 
     def test_mask_drift(self):
         lines = self.fixture()
