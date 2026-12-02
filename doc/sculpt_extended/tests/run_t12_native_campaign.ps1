@@ -56,7 +56,7 @@ function Save-Manifest {
     $temp = Join-Path $dir 'campaign.json.tmp'
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temp -Encoding UTF8
     if (Test-Path -LiteralPath $target) {
-        [IO.File]::Replace($temp,$target,$null)
+        [IO.File]::Replace($temp,$target,($target + '.bak'))
     } else {
         [IO.File]::Move($temp,$target)
     }

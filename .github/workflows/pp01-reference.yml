@@ -82,6 +82,33 @@ jobs:
             }
           }
           Write-Host T12_NATIVE_EXIT_CODE_PASS
+      - name: T12 campaign manifest publication regression
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t12_native_campaign.ps1').Path
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Campaign parse error' }
+          $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-Manifest'},$true)
+          if (!$fn) { throw 'Save-Manifest missing' }
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $dir = Join-Path $env:RUNNER_TEMP ('t12_manifest_' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          foreach ($sequence in @(1,2,3)) {
+            $manifest = @{ sequence=$sequence; complete=($sequence -eq 3) }
+            Save-Manifest
+            $actual = Get-Content -LiteralPath (Join-Path $dir 'campaign.json') -Raw | ConvertFrom-Json
+            if ($actual.sequence -ne $sequence) { throw 'Manifest sequence mismatch' }
+            if (Test-Path -LiteralPath (Join-Path $dir 'campaign.json.tmp')) { throw 'Temporary manifest left behind' }
+            if ($sequence -gt 1) {
+              $backup = Get-Content -LiteralPath (Join-Path $dir 'campaign.json.bak') -Raw | ConvertFrom-Json
+              if ($backup.sequence -ne ($sequence - 1)) { throw 'Backup sequence mismatch' }
+            }
+          }
+          Write-Host T12_MANIFEST_REPLACE_PASS
       - name: PP10 Windows virtual memory self-test
         if: runner.os == 'Windows'
         shell: powershell

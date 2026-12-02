@@ -31,3 +31,6 @@ CMake and Blender startup run with separate stdout/stderr files and actual exit-
 
 ### Native build retry
 The first cumulative build failed in sculpt_face_set.cc at the Cell Pick call to subdiv::grid_size_from_level (MSVC C2039/C3861). Add the explicit BKE_subdiv.hh include. Configuration and bf_blenkernel completed. Preserve the existing build tree. Configure and build now mirror redirected native streams to the terminal by default while retaining original logs and actual process exit codes. CI tests both quiet and live native process execution. The live display follows available log data (child buffering may delay lines); no full native compilation is claimed.
+
+### Native campaign report fix (2026-12-02)
+The feaf6f568f1f native build and installed startup succeeded. Windows PowerShell 5.1 marshals a null backup path in File.Replace as an invalid path; use an explicit same-directory backup. CI exercises the actual Save-Manifest function for initial publication and repeated replacement, checking both current and previous reports. This changes only the test runner and documentation/CI; the installed native binary need not be rebuilt when the matching source checkout is retained and a corrected runner is invoked as an untracked sibling. Never bypass source/binary hash validation.
