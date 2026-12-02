@@ -742,6 +742,7 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
     return;
   }
   if (!baseline_enabled() || !owner_observed) {
+    std::printf("[T15_JOURNAL_COVERAGE] result=INCONCLUSIVE reason=owner_or_topology authority=0\n");
     baseline.retire();
     return;
   }
@@ -941,8 +942,9 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
   changes.channel_revisions = pbvh.channel_revisions();
   const bool owner_observed = ss.multires_owner.observe(ss.multires_owner.view(), changes.channel_revisions);
-  if (bke::multires_journal::baseline_enabled() || ccg.sculpt_journal_baseline.active()) {
-    multires_journal_compare_baseline(ss, ccg, position_nodes, nodes, owner_observed);
+  if (bke::multires_journal::baseline_enabled()) {
+    multires_journal_compare_baseline(
+        ss, ccg, position_nodes, nodes, owner_observed && topology_nodes.is_empty());
   }
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
@@ -2986,8 +2988,9 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
           ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
       t15_trace.mark("rebind_evaluator");
       *r_local_surface_preserved = true;
-      t15_capture_candidate = ss.multires_owner.key() == bke::multires_owner::Key{
-          object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid};
+      t15_capture_candidate = bke::multires_journal::baseline_enabled() &&
+          ss.multires_owner.key() == bke::multires_owner::Key{
+              object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid};
       std::printf("[T12_NATIVE_BASE_KEEP_CCG] level=%d grids=%d authority=0\n",
                   ccg->level,ccg->grids_num);
       std::fflush(stdout);
