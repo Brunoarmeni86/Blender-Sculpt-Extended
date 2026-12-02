@@ -24,10 +24,10 @@ if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'Require clean tracked source'
 $cache = Join-Path $BuildDirectory 'CMakeCache.txt'
 if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { throw 'Select existing configured build directory containing CMakeCache.txt' }
 $lines = Get-Content -LiteralPath $cache
-$home = @($lines | Where-Object { $_ -like 'CMAKE_HOME_DIRECTORY:INTERNAL=*' })
+$cacheHomeEntry = @($lines | Where-Object { $_ -like 'CMAKE_HOME_DIRECTORY:INTERNAL=*' })
 $generator = @($lines | Where-Object { $_ -like 'CMAKE_GENERATOR:INTERNAL=*' })
-if ($home.Count -ne 1 -or $generator.Count -ne 1) { throw 'Invalid CMake cache' }
-$homePath = (Resolve-Path -LiteralPath ($home[0].Split('=',2)[1])).Path
+if ($cacheHomeEntry.Count -ne 1 -or $generator.Count -ne 1) { throw 'Invalid CMake cache' }
+$homePath = (Resolve-Path -LiteralPath ($cacheHomeEntry[0].Split('=',2)[1])).Path
 if ($homePath -ne $repo) { throw "Build tree belongs to $homePath, not $repo" }
 if ($generator[0] -ne 'CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022') { throw 'Expected existing Visual Studio 2022 build tree' }
 foreach ($parent in @($repo,$BuildDirectory)) {
