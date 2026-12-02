@@ -439,6 +439,23 @@ def main():
                 equal(top_after, l0_after, category_keys)
                 equal(top_before, top_after, unchanged)
                 print("T09_L0_HR_ROUNDTRIP_PASS", flush=True)
+            if os.environ.get("T09_ALL_LEVEL_ROUNDTRIP") == "1":
+                if not oracle:
+                    raise RuntimeError("All-level matrix requires independent oracle")
+                top = snapshot("LEVEL_MATRIX_TOP_BEFORE")
+                retained_keys = category_keys + (
+                    "colors_hash", "base_color_hash", "layer_hash",
+                    "protection_hash", "sample_count", "master_level")
+                # Traversal is read-only. Live position/mask hashes naturally
+                # differ at other resolutions; compare full state on L7 return.
+                for level in (1, 2, 3, 4, 5, 6, 0, 7):
+                    timed("level_matrix_enter_%d" % level,
+                          lambda: (set_level(level), {"FINISHED"})[1])
+                    sample = snapshot("LEVEL_MATRIX_L%d" % level, expected_level=level)
+                    equal(top, sample, retained_keys)
+                    if level == 7:
+                        equal(top, sample, keys)
+                print("T09_ALL_LEVEL_ROUNDTRIP_PASS", flush=True)
             if oracle:
                 print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
