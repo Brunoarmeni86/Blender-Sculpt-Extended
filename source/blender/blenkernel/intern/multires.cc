@@ -802,6 +802,26 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(face_set_nodes, nodes, changes.face_set_grids);
   sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
   changes.channel_revisions = pbvh.channel_revisions();
+  if (const char *audit = BLI_getenv("BLENDER_MULTIRES_SHARED_AUDIT");
+      audit && audit[0] == '1' && audit[1] == '\0') {
+    const auto &r = changes.channel_revisions.channel;
+    using bke::multires_changes::Channel;
+    std::printf("[MULTIRES_SHARED_T12] tree=%p level=%d grids=%d "
+                "positions=%d colors=%d masks=%d facesets=%d visibility=%d "
+                "rev_pos=%llu rev_color=%llu rev_mask=%llu rev_faceset=%llu "
+                "rev_visibility=%llu rev_topology=%llu exhausted=%d\n",
+                static_cast<const void *>(&pbvh), ccg.level, ccg.grids_num,
+                int(changes.position_grids.size()), sculpt_change_count(changes.color_grids),
+                sculpt_change_count(changes.mask_grids), sculpt_change_count(changes.face_set_grids),
+                sculpt_change_count(changes.visibility_grids),
+                static_cast<unsigned long long>(r[size_t(Channel::Positions)]),
+                static_cast<unsigned long long>(r[size_t(Channel::Colors)]),
+                static_cast<unsigned long long>(r[size_t(Channel::Masks)]),
+                static_cast<unsigned long long>(r[size_t(Channel::FaceSets)]),
+                static_cast<unsigned long long>(r[size_t(Channel::Visibility)]),
+                static_cast<unsigned long long>(r[size_t(Channel::Topology)]),
+                int(changes.channel_revisions.exhausted));
+  }
 
   /* A dirty CCG domain without a PBVH subset is legal (scripts, rebuilds, non-brush tools).
    * Preserve correctness by explicitly promoting only that domain to a full update. */
