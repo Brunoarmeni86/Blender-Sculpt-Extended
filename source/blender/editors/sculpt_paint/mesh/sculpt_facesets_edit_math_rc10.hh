@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <algorithm>
+#include "../../../blenkernel/BKE_sculpt_facesets_shared_edit.hh"
 /* One synchronous boundary step. No cascade within the operation; IDs are categorical.
  * Shrink chooses the lowest positive neighboring group, independent of iteration order. */
 inline int facesets_rc10_boundary_id(const int current, const int active, const bool grow,
@@ -58,12 +59,10 @@ inline int facesets_t09_drag_steps(const int origin, const int current)
  * Only the original source category may be rewritten in its footprint. */
 inline int facesets_t09_lift_index(const int x, const int y, const int side, const int stride)
 {
-  const int sx = std::min((x + stride / 2) / stride, side - 1);
-  const int sy = std::min((y + stride / 2) / stride, side - 1);
-  return sy * side + sx;
+  return blender::bke::facesets_shared::nearest_point_owner(x, y, side, stride);
 }
 
 inline int facesets_t09_lift_id(const int fine, const int source, const int target)
 {
-  return fine == source ? target : fine;
+  return blender::bke::facesets_shared::replace_matching(fine, source, target);
 }
