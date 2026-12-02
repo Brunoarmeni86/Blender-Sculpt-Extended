@@ -8,6 +8,7 @@ on:
       - doc/sculpt_extended/tests/t14_dirty_domain_reference.py
       - doc/sculpt_extended/tests/t13_offline_evidence.py
       - doc/sculpt_extended/tests/t13_manifest_contract.py
+      - doc/sculpt_extended/tests/t15_journal_coverage_reference.py
       - .github/workflows/t14-dirty-domain-reference.yml
   workflow_dispatch:
 
@@ -25,6 +26,7 @@ jobs:
             doc/sculpt_extended/tests/t14_dirty_domain_reference.py
             doc/sculpt_extended/tests/t13_offline_evidence.py
             doc/sculpt_extended/tests/t13_manifest_contract.py
+            doc/sculpt_extended/tests/t15_journal_coverage_reference.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Run standalone reference tests
@@ -33,3 +35,5 @@ jobs:
         run: python3 doc/sculpt_extended/tests/t13_offline_evidence.py -v
       - name: Run offline T13 manifest tests
         run: python3 doc/sculpt_extended/tests/t13_manifest_contract.py -v
+      - name: Run journal coverage reference tests
+        run: python3 doc/sculpt_extended/tests/t15_journal_coverage_reference.py -v
