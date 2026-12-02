@@ -16,6 +16,8 @@ using multires_changes::bit;
  * selected cells, but no original-owner, global orientation or complete
  * retained protection proof. A private epoch belongs to this temporary
  * cell model only. No publish API, no native write, no cache authorization.
+ * The positive corner token may be a scope-local index if a legacy
+ * binding is absent; it is never evidence of persistent corner identity.
  * Do not substitute for QuadShadow's full validity contract. */
 inline fs::Result stage(const quad::QuadGrid &imported, int corner_id, int live_side,
                         const std::vector<quad::QuadFootprint> &cells,

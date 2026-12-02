@@ -348,6 +348,9 @@ try {
                 }
             }
             if ($QuadWriteShadow) {
+                if (!$output.Contains('T12_QUAD_SHADOW_UNIFORM_SEED_PASS')) {
+                    throw "Quad shadow uniform native seed missing; logs: $dir"
+                }
                 $shadowOutput = Get-Content -LiteralPath $stderr -Raw
                 if (!$shadowOutput -or $shadowOutput -notmatch '\[T12_QUAD_NATIVE_SHADOW\] result=PASS' -or
                     $shadowOutput -match '\[T12_QUAD_NATIVE_SHADOW\] result=FAIL') {

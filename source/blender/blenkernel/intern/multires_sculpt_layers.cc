@@ -1845,8 +1845,16 @@ static void faceset_quad_write_shadow(const MultiresModifierData &mmd,
   namespace quad = blender::bke::facesets_quad_v18;
   const int master_side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
   if (!quad::supported_side(master_side) || !quad::supported_side(paint_side) ||
-      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mmd.sculpt_face_set_grids_num ||
-      mmd.sculpt_corner_ids[corner] <= 0) { return; }
+      corner < 0 || corner >= mmd.sculpt_face_set_grids_num) { return; }
+  /* A single-grid temporary model does not require persistent corner IDs.
+   * Never seed or repair native identity from a diagnostic brush dab.
+   * Refuse malformed present bindings; a wholly absent legacy binding gets
+   * an explicitly local token, valid only within this synchronous comparison. */
+  const bool bound = mmd.sculpt_corner_ids != nullptr;
+  if ((bound && (mmd.sculpt_corner_ids_num != mmd.sculpt_face_set_grids_num ||
+                 mmd.sculpt_corner_ids[corner] <= 0)) ||
+      (!bound && mmd.sculpt_corner_ids_num != 0)) { return; }
+  const int shadow_token = bound ? mmd.sculpt_corner_ids[corner] : corner + 1;
   const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
   quad::QuadGrid imported;
   if (quad::import_uniform_cells(master_side, grid.ids, grid.totid,
@@ -1865,7 +1873,7 @@ static void faceset_quad_write_shadow(const MultiresModifierData &mmd,
   const int count = (master_side - 1) * (master_side - 1);
   facesets_shared::Transaction shared;
   const auto shared_result = facesets_native_shadow::stage(
-      imported, mmd.sculpt_corner_ids[corner], paint_side, cells, id,
+      imported, shadow_token, paint_side, cells, id,
       size_t(count)*sizeof(int), shared);
   imported.ids.assign(count, imported.uniform_id);
   std::vector<quad::QuadGrid> live{imported};
@@ -1887,10 +1895,11 @@ static void faceset_quad_write_shadow(const MultiresModifierData &mmd,
       shared_equal &= facesets_shared::value_at(replacement,i) == staged[0].replacement.ids[i];
     }
   }
-  std::fprintf(stderr, "[T12_QUAD_NATIVE_SHADOW] result=%s grid=%d cells=%d authority=0 protection=unproven\n",
-               shared_equal ? "PASS" : "FAIL", corner, count);
+  std::fprintf(stderr, "[T12_QUAD_NATIVE_SHADOW] result=%s grid=%d cells=%d authority=0 protection=unproven binding=%s\n",
+               shared_equal ? "PASS" : "FAIL", corner, count,
+               bound ? "stored_unverified" : "local_only");
   std::vector<quad::SparseCellDelta> delta;
-  const std::vector<int> binding{mmd.sculpt_corner_ids[corner]};
+  const std::vector<int> binding{shadow_token};
   const bool captured = quad::stage_sparse_cell_undo(
       live, staged, size_t(count) * sizeof(quad::SparseCellDelta), delta);
   const auto after = staged[0].replacement.ids;

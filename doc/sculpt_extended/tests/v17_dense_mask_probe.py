@@ -205,6 +205,20 @@ def main():
             def face_dab():
                 return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=sparse_stroke,
                                                    mode="NORMAL", ignore_background_click=False)
+            if os.environ.get("BLENDER_MULTIRES_FACESETS_QUAD_WRITE_SHADOW_V18") == "1":
+                if not oracle:
+                    raise RuntimeError("Quad shadow requires independent category oracle")
+                # Isolated suite only: explicitly seed a uniform retained master.
+                # This mutates the in-memory fixture, never the input .blend.
+                seed_before = snapshot("QUAD_SHADOW_SEED_BEFORE")
+                timed("quad_shadow_seed", lambda: bpy.ops.sculpt.multires_face_sets_from_base(
+                    "EXEC_DEFAULT", True))
+                seed = snapshot("QUAD_SHADOW_SEED")
+                equal(seed_before, seed, tuple(k for k in invariants if k not in category_keys) +
+                      ("mask_hash", "protection_hash", "hidden", "hidden_samples"))
+                if not seed["retained_face_sets_present"] or seed["retained_face_sets_dense_grids"] != 0:
+                    raise RuntimeError("Quad shadow seed did not create uniform retained grids")
+                print("T12_QUAD_SHADOW_UNIFORM_SEED_PASS", flush=True)
             timed("faceset_prime", face_dab)
             base = snapshot("FACESET_BASE")
             unchanged = tuple(k for k in invariants if k not in category_keys) + (
