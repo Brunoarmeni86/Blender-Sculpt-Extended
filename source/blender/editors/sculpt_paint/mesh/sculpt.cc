@@ -1484,6 +1484,10 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
       const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float3> positions = subdiv_ccg.positions;
+      if (!node_mask.is_empty() && bke::multires_journal::runtime_enabled()) {
+        std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+        subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
+      }
       node_mask.foreach_index(
           [&](const int i) {
             const OrigPositionData orig_data = *orig_position_data_lookup_grids(object, nodes[i]);
@@ -10891,6 +10895,9 @@ void apply_translations(const Span<float3> translations,
   run_builder.finish(emit_run);
   if (!exact_dirty_grids.is_empty()) {
     std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    if (bke::multires_journal::runtime_enabled()) {
+      subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Tracked);
+    }
 
     if (subdiv_ccg.sculpt_dirty_position_grid_flags.size() != subdiv_ccg.grids_num) {
       subdiv_ccg.sculpt_dirty_position_grid_flags.reinitialize(subdiv_ccg.grids_num);
