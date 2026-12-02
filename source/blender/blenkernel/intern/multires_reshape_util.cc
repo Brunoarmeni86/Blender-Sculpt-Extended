@@ -830,7 +830,7 @@ bool multires_reshape_stage_native_grids(Mesh &mesh,
 {
   /* Deliberately conservative initial shadow scope. No persistent allocation
    * or COW access: the evaluation-only context is shared with the layer solver. */
-  if (!ccg.subdiv || top_level < 1 || ccg.level != top_level ||
+  if (!ccg.subdiv || top_level < 1 || top_level > 13 || ccg.level != top_level ||
       ccg.grids_num <= 0 || ccg.grids_num != mesh.corners_num ||
       ccg.grid_size < 2 || ccg.grid_size != bke::subdiv::grid_size_from_level(top_level) ||
       int64_t(ccg.grid_area) != int64_t(ccg.grid_size) * ccg.grid_size ||
@@ -927,7 +927,7 @@ bool multires_reshape_audit_reconstruction(Mesh &mesh,
                                           const Span<float3> staged,
                                           const bool hybrid)
 {
-  if (!ccg.subdiv || ccg.level != top_level || top_level < 1 ||
+  if (!ccg.subdiv || ccg.level != top_level || top_level < 1 || top_level > 13 ||
       ccg.grids_num <= 0 || ccg.grids_num != mesh.corners_num ||
       ccg.grid_size < 2 || ccg.grid_size != bke::subdiv::grid_size_from_level(top_level) ||
       int64_t(ccg.grid_area) != int64_t(ccg.grid_size) * ccg.grid_size ||
