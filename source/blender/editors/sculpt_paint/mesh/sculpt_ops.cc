@@ -609,6 +609,144 @@ static void SCULPT_OT_multires_base_fingerprint(wmOperatorType *ot)
 }
 
 
+/* T15.1: diagnostic-only publication of an already edited native base.
+ * No Mask stroke, new Undo step, layer creation, or alternative writer. */
+static bool t151_geometry_probe_enabled()
+{
+  const auto enabled = [](const char *name) {
+    const char *value = std::getenv(name);
+    return value && std::strcmp(value, "1") == 0;
+  };
+  return enabled("BLENDER_MULTIRES_GEOMETRY_PROBE_T151") &&
+         enabled("BLENDER_MULTIRES_SHARED_AUDIT") &&
+         enabled("BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12");
+}
+
+static bool sculpt_multires_geometry_probe_poll(bContext *C)
+{
+  const Object *ob = CTX_data_active_object(C);
+  return t151_geometry_probe_enabled() && ob && ob->type == OB_MESH &&
+         ob->mode == OB_MODE_SCULPT;
+}
+
+static wmOperatorStatus sculpt_multires_geometry_probe_exec(bContext *C, wmOperator *op)
+{
+  const auto reject = [&](const char *reason) {
+    std::printf("[T151_GEOMETRY_PROBE] result=REJECTED reason=%s invoked_flush=0 authority=0\n",
+                reason);
+    std::fflush(stdout);
+    BKE_report(op->reports, RPT_WARNING, reason);
+    return OPERATOR_CANCELLED;
+  };
+  if (!sculpt_multires_geometry_probe_poll(C)) {
+    return reject("disabled_or_mode");
+  }
+  Object *ob = CTX_data_active_object(C);
+  SculptSession *ss = ob->runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_modifier || ss->cache ||
+      ss->filter_cache || ss->expand_cache) {
+    return reject("session_or_active_operation");
+  }
+  SubdivCCG *ccg = ss->subdiv_ccg;
+  if (!ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden) {
+    return reject("requires_pending_geometry_only");
+  }
+  if (!ob->modifiers.is_single() || ob->id.lib || ob->id.override_library) {
+    return reject("object_or_stack");
+  }
+  ModifierData &md = *ob->modifiers.begin();
+  if (md.type != eModifierType_Multires || &md != &ss->multires_modifier->modifier) {
+    return reject("modifier_identity");
+  }
+  const auto &mmd = *ss->multires_modifier;
+  Mesh &mesh = *id_cast<Mesh *>(ob->data);
+  if (mesh.id.us != 1 || mesh.id.lib || mesh.id.override_library || mesh.key ||
+      !mmd.sculpt_layers.is_empty() || (mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) ||
+      mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
+      CustomData_external_test(&mesh.corner_data, CD_MDISPS)) {
+    return reject("unsupported_native_storage");
+  }
+  if (!ccg->subdiv || ccg->level < 1 || ccg->level > 13 ||
+      ccg->level != mmd.totlvl || ccg->level != mmd.sculptlvl ||
+      ccg->grids_num <= 0 || ccg->grids_num != mesh.corners_num ||
+      ccg->grid_size != bke::subdiv::grid_size_from_level(mmd.totlvl) ||
+      ccg->grid_area != ccg->grid_size * ccg->grid_size ||
+      ccg->positions.size() != int64_t(ccg->grids_num) * ccg->grid_area) {
+    return reject("grid_layout");
+  }
+  for (const int face : mesh.faces().index_range()) {
+    if (mesh.faces()[face].size() != 4) {
+      return reject("nonquad_base");
+    }
+  }
+  const auto *disps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  const auto *masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!disps || (!ccg->masks.is_empty() && ccg->masks.size() != ccg->positions.size())) {
+    return reject("missing_displacement_or_mask_layout");
+  }
+  for (int i = 0; i < ccg->grids_num; ++i) {
+    if (!disps[i].disps || disps[i].level != mmd.totlvl ||
+        disps[i].totdisp != ccg->grid_area ||
+        (masks && (!masks[i].data || masks[i].level != mmd.totlvl))) {
+      return reject("persistent_grid_layout");
+    }
+  }
+  bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob);
+  IndexMaskMemory topology_memory;
+  if (!pbvh || pbvh->type() != bke::pbvh::Type::Grids ||
+      !pbvh->changed_nodes(bke::pbvh::ChangeType::Topology, topology_memory).is_empty()) {
+    return reject("pbvh_or_topology");
+  }
+  const uint64_t owner = ss->multires_owner.epoch();
+  const uint64_t view = ss->multires_owner.view();
+  if (!owner || !view || ss->multires_owner.notifications().exhausted ||
+      !(ss->multires_owner.key() == bke::multires_owner::Key{
+            ob->id.session_uid, mesh.id.session_uid, md.persistent_uid})) {
+    return reject("owner_or_view");
+  }
+
+  /* Same existing full writer used by Mask entry. Never use a fallback
+   * refresh to make the diagnostic appear to have preserved its view. */
+  bool preserved = false;
+  const bool ok = multires_flush_sculpt_updates(ob, &preserved);
+  SculptSession *after = ob->runtime->sculpt_session;
+  const bool same_view = after && after == ss && after->subdiv_ccg == ccg &&
+                         bke::object::pbvh_get(*ob) == pbvh &&
+                         after->multires_owner.epoch() == owner &&
+                         after->multires_owner.view() == view;
+  const bool clean = same_view && !ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden;
+  bool baseline = false;
+  if (same_view) {
+    std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+    baseline = ccg->sculpt_journal_baseline.active();
+  }
+  const bool pass = ok && preserved && same_view && clean;
+  std::printf("[T151_GEOMETRY_PROBE] result=%s invoked_flush=1 flush_ok=%d preserved=%d "
+              "same_view=%d clean=%d baseline_active=%d owner=%llu view=%llu authority=0\n",
+              pass ? "OBSERVED" : "INCONCLUSIVE", int(ok), int(preserved), int(same_view),
+              int(clean), int(baseline), static_cast<unsigned long long>(owner),
+              static_cast<unsigned long long>(view));
+  std::fflush(stdout);
+  if (!pass) {
+    /* Flush may already have written storage: no rollback is promised. */
+    BKE_report(op->reports, RPT_ERROR, "Diagnostic publication not verified; inspect native log");
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
+}
+
+static void SCULPT_OT_multires_geometry_probe_t151(wmOperatorType *ot)
+{
+  ot->name = "Multires Geometry Publication Probe T15.1";
+  ot->idname = "SCULPT_OT_multires_geometry_probe_t151";
+  ot->description = "Diagnostic-only full native geometry publication without a Mask stroke";
+  ot->exec = sculpt_multires_geometry_probe_exec;
+  ot->poll = sculpt_multires_geometry_probe_poll;
+  ot->flag = 0; /* Existing sculpt strokes own their Undo steps. */
+}
+
 /* Named color selection is a storage transaction, not a geometry rebuild. */
 static bool sculpt_multires_polypaint_attribute_poll(bContext *C)
 {
@@ -4238,6 +4376,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_layer_snapshot);
   WM_operatortype_append(SCULPT_OT_multires_base_capture);
   WM_operatortype_append(SCULPT_OT_multires_base_fingerprint);
+  WM_operatortype_append(SCULPT_OT_multires_geometry_probe_t151);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);
