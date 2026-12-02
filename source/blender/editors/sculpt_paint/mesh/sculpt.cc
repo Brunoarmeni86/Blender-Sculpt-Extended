@@ -3628,6 +3628,8 @@ struct RaycastData {
 
   ActiveVert active_vertex = {};
   float3 face_normal;
+  SubdivCCGCoord active_grid_cell{};
+  bool record_grid_cell = false;
 
   int active_face_grid_index;
 
@@ -6694,7 +6696,8 @@ static void sculpt_raycast_cb(bke::pbvh::Node &node, RaycastData &rd, float *tmi
                                           &rd.depth,
                                           grids_active_vert,
                                           rd.active_face_grid_index,
-                                          rd.face_normal);
+                                          rd.face_normal,
+                                          rd.record_grid_cell ? &rd.active_grid_cell : nullptr);
       if (hit) {
         rd.active_vertex = grids_active_vert.to_index(
             BKE_subdiv_ccg_key_top_level(*rd.subdiv_ccg));
@@ -6938,6 +6941,7 @@ std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgra
   }
 
   RaycastData srd{};
+  srd.record_grid_cell = pbvh->type() == bke::pbvh::Type::Grids;
   srd.use_original = original;
   srd.object = &ob;
   srd.is_mid_stroke = ob.runtime->sculpt_session->cache != nullptr;
@@ -6992,6 +6996,10 @@ std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgra
   }
 
   out.location = ray_start + ray_normal * srd.depth;
+  if (srd.record_grid_cell && srd.subdiv_ccg) {
+    out.grid_cell = srd.active_grid_cell;
+    out.grid_cell_level = srd.subdiv_ccg->level;
+  }
 
   /* Option to return the face normal directly for performance o accuracy reasons. */
   if (!use_sampled_normal) {
