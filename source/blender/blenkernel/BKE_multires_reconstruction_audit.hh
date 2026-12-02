@@ -11,6 +11,23 @@
  * Distances are not acceptance tolerances. No geometry writes. */
 namespace blender::bke::multires_reconstruction_audit {
 
+/* Payload-only budget for detached A/B: hybrid positions retained while
+ * the second CCG has positions + normals, plus staged/copy payload. */
+inline bool rebuild_payload_fits(const uint64_t samples,
+                                 const uint64_t selected_samples,
+                                 const uint64_t bytes_per_point,
+                                 const uint64_t budget = uint64_t(1024) * 1024 * 1024)
+{
+  if (!samples || !selected_samples || selected_samples > samples ||
+      !bytes_per_point || bytes_per_point > budget / 3)
+  {
+    return false;
+  }
+  const uint64_t point_budget = budget / bytes_per_point;
+  return samples <= point_budget / 3 &&
+         selected_samples <= (point_budget - samples * 3) / 2;
+}
+
 struct Metrics {
   uint64_t samples = 0, bit_changed = 0, nonfinite = 0;
   double squared_sum = 0.0, squared_max = 0.0;
