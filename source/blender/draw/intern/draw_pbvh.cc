@@ -1319,11 +1319,20 @@ BLI_NOINLINE static void fill_face_sets_grids(const Object &object,
                     const int master_side=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
                     const int index = bke::facesets_quad_v18::legacy_sample_index(
                         key.grid_size, master_side, x, y);
-                    const int id = stored.ids ?
-                                       (index >= 0 && stored.totid == master_side * master_side &&
-                                        index < stored.totid ? stored.ids[index] :
-                                                                             fallback) :
-                                       stored.uniform_id;
+                    /* T10: duplicated T09 layout and the shared first-vertex
+                     * overlay use the same aligned lower-coordinate anchor.
+                     * V06C keeps its historical center preview. Neither is
+                     * authoritative for a mixed retained footprint. */
+                    const int anchor = t09_quad_layout ?
+                        bke::facesets_quad_v18::cell_preview_anchor(
+                            stored.storage_version,
+                            {master_side, stored.uniform_id, stored.ids, stored.totid},
+                            key.grid_size, x, y) : 0;
+                    const int id = t09_quad_layout ? (anchor > 0 ? anchor : fallback) :
+                        (stored.ids ?
+                           (index >= 0 && stored.totid == master_side * master_side &&
+                            index < stored.totid ? stored.ids[index] : fallback) :
+                           stored.uniform_id);
                     uchar4 color{UCHAR_MAX};
                     if (id!=color_default) { BKE_paint_face_set_overlay_color_get(id,color_seed,color); }
                     /* Every provoking vertex now carries the same categorical ID. */
