@@ -241,6 +241,35 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  }
  if(has_color){const auto base=*mesh.attributes().lookup<ColorGeometry4f>(mesh.active_color_attribute,bke::AttrDomain::Corner);for(int c=0;c<base.size();c++){const auto v=base[c];hash(base_color_hash,&v.r,sizeof(float)*4);}}
  if(!fs_audit)std::fprintf(out,"]");
+ const char *ccg_oracle_env=std::getenv("BLENDER_MULTIRES_CCG_ORACLE_T11");
+ if(ccg_oracle_env&&std::strcmp(ccg_oracle_env,"1")==0){
+  uint64_t normals_hash=1469598103934665603ULL,disps_hash=normals_hash;
+  uint64_t normal_count=0,disps_count=0;
+  bool layout_valid=ss.subdiv_ccg&&hidden;
+  if(ss.subdiv_ccg){
+   const auto &ccg=*ss.subdiv_ccg;
+   normal_count=uint64_t(ccg.normals.size());
+   if(ccg.positions.size()!=int64_t(ccg.grids_num)*ccg.grid_area||
+      ccg.normals.size()!=ccg.positions.size()||ccg.grids_num!=mesh.corners_num){layout_valid=false;}
+   for(const auto &n:ccg.normals){hash(normals_hash,&n.x,sizeof(float)*3);}
+  }
+  if(hidden){
+   for(int g=0;g<mesh.corners_num;g++){
+    const auto &disp=hidden[g];
+    const int level=disp.level,count=disp.totdisp;
+    const unsigned char present=disp.disps?1:0;
+    hash(disps_hash,&level,sizeof(level));hash(disps_hash,&count,sizeof(count));
+    hash(disps_hash,&present,sizeof(present));
+    if(level<1||level>13){layout_valid=false;continue;}
+    const int ds=bke::subdiv::grid_size_from_level(level);
+    if(count!=ds*ds){layout_valid=false;continue;}
+    if(present){hash(disps_hash,disp.disps,size_t(count)*sizeof(float[3]));disps_count+=count;}
+   }
+  }
+  std::fprintf(out,",\"ccg_oracle_valid\":%s,\"ccg_normals_hash\":\"%llu\",\"ccg_normal_count\":%llu,\"retained_displacement_hash\":\"%llu\",\"retained_displacement_count\":%llu",
+   layout_valid?"true":"false",(unsigned long long)normals_hash,(unsigned long long)normal_count,
+   (unsigned long long)disps_hash,(unsigned long long)disps_count);
+ }
  std::fprintf(out,",\"hidden_samples\":%llu,\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
    (unsigned long long)hidden_samples,full_mask_corners,(unsigned long long)displacement_payload,(unsigned long long)persistent_mask_payload,
    (unsigned long long)hidden_logical_bytes);
