@@ -2908,6 +2908,33 @@ static std::unique_ptr<pbvh::Tree> build_pbvh_from_ccg(Object *ob, SubdivCCG &su
       projected=facesets_visibility_rc2::project(base_mesh,*mmd,subdiv_ccg);
     }
   }
+  /* V02 legacy Hide is persisted in MDisps::hidden. Rebuilding the PBVH
+   * from only .hide_poly loses partial HR islands when visiting L0. This
+   * is a projection into the evaluated CCG, never a master write. */
+  const char *legacy_visibility = BLI_getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
+  if (!projected && !facesets_visibility_rc2::enabled() && legacy_visibility &&
+      std::strcmp(legacy_visibility, "1") == 0) {
+    const auto *mmd = facesets_visibility_rc2::modifier(*ob);
+    if (mmd && mmd->sculptlvl == subdiv_ccg.level &&
+        facesets_visibility_rc2::layout(base_mesh,*mmd) &&
+        subdiv_ccg.grids_num == base_mesh.corners_num) {
+      if (subdiv_ccg.dirty.hidden) {
+        /* Do not overwrite an uncommitted evaluated edit on rebuild. */
+        projected = true;
+      }
+      else {
+        const auto *grids = static_cast<const MDisps *>(CustomData_get_layer(
+            &base_mesh.corner_data,CD_MDISPS));
+        bool has_master_bits = false;
+        for (int c=0; c<base_mesh.corners_num; ++c) {
+          if (grids[c].hidden) { has_master_bits = true; break; }
+        }
+        if (has_master_bits) {
+          projected = facesets_visibility_rc2::project(base_mesh,*mmd,subdiv_ccg);
+        }
+      }
+    }
+  }
   if (!projected) { BKE_sculpt_sync_face_visibility_to_grids(base_mesh, subdiv_ccg); }
 
   return std::make_unique<pbvh::Tree>(pbvh::Tree::from_grids(base_mesh, subdiv_ccg));

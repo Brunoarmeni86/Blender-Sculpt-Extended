@@ -3183,9 +3183,25 @@ bool multires_flush_mask_brush_updates(Object &object)
   if (!ss->subdiv_ccg->dirty.masks) { return true; }
   SubdivCCG &ccg = *ss->subdiv_ccg;
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(object);
-  if (ccg.dirty.coords || ccg.dirty.hidden || !ss->multires_modifier || !pbvh ||
-      pbvh->type() != bke::pbvh::Type::Grids) { return false; }
+  if (!ss->multires_modifier || !pbvh || pbvh->type() != bke::pbvh::Type::Grids) {
+    return false;
+  }
+  /* Resolve original stack membership before dereferencing a cached modifier.
+   * Exact-level masks have independent storage even if coordinates/visibility
+   * are pending. Coarse delta semantics remain unchanged and conservative. */
+  const MultiresModifierData *original_mmd = nullptr;
+  for (const ModifierData &md : object.modifiers) {
+    if (md.type == eModifierType_Multires &&
+        reinterpret_cast<const MultiresModifierData *>(&md) == ss->multires_modifier) {
+      original_mmd = reinterpret_cast<const MultiresModifierData *>(&md);
+      break;
+    }
+  }
+  if (!original_mmd || ccg.level != original_mmd->sculptlvl) { return false; }
+  const bool other_pending = ccg.dirty.coords || ccg.dirty.hidden;
+  if (other_pending && ccg.level != original_mmd->totlvl) { return false; }
   multires_sculpt_changes_sync(*ss, *pbvh, ccg);
+  if (ss->change_set.topology_changed) { return false; }
   const BitVector<> *subset = ss->change_set.masks_full ? nullptr : &ss->change_set.mask_grids;
   /* Diagnostic pilot only, scoped to this verified original-object route.
    * Other native writers are not covered, so do not retain the payload ID
@@ -3270,7 +3286,19 @@ bool multires_flush_mask_brush_updates(Object &object)
   }
   if (!ok) { return false; }
   ccg.dirty.masks = false;
-  multires_sculpt_changes_clear(*ss, *pbvh);
+  if (other_pending) {
+    /* PBVH tags are shared. Do not clear exact position journals or Hide
+     * footprints when only Mask was published. A later sync can conservatively
+     * revisit old mask tags; the dirty flag prevents duplicate publication. */
+    ss->change_set.mask_grids.fill(false);
+    ss->change_set.masks_full = false;
+    std::printf("[T12_MASK_INDEPENDENT] exact=1 coords_pending=%d hidden_pending=%d\n",
+                int(ccg.dirty.coords), int(ccg.dirty.hidden));
+    std::fflush(stdout);
+  }
+  else {
+    multires_sculpt_changes_clear(*ss, *pbvh);
+  }
   return true;
 }
 
