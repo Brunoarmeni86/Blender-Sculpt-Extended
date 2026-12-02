@@ -134,6 +134,10 @@ class Manifest:
         # A security block is never interpreted as an authorization to continue.
         require(not any(r.state is State.BLOCKED for r in self.records) or
                 target is State.INCOMPLETE, "blocked campaign cannot resume")
+        if target is State.RUNNING:
+            index = self.plan.suites.index(suite)
+            require(all(r.state in TERMINAL for r in self.records[:index]),
+                    "earlier selected suites must be terminal")
         return replace(self, records=tuple(r.transition(target, detail)
                                           if r.suite == suite else r
                                           for r in self.records))
@@ -243,6 +247,10 @@ class ManifestTests(unittest.TestCase):
         m = self.initial().observe("09", State.RUNNING)
         with self.assertRaises(ValueError):
             m.observe("10", State.RUNNING)
+
+    def test_execution_order(self):
+        with self.assertRaises(ValueError):
+            self.initial().observe("10", State.RUNNING)
 
     def test_close_rejects_unfinished(self):
         with self.assertRaises(ValueError):
