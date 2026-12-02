@@ -18,6 +18,7 @@ param(
     [switch]$L0Master,
     [switch]$CoarseBoundaryT09,
     [switch]$OracleT09,
+    [switch]$ProtectionT09,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
@@ -36,6 +37,7 @@ if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT0
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
 if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT09/StressT09 require DenseFaceSetSmoke' }
 if ($StressT09 -gt 0 -and !$OracleT09) { throw 'StressT09 requires the independent oracle' }
+if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'ProtectionT09 requires OracleT09 and FaceSetSafeWrites' }
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
@@ -47,6 +49,7 @@ $flags['BLENDER_TEST_SKIP_WINTAB'] = if ($SkipWintab) { '1' } else { '0' }
 $flags['T09_DENSE_FACESET_PROBE'] = if ($DenseFaceSetSmoke) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_ORACLE_T09'] = if ($OracleT09) { '1' } else { '0' }
 $flags['T09_FACESET_STRESS_REPEATS'] = [string]$StressT09
+$flags['T09_FACESET_PROTECTION_MATRIX'] = if ($ProtectionT09) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -183,6 +186,17 @@ try {
         if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw "Missing dense probe: $script" }
         $stdout = Join-Path $dir 'dense.stdout.log'
         $stderr = Join-Path $dir 'dense.stderr.log'
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+        $sourceHead = (& git -C $repoRoot rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0 -or !$sourceHead) { throw 'Cannot identify probe source HEAD' }
+        $tracked = @(& git -C $repoRoot status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source state' }
+        [ordered]@{
+            source_head = $sourceHead.Trim()
+            tracked_changes = $tracked
+            script_sha256 = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash
+            launcher_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dir 'source_provenance.json') -Encoding UTF8
         Write-Host "V17 L7 dense probe | logs: $dir"
         $startedUtc = [DateTime]::UtcNow
         $p = Start-Process -FilePath $Exe -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $script + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -223,6 +237,9 @@ try {
             }
             if ($CoarseBoundaryT09 -and !$output.Contains('T09_COARSE_BOUNDARY_UNDO_REDO_PASS')) {
                 throw "Coarse boundary regression missing retained master Undo/Redo roundtrip proof; logs: $dir"
+            }
+            if ($ProtectionT09 -and !$output.Contains('T09_PROTECTED_BOUNDARY_PASS')) {
+                throw "Requested protected-boundary matrix missing PASS; logs: $dir"
             }
             if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
                 throw "Independent Face Set oracle missing PASS; logs: $dir"
