@@ -81,9 +81,19 @@ def extracted_signature(mode, repeats=1, prime_grow=0, levels=2, allow_empty=Fal
     if prime_grow:
         assert bpy.ops.sculpt.face_set_edit(
             "EXEC_DEFAULT", True, mode="GROW", active_face_set=2,
-            boundary_steps=prime_grow) == {"FINISHED"}
-    for _ in range(repeats):
-        assert bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode, active_face_set=2, **kwargs) == {"FINISHED"}
+            boundary_steps=prime_grow, modify_hidden=False) == {"FINISHED"}
+    # Do not inherit the last used RNA operator properties from a previous
+    # fixture or the priming Grow. In particular a repeated single-pass
+    # Shrink must request exactly one pass on every invocation.
+    options = dict(boundary_steps=1, expand_steps=1,
+                   expand_max_angle=180.0, modify_hidden=False)
+    options.update(kwargs)
+    for repeat in range(repeats):
+        print("T09_BOUNDARY_CALL level=%d mode=%s repeat=%d/%d boundary_steps=%d expand_steps=%d"
+              % (levels, mode, repeat + 1, repeats, options["boundary_steps"],
+                 options["expand_steps"]), flush=True)
+        assert bpy.ops.sculpt.face_set_edit(
+            "EXEC_DEFAULT", True, mode=mode, active_face_set=2, **options) == {"FINISHED"}
     assert tuple(tuple(v.co) for v in source.data.vertices) == before
     try:
         assert bpy.ops.sculpt.multires_hr_extract_v05("EXEC_DEFAULT", True, source="FACE_SET", active_face_set=2) == {"FINISHED"}
