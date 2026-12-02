@@ -612,14 +612,16 @@ struct CursorGeometryInfo {
  */
 std::optional<CursorGeometryInfo> cursor_geometry_info_update(bContext *C,
                                                               const float2 &mval,
-                                                              bool use_sampled_normal);
+                                                              bool use_sampled_normal,
+                                                              bool match_grid_draw_diagonal = false);
 std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgraph,
                                                               const Paint &paint,
                                                               const Sculpt *sd,
                                                               ViewContext &vc,
                                                               const Base *base,
                                                               const float2 &mval,
-                                                              bool use_sampled_normal);
+                                                              bool use_sampled_normal,
+                                                              bool match_grid_draw_diagonal = false);
 
 void geometry_preview_lines_update(Depsgraph &depsgraph,
                                    Object &object,
