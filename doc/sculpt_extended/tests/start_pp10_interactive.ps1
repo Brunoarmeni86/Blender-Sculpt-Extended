@@ -20,6 +20,7 @@ param(
     [switch]$OracleT09,
     [switch]$ProtectionT09,
     [switch]$RoundtripT09,
+    [switch]$CellPickT10,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
@@ -42,6 +43,7 @@ if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires De
 if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT09/StressT09 require DenseFaceSetSmoke' }
 if (($StressT09 -gt 0 -or $RoundtripT09) -and !$OracleT09) { throw 'StressT09/RoundtripT09 require the independent oracle' }
 if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'ProtectionT09 requires OracleT09 and FaceSetSafeWrites' }
+if ($CellPickT10 -and $DenseSmoke -and (!$OracleT09 -or !$DenseFaceSetSmoke)) { throw 'Dense CellPickT10 requires OracleT09 and DenseFaceSetSmoke' }
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
@@ -58,6 +60,7 @@ $flags['BLENDER_MULTIRES_FACESETS_ORACLE_T09'] = if ($OracleT09) { '1' } else { 
 $flags['T09_FACESET_STRESS_REPEATS'] = [string]$StressT09
 $flags['T09_FACESET_PROTECTION_MATRIX'] = if ($ProtectionT09) { '1' } else { '0' }
 $flags['T09_ALL_LEVEL_ROUNDTRIP'] = if ($RoundtripT09) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_CELL_PICK_T10'] = if ($CellPickT10) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -250,6 +253,15 @@ try {
             }
             if ($ProtectionT09 -and !$output.Contains('T09_PROTECTED_BOUNDARY_PASS')) {
                 throw "Requested protected-boundary matrix missing PASS; logs: $dir"
+            }
+            if ($CellPickT10) {
+                $levels = if ($CoarseBoundaryT09) { @(7,3) } else { @(7) }
+                foreach ($level in $levels) {
+                    if ($output -notmatch ('T10_NATIVE_CELL_QUERY_PASS level=' + $level + ' hits=[1-9]\d*') -or
+                        $output -notmatch ('\[FACESETS_CELL_PICK_T10\] level=' + $level + ' grid=\d+ x=\d+ y=\d+ kind=UNIFORM preview=([1-9]\d*) authoritative=\1 nearest_point=\d+')) {
+                        throw "T10 cell raycast lacks valid uniform evidence at level $level; logs: $dir"
+                    }
+                }
             }
             if ($RoundtripT09 -and !$output.Contains('T09_ALL_LEVEL_ROUNDTRIP_PASS')) {
                 throw "Requested all-level roundtrip missing PASS; logs: $dir"
