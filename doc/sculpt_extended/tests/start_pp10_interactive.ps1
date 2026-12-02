@@ -178,7 +178,21 @@ try {
         $stdout = Join-Path $dir 'dense.stdout.log'
         $stderr = Join-Path $dir 'dense.stderr.log'
         Write-Host "V17 L7 dense probe | logs: $dir"
+        $startedUtc = [DateTime]::UtcNow
         $p = Start-Process -FilePath $Exe -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $script + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        # Preserve the native stack trace before reporting failure. Never copy a
+        # stale crash report from a previous invocation or unrelated blend.
+        if ($p.ExitCode -ne 0) {
+            $crashName = [IO.Path]::GetFileNameWithoutExtension($Fixture) + '.crash.txt'
+            $crashPath = Join-Path ([IO.Path]::GetTempPath()) $crashName
+            if (Test-Path -LiteralPath $crashPath -PathType Leaf) {
+                $report = Get-Item -LiteralPath $crashPath
+                if ($report.LastWriteTimeUtc -ge $startedUtc) {
+                    Copy-Item -LiteralPath $crashPath -Destination (Join-Path $dir $crashName)
+                    Write-Host "Fresh native crash report copied: $crashName"
+                } else { Write-Warning "Crash report predates current probe: $crashPath" }
+            } else { Write-Warning "Native crash report not found: $crashPath" }
+        }
         if ((Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash -ne $fixtureHash) { throw "Original fixture hash changed; logs: $dir" }
         if ($p.ExitCode -ne 0) { throw "Dense smoke failed ($($p.ExitCode)); logs: $dir" }
         $output = Get-Content -LiteralPath $stdout -Raw
