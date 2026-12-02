@@ -578,6 +578,89 @@ def main():
                 set_level(7)
                 equal(protected, snapshot("RETAINED_PROTECTION_RETURN_L7"), keys + retained_protection_keys)
                 print("T09_RETAINED_PROTECTION_PASS", flush=True)
+            if os.environ.get("T12_SHARED_CHANNEL_MATRIX") == "1":
+                if not oracle:
+                    raise RuntimeError("Shared channel matrix requires independent category oracle")
+                # Isolated mixed sequence: test the native Undo stack across
+                # channels, not a series of independent per-tool Undo tests.
+                timed("shared_show", lambda: bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"))
+                timed("shared_clear", lambda: bpy.ops.paint.mask_flood_fill(
+                    "EXEC_DEFAULT", True, mode="VALUE", value=0.0))
+                finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "shared Paint initialization")
+                finished(bpy.ops.wm.tool_set_by_id(name="builtin_brush.draw", space_type="VIEW_3D"),
+                         "shared Draw tool")
+                def select_tool(name, kind, size, strength):
+                    finished(bpy.ops.wm.tool_set_by_id(name=name, space_type="VIEW_3D"), name)
+                    brush = bpy.context.tool_settings.sculpt.brush
+                    if not brush or brush.sculpt_brush_type != kind:
+                        raise RuntimeError("Unexpected shared brush: " + kind)
+                    brush.size = size
+                    brush.strength = strength
+                    return brush
+                def shared_stroke(size):
+                    obj = bpy.context.active_object
+                    inv = obj.matrix_world.inverted()
+                    dg = bpy.context.evaluated_depsgraph_get()
+                    points = []
+                    for i in range(12):
+                        mouse = (cx - 50 + 100*i/11, cy)
+                        origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
+                        direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(
+                            region, rv3d, mouse)).normalized()
+                        hit, co, _, _ = obj.ray_cast(origin, direction, depsgraph=dg)
+                        if not hit:
+                            raise RuntimeError("Shared matrix stroke missed fixture")
+                        points.append(dict(name="", location=tuple(co), mouse=mouse,
+                                           mouse_event=mouse, pressure=1.0, size=float(size),
+                                           time=i*0.02, is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
+                    return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points,
+                        mode="NORMAL", ignore_background_click=False)
+                select_tool("builtin_brush.draw", "DRAW", 55, 0.2)
+                finished(bpy.ops.ed.undo_push(message="T12 shared channel baseline"), "shared baseline")
+                history = [snapshot("SHARED_BASE")]
+                def check_step(label, operation, required, permitted):
+                    timed(label, operation)
+                    after = snapshot(label.upper())
+                    before = history[-1]
+                    equal(before, after, tuple(k for k in keys if k not in permitted))
+                    if not all(before[k] != after[k] for k in required):
+                        raise RuntimeError(label + ": intended channel did not change")
+                    history.append(after)
+                check_step("shared_geometry", lambda: shared_stroke(55),
+                           ("positions_hash",), ("positions_hash", "layer_hash"))
+                finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "shared Paint brush")
+                paint = bpy.context.tool_settings.sculpt.brush
+                if not paint or paint.sculpt_brush_type != "PAINT":
+                    raise RuntimeError("Native Paint brush unavailable")
+                if ups is not None and hasattr(ups, "use_unified_color"):
+                    ups.use_unified_color = False
+                paint.size = 95
+                paint.strength = 0.5
+                paint.flow = 1.0
+                paint.density = 1.0
+                paint.wet_mix = 0.0
+                paint.wet_persistence = 0.0
+                paint.color = (0.13, 0.72, 0.31)
+                check_step("shared_color", lambda: shared_stroke(95), ("colors_hash",),
+                           ("colors_hash", "base_color_hash"))
+                select_tool("builtin_brush.mask", "MASK", 70, 0.35)
+                check_step("shared_mask", lambda: shared_stroke(70), ("mask_hash",),
+                           ("mask_hash", "protection_hash"))
+                select_tool("builtin_brush.draw_face_sets", "DRAW_FACE_SETS", 55, 1.0)
+                check_step("shared_facesets", lambda: shared_stroke(55),
+                           ("retained_face_sets_hash",),
+                           tuple(k for k in category_keys if k != "base_face_sets_hash"))
+                check_step("shared_visibility", lambda: bpy.ops.paint.hide_show(
+                    "EXEC_DEFAULT", True, action="HIDE", area="Inside", **box),
+                    ("hidden_samples", "protection_hash"),
+                    ("hidden", "hidden_samples", "protection_hash"))
+                for i in range(4, -1, -1):
+                    timed("shared_undo_%d" % i, lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                    equal(history[i], snapshot("SHARED_UNDO_%d" % i), keys)
+                for i in range(1, 6):
+                    timed("shared_redo_%d" % i, lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                    equal(history[i], snapshot("SHARED_REDO_%d" % i), keys)
+                print("T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5", flush=True)
             if oracle:
                 print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
