@@ -256,6 +256,7 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
   emit("shared_descriptor_counts",inventory.descriptors);std::fprintf(out,",");
   emit("shared_materialized_counts",inventory.materialized);std::fprintf(out,",");
   emit("shared_owner_notifications",owner.notifications().channel);
+  std::fprintf(out,",\"shared_owner_exhausted\":%s",owner.notifications().exhausted?"true":"false");
  }
  const char *ccg_oracle_env=std::getenv("BLENDER_MULTIRES_CCG_ORACLE_T11");
  if(ccg_oracle_env&&std::strcmp(ccg_oracle_env,"1")==0){
