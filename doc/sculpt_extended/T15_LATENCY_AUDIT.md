@@ -20,3 +20,12 @@ Baseline: native T12 Test 08, archive PP10_Interactive_20261202_182156_733. No c
 
 ## Status
 Source audit only. No instrumentation added, no timings claimed for individual subphases, no native build. T13 runner blocked by AMSI; do not bypass detection. T14 observation-only reference is independently testable in hosted CI.
+
+## T15.2 — First native timing candidate
+Published diagnostic-only additions: 854ebecdc722fd9df8c757723f35a78902092efc (Mask boundary), 265306af288a0328d52c5b4820f7ae809346c4bf (native flush/refresh), 5de1b11d87da0a33965e25e310e53e3697fae202 (Undo decode). GitHub compare against 4105964f42e8 shows 26 added lines, no deletions, across three native files. Uses existing BKE_sculpt_cold_start_profile.hh Scope and BLENDER_SCULPT_COLD_START_LOG activation; no new flag, storage format, control flow, or data mutation. Native compile and runtime behavior are not verified.
+- t15.mask_entry_boundary: audit_snapshot, native_flush, audit_compare_published, keep_view/refresh_view, audit_compare_final.
+- t15.flush_sculpt_updates: sync_footprints, native_base_preflight, native_reshape/native_reshape_failed, invalidate_weight_cache, rebind_evaluator (native keep-view branch). Other routes may terminate without these stage marks; END is scope lifetime, not a success verdict.
+- t15.refresh_sculpt_ccg: rebind_evaluator, evaluate_existing/evaluate_failed, pbvh_bounds_invalidation.
+- t15.undo_decode: reset_and_trace, ensure_depsgraph, ensure_sculpt_mode, prepare_step, position_boundary_check, undo_steps/redo_steps.
+Existing logger has per-event file open/write/close, mutex and optional allocator census. Stage timing is diagnostic CPU wall time, nested scopes overlap, no GPU completion guarantee; do not sum overlapping scopes. Failure or no-op must be classified from native result/route evidence, not END alone. Markers do not yet break down individual Undo restore payload types. Future T14 shadow validator must independently establish writer eligibility/publication, not infer successful writes from timing labels.
+Keep the accepted T12 binary unchanged. This C++ candidate requires a separate build when native validation resumes; the previous T13 hard-pinned binary/checkout contract must not be silently changed. T13 AMSI blocker still unresolved; no alternate launcher or execution requested.
