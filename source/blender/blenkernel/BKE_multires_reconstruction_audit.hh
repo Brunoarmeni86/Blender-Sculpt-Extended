@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -63,6 +64,59 @@ struct Partition {
       return boundary ? selected_boundary : selected_interior;
     }
     return boundary ? excluded_boundary : excluded_interior;
+  }
+};
+
+/* A native stitching group identifies equivalent slots, not unique vertices.
+ * Compare all unordered pairs in a bounded group; reject invalid/duplicate
+ * membership before aggregation. No averaging or persistent writes. */
+struct SeamMember {
+  uint64_t slot = 0;
+  bool selected = false;
+  std::array<float, 3> raw{};
+  std::array<float, 3> live{};
+};
+
+struct SeamPairs {
+  Metrics raw;
+  Metrics live;
+};
+
+struct SeamAudit {
+  static constexpr int max_members = 64;
+  uint64_t groups = 0, mixed_groups = 0, rejected_groups = 0;
+  SeamPairs selected_pairs, excluded_pairs, mixed_pairs;
+
+  bool observe(const SeamMember *members, const int count)
+  {
+    if (!members || count < 2 || count > max_members) {
+      ++rejected_groups;
+      return false;
+    }
+    bool selected = false, excluded = false;
+    for (int i = 0; i < count; ++i) {
+      for (int j = 0; j < i; ++j) {
+        if (members[i].slot == members[j].slot) {
+          ++rejected_groups;
+          return false;
+        }
+      }
+      selected |= members[i].selected;
+      excluded |= !members[i].selected;
+    }
+    ++groups;
+    mixed_groups += selected && excluded;
+    for (int i = 0; i < count; ++i) {
+      for (int j = 0; j < i; ++j) {
+        const auto &a = members[i];
+        const auto &b = members[j];
+        SeamPairs &pairs = a.selected != b.selected ? mixed_pairs :
+                           a.selected ? selected_pairs : excluded_pairs;
+        pairs.raw.add(a.raw, b.raw);
+        pairs.live.add(a.live, b.live);
+      }
+    }
+    return true;
   }
 };
 
