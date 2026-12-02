@@ -170,7 +170,7 @@ $flags['BLENDER_MULTIRES_FACESETS_LOCAL_REDRAW_V18'] = if ($LocalFaceSetRedraw) 
 $flags['BLENDER_MULTIRES_FACESETS_L0_FOOTPRINT_V18'] = if ($L0Footprint) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_L0_MASTER_V18'] = if ($L0Master) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_SWEEP_V18'] = if ($FaceSetSweep) { '1' } else { '0' }
-$flags['BLENDER_MULTIRES_FACESETS_ID_FLUSH_V18'] = if ($FaceSetIDFlush) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_ID_FLUSH_V18'] = if ($FaceSetIDFlush -or $SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18'] = if ($FaceSetSafeWrites) { '1' } else { '0' }
 $flags['BLENDER_FACESETS_AUDIT_V01'] = if ($FaceSetsAudit -or $DenseFaceSetSmoke) { '1' } else { '0' }
 if ($NativeSmoke) {
@@ -347,6 +347,10 @@ try {
                 throw "Mixed sculpt/color/mask/category/visibility history missing PASS; logs: $dir"
             }
             if ($SharedT12) {
+                # Evidence must belong to the mixed-channel Face Set step, not a prime stroke.
+                if ($output -notmatch '(?s)\[V17_DENSE_BEGIN\] shared_facesets\s.*?\[FACESETS_ID_FLUSH_V18\] ID-only stroke finished; FaceSet flush, no coordinate dirty tag.*?\[V17_DENSE_TIME\] shared_facesets ') {
+                    throw "Shared Face Sets ID-only flush route missing; logs: $dir"
+                }
                 if ($NativeBaseKeepT12 -and $output -notmatch '\[T12_NATIVE_BASE_KEEP_CCG\] level=7 grids=6144 authority=0') {
                     throw "Native base keep-view route missing; logs: $dir"
                 }
