@@ -62,15 +62,16 @@ def snapshot(name, expected_level=7):
         owner_keys = ("shared_owner_epoch", "shared_view_epoch", "shared_binding",
                       "shared_descriptor_rejected", "shared_payload_bytes",
                       "shared_descriptor_counts", "shared_materialized_counts",
-                      "shared_owner_notifications")
+                      "shared_owner_notifications", "shared_owner_exhausted")
         for k in owner_keys:
             state[name][k] = data[k]
         # An absent legacy binding is recorded, not silently initialized.
         # Native registry is observational and never a cache acceptance gate.
         if (int(data["shared_owner_epoch"]) <= 0 or int(data["shared_view_epoch"]) <= 0 or
-                int(data["shared_descriptor_rejected"]) != 0 or data["shared_binding"] == 2):
+                int(data["shared_descriptor_rejected"]) != 0 or data["shared_binding"] == 2 or
+                data["shared_owner_exhausted"]):
             raise RuntimeError(name + ": shared owner/storage audit rejected; inspect raw snapshot")
-        for k in owner_keys[4:]:
+        for k in owner_keys[4:-1]:
             if len(data[k]) != 6 or any(int(v) < 0 for v in data[k]):
                 raise RuntimeError(name + ": invalid shared inventory array: " + k)
     if ccg_oracle:
