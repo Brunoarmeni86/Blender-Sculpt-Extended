@@ -2938,7 +2938,7 @@ static bool multires_journal_rebuild_shadow(const Mesh &mesh,
   using namespace bke::subdiv;
   if (live.grids_num <= 0 || live.grids_num != mesh.corners_num ||
       live.grid_area <= 0 || live.grid_size < 2 ||
-      live.grid_size > (1 << 20) || live.level < 1 ||
+      live.level < 1 || live.level > 13 ||
       live.grid_size != grid_size_from_level(live.level) ||
       int64_t(live.grid_area) != int64_t(live.grid_size) * live.grid_size ||
       mesh.faces_num <= 0 ||
