@@ -1,0 +1,31 @@
+# T15.3 — Incremental native reshape, exact-level first
+Date 2026-12-02. Source inspected on experiment/polypaint-compute-performance-v01 after f7346329fc2e79c911e66a1284907993c6038ba. Design only; full native writer remains authoritative.
+
+## Source findings
+- multires_reshape.cc: multiresModifier_reshapeFromCCG creates context from live CCG, reads external storage, determines mask preservation, optionally deep-copies original grids (existing opt-in BLENDER_SCULPT_COMMIT_SKIP_ORIGINALS at equal levels), ensures grids, assigns all CCG coordinates, smooths, converts all grids to tangent space, frees context.
+- multires_reshape_smooth.cc: multires_reshape_smooth_object_grids_with_details returns immediately when top.level == reshape.level. Coarse reshape uses a different refined evaluator and detail propagation; excluded from first incremental route.
+- multires_reshape_ccg.cc: assign_final_coords_from_ccg traverses every grid and all samples, writes object coordinates into MDisps as intermediate storage and copies mask when both CCG and target mask are present. preserve_paint_mask does not by itself establish zero mask writes in this function.
+- multires_reshape_util.cc: grid element address is grid_index and rounded UV index; tangent conversion evaluates base limit P and derivatives, constructs correctly oriented corner frame, computes math::transform_direction(math::invert(tangent), position - P), stores in that grid sample. On fixed base evaluator and equal levels, there is no cross-grid displacement read in this conversion. PTex rotations differ for quads and non-quads; reuse existing evaluator and arithmetic, do not invent a mapping.
+- ensure_grids can allocate/reallocate displacement and mask storage across all corners. Context init obtains writable CustomData; do not treat it as a side-effect-free preflight.
+- multires.cc: exact grid journal consumer checks that a nonempty exact set lies inside PBVH candidate region. This is a containment check, not a proof of completeness for mixed writers. Audit brush writers, post-stroke stitch/averaging, symmetry, smoothing, undo, alternate tools, view changes and accumulated strokes. A journal may be a valid subset while omitting changes made by a nonparticipating writer.
+- Shared CCG samples at grid borders/face centers/edges/vertices can occur in multiple slots. Exact-level conversion itself does not need a generic tangent-neighbor halo if the final CCG and cage are fixed; the writer footprint must cover all changed duplicate slots, including stitching. Never assume a fixed one-ring suffices.
+- Full reshape can re-encode unchanged live positions with floating roundtrip drift, changing original tangent bytes even on clean grids. Incremental preservation and bitwise full-writer parity are different policies. Report separately; do not accept divergence by loosening tolerance automatically.
+
+## First supported candidate scope
+Simple native-base exact-level route, reuse and strengthen existing T12 keep-view guards. No layers (including hidden), external storage, procedural displacement/shrinkwrap, base deformation, shape keys, linked/shared mesh, stacked modifiers, topology/level/evaluator changes, pending masks/visibility, invalid layout or incomplete publication journal. Require all MDisps descriptors allocated and exact level/area, no aliasing/writable-storage ambiguity. Start on quads only until orientation/nonquad tests exist. No new writer enabled in this checkpoint.
+
+## Stage A — read-only oracle
+1. Measure subphases with t15.reshape_from_ccg (commit 403ece8f2574c88067dba59f3c5d8af758542d6c).
+2. Record separate candidate sources: exact journal, conservative PBVH candidate, full fallback. Prove coverage from independent before/after CCG positions and native owner/view identity over entire pending publication epoch, not just last dab. Include stitch and Undo operations.
+3. Compute a bounded shadow result for candidate grids using unchanged legacy limit/tangent formula in scratch only. Avoid writing object-space positions into persistent MDisps as an intermediate. Record nonfinite or singular frame rejection; no partial native writes.
+4. Oracle must compare full native reference on independent state, report changed out-of-candidate live slots, clean original storage bytes versus full legacy re-encode, max/RMS in reconstructed object space, seam duplicate position gaps and all unaffected domain hashes. No hash-only tolerance claim.
+5. On unavailable evidence, stale epoch, budget limit, or mixed unsupported writer: INCONCLUSIVE/FULL_FALLBACK.
+
+## Stage B — eventual publication
+Only after shadow verification and separate review: staged tangent buffers for selected grids, preflight all writable descriptors before publish, never update unrelated mask/category/visibility/color payload. Reuse existing evaluator rebind and dirty clear only after successful native publication. Preserve pending dirty state on rejection, full original writer as fallback before any partial publication. No persistent format change. Lower-level transport and layers remain independent later phases.
+
+## Verification matrix
+Interior stroke, seam/face center, extraordinary vertex, open boundary, symmetry, repeated accumulated strokes, unsupported writer, partial journal, missing/invalid descriptor, stale owner/view, mixed mask/coords, Undo/Redo, save/reopen and forced rebuild. Compare original and candidate under same build and fixture, with explicit audit enabled/disabled paired measurements. Report p50/p95, grid count, sample count, peak scratch, CPU time; separate diagnostic overhead. A 120-grid example is 507000 samples vs 25958400 full (theoretical ~51.2x sample reduction, not runtime speedup).
+
+## Status and blockers
+New reshape timing markers are observational and use existing cold logger. Not compiled or run. No incremental native mutation, no new launcher. T13 AMSI remains unresolved; preserve accepted T12 binary. T14.3 native shadow needs independent writer/epoch evidence. Hosted CI run status not available from commit query. Next: census journal producers and stitch paths, add bounded read-only coverage oracle and compare against native full path before enabling any regional write.
