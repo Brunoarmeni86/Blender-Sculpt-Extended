@@ -72,6 +72,7 @@
 #include <memory>
 #include <new>
 #include "BKE_multires_grid_fingerprint.hh"
+#include "BKE_multires_reconstruction_audit.hh"
 #include <cstdlib>
 #include <cstdint>
 #include <mutex>
@@ -2923,6 +2924,126 @@ static void multires_journal_compare_native_stage(const Mesh &mesh,
   std::fflush(stdout);
 }
 
+/* Detached rebuild: descriptors borrow persistent storage only during the
+ * synchronous evaluation. Selected data is copied into real float[3] arrays,
+ * not type-punned from float3. The original mesh/CCG/PBVH is never rebound. */
+static bool multires_journal_rebuild_shadow(const Mesh &mesh,
+                                             const MultiresModifierData &mmd,
+                                             const SubdivCCG &live,
+                                             const Span<int> grids,
+                                             const Span<float3> stage,
+                                             const bool hybrid,
+                                             Array<float3> &positions)
+{
+  using namespace bke::subdiv;
+  constexpr uint64_t payload_budget = uint64_t(1024) * 1024 * 1024;
+  if (live.grids_num <= 0 || live.grids_num != mesh.corners_num ||
+      live.grid_area <= 0 || live.grid_size < 2 ||
+      live.grid_size > (1 << 20) ||
+      live.level != mmd.totlvl || live.positions.size() !=
+          int64_t(live.grids_num) * live.grid_area ||
+      grids.is_empty() || grids.size() > live.grids_num ||
+      (hybrid && stage.size() != grids.size() * int64_t(live.grid_area)))
+  {
+    return false;
+  }
+  /* Peak modeled coordinate payload: retained hybrid positions, new CCG
+   * positions + normals, plus stage and its selected-slot descriptor overlay.
+   * OpenSubdiv internal buffers, topology, allocator overhead and other
+   * diagnostics are additional; this is not a total process memory guarantee. */
+  const uint64_t samples = uint64_t(live.positions.size());
+  const uint64_t selected_samples = uint64_t(grids.size()) * uint64_t(live.grid_area);
+  if (samples > payload_budget / (3 * sizeof(float3)) ||
+      selected_samples > (payload_budget - samples * 3 * sizeof(float3)) /
+                             (2 * sizeof(float3)))
+  {
+    return false;
+  }
+  const auto *original = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!original || CustomData_external_test(&mesh.corner_data, CD_MDISPS)) {
+    return false;
+  }
+  using Triple = float[3];
+  std::unique_ptr<MDisps[]> descriptors;
+  std::unique_ptr<Triple[]> selected;
+  const MDisps *read_grids = original;
+  if (hybrid) {
+    descriptors.reset(new (std::nothrow) MDisps[live.grids_num]);
+    selected.reset(new (std::nothrow) Triple[selected_samples]);
+    if (!descriptors || !selected) {
+      return false;
+    }
+    for (int g = 0; g < live.grids_num; ++g) {
+      descriptors[g] = original[g];
+    }
+    BitVector<> seen(live.grids_num, false);
+    for (const int i : grids.index_range()) {
+      const int g = grids[i];
+      if (g < 0 || g >= live.grids_num || seen[g]) {
+        return false;
+      }
+      seen[g].set();
+      const int64_t start = int64_t(i) * live.grid_area;
+      for (int j = 0; j < live.grid_area; ++j) {
+        for (int axis = 0; axis < 3; ++axis) {
+          selected[start + j][axis] = stage[start + j][axis];
+        }
+      }
+      descriptors[g].disps = selected.get() + start;
+    }
+    read_grids = descriptors.get();
+  }
+  Settings settings;
+  BKE_multires_subdiv_settings_init(&settings, &mmd);
+  Subdiv *subdiv = new_from_mesh(&settings, &mesh);
+  if (!subdiv) {
+    return false;
+  }
+  if (!displacement_attach_native_shadow(subdiv, &mesh, &mmd, read_grids, live.grids_num) ||
+      !eval_begin_from_mesh(subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+  {
+    free(subdiv);
+    return false;
+  }
+  const SubdivToCCGSettings ccg_settings{2 * live.grid_size - 1, true, false};
+  /* With a successfully initialized CPU evaluator, BKE_subdiv_to_ccg takes
+   * ownership of subdiv (including its internal failure path). */
+  auto rebuilt = BKE_subdiv_to_ccg(*subdiv, ccg_settings, mesh);
+  if (!rebuilt || rebuilt->level != live.level || rebuilt->grids_num != live.grids_num ||
+      rebuilt->grid_area != live.grid_area || rebuilt->positions.size() != live.positions.size())
+  {
+    return false;
+  }
+  positions = std::move(rebuilt->positions);
+  /* Destroy evaluator before the borrowed descriptors/selected buffers. */
+  rebuilt.reset();
+  return true;
+}
+
+static void multires_journal_report_rebuild(const char *route,
+                                            const Span<float3> target,
+                                            const Span<float3> reconstructed)
+{
+  bke::multires_reconstruction_audit::Metrics metrics;
+  if (target.size() != reconstructed.size()) {
+    std::printf("[T15_NATIVE_REBUILD] route=%s result=INCONCLUSIVE reason=layout authority=0\n",
+                route);
+    return;
+  }
+  for (const int64_t i : target.index_range()) {
+    metrics.add(target[i], reconstructed[i]);
+  }
+  std::printf("[T15_NATIVE_REBUILD] route=%s result=%s samples=%llu bit_changed=%llu "
+              "nonfinite=%llu max=%.12g rms=%.12g seam_average=1 authority=0\n",
+              route, metrics.comparable() ? "OBSERVED" : "INCONCLUSIVE",
+              static_cast<unsigned long long>(metrics.samples),
+              static_cast<unsigned long long>(metrics.bit_changed),
+              static_cast<unsigned long long>(metrics.nonfinite),
+              metrics.maximum(), metrics.rms());
+  std::fflush(stdout);
+}
+
 bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
 {
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.flush_sculpt_updates", object);
@@ -3102,6 +3223,22 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       }
       t15_trace.mark("shadow_reconstruct_hybrid");
     }
+    const char *rebuild_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_REBUILD_T15");
+    const bool rebuild_audit = rebuild_env && std::strcmp(rebuild_env, "1") == 0;
+    Array<float3> hybrid_positions;
+    if (rebuild_audit) {
+      if (stage && multires_journal_rebuild_shadow(
+                       *mesh, *mmd, *ccg, stage_grids,
+                       Span<float3>(stage.get(), stage_count), true, hybrid_positions))
+      {
+        multires_journal_report_rebuild("HYBRID_VS_LIVE", ccg->positions, hybrid_positions);
+      }
+      else {
+        std::printf("[T15_NATIVE_REBUILD] route=HYBRID result=INCONCLUSIVE "
+                    "reason=scope_budget_or_eval authority=0\n");
+      }
+      t15_trace.mark("shadow_rebuild_hybrid");
+    }
     using GridFingerprint = bke::multires_grid_audit::Fingerprint;
     const char *clean_audit_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_CLEAN_AUDIT_T15");
     const bool clean_audit = clean_audit_env && std::strcmp(clean_audit_env, "1") == 0;
@@ -3133,6 +3270,21 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       return false;
     }
     t15_trace.mark("native_reshape");
+    if (rebuild_audit && !hybrid_positions.is_empty()) {
+      Array<float3> full_positions;
+      if (multires_journal_rebuild_shadow(
+              *mesh, *mmd, *ccg, stage_grids, {}, false, full_positions))
+      {
+        multires_journal_report_rebuild("FULL_VS_LIVE", ccg->positions, full_positions);
+        multires_journal_report_rebuild("HYBRID_VS_FULL", full_positions, hybrid_positions);
+      }
+      else {
+        std::printf("[T15_NATIVE_REBUILD] route=FULL result=INCONCLUSIVE "
+                    "reason=scope_budget_or_eval authority=0\n");
+      }
+      hybrid_positions = {};
+      t15_trace.mark("shadow_rebuild_full");
+    }
     if (reconstruction && stage) {
       if (!multires_reshape_audit_reconstruction(
               *mesh, *ccg, mmd->totlvl, stage_grids, {}, false))
