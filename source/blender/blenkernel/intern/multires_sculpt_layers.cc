@@ -36,6 +36,7 @@
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_domain.hh"
 #include "BKE_sculpt_facesets_quad_edit_v18.hh"
+#include "BKE_sculpt_facesets_shared_edit.hh"
 #include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
@@ -1939,10 +1940,9 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   for (int y = 0; y < master_side; y++) {
     /* Nearest categorical ownership. Half-way samples belong to the higher
      * coordinate, matching faceset_sample's round convention. No ID blending. */
-    const int sy = std::min((y + stride / 2) / stride, paint_side - 1);
     for (int x = 0; x < master_side; x++) {
-      const int sx = std::min((x + stride / 2) / stride, paint_side - 1);
-      if (!(factors[sy * paint_side + sx] > threshold)) {
+      const int owner = bke::facesets_shared::nearest_point_owner(x, y, paint_side, stride);
+      if (!(factors[owner] > threshold)) {
         continue;
       }
       const int index = y * master_side + x;
