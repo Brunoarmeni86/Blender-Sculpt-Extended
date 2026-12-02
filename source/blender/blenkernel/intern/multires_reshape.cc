@@ -17,6 +17,7 @@
 #include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_object.hh"
+#include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
 
@@ -219,6 +220,7 @@ bool multiresModifier_reshapeFromDeformModifier(Depsgraph *depsgraph,
 
 bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg)
 {
+  blender::bke::sculpt_cold_v01::Scope t15_trace("t15.reshape_from_ccg", coarse_mesh);
   MultiresReshapeContext reshape_context;
   if (!multires_reshape_context_create_from_ccg(
           &reshape_context, subdiv_ccg, coarse_mesh, tot_level))
@@ -226,7 +228,9 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
     return false;
   }
 
+  t15_trace.mark("create_context");
   multires_ensure_external_read(coarse_mesh, reshape_context.top.level);
+  t15_trace.mark("external_read");
 
   /* Fine masks are independent of coordinate detail transport. Avoid a full
    * top-level interpolation buffer when no mask writer has pending changes. */
@@ -241,6 +245,8 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
     }
   }
 
+  t15_trace.mark("mask_preservation_check");
+
   /* At equal levels, smoothing returns before reading original grids.
    * Avoid their deep copy only under the opt-in policy. Lower-level reshape
    * retains the original detail-preserving path. */
@@ -251,19 +257,25 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   if (!skip_originals) {
     multires_reshape_store_original_grids(&reshape_context);
   }
+  t15_trace.mark(skip_originals ? "skip_original_grids" : "copy_original_grids");
   if (BLI_getenv("BLENDER_LAYER_RESP_TRACE")) {
     std::printf("[LAYER_COMMIT_ORIGINAL_GRIDS] mode=%s reshape=%d top=%d\n",
                 skip_originals ? "SKIP_EQUAL_LEVEL" : "COPY",
                 reshape_context.reshape.level, reshape_context.top.level);
   }
   multires_reshape_ensure_grids(coarse_mesh, reshape_context.top.level);
+  t15_trace.mark("ensure_grids");
   if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg)) {
     multires_reshape_context_free(&reshape_context);
     return false;
   }
+  t15_trace.mark("assign_ccg_coords");
   multires_reshape_smooth_object_grids_with_details(&reshape_context);
+  t15_trace.mark("smooth_with_details");
   multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
+  t15_trace.mark("object_to_tangent");
   multires_reshape_context_free(&reshape_context);
+  t15_trace.mark("free_context");
   return true;
 }
 
