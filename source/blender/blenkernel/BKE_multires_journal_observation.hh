@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 
 /* T15: pure observational contract, independent of geometry storage.
@@ -134,6 +135,68 @@ class Observation {
     scope_ = next;
     coverage_ = Coverage::Empty;
     return true;
+  }
+};
+
+/* Initial runtime adapter: attach unknown, never infer a verified clean
+ * binding from a flag or writer notification. Counts are lifetime counts
+ * for the containing CCG, including observations before first binding.
+ * All access is under the existing CCG journal mutex. */
+inline bool runtime_enabled()
+{
+  const char *value = std::getenv("BLENDER_MULTIRES_SHARED_AUDIT");
+  return value && value[0] == '1' && value[1] == '\0';
+}
+
+struct RuntimeObservation {
+  Observation observation;
+  uint64_t tracked = 0;
+  uint64_t untracked = 0;
+  uint64_t invalidations = 0;
+  bool exhausted = false;
+
+  void increment(uint64_t &counter)
+  {
+    if (counter == std::numeric_limits<uint64_t>::max()) {
+      exhausted = true;
+      observation.invalidate();
+    }
+    else {
+      ++counter;
+    }
+  }
+
+  void bind_unknown(const Scope &scope)
+  {
+    if (exhausted || !scope.valid()) {
+      observation.invalidate();
+      return;
+    }
+    if (!observation.scope().valid()) {
+      observation.attach_unknown(scope);
+    }
+    else if (!(observation.scope() == scope)) {
+      invalidate();
+    }
+  }
+
+  void record(Writer writer)
+  {
+    if (writer == Writer::Tracked) {
+      increment(tracked);
+    }
+    else if (writer != Writer::DerivedOnly) {
+      increment(untracked);
+    }
+    if (!exhausted && observation.scope().valid()) {
+      observation.observe(observation.scope(), writer);
+    }
+  }
+
+  void invalidate()
+  {
+    increment(invalidations);
+    observation.invalidate();
   }
 };
 
