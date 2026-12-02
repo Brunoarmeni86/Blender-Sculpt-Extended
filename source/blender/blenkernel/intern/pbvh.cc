@@ -2243,7 +2243,8 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                         float *depth,
                         SubdivCCGCoord &r_active_vertex,
                         int &r_active_grid_index,
-                        float3 &r_face_normal)
+                        float3 &r_face_normal,
+                        SubdivCCGCoord *r_active_cell)
 {
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   const Span<int> grids = node.grids();
@@ -2271,6 +2272,11 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                   ray_start, isect_precalc, co[0], co[1], co[2], co[3], depth))
           {
             hit = true;
+            /* The actual intersected cell is distinct from its nearest vertex.
+             * Update only when the existing depth test accepts a closer hit. */
+            if (r_active_cell) {
+              *r_active_cell = SubdivCCGCoord{grid, x, y};
+            }
             calc_grids_intersect_data(ray_start,
                                       ray_normal,
                                       grid,
@@ -2305,6 +2311,11 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                   ray_start, isect_precalc, co[0], co[1], co[2], co[3], depth))
           {
             hit = true;
+            /* The actual intersected cell is distinct from its nearest vertex.
+             * Update only when the existing depth test accepts a closer hit. */
+            if (r_active_cell) {
+              *r_active_cell = SubdivCCGCoord{grid, x, y};
+            }
             calc_grids_intersect_data(ray_start,
                                       ray_normal,
                                       grid,
