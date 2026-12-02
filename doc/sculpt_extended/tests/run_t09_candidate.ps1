@@ -6,10 +6,11 @@ param(
     [switch]$SkipWintab,
     [switch]$NativeOnly,
     [switch]$ExhaustiveT09,
+    [switch]$CellAuditT10,
     [ValidateRange(1,20)][int]$StressRepeats = 5
 )
 $ErrorActionPreference = 'Stop'
-if ($NativeOnly -and $ExhaustiveT09) { throw 'ExhaustiveT09 requires dense suites' }
+if ($NativeOnly -and ($ExhaustiveT09 -or $CellAuditT10)) { throw 'ExhaustiveT09/CellAuditT10 require dense suites' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-t09\blender.exe' }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
@@ -37,7 +38,13 @@ if (!$NativeOnly) {
         # Separate stress from the seeded coarse boundary fixture.
         & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -OracleT09 -StressT09 $StressRepeats
         & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09 -OracleT09 -ProtectionT09 -RoundtripT09
+        & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09 -OracleT09 -RetainedProtectionT09
         Write-Host 'T09_EXTENDED_NATIVE_MATRIX_PASS'
+    }
+    if ($CellAuditT10) {
+        # Isolate real raycast/selection evidence from the protection fixtures.
+        & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09 -OracleT09 -CellPickT10
+        Write-Host 'T10_NATIVE_CELL_AUDIT_MATRIX_PASS'
     }
 }
 Write-Host 'T09_CANDIDATE_FUNCTIONAL_PASS (native suite, plus dense suites unless NativeOnly)'
