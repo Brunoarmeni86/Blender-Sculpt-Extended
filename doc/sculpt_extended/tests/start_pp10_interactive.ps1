@@ -54,6 +54,7 @@ if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'Coars
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 if ($CcgGrainT11 -and $CcgFullBatchT11) { throw 'Isolate CCG scalar grain and full-batch paths' }
+if ($CcgFullBatchT11 -and $DenseSmoke -and !$Profile) { throw 'Dense CcgFullBatchT11 requires Profile to prove L7 route' }
 if ($CcgOracleT11 -and (!$DenseSmoke -or $DenseFaceSetSmoke)) { throw 'CcgOracleT11 requires isolated dense Mask/Hide suite' }
 if ($CcgMemoryT11 -and (!$DenseSmoke -or !$Profile -or $DenseFaceSetSmoke)) { throw 'CcgMemoryT11 requires isolated dense Mask/Hide with Profile' }
 if ($CcgMemoryT11 -and -not ('PP10.VmProbe' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'pp10_vm_probe.cs') }
@@ -338,8 +339,12 @@ try {
             !(Test-Path -LiteralPath (Join-Path $dir 'cold_start.log')))) {
             throw "CCG memory diagnostics incomplete; logs: $dir"
         }
-        if ($CcgFullBatchT11 -and $output -notmatch '\[MULTIRES_CCG_FULL_BATCH_V01\] mode=BATCH') {
-            throw "Full-batch CCG route not exercised; inspect fallback reason, not a valid batch result; logs: $dir"
+        if ($CcgFullBatchT11) {
+            $routeTrace = Get-Content -LiteralPath (Join-Path $dir 'cold_start.log') -Raw
+            if ($routeTrace -notmatch 'event=CCG_EVAL_ROUTE_T11 route=FULL_BATCH faces=\d+ grids=6144 area=4225' -or
+                $routeTrace -match 'event=CCG_EVAL_ROUTE_T11 route=SCALAR faces=\d+ grids=6144 area=4225') {
+                throw "Full-batch CCG route not exercised for every L7 full evaluation; inspect fallback reason, not a valid batch result; logs: $dir"
+            }
         }
         if ($CcgOracleT11 -and !$output.Contains('T11_CCG_ORACLE_PASS')) {
             throw "CCG normals/displacement oracle missing PASS; logs: $dir"
