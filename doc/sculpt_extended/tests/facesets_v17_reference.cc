@@ -1336,8 +1336,54 @@ static void test_t123_t103_payload_shadow()
   std::printf("T123_T103_PAYLOAD_SHADOW_PASS cases=%zu\\n",cases);
 }
 
+
+static void test_t123_revision_axes()
+{
+  namespace mp = blender::bke::multires_payload;
+  namespace own = blender::bke::multires_owner;
+  namespace mc = blender::bke::multires_changes;
+  size_t cases = 0;
+  for (size_t channel = 0; channel < size_t(mc::Channel::Topology); ++channel) {
+    for (mp::Axes axes = 1; axes <= mp::all_axes; ++axes) {
+      mp::MutationLedger ledger(own::allocate_epoch(), mc::all_channels);
+      const auto a = ledger.register_payload(mc::Channel(channel));
+      const auto b = ledger.register_payload(mc::Channel(channel));
+      const auto before = ledger.revisions();
+      const auto before_axes = ledger.axis_revisions();
+      assert(ledger.confirm_noop(a));
+      assert(ledger.revisions().channel == before.channel);
+      assert(ledger.record_committed(a, axes));
+      const auto after = ledger.lookup(a.payload);
+      assert(after.owner == a.owner && after.payload == a.payload);
+      assert(after.generation == a.generation + bool(axes & mp::Content));
+      assert(after.storage == a.storage + bool(axes & mp::Storage));
+      assert(after.metadata == a.metadata + bool(axes & mp::Metadata));
+      assert(ledger.current(b) && ledger.current(after) && !ledger.current(a));
+      assert(ledger.revisions().channel[channel] == before.channel[channel]+1);
+      for (size_t i = 0; i < 3; ++i) {
+        assert(ledger.axis_revisions()[i].channel[channel] ==
+               before_axes[i].channel[channel] + bool(axes & (1u << i)));
+        assert(ledger.current(a, mp::Axes(1u << i)) == !(axes & (1u << i)));
+      }
+      assert(!ledger.current(a, 0) && !ledger.current(a, 8));
+      assert(ledger.retire(after) && !ledger.current(after));
+      const auto replacement = ledger.register_payload(mc::Channel(channel));
+      assert(replacement.payload != a.payload);
+      ledger.invalidate_unknown();
+      assert(!ledger.current(b) && !ledger.current(replacement));
+      ++cases;
+    }
+  }
+  mp::MutationLedger unknown(own::allocate_epoch(), mc::all_channels);
+  const auto a = unknown.register_payload(mc::Channel::Masks);
+  assert(!unknown.record_committed(a, 0));
+  assert(!unknown.current(a) && !unknown.covered(mc::bit(mc::Channel::Masks)));
+  std::printf("T123_REVISION_AXES_PASS cases=%zu\\n",cases);
+}
+
 int main()
 {
+  test_t123_revision_axes();
   test_t123_t103_payload_shadow();
   test_multires_owner_registry();
   test_shared_multires_channels();

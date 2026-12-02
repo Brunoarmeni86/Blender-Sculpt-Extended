@@ -1201,6 +1201,267 @@
       "notes": "mask operator publication",
       "status": "candidate-reviewed",
       "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_attribute.cc",
+      "symbol": "rna_Attribute_name_set",
+      "line": 460,
+      "channels": "Colors",
+      "event": "METADATA",
+      "notes": "generic rename; named master association needs proof",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_attribute.cc",
+      "symbol": "tag_any_attribute_changed",
+      "line": 698,
+      "channels": "All",
+      "event": "NOTIFICATION",
+      "notes": "generic change callback, not proof of actual write",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_attribute.cc",
+      "symbol": "rna_ByteColorAttributeValue_color_set",
+      "line": 755,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "RNA base attribute; owner and domain proof",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_attribute.cc",
+      "symbol": "rna_AttributeGroupID_new",
+      "line": 826,
+      "channels": "All",
+      "event": "CREATE",
+      "notes": "generic base attribute creation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_attribute.cc",
+      "symbol": "rna_AttributeGroupID_remove",
+      "line": 908,
+      "channels": "All",
+      "event": "DELETE",
+      "notes": "generic attribute removal; retained master lifecycle open",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_mesh.cc",
+      "symbol": "rna_MeshVertex_co_set",
+      "line": 405,
+      "channels": "Positions",
+      "event": "WRITE",
+      "notes": "external L0 coordinate mutation",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_mesh.cc",
+      "symbol": "rna_MeshVertex_hide_set",
+      "line": 430,
+      "channels": "Visibility",
+      "event": "WRITE",
+      "notes": "L0 visibility",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_mesh.cc",
+      "symbol": "rna_MeshPolygon_hide_set",
+      "line": 554,
+      "channels": "Visibility",
+      "event": "WRITE",
+      "notes": "L0 polygon visibility",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_mesh.cc",
+      "symbol": "rna_MeshLoopColor_color_set",
+      "line": 709,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "legacy loop color API",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/geometry/geometry_attributes.cc",
+      "symbol": "geometry_attribute_remove_exec",
+      "line": 500,
+      "channels": "All",
+      "event": "DELETE",
+      "notes": "generic operator; verify ownership",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/geometry/geometry_attributes.cc",
+      "symbol": "convert_attribute",
+      "line": 632,
+      "channels": "All",
+      "event": "RESIZE/WRITE",
+      "notes": "domain/type change; retained master association open",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/geometry/geometry_attributes.cc",
+      "symbol": "geometry_color_attribute_remove_exec",
+      "line": 877,
+      "channels": "Colors",
+      "event": "DELETE",
+      "notes": "color removal path",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/geometry/geometry_attributes.cc",
+      "symbol": "geometry_color_attribute_duplicate_exec",
+      "line": 932,
+      "channels": "Colors",
+      "event": "CREATE",
+      "notes": "new identity vs copied content",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_filter_color.cc",
+      "symbol": "sculpt_color_filter_apply",
+      "line": 418,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "filter base/retained route unresolved",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_filter_color.cc",
+      "symbol": "sculpt_color_filter_end",
+      "line": 472,
+      "channels": "Colors",
+      "event": "SYNC",
+      "notes": "publication/cancel review",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_filter_mask.cc",
+      "symbol": "apply_new_mask_mesh",
+      "line": 128,
+      "channels": "Mask",
+      "event": "WRITE",
+      "notes": "L0 mask path",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_filter_mask.cc",
+      "symbol": "apply_new_mask_grids",
+      "line": 347,
+      "channels": "Mask",
+      "event": "VIEW/WRITE",
+      "notes": "CCG edits; flush path required",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_expand.cc",
+      "symbol": "restore_color_data",
+      "line": 1683,
+      "channels": "Colors",
+      "event": "RESTORE",
+      "notes": "modal cancellation path",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_expand.cc",
+      "symbol": "write_mask_data",
+      "line": 1710,
+      "channels": "Mask",
+      "event": "WRITE",
+      "notes": "modal update/restore path",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_expand.cc",
+      "symbol": "update_mask_grids",
+      "line": 1826,
+      "channels": "Mask",
+      "event": "VIEW/WRITE",
+      "notes": "CCG update; publication unresolved",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/paint_hide.cc",
+      "symbol": "grid_hide_update",
+      "line": 409,
+      "channels": "Visibility",
+      "event": "VIEW/WRITE",
+      "notes": "CCG hide; persistent import review",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/paint_hide.cc",
+      "symbol": "hide_show_end",
+      "line": 1455,
+      "channels": "Visibility",
+      "event": "SYNC",
+      "notes": "gesture completion review",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_paint_color.cc",
+      "symbol": "do_smear_brush",
+      "line": 1279,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "route and CPU/GPU completion review",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_paint_color.cc",
+      "symbol": "do_blur_brush",
+      "line": 1367,
+      "channels": "Colors",
+      "event": "WRITE",
+      "notes": "route and CPU/GPU completion review",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/attribute_access.cc",
+      "symbol": "copy_attributes",
+      "line": 855,
+      "channels": "All",
+      "event": "COPY",
+      "notes": "generic destination; distinguish scratch/original",
+      "status": "candidate-reviewed",
+      "coverage": false
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh_attributes.cc",
+      "symbol": "tag_positions_changed",
+      "line": 664,
+      "channels": "Positions",
+      "event": "NOTIFICATION",
+      "notes": "not authoritative write evidence",
+      "status": "candidate-reviewed",
+      "coverage": false
     }
-  ]
+  ],
+  "additional_source_revision": "9233e4ae0efcfd17d2e35f0961fe0affb966b284"
 }

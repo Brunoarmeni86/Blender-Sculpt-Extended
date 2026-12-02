@@ -17,13 +17,20 @@ TOKENS = re.compile(
     r"\.(?:sculpt_face_set|sculpt_mask|hide_poly|hide_vert)\b"
 )
 WRITE = re.compile(r"(?:\b(?:memcpy|memset|MEM_[A-Za-z0-9_]+|swap|copy_from|finish|lookup_for_write[A-Za-z0-9_]*|fill)\s*\(|(?<![=!<>])=(?!=)|\+=|-=|\+\+|--)")
+# Generic accessors are high-recall candidates; named target may be elsewhere.
+INDIRECT = re.compile(r"\b(?:lookup_for_write[A-Za-z0-9_]*|positions_for_write|"
+                      r"attribute_rename|attribute_remove|attribute_add|"
+                      r"tag_any_attribute_changed|tag_positions_changed|"
+                      r"BM_mesh_bm_to_me|memfile_undosys_step_decode|"
+                      r"foreach_set|color_attribute[A-Za-z0-9_]*)\b")
 EXT = {".cc", ".cpp", ".c", ".hh", ".h", ".hpp", ".py"}
 
 def candidates(source):
     for number, line in enumerate(source.splitlines(), 1):
         tokens = sorted(set(TOKENS.findall(line)))
-        if tokens:
-            yield {"line": number, "tokens": tokens, "possible_write": bool(WRITE.search(line)),
+        indirect = sorted(set(INDIRECT.findall(line)))
+        if tokens or indirect:
+            yield {"line": number, "tokens": tokens, "indirect": indirect, "possible_write": bool(WRITE.search(line)),
                    "text": line.strip()[:240]}
 
 def self_test():
@@ -32,6 +39,8 @@ def self_test():
     assert [h["line"] for h in hits] == [1, 3, 4, 5]
     assert hits[2]["possible_write"] and not hits[3]["possible_write"]
     assert not list(candidates("unrelated_token = 1;"))
+    generic = list(candidates("mesh.positions_for_write();\nattribute_remove(owner, name);"))
+    assert len(generic) == 2 and generic[0]["indirect"] == ["positions_for_write"]
     print("T12_WRITER_SCAN_SELF_TEST_PASS")
 
 def main():

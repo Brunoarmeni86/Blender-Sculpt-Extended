@@ -112,9 +112,30 @@ jobs:
           g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fno-pie -no-pie -fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all doc/sculpt_extended/tests/facesets_v17_reference.cc -o facesets_v17_sanitized
           ./facesets_v17_sanitized
 
+  writer-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            doc/sculpt_extended/tests
+            source/blender
+            scripts
+      - name: Scan tracked Blender source (lexical only)
+        run: |
+          python3 doc/sculpt_extended/tests/audit_t12_native_writers.py --self-test
+          python3 doc/sculpt_extended/tests/audit_t12_native_writers.py --output t12_writer_candidates.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t12-writer-candidates
+          path: t12_writer_candidates.json
+          if-no-files-found: warn
+
   report-status:
     if: ${{ always() }}
-    needs: [announce-status, reference, sanitizers]
+    needs: [announce-status, reference, sanitizers, writer-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -125,14 +146,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REFERENCE_RESULT: ${{ needs.reference.result }}
           SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
+          AUDIT_RESULT: ${{ needs.writer-audit.result }}
         run: |
           state=error
-          if [[ "$REFERENCE_RESULT" == success && "$SANITIZERS_RESULT" == success ]]; then
+          if [[ "$REFERENCE_RESULT" == success && "$SANITIZERS_RESULT" == success && "$AUDIT_RESULT" == success ]]; then
             state=success
-          elif [[ "$REFERENCE_RESULT" == failure || "$SANITIZERS_RESULT" == failure ]]; then
+          elif [[ "$REFERENCE_RESULT" == failure || "$SANITIZERS_RESULT" == failure || "$AUDIT_RESULT" == failure ]]; then
             state=failure
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$state" -f context="Polypaint reference / summary" \
-            -f description="Reference: $REFERENCE_RESULT; sanitizers: $SANITIZERS_RESULT" \
+            -f description="Reference: $REFERENCE_RESULT; sanitizers: $SANITIZERS_RESULT; audit: $AUDIT_RESULT" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
