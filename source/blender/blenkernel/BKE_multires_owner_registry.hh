@@ -161,7 +161,9 @@ inline constexpr bool descriptor_valid(const Descriptor &d)
   return !d.materialized ||
          (d.sites <= std::numeric_limits<uint64_t>::max()/width && d.bytes == d.sites*width);
 }
+enum class Binding : uint8_t { LegacyAbsent, Matched, Mismatch };
 struct Inventory {
+  Binding binding = Binding::LegacyAbsent;
   std::array<uint64_t,multires_changes::channel_count> bytes{}, descriptors{}, materialized{};
   uint64_t rejected = 0;
   bool add(const Descriptor &d)
