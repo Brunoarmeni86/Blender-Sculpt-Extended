@@ -881,8 +881,63 @@ static void test_t09_coarse_projection()
   std::printf("FACESETS_T09_COARSE_PROJECTION_PASS cases=%d\n", cases);
 }
 
+/* T10: compare the logical reader against an independent nested-loop
+ * oracle for every dyadic level pairing through L8. GPU triangle IDs
+ * are intentionally not inputs. Mixed is never a writable category. */
+static void test_t10_logical_category_resolver()
+{
+  using namespace blender::bke::facesets_quad_v18;
+  size_t cases = 0;
+  for (int version : {0, 1}) {
+    for (int master : {2,3,5,9,17,33,65,129}) {
+      const int width = master - version;
+      std::vector<int> values(width * width);
+      for (int y = 0; y < width; ++y)
+        for (int x = 0; x < width; ++x)
+          values[y * width + x] = 1 + ((x / 3 + y / 5) % 4);
+      const QuadGridView grid{master,0,values.data(),int(values.size())};
+      for (int live : {2,3,5,9,17,33,65,129}) {
+        if (live > master) continue;
+        const int stride = (master - 1) / (live - 1);
+        for (int y = 0; y < live - 1; ++y)
+          for (int x = 0; x < live - 1; ++x) {
+            const int anchor = values[y * stride * width + x * stride];
+            bool mixed = false;
+            const int extent = stride + (version == 0 ? 1 : 0);
+            for (int dy = 0; dy < extent; ++dy)
+              for (int dx = 0; dx < extent; ++dx)
+                mixed |= values[(y * stride + dy) * width + x * stride + dx] != anchor;
+            const auto v = resolve_live_category(version,grid,live,x,y);
+            assert(v.preview_id == anchor);
+            assert(v.region.kind == (mixed ? RegionKind::Mixed : RegionKind::Uniform));
+            assert(v.authoritative_id() == (mixed ? 0 : anchor));
+            ++cases;
+          }
+      }
+      assert(resolve_live_category(version,{master,0,values.data(),int(values.size())-1},2,0,0).preview_id == 0);
+      assert(resolve_live_category(version,grid,master,master-1,0).preview_id == 0);
+      assert(resolve_live_category(version,{master,7,nullptr,0},2,0,0).authoritative_id() == 7);
+    }
+  }
+  for (int a=0;a<4;++a) for (int b=0;b<4;++b)
+    for (int c=0;c<4;++c) for (int d=0;d<4;++d) {
+      const int values[] = {a,b,c,d};
+      const auto v=resolve_live_category(0,{2,0,values,4},2,0,0);
+      const bool invalid = a==0 || b==0 || c==0 || d==0;
+      const bool mixed = a!=b || a!=c || a!=d;
+      assert(v.region.kind == (invalid ? RegionKind::Invalid : mixed ? RegionKind::Mixed : RegionKind::Uniform));
+      assert(v.preview_id == (invalid ? 0 : a));
+      assert(v.authoritative_id() == (invalid || mixed ? 0 : a));
+      ++cases;
+    }
+  assert(resolve_live_category(-1,{2,1,nullptr,0},2,0,0).preview_id==0);
+  assert(resolve_live_category(1,{4,1,nullptr,0},2,0,0).preview_id==0);
+  std::printf("FACESETS_T10_LOGICAL_CATEGORY_PASS cases=%zu\\n",cases);
+}
+
 int main()
 {
+  test_t10_logical_category_resolver();
   test_t09_coarse_projection();
   test_t09_primitive_pair_mapping();
   assert(facesets_t09_drag_steps(100, 100) == 0);
