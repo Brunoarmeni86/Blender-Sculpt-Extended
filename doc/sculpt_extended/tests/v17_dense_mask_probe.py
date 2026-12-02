@@ -659,10 +659,19 @@ def main():
                 print("T12_SHARED_DRAW_ASSET_PASS", draw.name, flush=True)
                 finished(bpy.ops.ed.undo_push(message="T12 shared channel baseline"), "shared baseline")
                 history = [snapshot("SHARED_BASE")]
+                def fingerprint(label):
+                    # Existing read-only native operator; no flush, no Undo.
+                    finished(bpy.ops.sculpt.multires_base_fingerprint(
+                        label=label, include_layer_payloads=True, include_surface=True),
+                        label)
                 def check_step(label, operation, required, permitted):
+                    fingerprint(label + "_before")
                     timed(label, operation)
+                    fingerprint(label + "_after")
                     after = snapshot(label.upper())
                     before = history[-1]
+                    changed = [k for k in keys if before[k] != after[k]]
+                    print("T12_SHARED_CHANNEL_DIFF", label, ",".join(changed), flush=True)
                     equal(before, after, tuple(k for k in keys if k not in permitted))
                     if not all(before[k] != after[k] for k in required):
                         raise RuntimeError(label + ": intended channel did not change")
