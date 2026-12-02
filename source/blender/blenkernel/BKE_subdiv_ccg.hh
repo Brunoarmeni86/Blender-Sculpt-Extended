@@ -25,7 +25,7 @@
 #include "BLI_vector.hh"
 
 #include "BKE_ccg.hh"
-#include "BKE_multires_journal_observation.hh"
+#include "BKE_multires_journal_baseline.hh"
 
 namespace blender {
 
@@ -156,6 +156,8 @@ struct SubdivCCG : NonCopyable {
   Vector<int> sculpt_dirty_position_grids;
   /* T15 shadow observation only; protected by the same journal mutex. */
   mutable bke::multires_journal::RuntimeObservation sculpt_journal_observation;
+  /* Optional single-owner diagnostic baseline, never a geometry authority. */
+  mutable bke::multires_journal::Baseline sculpt_journal_baseline;
 
 
   /* SCULPT_EXACT_DIRTY_SAMPLES_V1_1
