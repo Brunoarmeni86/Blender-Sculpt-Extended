@@ -21,6 +21,7 @@ param(
     [switch]$ProtectionT09,
     [switch]$RoundtripT09,
     [switch]$CellPickT10,
+    [switch]$RetainedProtectionT09,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
@@ -44,6 +45,9 @@ if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT
 if (($StressT09 -gt 0 -or $RoundtripT09) -and !$OracleT09) { throw 'StressT09/RoundtripT09 require the independent oracle' }
 if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'ProtectionT09 requires OracleT09 and FaceSetSafeWrites' }
 if ($CellPickT10 -and $DenseSmoke -and (!$OracleT09 -or !$DenseFaceSetSmoke)) { throw 'Dense CellPickT10 requires OracleT09 and DenseFaceSetSmoke' }
+if ($RetainedProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites -or !$L0Master -or !$CoarseBoundaryT09)) {
+    throw 'RetainedProtectionT09 requires OracleT09, FaceSetSafeWrites, L0Master and CoarseBoundaryT09'
+}
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
@@ -61,6 +65,7 @@ $flags['T09_FACESET_STRESS_REPEATS'] = [string]$StressT09
 $flags['T09_FACESET_PROTECTION_MATRIX'] = if ($ProtectionT09) { '1' } else { '0' }
 $flags['T09_ALL_LEVEL_ROUNDTRIP'] = if ($RoundtripT09) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_CELL_PICK_T10'] = if ($CellPickT10) { '1' } else { '0' }
+$flags['T09_RETAINED_PROTECTION_MATRIX'] = if ($RetainedProtectionT09) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -262,6 +267,11 @@ try {
                         throw "T10 cell raycast lacks valid uniform evidence at level $level; logs: $dir"
                     }
                 }
+            }
+            if ($RetainedProtectionT09 -and (!$output.Contains('T09_RETAINED_PROTECTION_PASS') -or
+                !$output.Contains('T09_RETAINED_PROTECTION_LEVEL_PASS level=3') -or
+                !$output.Contains('T09_RETAINED_PROTECTION_LEVEL_PASS level=0'))) {
+                throw "Requested retained protection matrix missing PASS; logs: $dir"
             }
             if ($RoundtripT09 -and !$output.Contains('T09_ALL_LEVEL_ROUNDTRIP_PASS')) {
                 throw "Requested all-level roundtrip missing PASS; logs: $dir"
