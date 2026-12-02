@@ -1,0 +1,197 @@
+"""Offline reader of T15 followup stdout. No process launch or file mutation.
+A matching hash is evidence, not proof of persistent byte equality.
+"""
+import argparse
+import json
+import re
+from pathlib import Path
+import unittest
+
+SAMPLES = 25958400
+PROTECTED = ("mask_base_hash", "mask_master_hash", "mask_live_hash",
+             "visibility_base_hash", "visibility_master_hash",
+             "cage_hash", "metadata_hash", "surface_hash")
+MISSING = ("missing_grids", "missing_pbvh", "missing_samples",
+           "outside_pbvh", "nonfinite")
+FIELD = re.compile(r"(\w+)=([^\s]+)")
+
+
+def fields(line):
+    return dict(FIELD.findall(line))
+
+
+def integer(row, key):
+    value = row.get(key, "")
+    if not re.fullmatch(r"[0-9]+", str(value)):
+        raise ValueError("missing or invalid " + key)
+    return int(value)
+
+
+def exact_rebuild(row):
+    return (row.get("route") == "HYBRID_VS_FULL" and
+            row.get("result") == "OBSERVED" and
+            integer(row, "samples") == SAMPLES and
+            integer(row, "bit_changed") == integer(row, "nonfinite") == 0 and
+            float(row["max"]) == float(row["rms"]) == 0 and
+            integer(row, "seam_average") == 1)
+
+
+def native_boundary(before, after):
+    return (before.get("invalid") == after.get("invalid") == 0 and
+            before.get("pending_coords") == 1 and after.get("pending_coords") == 0 and
+            before.get("mask_dirty") == after.get("mask_dirty") == 0 and
+            before.get("surface_read") == after.get("surface_read") == 1 and
+            before.get("layers") == after.get("layers") == 0 and
+            before.get("native_available") == after.get("native_available") == 1 and
+            before.get("native_hash") != after.get("native_hash") and
+            all(isinstance(before.get(k), str) and
+                re.fullmatch(r"[0-9a-f]{16}", before[k]) and
+                before[k] == after.get(k) for k in PROTECTED) and
+            all(before.get(k) is not None and before[k] == after.get(k)
+                for k in ("object", "modifier", "sculpt", "top", "corners", "verts")))
+
+
+def analyze(lines):
+    fingerprints, captures, intervals, records = {}, set(), {}, {}
+    current = None
+    for line in lines:
+        if line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row = json.loads(line.split(" ", 1)[1])
+            label = row["label"]
+            if label.endswith(("_before_publish", "_after_publish")):
+                if label in fingerprints:
+                    raise ValueError("duplicate fingerprint " + label)
+                fingerprints[label] = row
+        elif line.startswith("T15_FOLLOWUP_PUBLISH_BEGIN "):
+            current = line.split()[-1]
+            if current in intervals:
+                raise ValueError("duplicate interval " + current)
+            intervals[current] = {"coverage": [], "stage": [], "rebuild": [],
+                                  "ended": False, "boundary": []}
+        elif line.startswith("T15_FOLLOWUP_PUBLISH_END "):
+            if current != line.split()[-1]:
+                raise ValueError("unmatched publication end")
+            intervals[current]["ended"] = True
+            current = None
+        elif line.startswith("[T15_JOURNAL_BASELINE] "):
+            row = fields(line)
+            if integer(row, "status") == 0 and integer(row, "samples") == SAMPLES:
+                captures.add(integer(row, "window"))
+        elif current is not None:
+            interval = intervals[current]
+            if line.startswith("[T15_JOURNAL_COVERAGE] "):
+                row = fields(line)
+                if "window" in row:
+                    row["captured_before"] = integer(row, "window") in captures
+                interval["coverage"].append(row)
+            elif line.startswith("[T15_NATIVE_STAGE] "):
+                interval["stage"].append(fields(line))
+            elif line.startswith("[T15_NATIVE_REBUILD] "):
+                interval["rebuild"].append(fields(line))
+            elif line.startswith("[T12_NATIVE_BASE_BOUNDARY] "):
+                interval["boundary"].append(fields(line))
+        if line.startswith("T15_FOLLOWUP_RESULT "):
+            row = json.loads(line.split(" ", 1)[1])
+            if row["label"] in records:
+                raise ValueError("duplicate result")
+            records[row["label"]] = row
+    report = {}
+    for label, interval in intervals.items():
+        record = records.get(label, {})
+        before = fingerprints.get(label + "_before_publish", {})
+        after = fingerprints.get(label + "_after_publish", {})
+        stable = (interval["ended"] and record.get("geometry_changed") is True and
+                  record.get("same_view") is True and
+                  record.get("edit_other_domains") == [] and
+                  record.get("publish_changed_fields") == [])
+        domain_ok = stable and native_boundary(before, after)
+        # A nonzero change from an observed prior capture is indispensable.
+        positive = []
+        bad = []
+        for row in interval["coverage"]:
+            if "window" not in row:
+                continue
+            if integer(row, "status") == 2:
+                bad.append(row)
+            if (row.get("captured_before") and integer(row, "status") == 1 and
+                    integer(row, "reason") == 0 and
+                    integer(row, "samples") == SAMPLES and
+                    integer(row, "changed_samples") > 0 and
+                    integer(row, "changed_grids") > 0 and
+                    integer(row, "coords_pending") == integer(row, "sample_checked") == 1 and
+                    all(integer(row, k) == 0 for k in MISSING)):
+                positive.append(integer(row, "window"))
+        stage = any(r.get("result") == "MATCH" and integer(r, "samples") > 0 and
+                    integer(r, "grids") > 0 and integer(r, "bit_changed") == 0 and
+                    integer(r, "nonfinite") == 0 for r in interval["stage"])
+        rebuild = any(exact_rebuild(r) for r in interval["rebuild"]
+                      if r.get("route") == "HYBRID_VS_FULL" and r.get("result") == "OBSERVED")
+        report[label] = {
+            "domain_fingerprints": "MATCH" if domain_ok else "INCONCLUSIVE",
+            "journal": "MISMATCH" if bad else
+                       ("NONZERO_COVERED" if domain_ok and positive else "INCONCLUSIVE"),
+            "windows": sorted(set(positive)),
+            "stage": "MATCH" if domain_ok and stage else "INCONCLUSIVE",
+            "rebuild": "MATCH" if domain_ok and rebuild else "INCONCLUSIVE",
+            "record": record, "coverage_rows": interval["coverage"],
+        }
+    return {"cases": report, "release_acceptance": False}
+
+
+class ReferenceTests(unittest.TestCase):
+    def fixture(self, changed=17, status=1):
+        a = dict.fromkeys(PROTECTED, "a" * 16)
+        a.update(invalid=0, pending_coords=1, mask_dirty=0, surface_read=1,
+                 layers=0, native_available=1, native_hash="1"*16,
+                 object="fixture", modifier="Multires", sculpt=7, top=7,
+                 corners=6144, verts=1538, label="J01B_before_publish")
+        b = dict(a, pending_coords=0, native_hash="2"*16,
+                 label="J01B_after_publish")
+        row = dict(label="J01B", geometry_changed=True, same_view=True,
+                   edit_other_domains=[], publish_changed_fields=[])
+        return [
+            "[T15_JOURNAL_BASELINE] window=4 status=0 samples=25958400",
+            "[MULTIRES_BASE_AUDIT] " + json.dumps(a),
+            "T15_FOLLOWUP_PUBLISH_BEGIN J01B",
+            f"[T15_JOURNAL_COVERAGE] window=4 status={status} reason=0 samples={SAMPLES} "
+            f"changed_samples={changed} changed_grids=1 coords_pending=1 sample_checked=1 "
+            "missing_grids=0 missing_pbvh=0 missing_samples=0 outside_pbvh=0 nonfinite=0",
+            "T15_FOLLOWUP_PUBLISH_END J01B",
+            "[MULTIRES_BASE_AUDIT] " + json.dumps(b),
+            "T15_FOLLOWUP_RESULT " + json.dumps(row),
+        ]
+
+    def test_positive(self):
+        r = analyze(self.fixture())
+        self.assertEqual(r["cases"]["J01B"]["journal"], "NONZERO_COVERED")
+        self.assertFalse(r["release_acceptance"])
+
+    def test_vacuous(self):
+        self.assertEqual(analyze(self.fixture(0))["cases"]["J01B"]["journal"], "INCONCLUSIVE")
+
+    def test_unobserved_capture(self):
+        self.assertEqual(analyze(self.fixture()[1:])["cases"]["J01B"]["journal"], "INCONCLUSIVE")
+
+    def test_mismatch(self):
+        self.assertEqual(analyze(self.fixture(status=2))["cases"]["J01B"]["journal"], "MISMATCH")
+
+    def test_mask_drift(self):
+        lines = self.fixture()
+        row = json.loads(lines[5].split(" ", 1)[1])
+        row["mask_master_hash"] = "b" * 16
+        lines[5] = "[MULTIRES_BASE_AUDIT] " + json.dumps(row)
+        self.assertEqual(analyze(lines)["cases"]["J01B"]["journal"], "INCONCLUSIVE")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stdout", nargs="?")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        unittest.main(argv=[__file__])
+    elif args.stdout:
+        print(json.dumps(analyze(Path(args.stdout).read_text(
+            encoding="utf-8-sig", errors="strict").splitlines()), indent=2))
+    else:
+        parser.error("provide stdout or --self-test")
