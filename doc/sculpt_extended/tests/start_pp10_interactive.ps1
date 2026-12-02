@@ -78,6 +78,7 @@ $flags['BLENDER_MULTIRES_FACESETS_CELL_PICK_T10'] = if ($CellPickT10) { '1' } el
 $flags['T09_RETAINED_PROTECTION_MATRIX'] = if ($RetainedProtectionT09) { '1' } else { '0' }
 $flags['T12_SHARED_CHANNEL_MATRIX'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_SHARED_AUDIT'] = if ($SharedT12) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_MASK_WRITER_T12'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'

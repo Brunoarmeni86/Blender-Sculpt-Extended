@@ -1381,8 +1381,47 @@ static void test_t123_revision_axes()
   std::printf("T123_REVISION_AXES_PASS cases=%zu\\n",cases);
 }
 
+
+#include "../../../source/blender/blenkernel/BKE_multires_writer_scope.hh"
+static void test_t12_writer_scope()
+{
+  namespace mp = blender::bke::multires_payload;
+  namespace own = blender::bke::multires_owner;
+  namespace mc = blender::bke::multires_changes;
+  using O = mp::WriterOutcome;
+  size_t cases = 0;
+  for (mp::Axes axes = 1; axes <= mp::all_axes; ++axes) {
+    for (bool success : {false,true}) {
+      mp::MutationLedger ledger(own::allocate_epoch(),mc::all_channels);
+      const auto a = ledger.register_payload(mc::Channel::Masks);
+      mp::WriterScope writer(ledger,a);
+      assert(writer.enter());
+      writer.note(axes);
+      assert(writer.finish(success) == (success ? O::Committed : O::Unknown));
+      assert(!ledger.current(a));
+      assert(ledger.covered(mc::bit(mc::Channel::Masks)) == success);
+      assert(writer.finish(true) == O::Invalid);
+      ++cases;
+    }
+  }
+  mp::MutationLedger ledger(own::allocate_epoch(),mc::all_channels);
+  const auto a = ledger.register_payload(mc::Channel::Masks);
+  { mp::WriterScope w(ledger,a); assert(w.finish(false) == O::Rejected); }
+  { mp::WriterScope w(ledger,a); assert(w.enter()); assert(w.finish(true)==O::Unchanged); }
+  assert(ledger.current(a));
+  { mp::WriterScope w(ledger,a); assert(w.enter()); w.note(mp::Storage); }
+  assert(!ledger.current(a) && !ledger.covered(mc::bit(mc::Channel::Masks)));
+  mp::MutationLedger stale(own::allocate_epoch(),mc::all_channels);
+  const auto s = stale.register_payload(mc::Channel::Masks);
+  mp::WriterScope w(stale,s);
+  assert(w.enter()); assert(stale.record_committed(s)); assert(w.finish(true)==O::Unknown);
+  assert(!stale.covered(mc::bit(mc::Channel::Masks)));
+  std::printf("T12_WRITER_SCOPE_PASS cases=%zu\\n",cases+4);
+}
+
 int main()
 {
+  test_t12_writer_scope();
   test_t123_revision_axes();
   test_t123_t103_payload_shadow();
   test_multires_owner_registry();

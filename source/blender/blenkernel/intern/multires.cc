@@ -42,6 +42,7 @@
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_mask_preflight.hh"
+#include "BKE_multires_writer_scope.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "multires_layer_cache_budget.hh"
 #include "multires_weight_multi_cache_v01.hh"
@@ -385,7 +386,8 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
                                                Mesh &mesh,
                                                const int level,
                                                const BitVector<> *dirty_grids,
-                                               const bool preserve_detail = false)
+                                               const bool preserve_detail = false,
+                                               bke::multires_payload::WriterScope *writer = nullptr)
 {
   if (ccg.masks.is_empty()) {
     return true;
@@ -407,6 +409,9 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
   {
     return false;
   }
+  const void *previous_layer = writer ?
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) : nullptr;
+  if (writer && !writer->enter()) { return false; }
   GridPaintMask *dst = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   /* Some mask tools can materialize CCG masks before the persistent corner
@@ -421,6 +426,10 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     return false;
   }
 
+  if (writer && previous_layer != dst) {
+    writer->note(bke::multires_payload::Storage);
+    if (!previous_layer) { writer->note(bke::multires_payload::Content); }
+  }
   const int area = side * side;
   for (int grid = 0; grid < ccg.grids_num; grid++) {
     if (dirty_grids && !(*dirty_grids)[grid]) {
@@ -435,6 +444,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     const bool signed_zero = exact_level && signed_zero_grids[grid];
 
     GridPaintMask &mask = dst[grid];
+    bool replaced = false;
     if (preserve_detail && mask.data && ccg.level < level && mask.level != level &&
         mask.level >= 1 && mask.level <= 13) {
       /* Older files can retain mask descriptors below the Multires maximum.
@@ -449,6 +459,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
         }
       }
       MEM_delete(mask.data);mask.data = promoted;mask.level = level;
+      replaced = true;
     }
     Array<float> delta;
     const bool apply_delta = preserve_detail && mask.data && mask.level == level &&
@@ -469,8 +480,16 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       MEM_SAFE_DELETE(mask.data);
       mask.data = MEM_new_array_uninitialized<float>(area, "multires mask-only flush");
       mask.level = level;
+      replaced = true;
+    }
+    if (writer && replaced) {
+      /* Logical equivalence across resolution/materialization is unproven. */
+      writer->note(bke::multires_payload::Content | bke::multires_payload::Storage);
     }
     if (exact_level && !signed_zero && !apply_delta) {
+      if (writer && !replaced && std::memcmp(src, mask.data, size_t(area)*sizeof(float))) {
+        writer->note(bke::multires_payload::Content);
+      }
       std::copy_n(src, area, mask.data);
       continue;
     }
@@ -487,8 +506,13 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
         const float b = src[y1 * ccg.grid_size + x0] * (1.0f - fx) +
                         src[y1 * ccg.grid_size + x1] * fx;
         const float value = a * (1.0f - fy) + b * fy;
-        mask.data[y * side + x] = apply_delta ?
-            std::clamp(mask.data[y * side + x] + value, 0.0f, 1.0f) : value;
+        float &destination = mask.data[y * side + x];
+        const float result = apply_delta ?
+            std::clamp(destination + value, 0.0f, 1.0f) : value;
+        if (writer && !replaced && std::memcmp(&destination, &result, sizeof(float))) {
+          writer->note(bke::multires_payload::Content);
+        }
+        destination = result;
       }
     }
   }
@@ -3160,10 +3184,42 @@ bool multires_flush_mask_brush_updates(Object &object)
       pbvh->type() != bke::pbvh::Type::Grids) { return false; }
   multires_sculpt_changes_sync(*ss, *pbvh, ccg);
   const BitVector<> *subset = ss->change_set.masks_full ? nullptr : &ss->change_set.mask_grids;
-  if (!multires_flush_mask_updates_impl(ccg, *id_cast<Mesh *>(object.data),
-                                       ss->multires_modifier->totlvl, subset, true)) {
-    return false;
+  /* Diagnostic pilot only, scoped to this verified original-object route.
+   * Other native writers are not covered, so do not retain the payload ID
+   * across calls or authorize cache reuse. */
+  namespace mp = bke::multires_payload;
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  const char *audit = BLI_getenv("BLENDER_MULTIRES_MASK_WRITER_T12");
+  const bool requested = audit && audit[0] == '1' && audit[1] == '\\0';
+  bool owner_valid = false;
+  if (requested) {
+    for (const ModifierData &md : object.modifiers) {
+      if (md.type == eModifierType_Multires &&
+          reinterpret_cast<const MultiresModifierData *>(&md) == ss->multires_modifier) {
+        owner_valid = ss->multires_owner.key() ==
+            bke::multires_owner::Key{object.id.session_uid, mesh.id.session_uid, md.persistent_uid};
+        break;
+      }
+    }
   }
+  mp::MutationLedger diagnostic(owner_valid ? ss->multires_owner.epoch() : 0);
+  const mp::Stamp stamp = owner_valid ?
+      diagnostic.register_payload(bke::multires_changes::Channel::Masks) : mp::Stamp{};
+  mp::WriterScope writer(diagnostic, stamp);
+  const bool ok = multires_flush_mask_updates_impl(ccg, mesh,
+      ss->multires_modifier->totlvl, subset, true, stamp.payload ? &writer : nullptr);
+  if (requested) {
+    const auto outcome = stamp.payload ? writer.finish(ok) : mp::WriterOutcome::Invalid;
+    std::printf("[T12_MASK_WRITER] outcome=%s axes=%u owner=%llu scope_payload=%llu "
+                "content=%llu storage=%llu authoritative=0\\n",
+                mp::outcome_name(outcome), unsigned(writer.axes()),
+                static_cast<unsigned long long>(stamp.owner),
+                static_cast<unsigned long long>(stamp.payload),
+                static_cast<unsigned long long>(diagnostic.lookup(stamp.payload).generation),
+                static_cast<unsigned long long>(diagnostic.lookup(stamp.payload).storage));
+    std::fflush(stdout);
+  }
+  if (!ok) { return false; }
   ccg.dirty.masks = false;
   multires_sculpt_changes_clear(*ss, *pbvh);
   return true;
