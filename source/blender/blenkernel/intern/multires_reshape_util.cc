@@ -7,6 +7,9 @@
  */
 
 #include "multires_reshape.hh"
+#include "BKE_multires_reconstruction_audit.hh"
+
+#include <cstdio>
 
 #include <cmath>
 
@@ -915,6 +918,98 @@ bool multires_reshape_stage_native_grids(Mesh &mesh,
 
 /* TODO(sergey): Make foreach_grid_coordinate more accessible and move this functionality to
  * its own file. */
+
+bool multires_reshape_audit_reconstruction(Mesh &mesh,
+                                          SubdivCCG &ccg,
+                                          const int top_level,
+                                          const Span<int> grids,
+                                          const Span<float3> staged,
+                                          const bool hybrid)
+{
+  if (!ccg.subdiv || ccg.level != top_level || top_level < 1 ||
+      ccg.grids_num <= 0 || ccg.grids_num != mesh.corners_num ||
+      ccg.grid_size < 2 || ccg.grid_size != bke::subdiv::grid_size_from_level(top_level) ||
+      int64_t(ccg.grid_area) != int64_t(ccg.grid_size) * ccg.grid_size ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      grids.is_empty() || grids.size() > ccg.grids_num ||
+      (hybrid && staged.size() != grids.size() * int64_t(ccg.grid_area)) ||
+      ccg.grids_num > (4 * 1024 * 1024) / int(sizeof(int)))
+  {
+    return false;
+  }
+  for (const int face : mesh.faces().index_range()) {
+    if (mesh.faces()[face].size() != 4) {
+      return false;
+    }
+  }
+  const auto *mdisps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!mdisps) {
+    return false;
+  }
+  Array<int> candidate(ccg.grids_num, -1);
+  for (const int i : grids.index_range()) {
+    const int grid = grids[i];
+    if (grid < 0 || grid >= ccg.grids_num || candidate[grid] != -1) {
+      return false;
+    }
+    candidate[grid] = i;
+  }
+  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+    if (!mdisps[grid].disps || mdisps[grid].level != top_level ||
+        mdisps[grid].totdisp != ccg.grid_area)
+    {
+      return false;
+    }
+  }
+  MultiresReshapeContext context;
+  if (!multires_reshape_context_create_from_ccg_evaluation(&context, &ccg, &mesh, top_level)) {
+    return false;
+  }
+  bke::multires_reconstruction_audit::Partition partition;
+  const int side = ccg.grid_size;
+  const float inv = 1.0f / float(side - 1);
+  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+    const bool selected = candidate[grid] >= 0;
+    for (int y = 0; y < side; ++y) {
+      for (int x = 0; x < side; ++x) {
+        const int offset = y * side + x;
+        const GridCoord coord{grid, float(x) * inv, float(y) * inv};
+        float3 P;
+        float3x3 tangent;
+        multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+        const float *stored = mdisps[grid].disps[offset];
+        const float3 D = hybrid && selected ?
+                             staged[int64_t(candidate[grid]) * ccg.grid_area + offset] :
+                             float3(stored[0], stored[1], stored[2]);
+        const float3 reconstructed = P + math::transform_direction(tangent, D);
+        const bool boundary = x == 0 || y == 0 || x == side - 1 || y == side - 1;
+        partition.get(selected, boundary).add(
+            ccg.positions[int64_t(grid) * ccg.grid_area + offset], reconstructed);
+      }
+    }
+  }
+  multires_reshape_context_free(&context);
+  bool finite = true;
+  for (const bool selected : {false, true}) {
+    for (const bool boundary : {false, true}) {
+      const auto &m = partition.get(selected, boundary);
+      finite &= m.nonfinite == 0;
+      std::printf("[T15_NATIVE_RECONSTRUCTION] route=%s region=%s slots=%s "
+                  "samples=%llu bit_changed=%llu nonfinite=%llu max=%.12g rms=%.12g "
+                  "result=%s seam_average=0 authority=0\n",
+                  hybrid ? "HYBRID" : "FULL", selected ? "selected" : "excluded",
+                  boundary ? "boundary" : "interior",
+                  static_cast<unsigned long long>(m.samples),
+                  static_cast<unsigned long long>(m.bit_changed),
+                  static_cast<unsigned long long>(m.nonfinite),
+                  m.maximum(), m.rms(),
+                  m.comparable() ? "OBSERVED" : "INCONCLUSIVE");
+    }
+  }
+  std::fflush(stdout);
+  return finite;
+}
 
 static void assign_final_coords_from_mdisps(const MultiresReshapeContext *reshape_context,
                                             const GridCoord *grid_coord,
