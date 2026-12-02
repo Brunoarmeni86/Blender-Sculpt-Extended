@@ -5095,6 +5095,7 @@ static void step_decode_redo(bContext *C, Depsgraph *depsgraph, SculptUndoStep *
 static void step_decode(
     bContext *C, Main *bmain, UndoStep *us_p, const eUndoStepDir dir, const bool is_final)
 {
+  blender::bke::sculpt_cold_v01::Scope t15_trace("t15.undo_decode");
   const char *trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool trace = trace_env && trace_env[0] && trace_env[0] != '0';
   const double trace_start = trace ? BLI_time_now_seconds() : 0.0;
@@ -5113,8 +5114,10 @@ static void step_decode(
   layer_delta_smooth_v01::reset();
   sculpt_layer_undo_trace_state(
       C, *reinterpret_cast<const SculptUndoStep *>(us_p), "DECODE_ENTER");
+  t15_trace.mark("reset_and_trace");
 
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  t15_trace.mark("ensure_depsgraph");
 
   /* Ensure sculpt mode. */
   {
@@ -5152,6 +5155,7 @@ static void step_decode(
     }
   }
 
+  t15_trace.mark("ensure_sculpt_mode");
   SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(us_p);
   sculpt_layer_undo_trace_state(C, *us, "DECODE_READY");
   if (trace && us->data.layer_add_boundary_anchor) {
@@ -5159,16 +5163,20 @@ static void step_decode(
                 int(dir), int(is_final), us_p->name);
     std::fflush(stdout);
   }
+  t15_trace.mark("prepare_step");
   if (dir == STEP_UNDO) {
     /* Landing on an already-applied Sculpt step after undoing a global level
      * change does not exchange its positions. Restore its display frame too. */
     if (is_final && us->step.is_applied && us->data.type == Type::Position) {
       sculpt_layer_restore_position_boundary_frame(C, depsgraph, us->data);
     }
+    t15_trace.mark("position_boundary_check");
     step_decode_undo(C, depsgraph, us, is_final);
+    t15_trace.mark("undo_steps");
   }
   else if (dir == STEP_REDO) {
     step_decode_redo(C, depsgraph, us);
+    t15_trace.mark("redo_steps");
   }
 }
 
