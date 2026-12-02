@@ -24,6 +24,7 @@
 #include "BLI_utility_mixins.hh"
 #include "BLI_vector.hh"
 #include "BKE_multires_change_contract.hh"
+#include "BKE_multires_owner_registry.hh"
 
 #include "DNA_brush_enums.h"
 #include "DNA_meshdata_types.h"
@@ -446,6 +447,8 @@ struct SculptSession : NonCopyable, NonMovable {
    * viewport maintenance until Multires explicitly commits the edit.
    */
   SculptChangeSet change_set;
+  /* Original-owner observation survives evaluated PBVH replacement. */
+  bke::multires_owner::Ledger multires_owner;
 
   /* Object is deformed with some modifiers. */
   bool deform_modifiers_active = false;
