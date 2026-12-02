@@ -52,6 +52,10 @@ def snapshot(name, expected_level=7):
             len(data["retained_face_sets_grid_hashes"]) != 6144):
             raise RuntimeError(name + ": invalid retained Face Set domain")
     state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
+    if oracle:
+        for k in ("face_sets_live_protection_probe", "face_sets_protected_samples",
+                  "face_sets_protected_hash", "retained_face_sets_dense_grids"):
+            state[name][k] = data[k]
     return state[name]
 
 def equal(a, b, keys):
@@ -226,6 +230,63 @@ def main():
                 last = verify_edit("faceset_stress_%02d" % i, last, face_dab)
             if stress:
                 print("T09_FACESET_STRESS_PASS", stress, flush=True)
+            if os.environ.get("T09_FACESET_PROTECTION_MATRIX") == "1":
+                if not oracle or os.environ.get("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18") != "1":
+                    raise RuntimeError("Protection matrix requires oracle and SafeWrites")
+                protect_keys = ("face_sets_live_protection_probe", "face_sets_protected_samples",
+                                "face_sets_protected_hash")
+                modes = ("GROW", "SHRINK", "SMOOTH_BOUNDARY_HR")
+                active_ids = sorted(last["retained_face_sets_categories"], reverse=True)
+                def boundary(mode, active_id):
+                    return bpy.ops.sculpt.face_set_edit(
+                        "EXEC_DEFAULT", True, mode=mode, active_face_set=active_id,
+                        boundary_steps=1, modify_hidden=False)
+                def fill(value):
+                    return bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=value)
+                timed("protected_full_mask", lambda: fill(1.0))
+                full = snapshot("PROTECTED_FULL")
+                equal(last, full, invariants)
+                if (not full["face_sets_live_protection_probe"] or
+                    full["face_sets_protected_samples"] != full["sample_count"]):
+                    raise RuntimeError("Full-mask oracle did not cover all retained samples")
+                for mode in modes:
+                    label = "protected_full_" + mode.lower()
+                    timed(label, lambda: boundary(mode, active_ids[0]))
+                    equal(full, snapshot(label.upper()), keys + protect_keys)
+                timed("protected_clear_full", lambda: fill(0.0))
+                cleared = snapshot("PROTECTED_CLEAR_FULL")
+                equal(last, cleared, keys)
+                partial_box = dict(box, xmax=int(cx), use_front_faces_only=True)
+                timed("protected_partial_mask", lambda: bpy.ops.paint.mask_box_gesture(
+                    "EXEC_DEFAULT", True, mode="VALUE", value=0.5, **partial_box))
+                partial = snapshot("PROTECTED_PARTIAL")
+                equal(last, partial, invariants)
+                if not (0 < partial["face_sets_protected_samples"] < partial["sample_count"]):
+                    raise RuntimeError("Partial-mask oracle did not establish mixed protection")
+                if not partial["face_sets_live_protection_probe"]:
+                    raise RuntimeError("Missing exact-level protection oracle")
+                for mode in modes:
+                    label = "protected_partial_" + mode.lower()
+                    for active_id in active_ids:
+                        print("T09_PROTECTION_TRY", mode, active_id, flush=True)
+                        finished(boundary(mode, active_id), label)
+                        after = snapshot(label.upper() + "_" + str(active_id))
+                        equal(partial, after, unchanged + protect_keys)
+                        if after["face_sets_hash"] == partial["face_sets_hash"]:
+                            continue
+                        check_category_edit(partial, after, label)
+                        timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(partial, snapshot(label.upper() + "_UNDONE"), keys + protect_keys)
+                        timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                        equal(after, snapshot(label.upper() + "_REDONE"), keys + protect_keys)
+                        timed(label + "_reset", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(partial, snapshot(label.upper() + "_RESET"), keys + protect_keys)
+                        break
+                    else:
+                        raise RuntimeError(label + ": fixture did not exercise a nontrivial protected edit")
+                timed("protected_clear_partial", lambda: fill(0.0))
+                equal(last, snapshot("PROTECTED_CLEAR_PARTIAL"), keys)
+                print("T09_PROTECTED_BOUNDARY_PASS", flush=True)
             def set_level(level):
                 finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"), "exit sculpt")
                 obj = bpy.context.active_object
