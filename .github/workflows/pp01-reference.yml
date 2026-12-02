@@ -65,6 +65,23 @@ jobs:
             if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
             Write-Host ("PP08_LAUNCHER_PARSE_PASS " + $script)
           }
+      - name: T12 native process exit-code regression
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\doc\sculpt_extended\tests\t12_native_process.ps1
+          foreach ($expected in @(0,7)) {
+            $base = Join-Path $env:RUNNER_TEMP ("t12_native_exit_" + $expected)
+            $command = '-NoProfile -NonInteractive -Command "[Console]::Error.WriteLine(''T12_WARNING''); [Console]::WriteLine(''T12_STDOUT''); exit ' + $expected + '"'
+            $actual = Invoke-T12NativeProcess -FilePath 'powershell.exe' -ArgumentLine $command -LogBase $base
+            if ($actual -ne $expected) { throw "Expected $expected, received $actual" }
+            if ((Get-Content -LiteralPath ($base + '.log') -Raw) -notmatch 'T12_STDOUT' -or
+                (Get-Content -LiteralPath ($base + '.stderr.log') -Raw) -notmatch 'T12_WARNING') {
+              throw 'Native stdout/stderr evidence missing'
+            }
+          }
+          Write-Host T12_NATIVE_EXIT_CODE_PASS
       - name: PP10 Windows virtual memory self-test
         if: runner.os == 'Windows'
         shell: powershell
