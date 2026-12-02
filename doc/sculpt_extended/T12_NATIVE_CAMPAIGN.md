@@ -28,3 +28,6 @@ Use -BuildOnly to stop after installation and startup hash verification, or -Ben
 
 ### Native process logging on Windows PowerShell 5.1
 CMake and Blender startup run with separate stdout/stderr files and actual exit-code checks. A warning on stderr alone is not a failure. The runner prints log paths before each process; inspect `configure.log`, `configure.stderr.log`, `build.log`, `build.stderr.log`, and startup logs. Use a second PowerShell window with Get-Content -Wait to follow the build log if desired. Prior failed attempts may leave a partially created install directory; use a fresh path, never delete an existing installation automatically.
+
+### Native build retry
+The first cumulative build failed in sculpt_face_set.cc at the Cell Pick call to subdiv::grid_size_from_level (MSVC C2039/C3861). Add the explicit BKE_subdiv.hh include. Configuration and bf_blenkernel completed. Preserve the existing build tree. Configure and build now mirror redirected native streams to the terminal by default while retaining original logs and actual process exit codes. CI tests both quiet and live native process execution. The live display follows available log data (child buffering may delay lines); no full native compilation is claimed.

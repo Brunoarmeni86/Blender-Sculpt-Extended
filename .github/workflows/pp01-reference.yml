@@ -74,7 +74,7 @@ jobs:
           foreach ($expected in @(0,7)) {
             $base = Join-Path $env:RUNNER_TEMP ("t12_native_exit_" + $expected)
             $command = '-NoProfile -NonInteractive -Command "[Console]::Error.WriteLine(''T12_WARNING''); [Console]::WriteLine(''T12_STDOUT''); exit ' + $expected + '"'
-            $actual = Invoke-T12NativeProcess -FilePath 'powershell.exe' -ArgumentLine $command -LogBase $base
+            $actual = Invoke-T12NativeProcess -FilePath 'powershell.exe' -ArgumentLine $command -LogBase $base -Live:($expected -eq 7)
             if ($actual -ne $expected) { throw "Expected $expected, received $actual" }
             if ((Get-Content -LiteralPath ($base + '.log') -Raw) -notmatch 'T12_STDOUT' -or
                 (Get-Content -LiteralPath ($base + '.stderr.log') -Raw) -notmatch 'T12_WARNING') {

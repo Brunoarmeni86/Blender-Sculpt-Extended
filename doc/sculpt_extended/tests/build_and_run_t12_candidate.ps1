@@ -52,10 +52,10 @@ try {
     $env:CL_MPCount = '2'
     # Existing SDK/library/backend settings stay in CMakeCache.
     $configureArgs = '-S "{0}" -B "{1}" "-DCMAKE_INSTALL_PREFIX={2}"' -f $repo,$BuildDirectory,$InstallDirectory
-    $configureExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $configureArgs -LogBase (Join-Path $log 'configure')
+    $configureExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $configureArgs -LogBase (Join-Path $log 'configure') -Live
     if ($configureExit -ne 0) { throw "CMake reconfigure failed (exit $configureExit); inspect configure.log and configure.stderr.log" }
     $buildArgs = '--build "{0}" --config Release --target INSTALL --parallel 2' -f $BuildDirectory
-    $buildExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $buildArgs -LogBase (Join-Path $log 'build')
+    $buildExit = Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $buildArgs -LogBase (Join-Path $log 'build') -Live
     if ($buildExit -ne 0) { throw "Native build or INSTALL failed (exit $buildExit); inspect build.log and build.stderr.log" }
     $exe = Join-Path $InstallDirectory 'blender.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed blender.exe missing' }
