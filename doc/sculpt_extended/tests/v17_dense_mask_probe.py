@@ -210,6 +210,30 @@ def main():
                 timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
                 equal(after, snapshot(label.upper() + "_REDONE"), keys)
                 return after
+            cell_pick = os.environ.get("BLENDER_MULTIRES_FACESETS_CELL_PICK_T10") == "1"
+            def audit_cells(level, label):
+                if not cell_pick:
+                    return
+                before_pick = snapshot(label + "_BEFORE", expected_level=level)
+                scene = bpy.context.scene
+                selected = getattr(scene, "facesets_rc2_id", None)
+                audit = bpy.ops.sculpt.multires_face_sets_hr_pick
+                accepted = 0
+                for index in (0, 4, 8, 12, 16, 20, 24, 28, 31):
+                    x, y = stroke[index]["mouse"]
+                    result = audit("EXEC_DEFAULT", False, audit_cell=True,
+                                   mouse_x=int(x), mouse_y=int(y))
+                    if result == {"FINISHED"}:
+                        accepted += 1
+                    elif result != {"CANCELLED"}:
+                        raise RuntimeError(label + ": unexpected cell query result")
+                outside = audit("EXEC_DEFAULT", False, audit_cell=True, mouse_x=-1, mouse_y=-1)
+                if outside != {"CANCELLED"} or accepted == 0:
+                    raise RuntimeError(label + ": no valid cells or outside query accepted")
+                if getattr(scene, "facesets_rc2_id", None) != selected:
+                    raise RuntimeError(label + ": read-only query changed Scene selection")
+                equal(before_pick, snapshot(label + "_AFTER", expected_level=level), keys)
+                print("T10_NATIVE_CELL_QUERY_PASS level=%d hits=%d" % (level, accepted), flush=True)
             painted = verify_edit("faceset_stroke", base, face_dab)
             boxed = verify_edit("faceset_box", painted, lambda: bpy.ops.sculpt.face_set_box_gesture(
                 "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
@@ -223,6 +247,7 @@ def main():
                 "EXEC_DEFAULT", True, xstart=int(cx-60), ystart=int(cy),
                 xend=int(cx+60), yend=int(cy), flip=False,
                 use_limit_to_segment=True, use_front_faces_only=False))
+            audit_cells(7, "T10_CELL_L7")
             stress = int(os.environ.get("T09_FACESET_STRESS_REPEATS", "0"))
             if not 0 <= stress <= 20:
                 raise RuntimeError("Invalid stress repeat count")
@@ -301,6 +326,7 @@ def main():
                 set_level(3)
                 current = snapshot("COARSE_L3_BEFORE", expected_level=3)
                 equal(current, top_before, category_keys)
+                audit_cells(3, "T10_CELL_L3")
                 # HR brush and gestures deliberately leave the base attribute
                 # unchanged. This fixed fixture starts at base ID 1 and the
                 # two strokes plus Box/Lasso/Line create five new categories.
