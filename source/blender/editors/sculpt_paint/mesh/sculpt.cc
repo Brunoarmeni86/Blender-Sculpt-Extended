@@ -8051,6 +8051,7 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
     if (brush && brush->sculpt_brush_type == SCULPT_BRUSH_TYPE_MASK) {
       SculptSession &ss = *ob.runtime->sculpt_session;
       if (ss.subdiv_ccg && ss.multires_modifier && ss.subdiv_ccg->dirty.coords) {
+        blender::bke::sculpt_cold_v01::Scope boundary_trace("t15.mask_entry_boundary", &ob);
         /* Opt-in diagnostic only. Full exact sample comparison is bounded;
          * no large copy on ordinary interactive strokes. Compare publication
          * and evaluation separately, before the Mask Undo step opens. */
@@ -8066,6 +8067,7 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
         else if (audit_enabled) {
           std::printf("[T12_NATIVE_BASE_BOUNDARY] result=SKIP reason=budget_or_empty\n");
         }
+        boundary_trace.mark("audit_snapshot");
         const auto report_boundary = [&](const char *phase) {
           if (before.empty()) { return; }
           if (!ss.subdiv_ccg || ss.subdiv_ccg->positions.size() != int64_t(before.size())) {
@@ -8099,13 +8101,17 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
                      "Cannot finish pending Multires geometry before mask stroke");
           return false;
         }
+        boundary_trace.mark("native_flush");
         report_boundary("published");
+        boundary_trace.mark("audit_compare_published");
         if (!surface_preserved && !multires_refresh_sculpt_ccg(&ob, ss.multires_modifier)) {
           BKE_report(op->reports, RPT_ERROR,
                      "Cannot refresh committed Multires geometry before mask stroke");
           return false;
         }
+        boundary_trace.mark(surface_preserved ? "keep_view" : "refresh_view");
         report_boundary(surface_preserved ? "kept" : "refreshed");
+        boundary_trace.mark("audit_compare_final");
       }
     }
 
