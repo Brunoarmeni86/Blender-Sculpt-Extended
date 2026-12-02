@@ -58,6 +58,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
+#include "BKE_sculpt_facesets_quad_domain_v18.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_mesh_fair.hh"
@@ -1721,6 +1722,51 @@ static wmOperatorStatus hr_mask_exec(bContext *C, wmOperator *op)
   return OPERATOR_FINISHED;
 }
 
+/* T10.2 cell query is deliberately read-only. The live point master still
+ * owns persistence; a mixed region must not become an authoritative ID.
+ * Keep explicit hit data local to the current ray and validate its layout. */
+static bool cell_pick_t10_enabled()
+{
+  const char *value = std::getenv("BLENDER_MULTIRES_FACESETS_CELL_PICK_T10");
+  return value && std::strcmp(value, "1") == 0;
+}
+
+static std::optional<bke::facesets_quad_v18::CellCategory> hr_cell_at_hit_t10(
+    const Object &object, const CursorGeometryInfo &hit)
+{
+  namespace quad = bke::facesets_quad_v18;
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  if (!hit.grid_cell || !ss.subdiv_ccg || !ss.multires_modifier ||
+      rc2_visibility_enabled() || hit.grid_cell_level != ss.subdiv_ccg->level) {
+    return std::nullopt;
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(*ss.subdiv_ccg);
+  const auto &mmd = *ss.multires_modifier;
+  const auto &coord = *hit.grid_cell;
+  if (coord.grid_index < 0 || coord.grid_index >= ss.subdiv_ccg->grids_num ||
+      coord.x < 0 || coord.y < 0 || coord.x >= key.grid_size - 1 ||
+      coord.y >= key.grid_size - 1 ||
+      !bke::multires_layers::faceset_master_valid(mmd, ss.subdiv_ccg->grids_num)) {
+    return std::nullopt;
+  }
+  const auto &grid = mmd.sculpt_face_set_grids[coord.grid_index];
+  const int master_side = bke::subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
+  const auto result = quad::resolve_live_category(
+      grid.storage_version, {master_side, grid.uniform_id, grid.ids, grid.totid},
+      key.grid_size, coord.x, coord.y);
+  if (result.region.kind == quad::RegionKind::Invalid ||
+      result.region.kind == quad::RegionKind::Empty) {
+    return std::nullopt;
+  }
+  const int legacy_id = hr_id_at_cursor(object);
+  std::printf("[FACESETS_CELL_PICK_T10] level=%d grid=%d x=%d y=%d kind=%s "
+              "preview=%d authoritative=%d nearest_point=%d\n",
+              key.level, coord.grid_index, int(coord.x), int(coord.y),
+              result.region.kind == quad::RegionKind::Mixed ? "MIXED" : "UNIFORM",
+              result.preview_id, result.authoritative_id(), legacy_id);
+  return result;
+}
+
 /* Explicit click after the menu closes. No geometry, mask, or Undo writes. */
 static bool hr_pick_poll(bContext *C)
 {
@@ -1735,6 +1781,34 @@ static void hr_pick_cancel(bContext *C, wmOperator *op)
     WM_cursor_modal_restore(win);
   }
   op->customdata = nullptr;
+}
+
+/* Explicit-coordinate diagnostic, useful to test the native raycast without
+ * simulating modal mouse events. No Scene ID, master, Mask or Undo write. */
+static wmOperatorStatus hr_pick_audit_exec(bContext *C, wmOperator *op)
+{
+  if (!cell_pick_t10_enabled() || !RNA_boolean_get(op->ptr, "audit_cell")) {
+    BKE_report(op->reports, RPT_ERROR, "Use Invoke for Pick, or enable T10 cell audit");
+    return OPERATOR_CANCELLED;
+  }
+  const ARegion &region = *CTX_wm_region(C);
+  const float2 mouse(float(RNA_int_get(op->ptr, "mouse_x")),
+                     float(RNA_int_get(op->ptr, "mouse_y")));
+  if (mouse.x < 0 || mouse.y < 0 || mouse.x >= region.winx || mouse.y >= region.winy) {
+    return OPERATOR_CANCELLED;
+  }
+  Object &object = *CTX_data_active_object(C);
+  Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
+  BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+  if (!hr_tools_valid(object)) {
+    return OPERATOR_CANCELLED;
+  }
+  vert_random_access_ensure(object);
+  const auto hit = cursor_geometry_info_update(C, mouse, false, true);
+  if (!hit || !hr_cell_at_hit_t10(object, *hit)) {
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
 }
 
 static wmOperatorStatus hr_pick_modal(bContext *C, wmOperator *op, const wmEvent *event)
@@ -1761,10 +1835,17 @@ static wmOperatorStatus hr_pick_modal(bContext *C, wmOperator *op, const wmEvent
     return OPERATOR_CANCELLED;
   }
   vert_random_access_ensure(object);
-  const bool hit = cursor_geometry_info_update(C, mouse, false).has_value();
-  const int id = hit ? hr_id_at_cursor(object) : 0;
+  const bool strict_cell = cell_pick_t10_enabled();
+  const auto hit = cursor_geometry_info_update(C, mouse, false, strict_cell);
+  int id = hit ? hr_id_at_cursor(object) : 0;
+  if (strict_cell) {
+    const auto cell = hit ? hr_cell_at_hit_t10(object, *hit) : std::nullopt;
+    id = cell ? cell->authoritative_id() : 0;
+  }
   if (id <= 0) {
-    BKE_report(op->reports, RPT_INFO, "Click a visible Face Set, or Esc to cancel");
+    BKE_report(op->reports, RPT_INFO, strict_cell ?
+                   "Pick a uniform visible Face Set cell, or Esc to cancel" :
+                   "Click a visible Face Set, or Esc to cancel");
     return OPERATOR_RUNNING_MODAL;
   }
   Scene &scene = *CTX_data_scene(C);
@@ -1799,11 +1880,15 @@ void SCULPT_OT_multires_face_sets_hr_pick(wmOperatorType *ot)
   ot->idname = "SCULPT_OT_multires_face_sets_hr_pick";
   ot->description = "Click a visible HR Face Set to select its ID for subsequent operations";
   ot->poll = hr_pick_poll;
+  ot->exec = hr_pick_audit_exec;
   ot->invoke = hr_pick_invoke;
   ot->modal = hr_pick_modal;
   ot->cancel = hr_pick_cancel;
   /* The modal picker owns cursor selection; avoid the WM cursor-placement preflight. */
   ot->flag = 0;
+  RNA_def_boolean(ot->srna, "audit_cell", false, "Audit Cell", "Read-only T10 cell query");
+  RNA_def_int(ot->srna, "mouse_x", -1, -1, INT_MAX, "Mouse X", "Region coordinate", -1, 16384);
+  RNA_def_int(ot->srna, "mouse_y", -1, -1, INT_MAX, "Mouse Y", "Region coordinate", -1, 16384);
 }
 
 static wmOperatorStatus hr_mask_invoke(bContext *C, wmOperator *op, const wmEvent *event)
