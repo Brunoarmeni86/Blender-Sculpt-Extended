@@ -2440,7 +2440,13 @@ static void sculpt_update_object(Depsgraph *depsgraph,
 
   ss.multires_modifier = mmd;
 
-  ss.subdiv_ccg = mesh_eval->runtime->subdiv_ccg.get();
+  SubdivCCG *next_ccg = mesh_eval->runtime->subdiv_ccg.get();
+  if (ss.subdiv_ccg != next_ccg) {
+    /* Evaluated view replacement is not a new persistent owner, but it
+     * invalidates all observed dependencies even if PBVH was retained. */
+    ss.multires_owner.retire();
+  }
+  ss.subdiv_ccg = next_ccg;
 
   pbvh::Tree &pbvh = object::pbvh_ensure(*depsgraph, *ob);
   cold_trace.mark("pbvh_ensure");
@@ -2916,8 +2922,21 @@ namespace bke::object {
 static void observe_multires_owner(Object &object, SculptSession &ss, const pbvh::Tree &tree)
 {
   const auto *mesh = id_cast<const Mesh *>(object.data);
-  const auto *mmd = ss.multires_modifier ? ss.multires_modifier :
-                                         multires_layers::base_modifier(object);
+  const MultiresModifierData *mmd = nullptr;
+  /* Validate that a cached modifier address still belongs to the original
+   * object's stack before dereferencing it. */
+  if (ss.multires_modifier) {
+    for (const ModifierData &md : object.modifiers) {
+      if (md.type == eModifierType_Multires &&
+          reinterpret_cast<const MultiresModifierData *>(&md) == ss.multires_modifier) {
+        mmd = reinterpret_cast<const MultiresModifierData *>(&md);
+        break;
+      }
+    }
+  }
+  else {
+    mmd = multires_layers::base_modifier(object);
+  }
   auto &owner = ss.multires_owner;
   if (!mesh || !mmd || ss.bm) {
     owner.bind({});
