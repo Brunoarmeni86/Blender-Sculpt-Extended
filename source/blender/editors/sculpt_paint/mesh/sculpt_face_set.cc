@@ -2403,8 +2403,20 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
     BKE_report(op->reports, RPT_ERROR, "Choose a Face Set represented at the current level");
     return OPERATOR_CANCELLED;
   }
+  /* SafeWrites is intentionally conservative for categorical edits:
+   * any nonzero or nonfinite live mask is protected, including at the
+   * retained level. Explicit modify_hidden retains its existing meaning. */
+  const char *safe_writes = std::getenv("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18");
+  const bool protect_live_mask = safe_writes && std::strcmp(safe_writes, "1") == 0;
+  if (protect_live_mask && !ccg.masks.is_empty() &&
+      ccg.masks.size() != int64_t(ccg.grids_num) * area) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid live Mask layout; no boundary write");
+    return OPERATOR_CANCELLED;
+  }
   const auto visible = [&](const int grid, const int i) {
     return (!coarse || !protected_grids[grid]) &&
+           (!protect_live_mask || ccg.masks.is_empty() ||
+            ccg.masks[int64_t(grid) * area + i] == 0.0f) &&
            (modify_hidden || ccg.grid_hidden.is_empty() || !ccg.grid_hidden[grid][i]);
   };
   const auto id_at = [&](const int grid, const int i) {
