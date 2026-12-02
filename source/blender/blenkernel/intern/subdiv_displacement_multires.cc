@@ -61,6 +61,7 @@ struct MultiresDisplacementData {
   /* Sanity check, is used in debug builds.
    * Controls that initialize() was called prior to eval_displacement(). */
   bool is_initialized = false;
+  bool borrowed_native_shadow = false;
 };
 
 /* Denotes which grid to use to average value of the displacement read from the
@@ -380,7 +381,9 @@ static void initialize(Displacement *displacement)
 {
   MultiresDisplacementData &data = *static_cast<MultiresDisplacementData *>(
       displacement->user_data);
-  multiresModifier_ensure_external_read(const_cast<Mesh *>(data.mesh), data.mmd);
+  if (!data.borrowed_native_shadow) {
+    multiresModifier_ensure_external_read(const_cast<Mesh *>(data.mesh), data.mmd);
+  }
   data.is_initialized = true;
 }
 
@@ -550,6 +553,43 @@ void displacement_attach_from_multires(Subdiv *subdiv,
   displacement_init_functions(displacement);
   /* Finish. */
   subdiv->displacement_evaluator = displacement;
+}
+
+bool displacement_attach_native_shadow(Subdiv *subdiv,
+                                       const Mesh *mesh,
+                                       const MultiresModifierData *mmd,
+                                       const MDisps *grids,
+                                       const int grids_num)
+{
+  if (!subdiv || subdiv->displacement_evaluator || !mesh || !mmd || !grids ||
+      grids_num <= 0 || grids_num != mesh->corners_num ||
+      mmd->totlvl <= 0 || mmd->sculptlvl != mmd->totlvl ||
+      !mmd->sculpt_layers.is_empty() || mmd->sculpt_displacement_enabled ||
+      mmd->sculpt_shrinkwrap_enabled ||
+      CustomData_external_test(&mesh->corner_data, CD_MDISPS))
+  {
+    return false;
+  }
+  const int side = grid_size_from_level(mmd->totlvl);
+  if (side < 2) {
+    return false;
+  }
+  for (int i = 0; i < grids_num; ++i) {
+    if (!grids[i].disps || grids[i].level != mmd->totlvl ||
+        int64_t(grids[i].totdisp) != int64_t(side) * side)
+    {
+      return false;
+    }
+  }
+  Displacement *displacement = MEM_new_zeroed<Displacement>("multires shadow displacement");
+  displacement->user_data = MEM_new<MultiresDisplacementData>("multires shadow displacement data");
+  displacement_init_data(*displacement, *subdiv, *mesh, *mmd);
+  auto &data = *static_cast<MultiresDisplacementData *>(displacement->user_data);
+  data.mdisps = grids;
+  data.borrowed_native_shadow = true;
+  displacement_init_functions(displacement);
+  subdiv->displacement_evaluator = displacement;
+  return true;
 }
 
 const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv)
