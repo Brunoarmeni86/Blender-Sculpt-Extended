@@ -709,7 +709,7 @@ static void do_paint_brush_grids_cpu_prepared_v02(const Depsgraph &depsgraph,
   });
   const double notify_start = trace ? BLI_time_now_seconds() : 0.0;
   if (changed) {
-    pbvh.tag_attribute_changed(node_mask, name);
+    pbvh.tag_colors_changed(node_mask, name);
   }
   const double paint_end = trace ? BLI_time_now_seconds() : 0.0;
   if (trace) {
@@ -945,11 +945,11 @@ static void do_paint_brush_grids_cpu(const Depsgraph &depsgraph,
       IndexMaskMemory memory;
       const IndexMask redraw = IndexMask::from_predicate(node_mask, memory,
           [&](const int i) { return bool(node_changed[i]); });
-      pbvh.tag_attribute_changed(redraw, name);
+      pbvh.tag_colors_changed(redraw, name);
       redraw_nodes = redraw.size();
     }
     else {
-      pbvh.tag_attribute_changed(node_mask, name);
+      pbvh.tag_colors_changed(node_mask, name);
       redraw_nodes = node_mask.size();
     }
   }
@@ -1111,7 +1111,7 @@ void do_paint_brush(const Depsgraph &depsgraph,
                             color_attribute);
       },
       exec_mode::grain_size(1));
-  pbvh.tag_attribute_changed(node_mask, mesh.active_color_attribute);
+  pbvh.tag_colors_changed(node_mask, mesh.active_color_attribute);
   color_attribute.finish();
 }
 
@@ -1360,7 +1360,7 @@ void do_smear_brush(const Depsgraph &depsgraph,
       },
       exec_mode::grain_size(1));
 
-  pbvh.tag_attribute_changed(node_mask, mesh.active_color_attribute);
+  pbvh.tag_colors_changed(node_mask, mesh.active_color_attribute);
   color_attribute.finish();
 }
 
@@ -1423,7 +1423,7 @@ void do_blur_brush(const Depsgraph &depsgraph,
                              color_attribute);
       },
       exec_mode::grain_size(1));
-  pbvh.tag_attribute_changed(node_mask, mesh.active_color_attribute);
+  pbvh.tag_colors_changed(node_mask, mesh.active_color_attribute);
   color_attribute.finish();
 }
 
