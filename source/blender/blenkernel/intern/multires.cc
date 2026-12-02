@@ -3190,7 +3190,7 @@ bool multires_flush_mask_brush_updates(Object &object)
   namespace mp = bke::multires_payload;
   Mesh &mesh = *id_cast<Mesh *>(object.data);
   const char *audit = BLI_getenv("BLENDER_MULTIRES_MASK_WRITER_T12");
-  const bool requested = audit && audit[0] == '1' && audit[1] == '\\0';
+  const bool requested = audit && audit[0] == '1' && audit[1] == '\0';
   bool owner_valid = false;
   if (requested) {
     for (const ModifierData &md : object.modifiers) {
@@ -3211,7 +3211,7 @@ bool multires_flush_mask_brush_updates(Object &object)
   if (requested) {
     const auto outcome = stamp.payload ? writer.finish(ok) : mp::WriterOutcome::Invalid;
     std::printf("[T12_MASK_WRITER] outcome=%s axes=%u owner=%llu scope_payload=%llu "
-                "content=%llu storage=%llu authoritative=0\\n",
+                "content=%llu storage=%llu authoritative=0\n",
                 mp::outcome_name(outcome), unsigned(writer.axes()),
                 static_cast<unsigned long long>(stamp.owner),
                 static_cast<unsigned long long>(stamp.payload),

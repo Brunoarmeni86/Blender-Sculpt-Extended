@@ -1416,7 +1416,7 @@ static void test_t12_writer_scope()
   mp::WriterScope w(stale,s);
   assert(w.enter()); assert(stale.record_committed(s)); assert(w.finish(true)==O::Unknown);
   assert(!stale.covered(mc::bit(mc::Channel::Masks)));
-  std::printf("T12_WRITER_SCOPE_PASS cases=%zu\\n",cases+4);
+  std::printf("T12_WRITER_SCOPE_PASS cases=%zu\n",cases+4);
 }
 
 int main()
