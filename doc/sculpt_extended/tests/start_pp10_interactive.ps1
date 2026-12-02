@@ -29,6 +29,9 @@ param(
     [switch]$DenseSmoke,
     [switch]$DenseFaceSetSmoke,
     [switch]$SkipWintab,
+    [switch]$CcgGrainT11,
+    [switch]$CcgFullBatchT11,
+    [string]$OutputDirectory = '',
     [string]$Fixture = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -41,8 +44,11 @@ if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'Protecti
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
-$dir = Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+if ($CcgGrainT11 -and $CcgFullBatchT11) { throw 'Isolate CCG scalar grain and full-batch paths' }
+$dir = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')) }
+if (Test-Path -LiteralPath $dir) { throw "Output directory already exists: $dir" }
 New-Item -ItemType Directory -Path $dir | Out-Null
+$dir = (Resolve-Path -LiteralPath $dir).Path
 $flags = [ordered]@{}
 # Process-local opt-in; the finally block restores the parent environment.
 $flags['BLENDER_TEST_SKIP_WINTAB'] = if ($SkipWintab) { '1' } else { '0' }
@@ -100,6 +106,8 @@ $flags['BLENDER_SCULPT_POLYPAINT_WORK_MB'] = [string]$WorkMB
 $flags['BLENDER_PP08_PROTECTION_PROBE'] = '0'
 $flags['PP08_REQUIRE_PROTECTION_HASH'] = '0'
 $flags['BLENDER_PP09_MEMORY_AUDIT'] = '0'
+$flags['BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11'] = if ($CcgGrainT11) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_CCG_FULL_BATCH'] = if ($CcgFullBatchT11) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_COLD_START_LOG'] = if ($Profile) { Join-Path $dir 'cold_start.log' } else { $null }
 $flags['BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'] = if ($Profile) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_DRAW_PROFILE_LOG'] = if ($Profile) { Join-Path $dir 'multires_draw.log' } else { $null }
