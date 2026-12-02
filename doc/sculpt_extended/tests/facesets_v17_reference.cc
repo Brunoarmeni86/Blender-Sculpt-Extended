@@ -8,6 +8,7 @@
 #include <limits>
 #include <vector>
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_domain_v18.hh"
+#include "../../../source/blender/blenkernel/intern/subdiv_ccg_eval_schedule_t11.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_edit_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_quad_adjacency_v18.hh"
 #include "../../../source/blender/blenkernel/BKE_sculpt_facesets_swept_selection_v18.hh"
@@ -935,8 +936,33 @@ static void test_t10_logical_category_resolver()
   std::printf("FACESETS_T10_LOGICAL_CATEGORY_PASS cases=%zu\\n",cases);
 }
 
+static void test_t11_ccg_grain()
+{
+  using blender::bke::subdiv_ccg_t11::scalar_face_grain;
+  int cases=0;
+  for (int faces : {1,2,8,64,1536,10000,1000000})
+    for (int corners : {3,4,8})
+      for (int area : {4,9,289,1089,4225,16641,66049})
+        for (int threads : {1,2,4,8,16,32,64,128}) {
+          const int grain=scalar_face_grain(faces,faces*corners,area,threads);
+          assert(grain>=1 && grain<=1024);
+          if(faces<=1 || area<1024 || threads<=1) assert(grain==1024);
+          else {
+            assert(grain<=std::max(1,faces/(4*threads)));
+            if(grain>1) assert(int64_t(grain)*corners*area<=131072);
+          }
+          ++cases;
+        }
+  const int largest=std::numeric_limits<int>::max();
+  assert(scalar_face_grain(largest,largest,largest,largest)==1);
+  assert(scalar_face_grain(0,0,0,0)==1024);
+  assert(scalar_face_grain(9,8,4225,16)==1024);
+  std::printf("CCG_T11_GRAIN_REFERENCE_PASS cases=%d\\n",cases);
+}
+
 int main()
 {
+  test_t11_ccg_grain();
   test_t10_logical_category_resolver();
   test_t09_coarse_projection();
   test_t09_primitive_pair_mapping();
