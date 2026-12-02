@@ -1074,8 +1074,120 @@ static void test_t10_shared_transactions()
   std::printf("FACESETS_T10_SHARED_TRANSACTION_PASS cases=%d sites=%zu\n",cases,checked_sites);
 }
 
+/* T12 tests the common notification and publication contract with
+ * heterogeneous owners, not the native Blender data layout. */
+static void test_shared_multires_channels()
+{
+  namespace mc = blender::bke::multires_changes;
+  namespace mt = blender::bke::multires_transaction;
+  using mc::Channel;
+  using mc::bit;
+  int cases=0;
+  for (mc::ChannelMask changed=0; changed<=mc::all_channels; ++changed) {
+    for (mc::ChannelMask read=0; read<=mc::all_channels; ++read) {
+      mc::Revisions before, after;
+      assert(after.notify(changed));
+      const bool topology=(changed & bit(Channel::Topology))!=0;
+      const auto expanded=topology?mc::all_channels:changed;
+      assert(before.matches(after,read)==(read!=0 && !topology && !(changed&read)));
+      for(size_t i=0;i<mc::channel_count;++i)
+        assert(after.channel[i]==unsigned((expanded>>i)&1));
+      ++cases;
+    }
+  }
+  assert(mc::footprint(false,0)==mc::Footprint::None);
+  assert(mc::footprint(true,0)==mc::Footprint::Full);
+  assert(mc::footprint(true,7)==mc::Footprint::Subset);
+  mc::Revisions exhausted;
+  exhausted.channel[size_t(Channel::Colors)]=std::numeric_limits<uint64_t>::max();
+  assert(!exhausted.notify(bit(Channel::Colors)|bit(Channel::Masks)));
+  assert(exhausted.exhausted && exhausted.channel[size_t(Channel::Masks)]==0);
+  assert(!exhausted.matches(exhausted,bit(Channel::Masks)));
+  mc::Revisions normal;
+  assert(!normal.notify(mc::all_channels+1) && !normal.exhausted);
+
+  const auto writes=bit(Channel::Positions)|bit(Channel::Colors)|bit(Channel::Masks)|
+                    bit(Channel::FaceSets)|bit(Channel::Visibility);
+  using Vec3=std::array<float,3>;
+  using RGBA=std::array<float,4>;
+  struct Payload {
+    std::vector<Vec3> positions{{{1,2,3}}};
+    std::vector<RGBA> colors{{{1,0,0,1}}};
+    std::vector<float> masks{0.25f};
+    std::vector<int> facesets{7};
+    std::vector<uint8_t> visibility{0};
+    bool operator==(const Payload &p) const {
+      return positions==p.positions && colors==p.colors && masks==p.masks &&
+             facesets==p.facesets && visibility==p.visibility;
+    }
+  };
+  const Payload baseline;
+  Payload target=baseline;
+  target.positions[0]={3,2,1}; target.colors[0]={0,1,0,1};
+  target.masks[0]=0.5f; target.facesets[0]=9; target.visibility[0]=1;
+  constexpr size_t budget=sizeof(Vec3)+sizeof(RGBA)+sizeof(float)+sizeof(int)+sizeof(uint8_t);
+  const Channel channels[]={Channel::Positions,Channel::Colors,Channel::Masks,
+                            Channel::FaceSets,Channel::Visibility};
+  const size_t widths[]={sizeof(Vec3),sizeof(RGBA),sizeof(float),sizeof(int),sizeof(uint8_t)};
+  for(int failure=-1;failure<5;++failure) {
+    Payload live=baseline, staged=target;
+    mc::Revisions revisions;
+    mt::ChannelPlan plan(budget,42,revisions,writes,0);
+    for(int i=0;i<5;++i) {
+      assert(plan.reserve(channels[i],1,widths[i]));
+      if(i==failure) { assert(!plan.prepared(channels[i],false)); break; }
+      assert(plan.prepared(channels[i],true));
+    }
+    const bool ready=plan.seal(42,revisions,true);
+    assert(ready==(failure<0));
+    int calls=0;
+    auto exchange=[&]() noexcept {
+      ++calls;
+      live.positions.swap(staged.positions); live.colors.swap(staged.colors);
+      live.masks.swap(staged.masks); live.facesets.swap(staged.facesets);
+      live.visibility.swap(staged.visibility);
+    };
+    assert(plan.publish(42,revisions,exchange)==ready);
+    assert(calls==int(ready) && live==(ready?target:baseline));
+    assert(!plan.publish(42,revisions,exchange));
+    assert(revisions.channel[size_t(Channel::Topology)]==0);
+    for(Channel ch:channels) assert(revisions.channel[size_t(ch)]==unsigned(ready));
+    ++cases;
+  }
+  // Dependencies include protection and topology, even for one writer.
+  for(int fault=0;fault<5;++fault) {
+    mc::Revisions rev;
+    mt::ChannelPlan plan(16,123,rev,bit(Channel::Colors),bit(Channel::Masks)|bit(Channel::Visibility));
+    assert(plan.reserve(Channel::Colors,1,16));
+    assert(plan.prepared(Channel::Colors,true));
+    assert(plan.seal(123,rev,true));
+    if(fault==0) assert(rev.notify(bit(Channel::Masks)));
+    if(fault==1) assert(rev.notify(bit(Channel::Visibility)));
+    if(fault==2) assert(rev.notify(bit(Channel::Topology)));
+    if(fault==3) assert(rev.notify(bit(Channel::Positions))); // unrelated
+    int calls=0;
+    const bool ok=plan.publish(fault==4?124:123,rev,[&]() noexcept { ++calls; });
+    assert(ok==(fault==3) && calls==int(ok));
+    ++cases;
+  }
+  mt::ChannelPlan too_small(budget-1,42,normal,writes,0);
+  for(int i=0;i<5;++i) {
+    const bool ok=too_small.reserve(channels[i],1,widths[i]);
+    assert(ok==(i!=4));
+    if(ok) assert(too_small.prepared(channels[i],true));
+  }
+  assert(!too_small.seal(42,normal,true));
+  mt::ChannelPlan topology(0,42,normal,bit(Channel::Topology),0);
+  assert(topology.state()==mt::State::Aborted);
+  mt::ChannelPlan all(0,42,normal,mc::all_channels,0);
+  for(Channel ch:channels) assert(all.prepared(ch,true));
+  assert(!all.seal(42,normal,true)); // missing topology
+  std::printf("SHARED_MULTIRES_CHANNELS_PASS cases=%d\n",cases);
+}
+
 int main()
 {
+  test_shared_multires_channels();
   test_t10_shared_transactions();
   test_t11_ccg_grain();
   test_t10_logical_category_resolver();
