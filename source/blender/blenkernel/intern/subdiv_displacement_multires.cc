@@ -563,7 +563,7 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
 {
   if (!subdiv || subdiv->displacement_evaluator || !mesh || !mmd || !grids ||
       grids_num <= 0 || grids_num != mesh->corners_num ||
-      mmd->totlvl <= 0 || mmd->sculptlvl != mmd->totlvl ||
+      mmd->totlvl <= 0 || mmd->totlvl > 13 || mmd->sculptlvl != mmd->totlvl ||
       !mmd->sculpt_layers.is_empty() || mmd->sculpt_displacement_enabled ||
       mmd->sculpt_shrinkwrap_enabled ||
       /* Legacy API is non-const but only reads the layer flag. */
