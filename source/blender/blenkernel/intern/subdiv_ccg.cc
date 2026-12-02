@@ -45,6 +45,22 @@ namespace blender {
 using namespace bke::subdiv;
 using namespace bke::ccg;
 
+/* T11.2: record identities and logical array payloads only. No ownership
+ * transfer, no pointer retained by the logger, no allocator/VRAM claim.
+ * DESTROY_BEGIN precedes member destruction, not proof memory was released. */
+static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
+                                    const void *coarse_mesh = nullptr)
+{
+  if (!bke::sculpt_cold_v01::path()) { return; }
+  bke::sculpt_cold_v01::event(
+      "CCG_LIFECYCLE_T11",
+      "phase=%s ccg=%p subdiv=%p mesh=%p pos_bytes=%llu normal_bytes=%llu mask_bytes=%llu",
+      phase, static_cast<const void *>(&ccg), static_cast<const void *>(ccg.subdiv), coarse_mesh,
+      static_cast<unsigned long long>(ccg.positions.size()) * sizeof(float3),
+      static_cast<unsigned long long>(ccg.normals.size()) * sizeof(float3),
+      static_cast<unsigned long long>(ccg.masks.size()) * sizeof(float));
+}
+
 /* -------------------------------------------------------------------- */
 /** \name Various forward declarations
  * \{ */
@@ -235,6 +251,7 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   const int num_faces = topology_refiner->base_level().GetNumFaces();
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
   BLI_assert(face_ptex_offset.size() == subdiv_ccg.faces.size() + 1);
+  ccg_trace_lifecycle_t11("EVAL_BEGIN", subdiv_ccg);
   const bool full_batch = subdiv_ccg_eval_full_batch_v01(
       subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator);
   if (!full_batch) {
@@ -261,12 +278,14 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
       }
     });
   }
+  ccg_trace_lifecycle_t11("POSITIONS_DONE", subdiv_ccg);
   const double layer_positions_end = layer_trace ? BLI_time_now_seconds() : 0.0;
   /* If displacement is used, need to calculate normals after all final
    * coordinates are known. */
   if (subdiv.displacement_evaluator != nullptr) {
     BKE_subdiv_ccg_recalc_normals(subdiv_ccg);
   }
+  ccg_trace_lifecycle_t11("EVAL_END", subdiv_ccg);
   if (layer_trace) {
     const double end = BLI_time_now_seconds();
     std::printf("[MULTIRES_CCG_EVAL] faces=%d grids=%d area=%d positions=%.3fms normals=%.3fms total=%.3fms\n",
@@ -1086,6 +1105,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
     BLI_assert(subdiv.topology_refiner);
     const double alloc_start = layer_trace ? BLI_time_now_seconds() : 0.0;
     subdiv_ccg_alloc_elements(*subdiv_ccg, subdiv, settings);
+    ccg_trace_lifecycle_t11("ALLOCATED", *subdiv_ccg, &coarse_mesh);
     memory_trace.mark("allocate_elements");
     const double alloc_end = layer_trace ? BLI_time_now_seconds() : 0.0;
     subdiv_ccg_init_faces_neighborhood(*subdiv_ccg);
@@ -1145,6 +1165,7 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
 
 SubdivCCG::~SubdivCCG()
 {
+  ccg_trace_lifecycle_t11("DESTROY_BEGIN", *this);
   bke::multires_layers::smooth_l0_reference_clear(*this);
   if (this->subdiv != nullptr) {
     free(this->subdiv);
