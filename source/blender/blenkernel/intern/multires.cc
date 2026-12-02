@@ -2939,7 +2939,10 @@ static bool multires_journal_rebuild_shadow(const Mesh &mesh,
   constexpr uint64_t payload_budget = uint64_t(1024) * 1024 * 1024;
   if (live.grids_num <= 0 || live.grids_num != mesh.corners_num ||
       live.grid_area <= 0 || live.grid_size < 2 ||
-      live.grid_size > (1 << 20) ||
+      live.grid_size > (1 << 20) || live.level < 1 ||
+      live.grid_size != grid_size_from_level(live.level) ||
+      int64_t(live.grid_area) != int64_t(live.grid_size) * live.grid_size ||
+      mesh.faces_num <= 0 ||
       live.level != mmd.totlvl || live.positions.size() !=
           int64_t(live.grids_num) * live.grid_area ||
       grids.is_empty() || grids.size() > live.grids_num ||
@@ -2961,7 +2964,9 @@ static bool multires_journal_rebuild_shadow(const Mesh &mesh,
   }
   const auto *original = static_cast<const MDisps *>(
       CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
-  if (!original || CustomData_external_test(&mesh.corner_data, CD_MDISPS)) {
+  /* Legacy external-test API only reads the layer flag. */
+  if (!original || CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data),
+                                            CD_MDISPS)) {
     return false;
   }
   using Triple = float[3];
@@ -3282,7 +3287,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
         std::printf("[T15_NATIVE_REBUILD] route=FULL result=INCONCLUSIVE "
                     "reason=scope_budget_or_eval authority=0\n");
       }
-      hybrid_positions = {};
+      hybrid_positions = Array<float3>();
       t15_trace.mark("shadow_rebuild_full");
     }
     if (reconstruction && stage) {
