@@ -422,7 +422,8 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                         float *depth,
                         SubdivCCGCoord &r_active_vertex,
                         int &r_active_grid_index,
-                        float3 &r_face_normal);
+                        float3 &r_face_normal,
+                        SubdivCCGCoord *r_active_cell = nullptr);
 
 bool node_raycast_bmesh(BMeshNode &node,
                         const float3 &ray_start,
