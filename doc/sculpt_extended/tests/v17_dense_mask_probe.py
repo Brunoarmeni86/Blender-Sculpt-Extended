@@ -443,7 +443,21 @@ def main():
                 print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
             print("T09_DENSE_FACESET_PASS", flush=True)
+        # Capture runtime identity in the tested process, not an earlier
+        # --version process which could load a different configuration.
+        import gpu
+        gpu_identity = {}
+        for name in ("backend_type_get", "device_type_get", "vendor_get", "renderer_get", "version_get"):
+            getter = getattr(gpu.platform, name, None)
+            try:
+                gpu_identity[name] = str(getter()) if getter else "UNAVAILABLE"
+            except Exception:
+                gpu_identity[name] = "UNAVAILABLE"
         (out / "dense_report.json").write_text(json.dumps({
+            "build_hash": bpy.app.build_hash.decode("ascii", "replace"),
+            "build_branch": bpy.app.build_branch.decode("ascii", "replace"),
+            "blender_version": bpy.app.version_string,
+            "gpu_identity": gpu_identity,
             "timings_ms": timings, "state": state,
             "direct_mask": os.environ.get("BLENDER_MULTIRES_MASK_DIRECT_V01"),
             "resolution": [region.width, region.height]
