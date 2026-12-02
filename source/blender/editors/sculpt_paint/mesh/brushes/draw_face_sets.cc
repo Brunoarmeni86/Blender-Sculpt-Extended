@@ -440,6 +440,7 @@ static bool calc_grids(const Depsgraph &depsgraph,
                        const bke::pbvh::GridsNode &node,
                        GridLocalData &tls,
                        const MutableSpan<int> face_sets,
+                       MultiresModifierData *hr_master,
                        const MDisps *retained_disps,
                        const GridPaintMask *retained_masks,
                        GridWriteAudit *audit)
@@ -479,7 +480,10 @@ static bool calc_grids(const Depsgraph &depsgraph,
   calc_brush_texture_factors(ss, brush, positions, factors);
   scale_factors(factors, strength);
 
-  if (use_high_resolution_face_sets(object)) {
+  /* Use the route selected by the caller before parallel dispatch.
+   * Re-reading the HR environment flag here can disagree with the
+   * empty base attribute span supplied for the HR path. */
+  if (hr_master) {
     const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
     int64_t selected = 0, changed_grids = 0;
     for (const int i : grids.index_range()) {
@@ -488,7 +492,7 @@ static bool calc_grids(const Depsgraph &depsgraph,
           std::any_of(grid_factors.begin(), grid_factors.end(),
                       [](float factor) { return factor > face_set::FACE_SET_MIN_FADE; }) &&
           l0_face_protected_v18(IndexRange(grids[i], 1), retained_disps,
-                               retained_masks, ss.multires_modifier->totlvl)) {
+                               retained_masks, hr_master->totlvl)) {
         continue;
       }
       if (audit) {
@@ -497,7 +501,7 @@ static bool calc_grids(const Depsgraph &depsgraph,
         }
       }
       const bool changed = bke::multires_layers::faceset_paint_grid(
-          *ss.multires_modifier, grids[i], key.grid_size,
+          *hr_master, grids[i], key.grid_size,
           grid_factors, face_set::FACE_SET_MIN_FADE, face_set_id);
       changed_grids += changed;
     }
@@ -509,6 +513,11 @@ static bool calc_grids(const Depsgraph &depsgraph,
     return changed_grids != 0;
   }
 
+  /* Never fall back to writing an absent base attribute. */
+  if (face_sets.is_empty()) {
+    std::fprintf(stderr, "[FACESETS_ROUTE_T09] refused empty base span; no write\n");
+    return false;
+  }
   tls.face_indices.resize(positions.size());
   MutableSpan<int> face_indices = tls.face_indices;
   face_set::calc_face_indices_grids(subdiv_ccg, grids, face_indices);
@@ -528,6 +537,12 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
    * that attribute during an HR stroke can invalidate the evaluated mesh and
    * make a freshly painted grid disappear on the next level evaluation. */
   const bool high_resolution = use_high_resolution_face_sets(object);
+  MultiresModifierData *hr_master = high_resolution ? ss.multires_modifier : nullptr;
+  if (high_resolution && (!hr_master || !ss.subdiv_ccg ||
+      !bke::multires_layers::faceset_master_valid(*hr_master, ss.subdiv_ccg->grids_num))) {
+    std::fprintf(stderr, "[FACESETS_ROUTE_T09] invalid HR master; no base fallback\n");
+    return;
+  }
   GridWriteAudit audit;
   const bool audit_on = facesets_audit_enabled();
   const bool safe_writes = high_resolution && safe_writes_v18_enabled();
@@ -571,6 +586,7 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
                      nodes[i],
                      tls,
                      base_face_sets,
+                     hr_master,
                      retained_disps,
                      retained_masks,
                      audit_on ? &audit : nullptr);
