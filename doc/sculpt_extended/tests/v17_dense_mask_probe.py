@@ -14,8 +14,15 @@ from bpy_extras import view3d_utils
 out = Path(os.environ["V17_DENSE_OUT"])
 timings = {}
 state = {}
-invariants = ("positions_hash", "colors_hash", "base_color_hash", "face_sets_hash",
-              "layer_hash", "sample_count", "level", "master_level")
+oracle = os.environ.get("BLENDER_MULTIRES_FACESETS_ORACLE_T09") == "1"
+category_keys = ("face_sets_hash",)
+if oracle:
+    category_keys += ("base_face_sets_hash", "retained_face_sets_hash",
+                      "retained_face_sets_grid_hashes", "retained_face_sets_present",
+                      "retained_face_sets_level", "retained_face_sets_samples",
+                      "retained_face_sets_categories")
+invariants = ("positions_hash", "colors_hash", "base_color_hash",
+              "layer_hash", "sample_count", "level", "master_level") + category_keys
 
 def finished(result, name):
     if result != {"FINISHED"}:
@@ -36,6 +43,14 @@ def snapshot(name, expected_level=7):
         raise RuntimeError("Not the original L7 fixture")
     if data["hidden_samples"] != len(data["hidden"]):
         raise RuntimeError(f"{name}: hidden_samples differs from visibility list")
+    if oracle:
+        if data["retained_face_sets_categories_truncated"] or data["retained_face_sets_invalid_ids"]:
+            raise RuntimeError(name + ": invalid or truncated retained category inventory")
+        if data["retained_face_sets_present"] and (
+            data["retained_face_sets_level"] != 7 or
+            data["retained_face_sets_samples"] != 6144 * 65 * 65 or
+            len(data["retained_face_sets_grid_hashes"]) != 6144):
+            raise RuntimeError(name + ": invalid retained Face Set domain")
     state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
     return state[name]
 
@@ -164,15 +179,28 @@ def main():
                                                    mode="NORMAL", ignore_background_click=False)
             timed("faceset_prime", face_dab)
             base = snapshot("FACESET_BASE")
-            unchanged = tuple(k for k in invariants if k != "face_sets_hash") + (
+            unchanged = tuple(k for k in invariants if k not in category_keys) + (
                 "mask_hash", "protection_hash", "hidden", "hidden_samples")
-            keys = unchanged + ("face_sets_hash",)
+            keys = unchanged + category_keys
+            def check_category_edit(before_state, after_state, label, base_changes=False):
+                if after_state["face_sets_hash"] == before_state["face_sets_hash"]:
+                    raise RuntimeError(label + ": no persistent Face Set change")
+                if oracle:
+                    if after_state["retained_face_sets_hash"] == before_state["retained_face_sets_hash"]:
+                        raise RuntimeError(label + ": retained IDs did not change independently")
+                    if (after_state["base_face_sets_hash"] != before_state["base_face_sets_hash"]) != base_changes:
+                        raise RuntimeError(label + ": unexpected base category change")
+                    changed_grids = sum(a != b for a, b in zip(
+                        before_state["retained_face_sets_grid_hashes"],
+                        after_state["retained_face_sets_grid_hashes"]))
+                    if not changed_grids:
+                        raise RuntimeError(label + ": no changed retained grid")
+                    print("T09_ORACLE_EDIT", label, "changed_grids", changed_grids, flush=True)
             def verify_edit(label, before_state, operation):
                 timed(label, operation)
                 after = snapshot(label.upper())
                 equal(before_state, after, unchanged)
-                if after["face_sets_hash"] == before_state["face_sets_hash"]:
-                    raise RuntimeError(label + ": no persistent Face Set change")
+                check_category_edit(before_state, after, label)
                 timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                 equal(before_state, snapshot(label.upper() + "_UNDONE"), keys)
                 timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
@@ -187,10 +215,17 @@ def main():
                                                  (cx-60, cy-25)))]
             lassoed = verify_edit("faceset_lasso", boxed, lambda: bpy.ops.sculpt.face_set_lasso_gesture(
                 "EXEC_DEFAULT", True, path=path, use_front_faces_only=True))
-            verify_edit("faceset_line", lassoed, lambda: bpy.ops.sculpt.face_set_line_gesture(
+            last = verify_edit("faceset_line", lassoed, lambda: bpy.ops.sculpt.face_set_line_gesture(
                 "EXEC_DEFAULT", True, xstart=int(cx-60), ystart=int(cy),
                 xend=int(cx+60), yend=int(cy), flip=False,
                 use_limit_to_segment=True, use_front_faces_only=False))
+            stress = int(os.environ.get("T09_FACESET_STRESS_REPEATS", "0"))
+            if not 0 <= stress <= 20:
+                raise RuntimeError("Invalid stress repeat count")
+            for i in range(stress):
+                last = verify_edit("faceset_stress_%02d" % i, last, face_dab)
+            if stress:
+                print("T09_FACESET_STRESS_PASS", stress, flush=True)
             def set_level(level):
                 finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"), "exit sculpt")
                 obj = bpy.context.active_object
@@ -204,8 +239,7 @@ def main():
                 top_before = snapshot("COARSE_TOP_BEFORE")
                 set_level(3)
                 current = snapshot("COARSE_L3_BEFORE", expected_level=3)
-                if current["face_sets_hash"] != top_before["face_sets_hash"]:
-                    raise RuntimeError("Entering L3 changed retained Face Set hash")
+                equal(current, top_before, category_keys)
                 # HR brush and gestures deliberately leave the base attribute
                 # unchanged. This fixed fixture starts at base ID 1 and the
                 # two strokes plus Box/Lasso/Line create five new categories.
@@ -214,7 +248,9 @@ def main():
                 base_ids = {v.value for v in bpy.context.object.data.attributes[".sculpt_face_set"].data
                             if v.value > 0}
                 base_max = max(base_ids, default=1)
-                active_ids = sorted(base_ids | set(range(base_max + 1, base_max + 6)), reverse=True)
+                active_ids = sorted(
+                    set(current["retained_face_sets_categories"]) | base_ids if oracle else
+                    base_ids | set(range(base_max + 1, base_max + 6)), reverse=True)
                 print("T09_COARSE_CANDIDATES", active_ids, flush=True)
                 finished(bpy.ops.ed.undo_push(message="T09 coarse boundary baseline"), "coarse baseline")
                 # Smooth the actual painted boundary before Grow/Shrink can
@@ -225,9 +261,14 @@ def main():
                     for active_id in active_ids:
                         print("T09_COARSE_TRY", mode, active_id, flush=True)
                         t = time.perf_counter()
-                        result = bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode,
-                                                               active_face_set=active_id, boundary_steps=1,
-                                                               modify_hidden=False)
+                        try:
+                            result = bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode,
+                                                                   active_face_set=active_id, boundary_steps=1,
+                                                                   modify_hidden=False)
+                        except RuntimeError as exc:
+                            if "Choose a Face Set represented at the current level" in str(exc):
+                                continue
+                            raise
                         elapsed = (time.perf_counter() - t) * 1000
                         if result != {"FINISHED"}:
                             continue
@@ -235,6 +276,7 @@ def main():
                         equal(current, after, unchanged)
                         if after["face_sets_hash"] == current["face_sets_hash"]:
                             continue
+                        check_category_edit(current, after, label)
                         timings[label] = elapsed
                         print(f"[V17_DENSE_TIME] {label} ms={elapsed:.3f} active_id={active_id}", flush=True)
                         timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
@@ -248,23 +290,20 @@ def main():
                         raise RuntimeError(label + ": fixture did not exercise a nontrivial edit")
                 set_level(7)
                 top_after = snapshot("COARSE_TOP_AFTER")
-                if top_after["face_sets_hash"] != current["face_sets_hash"]:
-                    raise RuntimeError("Returning to L7 changed retained Face Set hash")
+                equal(top_after, current, category_keys)
                 equal(top_before, top_after, unchanged)
                 print("T09_COARSE_BOUNDARY_UNDO_REDO_PASS", flush=True)
             if os.environ.get("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18") == "1":
                 top_before = snapshot("L0_ROUNDTRIP_TOP_BEFORE")
                 timed("l0_enter", lambda: (set_level(0), {"FINISHED"})[1])
                 l0_before = snapshot("L0_BEFORE", expected_level=0)
-                if l0_before["face_sets_hash"] != top_before["face_sets_hash"]:
-                    raise RuntimeError("Entering L0 changed retained Face Set hash")
+                equal(l0_before, top_before, category_keys)
                 finished(bpy.ops.ed.undo_push(message="T09 L0 gesture baseline"), "L0 baseline")
                 timed("l0_faceset_box", lambda: bpy.ops.sculpt.face_set_box_gesture(
                     "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
                 l0_after = snapshot("L0_AFTER", expected_level=0)
                 equal(l0_before, l0_after, unchanged)
-                if l0_before["face_sets_hash"] == l0_after["face_sets_hash"]:
-                    raise RuntimeError("L0 gesture did not change Face Set hash")
+                check_category_edit(l0_before, l0_after, "L0 gesture", base_changes=True)
                 timed("l0_faceset_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                 equal(l0_before, snapshot("L0_UNDONE", expected_level=0), keys)
                 timed("l0_faceset_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
@@ -310,6 +349,7 @@ def main():
                                 continue
                             if after_base == current_base:
                                 raise RuntimeError(label + ": changed master without base")
+                            check_category_edit(l0_after, after, label, base_changes=True)
                             timings[label] = elapsed
                             print(f"[V17_DENSE_TIME] {label} ms={elapsed:.3f} active_id={active_id}", flush=True)
                             timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
@@ -335,9 +375,11 @@ def main():
                     print("T09_L0_BOUNDARY_UNDO_REDO_PASS", flush=True)
                 timed("l0_return_l7", lambda: (set_level(7), {"FINISHED"})[1])
                 top_after = snapshot("L0_ROUNDTRIP_TOP_AFTER")
-                if top_after["face_sets_hash"] != l0_after["face_sets_hash"]:
-                    raise RuntimeError("Returning to L7 changed retained Face Set hash")
+                equal(top_after, l0_after, category_keys)
+                equal(top_before, top_after, unchanged)
                 print("T09_L0_HR_ROUNDTRIP_PASS", flush=True)
+            if oracle:
+                print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
             print("T09_DENSE_FACESET_PASS", flush=True)
         (out / "dense_report.json").write_text(json.dumps({
