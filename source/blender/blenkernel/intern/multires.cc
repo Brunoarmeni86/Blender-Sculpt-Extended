@@ -802,6 +802,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(face_set_nodes, nodes, changes.face_set_grids);
   sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
   changes.channel_revisions = pbvh.channel_revisions();
+  ss.multires_owner.observe(ss.multires_owner.view(), changes.channel_revisions);
   if (const char *audit = BLI_getenv("BLENDER_MULTIRES_SHARED_AUDIT");
       audit && audit[0] == '1' && audit[1] == '\0') {
     const auto &r = changes.channel_revisions.channel;
@@ -821,6 +822,20 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
                 static_cast<unsigned long long>(r[size_t(Channel::Visibility)]),
                 static_cast<unsigned long long>(r[size_t(Channel::Topology)]),
                 int(changes.channel_revisions.exhausted));
+    const auto &owner = ss.multires_owner;
+    const auto &observed = owner.notifications();
+    std::printf("[MULTIRES_OWNER_T12] epoch=%llu view=%llu object=%llu mesh=%llu modifier=%d "
+                "notifications=%llu,%llu,%llu,%llu,%llu,%llu exhausted=%d authoritative=0\n",
+                static_cast<unsigned long long>(owner.epoch()),
+                static_cast<unsigned long long>(owner.view()),
+                static_cast<unsigned long long>(owner.key().object),
+                static_cast<unsigned long long>(owner.key().mesh), owner.key().modifier,
+                static_cast<unsigned long long>(observed.channel[0]),
+                static_cast<unsigned long long>(observed.channel[1]),
+                static_cast<unsigned long long>(observed.channel[2]),
+                static_cast<unsigned long long>(observed.channel[3]),
+                static_cast<unsigned long long>(observed.channel[4]),
+                static_cast<unsigned long long>(observed.channel[5]), int(observed.exhausted));
   }
 
   /* A dirty CCG domain without a PBVH subset is legal (scripts, rebuilds, non-brush tools).
