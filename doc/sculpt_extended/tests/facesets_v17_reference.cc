@@ -1419,8 +1419,44 @@ static void test_t12_writer_scope()
   std::printf("T12_WRITER_SCOPE_PASS cases=%zu\n",cases+4);
 }
 
+
+#include "../../../source/blender/blenkernel/BKE_sculpt_facesets_native_shadow.hh"
+static void test_t12_native_quad_shadow()
+{
+  namespace bridge = blender::bke::facesets_native_shadow;
+  namespace quad = blender::bke::facesets_quad_v18;
+  namespace fs = blender::bke::facesets_shared;
+  size_t cases = 0;
+  for (int side : {2,3,5,9,17,33,65,129}) {
+    for (int live=2; live<=side; live=(live-1)*2+1) {
+      quad::QuadGrid imported;
+      imported.side = side;
+      imported.uniform_id = 1;
+      const std::vector<quad::QuadFootprint> selected{{0,0,1}};
+      const int count=(side-1)*(side-1);
+      const size_t budget=size_t(count)*sizeof(int);
+      fs::Transaction staged;
+      assert(bridge::stage(imported,101,live,selected,2,budget-1,staged)==fs::Result::OverBudget);
+      assert(staged.deltas.empty());
+      assert(bridge::stage(imported,101,live,selected,2,budget,staged)==fs::Result::Staged);
+      assert(staged.deltas.size()==1 && imported.ids.empty() && imported.uniform_id==1);
+      const int stride=(side-1)/(live-1);
+      assert(staged.deltas[0].changed_sites==size_t(stride)*stride);
+      for (int y=0;y<side-1;++y) for (int x=0;x<side-1;++x) {
+        assert(fs::value_at(staged.deltas[0].replacement,y*(side-1)+x)==
+               (y<stride && x<stride ? 2 : 1));
+      }
+      assert(bridge::stage(imported,101,live,selected,1,budget,staged)==fs::Result::Unchanged);
+      assert(bridge::stage(imported,0,live,selected,2,budget,staged)==fs::Result::Invalid);
+      ++cases;
+    }
+  }
+  std::printf("T12_NATIVE_QUAD_SHADOW_REFERENCE_PASS cases=%zu\n",cases);
+}
+
 int main()
 {
+  test_t12_native_quad_shadow();
   test_t12_writer_scope();
   test_t123_revision_axes();
   test_t123_t103_payload_shadow();

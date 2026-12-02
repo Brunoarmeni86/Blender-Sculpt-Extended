@@ -42,10 +42,11 @@ if ($Mode -eq 'Full') {
         @{ Name='06_retained_protection'; Options=($quad + @{RetainedProtectionT09=$true}) },
         @{ Name='07_cell_pick'; Options=($quad + @{CellPickT10=$true}) },
         @{ Name='08_shared_history'; Options=@{DenseSmoke=$true; DenseFaceSetSmoke=$true; OracleT09=$true; SharedT12=$true} },
-        @{ Name='09_ccg_memory'; Options=@{DenseSmoke=$true; CcgMemoryT11=$true; CcgOracleT11=$true} }
+        @{ Name='09_quad_shadow'; Options=@{DenseSmoke=$true; DenseFaceSetSmoke=$true; OracleT09=$true; QuadWriteShadow=$true} },
+        @{ Name='10_ccg_memory'; Options=@{DenseSmoke=$true; CcgMemoryT11=$true; CcgOracleT11=$true} }
     )
 }
-if ($Benchmark) { $cases += @{Name='10_ccg_ab'; Options=@{}; Benchmark=$true} }
+if ($Benchmark) { $cases += @{Name='11_ccg_ab'; Options=@{}; Benchmark=$true} }
 $manifest = [ordered]@{ source_head=$head; binary=$Exe; binary_sha256=$exeHash; fixture=$Fixture; fixture_sha256=$fixtureHash; mode=$Mode; benchmark=[bool]$Benchmark; planned=@($cases | ForEach-Object {$_.Name}); results=@(); complete=$false }
 function Save-Manifest {
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $dir 'campaign.json') -Encoding UTF8

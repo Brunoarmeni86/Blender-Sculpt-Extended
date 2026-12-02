@@ -37,6 +37,7 @@
 #include "BKE_multires_domain.hh"
 #include "BKE_sculpt_facesets_quad_edit_v18.hh"
 #include "BKE_sculpt_facesets_shared_edit.hh"
+#include "BKE_sculpt_facesets_native_shadow.hh"
 #include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
@@ -1862,13 +1863,32 @@ static void faceset_quad_write_shadow(const MultiresModifierData &mmd,
   }
   if (cells.empty()) { return; }
   const int count = (master_side - 1) * (master_side - 1);
+  facesets_shared::Transaction shared;
+  const auto shared_result = facesets_native_shadow::stage(
+      imported, mmd.sculpt_corner_ids[corner], paint_side, cells, id,
+      size_t(count)*sizeof(int), shared);
   imported.ids.assign(count, imported.uniform_id);
   std::vector<quad::QuadGrid> live{imported};
   std::vector<quad::GridDelta> staged{{0, imported}};
   const auto result = quad::write_live_batch(1, staged[0].replacement.ids.data(), count,
                                              master_side, paint_side, cells.data(),
                                              int(cells.size()), id);
-  if (result != quad::QuadWriteResult::Changed) { return; }
+  if (result != quad::QuadWriteResult::Changed) {
+    if (shared_result == facesets_shared::Result::Staged) {
+      std::fprintf(stderr, "[T12_QUAD_NATIVE_SHADOW] result=FAIL reason=oracle_no_change\n");
+    }
+    return;
+  }
+  bool shared_equal = shared_result == facesets_shared::Result::Staged &&
+                      shared.deltas.size() == 1;
+  if (shared_equal) {
+    const auto &replacement = shared.deltas.front().replacement;
+    for (int i = 0; i < count; ++i) {
+      shared_equal &= facesets_shared::value_at(replacement,i) == staged[0].replacement.ids[i];
+    }
+  }
+  std::fprintf(stderr, "[T12_QUAD_NATIVE_SHADOW] result=%s grid=%d cells=%d authority=0 protection=unproven\n",
+               shared_equal ? "PASS" : "FAIL", corner, count);
   std::vector<quad::SparseCellDelta> delta;
   const std::vector<int> binding{mmd.sculpt_corner_ids[corner]};
   const bool captured = quad::stage_sparse_cell_undo(
