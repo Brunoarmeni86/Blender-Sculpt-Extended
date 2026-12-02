@@ -331,7 +331,8 @@ try {
             if ($RoundtripT09 -and !$output.Contains('T09_ALL_LEVEL_ROUNDTRIP_PASS')) {
                 throw "Requested all-level roundtrip missing PASS; logs: $dir"
             }
-            if ($SharedT12 -and !$output.Contains('T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5')) {
+            if ($SharedT12 -and (!$output.Contains('T12_SHARED_STORAGE_INVENTORY_PASS') -or
+                !$output.Contains('T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5'))) {
                 throw "Mixed sculpt/color/mask/category/visibility history missing PASS; logs: $dir"
             }
             if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
