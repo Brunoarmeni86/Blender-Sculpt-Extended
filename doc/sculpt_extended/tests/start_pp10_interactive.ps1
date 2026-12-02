@@ -38,9 +38,11 @@ param(
     [switch]$CcgMemoryT11,
     [switch]$CcgFullBatchT11,
     [string]$OutputDirectory = '',
-    [string]$Fixture = ''
+    [string]$Fixture = '',
+    [string]$DenseProbeOverride = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($DenseProbeOverride -and (!$DenseSmoke -or !$SharedT12)) { throw 'Probe override only permitted for isolated SharedT12 retry' }
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
 if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT09 must be isolated from duplicated-layout and preview experiments' }
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
@@ -215,7 +217,7 @@ try {
         }
         Write-Host "V17_NATIVE_SMOKE_PASS | logs: $dir"
     } elseif ($DenseSmoke) {
-        $script = Join-Path $PSScriptRoot 'v17_dense_mask_probe.py'
+        $script = if ($DenseProbeOverride) { (Resolve-Path -LiteralPath $DenseProbeOverride).Path } else { Join-Path $PSScriptRoot 'v17_dense_mask_probe.py' }
         if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw "Missing dense probe: $script" }
         $stdout = Join-Path $dir 'dense.stdout.log'
         $stderr = Join-Path $dir 'dense.stderr.log'
@@ -227,6 +229,8 @@ try {
         [ordered]@{
             source_head = $sourceHead.Trim()
             tracked_changes = $tracked
+            script_path = $script
+            probe_override = [bool]$DenseProbeOverride
             script_sha256 = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash
             launcher_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dir 'source_provenance.json') -Encoding UTF8

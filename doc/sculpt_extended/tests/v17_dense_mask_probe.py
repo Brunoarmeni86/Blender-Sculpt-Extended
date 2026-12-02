@@ -617,8 +617,6 @@ def main():
                 timed("shared_clear", lambda: bpy.ops.paint.mask_flood_fill(
                     "EXEC_DEFAULT", True, mode="VALUE", value=0.0))
                 finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "shared Paint initialization")
-                finished(bpy.ops.wm.tool_set_by_id(name="builtin_brush.draw", space_type="VIEW_3D"),
-                         "shared Draw tool")
                 def select_tool(name, kind, size, strength):
                     finished(bpy.ops.wm.tool_set_by_id(name=name, space_type="VIEW_3D"), name)
                     brush = bpy.context.tool_settings.sculpt.brush
@@ -645,7 +643,20 @@ def main():
                                            time=i*0.02, is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
                     return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points,
                         mode="NORMAL", ignore_background_click=False)
-                select_tool("builtin_brush.draw", "DRAW", 55, 0.2)
+                # Blender's Sculpt keymap activates Draw from Essentials;
+                # the generic brush tool is not named builtin_brush.draw.
+                finished(bpy.ops.wm.tool_set_by_id(name="builtin.brush", space_type="VIEW_3D"),
+                         "shared generic brush tool")
+                finished(bpy.ops.brush.asset_activate(
+                    asset_library_type="ESSENTIALS",
+                    relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw"),
+                    "shared Draw asset")
+                draw = bpy.context.tool_settings.sculpt.brush
+                if not draw or draw.sculpt_brush_type != "DRAW":
+                    raise RuntimeError("Shared Draw asset did not activate a native DRAW brush")
+                draw.size = 55
+                draw.strength = 0.2
+                print("T12_SHARED_DRAW_ASSET_PASS", draw.name, flush=True)
                 finished(bpy.ops.ed.undo_push(message="T12 shared channel baseline"), "shared baseline")
                 history = [snapshot("SHARED_BASE")]
                 def check_step(label, operation, required, permitted):
