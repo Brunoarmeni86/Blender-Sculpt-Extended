@@ -114,8 +114,28 @@ struct Descriptor {
 inline constexpr bool descriptor_valid(const Descriptor &d)
 {
   using multires_changes::Channel;
-  if (!multires_changes::valid_channel(d.channel) || d.layout == Layout::Opaque ||
-      (!d.materialized && d.bytes != 0)) { return false; }
+  if (!multires_changes::valid_channel(d.channel) || (!d.materialized && d.bytes != 0)) {
+    return false;
+  }
+  switch (d.layout) {
+    case Layout::Vertices:
+      if (d.channel != Channel::Positions && d.channel != Channel::Masks &&
+          d.channel != Channel::Colors && d.channel != Channel::Visibility) { return false; }
+      break;
+    case Layout::Polygons:
+      if (d.channel != Channel::FaceSets && d.channel != Channel::Visibility) { return false; }
+      break;
+    case Layout::Points:
+      if (d.channel == Channel::Topology || d.channel == Channel::Visibility) { return false; }
+      break;
+    case Layout::Cells:
+      if (d.channel != Channel::FaceSets) { return false; }
+      break;
+    case Layout::PointBits:
+      if (d.channel != Channel::Visibility) { return false; }
+      break;
+    default: return false;
+  }
   if (d.layout == Layout::Vertices || d.layout == Layout::Polygons) {
     if (d.level != 0) { return false; }
   }
