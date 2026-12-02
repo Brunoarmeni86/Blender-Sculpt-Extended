@@ -10,6 +10,7 @@
 #include "BKE_multires_reconstruction_audit.hh"
 
 #include <cstdio>
+#include <cstdlib>
 
 #include <cmath>
 
@@ -969,25 +970,180 @@ bool multires_reshape_audit_reconstruction(Mesh &mesh,
   bke::multires_reconstruction_audit::Partition partition;
   const int side = ccg.grid_size;
   const float inv = 1.0f / float(side - 1);
+  const auto reconstruct = [&](const int grid, const int x, const int y) {
+    const int offset = y * side + x;
+    const GridCoord coord{grid, float(x) * inv, float(y) * inv};
+    float3 P;
+    float3x3 tangent;
+    multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+    const float *stored = mdisps[grid].disps[offset];
+    const float3 D = hybrid && candidate[grid] >= 0 ?
+                         staged[int64_t(candidate[grid]) * ccg.grid_area + offset] :
+                         float3(stored[0], stored[1], stored[2]);
+    return P + math::transform_direction(tangent, D);
+  };
   for (int grid = 0; grid < ccg.grids_num; ++grid) {
     const bool selected = candidate[grid] >= 0;
     for (int y = 0; y < side; ++y) {
       for (int x = 0; x < side; ++x) {
         const int offset = y * side + x;
-        const GridCoord coord{grid, float(x) * inv, float(y) * inv};
-        float3 P;
-        float3x3 tangent;
-        multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
-        const float *stored = mdisps[grid].disps[offset];
-        const float3 D = hybrid && selected ?
-                             staged[int64_t(candidate[grid]) * ccg.grid_area + offset] :
-                             float3(stored[0], stored[1], stored[2]);
-        const float3 reconstructed = P + math::transform_direction(tangent, D);
+        const float3 reconstructed = reconstruct(grid, x, y);
         const bool boundary = x == 0 || y == 0 || x == side - 1 || y == side - 1;
         partition.get(selected, boundary).add(
             ccg.positions[int64_t(grid) * ccg.grid_area + offset], reconstructed);
       }
     }
+  }
+  const char *seam_env = std::getenv("BLENDER_MULTIRES_NATIVE_SEAM_AUDIT_T15");
+  if (seam_env && seam_env[0] == '1' && seam_env[1] == '\0') {
+    using namespace bke::multires_reconstruction_audit;
+    /* Mirror native CCG stitching groups. Some slots participate in more than
+     * one group (notably at the midpoint of a base edge). Pair counts are
+     * visits in the native groups, not a count of unique geometric vertices. */
+    std::array<SeamAudit, 4> audits{};
+    std::array<SeamMember, SeamAudit::max_members> members{};
+    uint64_t pair_visits = 0;
+    uint64_t skipped_singletons = 0;
+    constexpr uint64_t pair_budget = 16000000;
+    bool topology_valid = ccg.faces.size() == mesh.faces().size() &&
+                          side <= std::numeric_limits<short>::max() &&
+                          ccg.adjacent_edges.size() == mesh.edges_num &&
+                          ccg.adjacent_verts.size() == mesh.verts_num;
+    if (topology_valid) {
+      for (const int face : ccg.faces.index_range()) {
+        const IndexRange a = ccg.faces[face];
+        const IndexRange b = mesh.faces()[face];
+        if (a.start() != b.start() || a.size() != b.size() || a.size() != 4 ||
+            a.start() < 0 || a.one_after_last() > ccg.grids_num)
+        {
+          topology_valid = false;
+          break;
+        }
+      }
+    }
+    const auto coord = [](int grid, int x, int y) {
+      return SubdivCCGCoord{grid, short(x), short(y)};
+    };
+    const auto group = [&](int kind, int64_t count, const auto &read_coord) {
+      auto &audit = audits[kind];
+      if (count < 2) {
+        ++skipped_singletons;
+        return;
+      }
+      if (count > SeamAudit::max_members) {
+        ++audit.rejected_groups;
+        return;
+      }
+      const uint64_t pairs = uint64_t(count) * uint64_t(count - 1) / 2;
+      if (pairs > pair_budget - pair_visits) {
+        ++audit.rejected_groups;
+        return;
+      }
+      /* Validate membership before evaluating any of the slots. */
+      for (int i = 0; i < count; ++i) {
+        const SubdivCCGCoord p = read_coord(i);
+        if (p.grid_index < 0 || p.grid_index >= ccg.grids_num ||
+            p.x < 0 || p.y < 0 || p.x >= side || p.y >= side)
+        {
+          ++audit.rejected_groups;
+          return;
+        }
+        const int64_t slot = int64_t(p.grid_index) * ccg.grid_area + p.y * side + p.x;
+        auto &m = members[i];
+        m.slot = uint64_t(slot);
+        m.selected = candidate[p.grid_index] >= 0;
+        for (int j = 0; j < i; ++j) {
+          if (members[j].slot == m.slot) {
+            ++audit.rejected_groups;
+            return;
+          }
+        }
+      }
+      for (int i = 0; i < count; ++i) {
+        const SubdivCCGCoord p = read_coord(i);
+        const float3 raw = reconstruct(p.grid_index, p.x, p.y);
+        const float3 &live = ccg.positions[int64_t(members[i].slot)];
+        members[i].raw = {raw.x, raw.y, raw.z};
+        members[i].live = {live.x, live.y, live.z};
+      }
+      if (audit.observe(members.data(), int(count))) {
+        pair_visits += pairs;
+      }
+    };
+    if (topology_valid) {
+      for (const int face : ccg.faces.index_range()) {
+        const IndexRange face_grids = ccg.faces[face];
+        int prev = int(face_grids.one_after_last() - 1);
+        for (const int grid : face_grids) {
+          for (int i = 1; i < side; ++i) {
+            group(0, 2, [&](int j) {
+              return j == 0 ? coord(prev, i, 0) : coord(grid, 0, i);
+            });
+          }
+          prev = grid;
+        }
+        group(1, face_grids.size(), [&](int j) {
+          return coord(int(face_grids.start()) + j, 0, 0);
+        });
+      }
+      for (const SubdivCCGAdjacentEdge &edge : ccg.adjacent_edges) {
+        const int64_t count = edge.boundary_coords.size();
+        bool layout_valid = true;
+        for (const auto &row : edge.boundary_coords) {
+          if (row.size() != 2 * side) {
+            layout_valid = false;
+            break;
+          }
+        }
+        if (!layout_valid) {
+          ++audits[2].rejected_groups;
+          continue;
+        }
+        if (count < 2) {
+          ++skipped_singletons;
+          continue;
+        }
+        for (int i = 1; i < 2 * side - 1; ++i) {
+          group(2, count, [&](int j) { return edge.boundary_coords[j][i]; });
+        }
+      }
+      for (const SubdivCCGAdjacentVertex &vertex : ccg.adjacent_verts) {
+        group(3, vertex.corner_coords.size(), [&](int j) { return vertex.corner_coords[j]; });
+      }
+    }
+    const char *kinds[] = {"face_edge", "face_center", "base_edge", "base_vertex"};
+    const char *classes[] = {"selected", "excluded", "mixed"};
+    for (int kind = 0; kind < 4; ++kind) {
+      const auto &audit = audits[kind];
+      const SeamPairs *parts[] = {&audit.selected_pairs, &audit.excluded_pairs,
+                                  &audit.mixed_pairs};
+      for (int part = 0; part < 3; ++part) {
+        const auto &raw = parts[part]->raw;
+        const auto &live = parts[part]->live;
+        const bool observed = topology_valid && audit.rejected_groups == 0 &&
+                              raw.comparable() && live.comparable();
+        std::printf("[T15_NATIVE_SEAM_AUDIT] route=%s kind=%s pair_class=%s "
+                    "groups=%llu mixed_groups=%llu rejected_groups=%llu pairs=%llu "
+                    "raw_bit_gap=%llu raw_nonfinite=%llu raw_max=%.12g raw_rms=%.12g "
+                    "live_nonfinite=%llu live_max=%.12g live_rms=%.12g "
+                    "result=%s seam_average=0 authority=0\n",
+                    hybrid ? "HYBRID" : "FULL", kinds[kind], classes[part],
+                    static_cast<unsigned long long>(audit.groups),
+                    static_cast<unsigned long long>(audit.mixed_groups),
+                    static_cast<unsigned long long>(audit.rejected_groups),
+                    static_cast<unsigned long long>(raw.samples),
+                    static_cast<unsigned long long>(raw.bit_changed),
+                    static_cast<unsigned long long>(raw.nonfinite), raw.maximum(), raw.rms(),
+                    static_cast<unsigned long long>(live.nonfinite), live.maximum(), live.rms(),
+                    observed ? "OBSERVED" : "INCONCLUSIVE");
+      }
+    }
+    std::printf("[T15_NATIVE_SEAM_SCOPE] route=%s topology_valid=%d pair_visits=%llu "
+                "skipped_singletons=%llu pair_budget=%llu authority=0\n",
+                hybrid ? "HYBRID" : "FULL", int(topology_valid),
+                static_cast<unsigned long long>(pair_visits),
+                static_cast<unsigned long long>(skipped_singletons),
+                static_cast<unsigned long long>(pair_budget));
   }
   multires_reshape_context_free(&context);
   bool finite = true;
