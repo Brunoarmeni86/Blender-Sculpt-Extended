@@ -11,6 +11,8 @@ on:
       - doc/sculpt_extended/tests/t15_journal_coverage_reference.py
       - doc/sculpt_extended/tests/t15_journal_observation_test.cc
       - source/blender/blenkernel/BKE_multires_journal_observation.hh
+      - source/blender/blenkernel/BKE_multires_journal_coverage.hh
+      - doc/sculpt_extended/tests/t15_journal_streaming_test.cc
       - .github/workflows/t14-dirty-domain-reference.yml
   workflow_dispatch:
 
@@ -31,6 +33,8 @@ jobs:
             doc/sculpt_extended/tests/t15_journal_coverage_reference.py
             doc/sculpt_extended/tests/t15_journal_observation_test.cc
             source/blender/blenkernel/BKE_multires_journal_observation.hh
+            source/blender/blenkernel/BKE_multires_journal_coverage.hh
+            doc/sculpt_extended/tests/t15_journal_streaming_test.cc
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Run standalone reference tests
@@ -45,3 +49,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t15_journal_observation_test.cc -o "$RUNNER_TEMP/t15_journal_observation_test"
           "$RUNNER_TEMP/t15_journal_observation_test"
+      - name: Compile and run standalone C++ streaming coverage tests
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t15_journal_streaming_test.cc -o "$RUNNER_TEMP/t15_journal_streaming_test"
+          "$RUNNER_TEMP/t15_journal_streaming_test"
