@@ -15,6 +15,7 @@ out = Path(os.environ["V17_DENSE_OUT"])
 timings = {}
 state = {}
 oracle = os.environ.get("BLENDER_MULTIRES_FACESETS_ORACLE_T09") == "1"
+ccg_oracle = os.environ.get("BLENDER_MULTIRES_CCG_ORACLE_T11") == "1"
 category_keys = ("face_sets_hash",)
 if oracle:
     category_keys += ("base_face_sets_hash", "retained_face_sets_hash",
@@ -56,6 +57,12 @@ def snapshot(name, expected_level=7):
         for k in ("face_sets_live_protection_probe", "face_sets_protected_samples",
                   "face_sets_protected_hash", "retained_face_sets_dense_grids",
                   "retained_face_sets_protection_valid", "retained_face_sets_protected_grids"):
+            state[name][k] = data[k]
+    if ccg_oracle:
+        if not data["ccg_oracle_valid"] or data["ccg_normal_count"] != 6144 * 65 * 65:
+            raise RuntimeError(name + ": CCG normals/displacement layout invalid")
+        for k in ("ccg_normals_hash", "ccg_normal_count", "retained_displacement_hash",
+                  "retained_displacement_count"):
             state[name][k] = data[k]
     return state[name]
 
@@ -594,6 +601,15 @@ def main():
             "direct_mask": os.environ.get("BLENDER_MULTIRES_MASK_DIRECT_V01"),
             "resolution": [region.width, region.height]
         }, indent=2), encoding="utf-8")
+        if ccg_oracle:
+            ccg_keys = ("ccg_normals_hash", "ccg_normal_count", "retained_displacement_hash",
+                        "retained_displacement_count")
+            # At equal geometry, Mask/Hide should not change displacement.
+            # Normals may be evaluated lazily before FIRST_TOUCH, so compare
+            # corresponding states across A/B, rather than all in-run phases.
+            for sample in state.values():
+                equal(state["FIRST_TOUCH"], sample, ccg_keys[2:])
+            print("T11_CCG_ORACLE_PASS", flush=True)
         print("V17_DENSE_MASK_HIDE_PASS", flush=True)
 
 def execute():
