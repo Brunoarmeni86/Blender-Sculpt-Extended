@@ -36,6 +36,7 @@ $reference = $null
 $gpuReference = $null
 $viewportReference = $null
 $timingReference = $null
+$evalCountReference = $null
 try {
     for ($rep=1; $rep -le $Repetitions; $rep++) {
         $order = if ($rep % 2 -eq 1) { @('LEGACY','ADAPTIVE') } else { @('ADAPTIVE','LEGACY') }
@@ -45,7 +46,7 @@ try {
             $common = @{
                 Root=$Root; Exe=$Exe; Fixture=$Fixture; DenseSmoke=$true; Profile=$true
                 SkipWintab=[bool]$SkipWintab; OutputDirectory=$dir
-                CcgGrainT11=($mode -eq 'ADAPTIVE')
+                CcgGrainT11=($mode -eq 'ADAPTIVE'); CcgOracleT11=$true
             }
             & $launch @common
             $report = Get-Content -LiteralPath (Join-Path $dir 'dense_report.json') -Raw | ConvertFrom-Json
@@ -63,7 +64,8 @@ try {
             }
             $expectAdaptive = if ($mode -eq 'ADAPTIVE') { '1' } else { '0' }
             if ($flags.BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11 -ne $expectAdaptive -or
-                $flags.BLENDER_MULTIRES_CCG_FULL_BATCH -ne '0') { throw "$name flag mismatch" }
+                $flags.BLENDER_MULTIRES_CCG_FULL_BATCH -ne '0' -or
+                $flags.BLENDER_MULTIRES_CCG_ORACLE_T11 -ne '1') { throw "$name flag mismatch" }
             $trace = Get-Content -LiteralPath (Join-Path $dir 'cold_start.log')
             $grains = @($trace | ForEach-Object {
                 if ($_ -match ('event=CCG_SCALAR_GRAIN_T11 adaptive=' + $expectAdaptive +
@@ -78,6 +80,10 @@ try {
                 }
             })
             if (!$evalStages.Count) { throw "$name missing CCG evaluation stage" }
+            if ($null -eq $evalCountReference) { $evalCountReference = $evalStages.Count }
+            elseif ($evalStages.Count -ne $evalCountReference) {
+                throw "$name evaluation count differs; separate lifecycle analysis required"
+            }
             $state = $report.state | ConvertTo-Json -Depth 12 -Compress
             $gpu = $report.gpu_identity | ConvertTo-Json -Compress
             $viewport = $report.resolution | ConvertTo-Json -Compress
@@ -114,7 +120,18 @@ try {
             $summary[$phase][$mode] = Stats $values
         }
     }
-    [ordered]@{status='PASS'; exact_state_equivalence=$true; run_count=$results.Count; gpu=$gpuReference;
+    # A separate summary for each evaluation occurrence avoids merging cold
+    # and later rebuild timings into one misleading distribution.
+    $ccgSummary = [ordered]@{}
+    for ($i=0; $i -lt $evalCountReference; $i++) {
+        $ccgSummary["evaluation_$i"] = [ordered]@{}
+        foreach ($mode in @('LEGACY','ADAPTIVE')) {
+            $values = @($results | Where-Object mode -eq $mode | ForEach-Object { [double]$_.ccg_eval_stage_ms[$i] })
+            $ccgSummary["evaluation_$i"][$mode] = Stats $values
+        }
+    }
+    [ordered]@{status='PASS'; exact_state_equivalence=$true; normals_displacement_oracle=$true; run_count=$results.Count; gpu=$gpuReference;
+              ccg_eval_stage_ms=$ccgSummary;
               viewport=$viewportReference; timings_ms=$summary; note='Timing statistics are observations, not an automatic speedup/release decision.'} |
         ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runRoot 'summary.json') -Encoding UTF8
     Write-Host "T11_CCG_AB_PASS | $runRoot"
