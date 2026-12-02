@@ -186,6 +186,45 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  }
  for(const MultiresSculptLayer &layer:mmd->sculpt_layers){hash(layer_hash,layer.name,sizeof(layer.name));hash(layer_hash,&layer.strength,sizeof(layer.strength));if(layer.base_deltas&&layer.base_verts_num>0)hash(layer_hash,layer.base_deltas,size_t(layer.base_verts_num)*sizeof(float[3]));if(layer.disps)for(int g=0;g<layer.grids_num;g++)if(layer.disps[g].disps&&layer.disps[g].totdisp>0)hash(layer_hash,layer.disps[g].disps,size_t(layer.disps[g].totdisp)*sizeof(float[3]));}
  const auto *hidden=static_cast<const MDisps*>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));const auto *masks=static_cast<const GridPaintMask*>(CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
+ /* Independent retained-grid protection oracle. Read the stored arrays
+  * directly, not the native write guard or the current coarse projection.
+  * A coarse edit must leave every ID in each protected grid unchanged. */
+ if(fs_audit){
+  bool retained_protection_valid=fs_valid&&hidden&&mmd->sculpt_face_set_level==mmd->totlvl;
+  const int fs=fs_valid?bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level):0;
+  if(retained_protection_valid){
+   for(int g=0;g<mesh.corners_num;g++){
+    if(hidden[g].level!=mmd->totlvl||hidden[g].totdisp!=fs*fs){
+     retained_protection_valid=false;break;
+    }
+   }
+  }
+  std::fprintf(out,",\"retained_face_sets_protection_valid\":%s,\"retained_face_sets_protected_grids\":[",
+               retained_protection_valid?"true":"false");
+  bool first_grid=true;
+  if(retained_protection_valid){
+   for(int g=0;g<mesh.corners_num;g++){
+    bool blocked=false;
+    if(hidden[g].hidden){
+     for(int j=0;j<fs*fs;j++){
+      if(BLI_BITMAP_TEST(hidden[g].hidden,j)){blocked=true;break;}
+     }
+    }
+    if(!blocked&&masks){
+     const auto &mask=masks[g];
+     if(!mask.data||mask.level<1||mask.level>unsigned(mmd->totlvl)){blocked=true;}
+     else{
+      const int ms=bke::subdiv::grid_size_from_level(mask.level);
+      for(int j=0;j<ms*ms;j++){
+       if(mask.data[j]!=0.0f){blocked=true;break;}
+      }
+     }
+    }
+    if(blocked){std::fprintf(out,"%s%d",first_grid?"":",",g);first_grid=false;}
+   }
+  }
+  std::fprintf(out,"]");
+ }
  int full_mask_corners=0;
  uint64_t displacement_payload=0,persistent_mask_payload=0,hidden_logical_bytes=0;
  for(int g=0;g<mesh.corners_num;g++){
