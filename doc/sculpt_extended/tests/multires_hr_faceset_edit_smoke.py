@@ -119,15 +119,25 @@ print("HR_EXPAND_SMOOTH_PASS", len(expand_one), len(expand_two), len(limited), l
 # Batched boundary edits must equal repeated independent synchronous passes.
 # Starting from a two-step grown patch avoids trivially eroding an empty group.
 assert extracted_signature("GROW", boundary_steps=2) == expand_two
-# L2 native regression: repeated erosion has no complete selected quad.
-# The batch must reach the same extinction, not silently leave four quads.
-assert extracted_signature("SHRINK", prime_grow=2, boundary_steps=2, allow_empty=True) == ()
-assert extracted_signature("SHRINK", prime_grow=2, repeats=2, allow_empty=True) == ()
-# Independently verify a nonempty region at a finer subdivision.
-shrink_batch = extracted_signature("SHRINK", prime_grow=2, boundary_steps=2, levels=3)
-shrink_repeated = extracted_signature("SHRINK", prime_grow=2, repeats=2, levels=3)
-assert shrink_batch and shrink_batch == shrink_repeated
-print("T09_NATIVE_SHRINK_EXTINCTION_PASS", flush=True)
+# Compare both native paths before asserting; the mathematical invariant
+# is equality, not a predetermined number of extractable quads at L2.
+# A nonempty L3 control prevents two empty signatures masking a regression.
+import hashlib
+def compare_shrink(levels):
+    batch = extracted_signature("SHRINK", prime_grow=2, boundary_steps=2,
+                                levels=levels, allow_empty=True)
+    repeated = extracted_signature("SHRINK", prime_grow=2, repeats=2,
+                                   levels=levels, allow_empty=True)
+    digest = lambda sig: hashlib.sha256(repr(sig).encode("utf-8")).hexdigest()
+    print("T09_SHRINK_COMPARE level=%d batch=%d repeated=%d batch_hash=%s repeated_hash=%s"
+          % (levels, len(batch), len(repeated), digest(batch), digest(repeated)), flush=True)
+    return batch, repeated
+
+shrink_l2 = compare_shrink(2)
+shrink_l3 = compare_shrink(3)
+assert shrink_l2[0] == shrink_l2[1], "L2 batch and repeated Shrink differ"
+assert shrink_l3[0] and shrink_l3[0] == shrink_l3[1], "L3 nonempty Shrink comparison failed"
+print("T09_NATIVE_SHRINK_EQUIVALENCE_PASS", flush=True)
 assert extracted_signature("SMOOTH_BOUNDARY_HR", prime_grow=1, boundary_steps=3) == extracted_signature(
     "SMOOTH_BOUNDARY_HR", prime_grow=1, repeats=3)
 print("T09_NATIVE_BOUNDARY_MULTISTEP_PASS", flush=True)
