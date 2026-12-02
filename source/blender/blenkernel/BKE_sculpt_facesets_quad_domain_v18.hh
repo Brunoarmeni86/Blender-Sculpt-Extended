@@ -375,6 +375,24 @@ struct CellCategory {
   }
 };
 
+/* Constant-time read for the visual representative only. It validates
+ * the descriptor and anchor, not every ID inside the region. Use the full
+ * resolver before interpreting a footprint as one authoritative category. */
+inline constexpr int cell_preview_anchor(const int storage_version,
+                                         const QuadGridView grid,
+                                         const int live_side,
+                                         const int x,
+                                         const int y)
+{
+  if (!storage_descriptor_valid(storage_version, grid)) { return 0; }
+  const auto q = footprint(live_side, grid.side, x, y);
+  if (!q.valid()) { return 0; }
+  const int width = decode_storage_domain(storage_version) == GridDomain::LegacyPoints ?
+                        grid.side : grid.side - 1;
+  const int anchor = grid.ids ? grid.ids[q.y * width + q.x] : grid.uniform_id;
+  return anchor > 0 ? anchor : 0;
+}
+
 inline constexpr CellCategory resolve_live_category(const int storage_version,
                                                      const QuadGridView grid,
                                                      const int live_side,
@@ -387,8 +405,7 @@ inline constexpr CellCategory resolve_live_category(const int storage_version,
   const GridDomain domain = decode_storage_domain(storage_version);
   const RegionSummary region = read_region({domain, grid}, q);
   if (region.kind == RegionKind::Invalid || region.kind == RegionKind::Empty) { return {}; }
-  const int width = domain == GridDomain::LegacyPoints ? grid.side : grid.side - 1;
-  const int anchor = grid.ids ? grid.ids[q.y * width + q.x] : grid.uniform_id;
+  const int anchor = cell_preview_anchor(storage_version, grid, live_side, x, y);
   if (anchor <= 0) { return {}; }
   return {region, anchor};
 }
