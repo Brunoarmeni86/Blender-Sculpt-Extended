@@ -54,7 +54,8 @@ def snapshot(name, expected_level=7):
     state[name] = {k: data[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
     if oracle:
         for k in ("face_sets_live_protection_probe", "face_sets_protected_samples",
-                  "face_sets_protected_hash", "retained_face_sets_dense_grids"):
+                  "face_sets_protected_hash", "retained_face_sets_dense_grids",
+                  "retained_face_sets_protection_valid", "retained_face_sets_protected_grids"):
             state[name][k] = data[k]
     return state[name]
 
@@ -186,6 +187,16 @@ def main():
             unchanged = tuple(k for k in invariants if k not in category_keys) + (
                 "mask_hash", "protection_hash", "hidden", "hidden_samples")
             keys = unchanged + category_keys
+            retained_protection_keys = ("retained_face_sets_protection_valid",
+                                        "retained_face_sets_protected_grids")
+            def check_retained_protection(before_state, after_state, label):
+                equal(before_state, after_state, retained_protection_keys)
+                if not before_state["retained_face_sets_protection_valid"]:
+                    raise RuntimeError(label + ": missing retained protection oracle")
+                for grid in before_state["retained_face_sets_protected_grids"]:
+                    if before_state["retained_face_sets_grid_hashes"][grid] != after_state["retained_face_sets_grid_hashes"][grid]:
+                        raise RuntimeError(label + ": protected retained grid changed: " + str(grid))
+
             def check_category_edit(before_state, after_state, label, base_changes=False):
                 if after_state["face_sets_hash"] == before_state["face_sets_hash"]:
                     raise RuntimeError(label + ": no persistent Face Set change")
@@ -199,6 +210,9 @@ def main():
                         after_state["retained_face_sets_grid_hashes"]))
                     if not changed_grids:
                         raise RuntimeError(label + ": no changed retained grid")
+                    if (before_state["level"] < 7 and
+                        os.environ.get("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18") == "1"):
+                        check_retained_protection(before_state, after_state, label)
                     print("T09_ORACLE_EDIT", label, "changed_grids", changed_grids, flush=True)
             def verify_edit(label, before_state, operation):
                 timed(label, operation)
@@ -482,6 +496,81 @@ def main():
                     if level == 7:
                         equal(top, sample, keys)
                 print("T09_ALL_LEVEL_ROUNDTRIP_PASS", flush=True)
+            if os.environ.get("T09_RETAINED_PROTECTION_MATRIX") == "1":
+                if not oracle or os.environ.get("BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18") != "1":
+                    raise RuntimeError("Retained protection requires independent oracle and SafeWrites")
+                if os.environ.get("BLENDER_MULTIRES_FACESETS_L0_MASTER_V18") != "1" or os.environ.get("BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09") != "1":
+                    raise RuntimeError("Retained protection requires L0 and coarse edit routes")
+                # Build a mixed protection state at the retained level. Use
+                # small, separate screen regions to leave editable boundaries.
+                original = snapshot("RETAINED_PROTECTION_ORIGINAL")
+                mask_region = dict(box, xmin=int(cx-30), xmax=int(cx-5),
+                                   ymin=int(cy-20), ymax=int(cy+20), use_front_faces_only=True)
+                hide_region = dict(box, xmin=int(cx+15), xmax=int(cx+40),
+                                   ymin=int(cy-20), ymax=int(cy+20), use_front_faces_only=True)
+                timed("retained_partial_mask", lambda: bpy.ops.paint.mask_box_gesture(
+                    "EXEC_DEFAULT", True, mode="VALUE", value=0.5, **mask_region))
+                masked = snapshot("RETAINED_PROTECTION_MASKED")
+                equal(original, masked, invariants)
+                if original["mask_hash"] == masked["mask_hash"]:
+                    raise RuntimeError("Retained partial mask not exercised")
+                timed("retained_hide_island", lambda: bpy.ops.paint.hide_show(
+                    "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_region))
+                protected = snapshot("RETAINED_PROTECTION_TOP")
+                equal(masked, protected, invariants + ("mask_hash",))
+                if not protected["hidden"]:
+                    raise RuntimeError("Retained hidden island not exercised")
+                protected_grids = protected["retained_face_sets_protected_grids"]
+                if not protected["retained_face_sets_protection_valid"] or not 0 < len(protected_grids) < 6144:
+                    raise RuntimeError("Expected both protected and editable retained grids")
+                print("T09_RETAINED_PROTECTION_GRIDS", len(protected_grids), flush=True)
+                persistent = category_keys + retained_protection_keys + (
+                    "colors_hash", "base_color_hash", "layer_hash", "protection_hash", "sample_count", "master_level")
+                for level in (3, 0):
+                    set_level(level)
+                    baseline = snapshot("RETAINED_PROTECTION_L%d_BEFORE" % level, expected_level=level)
+                    equal(protected, baseline, persistent)
+                    finished(bpy.ops.ed.undo_push(message="T09 retained protection baseline"), "retained baseline")
+                    if level == 0:
+                        candidates = sorted({v.value for v in bpy.context.object.data.attributes[".sculpt_face_set"].data
+                                             if v.value > 0}, reverse=True)
+                    else:
+                        candidates = sorted(baseline["retained_face_sets_categories"], reverse=True)
+                    for mode in ("SHRINK", "SMOOTH_BOUNDARY_HR", "GROW"):
+                        label = "retained_protection_l%d_%s" % (level, mode.lower())
+                        for active_id in candidates:
+                            try:
+                                result = bpy.ops.sculpt.face_set_edit(
+                                    "EXEC_DEFAULT", True, mode=mode, active_face_set=active_id,
+                                    boundary_steps=1, modify_hidden=False)
+                            except RuntimeError as exc:
+                                if ("Choose an unprotected Face Set represented at L0" in str(exc) or
+                                    "Choose a Face Set represented at the current level" in str(exc)):
+                                    continue
+                                raise
+                            finished(result, label)
+                            after = snapshot(label.upper() + "_" + str(active_id), expected_level=level)
+                            equal(baseline, after, unchanged)
+                            check_retained_protection(baseline, after, label)
+                            if after["face_sets_hash"] == baseline["face_sets_hash"]:
+                                continue
+                            check_category_edit(baseline, after, label, base_changes=(level == 0))
+                            timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                            equal(baseline, snapshot(label.upper() + "_UNDONE", expected_level=level),
+                                  keys + retained_protection_keys)
+                            timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                            equal(after, snapshot(label.upper() + "_REDONE", expected_level=level),
+                                  keys + retained_protection_keys)
+                            timed(label + "_reset", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                            equal(baseline, snapshot(label.upper() + "_RESET", expected_level=level),
+                                  keys + retained_protection_keys)
+                            break
+                        else:
+                            raise RuntimeError(label + ": fixture did not exercise an editable boundary")
+                    print("T09_RETAINED_PROTECTION_LEVEL_PASS level=%d" % level, flush=True)
+                set_level(7)
+                equal(protected, snapshot("RETAINED_PROTECTION_RETURN_L7"), keys + retained_protection_keys)
+                print("T09_RETAINED_PROTECTION_PASS", flush=True)
             if oracle:
                 print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
