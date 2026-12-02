@@ -8,6 +8,8 @@
 
 #include "multires_reshape.hh"
 
+#include <cmath>
+
 #include "MEM_guardedalloc.h"
 
 #include "DNA_key_types.h"
@@ -814,6 +816,95 @@ void multires_reshape_object_grids_to_tangent_displacement(
                           reshape_context->top.level,
                           object_grid_element_to_tangent_displacement,
                           nullptr);
+}
+
+bool multires_reshape_stage_native_grids(Mesh &mesh,
+                                         SubdivCCG &ccg,
+                                         const int top_level,
+                                         const Span<int> grids,
+                                         const MutableSpan<float3> staged)
+{
+  /* Deliberately conservative initial shadow scope. No persistent allocation
+   * or COW access: the evaluation-only context is shared with the layer solver. */
+  if (!ccg.subdiv || top_level < 1 || ccg.level != top_level ||
+      ccg.grids_num <= 0 || ccg.grids_num != mesh.corners_num ||
+      ccg.grid_size < 2 || ccg.grid_size != bke::subdiv::grid_size_from_level(top_level) ||
+      int64_t(ccg.grid_area) != int64_t(ccg.grid_size) * ccg.grid_size ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      grids.is_empty() || grids.size() > ccg.grids_num ||
+      staged.size() != grids.size() * int64_t(ccg.grid_area))
+  {
+    return false;
+  }
+  for (const int face : mesh.faces().index_range()) {
+    if (mesh.faces()[face].size() != 4) {
+      return false;
+    }
+  }
+  const auto *mdisps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!mdisps) {
+    return false;
+  }
+  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+    if (!mdisps[grid].disps || mdisps[grid].level != top_level ||
+        mdisps[grid].totdisp != ccg.grid_area)
+    {
+      return false;
+    }
+  }
+  BitVector<> seen(ccg.grids_num, false);
+  for (const int grid : grids) {
+    if (grid < 0 || grid >= ccg.grids_num || seen[grid]) {
+      return false;
+    }
+    seen[grid].set();
+  }
+
+  MultiresReshapeContext context;
+  if (!multires_reshape_context_create_from_ccg_evaluation(&context, &ccg, &mesh, top_level)) {
+    return false;
+  }
+  const auto finite = [](const float3 &v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  };
+  const int side = ccg.grid_size;
+  const float inv = 1.0f / float(side - 1);
+  bool ok = true;
+  /* Serial first reference: do not introduce new evaluator concurrency. */
+  for (const int i : grids.index_range()) {
+    const int grid = grids[i];
+    for (int y = 0; y < side && ok; ++y) {
+      for (int x = 0; x < side; ++x) {
+        const GridCoord coord{grid, float(x) * inv, float(y) * inv};
+        float3 P;
+        float3x3 tangent;
+        multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+        const float determinant = math::determinant(tangent);
+        const int offset = y * side + x;
+        const float3 &position = ccg.positions[int64_t(grid) * ccg.grid_area + offset];
+        if (!finite(P) || !finite(position) || !std::isfinite(determinant) ||
+            std::abs(determinant) < 1e-8f)
+        {
+          ok = false;
+          break;
+        }
+        /* Match legacy arithmetic, not the optimized layer dual solve. */
+        const float3 D = position - P;
+        const float3 value = math::transform_direction(math::invert(tangent), D);
+        if (!finite(value)) {
+          ok = false;
+          break;
+        }
+        staged[int64_t(i) * ccg.grid_area + offset] = value;
+      }
+    }
+    if (!ok) {
+      break;
+    }
+  }
+  multires_reshape_context_free(&context);
+  return ok;
 }
 
 /** \} */
