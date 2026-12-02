@@ -726,6 +726,113 @@ static int sculpt_change_count(const BitVector<> &bits)
   return count;
 }
 
+/* T15 comparison uses raw PBVH candidates, not the consumer's potentially
+ * narrowed ChangeSet. Flush synchronization is already a quiescent boundary;
+ * the journal mutex alone is not a lock for arbitrary coordinate writers. */
+static void multires_journal_compare_baseline(const SculptSession &ss,
+                                              const SubdivCCG &ccg,
+                                              const IndexMask &position_nodes,
+                                              const Span<bke::pbvh::GridsNode> nodes,
+                                              const bool owner_observed)
+{
+  using namespace bke::multires_journal;
+  std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+  auto &baseline = ccg.sculpt_journal_baseline;
+  if (!baseline.active()) {
+    return;
+  }
+  if (!baseline_enabled() || !owner_observed) {
+    baseline.retire();
+    return;
+  }
+  const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
+                    baseline.scope().publication, ccg.level, ccg.grids_num, ccg.grid_area};
+  if (!(scope == baseline.scope())) {
+    std::printf("[T15_JOURNAL_COVERAGE] result=INCONCLUSIVE reason=scope authority=0\n");
+    baseline.retire();
+    return;
+  }
+  BitVector<> journal(ccg.grids_num, false);
+  bool valid = true;
+  for (const int grid : ccg.sculpt_dirty_position_grids) {
+    if (grid < 0 || grid >= ccg.grids_num || journal[grid]) {
+      valid = false;
+      break;
+    }
+    journal[grid].set();
+  }
+  const auto &flags = ccg.sculpt_dirty_position_grid_flags;
+  if (flags.size() == ccg.grids_num) {
+    for (int grid = 0; grid < ccg.grids_num; ++grid) {
+      if (bool(journal[grid]) != flags[grid]) {
+        valid = false;
+        break;
+      }
+    }
+  }
+  else if (!flags.is_empty() || !ccg.sculpt_dirty_position_grids.is_empty()) {
+    valid = false;
+  }
+  if (!valid) {
+    std::printf("[T15_JOURNAL_COVERAGE] result=INCONCLUSIVE reason=journal_layout authority=0\n");
+    baseline.retire();
+    return;
+  }
+  BitVector<> candidates(ccg.grids_num, false);
+  sculpt_change_mark_grids(position_nodes, nodes, candidates);
+  const bool samples_available = ccg.sculpt_dirty_position_sample_flags.size() ==
+                                 ccg.positions.size();
+  const auto result = compare_coverage(
+      baseline.scope(), scope, baseline.count(), uint64_t(ccg.positions.size()),
+      [&](uint64_t i) -> const Baseline::Position & { return baseline.position(i); },
+      [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; },
+      [&](int g) { return bool(journal[g]); },
+      [&](int g) { return bool(candidates[g]); },
+      [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
+      samples_available);
+  std::printf("[T15_JOURNAL_COVERAGE] window=%llu status=%d reason=%d "
+              "samples=%llu changed_samples=%llu changed_grids=%llu missing_grids=%llu "
+              "missing_pbvh=%llu missing_samples=%llu outside_pbvh=%llu extra_grids=%llu "
+              "nonfinite=%llu sample_checked=%d max=%.12g rms=%.12g coords_pending=%d authority=0\n",
+              static_cast<unsigned long long>(scope.publication), int(result.status),
+              int(result.reason), static_cast<unsigned long long>(result.samples),
+              static_cast<unsigned long long>(result.changed_samples),
+              static_cast<unsigned long long>(result.changed_grids),
+              static_cast<unsigned long long>(result.missing_grids),
+              static_cast<unsigned long long>(result.missing_pbvh),
+              static_cast<unsigned long long>(result.missing_samples),
+              static_cast<unsigned long long>(result.journal_outside_pbvh),
+              static_cast<unsigned long long>(result.extra_grids),
+              static_cast<unsigned long long>(result.nonfinite), int(result.sample_checked),
+              result.max_distance, result.rms_distance, int(ccg.dirty.coords));
+  std::fflush(stdout);
+}
+
+static void multires_journal_capture_baseline(const SculptSession &ss, const SubdivCCG &ccg)
+{
+  using namespace bke::multires_journal;
+  if (!baseline_enabled()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+  if (ss.multires_owner.notifications().exhausted || !ss.multires_owner.epoch() ||
+      !ss.multires_owner.view() || ccg.dirty.coords || ccg.dirty.masks ||
+      ccg.dirty.hidden || !ccg.sculpt_dirty_position_grids.is_empty())
+  {
+    return;
+  }
+  /* Unique observation window, not a persistent storage revision. */
+  const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
+                    bke::multires_owner::allocate_epoch(), ccg.level, ccg.grids_num, ccg.grid_area};
+  const auto result = ccg.sculpt_journal_baseline.capture(
+      scope, uint64_t(ccg.positions.size()),
+      [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; });
+  std::printf("[T15_JOURNAL_BASELINE] window=%llu status=%d samples=%llu authority=0\n",
+              static_cast<unsigned long long>(scope.publication), int(result),
+              static_cast<unsigned long long>(ccg.sculpt_journal_baseline.count()));
+  std::fflush(stdout);
+}
+
 static void multires_sculpt_changes_sync(SculptSession &ss,
                                          bke::pbvh::Tree &pbvh,
                                          const SubdivCCG &ccg)
@@ -834,6 +941,9 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
   changes.channel_revisions = pbvh.channel_revisions();
   const bool owner_observed = ss.multires_owner.observe(ss.multires_owner.view(), changes.channel_revisions);
+  if (bke::multires_journal::baseline_enabled() || ccg.sculpt_journal_baseline.active()) {
+    multires_journal_compare_baseline(ss, ccg, position_nodes, nodes, owner_observed);
+  }
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
     /* The actual publication epoch has not been wired yet; 1 is an
@@ -922,6 +1032,8 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
   /* Clear only the recorded exact footprint after a successful flush. */
   if (SubdivCCG *ccg = ss.subdiv_ccg) {
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+    /* Any native journal clear ends this diagnostic window, even attribute-only. */
+    ccg->sculpt_journal_baseline.retire();
     /* SCULPT_EXACT_DIRTY_SAMPLES_CLEAR_V1_1
      * Clear only samples belonging to exact dirty grids. This keeps successful
      * tiny commits O(dirty grids * grid area), not O(total Multires samples). */
@@ -2821,6 +2933,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   if (ccg->dirty.coords && layer != nullptr) {
     bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
   }
+  bool t15_capture_candidate = false;
   /* Hidden layers contribute neither grid nor L0 deltas to the CCG. Use native
    * reshape for that base surface without touching any stored layer payload. */
   if (!bke::multires_layers::base_has_visible_layers(*mmd)) {
@@ -2873,6 +2986,8 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
           ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
       t15_trace.mark("rebind_evaluator");
       *r_local_surface_preserved = true;
+      t15_capture_candidate = ss.multires_owner.key() == bke::multires_owner::Key{
+          object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid};
       std::printf("[T12_NATIVE_BASE_KEEP_CCG] level=%d grids=%d authority=0\n",
                   ccg->level,ccg->grids_num);
       std::fflush(stdout);
@@ -3192,6 +3307,9 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   ccg->dirty.hidden = false;
   ccg->dirty.masks = false;
   multires_sculpt_changes_clear(ss, *pbvh);
+  if (t15_capture_candidate) {
+    multires_journal_capture_baseline(ss, *ccg);
+  }
   return true;
 }
 
@@ -3408,6 +3526,7 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
     ccg->sculpt_journal_observation.invalidate();
+    ccg->sculpt_journal_baseline.retire();
   }
 
   /* Refresh the existing CCG in-place. Do not allocate another CCG and do
