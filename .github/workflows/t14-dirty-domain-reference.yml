@@ -6,6 +6,7 @@ on:
       - experiment/polypaint-compute-performance-v01
     paths:
       - doc/sculpt_extended/tests/t14_dirty_domain_reference.py
+      - doc/sculpt_extended/tests/t13_offline_evidence.py
       - .github/workflows/t14-dirty-domain-reference.yml
   workflow_dispatch:
 
@@ -19,8 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          sparse-checkout: doc/sculpt_extended/tests/t14_dirty_domain_reference.py
+          sparse-checkout: |
+            doc/sculpt_extended/tests/t14_dirty_domain_reference.py
+            doc/sculpt_extended/tests/t13_offline_evidence.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Run standalone reference tests
         run: python3 doc/sculpt_extended/tests/t14_dirty_domain_reference.py -v
+      - name: Run offline T13 evidence tests
+        run: python3 doc/sculpt_extended/tests/t13_offline_evidence.py -v
