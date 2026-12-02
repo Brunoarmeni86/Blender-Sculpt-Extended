@@ -2936,7 +2936,6 @@ static bool multires_journal_rebuild_shadow(const Mesh &mesh,
                                              Array<float3> &positions)
 {
   using namespace bke::subdiv;
-  constexpr uint64_t payload_budget = uint64_t(1024) * 1024 * 1024;
   if (live.grids_num <= 0 || live.grids_num != mesh.corners_num ||
       live.grid_area <= 0 || live.grid_size < 2 ||
       live.grid_size > (1 << 20) || live.level < 1 ||
@@ -2956,9 +2955,8 @@ static bool multires_journal_rebuild_shadow(const Mesh &mesh,
    * diagnostics are additional; this is not a total process memory guarantee. */
   const uint64_t samples = uint64_t(live.positions.size());
   const uint64_t selected_samples = uint64_t(grids.size()) * uint64_t(live.grid_area);
-  if (samples > payload_budget / (3 * sizeof(float3)) ||
-      selected_samples > (payload_budget - samples * 3 * sizeof(float3)) /
-                             (2 * sizeof(float3)))
+  if (!bke::multires_reconstruction_audit::rebuild_payload_fits(
+          samples, selected_samples, sizeof(float3)))
   {
     return false;
   }
