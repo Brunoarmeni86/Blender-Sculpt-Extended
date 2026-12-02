@@ -11,3 +11,17 @@ Add -Benchmark for the existing controlled T11 CCG A/B (5 repetitions each). Qui
 Full includes native extract/edit/topology smoke, dense baseline, L0/Quad bridge, repeated stroke, protection/all-level roundtrip, retained protection, cell-pick, mixed five-channel history (including Mask writer trace and synthetic preflight refusal), isolated Quad shadow oracle and CCG memory diagnostics. Reuses existing strict marker assertions, one process at a time. Results appear in C:\BlenderDev\T12_Native_Campaign_*; share campaign.json and failing suite logs first, not massive blend files. T11 benchmark is optional and slower; no GPU completion guarantee. Windows PowerShell parse check in CI is not runtime verification.
 
 Still missing authoritative native T12 mutation-ledger integration beyond the scope-local Mask pilot, actual nonfinite native source injection and post-acquisition/allocation failure tests (source preflight is reference-tested and synthetic boundary fault is now required in the native campaign), exhaustive external writers and all-layer/color master lifecycle, standard Blender file matrix, manual visual/viewport tests, real GPU residency/transfer metrics. No claim that every desired group is implemented. Do not weaken existing strict gates. Preserve full logs locally for diagnosis.
+
+
+## Incremental build + campaign
+
+Use the existing configured VS2022 build directory belonging to this exact checkout; inspect CMakeCache.txt if uncertain. No dependency reinstallation or fresh GPU SDK configuration. Keep the prior installed binary and fixture unchanged. The new install directory must not exist; the example build directory is illustrative.
+
+```powershell
+.\doc\sculpt_extended\tests\build_and_run_t12_candidate.ps1 `
+  -BuildDirectory "C:\BlenderDev\build-polypaint-t09" `
+  -InstallDirectory "C:\BlenderDev\install-polypaint-t12" `
+  -Mode Full -SkipWintab
+```
+
+Use -BuildOnly to stop after installation and startup hash verification, or -Benchmark to add T11 A/B. Build logs under T12_Build_*; native reports under T12_Native_Campaign_*. If configure or compilation fails send build.json and configure.log/build.log. If tests fail send campaign.json and logs for failing cases. Do not retry into a partially created install directory; select a fresh path. CI parser check is not execution on the workstation.
