@@ -71,6 +71,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include "BKE_multires_grid_fingerprint.hh"
 #include <cstdlib>
 #include <cstdint>
 #include <mutex>
@@ -2839,6 +2840,36 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
 /* T15 shadow only. Compare the staged candidate to the actual full native
  * writer on the selected grids. This tests tangent arithmetic, not journal
  * completeness or the unchanged-grid storage policy. */
+/* T15 storage audit: excluded means outside the candidate, NOT proven clean.
+ * Fingerprints are compact observational evidence; no original data is changed. */
+static bool multires_journal_storage_fingerprints(
+    const Mesh &mesh,
+    const SubdivCCG &ccg,
+    const MutableSpan<bke::multires_grid_audit::Fingerprint> fingerprints)
+{
+  const auto *mdisps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!mdisps || fingerprints.size() != mesh.corners_num ||
+      mesh.corners_num != ccg.grids_num || ccg.grid_area <= 0)
+  {
+    return false;
+  }
+  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+    if (!mdisps[grid].disps || mdisps[grid].level != ccg.level ||
+        mdisps[grid].totdisp != ccg.grid_area)
+    {
+      return false;
+    }
+    auto &fingerprint = fingerprints[grid];
+    fingerprint = {};
+    for (int offset = 0; offset < ccg.grid_area; ++offset) {
+      const float *p = mdisps[grid].disps[offset];
+      fingerprint.add(p[0], p[1], p[2]);
+    }
+  }
+  return true;
+}
+
 static void multires_journal_compare_native_stage(const Mesh &mesh,
                                                    const SubdivCCG &ccg,
                                                    const Span<int> grids,
@@ -3057,6 +3088,32 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       }
       t15_trace.mark("shadow_stage");
     }
+    using GridFingerprint = bke::multires_grid_audit::Fingerprint;
+    const char *clean_audit_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_CLEAN_AUDIT_T15");
+    const bool clean_audit = clean_audit_env && std::strcmp(clean_audit_env, "1") == 0;
+    std::unique_ptr<GridFingerprint[]> before_storage, after_storage;
+    /* Bound both fingerprint arrays; their payload is proportional to grids,
+     * not to the total number of high-resolution samples. */
+    constexpr int64_t storage_audit_budget = int64_t(4) * 1024 * 1024;
+    if (clean_audit) {
+      if (stage && ccg->grids_num > 0 &&
+          ccg->grids_num <= storage_audit_budget / (2 * int64_t(sizeof(GridFingerprint))))
+      {
+        before_storage.reset(new (std::nothrow) GridFingerprint[ccg->grids_num]);
+        after_storage.reset(new (std::nothrow) GridFingerprint[ccg->grids_num]);
+        if (!before_storage || !after_storage ||
+            !multires_journal_storage_fingerprints(
+                *mesh, *ccg, MutableSpan<GridFingerprint>(before_storage.get(), ccg->grids_num)))
+        {
+          before_storage.reset();
+          after_storage.reset();
+        }
+      }
+      if (!before_storage) {
+        std::printf("[T15_NATIVE_CLEAN_AUDIT] result=INCONCLUSIVE reason=preflight authority=0\n");
+      }
+      t15_trace.mark("shadow_storage_before");
+    }
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       t15_trace.mark("native_reshape_failed");
       return false;
@@ -3067,6 +3124,35 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
           *mesh, *ccg, stage_grids, Span<float3>(stage.get(), stage_count));
       stage.reset();
       t15_trace.mark("shadow_compare");
+    }
+    if (before_storage) {
+      if (multires_journal_storage_fingerprints(
+              *mesh, *ccg, MutableSpan<GridFingerprint>(after_storage.get(), ccg->grids_num)))
+      {
+        BitVector<> selected(ccg->grids_num, false);
+        for (const int grid : stage_grids) {
+          selected[grid].set(); /* Validated by the staging solver. */
+        }
+        bke::multires_grid_audit::Summary audit;
+        for (int grid = 0; grid < ccg->grids_num; ++grid) {
+          audit.observe(before_storage[grid], after_storage[grid], bool(selected[grid]));
+        }
+        std::printf("[T15_NATIVE_CLEAN_AUDIT] result=%s selected=%llu excluded=%llu "
+                    "selected_changed=%llu excluded_changed=%llu nonfinite_before=%llu "
+                    "nonfinite_after=%llu evidence=fingerprint coverage=unverified authority=0\n",
+                    audit.comparable() ? "OBSERVED" : "INCONCLUSIVE",
+                    static_cast<unsigned long long>(audit.selected),
+                    static_cast<unsigned long long>(audit.excluded),
+                    static_cast<unsigned long long>(audit.selected_changed),
+                    static_cast<unsigned long long>(audit.excluded_changed),
+                    static_cast<unsigned long long>(audit.nonfinite_before),
+                    static_cast<unsigned long long>(audit.nonfinite_after));
+      }
+      else {
+        std::printf("[T15_NATIVE_CLEAN_AUDIT] result=INCONCLUSIVE reason=post_layout authority=0\n");
+      }
+      std::fflush(stdout);
+      t15_trace.mark("shadow_storage_after");
     }
     /* Cached layer evaluation was built against the previous native base. */
     bke::multires_layers::weight_hot_delta_cache_invalidate();
