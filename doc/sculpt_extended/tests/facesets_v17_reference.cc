@@ -1273,8 +1273,70 @@ static void test_multires_owner_registry()
   std::printf("SHARED_MULTIRES_OWNER_PASS cases=%zu\n",cases);
 }
 
+
+#include "../../../source/blender/blenkernel/BKE_multires_payload_shadow.hh"
+
+static void test_t123_t103_payload_shadow()
+{
+  namespace mp = blender::bke::multires_payload;
+  namespace fs = blender::bke::facesets_shared;
+  namespace own = blender::bke::multires_owner;
+  namespace mc = blender::bke::multires_changes;
+  using mc::Channel;
+  size_t cases = 0;
+  for (mc::ChannelMask coverage = 0; coverage <= mc::all_channels; ++coverage) {
+    mp::MutationLedger ledger(own::allocate_epoch(), coverage);
+    const auto a = ledger.register_payload(Channel::FaceSets);
+    const auto m = ledger.register_payload(Channel::Masks);
+    const auto c1 = ledger.register_payload(Channel::Colors);
+    const auto c2 = ledger.register_payload(Channel::Colors);
+    assert(c1.payload && c2.payload && c1.payload != c2.payload);
+    assert(ledger.record_committed(c1) && !ledger.current(c1) && ledger.current(c2));
+    assert(!ledger.record_committed(c1));
+    std::vector<fs::Grid> grids = {{1, 5, 1, {}}, {1, 5, 2, {}}};
+    const std::vector<int> binding = {101, 202};
+    const fs::Command commands[] = {{1,3}, {0,0}, {0,0}, {0,0}};
+    uint8_t protection[16] = {};
+    protection[0] = 1;
+    const std::vector<fs::Request> req = {{0,3,commands,4,protection,16,fs::Protection::Skip}};
+    mp::QuadShadow shadow;
+    const bool covered = (coverage & mp::quad_dependencies) == mp::quad_dependencies;
+    const auto attempt = [&](size_t budget, bool orientation, bool protected_ok,
+                             const std::vector<int> &observed) {
+      return shadow.stage(ledger,a,grids,binding,observed,orientation,protected_ok,req,budget);
+    };
+    assert(attempt(64,true,true,{202,101}) == fs::Result::Invalid);
+    assert(attempt(64,false,true,binding) == fs::Result::Invalid);
+    assert(attempt(64,true,false,binding) == fs::Result::Invalid);
+    assert(attempt(63,true,true,binding) ==
+           (covered ? fs::Result::OverBudget : fs::Result::Invalid));
+    assert(attempt(64,true,true,binding) ==
+           (covered ? fs::Result::Staged : fs::Result::Invalid));
+    assert(shadow.current(ledger) == covered);
+    assert(grids[0].ids.empty() && grids[0].uniform_id == 1 && grids[1].uniform_id == 2);
+    if (covered) {
+      assert(shadow.bytes() == 64 && shadow.deltas().size() == 1);
+      const auto &d = shadow.deltas().front();
+      assert(d.changed_sites == 3 && d.replacement.ids[0] == 1 &&
+             d.replacement.ids[1] == 3 && d.replacement.ids[4] == 3 &&
+             d.replacement.ids[5] == 3 && d.replacement.ids[2] == 1);
+      assert(ledger.record_committed(c2) && shadow.current(ledger));
+      assert(ledger.record_committed(m) && !shadow.current(ledger));
+    }
+    assert(ledger.retire(a) && !ledger.current(a));
+    const auto replacement = ledger.register_payload(Channel::FaceSets);
+    assert(replacement.payload != a.payload && !ledger.current(a));
+    ledger.invalidate_unknown();
+    assert(!ledger.current(replacement) && !ledger.covered(mp::quad_dependencies));
+    assert(!shadow.current(ledger));
+    ++cases;
+  }
+  std::printf("T123_T103_PAYLOAD_SHADOW_PASS cases=%zu\\n",cases);
+}
+
 int main()
 {
+  test_t123_t103_payload_shadow();
   test_multires_owner_registry();
   test_shared_multires_channels();
   test_t10_shared_transactions();
