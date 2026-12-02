@@ -2244,8 +2244,21 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                         SubdivCCGCoord &r_active_vertex,
                         int &r_active_grid_index,
                         float3 &r_face_normal,
-                        SubdivCCGCoord *r_active_cell)
+                        SubdivCCGCoord *r_active_cell,
+                        const bool match_draw_diagonal)
 {
+  const auto intersect_cell = [&](const std::array<const float *, 4> &co) {
+    if (!match_draw_diagonal) {
+      return ray_face_intersection_quad(ray_start, isect_precalc, co[0], co[1], co[2], co[3], depth);
+    }
+    /* co ordering is (v3,v2,v1,v0). Match draw_pbvh's (v0,v2,v1)
+     * and (v0,v3,v2). Evaluate both to retain the nearest folded hit. */
+    const bool first = ray_face_intersection_tri(
+        ray_start, isect_precalc, co[3], co[1], co[2], depth);
+    const bool second = ray_face_intersection_tri(
+        ray_start, isect_precalc, co[3], co[0], co[1], depth);
+    return first || second;
+  };
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   const Span<int> grids = node.grids();
   const int grid_size = key.grid_size;
@@ -2268,8 +2281,7 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                grid_positions[CCG_grid_xy_to_index(grid_size, x + 1, y + 1)],
                grid_positions[CCG_grid_xy_to_index(grid_size, x + 1, y)],
                grid_positions[CCG_grid_xy_to_index(grid_size, x, y)]}};
-          if (ray_face_intersection_quad(
-                  ray_start, isect_precalc, co[0], co[1], co[2], co[3], depth))
+          if (intersect_cell(co))
           {
             hit = true;
             /* The actual intersected cell is distinct from its nearest vertex.
@@ -2307,8 +2319,7 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                                                 grid_positions[(y + 1) * grid_size + x + 1],
                                                 grid_positions[y * grid_size + x + 1],
                                                 grid_positions[y * grid_size + x]};
-          if (ray_face_intersection_quad(
-                  ray_start, isect_precalc, co[0], co[1], co[2], co[3], depth))
+          if (intersect_cell(co))
           {
             hit = true;
             /* The actual intersected cell is distinct from its nearest vertex.
