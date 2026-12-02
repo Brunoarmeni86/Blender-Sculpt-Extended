@@ -20,6 +20,7 @@
 #include "bmesh.hh"
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include "MEM_guardedalloc.h"
 
@@ -654,8 +655,11 @@ static wmOperatorStatus sculpt_multires_geometry_probe_exec(bContext *C, wmOpera
   if (!ob->modifiers.is_single() || ob->id.lib || ob->id.override_library) {
     return reject("object_or_stack");
   }
-  ModifierData &md = *ob->modifiers.begin();
-  if (md.type != eModifierType_Multires || &md != &ss->multires_modifier->modifier) {
+  ModifierData *md = nullptr;
+  for (ModifierData &item : ob->modifiers) {
+    md = &item;
+  }
+  if (!md || md->type != eModifierType_Multires || md != &ss->multires_modifier->modifier) {
     return reject("modifier_identity");
   }
   const auto &mmd = *ss->multires_modifier;
@@ -703,7 +707,7 @@ static wmOperatorStatus sculpt_multires_geometry_probe_exec(bContext *C, wmOpera
   const uint64_t view = ss->multires_owner.view();
   if (!owner || !view || ss->multires_owner.notifications().exhausted ||
       !(ss->multires_owner.key() == bke::multires_owner::Key{
-            ob->id.session_uid, mesh.id.session_uid, md.persistent_uid})) {
+            ob->id.session_uid, mesh.id.session_uid, md->persistent_uid})) {
     return reject("owner_or_view");
   }
 
