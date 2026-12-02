@@ -87,11 +87,88 @@ def equal(a, b, keys):
         if a[k] != b[k]:
             raise RuntimeError(f"State differs: {k}")
 
+# T13 is opt-in. Export only after the existing mixed-history gates.
+t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
+if t13_phase not in ("", "export", "reopen"):
+    raise RuntimeError("Unknown T13 persistence phase")
+
+def t13_fingerprint(label):
+    finished(bpy.ops.sculpt.multires_base_fingerprint(
+        label=label, include_layer_payloads=True, include_surface=True), label)
+
+def t13_compare(before, after):
+    # Compare persistent summaries separately from evaluated channels.
+    # Native geometry storage still requires the separate fingerprint trace.
+    persistent = ("base_color_hash", "base_face_sets_hash",
+                  "retained_face_sets_hash", "retained_face_sets_grid_hashes",
+                  "retained_face_sets_present", "retained_face_sets_level",
+                  "retained_face_sets_samples", "retained_face_sets_categories",
+                  "layer_hash", "protection_hash")
+    evaluated = ("positions_hash", "colors_hash", "mask_hash", "face_sets_hash",
+                 "hidden_samples", "hidden", "sample_count", "level", "master_level")
+    return {group: [k for k in keys if before[k] != after[k]]
+            for group, keys in (("persistent_summaries", persistent),
+                                ("evaluated_channels", evaluated))}
+
+def t13_export():
+    if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
+        raise RuntimeError("T13 requires T09 and shared inventory audit")
+    target = out / "T13_roundtrip.blend"
+    if target.exists() or target.resolve() == Path(bpy.data.filepath).resolve():
+        raise RuntimeError("T13 refuses to overwrite a file")
+    before = snapshot("T13_BEFORE_SAVE")
+    t13_fingerprint("t13_before_save")
+    finished(bpy.ops.wm.save_as_mainfile(filepath=str(target), copy=True,
+                                       check_existing=False), "T13 save copy")
+    if not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError("T13 save missing")
+    after = snapshot("T13_AFTER_SAVE")
+    t13_fingerprint("t13_after_save")
+    diff = t13_compare(before, after)
+    (out / "t13_export.json").write_text(json.dumps({
+        "build_hash": bpy.app.build_hash.decode("ascii", "replace"),
+        "object": bpy.context.active_object.name,
+        "saved_file": str(target.resolve()), "differences": diff
+    }, indent=2), encoding="utf-8")
+    print("T13_EXPORT_COMPLETE", json.dumps(diff), flush=True)
+
+def t13_reopen():
+    if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
+        raise RuntimeError("T13 reopen requires T09 and shared inventory audit")
+    export = Path(os.environ["T13_EXPORT_DIR"]).resolve()
+    meta = json.loads((export / "t13_export.json").read_text(encoding="utf-8"))
+    if Path(bpy.data.filepath).resolve() != Path(meta["saved_file"]).resolve():
+        raise RuntimeError("T13 wrong reopened file")
+    if bpy.app.build_hash.decode("ascii", "replace") != meta["build_hash"]:
+        raise RuntimeError("T13 binary build mismatch")
+    ob = bpy.context.active_object
+    if not ob or ob.name != meta["object"] or ob.type != "MESH":
+        raise RuntimeError("T13 wrong active object")
+    if ob.mode != "SCULPT":
+        finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"),
+                 "T13 reconstruct Sculpt session")
+    after = snapshot("T13_REOPEN")
+    t13_fingerprint("t13_reopen")
+    before = json.loads((export / "T13_BEFORE_SAVE_HR.json").read_text(encoding="utf-8"))
+    saved = json.loads((export / "T13_AFTER_SAVE_HR.json").read_text(encoding="utf-8"))
+    report = {"save": meta["differences"], "reopen_vs_before_save": t13_compare(before, after),
+              "reopen_vs_after_save": t13_compare(saved, after)}
+    (out / "t13_reopen.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("T13_ROUNDTRIP_DIFF", json.dumps(report), flush=True)
+    if any(fields for comparison in report.values() for fields in comparison.values()):
+        raise RuntimeError("T13 exact summary/geometry hash roundtrip differs; inspect report")
+    print("T13_ROUNDTRIP_SUMMARY_PASS", flush=True)
+
 def main():
     window = bpy.context.window
     area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window, area=area, region=region):
+        if t13_phase == "reopen":
+            t13_reopen()
+            return
+        if t13_phase == "export" and os.environ.get("T12_SHARED_CHANNEL_MATRIX") != "1":
+            raise RuntimeError("T13 export requires the T12 shared matrix")
         ob = bpy.context.active_object
         if not ob or ob.type != "MESH":
             raise RuntimeError("Select the original L7 Multires mesh in the fixture")
@@ -712,6 +789,8 @@ def main():
                     equal(history[i], snapshot("SHARED_REDO_%d" % i), keys)
                 print("T12_SHARED_STORAGE_INVENTORY_PASS", flush=True)
                 print("T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5", flush=True)
+                if t13_phase == "export":
+                    t13_export()
             if oracle:
                 print("T09_INDEPENDENT_ORACLE_PASS", flush=True)
             print("T09_DENSE_FACESET_GESTURES_PASS", flush=True)
