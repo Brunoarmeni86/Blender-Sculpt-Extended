@@ -14,6 +14,7 @@
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
+#include "subdiv_ccg_eval_schedule_t11.hh"
 
 #include "MEM_guardedalloc.h"
 
@@ -237,7 +238,17 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   const bool full_batch = subdiv_ccg_eval_full_batch_v01(
       subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator);
   if (!full_batch) {
-    threading::parallel_for(IndexRange(num_faces), 1024, [&](const IndexRange range) {
+    const char *grain_env = std::getenv("BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11");
+    const bool adaptive_grain = grain_env && grain_env[0] == '1' && grain_env[1] == '\0';
+    const int threads = std::max(1, BLI_system_thread_count());
+    const int grain = adaptive_grain ?
+                          blender::bke::subdiv_ccg_t11::scalar_face_grain(
+                              num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area, threads) :
+                          1024;
+    blender::bke::sculpt_cold_v01::event(
+        "CCG_SCALAR_GRAIN_T11", "adaptive=%d faces=%d grids=%d area=%d threads=%d grain=%d",
+        int(adaptive_grain), num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area, threads, grain);
+    threading::parallel_for(IndexRange(num_faces), grain, [&](const IndexRange range) {
       for (const int face_index : range) {
         if (subdiv_ccg.faces[face_index].size() == 4) {
           subdiv_ccg_eval_regular_grid(
