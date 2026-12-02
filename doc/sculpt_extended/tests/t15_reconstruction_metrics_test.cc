@@ -108,5 +108,23 @@ int main()
     assert(audit.selected_pairs.raw.samples == 2016);
     assert(audit.selected_pairs.raw.maximum() == 63);
   }
-  std::puts("T15_RECONSTRUCTION_METRICS_REFERENCE_PASS cases=13");
+  {
+    assert(rebuild_payload_fits(25958400, 507000, 12));
+    assert(rebuild_payload_fits(25958400, uint64_t(1323) * 4225, 12));
+    assert(!rebuild_payload_fits(102236544, 507000, 12));
+  }
+  {
+    assert(rebuild_payload_fits(10, 5, 12, 480));
+    assert(!rebuild_payload_fits(10, 5, 12, 479));
+    assert(!rebuild_payload_fits(10, 11, 12, 1000));
+  }
+  {
+    const auto huge = std::numeric_limits<uint64_t>::max();
+    assert(!rebuild_payload_fits(huge, 1, 12, huge));
+    assert(!rebuild_payload_fits(1, 1, huge, huge));
+    assert(!rebuild_payload_fits(0, 0, 12));
+    assert(!rebuild_payload_fits(1, 0, 12));
+    assert(!rebuild_payload_fits(1, 1, 0));
+  }
+  std::puts("T15_RECONSTRUCTION_METRICS_REFERENCE_PASS cases=16");
 }
