@@ -464,7 +464,7 @@ static void sculpt_color_filter_apply(bContext *C, wmOperator *op, Object &ob)
                           color_attribute);
       },
       exec_mode::grain_size(1));
-  pbvh.tag_attribute_changed(node_mask, mesh.active_color_attribute);
+  pbvh.tag_colors_changed(node_mask, mesh.active_color_attribute);
   color_attribute.finish();
   flush_update_step(C, UpdateType::Color);
 }
