@@ -3260,11 +3260,11 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
                   }
                   return false;
                 });
-            pbvh.tag_attribute_changed(redraw, mesh.active_color_attribute);
+            pbvh.tag_colors_changed(redraw, mesh.active_color_attribute);
             redraw_nodes = redraw.size();
           }
           else {
-            pbvh.tag_attribute_changed(node_mask, mesh.active_color_attribute);
+            pbvh.tag_colors_changed(node_mask, mesh.active_color_attribute);
           }
         }
         const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
@@ -3292,7 +3292,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
           memory,
           [&](const int i) { return indices_contain_true(modified_verts, nodes[i].all_verts()); },
           exec_mode::grain_size(1));
-      pbvh.tag_attribute_changed(changed_nodes, mesh.active_color_attribute);
+      pbvh.tag_colors_changed(changed_nodes, mesh.active_color_attribute);
       break;
     }
     case Type::Geometry: {
