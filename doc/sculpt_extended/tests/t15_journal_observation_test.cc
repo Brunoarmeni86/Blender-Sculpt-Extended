@@ -157,6 +157,46 @@ static void test_invalid_scope()
   assert(value.coverage() == Coverage::Invalid);
 }
 
+static void test_runtime_before_bind()
+{
+  RuntimeObservation value;
+  value.record(Writer::Tracked);
+  value.record(Writer::Untracked);
+  value.bind_unknown(initial());
+  assert(value.tracked == 1 && value.untracked == 1);
+  assert(value.observation.coverage() == Coverage::Unknown);
+}
+
+static void test_runtime_prebinding_invalidation()
+{
+  RuntimeObservation value;
+  value.invalidate();
+  value.bind_unknown(initial());
+  assert(value.observation.coverage() == Coverage::Invalid);
+}
+
+static void test_runtime_stale_view()
+{
+  RuntimeObservation value;
+  value.bind_unknown(initial());
+  auto next = initial();
+  next.view++;
+  value.bind_unknown(next);
+  value.record(Writer::Tracked);
+  assert(value.invalidations == 1);
+  assert(value.observation.coverage() == Coverage::Invalid);
+}
+
+static void test_runtime_counter_exhaustion()
+{
+  RuntimeObservation value;
+  value.bind_unknown(initial());
+  value.tracked = std::numeric_limits<uint64_t>::max();
+  value.record(Writer::Tracked);
+  assert(value.exhausted);
+  assert(value.observation.coverage() == Coverage::Invalid);
+}
+
 int main()
 {
   test_unknown_attach();
@@ -174,5 +214,9 @@ int main()
   test_same_scope_rebind_rejected();
   test_epoch_exhaustion();
   test_invalid_scope();
-  std::puts("T15_JOURNAL_OBSERVATION_REFERENCE_PASS cases=15");
+  test_runtime_before_bind();
+  test_runtime_prebinding_invalidation();
+  test_runtime_stale_view();
+  test_runtime_counter_exhaustion();
+  std::puts("T15_JOURNAL_OBSERVATION_REFERENCE_PASS cases=19");
 }
