@@ -933,7 +933,7 @@ static void test_t10_logical_category_resolver()
     }
   assert(resolve_live_category(-1,{2,1,nullptr,0},2,0,0).preview_id==0);
   assert(resolve_live_category(1,{4,1,nullptr,0},2,0,0).preview_id==0);
-  std::printf("FACESETS_T10_LOGICAL_CATEGORY_PASS cases=%zu\\n",cases);
+  std::printf("FACESETS_T10_LOGICAL_CATEGORY_PASS cases=%zu\n",cases);
 }
 
 static void test_t11_ccg_grain()
@@ -957,7 +957,7 @@ static void test_t11_ccg_grain()
   assert(scalar_face_grain(largest,largest,largest,largest)==1);
   assert(scalar_face_grain(0,0,0,0)==1024);
   assert(scalar_face_grain(9,8,4225,16)==1024);
-  std::printf("CCG_T11_GRAIN_REFERENCE_PASS cases=%d\\n",cases);
+  std::printf("CCG_T11_GRAIN_REFERENCE_PASS cases=%d\n",cases);
 }
 
 int main()
