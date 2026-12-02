@@ -71,7 +71,7 @@ def analyze(lines):
             if current in intervals:
                 raise ValueError("duplicate interval " + current)
             intervals[current] = {"coverage": [], "stage": [], "rebuild": [],
-                                  "ended": False, "boundary": []}
+                                  "ended": False, "boundary": [], "native_probe": []}
         elif line.startswith("T15_FOLLOWUP_PUBLISH_END "):
             if current != line.split()[-1]:
                 raise ValueError("unmatched publication end")
@@ -92,6 +92,8 @@ def analyze(lines):
                 interval["stage"].append(fields(line))
             elif line.startswith("[T15_NATIVE_REBUILD] "):
                 interval["rebuild"].append(fields(line))
+            elif line.startswith("[T151_GEOMETRY_PROBE] "):
+                interval["native_probe"].append(fields(line))
             elif line.startswith("[T12_NATIVE_BASE_BOUNDARY] "):
                 interval["boundary"].append(fields(line))
         if line.startswith("T15_FOLLOWUP_RESULT "):
@@ -108,7 +110,13 @@ def analyze(lines):
                   record.get("same_view") is True and
                   record.get("edit_other_domains") == [] and
                   record.get("publish_changed_fields") == [])
-        domain_ok = stable and native_boundary(before, after)
+        direct = record.get("publish_mode") == "native_t151"
+        native = interval["native_probe"]
+        hook_ok = (len(native) == 1 and native[0].get("result") == "OBSERVED" and
+                   all(native[0].get(k) == "1" for k in
+                       ("invoked_flush", "flush_ok", "preserved", "same_view", "clean")) and
+                   integer(native[0], "owner") > 0 and integer(native[0], "view") > 0)
+        domain_ok = stable and native_boundary(before, after) and (not direct or hook_ok)
         # A nonzero change from an observed prior capture is indispensable.
         positive = []
         bad = []
@@ -135,6 +143,8 @@ def analyze(lines):
             "journal": "MISMATCH" if bad else
                        ("NONZERO_COVERED" if domain_ok and positive else "INCONCLUSIVE"),
             "windows": sorted(set(positive)),
+            "native_hook": "OBSERVED" if hook_ok else "NOT_VERIFIED",
+            "baseline_active_after": hook_ok and native[0].get("baseline_active") == "1",
             "stage": "MATCH" if domain_ok and stage else "INCONCLUSIVE",
             "rebuild": "MATCH" if domain_ok and rebuild else "INCONCLUSIVE",
             "record": record, "coverage_rows": interval["coverage"],
@@ -178,6 +188,31 @@ class ReferenceTests(unittest.TestCase):
 
     def test_mismatch(self):
         self.assertEqual(analyze(self.fixture(status=2))["cases"]["J01B"]["journal"], "MISMATCH")
+
+    def direct_fixture(self, hook=True):
+        lines = self.fixture()
+        row = json.loads(lines[-1].split(" ", 1)[1])
+        row["publish_mode"] = "native_t151"
+        lines[-1] = "T15_FOLLOWUP_RESULT " + json.dumps(row)
+        if hook:
+            lines.insert(4, "[T151_GEOMETRY_PROBE] result=OBSERVED invoked_flush=1 "
+                         "flush_ok=1 preserved=1 same_view=1 clean=1 baseline_active=1 "
+                         "owner=2 view=3 authority=0")
+        return lines
+
+    def test_direct_native_hook(self):
+        r = analyze(self.direct_fixture())["cases"]["J01B"]
+        self.assertEqual(r["journal"], "NONZERO_COVERED")
+        self.assertTrue(r["baseline_active_after"])
+
+    def test_direct_missing_hook(self):
+        r = analyze(self.direct_fixture(False))["cases"]["J01B"]
+        self.assertEqual(r["journal"], "INCONCLUSIVE")
+
+    def test_direct_inconclusive_hook(self):
+        lines = self.direct_fixture()
+        lines[4] = lines[4].replace("preserved=1", "preserved=0")
+        self.assertEqual(analyze(lines)["cases"]["J01B"]["journal"], "INCONCLUSIVE")
 
     def test_mask_drift(self):
         lines = self.fixture()
