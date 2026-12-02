@@ -241,6 +241,22 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  }
  if(has_color){const auto base=*mesh.attributes().lookup<ColorGeometry4f>(mesh.active_color_attribute,bke::AttrDomain::Corner);for(int c=0;c<base.size();c++){const auto v=base[c];hash(base_color_hash,&v.r,sizeof(float)*4);}}
  if(!fs_audit)std::fprintf(out,"]");
+ if(const char *audit=std::getenv("BLENDER_MULTIRES_SHARED_AUDIT");audit&&std::strcmp(audit,"1")==0){
+  const auto inventory=bke::multires_layers::inspect_storage(*mmd,mesh);
+  const auto &owner=ss.multires_owner;
+  std::fprintf(out,",\"shared_owner_epoch\":\"%llu\",\"shared_view_epoch\":\"%llu\",\"shared_binding\":%d,\"shared_descriptor_rejected\":\"%llu\",",
+   (unsigned long long)owner.epoch(),(unsigned long long)owner.view(),int(inventory.binding),
+   (unsigned long long)inventory.rejected);
+  const auto emit=[&](const char *name,const auto &values){
+   std::fprintf(out,"\"%s\":[",name);
+   for(size_t i=0;i<values.size();++i)std::fprintf(out,"%s\"%llu\"",i?",":"",(unsigned long long)values[i]);
+   std::fprintf(out,"]");
+  };
+  emit("shared_payload_bytes",inventory.bytes);std::fprintf(out,",");
+  emit("shared_descriptor_counts",inventory.descriptors);std::fprintf(out,",");
+  emit("shared_materialized_counts",inventory.materialized);std::fprintf(out,",");
+  emit("shared_owner_notifications",owner.notifications().channel);
+ }
  const char *ccg_oracle_env=std::getenv("BLENDER_MULTIRES_CCG_ORACLE_T11");
  if(ccg_oracle_env&&std::strcmp(ccg_oracle_env,"1")==0){
   uint64_t normals_hash=1469598103934665603ULL,disps_hash=normals_hash;
