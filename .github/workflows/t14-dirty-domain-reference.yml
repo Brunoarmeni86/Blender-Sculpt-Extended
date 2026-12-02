@@ -17,6 +17,8 @@ on:
       - doc/sculpt_extended/tests/t15_journal_streaming_test.cc
       - source/blender/blenkernel/BKE_multires_grid_fingerprint.hh
       - doc/sculpt_extended/tests/t15_grid_fingerprint_test.cc
+      - source/blender/blenkernel/BKE_multires_reconstruction_audit.hh
+      - doc/sculpt_extended/tests/t15_reconstruction_metrics_test.cc
       - .github/workflows/t14-dirty-domain-reference.yml
   workflow_dispatch:
 
@@ -43,6 +45,8 @@ jobs:
             doc/sculpt_extended/tests/t15_journal_streaming_test.cc
             source/blender/blenkernel/BKE_multires_grid_fingerprint.hh
             doc/sculpt_extended/tests/t15_grid_fingerprint_test.cc
+            source/blender/blenkernel/BKE_multires_reconstruction_audit.hh
+            doc/sculpt_extended/tests/t15_reconstruction_metrics_test.cc
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Run standalone reference tests
@@ -69,3 +73,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t15_grid_fingerprint_test.cc -o "$RUNNER_TEMP/t15_grid_fingerprint_test"
           "$RUNNER_TEMP/t15_grid_fingerprint_test"
+      - name: Compile and run standalone C++ reconstruction metrics tests
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t15_reconstruction_metrics_test.cc -o "$RUNNER_TEMP/t15_reconstruction_metrics_test"
+          "$RUNNER_TEMP/t15_reconstruction_metrics_test"
