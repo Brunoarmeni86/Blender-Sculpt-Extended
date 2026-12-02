@@ -11,6 +11,7 @@
 #include "ANIM_action.hh"
 #include "BLI_color.hh"
 #include "BLI_bit_vector.hh"
+#include "BLI_bitmap.h"
 #include "BLI_index_mask.hh"
 #include "BLI_path_utils.hh"
 #include "BLI_time.h"
@@ -404,6 +405,7 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
   /* No grids before the first subdivision is a valid base. */
   const MultiresAuditHash native = multires_audit_disps(base, base ? mesh.corners_num : 0);
   MultiresAuditHash cage, evaluated, metadata, mask_base, mask_master, mask_live;
+  MultiresAuditHash visibility_base, visibility_master;
   cage.word(uint32_t(mesh.verts_num));
   for (const float3 &point : mesh.vert_positions()) {
     for (int axis = 0; axis < 3; axis++) {
@@ -447,6 +449,44 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
   if (ccg) {
     for (const float value : ccg->masks) {
       mask_live.scalar(value);
+    }
+  }
+  /* T15: fingerprint native visibility separately from displacement. This
+   * inventories logical bits, excluding uninitialized bitmap padding. */
+  const auto attrs = mesh.attributes();
+  const auto hide_vert = attrs.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
+  const auto hide_poly = attrs.lookup<bool>(".hide_poly", bke::AttrDomain::Face);
+  visibility_base.word(uint32_t(mesh.verts_num));
+  visibility_base.word(bool(hide_vert));
+  for (int i = 0; hide_vert && i < mesh.verts_num; ++i) {
+    visibility_base.word(uint32_t((*hide_vert)[i]));
+  }
+  visibility_base.word(uint32_t(mesh.faces_num));
+  visibility_base.word(bool(hide_poly));
+  for (int i = 0; hide_poly && i < mesh.faces_num; ++i) {
+    visibility_base.word(uint32_t((*hide_poly)[i]));
+  }
+  visibility_master.word(uint32_t(mesh.corners_num));
+  visibility_master.word(base != nullptr);
+  for (int i = 0; base && i < mesh.corners_num; ++i) {
+    const MDisps &grid = base[i];
+    visibility_master.word(uint32_t(grid.level));
+    visibility_master.word(uint32_t(grid.totdisp));
+    visibility_master.word(grid.hidden != nullptr);
+    if (!grid.hidden) {
+      continue;
+    }
+    if (grid.level < 1 || grid.level > 13) {
+      ++visibility_master.invalid;
+      continue;
+    }
+    const int side = bke::subdiv::grid_size_from_level(grid.level);
+    if (grid.totdisp != side * side) {
+      ++visibility_master.invalid;
+      continue;
+    }
+    for (int j = 0; j < grid.totdisp; ++j) {
+      visibility_master.word(uint32_t(bool(BLI_BITMAP_TEST(grid.hidden, j))));
     }
   }
   metadata.word(uint32_t(mmd->sculpt_layer_active));
@@ -525,7 +565,8 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
       "\"native_hash\":\"%016llx\",\"native_words\":%llu,"
       "\"cage_hash\":\"%016llx\",\"metadata_hash\":\"%016llx\"," 
       "\"mask_base_hash\":\"%016llx\",\"mask_master_hash\":\"%016llx\"," 
-      "\"mask_live_hash\":\"%016llx\",\"mask_dirty\":%d," 
+      "\"mask_live_hash\":\"%016llx\",\"mask_dirty\":%d,"
+      "\"visibility_base_hash\":\"%016llx\",\"visibility_master_hash\":\"%016llx\","
       "\"surface_read\":%d,\"surface_hash\":\"%016llx\",\"invalid\":%llu,"
       "\"milliseconds\":%.3f}\n",
       mmd->sculptlvl, mmd->totlvl, mesh.verts_num, mesh.corners_num, int(base != nullptr),
@@ -539,11 +580,14 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
       static_cast<unsigned long long>(mask_base.value),
       static_cast<unsigned long long>(mask_master.value),
       static_cast<unsigned long long>(mask_live.value),
-      ccg ? int(ccg->dirty.masks) : 0, int(surface && ccg),
+      ccg ? int(ccg->dirty.masks) : 0,
+      static_cast<unsigned long long>(visibility_base.value),
+      static_cast<unsigned long long>(visibility_master.value), int(surface && ccg),
       static_cast<unsigned long long>(evaluated.value),
       static_cast<unsigned long long>(native.invalid + cage.invalid + metadata.invalid +
                                       evaluated.invalid + mask_base.invalid + mask_master.invalid +
-                                      mask_live.invalid + layer_invalid),
+                                      mask_live.invalid + visibility_base.invalid +
+                                      visibility_master.invalid + layer_invalid),
       (BLI_time_now_seconds() - start) * 1000.0);
   std::fflush(stdout);
   BKE_report(op->reports, RPT_INFO, "Read-only Multires fingerprints written to the launch log");
