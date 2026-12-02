@@ -155,7 +155,7 @@ struct SubdivCCG : NonCopyable {
   Array<bool> sculpt_dirty_position_grid_flags;
   Vector<int> sculpt_dirty_position_grids;
   /* T15 shadow observation only; protected by the same journal mutex. */
-  bke::multires_journal::RuntimeObservation sculpt_journal_observation;
+  mutable bke::multires_journal::RuntimeObservation sculpt_journal_observation;
 
 
   /* SCULPT_EXACT_DIRTY_SAMPLES_V1_1
