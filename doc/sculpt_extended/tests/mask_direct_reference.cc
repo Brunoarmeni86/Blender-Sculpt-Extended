@@ -1,13 +1,42 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../../source/blender/editors/sculpt_paint/mesh/sculpt_mask_direct_v01_math.hh"
+#include "../../../source/blender/blenkernel/BKE_multires_mask_preflight.hh"
+#include <cassert>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
 static uint32_t bits(float v) { uint32_t n; std::memcpy(&n, &v, sizeof(n)); return n; }
+static void test_mask_preflight()
+{
+  using blender::bke::multires_mask_preflight::validate;
+  float values[12] = {};
+  values[2] = -0.0f;
+  bool signs[3] = {};
+  int count = 0;
+  auto mark = [&](int grid, bool sign) { signs[grid] = sign; ++count; };
+  auto all = [](int) { return true; };
+  assert(validate(values, 12, 3, 2, 4, all, mark));
+  assert(count == 3 && signs[0] && !signs[1] && !signs[2]);
+  for (float bad : {std::numeric_limits<float>::quiet_NaN(),
+                    std::numeric_limits<float>::infinity(),
+                    -std::numeric_limits<float>::infinity()}) {
+    values[11] = bad;
+    assert(!validate(values, 12, 3, 2, 4, all, mark));
+    assert(validate(values, 12, 3, 2, 4, [](int g) { return g != 2; }, mark));
+  }
+  assert(!validate(values, 11, 3, 2, 4, all, mark));
+  assert(!validate(values, 12, 3, 2, 3, all, mark));
+  assert(!validate(nullptr, 12, 3, 2, 4, all, mark));
+  assert(!validate(values, 12, -1, 2, 4, all, mark));
+  assert(!validate(values, 12, 3, 4098, 4, all, mark));
+  std::puts("T12_MASK_SOURCE_PREFLIGHT_PASS");
+}
 int main()
 {
+  test_mask_preflight();
   uint32_t state = 0x12345678;
   auto sample = [&]() {
     state = state * 1664525u + 1013904223u;

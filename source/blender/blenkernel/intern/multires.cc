@@ -41,6 +41,7 @@
 #include "BKE_mesh_types.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_mask_preflight.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "multires_layer_cache_budget.hh"
 #include "multires_weight_multi_cache_v01.hh"
@@ -389,10 +390,20 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
   if (ccg.masks.is_empty()) {
     return true;
   }
+  if (level < 1 || level > 13 || ccg.grids_num != mesh.corners_num ||
+      ccg.grids_num < 0 || (dirty_grids && dirty_grids->size() != ccg.grids_num))
+  {
+    return false;
+  }
   const int side = bke::subdiv::grid_size_from_level(level);
-  if (side < 2 || ccg.grid_size < 2 || ccg.grids_num != mesh.corners_num ||
-      ccg.masks.size() != ccg.grids_num * ccg.grid_area ||
-      (dirty_grids && dirty_grids->size() != ccg.grids_num))
+  if (side < 2) { return false; }
+  /* Preflight every selected source grid before materializing or mutating
+   * original descriptors. A late non-finite value must not partially flush. */
+  BitVector<> signed_zero_grids(ccg.grids_num, false);
+  if (!bke::multires_mask_preflight::validate(
+          ccg.masks.data(), ccg.masks.size(), ccg.grids_num, ccg.grid_size, ccg.grid_area,
+          [&](int grid) { return !dirty_grids || bool((*dirty_grids)[grid]); },
+          [&](int grid, bool negative_zero) { if (negative_zero) { signed_zero_grids[grid].set(); } }))
   {
     return false;
   }
@@ -421,14 +432,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
      * values directly, except signed zero which can differ from interpolation. */
     const bool exact_level = ccg.grid_size == side && ccg.grid_area == area &&
                              !(preserve_detail && ccg.level < level);
-    bool signed_zero = false;
-    /* Validate only the transaction region. A local mask edit should never scan unrelated grids. */
-    for (int i = 0; i < ccg.grid_area; i++) {
-      if (!std::isfinite(src[i])) {
-        return false;
-      }
-      signed_zero |= exact_level && src[i] == 0.0f && std::signbit(src[i]);
-    }
+    const bool signed_zero = exact_level && signed_zero_grids[grid];
 
     GridPaintMask &mask = dst[grid];
     if (preserve_detail && mask.data && ccg.level < level && mask.level != level &&
