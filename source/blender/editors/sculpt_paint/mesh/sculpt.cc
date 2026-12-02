@@ -3630,6 +3630,7 @@ struct RaycastData {
   float3 face_normal;
   SubdivCCGCoord active_grid_cell{};
   bool record_grid_cell = false;
+  bool match_grid_draw_diagonal = false;
 
   int active_face_grid_index;
 
@@ -6697,7 +6698,8 @@ static void sculpt_raycast_cb(bke::pbvh::Node &node, RaycastData &rd, float *tmi
                                           grids_active_vert,
                                           rd.active_face_grid_index,
                                           rd.face_normal,
-                                          rd.record_grid_cell ? &rd.active_grid_cell : nullptr);
+                                          rd.record_grid_cell ? &rd.active_grid_cell : nullptr,
+                                          rd.match_grid_draw_diagonal);
       if (hit) {
         rd.active_vertex = grids_active_vert.to_index(
             BKE_subdiv_ccg_key_top_level(*rd.subdiv_ccg));
@@ -6898,7 +6900,8 @@ std::optional<ActiveElementInfo> active_element_info_get(ViewContext &vc, const 
 
 std::optional<CursorGeometryInfo> cursor_geometry_info_update(bContext *C,
                                                               const float2 &mval,
-                                                              const bool use_sampled_normal)
+                                                              const bool use_sampled_normal,
+                                                              const bool match_grid_draw_diagonal)
 {
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
   const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
@@ -6906,7 +6909,7 @@ std::optional<CursorGeometryInfo> cursor_geometry_info_update(bContext *C,
   const Base *base = CTX_data_active_base(C);
 
   return cursor_geometry_info_update(
-      *depsgraph, sd.paint, &sd, vc, base, mval, use_sampled_normal);
+      *depsgraph, sd.paint, &sd, vc, base, mval, use_sampled_normal, match_grid_draw_diagonal);
 }
 
 std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgraph,
@@ -6915,7 +6918,8 @@ std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgra
                                                               ViewContext &vc,
                                                               const Base *base,
                                                               const float2 &mval,
-                                                              const bool use_sampled_normal)
+                                                              const bool use_sampled_normal,
+                                                              const bool match_grid_draw_diagonal)
 {
   const Brush &brush = *BKE_paint_brush_for_read(&paint);
   bool original = false;
@@ -6942,6 +6946,7 @@ std::optional<CursorGeometryInfo> cursor_geometry_info_update(Depsgraph &depsgra
 
   RaycastData srd{};
   srd.record_grid_cell = pbvh->type() == bke::pbvh::Type::Grids;
+  srd.match_grid_draw_diagonal = match_grid_draw_diagonal && srd.record_grid_cell;
   srd.use_original = original;
   srd.object = &ob;
   srd.is_mid_stroke = ob.runtime->sculpt_session->cache != nullptr;
