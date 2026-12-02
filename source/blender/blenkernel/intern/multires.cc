@@ -70,6 +70,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <cstdlib>
 #include <cstdint>
 #include <mutex>
@@ -2835,6 +2836,62 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   return MultiresLocalCommitResult::Success;
 }
 
+/* T15 shadow only. Compare the staged candidate to the actual full native
+ * writer on the selected grids. This tests tangent arithmetic, not journal
+ * completeness or the unchanged-grid storage policy. */
+static void multires_journal_compare_native_stage(const Mesh &mesh,
+                                                   const SubdivCCG &ccg,
+                                                   const Span<int> grids,
+                                                   const Span<float3> staged)
+{
+  const auto *mdisps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!mdisps || staged.size() != grids.size() * int64_t(ccg.grid_area)) {
+    std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=storage authority=0\n");
+    return;
+  }
+  int64_t changed = 0, nonfinite = 0;
+  double maximum = 0.0, sum = 0.0;
+  for (const int i : grids.index_range()) {
+    const int grid = grids[i];
+    if (grid < 0 || grid >= mesh.corners_num || !mdisps[grid].disps ||
+        mdisps[grid].level != ccg.level || mdisps[grid].totdisp != ccg.grid_area)
+    {
+      std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=layout authority=0\n");
+      return;
+    }
+    for (int offset = 0; offset < ccg.grid_area; ++offset) {
+      const float3 &a = staged[int64_t(i) * ccg.grid_area + offset];
+      const float *b = mdisps[grid].disps[offset];
+      bool different = false, finite = true;
+      double squared = 0.0;
+      for (int axis = 0; axis < 3; ++axis) {
+        const float x = a[axis], y = b[axis];
+        different |= std::memcmp(&x, &y, sizeof(float)) != 0;
+        finite &= std::isfinite(x) && std::isfinite(y);
+        const double delta = double(x) - double(y);
+        squared += delta * delta;
+      }
+      changed += different;
+      if (!finite) {
+        ++nonfinite;
+        continue;
+      }
+      maximum = std::max(maximum, squared);
+      sum += squared;
+    }
+  }
+  std::printf("[T15_NATIVE_STAGE] result=%s grids=%d samples=%lld bit_changed=%lld "
+              "nonfinite=%lld tangent_max=%.12g tangent_rms=%.12g "
+              "coverage=unverified authority=0\n",
+              nonfinite ? "INCONCLUSIVE" : changed ? "MISMATCH" : "MATCH",
+              int(grids.size()), static_cast<long long>(staged.size()),
+              static_cast<long long>(changed), static_cast<long long>(nonfinite),
+              nonfinite ? 0.0 : std::sqrt(maximum),
+              nonfinite ? 0.0 : std::sqrt(sum / double(staged.size())));
+  std::fflush(stdout);
+}
+
 bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
 {
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.flush_sculpt_updates", object);
@@ -2974,11 +3031,43 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       }
     }
     t15_trace.mark("native_base_preflight");
+    const char *stage_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_STAGE_T15");
+    const bool stage_enabled = stage_env && std::strcmp(stage_env, "1") == 0;
+    const Span<int> stage_grids = changes.position_grids.as_span();
+    constexpr int64_t stage_budget = int64_t(64) * 1024 * 1024;
+    int64_t stage_count = 0;
+    std::unique_ptr<float3[]> stage;
+    if (stage_enabled) {
+      if (keep_view && !changes.positions_full && !stage_grids.is_empty() &&
+          stage_grids.size() <= ccg->grids_num && ccg->grid_area > 0 &&
+          stage_grids.size() <= stage_budget / int64_t(sizeof(float3)) / ccg->grid_area)
+      {
+        stage_count = stage_grids.size() * int64_t(ccg->grid_area);
+        stage.reset(new (std::nothrow) float3[stage_count]);
+        if (!stage || !multires_reshape_stage_native_grids(
+                          *mesh, *ccg, mmd->totlvl, stage_grids,
+                          MutableSpan<float3>(stage.get(), stage_count)))
+        {
+          stage.reset();
+          std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=stage_rejected authority=0\n");
+        }
+      }
+      else {
+        std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=scope_or_budget authority=0\n");
+      }
+      t15_trace.mark("shadow_stage");
+    }
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       t15_trace.mark("native_reshape_failed");
       return false;
     }
     t15_trace.mark("native_reshape");
+    if (stage) {
+      multires_journal_compare_native_stage(
+          *mesh, *ccg, stage_grids, Span<float3>(stage.get(), stage_count));
+      stage.reset();
+      t15_trace.mark("shadow_compare");
+    }
     /* Cached layer evaluation was built against the previous native base. */
     bke::multires_layers::weight_hot_delta_cache_invalidate();
     t15_trace.mark("invalidate_weight_cache");
