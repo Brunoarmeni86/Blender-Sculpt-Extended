@@ -206,23 +206,37 @@ def main():
                 current = snapshot("COARSE_L3_BEFORE", expected_level=3)
                 if current["face_sets_hash"] != top_before["face_sets_hash"]:
                     raise RuntimeError("Entering L3 changed retained Face Set hash")
-                # Resolve an actual represented category by using a known base ID.
-                # Try candidates; a successful operator with unchanged hash is not a pass.
-                active_ids = sorted({v.value for v in bpy.context.object.data.attributes[".sculpt_face_set"].data
-                                     if v.value > 0})
+                # HR brush and gestures deliberately leave the base attribute
+                # unchanged. This fixed fixture starts at base ID 1 and the
+                # two strokes plus Box/Lasso/Line create five new categories.
+                # Probe those candidates as well as actual base IDs; do not
+                # assume that every candidate survives the last gesture.
+                base_ids = {v.value for v in bpy.context.object.data.attributes[".sculpt_face_set"].data
+                            if v.value > 0}
+                base_max = max(base_ids, default=1)
+                active_ids = sorted(base_ids | set(range(base_max + 1, base_max + 6)), reverse=True)
+                print("T09_COARSE_CANDIDATES", active_ids, flush=True)
                 finished(bpy.ops.ed.undo_push(message="T09 coarse boundary baseline"), "coarse baseline")
-                for mode in ("GROW", "SHRINK", "SMOOTH_BOUNDARY_HR"):
+                # Smooth the actual painted boundary before Grow/Shrink can
+                # erase the irregular feature needed by this regression.
+                for mode in ("SMOOTH_BOUNDARY_HR", "GROW", "SHRINK"):
                     label = "coarse_" + mode.lower()
                     changed = False
                     for active_id in active_ids:
+                        print("T09_COARSE_TRY", mode, active_id, flush=True)
+                        t = time.perf_counter()
                         result = bpy.ops.sculpt.face_set_edit("EXEC_DEFAULT", True, mode=mode,
-                                                               active_face_set=active_id, boundary_steps=1)
+                                                               active_face_set=active_id, boundary_steps=1,
+                                                               modify_hidden=False)
+                        elapsed = (time.perf_counter() - t) * 1000
                         if result != {"FINISHED"}:
                             continue
                         after = snapshot(label.upper() + "_" + str(active_id), expected_level=3)
                         equal(current, after, unchanged)
                         if after["face_sets_hash"] == current["face_sets_hash"]:
                             continue
+                        timings[label] = elapsed
+                        print(f"[V17_DENSE_TIME] {label} ms={elapsed:.3f} active_id={active_id}", flush=True)
                         timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                         equal(current, snapshot(label.upper() + "_UNDONE", expected_level=3), keys)
                         timed(label + "_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
