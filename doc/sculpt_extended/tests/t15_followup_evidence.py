@@ -43,7 +43,11 @@ def native_boundary(before, after):
             before.get("surface_read") == after.get("surface_read") == 1 and
             before.get("layers") == after.get("layers") == 0 and
             before.get("native_available") == after.get("native_available") == 1 and
-            before.get("native_hash") != after.get("native_hash") and
+            all(isinstance(r.get("native_hash"), str) and
+                re.fullmatch(r"[0-9a-f]{16}", r["native_hash"]) for r in (before, after)) and
+            before["native_hash"] != after["native_hash"] and
+            before.get("sculpt") == before.get("top") == 7 and
+            before.get("corners") == 6144 and
             all(isinstance(before.get(k), str) and
                 re.fullmatch(r"[0-9a-f]{16}", before[k]) and
                 before[k] == after.get(k) for k in PROTECTED) and
