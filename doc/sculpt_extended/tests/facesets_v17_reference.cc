@@ -30,6 +30,7 @@ using Snapshot = blender::ed::sculpt_paint::undo::FaceSetGridSnapshotV17<Grid, A
 
 #include "../../../source/blender/blenkernel/BKE_multires_domain.hh"
 #include "../../../source/blender/blenkernel/BKE_multires_transaction.hh"
+#include "../../../source/blender/blenkernel/BKE_multires_owner_registry.hh"
 
 #include "../../../source/blender/blenkernel/intern/multires_layer_corner_identity.hh"
 
@@ -1185,8 +1186,96 @@ static void test_shared_multires_channels()
   std::printf("SHARED_MULTIRES_CHANNELS_PASS cases=%d\n",cases);
 }
 
+static void test_multires_owner_registry()
+{
+  namespace own = blender::bke::multires_owner;
+  namespace mc = blender::bke::multires_changes;
+  using mc::Channel;
+  using own::Layout;
+  size_t cases=0;
+  for (mc::ChannelMask mask=0;mask<=mc::all_channels;++mask) {
+    own::Ledger owner;
+    assert(!owner.bind({0,2,3}));
+    assert(owner.bind({1,2,3}));
+    const auto epoch=owner.epoch();
+    assert(epoch && owner.bind({1,2,3}) && owner.epoch()==epoch);
+    mc::Revisions view;
+    assert(owner.attach(view));
+    const auto first=owner.view();
+    const auto before=owner.notifications();
+    assert(view.notify(mask));
+    assert(owner.observe(first,view));
+    const auto after=owner.notifications();
+    for(size_t i=0;i<mc::channel_count;++i)
+      assert(after.channel[i]==before.channel[i]+unsigned((mc::dependency_closure(mask)>>i)&1));
+    assert(owner.observe(first,view));
+    assert(owner.notifications().channel==after.channel);
+    owner.retire();
+    assert(!owner.view() && owner.epoch()==epoch);
+    assert(!owner.observe(first,view));
+    assert(owner.attach({}));
+    assert(owner.view()!=first && owner.epoch()==epoch);
+    for(size_t i=0;i<mc::channel_count;++i)
+      assert(owner.notifications().channel[i]==after.channel[i]+2);
+    assert(!owner.observe(first,view));
+    assert(owner.bind({1,9,3}) && owner.epoch()!=epoch && !owner.view());
+    assert(owner.notifications().channel==mc::Revisions{}.channel);
+    ++cases;
+  }
+  own::Ledger stale;
+  assert(stale.bind({2,3,4}));
+  mc::Revisions v;
+  assert(v.notify(mc::bit(Channel::Masks)));
+  assert(stale.attach(v));
+  assert(!stale.observe(stale.view(),{}));
+  assert(stale.notifications().exhausted);
+  // All channels, both schemas, implicit and materialized at all supported levels.
+  for(int level=1;level<=13;++level) {
+    const uint64_t side=(uint64_t(1)<<(level-1))+1;
+    const uint64_t points=side*side,cells=(side-1)*(side-1);
+    for(bool dense:{false,true}) {
+      own::Inventory inventory;
+      const own::Descriptor valid[]={
+        {Channel::Positions,Layout::Points,level,points,dense?points*12:0,dense},
+        {Channel::Colors,Layout::Points,level,points,dense?points*16:0,dense},
+        {Channel::Masks,Layout::Points,level,points,dense?points*4:0,dense},
+        {Channel::FaceSets,Layout::Points,level,points,dense?points*sizeof(int):0,dense},
+        {Channel::FaceSets,Layout::Cells,level,cells,dense?cells*sizeof(int):0,dense},
+        {Channel::Visibility,Layout::PointBits,level,points,dense?(points+7)/8:0,dense}};
+      for(auto d:valid) {
+        assert(inventory.add(d));
+        const auto bytes=inventory.bytes;
+        const auto descriptors=inventory.descriptors;
+        ++d.sites;
+        assert(!inventory.add(d));
+        assert(inventory.bytes==bytes && inventory.descriptors==descriptors);
+        --d.sites; ++d.bytes;
+        assert(!inventory.add(d));
+        assert(inventory.bytes==bytes && inventory.descriptors==descriptors);
+        ++cases;
+      }
+      assert(inventory.rejected==12);
+      assert(inventory.descriptors[size_t(Channel::FaceSets)]==2);
+      assert(inventory.materialized[size_t(Channel::Positions)]==unsigned(dense));
+      assert(!inventory.add({Channel::Colors,Layout::Cells,level,cells,0,false}));
+      assert(!inventory.add({Channel::Masks,Layout::Opaque,level,points,0,false}));
+    }
+  }
+  own::Inventory inventory;
+  assert(inventory.add({Channel::Positions,Layout::Vertices,0,9,108,true}));
+  assert(inventory.add({Channel::FaceSets,Layout::Polygons,0,4,0,false}));
+  assert(!inventory.add({Channel::Positions,Layout::Vertices,1,9,108,true}));
+  assert(!inventory.add({Channel::Colors,Layout(255),7,4225,0,false}));
+  assert(!inventory.add({Channel::Topology,Layout::Points,7,4225,0,false}));
+  assert(!inventory.add({Channel::Positions,Layout::Vertices,0,UINT64_MAX,0,true}));
+  inventory.bytes[size_t(Channel::Positions)]=UINT64_MAX;
+  assert(!inventory.add({Channel::Positions,Layout::Vertices,0,1,12,true}));
+  std::printf("SHARED_MULTIRES_OWNER_PASS cases=%zu\n",cases);
+}
+
 int main()
 {
+  test_multires_owner_registry();
   test_shared_multires_channels();
   test_t10_shared_transactions();
   test_t11_ccg_grain();
