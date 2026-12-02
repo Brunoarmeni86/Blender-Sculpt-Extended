@@ -33,6 +33,7 @@ param(
     [switch]$DenseFaceSetSmoke,
     [switch]$SkipWintab,
     [switch]$CcgGrainT11,
+    [switch]$CcgOracleT11,
     [switch]$CcgFullBatchT11,
     [string]$OutputDirectory = '',
     [string]$Fixture = ''
@@ -52,6 +53,7 @@ if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'Coars
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 if ($CcgGrainT11 -and $CcgFullBatchT11) { throw 'Isolate CCG scalar grain and full-batch paths' }
+if ($CcgOracleT11 -and (!$DenseSmoke -or $DenseFaceSetSmoke)) { throw 'CcgOracleT11 requires isolated dense Mask/Hide suite' }
 $dir = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')) }
 if (Test-Path -LiteralPath $dir) { throw "Output directory already exists: $dir" }
 New-Item -ItemType Directory -Path $dir | Out-Null
@@ -117,6 +119,7 @@ $flags['BLENDER_PP08_PROTECTION_PROBE'] = '0'
 $flags['PP08_REQUIRE_PROTECTION_HASH'] = '0'
 $flags['BLENDER_PP09_MEMORY_AUDIT'] = '0'
 $flags['BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11'] = if ($CcgGrainT11) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_CCG_ORACLE_T11'] = if ($CcgOracleT11) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_CCG_FULL_BATCH'] = if ($CcgFullBatchT11) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_COLD_START_LOG'] = if ($Profile) { Join-Path $dir 'cold_start.log' } else { $null }
 $flags['BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS'] = if ($Profile) { '1' } else { '0' }
@@ -285,6 +288,9 @@ try {
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
                 throw "Requested sweep never became active; logs: $dir"
             }
+        }
+        if ($CcgOracleT11 -and !$output.Contains('T11_CCG_ORACLE_PASS')) {
+            throw "CCG normals/displacement oracle missing PASS; logs: $dir"
         }
         Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
         if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
