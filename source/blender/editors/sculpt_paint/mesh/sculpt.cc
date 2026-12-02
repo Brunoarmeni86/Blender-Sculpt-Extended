@@ -8051,14 +8051,61 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
     if (brush && brush->sculpt_brush_type == SCULPT_BRUSH_TYPE_MASK) {
       SculptSession &ss = *ob.runtime->sculpt_session;
       if (ss.subdiv_ccg && ss.multires_modifier && ss.subdiv_ccg->dirty.coords) {
+        /* Opt-in diagnostic only. Full exact sample comparison is bounded;
+         * no large copy on ordinary interactive strokes. Compare publication
+         * and evaluation separately, before the Mask Undo step opens. */
+        const char *audit = std::getenv("BLENDER_MULTIRES_NATIVE_BASE_BOUNDARY_AUDIT_T12");
+        const bool audit_enabled = audit && std::strcmp(audit,"1") == 0;
+        std::vector<float3> before;
+        constexpr int64_t audit_budget = int64_t(384) * 1024 * 1024;
+        if (audit_enabled && ss.subdiv_ccg->positions.size() > 0 &&
+            ss.subdiv_ccg->positions.size() <= audit_budget / int64_t(sizeof(float3))) {
+          const Span<float3> positions = ss.subdiv_ccg->positions;
+          before.assign(positions.begin(),positions.end());
+        }
+        else if (audit_enabled) {
+          std::printf("[T12_NATIVE_BASE_BOUNDARY] result=SKIP reason=budget_or_empty\n");
+        }
+        const auto report_boundary = [&](const char *phase) {
+          if (before.empty()) { return; }
+          if (!ss.subdiv_ccg || ss.subdiv_ccg->positions.size() != int64_t(before.size())) {
+            std::printf("[T12_NATIVE_BASE_BOUNDARY] phase=%s result=INVALID_LAYOUT\n",phase);
+            return;
+          }
+          const Span<float3> after = ss.subdiv_ccg->positions;
+          int64_t different=0,invalid=0;
+          double maximum=0.0,sum=0.0;
+          for (int64_t i=0; i<after.size(); ++i) {
+            different += std::memcmp(&before[size_t(i)],&after[i],sizeof(float3)) != 0;
+            double squared=0.0;
+            for (int axis=0; axis<3; ++axis) {
+              const double delta=double(after[i][axis])-double(before[size_t(i)][axis]);
+              squared+=delta*delta;
+            }
+            if (!std::isfinite(squared)) { ++invalid; continue; }
+            maximum=std::max(maximum,squared);
+            sum+=squared;
+          }
+          std::printf("[T12_NATIVE_BASE_BOUNDARY] phase=%s samples=%lld bit_changed=%lld "
+                      "nonfinite=%lld max=%.12g rms=%.12g\n",phase,
+                      static_cast<long long>(after.size()),static_cast<long long>(different),
+                      static_cast<long long>(invalid),std::sqrt(maximum),
+                      std::sqrt(sum/double(after.size())));
+          std::fflush(stdout);
+        };
         bool surface_preserved = false;
-        if (!multires_flush_sculpt_updates(&ob, &surface_preserved) ||
-            (!surface_preserved && !multires_refresh_sculpt_ccg(&ob, ss.multires_modifier)))
-        {
+        if (!multires_flush_sculpt_updates(&ob, &surface_preserved)) {
           BKE_report(op->reports, RPT_ERROR,
                      "Cannot finish pending Multires geometry before mask stroke");
           return false;
         }
+        report_boundary("published");
+        if (!surface_preserved && !multires_refresh_sculpt_ccg(&ob, ss.multires_modifier)) {
+          BKE_report(op->reports, RPT_ERROR,
+                     "Cannot refresh committed Multires geometry before mask stroke");
+          return false;
+        }
+        report_boundary(surface_preserved ? "kept" : "refreshed");
       }
     }
 

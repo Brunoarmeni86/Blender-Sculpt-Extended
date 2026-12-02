@@ -2798,11 +2798,54 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   /* Hidden layers contribute neither grid nor L0 deltas to the CCG. Use native
    * reshape for that base surface without touching any stored layer payload. */
   if (!bke::multires_layers::base_has_visible_layers(*mmd)) {
+    /* Experimental exact native-base publication. Reshape consumes positions
+     * through a const Span and writes tangent displacement, not live positions.
+     * Keep the existing sculpt view only for a simple original native base
+     * with a clean, independent mask/visibility domain. This is not a proof
+     * of bitwise equivalence after a later rebuild or reload. */
+    const char *keep_native = BLI_getenv("BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12");
+    bool keep_view = r_local_surface_preserved && keep_native &&
+        std::strcmp(keep_native,"1") == 0 && ccg->dirty.coords &&
+        !ccg->dirty.hidden && !ccg->dirty.masks && !changes.topology_changed &&
+        ccg->level >= 1 && ccg->level == mmd->totlvl &&
+        ccg->level == mmd->sculptlvl && ccg->subdiv &&
+        ccg->grids_num == mesh->corners_num &&
+        ccg->grid_size == bke::subdiv::grid_size_from_level(mmd->totlvl) &&
+        ccg->grid_area == ccg->grid_size * ccg->grid_size &&
+        ccg->positions.size() == int64_t(ccg->grids_num) * ccg->grid_area &&
+        object->modifiers.is_single() && mesh->id.us == 1 &&
+        !object->id.lib && !object->id.override_library &&
+        !mesh->id.lib && !mesh->id.override_library && !mesh->key &&
+        mmd->sculpt_layers.is_empty() &&
+        !(mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+        !mmd->sculpt_displacement_enabled && !mmd->sculpt_shrinkwrap_enabled &&
+        !CustomData_external_test(&mesh->corner_data,CD_MDISPS);
+    if (keep_view) {
+      const auto *mask = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh->corner_data,CD_GRID_PAINT_MASK));
+      if (mask) {
+        for (int c=0; c<mesh->corners_num; ++c) {
+          if (!mask[c].data || mask[c].level != unsigned(mmd->totlvl)) {
+            keep_view = false;
+            break;
+          }
+        }
+      }
+    }
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       return false;
     }
     /* Cached layer evaluation was built against the previous native base. */
     bke::multires_layers::weight_hot_delta_cache_invalidate();
+    if (keep_view) {
+      /* Refresh evaluator ownership, not the live arrays/PBVH. */
+      bke::subdiv::displacement_attach_from_multires(
+          ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
+      *r_local_surface_preserved = true;
+      std::printf("[T12_NATIVE_BASE_KEEP_CCG] level=%d grids=%d authority=0\n",
+                  ccg->level,ccg->grids_num);
+      std::fflush(stdout);
+    }
   }
   else {
     const auto fail = [&]() {

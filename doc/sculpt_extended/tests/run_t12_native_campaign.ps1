@@ -45,7 +45,7 @@ if ($Mode -eq 'Full') {
         @{ Name='05_protection_roundtrip'; Options=($quad + @{ProtectionT09=$true; RoundtripT09=$true}) },
         @{ Name='06_retained_protection'; Options=($quad + @{RetainedProtectionT09=$true}) },
         @{ Name='07_cell_pick'; Options=($quad + @{CellPickT10=$true}) },
-        @{ Name='08_shared_history'; Options=@{DenseSmoke=$true; DenseFaceSetSmoke=$true; OracleT09=$true; SharedT12=$true} },
+        @{ Name='08_shared_history'; Options=@{DenseSmoke=$true; DenseFaceSetSmoke=$true; OracleT09=$true; SharedT12=$true; NativeBaseKeepT12=$true; NativeBaseBoundaryAuditT12=$true} },
         @{ Name='09_quad_shadow'; Options=@{DenseSmoke=$true; DenseFaceSetSmoke=$true; OracleT09=$true; QuadWriteShadow=$true} },
         @{ Name='10_ccg_memory'; Options=@{DenseSmoke=$true; CcgMemoryT11=$true; CcgOracleT11=$true} }
     )

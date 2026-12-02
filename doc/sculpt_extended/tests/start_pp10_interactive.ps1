@@ -22,6 +22,8 @@ param(
     [switch]$RoundtripT09,
     [switch]$CellPickT10,
     [switch]$SharedT12,
+    [switch]$NativeBaseKeepT12,
+    [switch]$NativeBaseBoundaryAuditT12,
     [switch]$RetainedProtectionT09,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
@@ -42,6 +44,7 @@ param(
     [string]$DenseProbeOverride = ''
 )
 $ErrorActionPreference = 'Stop'
+if (($NativeBaseKeepT12 -or $NativeBaseBoundaryAuditT12) -and !$SharedT12) { throw 'Native base boundary experiments require SharedT12' }
 if ($DenseProbeOverride -and (!$DenseSmoke -or !$SharedT12)) { throw 'Probe override only permitted for isolated SharedT12 retry' }
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
 if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT09 must be isolated from duplicated-layout and preview experiments' }
@@ -80,6 +83,8 @@ $flags['BLENDER_MULTIRES_FACESETS_CELL_PICK_T10'] = if ($CellPickT10) { '1' } el
 $flags['T09_RETAINED_PROTECTION_MATRIX'] = if ($RetainedProtectionT09) { '1' } else { '0' }
 $flags['T12_SHARED_CHANNEL_MATRIX'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_SHARED_AUDIT'] = if ($SharedT12) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12'] = if ($NativeBaseKeepT12) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_NATIVE_BASE_BOUNDARY_AUDIT_T12'] = if ($NativeBaseBoundaryAuditT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_MASK_WRITER_T12'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_MASK_PREFLIGHT_FAULT_T12'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
@@ -342,6 +347,14 @@ try {
                 throw "Mixed sculpt/color/mask/category/visibility history missing PASS; logs: $dir"
             }
             if ($SharedT12) {
+                if ($NativeBaseKeepT12 -and $output -notmatch '\[T12_NATIVE_BASE_KEEP_CCG\] level=7 grids=6144 authority=0') {
+                    throw "Native base keep-view route missing; logs: $dir"
+                }
+                if ($NativeBaseBoundaryAuditT12 -and $NativeBaseKeepT12 -and
+                    ($output -notmatch '\[T12_NATIVE_BASE_BOUNDARY\] phase=kept samples=25958400 bit_changed=0 nonfinite=0 max=0 rms=0' -or
+                     $output -notmatch '\[T12_NATIVE_BASE_BOUNDARY\] phase=published samples=25958400 bit_changed=0 nonfinite=0 max=0 rms=0')) {
+                    throw "Native base boundary did not preserve exact live positions; logs: $dir"
+                }
                 if ($output -notmatch '\[T12_MASK_PREFLIGHT_FAULT\] result=PASS selected=[1-9]\d* authoritative=0' -or
                     $output -match '\[T12_MASK_PREFLIGHT_FAULT\] result=FAIL') {
                     throw "Mask preflight fault evidence missing or changed persistent fingerprint; logs: $dir"
