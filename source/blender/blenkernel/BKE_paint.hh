@@ -23,6 +23,7 @@
 #include "BLI_string_ref.hh"
 #include "BLI_utility_mixins.hh"
 #include "BLI_vector.hh"
+#include "BKE_multires_change_contract.hh"
 
 #include "DNA_brush_enums.h"
 #include "DNA_meshdata_types.h"
@@ -392,6 +393,10 @@ struct SculptChangeSet {
   BitVector<> mask_grids;
   BitVector<> visibility_grids;
   BitVector<> face_set_grids;
+  /* Color master is already published by its native writer. This is a
+   * notification footprint, not an instruction to flush color again. */
+  BitVector<> color_grids;
+  bke::multires_changes::Revisions channel_revisions;
 
   bool positions_full = false;
   bool masks_full = false;
