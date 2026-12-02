@@ -8,6 +8,9 @@ from pathlib import Path
 import unittest
 
 SAMPLES = 25958400
+FULL_CASES = ("J01A", "J01B", "J01C", "J02", "J03", "J04", "J05", "J06",
+              "J07A", "J07B", "J08", "J08B", "J09", "J09B", "J09C", "J09D",
+              "J10", "J10B")
 PROTECTED = ("mask_base_hash", "mask_master_hash", "mask_live_hash",
              "visibility_base_hash", "visibility_master_hash",
              "cage_hash", "metadata_hash", "surface_hash")
@@ -58,6 +61,8 @@ def native_boundary(before, after):
 def analyze(lines):
     fingerprints, captures, intervals, records = {}, set(), {}, {}
     current = None
+    completed = None
+    clean_rejection = False
     for line in lines:
         if line.startswith("[MULTIRES_BASE_AUDIT] "):
             row = json.loads(line.split(" ", 1)[1])
@@ -67,6 +72,8 @@ def analyze(lines):
                     raise ValueError("duplicate fingerprint " + label)
                 fingerprints[label] = row
         elif line.startswith("T15_FOLLOWUP_PUBLISH_BEGIN "):
+            if current is not None:
+                raise ValueError("nested publication interval")
             current = line.split()[-1]
             if current in intervals:
                 raise ValueError("duplicate interval " + current)
@@ -96,6 +103,13 @@ def analyze(lines):
                 interval["native_probe"].append(fields(line))
             elif line.startswith("[T12_NATIVE_BASE_BOUNDARY] "):
                 interval["boundary"].append(fields(line))
+        if line.startswith("T15_FOLLOWUP_COMPLETE "):
+            if completed is not None:
+                raise ValueError("duplicate completion marker")
+            _, profile, count = line.split()
+            completed = {"profile": profile, "count": int(count)}
+        if line == "T151_CLEAN_REJECTION_PASS":
+            clean_rejection = True
         if line.startswith("T15_FOLLOWUP_RESULT "):
             row = json.loads(line.split(" ", 1)[1])
             if row["label"] in records:
@@ -136,8 +150,23 @@ def analyze(lines):
         stage = any(r.get("result") == "MATCH" and integer(r, "samples") > 0 and
                     integer(r, "grids") > 0 and integer(r, "bit_changed") == 0 and
                     integer(r, "nonfinite") == 0 for r in interval["stage"])
-        rebuild = any(exact_rebuild(r) for r in interval["rebuild"]
-                      if r.get("route") == "HYBRID_VS_FULL" and r.get("result") == "OBSERVED")
+        stage_bad = any(r.get("result") == "MISMATCH" for r in interval["stage"])
+        comparable_rebuilds = [r for r in interval["rebuild"]
+                               if r.get("route") == "HYBRID_VS_FULL" and
+                               r.get("result") == "OBSERVED"]
+        rebuild = bool(comparable_rebuilds) and all(exact_rebuild(r) for r in comparable_rebuilds)
+        rebuild_bad = any(integer(r, "bit_changed") > 0 or integer(r, "nonfinite") > 0
+                          or float(r["max"]) != 0 or float(r["rms"]) != 0
+                          for r in comparable_rebuilds)
+        expected_condition = {
+            "J06": record.get("symmetry_x") is True,
+            "J08": bool(record.get("hidden_samples")),
+            "J08B": bool(record.get("hidden_samples")),
+            "J09": record.get("mask_nonzero") is True,
+            "J09B": record.get("mask_nonzero") is True,
+            "J09C": record.get("mask_nonzero") is True and bool(record.get("hidden_samples")),
+            "J09D": record.get("mask_nonzero") is True and bool(record.get("hidden_samples")),
+        }.get(label, True)
         report[label] = {
             "domain_fingerprints": "MATCH" if domain_ok else "INCONCLUSIVE",
             "journal": "MISMATCH" if bad else
@@ -145,11 +174,19 @@ def analyze(lines):
             "windows": sorted(set(positive)),
             "native_hook": "OBSERVED" if hook_ok else "NOT_VERIFIED",
             "baseline_active_after": hook_ok and native[0].get("baseline_active") == "1",
-            "stage": "MATCH" if domain_ok and stage else "INCONCLUSIVE",
-            "rebuild": "MATCH" if domain_ok and rebuild else "INCONCLUSIVE",
+            "stage": "MISMATCH" if stage_bad else ("MATCH" if domain_ok and stage else "INCONCLUSIVE"),
+            "rebuild": "MISMATCH" if rebuild_bad else ("MATCH" if domain_ok and rebuild else "INCONCLUSIVE"),
+            "scenario_condition_observed": expected_condition,
             "record": record, "coverage_rows": interval["coverage"],
+            "stage_rows": interval["stage"], "rebuild_rows": interval["rebuild"],
         }
-    return {"cases": report, "release_acceptance": False}
+    expected = FULL_CASES if completed and completed["profile"] == "full" else (
+        "J01A", "J01B", "J01C") if completed and completed["profile"] == "pilot" else ()
+    complete = bool(expected) and current is None and completed["count"] == len(expected) and (
+        tuple(report) == expected and set(records) == set(expected))
+    return {"cases": report, "complete": complete, "completion_marker": completed,
+            "clean_rejection_marker": clean_rejection,
+            "release_acceptance": False}
 
 
 class ReferenceTests(unittest.TestCase):
@@ -213,6 +250,20 @@ class ReferenceTests(unittest.TestCase):
         lines = self.direct_fixture()
         lines[4] = lines[4].replace("preserved=1", "preserved=0")
         self.assertEqual(analyze(lines)["cases"]["J01B"]["journal"], "INCONCLUSIVE")
+
+    def test_shadow_mismatch_not_hidden(self):
+        lines = self.direct_fixture()
+        lines.insert(4, "[T15_NATIVE_STAGE] result=MISMATCH grids=8 samples=33800 "
+                        "bit_changed=1 nonfinite=0")
+        lines.insert(5, "[T15_NATIVE_REBUILD] route=HYBRID_VS_FULL result=OBSERVED "
+                        "samples=25958400 bit_changed=1 nonfinite=0 max=1e-8 rms=1e-10 seam_average=1")
+        r = analyze(lines)["cases"]["J01B"]
+        self.assertEqual(r["stage"], "MISMATCH")
+        self.assertEqual(r["rebuild"], "MISMATCH")
+
+    def test_incomplete_cannot_claim_full(self):
+        r = analyze(self.direct_fixture() + ["T15_FOLLOWUP_COMPLETE full 18"])
+        self.assertFalse(r["complete"])
 
     def test_mask_drift(self):
         lines = self.fixture()
