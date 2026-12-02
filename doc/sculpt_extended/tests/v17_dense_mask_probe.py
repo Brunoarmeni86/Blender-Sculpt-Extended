@@ -181,7 +181,7 @@ def main():
             painted = verify_edit("faceset_stroke", base, face_dab)
             boxed = verify_edit("faceset_box", painted, lambda: bpy.ops.sculpt.face_set_box_gesture(
                 "EXEC_DEFAULT", True, **dict(box, use_front_faces_only=True)))
-            path = [dict(loc=(float(x), float(y)), time=0.01 * i)
+            path = [dict(name="", loc=(float(x), float(y)), time=0.01 * i)
                     for i, (x, y) in enumerate(((cx-60, cy-25), (cx+55, cy-35),
                                                  (cx+45, cy+30), (cx-45, cy+40),
                                                  (cx-60, cy-25)))]
