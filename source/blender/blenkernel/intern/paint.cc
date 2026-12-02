@@ -2911,7 +2911,7 @@ static std::unique_ptr<pbvh::Tree> build_pbvh_from_ccg(Object *ob, SubdivCCG &su
   /* V02 legacy Hide is persisted in MDisps::hidden. Rebuilding the PBVH
    * from only .hide_poly loses partial HR islands when visiting L0. This
    * is a projection into the evaluated CCG, never a master write. */
-  const char *legacy_visibility = BLI_getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
+  const char *legacy_visibility = std::getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
   if (!projected && !facesets_visibility_rc2::enabled() && legacy_visibility &&
       std::strcmp(legacy_visibility, "1") == 0) {
     const auto *mmd = facesets_visibility_rc2::modifier(*ob);

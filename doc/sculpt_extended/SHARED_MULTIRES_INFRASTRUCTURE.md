@@ -129,3 +129,6 @@ User clarified that the target of this session is the shared data infrastructure
 
 ## Native Quad shadow evidence correction
 - Dedicated suite explicitly propagates base Face Sets into uniform retained grids in its disposable in-memory fixture, then requires uniform seed and existing real brush/independent categorical oracle evidence. No other suite seeds or resets the master. A legacy absent corner binding gets a strictly temporary local token in the single-grid diagnostic bridge; malformed present descriptors still refuse. Trace labels binding local_only or stored_unverified, authority=0, protection=unproven. This is not a native identity fix or quad-domain migration. Native execution remains required.
+
+## Windows runner exit-code regression correction
+- CI 46911084291 Windows failed before manifest test: live Start-Process path returned 0 for an actual exit 7. Quiet mode passed. Replace live path with directly owned System.Diagnostics.Process, concurrent async pipe reads, UTF-8 per-stream log files and actual WaitForExit/ExitCode. CI existing exit 0/7 regression remains mandatory. Logs are line-oriented (not byte-identical to native streams); no runtime workstation verification yet. Legacy visibility flag uses std::getenv with existing cstdlib include.
