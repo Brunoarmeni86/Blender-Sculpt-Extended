@@ -960,8 +960,123 @@ static void test_t11_ccg_grain()
   std::printf("CCG_T11_GRAIN_REFERENCE_PASS cases=%d\n",cases);
 }
 
+/* Shared Point/Cell staging checked against independent integer ownership,
+ * protected-site and category replacement oracle. Exercise every level
+ * pairing through L8 with a patterned mixed source and both command policies. */
+static void test_t10_shared_transactions()
+{
+  namespace shared = blender::bke::facesets_shared;
+  using blender::bke::facesets_quad_v18::dense_storage_count;
+  int cases=0;
+  size_t checked_sites=0;
+  for (int version : {0,1}) {
+    for (int master : {2,3,5,9,17,33,65,129}) {
+      const int width=master-version;
+      const int count=width*width;
+      for (int live_side : {2,3,5,9,17,33,65,129}) {
+        if(live_side>master) continue;
+        const int live_width=live_side-version;
+        const int stride=(master-1)/(live_side-1);
+        for (int kind : {0,1,2}) {
+          shared::Grid original{version,master,1,{}};
+          if(kind) {
+            original.ids.resize(count);
+            for(int i=0;i<count;++i) original.ids[i]=1+(i%3);
+          }
+          std::vector<shared::Command> commands(live_width*live_width);
+          for(int i=0;i<int(commands.size());++i) {
+            commands[i]=i%3==0?shared::Command{0,7}:i%3==1?shared::Command{2,8}:shared::Command{};
+          }
+          std::vector<uint8_t> protection(count);
+          if(kind==2) for(int i=0;i<count;++i) protection[i]=(i%5==0);
+          const shared::Request req{0,live_side,commands.data(),int(commands.size()),
+                                    protection.data(),count,shared::Protection::Skip};
+          std::vector<int> expected(count);
+          size_t changed=0;
+          for(int y=0;y<width;++y) for(int x=0;x<width;++x) {
+            const int i=y*width+x;
+            const int before=kind?1+i%3:1;
+            // Independent nearest search (tie to larger) for point owners;
+            // floor division for exclusive cell parent ownership.
+            auto owner=[&](int a){
+              if(version==1) return a/stride;
+              int best=0;
+              for(int j=1;j<live_side;++j)
+                if(std::abs(a-j*stride)<=std::abs(a-best*stride)) best=j;
+              return best;
+            };
+            const int k=owner(y)*live_width+owner(x);
+            int after=before;
+            if(!protection[i]) {
+              if(k%3==0) after=7;
+              else if(k%3==1&&before==2) after=8;
+            }
+            expected[i]=after;
+            changed+=before!=after;
+          }
+          shared::Delta delta;
+          auto result=shared::stage_grid(original,req,size_t(count)*sizeof(int),delta);
+          assert(result==(changed?shared::Result::Staged:shared::Result::Unchanged));
+          if(changed) {
+            assert(delta.changed_sites==changed);
+            for(int i=0;i<count;++i) assert(shared::value_at(delta.replacement,i)==expected[i]);
+            assert(shared::stage_grid(original,req,size_t(count)*sizeof(int)-1,delta)==shared::Result::OverBudget);
+            for(int i=0;i<count;++i) assert(shared::value_at(delta.replacement,i)==expected[i]);
+          }
+          std::vector<shared::Grid> master_grids{original,original};
+          const std::vector<int> binding{13,47};
+          uint64_t revision=9;
+          shared::Request second=req; second.grid=1;
+          shared::Transaction tx;
+          if(changed) {
+            const size_t budget=size_t(count)*sizeof(int)*2;
+            assert(shared::stage_transaction(master_grids,binding,revision,{req,second},budget-1,tx)==shared::Result::OverBudget);
+            assert(tx.deltas.empty());
+            assert(shared::stage_transaction(master_grids,binding,revision,{second,req},budget,tx)==shared::Result::Staged);
+            assert(tx.deltas.size()==2 && tx.deltas[0].grid==0 && tx.deltas[1].grid==1);
+            assert(!shared::exchange_transaction(master_grids,{47,13},revision,tx));
+            assert(revision==9 && master_grids[0].ids==original.ids && master_grids[1].ids==original.ids);
+            uint64_t stale=revision+1;
+            assert(!shared::exchange_transaction(master_grids,binding,stale,tx));
+            for(int cycle=0;cycle<2;++cycle) {
+              assert(shared::exchange_transaction(master_grids,binding,revision,tx));
+              for(const auto &grid:master_grids)
+                for(int i=0;i<count;++i) assert(shared::value_at(grid,i)==expected[i]);
+              assert(shared::exchange_transaction(master_grids,binding,revision,tx));
+              for(const auto &grid:master_grids)
+                assert(grid.ids==original.ids && grid.uniform_id==original.uniform_id);
+            }
+            assert(shared::stage_transaction(master_grids,binding,revision,{req,req},budget,tx)==shared::Result::Invalid);
+            assert(shared::stage_transaction(master_grids,{13,13},revision,{req,second},budget,tx)==shared::Result::Invalid);
+          }
+          if(kind==2) {
+            shared::Request strict=req; strict.protection=shared::Protection::Refuse;
+            assert(shared::stage_grid(original,strict,size_t(count)*sizeof(int),delta)==shared::Result::Protected);
+          }
+          checked_sites+=size_t(count);
+          ++cases;
+        }
+      }
+    }
+  }
+  // An invalid second request may never publish the first staged grid.
+  std::vector<shared::Grid> live{{1,3,1,{}},{1,3,2,{}}};
+  const std::vector<int> binding{1,2};
+  shared::Command paint{0,9}, invalid{-1,4};
+  shared::Request a{0,2,&paint,1,nullptr,0}, b{1,2,&invalid,1,nullptr,0};
+  shared::Transaction tx;
+  assert(shared::stage_transaction(live,binding,1,{a,b},128,tx)==shared::Result::Invalid);
+  assert(tx.deltas.empty() && live[0].uniform_id==1 && live[1].uniform_id==2);
+  assert(shared::stage_transaction(live,binding,1,{a},128,tx)==shared::Result::Staged);
+  const auto saved=tx.deltas[0].replacement.uniform_id;
+  assert(shared::stage_transaction(live,binding,1,{a,b},128,tx)==shared::Result::Invalid);
+  assert(tx.deltas.size()==1 && tx.deltas[0].replacement.uniform_id==saved);
+  std::printf("FACESETS_T10_SHARED_TRANSACTION_PASS cases=%d sites=%zu\n",cases,checked_sites);
+}
+
 int main()
 {
+  test_t10_shared_transactions();
   test_t11_ccg_grain();
   test_t10_logical_category_resolver();
   test_t09_coarse_projection();
