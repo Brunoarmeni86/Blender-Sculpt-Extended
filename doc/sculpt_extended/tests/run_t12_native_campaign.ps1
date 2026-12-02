@@ -7,6 +7,7 @@ param(
     [ValidateRange(1,20)][int]$StressRepeats = 5,
     [ValidateRange(5,20)][int]$BenchmarkRepeats = 5,
     [switch]$Benchmark,
+    [string[]]$Suite = @(),
     [switch]$SkipWintab
 )
 $ErrorActionPreference = 'Stop'
@@ -50,7 +51,25 @@ if ($Mode -eq 'Full') {
     )
 }
 if ($Benchmark) { $cases += @{Name='11_ccg_ab'; Options=@{}; Benchmark=$true} }
-$manifest = [ordered]@{ source_head=$head; binary=$Exe; binary_sha256=$exeHash; fixture=$Fixture; fixture_sha256=$fixtureHash; mode=$Mode; benchmark=[bool]$Benchmark; planned=@($cases | ForEach-Object {$_.Name}); results=@(); complete=$false }
+function Select-T12CampaignCases {
+    param([array]$Available,[string[]]$Requested)
+    if (!$Requested -or $Requested.Count -eq 0) { return $Available }
+    $names = @()
+    foreach ($item in $Requested) {
+        $matchesForItem = @($Available | Where-Object {
+            $_.Name -eq $item -or ($item -match '^\d{2}$' -and $_.Name.StartsWith($item + '_'))
+        })
+        if ($matchesForItem.Count -ne 1) { throw "Unknown or unavailable suite: $item (check Mode and Benchmark)" }
+        if ($names -contains $matchesForItem[0].Name) { throw "Duplicate requested suite: $item" }
+        $names += $matchesForItem[0].Name
+    }
+    # Keep the canonical suite order, irrespective of argument order.
+    return @($Available | Where-Object { $names -contains $_.Name })
+}
+$allPlannedCount = $cases.Count
+$cases = @(Select-T12CampaignCases -Available $cases -Requested $Suite)
+if ($cases.Count -eq 0) { throw 'No requested suites' }
+$manifest = [ordered]@{ source_head=$head; binary=$Exe; binary_sha256=$exeHash; fixture=$Fixture; fixture_sha256=$fixtureHash; mode=$Mode; benchmark=[bool]$Benchmark; selection=@($Suite); subset=($cases.Count -ne $allPlannedCount); planned=@($cases | ForEach-Object {$_.Name}); results=@(); complete=$false }
 function Save-Manifest {
     $target = Join-Path $dir 'campaign.json'
     $temp = Join-Path $dir 'campaign.json.tmp'
@@ -78,7 +97,11 @@ foreach ($case in $cases) {
             $options = $case.Options
             & $launch @common @options -OutputDirectory (Join-Path $dir $case.Name)
         }
-        if ((Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash -ne $fixtureHash -or
+        $afterHead = (& git -C $repo rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0 -or !$afterHead -or $afterHead.Trim() -ne $head) { throw 'Source HEAD changed during suite' }
+        $afterDirty = @(& git -C $repo status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0 -or $afterDirty.Count -or
+            (Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash -ne $fixtureHash -or
             (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $exeHash) { throw 'Campaign input changed during suite' }
     } catch {
         $status = 'FAIL'

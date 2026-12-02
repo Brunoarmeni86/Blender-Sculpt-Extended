@@ -109,6 +109,33 @@ jobs:
             }
           }
           Write-Host T12_MANIFEST_REPLACE_PASS
+      - name: T12 targeted campaign selection regression
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t12_native_campaign.ps1').Path
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Campaign parse error' }
+          $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Select-T12CampaignCases'},$true)
+          if (!$fn) { throw 'Selection function missing' }
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $available = @(@{Name='01_smoke'},@{Name='05_protection'},@{Name='06_retained'},@{Name='08_history'},@{Name='09_shadow'})
+          $all = @(Select-T12CampaignCases -Available $available -Requested @())
+          if ($all.Count -ne 5) { throw 'Default campaign changed' }
+          $selected = @(Select-T12CampaignCases -Available $available -Requested @('09','05','08_history','06'))
+          if (($selected.Name -join ',') -ne '05_protection,06_retained,08_history,09_shadow') { throw 'Targeted suite order or count mismatch' }
+          foreach ($bad in @('00','11','5')) {
+            $rejected = $false
+            try { $null = Select-T12CampaignCases -Available $available -Requested @($bad) } catch { $rejected = $true }
+            if (!$rejected) { throw "Unavailable selection accepted: $bad" }
+          }
+          $duplicate = $false
+          try { $null = Select-T12CampaignCases -Available $available -Requested @('05','05_protection') } catch { $duplicate = $true }
+          if (!$duplicate) { throw 'Duplicate selection accepted' }
+          Write-Host T12_TARGETED_CAMPAIGN_SELECTION_PASS
       - name: PP10 Windows virtual memory self-test
         if: runner.os == 'Windows'
         shell: powershell

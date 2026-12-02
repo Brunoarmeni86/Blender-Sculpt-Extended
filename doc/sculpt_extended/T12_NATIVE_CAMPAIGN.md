@@ -34,3 +34,6 @@ The first cumulative build failed in sculpt_face_set.cc at the Cell Pick call to
 
 ### Native campaign report fix (2026-12-02)
 The feaf6f568f1f native build and installed startup succeeded. Windows PowerShell 5.1 marshals a null backup path in File.Replace as an invalid path; use an explicit same-directory backup. CI exercises the actual Save-Manifest function for initial publication and repeated replacement, checking both current and previous reports. This changes only the test runner and documentation/CI; the installed native binary need not be rebuilt when the matching source checkout is retained and a corrected runner is invoked as an untracked sibling. Never bypass source/binary hash validation.
+
+### Targeted retry of failing suites
+Both entrypoints accept -Suite as an optional array of exact suite names or two-digit prefixes, e.g. -Mode Full -Suite 05,06,08,09 (quote the prefixes: '05','06','08','09'). The runner validates selections, refuses duplicates/unavailable suites, preserves canonical order, and records the explicit selection and subset flag. Source HEAD/clean state and binary/fixture hashes are checked before and after each suite. A subset pass is not a full campaign pass. After targeted validation run all ten suites on the same installed binary without -Suite. CI exercises the actual selection function; no native retry claimed.

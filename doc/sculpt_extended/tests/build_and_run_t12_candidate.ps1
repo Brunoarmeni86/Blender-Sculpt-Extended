@@ -6,6 +6,7 @@ param(
     [string]$Fixture = '',
     [ValidateSet('Quick','Full')][string]$Mode = 'Full',
     [switch]$Benchmark,
+    [string[]]$Suite = @(),
     [switch]$SkipWintab,
     [switch]$BuildOnly
 )
@@ -70,7 +71,7 @@ try {
     $info.status = 'installed'
     Save-BuildStatus
     if (!$BuildOnly) {
-        & (Join-Path $PSScriptRoot 'run_t12_native_campaign.ps1') -Root $Root -Exe $exe -Fixture $Fixture -Mode $Mode -Benchmark:$Benchmark -SkipWintab:$SkipWintab
+        & (Join-Path $PSScriptRoot 'run_t12_native_campaign.ps1') -Root $Root -Exe $exe -Fixture $Fixture -Mode $Mode -Benchmark:$Benchmark -Suite $Suite -SkipWintab:$SkipWintab
         $info.status = 'requested_suites_pass'
     }
 } catch {

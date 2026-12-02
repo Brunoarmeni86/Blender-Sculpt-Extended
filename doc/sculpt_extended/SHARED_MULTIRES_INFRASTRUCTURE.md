@@ -132,3 +132,6 @@ User clarified that the target of this session is the shared data infrastructure
 
 ## Windows runner exit-code regression correction
 - CI 46911084291 Windows failed before manifest test: live Start-Process path returned 0 for an actual exit 7. Quiet mode passed. Replace live path with directly owned System.Diagnostics.Process, concurrent async pipe reads, UTF-8 per-stream log files and actual WaitForExit/ExitCode. CI existing exit 0/7 regression remains mandatory. Logs are line-oriented (not byte-identical to native streams); no runtime workstation verification yet. Legacy visibility flag uses std::getenv with existing cstdlib include.
+
+## Targeted native retry checkpoint
+- CI 46912638891 Windows reference passed with actual T12_NATIVE_EXIT_CODE_PASS and T12_MANIFEST_REPLACE_PASS; Linux reference, writer audit and UBSAN passed; remaining sanitizer jobs were still running at review. Add optional -Suite filter to build/campaign, exact names or two-digit prefixes, canonical order, explicit subset metadata, source recheck after each case. Windows CI validates positive and negative selection cases. First retry 05/06/08/09, then full 01–10 on unchanged binary. No new Sculpt behavior changes here. Leak triage still pending native evidence.
