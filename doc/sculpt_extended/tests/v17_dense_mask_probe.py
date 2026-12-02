@@ -275,21 +275,31 @@ def main():
                     def base_ids():
                         attr = bpy.context.object.data.attributes[".sculpt_face_set"]
                         return tuple(v.value for v in attr.data)
+                    from collections import Counter
                     current_base = base_ids()
-                    for mode in ("GROW", "SHRINK", "SMOOTH_BOUNDARY_HR"):
+                    modes = ("SHRINK", "SMOOTH_BOUNDARY_HR", "GROW")
+                    # Each operation starts from the same Box state. A Grow
+                    # of the dominant ID can consume the whole seed category.
+                    counts = Counter(v for v in current_base if v > 0)
+                    print("T09_L0_BASE_COUNTS", sorted(counts.items()), flush=True)
+                    for mode in modes:
                         label = "l0_boundary_" + mode.lower()
                         changed = False
-                        for active_id in sorted(set(current_base) - {0}):
+                        for active_id in sorted(counts, key=lambda v: (counts[v], -v)):
                             if active_id < 1:
                                 continue
+                            print("T09_L0_TRY", mode, active_id, flush=True)
+                            t = time.perf_counter()
                             try:
                                 result = bpy.ops.sculpt.face_set_edit(
                                     "EXEC_DEFAULT", True, mode=mode,
-                                    active_face_set=active_id, boundary_steps=1)
+                                    active_face_set=active_id, boundary_steps=1,
+                                    modify_hidden=False)
                             except RuntimeError as exc:
                                 if "Choose an unprotected Face Set represented at L0" in str(exc):
                                     continue
                                 raise
+                            elapsed = (time.perf_counter() - t) * 1000
                             finished(result, label)
                             after = snapshot(label.upper() + "_" + str(active_id), expected_level=0)
                             equal(l0_after, after, unchanged)
@@ -300,6 +310,8 @@ def main():
                                 continue
                             if after_base == current_base:
                                 raise RuntimeError(label + ": changed master without base")
+                            timings[label] = elapsed
+                            print(f"[V17_DENSE_TIME] {label} ms={elapsed:.3f} active_id={active_id}", flush=True)
                             timed(label + "_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                             equal(l0_after, snapshot(label.upper() + "_UNDONE", expected_level=0), keys)
                             if base_ids() != current_base:
@@ -308,7 +320,14 @@ def main():
                             equal(after, snapshot(label.upper() + "_REDONE", expected_level=0), keys)
                             if base_ids() != after_base:
                                 raise RuntimeError(label + ": base Redo differs")
-                            l0_after, current_base = after, after_base
+                            if mode != modes[-1]:
+                                timed(label + "_reset", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                                equal(l0_after, snapshot(label.upper() + "_RESET", expected_level=0), keys)
+                                if base_ids() != current_base:
+                                    raise RuntimeError(label + ": independent baseline reset differs")
+                            else:
+                                # Keep an actual edit for the final L7 roundtrip.
+                                l0_after, current_base = after, after_base
                             changed = True
                             break
                         if not changed:
