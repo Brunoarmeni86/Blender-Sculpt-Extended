@@ -87,3 +87,8 @@ User clarified that the target of this session is the shared data infrastructure
 
 ## T12.3-B native writer audit
 - 120 reviewed source anchors across 17 files; see T12_3_NATIVE_WRITER_AUDIT.md and machine-readable tests/t12_native_writer_inventory.json. Includes direct writers, synchronization, lifecycle, resize, Undo and topology. Lexical discovery script audits tracked source, not a proof of coverage. Existing reference Actions for 340da28b568b and 4eee0ec92838 both passed. Native hooks and caching remain disabled. Full-tree scan and alias review still required.
+
+## Compatibility and future development objectives (2026-12-02)
+- See [SHARED_MULTIRES_COMPATIBILITY_AND_FUTURE_GOALS.md](SHARED_MULTIRES_COMPATIBILITY_AND_FUTURE_GOALS.md) for the interoperability contract, directional .blend acceptance matrix, explicit standard export research, portable core/adapter boundaries, performance constraints and dependency map for the existing BSE roadmap (physical brushes, Quick Pose/Posed Symmetry, Shared Microgeometry, baking, Mesh Wrap, instances and Cycles).
+- Native storage and standard APIs are the default compatibility target; extended data may require explicit lossy conversion on a separate copy. Runtime registry must not require DNA changes. No cache authority before complete relevant writer coverage; CPU fallback required. Avoid global scans/copies/locks in the dab path.
+- Future features are enabled by shared infrastructure, not claimed delivered and not additional pre-port implementation requirements. Maintain the T12/T10/T11 sequence and native gates. Audit reference Action 46867165364 passed; this does not prove a native build or compatibility.
