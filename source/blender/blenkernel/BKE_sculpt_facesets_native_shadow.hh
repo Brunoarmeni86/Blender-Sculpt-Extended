@@ -3,6 +3,7 @@
 #include "BKE_multires_owner_registry.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_sculpt_facesets_shared_edit.hh"
+#include "BKE_sculpt_facesets_quad_edit_v18.hh"
 
 namespace blender::bke::facesets_native_shadow {
 namespace fs = facesets_shared;

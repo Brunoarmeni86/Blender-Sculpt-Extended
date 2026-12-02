@@ -342,40 +342,7 @@ try {
                     $output -match '\[T12_MASK_PREFLIGHT_FAULT\] result=FAIL') {
                     throw "Mask preflight fault evidence missing or changed persistent fingerprint; logs: $dir"
                 }
-                if ($output -notmatch '(?m)^\[T12_MASK_WRITER\] outcome=committed axes=[1357] owner=[1-9]\d* scope_payload=[1-9]\d* content=2 storage=[12] authoritative=0\r?
-                throw "Independent Face Set oracle missing PASS; logs: $dir"
-            }
-            if ($StressT09 -gt 0 -and $output -notmatch ('(?m)^T09_FACESET_STRESS_PASS ' + $StressT09 + '\s*$')) {
-                throw "Requested repeated stroke stress missing PASS; logs: $dir"
-            }
-            if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
-                throw "Requested sweep never became active; logs: $dir"
-            }
-        }
-        if ($CcgMemoryT11 -and ($samples -eq 0 -or $vmComplete -eq 0 -or
-            !(Test-Path -LiteralPath (Join-Path $dir 'cold_start.log')))) {
-            throw "CCG memory diagnostics incomplete; logs: $dir"
-        }
-        if ($CcgFullBatchT11) {
-            $routeTrace = Get-Content -LiteralPath (Join-Path $dir 'cold_start.log') -Raw
-            if ($routeTrace -notmatch 'event=CCG_EVAL_ROUTE_T11 route=FULL_BATCH faces=\d+ grids=6144 area=4225' -or
-                $routeTrace -match 'event=CCG_EVAL_ROUTE_T11 route=SCALAR faces=\d+ grids=6144 area=4225') {
-                throw "Full-batch CCG route not exercised for every L7 full evaluation; inspect fallback reason, not a valid batch result; logs: $dir"
-            }
-        }
-        if ($CcgOracleT11 -and !$output.Contains('T11_CCG_ORACLE_PASS')) {
-            throw "CCG normals/displacement oracle missing PASS; logs: $dir"
-        }
-        Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
-        if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
-    } else {
-        $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
-        Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
-    }
-} finally {
-    foreach ($name in $flags.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-}
- -or
+                if ($output -notmatch '(?m)^\[T12_MASK_WRITER\] outcome=committed axes=[1357] owner=[1-9]\d* scope_payload=[1-9]\d* content=2 storage=[12] authoritative=0\r?$' -or
                     $output -match '\[T12_MASK_WRITER\] outcome=(unknown|invalid)') {
                     throw "Mask writer pilot missing committed content or reported unknown/invalid; logs: $dir"
                 }

@@ -49,7 +49,14 @@ if ($Mode -eq 'Full') {
 if ($Benchmark) { $cases += @{Name='11_ccg_ab'; Options=@{}; Benchmark=$true} }
 $manifest = [ordered]@{ source_head=$head; binary=$Exe; binary_sha256=$exeHash; fixture=$Fixture; fixture_sha256=$fixtureHash; mode=$Mode; benchmark=[bool]$Benchmark; planned=@($cases | ForEach-Object {$_.Name}); results=@(); complete=$false }
 function Save-Manifest {
-    $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $dir 'campaign.json') -Encoding UTF8
+    $target = Join-Path $dir 'campaign.json'
+    $temp = Join-Path $dir 'campaign.json.tmp'
+    $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temp -Encoding UTF8
+    if (Test-Path -LiteralPath $target) {
+        [IO.File]::Replace($temp,$target,$null)
+    } else {
+        [IO.File]::Move($temp,$target)
+    }
 }
 Save-Manifest
 foreach ($case in $cases) {

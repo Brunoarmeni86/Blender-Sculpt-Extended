@@ -115,3 +115,6 @@ User clarified that the target of this session is the shared data infrastructure
 
 ## Native preflight fault gate
 - SharedT12 now injects a synthetic rejection after Mask source preflight and before any writable acquisition, then compares selected persistent descriptor/value fingerprints and scope stamp before running the normal write. Strict launcher requires PASS and rejects any FAIL. This is diagnostic only; it is not actual NaN injection, exhaustive descriptor validation, allocator fault injection or a rollback guarantee. Existing reference checks for NaN/Inf remain. Full campaign now has 10 isolated functional suites and optional CCG A/B. Native compile/run required.
+
+## Cumulative candidate audit — Windows launcher correction
+- CI 46870279778 and 46870536093 Windows failed in PowerShell parser before reference C++ execution. Linux reference, audit and completed sanitizers succeeded. Root cause: an escaped replacement expanded the regex end anchor/quote and duplicated the launcher tail. Restored from 1cae75787923 and reinserted strict Mask/Quad evidence gates literally. No gate removed. Added direct Quad edit header dependency; campaign manifest uses same-directory temporary file and atomic replacement. New CI must be green before native compilation. No native build executed.
