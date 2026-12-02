@@ -601,6 +601,9 @@ std::optional<ActiveElementInfo> active_element_info_get(ViewContext &vc, const 
 struct CursorGeometryInfo {
   float3 location = float3(0);
   float3 normal = float3(0);
+  /* Address of the actual CCG quad hit by this ray, not cached session state. */
+  std::optional<SubdivCCGCoord> grid_cell;
+  int grid_cell_level = 0;
 };
 
 /**
