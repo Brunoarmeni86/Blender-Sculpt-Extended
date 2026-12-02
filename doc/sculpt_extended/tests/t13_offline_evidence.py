@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+from t13_manifest_contract import ROLES
 
 GRID_COUNT = 6144
 SAMPLES = GRID_COUNT * 65 * 65
@@ -133,8 +134,7 @@ def validate_provenance(expected, actual):
     Logical roles prevent confusing the original dense probe with T13 probe.
     Caller supplies actual hash values from a separate artifact inspection.
     """
-    roles = {"binary", "fixture", "launcher", "dense_probe", "persistence_probe",
-             "campaign_runner"}
+    roles = ROLES
     for record in (expected, actual):
         require(type(record) is dict and set(record) == roles,
                 "missing or unexpected provenance role")
@@ -216,8 +216,7 @@ class OfflineEvidenceTests(unittest.TestCase):
             validate_snapshot(a)
 
     def test_probe_provenance(self):
-        roles = ("binary", "fixture", "launcher", "dense_probe",
-                 "persistence_probe", "campaign_runner")
+        roles = ROLES
         a = dict.fromkeys(roles, "a" * 64)
         b = dict(a, dense_probe="b" * 64)
         self.assertEqual(validate_provenance(a, b)["changed_roles"], ["dense_probe"])
