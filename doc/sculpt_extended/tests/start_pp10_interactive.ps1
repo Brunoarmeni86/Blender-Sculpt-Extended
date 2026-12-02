@@ -252,20 +252,7 @@ try {
             if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
                 throw "Independent Face Set oracle missing PASS; logs: $dir"
             }
-            if ($StressT09 -gt 0 -and $output -notmatch ('(?m)^T09_FACESET_STRESS_PASS ' + $StressT09 + '\s*
-                throw "Requested sweep never became active; logs: $dir"
-            }
-        }
-        Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
-        if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
-    } else {
-        $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
-        Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
-    }
-} finally {
-    foreach ($name in $flags.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-}
-)) {
+            if ($StressT09 -gt 0 -and $output -notmatch ('(?m)^T09_FACESET_STRESS_PASS ' + $StressT09 + '\s*$')) {
                 throw "Requested repeated stroke stress missing PASS; logs: $dir"
             }
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
