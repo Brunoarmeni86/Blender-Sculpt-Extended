@@ -797,6 +797,9 @@ def main():
                     # Never save the input fixture or create a layer.
                     # Keep this separate from the original history assertions.
                     prefs.undo_steps = 8
+                    native_publish = os.environ.get("BLENDER_MULTIRES_GEOMETRY_PROBE_T151") == "1"
+                    if native_publish and not bpy.ops.sculpt.multires_geometry_probe_t151.poll():
+                        raise RuntimeError("T15.1 native publication operator unavailable")
                     results = []
                     nongeometry = tuple(k for k in keys if k != "positions_hash")
                     def activate_geometry(asset, kind, size, strength):
@@ -823,16 +826,19 @@ def main():
                             raise RuntimeError("X symmetry readback failed")
 
                     def publish(label, before, edited, dx, dy):
-                        # Mask entry is the existing native keep-CCG boundary.
-                        # Zero strength is an attempted no-op, not an assumed
-                        # write-free operator. Native logs must establish the
-                        # publication, dirty flags and observation interval.
                         fingerprint(label + "_before_publish")
-                        mask = select_tool("builtin_brush.mask", "MASK", 12, 0.0)
-                        if mask.strength != 0.0:
-                            raise RuntimeError("Mask strength clamped above zero")
-                        print("T15_FOLLOWUP_PUBLISH_BEGIN", label, flush=True)
-                        timed(label + "_publish", lambda: shared_stroke(12, dx, dy, 8))
+                        if native_publish:
+                            # No extra stroke, mask writer or Undo transaction.
+                            print("T15_FOLLOWUP_PUBLISH_BEGIN", label, flush=True)
+                            timed(label + "_publish",
+                                  lambda: bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"))
+                        else:
+                            # Historical zero-strength Mask pilot, retained for A/B.
+                            mask = select_tool("builtin_brush.mask", "MASK", 12, 0.0)
+                            if mask.strength != 0.0:
+                                raise RuntimeError("Mask strength clamped above zero")
+                            print("T15_FOLLOWUP_PUBLISH_BEGIN", label, flush=True)
+                            timed(label + "_publish", lambda: shared_stroke(12, dx, dy, 8))
                         print("T15_FOLLOWUP_PUBLISH_END", label, flush=True)
                         fingerprint(label + "_after_publish")
                         after = snapshot(label + "_PUBLISHED")
@@ -843,7 +849,9 @@ def main():
                         record = dict(label=label, geometry_changed=(
                             before["positions_hash"] != edited["positions_hash"]),
                             edit_other_domains=drift, publish_changed_fields=changed,
-                            same_view=same_view, mask_strength=0.0,
+                            same_view=same_view,
+                            publish_mode="native_t151" if native_publish else "mask_zero",
+                            mask_strength=None if native_publish else 0.0,
                             hidden_samples=before["hidden_samples"],
                             retained_face_sets_present=before["retained_face_sets_present"])
                         results.append(record)
@@ -853,6 +861,10 @@ def main():
                             "release_acceptance": False
                         }, indent=2), encoding="utf-8")
                         print("T15_FOLLOWUP_RESULT", json.dumps(record, sort_keys=True), flush=True)
+                        if native_publish and not record["geometry_changed"]:
+                            raise RuntimeError(label + ": intended geometry edit missing")
+                        if native_publish and not same_view:
+                            raise RuntimeError(label + ": native publication changed owner/view")
                         if drift:
                             raise RuntimeError(label + ": geometry edit changed other domains")
                         if changed:
@@ -921,6 +933,19 @@ def main():
                         timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                         equal(undo_base, snapshot("J10_UNDONE"), keys)
                         geometry_case("J10", size=40, dx=-25, length=30)
+                    if native_publish:
+                        # Clean geometry must be rejected before the flush. No
+                        # synthetic dirty flags or layer setup in this test.
+                        negative_before = snapshot("T151_CLEAN_REJECT_BEFORE")
+                        fingerprint("T151_clean_reject_before")
+                        result = bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT")
+                        if result != {"CANCELLED"}:
+                            raise RuntimeError("T15.1 clean geometry should be rejected")
+                        fingerprint("T151_clean_reject_after")
+                        negative_after = snapshot("T151_CLEAN_REJECT_AFTER")
+                        equal(negative_before, negative_after, keys + (
+                            "shared_owner_epoch", "shared_view_epoch", "shared_owner_notifications"))
+                        print("T151_CLEAN_REJECTION_PASS", flush=True)
                     print("T15_FOLLOWUP_COMPLETE", followup, len(results), flush=True)
                 if t13_phase == "export":
                     t13_export()
