@@ -127,7 +127,8 @@ def verify(before: Observation, after: Observation, route: Route, result: Result
         if result is Result.APPLIED:
             if route is Route.MASK_FLUSH and Domain.MASK in dirty and not permitted:
                 errors.append("coarse mixed mask publication cannot succeed")
-            if route is Route.VISIBILITY_FLUSH and Domain.COORDS in dirty:
+            if (route is Route.VISIBILITY_FLUSH and Domain.HIDDEN in dirty and
+                    Domain.COORDS in dirty):
                 errors.append("visibility flush cannot succeed with pending coordinates")
             if published != permitted:
                 errors.append("successful flush lacks required publication evidence")
@@ -199,6 +200,9 @@ class ContractTests(unittest.TestCase):
     def test_visibility_deferred(self):
         self.check([self.c,self.h], [self.c,self.h], Route.VISIBILITY_FLUSH,
                    Result.DEFERRED)
+
+    def test_visibility_noop_with_pending_geometry(self):
+        self.check([self.c], [self.c], Route.VISIBILITY_FLUSH)
 
     def test_visibility_false_success(self):
         self.check([self.c,self.h], [self.c], Route.VISIBILITY_FLUSH,
