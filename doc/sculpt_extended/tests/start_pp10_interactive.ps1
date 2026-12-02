@@ -21,6 +21,7 @@ param(
     [switch]$ProtectionT09,
     [switch]$RoundtripT09,
     [switch]$CellPickT10,
+    [switch]$SharedT12,
     [switch]$RetainedProtectionT09,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
@@ -46,6 +47,9 @@ if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires De
 if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT09/StressT09 require DenseFaceSetSmoke' }
 if (($StressT09 -gt 0 -or $RoundtripT09) -and !$OracleT09) { throw 'StressT09/RoundtripT09 require the independent oracle' }
 if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'ProtectionT09 requires OracleT09 and FaceSetSafeWrites' }
+if ($SharedT12 -and (!$OracleT09 -or !$DenseFaceSetSmoke -or $ProtectionT09 -or $RetainedProtectionT09 -or $StressT09 -gt 0)) {
+    throw 'SharedT12 requires independent oracle and an isolated dense Face Set sequence'
+}
 if ($CellPickT10 -and $DenseSmoke -and (!$OracleT09 -or !$DenseFaceSetSmoke)) { throw 'Dense CellPickT10 requires OracleT09 and DenseFaceSetSmoke' }
 if ($RetainedProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites -or !$L0Master -or !$CoarseBoundaryT09)) {
     throw 'RetainedProtectionT09 requires OracleT09, FaceSetSafeWrites, L0Master and CoarseBoundaryT09'
@@ -72,6 +76,7 @@ $flags['T09_FACESET_PROTECTION_MATRIX'] = if ($ProtectionT09) { '1' } else { '0'
 $flags['T09_ALL_LEVEL_ROUNDTRIP'] = if ($RoundtripT09) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_CELL_PICK_T10'] = if ($CellPickT10) { '1' } else { '0' }
 $flags['T09_RETAINED_PROTECTION_MATRIX'] = if ($RetainedProtectionT09) { '1' } else { '0' }
+$flags['T12_SHARED_CHANNEL_MATRIX'] = if ($SharedT12) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -324,6 +329,9 @@ try {
             }
             if ($RoundtripT09 -and !$output.Contains('T09_ALL_LEVEL_ROUNDTRIP_PASS')) {
                 throw "Requested all-level roundtrip missing PASS; logs: $dir"
+            }
+            if ($SharedT12 -and !$output.Contains('T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5')) {
+                throw "Mixed sculpt/color/mask/category/visibility history missing PASS; logs: $dir"
             }
             if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
                 throw "Independent Face Set oracle missing PASS; logs: $dir"
