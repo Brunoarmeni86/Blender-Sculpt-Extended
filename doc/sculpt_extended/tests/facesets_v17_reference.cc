@@ -1292,7 +1292,6 @@ static void test_t123_t103_payload_shadow()
     const auto c2 = ledger.register_payload(Channel::Colors);
     assert(c1.payload && c2.payload && c1.payload != c2.payload);
     assert(ledger.record_committed(c1) && !ledger.current(c1) && ledger.current(c2));
-    assert(!ledger.record_committed(c1));
     std::vector<fs::Grid> grids = {{1, 5, 1, {}}, {1, 5, 2, {}}};
     const std::vector<int> binding = {101, 202};
     const fs::Command commands[] = {{1,3}, {0,0}, {0,0}, {0,0}};
@@ -1320,13 +1319,16 @@ static void test_t123_t103_payload_shadow()
       assert(d.changed_sites == 3 && d.replacement.ids[0] == 1 &&
              d.replacement.ids[1] == 3 && d.replacement.ids[4] == 3 &&
              d.replacement.ids[5] == 3 && d.replacement.ids[2] == 1);
+      assert(attempt(63,true,true,binding) == fs::Result::OverBudget);
+      assert(!shadow.current(ledger) && shadow.deltas().empty() && shadow.bytes() == 0);
+      assert(attempt(64,true,true,binding) == fs::Result::Staged);
       assert(ledger.record_committed(c2) && shadow.current(ledger));
       assert(ledger.record_committed(m) && !shadow.current(ledger));
     }
     assert(ledger.retire(a) && !ledger.current(a));
     const auto replacement = ledger.register_payload(Channel::FaceSets);
     assert(replacement.payload != a.payload && !ledger.current(a));
-    ledger.invalidate_unknown();
+    assert(!ledger.record_committed(a)); // Unknown actual commit: revoke coverage.
     assert(!ledger.current(replacement) && !ledger.covered(mp::quad_dependencies));
     assert(!shadow.current(ledger));
     ++cases;

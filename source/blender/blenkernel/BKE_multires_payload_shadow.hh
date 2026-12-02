@@ -75,7 +75,7 @@ class MutationLedger {
    * For atomic publication use a preflight/no-fail adapter in T12.4. */
   bool record_committed(Stamp stamp)
   {
-    if (!current(stamp)) { return false; }
+    if (!current(stamp)) { invalidate_unknown(); return false; }
     for (Stamp &s : slots_) {
       if (s.payload != stamp.payload) { continue; }
       if (s.generation == UINT64_MAX || !revisions_.notify(bit(s.channel))) {
@@ -143,6 +143,11 @@ class QuadShadow {
                    const std::vector<fs::Request> &requests,
                    size_t budget)
   {
+    /* A rejected restage must not leave an older proposal usable. */
+    staged_ = {};
+    stamp_ = {};
+    initial_ = {};
+    bytes_ = 0;
     if (!ledger.covered(quad_dependencies) || !ledger.current(stamp) ||
         stamp.channel != Channel::FaceSets || !orientation_proven || !protection_proven ||
         master_binding != observed_binding || live.empty() || live.front().version != 1) {
