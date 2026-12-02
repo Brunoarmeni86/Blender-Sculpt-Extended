@@ -254,6 +254,9 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   ccg_trace_lifecycle_t11("EVAL_BEGIN", subdiv_ccg);
   const bool full_batch = subdiv_ccg_eval_full_batch_v01(
       subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator);
+  bke::sculpt_cold_v01::event(
+      "CCG_EVAL_ROUTE_T11", "route=%s faces=%d grids=%d area=%d",
+      full_batch ? "FULL_BATCH" : "SCALAR", num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area);
   if (!full_batch) {
     const char *grain_env = std::getenv("BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11");
     const bool adaptive_grain = grain_env && grain_env[0] == '1' && grain_env[1] == '\0';
