@@ -19,6 +19,7 @@ param(
     [switch]$CoarseBoundaryT09,
     [switch]$OracleT09,
     [switch]$ProtectionT09,
+    [switch]$RoundtripT09,
     [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
@@ -39,7 +40,7 @@ if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, no
 if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT09 must be isolated from duplicated-layout and preview experiments' }
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
 if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT09/StressT09 require DenseFaceSetSmoke' }
-if ($StressT09 -gt 0 -and !$OracleT09) { throw 'StressT09 requires the independent oracle' }
+if (($StressT09 -gt 0 -or $RoundtripT09) -and !$OracleT09) { throw 'StressT09/RoundtripT09 require the independent oracle' }
 if ($ProtectionT09 -and (!$OracleT09 -or !$FaceSetSafeWrites)) { throw 'ProtectionT09 requires OracleT09 and FaceSetSafeWrites' }
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
@@ -56,6 +57,7 @@ $flags['T09_DENSE_FACESET_PROBE'] = if ($DenseFaceSetSmoke) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_FACESETS_ORACLE_T09'] = if ($OracleT09) { '1' } else { '0' }
 $flags['T09_FACESET_STRESS_REPEATS'] = [string]$StressT09
 $flags['T09_FACESET_PROTECTION_MATRIX'] = if ($ProtectionT09) { '1' } else { '0' }
+$flags['T09_ALL_LEVEL_ROUNDTRIP'] = if ($RoundtripT09) { '1' } else { '0' }
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -248,6 +250,9 @@ try {
             }
             if ($ProtectionT09 -and !$output.Contains('T09_PROTECTED_BOUNDARY_PASS')) {
                 throw "Requested protected-boundary matrix missing PASS; logs: $dir"
+            }
+            if ($RoundtripT09 -and !$output.Contains('T09_ALL_LEVEL_ROUNDTRIP_PASS')) {
+                throw "Requested all-level roundtrip missing PASS; logs: $dir"
             }
             if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
                 throw "Independent Face Set oracle missing PASS; logs: $dir"
