@@ -802,6 +802,7 @@ def main():
                         raise RuntimeError("T15.1 native publication operator unavailable")
                     results = []
                     nongeometry = tuple(k for k in keys if k != "positions_hash")
+                    clear_mask_hash = None
                     def activate_geometry(asset, kind, size, strength):
                         finished(bpy.ops.wm.tool_set_by_id(
                             name="builtin.brush", space_type="VIEW_3D"), "geometry tool")
@@ -853,6 +854,9 @@ def main():
                             publish_mode="native_t151" if native_publish else "mask_zero",
                             mask_strength=None if native_publish else 0.0,
                             hidden_samples=before["hidden_samples"],
+                            mask_nonzero=(clear_mask_hash is not None and
+                                          before["mask_hash"] != clear_mask_hash),
+                            symmetry_x=bool(bpy.context.active_object.data.use_mirror_x),
                             retained_face_sets_present=before["retained_face_sets_present"])
                         results.append(record)
                         (out / "t15_followup.json").write_text(json.dumps({
@@ -888,6 +892,7 @@ def main():
                     timed("t15_clear_mask", lambda: bpy.ops.paint.mask_flood_fill(
                         "EXEC_DEFAULT", True, mode="VALUE", value=0.0))
                     mirror_x(False)
+                    clear_mask_hash = snapshot("T152_CLEAR_MASK_REFERENCE")["mask_hash"]
                     geometry_case("J01A", size=35, length=50)
                     geometry_case("J01B", size=35, length=50)
                     geometry_case("J01C", size=35, length=50)
@@ -913,6 +918,7 @@ def main():
                         if not hidden_seed["hidden_samples"]:
                             raise RuntimeError("J08 did not populate Visibility")
                         geometry_case("J08", size=30, dx=-45, length=30)
+                        geometry_case("J08B", size=30, dx=-45, length=30)
                         timed("t15_show_again", lambda: bpy.ops.paint.hide_show_all(
                             "EXEC_DEFAULT", True, action="SHOW"))
                         select_tool("builtin_brush.mask", "MASK", 55, 0.35)
@@ -922,6 +928,19 @@ def main():
                         if before_mask["mask_hash"] == masked_seed["mask_hash"]:
                             raise RuntimeError("J09 did not populate Mask")
                         geometry_case("J09", size=70, dx=-25, length=60)
+                        geometry_case("J09B", size=70, dx=-25, length=60)
+                        # Simultaneously nontrivial Mask and Visibility. The
+                        # first publication may reseed after Hide; the next
+                        # must observe a real nonzero interval on this view.
+                        timed("t152_hide_with_mask", lambda: bpy.ops.paint.hide_show(
+                            "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                        combined = snapshot("J09_COMBINED_SEED")
+                        if not combined["hidden_samples"] or combined["mask_hash"] == clear_mask_hash:
+                            raise RuntimeError("J09 combined protection not populated")
+                        geometry_case("J09C", size=30, dx=-45, length=30)
+                        geometry_case("J09D", size=30, dx=-45, length=30)
+                        timed("t152_show_for_undo", lambda: bpy.ops.paint.hide_show_all(
+                            "EXEC_DEFAULT", True, action="SHOW"))
                         # Preserve the nontrivial domains; undo a genuine
                         # geometry edit before branching with a new stroke.
                         undo_base = snapshot("J10_UNDO_BASE")
@@ -933,6 +952,7 @@ def main():
                         timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                         equal(undo_base, snapshot("J10_UNDONE"), keys)
                         geometry_case("J10", size=40, dx=-25, length=30)
+                        geometry_case("J10B", size=40, dx=-25, length=30)
                     if native_publish:
                         # Clean geometry must be rejected before the flush. No
                         # synthetic dirty flags or layer setup in this test.
