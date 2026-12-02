@@ -2642,6 +2642,147 @@ static bool corner_storage_binding_valid(const MultiresModifierData &mmd)
   return true;
 }
 
+multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const Mesh &mesh)
+{
+  using namespace multires_owner;
+  using multires_changes::Channel;
+  Inventory result;
+  /* Do not create attributes or repair any descriptors in this audit. */
+  if (!corner_storage_binding_valid(mmd)) {
+    result.binding = Binding::Mismatch;
+  }
+  else if (mmd.sculpt_corner_ids) {
+    const auto reader = mesh.attributes().lookup<int>(corner_id_attribute, AttrDomain::Corner);
+    result.binding = Binding::Mismatch;
+    if (reader && mmd.sculpt_corner_ids_num == mesh.corners_num) {
+      const VArraySpan<int> ids(reader.varray);
+      if (ids.size() == mesh.corners_num &&
+          std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)) {
+        result.binding = Binding::Matched;
+      }
+    }
+  }
+  const int corners = mesh.corners_num;
+  const auto grid_sites = [](int level) -> uint64_t {
+    const int side = multires_domain::side(level);
+    return uint64_t(side)*side;
+  };
+  const auto record_displacement = [&](const MDisps &grid, int expected_level, bool allow_empty) {
+    if (allow_empty && !grid.disps && !grid.hidden && grid.totdisp == 0 &&
+        (grid.level == 0 || grid.level == expected_level)) {
+      result.add({Channel::Positions, Layout::Points, expected_level,
+                  grid_sites(expected_level), 0, false});
+      return;
+    }
+    const uint64_t sites = grid_sites(grid.level);
+    if (!sites || grid.level != expected_level || grid.totdisp < 0 ||
+        uint64_t(grid.totdisp) != sites) {
+      ++result.rejected;
+      return;
+    }
+    result.add({Channel::Positions, Layout::Points, grid.level, sites,
+                grid.disps ? sites*sizeof(float[3]) : 0, grid.disps != nullptr});
+    /* Layer hidden descriptors are counted if they exist; they are not
+     * implicitly treated as native base visibility. */
+    if (grid.hidden) {
+      result.add({Channel::Visibility, Layout::PointBits, grid.level, sites,
+                  (sites+7)/8, true});
+    }
+  };
+  if (mmd.totlvl < 0 || mmd.totlvl > 13) {
+    ++result.rejected;
+    return result;
+  }
+  if (const auto *base = static_cast<const MDisps *>(
+          CustomData_get_layer(&mesh.corner_data, CD_MDISPS))) {
+    for (int c=0; c<corners; ++c) {
+      record_displacement(base[c], mmd.totlvl, true);
+    }
+  }
+  if (const auto *masks = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK))) {
+    for (int c=0; c<corners; ++c) {
+      const auto &mask = masks[c];
+      if (!mask.data && mask.level == 0 && mmd.totlvl > 0) {
+        result.add({Channel::Masks, Layout::Points, mmd.totlvl, grid_sites(mmd.totlvl), 0, false});
+      }
+      else if (mask.level < 1 || mask.level > unsigned(mmd.totlvl)) {
+        ++result.rejected;
+      }
+      else {
+        const uint64_t sites = grid_sites(int(mask.level));
+        result.add({Channel::Masks, Layout::Points, int(mask.level), sites,
+                    mask.data ? sites*sizeof(float) : 0, mask.data != nullptr});
+      }
+    }
+  }
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.base_deltas) {
+      if (layer.base_verts_num != mesh.verts_num) { ++result.rejected; }
+      else {
+        const uint64_t sites = uint64_t(layer.base_verts_num);
+        result.add({Channel::Positions, Layout::Vertices, 0, sites,
+                    sites*sizeof(float[3]), true});
+      }
+    }
+    else if (layer.base_verts_num != 0) { ++result.rejected; }
+    if (!layer.disps) {
+      if (layer.grids_num != 0) { ++result.rejected; }
+      continue;
+    }
+    if (layer.grids_num != corners || layer.level != mmd.totlvl) {
+      ++result.rejected;
+      continue;
+    }
+    for (int c=0; c<corners; ++c) { record_displacement(layer.disps[c], layer.level, false); }
+  }
+  const auto record_color = [&](const MultiresColorGrid *grids, int count, int level) {
+    if (!grids) { if (count != 0) { ++result.rejected; } return; }
+    if (count != corners || level < 1 || level > mmd.totlvl) {
+      ++result.rejected;
+      return;
+    }
+    const uint64_t sites = grid_sites(level);
+    for (int c=0; c<corners; ++c) {
+      const auto &grid = grids[c];
+      if (!multires_domain::color_descriptor_valid(level, grid.level, grid.totcolor, grid.colors != nullptr)) {
+        ++result.rejected;
+        continue;
+      }
+      result.add({Channel::Colors, Layout::Points, level, sites,
+                  grid.colors ? sites*sizeof(float[4]) : 0, grid.colors != nullptr});
+    }
+  };
+  record_color(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num, mmd.sculpt_color_level);
+  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    record_color(attribute.grids, attribute.grids_num, attribute.level);
+  }
+  if (mmd.sculpt_face_set_grids) {
+    const int level = mmd.sculpt_face_set_level;
+    if (mmd.sculpt_face_set_grids_num != corners || level < 1 || level > mmd.totlvl) {
+      ++result.rejected;
+    }
+    else {
+      namespace quad = bke::facesets_quad_v18;
+      const int side = multires_domain::side(level);
+      for (int c=0; c<corners; ++c) {
+        const auto &grid = mmd.sculpt_face_set_grids[c];
+        if (grid.level != level ||
+            !quad::storage_descriptor_valid(grid.storage_version,
+                                           {side,grid.uniform_id,grid.ids,grid.totid})) {
+          ++result.rejected;
+          continue;
+        }
+        const uint64_t sites = quad::dense_storage_count(grid.storage_version, side);
+        result.add({Channel::FaceSets, grid.storage_version == 0 ? Layout::Points : Layout::Cells,
+                    level, sites, grid.ids ? sites*sizeof(int) : 0, grid.ids != nullptr});
+      }
+    }
+  }
+  else if (mmd.sculpt_face_set_grids_num != 0) { ++result.rejected; }
+  return result;
+}
+
 void initialize_layer_grids(MultiresModifierData &mmd, const int level, const int corners_num)
 {
   weight_hot_delta_cache_invalidate();
