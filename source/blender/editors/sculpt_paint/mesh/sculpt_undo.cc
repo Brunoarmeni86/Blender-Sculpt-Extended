@@ -2822,6 +2822,11 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
         Array<bool> modified_grids(subdiv_ccg.grids_num, false);
+        if (bke::multires_journal::runtime_enabled()) {
+          std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+          /* Even an already-published swap changes the observed coordinate frame. */
+          subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Unclassified);
+        }
         restore_position_grids(
             subdiv_ccg.positions, key, *step_data.position_step_storage, modified_grids);
 
