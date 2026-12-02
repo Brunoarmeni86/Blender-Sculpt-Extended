@@ -34,6 +34,7 @@ param(
     [switch]$SkipWintab,
     [switch]$CcgGrainT11,
     [switch]$CcgOracleT11,
+    [switch]$CcgMemoryT11,
     [switch]$CcgFullBatchT11,
     [string]$OutputDirectory = '',
     [string]$Fixture = ''
@@ -54,6 +55,8 @@ if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
 if ($CcgGrainT11 -and $CcgFullBatchT11) { throw 'Isolate CCG scalar grain and full-batch paths' }
 if ($CcgOracleT11 -and (!$DenseSmoke -or $DenseFaceSetSmoke)) { throw 'CcgOracleT11 requires isolated dense Mask/Hide suite' }
+if ($CcgMemoryT11 -and (!$DenseSmoke -or !$Profile -or $DenseFaceSetSmoke)) { throw 'CcgMemoryT11 requires isolated dense Mask/Hide with Profile' }
+if ($CcgMemoryT11 -and -not ('PP10.VmProbe' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'pp10_vm_probe.cs') }
 $dir = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $Root ('PP10_Interactive_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')) }
 if (Test-Path -LiteralPath $dir) { throw "Output directory already exists: $dir" }
 New-Item -ItemType Directory -Path $dir | Out-Null
@@ -117,7 +120,7 @@ $flags['BLENDER_PP10_SMEAR_PREPARED'] = $flags['BLENDER_PP09_V01']
 $flags['BLENDER_SCULPT_POLYPAINT_WORK_MB'] = [string]$WorkMB
 $flags['BLENDER_PP08_PROTECTION_PROBE'] = '0'
 $flags['PP08_REQUIRE_PROTECTION_HASH'] = '0'
-$flags['BLENDER_PP09_MEMORY_AUDIT'] = '0'
+$flags['BLENDER_PP09_MEMORY_AUDIT'] = if ($CcgMemoryT11) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11'] = if ($CcgGrainT11) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_CCG_ORACLE_T11'] = if ($CcgOracleT11) { '1' } else { '0' }
 $flags['BLENDER_MULTIRES_CCG_FULL_BATCH'] = if ($CcgFullBatchT11) { '1' } else { '0' }
@@ -220,7 +223,49 @@ try {
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dir 'source_provenance.json') -Encoding UTF8
         Write-Host "V17 L7 dense probe | logs: $dir"
         $startedUtc = [DateTime]::UtcNow
-        $p = Start-Process -FilePath $Exe -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $script + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        $processArgs = @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $script + '"'))
+        if (!$CcgMemoryT11) {
+            $p = Start-Process -FilePath $Exe -ArgumentList $processArgs -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        } else {
+            # Isolated diagnostics: do not use these durations as uninstrumented
+            # A/B timing results. Virtual allocation census is not device VRAM.
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $memoryCsv = Join-Path $dir 'memory_timeline.csv'
+            $vmPath = Join-Path $dir 'vm_timeline.jsonl'
+            'unix_ms,elapsed_ms,working_set_bytes,private_bytes' | Set-Content -LiteralPath $memoryCsv -Encoding ASCII
+            $samples = 0; $vmSamples = 0; $vmComplete = 0; $lastVmSample = 0
+            $peakWorking = [int64]0; $peakPrivate = [int64]0
+            $p = Start-Process -FilePath $Exe -ArgumentList $processArgs -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $null = $p.Handle
+            while (!$p.WaitForExit(500)) {
+                try {
+                    $p.Refresh()
+                    $peakWorking = [Math]::Max($peakWorking,[int64]$p.PeakWorkingSet64)
+                    $peakPrivate = [Math]::Max($peakPrivate,[int64]$p.PrivateMemorySize64)
+                    $samples++
+                    ('{0},{1},{2},{3}' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$clock.ElapsedMilliseconds,$p.WorkingSet64,$p.PrivateMemorySize64) | Add-Content -LiteralPath $memoryCsv -Encoding ASCII
+                } catch {}
+                if ($samples -gt 0 -and $samples % 4 -eq 1 -and $samples -ne $lastVmSample) {
+                    $lastVmSample = $samples; $vmSamples++
+                    $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    try {
+                        $census = [PP10.VmProbe]::Capture($p.Handle,[uint64]0)
+                        if ($census.complete) { $vmComplete++ }
+                        $record = [ordered]@{unix_ms=$stamp;elapsed_ms=$clock.ElapsedMilliseconds;census=$census}
+                    } catch {
+                        $record = [ordered]@{unix_ms=$stamp;elapsed_ms=$clock.ElapsedMilliseconds;error=$_.Exception.Message}
+                    }
+                    $record | ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath $vmPath -Encoding UTF8
+                }
+            }
+            $p.WaitForExit()
+            $clock.Stop()
+            [ordered]@{peak_working_set_sampled_bytes=$peakWorking;peak_private_sampled_bytes=$peakPrivate;
+                sample_count=$samples;interval_ms=500;wall_seconds=$clock.Elapsed.TotalSeconds;
+                vm_samples=$vmSamples;vm_complete=$vmComplete;exit_code=$p.ExitCode;
+                note='diagnostic only; overlapping memory domains; no VRAM or allocator stack attribution'} |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'memory.json') -Encoding UTF8
+        }
         # Preserve the native stack trace before reporting failure. Never copy a
         # stale crash report from a previous invocation or unrelated blend.
         if ($p.ExitCode -ne 0) {
@@ -288,6 +333,13 @@ try {
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
                 throw "Requested sweep never became active; logs: $dir"
             }
+        }
+        if ($CcgMemoryT11 -and ($samples -eq 0 -or $vmComplete -eq 0 -or
+            !(Test-Path -LiteralPath (Join-Path $dir 'cold_start.log')))) {
+            throw "CCG memory diagnostics incomplete; logs: $dir"
+        }
+        if ($CcgFullBatchT11 -and $output -notmatch '\[MULTIRES_CCG_FULL_BATCH_V01\] mode=BATCH') {
+            throw "Full-batch CCG route not exercised; inspect fallback reason, not a valid batch result; logs: $dir"
         }
         if ($CcgOracleT11 -and !$output.Contains('T11_CCG_ORACLE_PASS')) {
             throw "CCG normals/displacement oracle missing PASS; logs: $dir"
