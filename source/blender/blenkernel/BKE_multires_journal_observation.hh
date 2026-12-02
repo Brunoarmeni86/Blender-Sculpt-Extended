@@ -174,6 +174,9 @@ struct RuntimeObservation {
     }
     if (!observation.scope().valid()) {
       observation.attach_unknown(scope);
+      if (invalidations != 0) {
+        observation.invalidate();
+      }
     }
     else if (!(observation.scope() == scope)) {
       invalidate();
