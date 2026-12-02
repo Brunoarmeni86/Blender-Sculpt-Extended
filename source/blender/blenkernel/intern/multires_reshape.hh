@@ -404,6 +404,17 @@ bool multires_reshape_stage_native_grids(Mesh &mesh,
                                          Span<int> grids,
                                          MutableSpan<float3> staged);
 
+/* T15 raw-slot reconstruction audit, before displacement seam averaging.
+ * Hybrid uses staged selected grids and original excluded MDisps; full uses
+ * current native MDisps for every grid. Reports error against live CCG.
+ * Caller must establish stable native-base scope and quiescence. */
+bool multires_reshape_audit_reconstruction(Mesh &mesh,
+                                          SubdivCCG &ccg,
+                                          int top_level,
+                                          Span<int> grids,
+                                          Span<float3> staged,
+                                          bool hybrid);
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
