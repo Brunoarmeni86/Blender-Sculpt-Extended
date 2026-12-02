@@ -54,5 +54,59 @@ int main()
     m.add(Point{-large, 0, 0}, Point{large, 0, 0});
     assert(m.comparable() && std::isfinite(m.maximum()) && m.maximum() > double(large));
   }
-  std::puts("T15_RECONSTRUCTION_METRICS_REFERENCE_PASS cases=7");
+  {
+    SeamAudit audit;
+    const SeamMember members[] = {{0, true, zero, zero},
+                                  {1, false, Point{3, 4, 0}, zero}};
+    assert(audit.observe(members, 2));
+    assert(audit.groups == 1 && audit.mixed_groups == 1);
+    assert(audit.mixed_pairs.raw.maximum() == 5 && audit.mixed_pairs.live.maximum() == 0);
+    assert(audit.selected_pairs.raw.samples == 0 && audit.excluded_pairs.raw.samples == 0);
+  }
+  {
+    SeamAudit audit;
+    const SeamMember members[] = {{1, true, zero, zero},
+                                  {2, true, Point{1, 0, 0}, zero},
+                                  {3, false, Point{5, 0, 0}, zero},
+                                  {4, false, Point{6, 0, 0}, zero}};
+    assert(audit.observe(members, 4));
+    assert(audit.selected_pairs.raw.samples == 1 && audit.excluded_pairs.raw.samples == 1);
+    assert(audit.mixed_pairs.raw.samples == 4 && audit.mixed_pairs.raw.maximum() == 6);
+  }
+  {
+    SeamAudit audit;
+    const SeamMember members[] = {{0, true, zero, zero}, {0, false, zero, zero}};
+    assert(!audit.observe(members, 2) && audit.rejected_groups == 1);
+    assert(audit.groups == 0 && audit.mixed_pairs.raw.samples == 0);
+  }
+  {
+    SeamAudit audit;
+    const SeamMember single{};
+    assert(!audit.observe(&single, 1));
+    assert(!audit.observe(&single, SeamAudit::max_members + 1));
+    assert(!audit.observe(nullptr, 2));
+    assert(audit.groups == 0 && audit.rejected_groups == 3);
+  }
+  {
+    SeamAudit audit;
+    const SeamMember members[] = {
+        {1, false, zero, zero},
+        {2, false, Point{std::numeric_limits<float>::quiet_NaN(), 0, 0}, zero}};
+    assert(audit.observe(members, 2));
+    assert(audit.excluded_pairs.raw.nonfinite == 1);
+    assert(!audit.excluded_pairs.raw.comparable() && audit.excluded_pairs.live.comparable());
+  }
+  {
+    SeamAudit audit;
+    std::array<SeamMember, SeamAudit::max_members> members{};
+    for (int i = 0; i < SeamAudit::max_members; ++i) {
+      members[i].slot = uint64_t(i);
+      members[i].selected = true;
+      members[i].raw = Point{float(i), 0, 0};
+    }
+    assert(audit.observe(members.data(), SeamAudit::max_members));
+    assert(audit.selected_pairs.raw.samples == 2016);
+    assert(audit.selected_pairs.raw.maximum() == 63);
+  }
+  std::puts("T15_RECONSTRUCTION_METRICS_REFERENCE_PASS cases=13");
 }
