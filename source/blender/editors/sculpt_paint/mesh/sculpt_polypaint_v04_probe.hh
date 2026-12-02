@@ -2,6 +2,7 @@
 #pragma once
 #include "BKE_multires_polypaint_l0_v04d.hh"
 #include <chrono>
+#include <set>
 #include "MEM_guardedalloc.h"
 namespace blender::ed::sculpt_paint::color {
 inline bool color_v04_export(bContext *C,wmOperator *op){
@@ -125,8 +126,42 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
  if(ss.subdiv_ccg&&!ss.subdiv_ccg->grid_hidden.is_empty())for(int g=0;g<ss.subdiv_ccg->grids_num;g++)for(int j=0;j<ss.subdiv_ccg->grid_area;j++)if(ss.subdiv_ccg->grid_hidden[g][j]){std::fprintf(out,"%s%d",first_hidden?"":",",g*ss.subdiv_ccg->grid_area+j);first_hidden=false;++hidden_samples;}
  if(!ss.subdiv_ccg){const auto hide=*mesh.attributes().lookup_or_default<bool>(".hide_vert",bke::AttrDomain::Point,false);for(int i=0;i<mesh.verts_num;i++)if(hide[i]){std::fprintf(out,"%s%d",first_hidden?"":",",i);first_hidden=false;++hidden_samples;}}
  const auto ids=*mesh.attributes().lookup_or_default<int>(".sculpt_face_set",bke::AttrDomain::Face,1);
- for(int f=0;f<mesh.faces_num;f++){int id=ids[f];hash(face_hash,&id,sizeof(id));}
- if(bke::multires_layers::faceset_master_valid(*mmd,mesh.corners_num)){const int fs=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);for(int g=0;g<mesh.corners_num;g++)for(int j=0;j<fs*fs;j++){const auto &grid=mmd->sculpt_face_set_grids[g];int id=grid.ids?grid.ids[j]:grid.uniform_id;hash(face_hash,&id,sizeof(id));}}
+ const char *fs_audit_env=std::getenv("BLENDER_MULTIRES_FACESETS_ORACLE_T09");
+ const bool fs_audit=fs_audit_env&&std::strcmp(fs_audit_env,"1")==0;
+ const bool fs_valid=bke::multires_layers::faceset_master_valid(*mmd,mesh.corners_num);
+ const bool fs_present=mmd->sculpt_face_set_grids!=nullptr;
+ if(fs_audit&&fs_present&&!fs_valid){std::fclose(out);return false;}
+ uint64_t base_fs_hash=face_hash,retained_fs_hash=face_hash;
+ std::set<int> fs_categories;
+ bool fs_categories_truncated=false;
+ constexpr size_t fs_category_limit=4096;
+ const auto add_category=[&](const int id){
+  if(fs_categories.size()<fs_category_limit){fs_categories.insert(id);}
+  else if(fs_categories.find(id)==fs_categories.end()){fs_categories_truncated=true;}
+ };
+ for(int f=0;f<mesh.faces_num;f++){int id=ids[f];hash(face_hash,&id,sizeof(id));if(fs_audit)hash(base_fs_hash,&id,sizeof(id));}
+ if(fs_audit)std::fprintf(out,"],\"base_face_sets_hash\":\"%llu\",\"retained_face_sets_grid_hashes\":[",(unsigned long long)base_fs_hash);
+ uint64_t fs_samples=0,fs_dense_grids=0,fs_invalid_ids=0;
+ if(fs_valid){
+  const int fs=bke::subdiv::grid_size_from_level(mmd->sculpt_face_set_level);
+  for(int g=0;g<mesh.corners_num;g++){
+   const auto &grid=mmd->sculpt_face_set_grids[g];
+   uint64_t grid_hash=1469598103934665603ULL;
+   if(fs_audit){fs_dense_grids+=grid.ids!=nullptr;fs_samples+=uint64_t(fs)*fs;}
+   for(int j=0;j<fs*fs;j++){
+    int id=grid.ids?grid.ids[j]:grid.uniform_id;hash(face_hash,&id,sizeof(id));
+    if(fs_audit){hash(retained_fs_hash,&id,sizeof(id));hash(grid_hash,&id,sizeof(id));fs_invalid_ids+=id<=0;if(grid.ids||j==0)add_category(id);}
+   }
+   if(fs_audit)std::fprintf(out,"%s\"%llu\"",g?",":"",(unsigned long long)grid_hash);
+  }
+ }
+ if(fs_audit){
+  std::fprintf(out,"],\"retained_face_sets_hash\":\"%llu\",\"retained_face_sets_present\":%s,\"retained_face_sets_level\":%d,\"retained_face_sets_samples\":%llu,\"retained_face_sets_dense_grids\":%llu,\"retained_face_sets_invalid_ids\":%llu,\"retained_face_sets_categories_truncated\":%s,\"retained_face_sets_categories\":[",
+   (unsigned long long)retained_fs_hash,fs_present?"true":"false",int(mmd->sculpt_face_set_level),
+   (unsigned long long)fs_samples,(unsigned long long)fs_dense_grids,(unsigned long long)fs_invalid_ids,fs_categories_truncated?"true":"false");
+  bool first_id=true;for(const int id:fs_categories){std::fprintf(out,"%s%d",first_id?"":",",id);first_id=false;}
+  std::fprintf(out,"]");
+ }
  for(const MultiresSculptLayer &layer:mmd->sculpt_layers){hash(layer_hash,layer.name,sizeof(layer.name));hash(layer_hash,&layer.strength,sizeof(layer.strength));if(layer.base_deltas&&layer.base_verts_num>0)hash(layer_hash,layer.base_deltas,size_t(layer.base_verts_num)*sizeof(float[3]));if(layer.disps)for(int g=0;g<layer.grids_num;g++)if(layer.disps[g].disps&&layer.disps[g].totdisp>0)hash(layer_hash,layer.disps[g].disps,size_t(layer.disps[g].totdisp)*sizeof(float[3]));}
  const auto *hidden=static_cast<const MDisps*>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));const auto *masks=static_cast<const GridPaintMask*>(CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
  int full_mask_corners=0;
@@ -144,7 +179,8 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
   if(masks&&masks[g].data){const int ms=bke::subdiv::grid_size_from_level(masks[g].level);hash(protection_hash,masks[g].data,size_t(ms)*ms*sizeof(float));}
  }
  if(has_color){const auto base=*mesh.attributes().lookup<ColorGeometry4f>(mesh.active_color_attribute,bke::AttrDomain::Corner);for(int c=0;c<base.size();c++){const auto v=base[c];hash(base_color_hash,&v.r,sizeof(float)*4);}}
- std::fprintf(out,"],\"hidden_samples\":%llu,\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
+ if(!fs_audit)std::fprintf(out,"]");
+ std::fprintf(out,",\"hidden_samples\":%llu,\"hr_mask_full_corners\":%d,\"multires_displacement_payload_bytes\":%llu,\"multires_mask_payload_bytes\":%llu,\"multires_hidden_logical_bytes\":%llu,",
    (unsigned long long)hidden_samples,full_mask_corners,(unsigned long long)displacement_payload,(unsigned long long)persistent_mask_payload,
    (unsigned long long)hidden_logical_bytes);
  std::fprintf(out,"\"face_sets_hash\":\"%llu\",\"layer_hash\":\"%llu\",\"protection_hash\":\"%llu\",\"base_color_hash\":\"%llu\",\"mask\":[",(unsigned long long)face_hash,(unsigned long long)layer_hash,(unsigned long long)protection_hash,(unsigned long long)base_color_hash);
