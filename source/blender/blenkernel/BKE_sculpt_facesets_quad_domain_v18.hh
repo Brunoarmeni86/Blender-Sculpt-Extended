@@ -360,6 +360,51 @@ inline constexpr RegionSummary read_live_cell(const LogicalGridView view,
   return read_region(view, footprint(live_side, view.storage.side, x, y));
 }
 
+/* T10: explicit distinction between a real categorical result and a
+ * deterministic visual representative. Never use preview_id for mutation,
+ * Hide, Extract or automation when the complete logical footprint is mixed.
+ * The legacy preview anchor agrees with the shared v0 overlay at the same
+ * live grid cell; a true quad master reads the retained cells, not points.
+ * No storage conversion and no dependence on GPU triangle orientation. */
+struct CellCategory {
+  RegionSummary region{RegionKind::Invalid, 0};
+  int preview_id = 0;
+  constexpr int authoritative_id() const
+  {
+    return region.kind == RegionKind::Uniform ? region.id : 0;
+  }
+};
+
+inline constexpr CellCategory resolve_live_category(const int storage_version,
+                                                     const QuadGridView grid,
+                                                     const int live_side,
+                                                     const int x,
+                                                     const int y)
+{
+  if (!storage_descriptor_valid(storage_version, grid)) { return {}; }
+  const auto q = footprint(live_side, grid.side, x, y);
+  if (!q.valid()) { return {}; }
+  const GridDomain domain = decode_storage_domain(storage_version);
+  const RegionSummary region = read_region({domain, grid}, q);
+  if (region.kind == RegionKind::Invalid || region.kind == RegionKind::Empty) { return {}; }
+  const int width = domain == GridDomain::LegacyPoints ? grid.side : grid.side - 1;
+  const int anchor = grid.ids ? grid.ids[q.y * width + q.x] : grid.uniform_id;
+  if (anchor <= 0) { return {}; }
+  return {region, anchor};
+}
+
+namespace categorical_resolver_contract {
+constexpr int legacy_mixed[] = {2,3,2,2};
+constexpr int legacy_invalid[] = {2,3,0,2};
+constexpr int quad_mixed[] = {5,6,5,5};
+static_assert(resolve_live_category(0,{2,0,legacy_mixed,4},2,0,0).preview_id == 2);
+static_assert(resolve_live_category(0,{2,0,legacy_mixed,4},2,0,0).authoritative_id() == 0);
+static_assert(resolve_live_category(0,{2,0,legacy_invalid,4},2,0,0).preview_id == 0);
+static_assert(resolve_live_category(1,{3,0,quad_mixed,4},3,1,0).authoritative_id() == 6);
+static_assert(resolve_live_category(1,{3,0,quad_mixed,4},2,0,0).region.kind == RegionKind::Mixed);
+static_assert(resolve_live_category(2,{3,1,nullptr,0},2,0,0).preview_id == 0);
+}  // namespace categorical_resolver_contract
+
 inline constexpr RegionSummary read_base_polygon(const LogicalGridView *corners,
                                                   const int count)
 {
