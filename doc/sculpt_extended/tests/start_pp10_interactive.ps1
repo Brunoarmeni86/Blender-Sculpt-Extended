@@ -17,6 +17,8 @@ param(
     [switch]$L0Footprint,
     [switch]$L0Master,
     [switch]$CoarseBoundaryT09,
+    [switch]$OracleT09,
+    [ValidateRange(0,20)][int]$StressT09 = 0,
     [switch]$FaceSetSweep,
     [switch]$FaceSetIDFlush,
     [switch]$FaceSetSafeWrites,
@@ -32,6 +34,8 @@ $ErrorActionPreference = 'Stop'
 if ($NativeSmoke -and $DenseSmoke) { throw 'Choose NativeSmoke or DenseSmoke, not both' }
 if ($QuadSharedT09 -and ($QuadLayoutT09 -or $QuadPreview)) { throw 'QuadSharedT09 must be isolated from duplicated-layout and preview experiments' }
 if ($DenseFaceSetSmoke -and !$DenseSmoke) { throw 'DenseFaceSetSmoke requires DenseSmoke' }
+if (($OracleT09 -or $StressT09 -gt 0) -and !$DenseFaceSetSmoke) { throw 'OracleT09/StressT09 require DenseFaceSetSmoke' }
+if ($StressT09 -gt 0 -and !$OracleT09) { throw 'StressT09 requires the independent oracle' }
 if ($CoarseBoundaryT09 -and $DenseSmoke -and !$DenseFaceSetSmoke) { throw 'CoarseBoundaryT09 dense validation requires DenseFaceSetSmoke' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-pp10\blender.exe' }
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing executable: $Exe" }
@@ -41,6 +45,8 @@ $flags = [ordered]@{}
 # Process-local opt-in; the finally block restores the parent environment.
 $flags['BLENDER_TEST_SKIP_WINTAB'] = if ($SkipWintab) { '1' } else { '0' }
 $flags['T09_DENSE_FACESET_PROBE'] = if ($DenseFaceSetSmoke) { '1' } else { '0' }
+$flags['BLENDER_MULTIRES_FACESETS_ORACLE_T09'] = if ($OracleT09) { '1' } else { '0' }
+$flags['T09_FACESET_STRESS_REPEATS'] = [string]$StressT09
 $flags['BLENDER_SCULPT_POLYPAINT_V04'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_BLUR_V01'] = '1'
 $flags['BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE'] = '1'
@@ -217,6 +223,25 @@ try {
             }
             if ($CoarseBoundaryT09 -and !$output.Contains('T09_COARSE_BOUNDARY_UNDO_REDO_PASS')) {
                 throw "Coarse boundary regression missing retained master Undo/Redo roundtrip proof; logs: $dir"
+            }
+            if ($OracleT09 -and !$output.Contains('T09_INDEPENDENT_ORACLE_PASS')) {
+                throw "Independent Face Set oracle missing PASS; logs: $dir"
+            }
+            if ($StressT09 -gt 0 -and $output -notmatch ('(?m)^T09_FACESET_STRESS_PASS ' + $StressT09 + '\s*
+                throw "Requested sweep never became active; logs: $dir"
+            }
+        }
+        Write-Host "V17_DENSE_MASK_HIDE_PASS | original fixture unchanged | logs: $dir"
+        if ($DenseFaceSetSmoke) { Write-Host "T09_DENSE_FACESET_PASS | logs: $dir" }
+    } else {
+        $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
+        Write-Host "Blender PID $($p.Id) | $Mode | logs: $dir"
+    }
+} finally {
+    foreach ($name in $flags.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
+}
+)) {
+                throw "Requested repeated stroke stress missing PASS; logs: $dir"
             }
             if ($FaceSetSweep -and $output -notmatch 'route=HR[^\r\n]*sweep=1') {
                 throw "Requested sweep never became active; logs: $dir"
