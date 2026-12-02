@@ -702,13 +702,13 @@ def main():
                     brush.size = size
                     brush.strength = strength
                     return brush
-                def shared_stroke(size):
+                def shared_stroke(size, dx=0, dy=0, length=100):
                     obj = bpy.context.active_object
                     inv = obj.matrix_world.inverted()
                     dg = bpy.context.evaluated_depsgraph_get()
                     points = []
                     for i in range(12):
-                        mouse = (cx - 50 + 100*i/11, cy)
+                        mouse = (cx + dx - length/2 + length*i/11, cy + dy)
                         origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
                         direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(
                             region, rv3d, mouse)).normalized()
@@ -789,6 +789,139 @@ def main():
                     equal(history[i], snapshot("SHARED_REDO_%d" % i), keys)
                 print("T12_SHARED_STORAGE_INVENTORY_PASS", flush=True)
                 print("T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5", flush=True)
+                followup = os.environ.get("T15_FOLLOWUP_CASES", "")
+                if followup:
+                    if t13_phase or followup not in ("pilot", "full"):
+                        raise RuntimeError("Invalid isolated T15 followup profile")
+                    # Reuse the established mixed-history initialization.
+                    # Never save the input fixture or create a layer.
+                    # Keep this separate from the original history assertions.
+                    prefs.undo_steps = 8
+                    results = []
+                    nongeometry = tuple(k for k in keys if k != "positions_hash")
+                    def activate_geometry(asset, kind, size, strength):
+                        finished(bpy.ops.wm.tool_set_by_id(
+                            name="builtin.brush", space_type="VIEW_3D"), "geometry tool")
+                        finished(bpy.ops.brush.asset_activate(
+                            asset_library_type="ESSENTIALS",
+                            relative_asset_identifier=(
+                                "brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + asset)),
+                            asset)
+                        brush = bpy.context.tool_settings.sculpt.brush
+                        if not brush or brush.sculpt_brush_type != kind:
+                            raise RuntimeError("Unexpected geometry brush: " + kind)
+                        brush.size = size
+                        brush.strength = strength
+                        return brush
+
+                    def mirror_x(value):
+                        obj = bpy.context.active_object
+                        if not hasattr(obj.data, "use_mirror_x"):
+                            raise RuntimeError("Native X symmetry property unavailable")
+                        obj.data.use_mirror_x = value
+                        if bool(obj.data.use_mirror_x) != value:
+                            raise RuntimeError("X symmetry readback failed")
+
+                    def publish(label, before, edited, dx, dy):
+                        # Mask entry is the existing native keep-CCG boundary.
+                        # Zero strength is an attempted no-op, not an assumed
+                        # write-free operator. Native logs must establish the
+                        # publication, dirty flags and observation interval.
+                        fingerprint(label + "_before_publish")
+                        mask = select_tool("builtin_brush.mask", "MASK", 12, 0.0)
+                        if mask.strength != 0.0:
+                            raise RuntimeError("Mask strength clamped above zero")
+                        print("T15_FOLLOWUP_PUBLISH_BEGIN", label, flush=True)
+                        timed(label + "_publish", lambda: shared_stroke(12, dx, dy, 8))
+                        print("T15_FOLLOWUP_PUBLISH_END", label, flush=True)
+                        fingerprint(label + "_after_publish")
+                        after = snapshot(label + "_PUBLISHED")
+                        changed = [k for k in keys if edited[k] != after[k]]
+                        drift = [k for k in nongeometry if before[k] != edited[k]]
+                        same_view = all(before[k] == edited[k] == after[k] for k in
+                                        ("shared_owner_epoch", "shared_view_epoch"))
+                        record = dict(label=label, geometry_changed=(
+                            before["positions_hash"] != edited["positions_hash"]),
+                            edit_other_domains=drift, publish_changed_fields=changed,
+                            same_view=same_view, mask_strength=0.0,
+                            hidden_samples=before["hidden_samples"],
+                            retained_face_sets_present=before["retained_face_sets_present"])
+                        results.append(record)
+                        (out / "t15_followup.json").write_text(json.dumps({
+                            "profile": followup, "build_hash": bpy.app.build_hash.decode("ascii"),
+                            "records": results, "native_evidence_required": True,
+                            "release_acceptance": False
+                        }, indent=2), encoding="utf-8")
+                        print("T15_FOLLOWUP_RESULT", json.dumps(record, sort_keys=True), flush=True)
+                        if drift:
+                            raise RuntimeError(label + ": geometry edit changed other domains")
+                        if changed:
+                            raise RuntimeError(label + ": attempted publication changed live domains")
+                        return after
+
+                    def geometry_case(label, size=55, dx=0, dy=0, length=100,
+                                      asset="Draw", kind="DRAW", repeat=1):
+                        print("T15_FOLLOWUP_CASE_BEGIN", label, flush=True)
+                        before = snapshot(label + "_BEFORE")
+                        activate_geometry(asset, kind, size, 0.2)
+                        for i in range(repeat):
+                            timed(label + "_stroke_" + str(i),
+                                  lambda: shared_stroke(size, dx, dy, length))
+                        edited = snapshot(label + "_EDITED")
+                        publish(label, before, edited, dx, dy)
+                        print("T15_FOLLOWUP_CASE_END", label, flush=True)
+
+                    timed("t15_show_all", lambda: bpy.ops.paint.hide_show_all(
+                        "EXEC_DEFAULT", True, action="SHOW"))
+                    timed("t15_clear_mask", lambda: bpy.ops.paint.mask_flood_fill(
+                        "EXEC_DEFAULT", True, mode="VALUE", value=0.0))
+                    mirror_x(False)
+                    geometry_case("J01A", size=35, length=50)
+                    geometry_case("J01B", size=35, length=50)
+                    geometry_case("J01C", size=35, length=50)
+                    if followup == "full":
+                        geometry_case("J02", size=20, dx=-25, length=30)
+                        geometry_case("J03", size=150, length=100)
+                        geometry_case("J04", size=55, repeat=2)
+                        # Candidate seam-crossing path. Only native seam
+                        # evidence can establish which seams were exercised.
+                        geometry_case("J05", size=45, length=150)
+                        mirror_x(True)
+                        try:
+                            geometry_case("J06", size=40, dx=35, length=35)
+                        finally:
+                            mirror_x(False)
+                        geometry_case("J07A", size=55, asset="Smooth", kind="SMOOTH")
+                        geometry_case("J07B", size=55, asset="Clay Strips", kind="CLAY_STRIPS")
+                        # Restrict Hide to a right-side patch, sculpt on left.
+                        hide_patch = dict(box, xmin=int(cx+25), xmax=int(cx+70))
+                        timed("t15_hide_patch", lambda: bpy.ops.paint.hide_show(
+                            "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                        hidden_seed = snapshot("J08_SEED")
+                        if not hidden_seed["hidden_samples"]:
+                            raise RuntimeError("J08 did not populate Visibility")
+                        geometry_case("J08", size=30, dx=-45, length=30)
+                        timed("t15_show_again", lambda: bpy.ops.paint.hide_show_all(
+                            "EXEC_DEFAULT", True, action="SHOW"))
+                        select_tool("builtin_brush.mask", "MASK", 55, 0.35)
+                        before_mask = snapshot("J09_UNMASKED")
+                        timed("t15_mask_seed", lambda: shared_stroke(55, 0, 0, 50))
+                        masked_seed = snapshot("J09_SEED")
+                        if before_mask["mask_hash"] == masked_seed["mask_hash"]:
+                            raise RuntimeError("J09 did not populate Mask")
+                        geometry_case("J09", size=70, dx=-25, length=60)
+                        # Preserve the nontrivial domains; undo a genuine
+                        # geometry edit before branching with a new stroke.
+                        undo_base = snapshot("J10_UNDO_BASE")
+                        activate_geometry("Draw", "DRAW", 40, 0.2)
+                        timed("J10_pre_undo_stroke", lambda: shared_stroke(40, -35, 0, 30))
+                        undo_edit = snapshot("J10_UNDO_EDIT")
+                        if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                            raise RuntimeError("J10 pre-Undo stroke did not change geometry")
+                        timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(undo_base, snapshot("J10_UNDONE"), keys)
+                        geometry_case("J10", size=40, dx=-25, length=30)
+                    print("T15_FOLLOWUP_COMPLETE", followup, len(results), flush=True)
                 if t13_phase == "export":
                     t13_export()
             if oracle:
