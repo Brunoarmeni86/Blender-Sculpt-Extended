@@ -4,9 +4,12 @@ param(
     [string]$Exe = '',
     [string]$Fixture = '',
     [switch]$SkipWintab,
-    [switch]$NativeOnly
+    [switch]$NativeOnly,
+    [switch]$ExhaustiveT09,
+    [ValidateRange(1,20)][int]$StressRepeats = 5
 )
 $ErrorActionPreference = 'Stop'
+if ($NativeOnly -and $ExhaustiveT09) { throw 'ExhaustiveT09 requires dense suites' }
 if (!$Exe) { $Exe = Join-Path $Root 'install-polypaint-t09\blender.exe' }
 if (!$Fixture) { $Fixture = Join-Path $Root 'PP08_L7_FIXTURE.blend' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
@@ -27,9 +30,15 @@ $common = @{ Root=$Root; Exe=$Exe; Profile=$true; FaceSetsAudit=$true; SkipWinta
 & $launch @common -NativeSmoke
 if (!$NativeOnly) {
     # Establish a dense baseline before enabling new boundary/overlay flags.
-    & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture
-    # Test the cumulative legacy V17 path, isolated from the duplicated draw layout.
-    & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09
+    & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -OracleT09:$ExhaustiveT09
+    # Keep the already accepted cumulative fixture sequence isolated.
+    & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09 -OracleT09:$ExhaustiveT09
+    if ($ExhaustiveT09) {
+        # Separate stress from the seeded coarse boundary fixture.
+        & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -OracleT09 -StressT09 $StressRepeats
+        & $launch @common -DenseSmoke -DenseFaceSetSmoke -Fixture $Fixture -L0Master -CoarseBoundaryT09 -FaceSetSafeWrites -QuadSharedT09 -OracleT09 -ProtectionT09 -RoundtripT09
+        Write-Host 'T09_EXTENDED_NATIVE_MATRIX_PASS'
+    }
 }
 Write-Host 'T09_CANDIDATE_FUNCTIONAL_PASS (native suite, plus dense suites unless NativeOnly)'
 Write-Host 'Manual viewport quad/drag inspection, RC2-specific sparse Undo test and benchmark remain separate gates.'
