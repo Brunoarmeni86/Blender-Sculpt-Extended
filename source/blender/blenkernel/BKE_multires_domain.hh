@@ -51,7 +51,9 @@ static_assert(projected_point_index(3, 5, 1, 2) == 22);
 static_assert(projected_point_index(2, 4097, 1, 1) == 4097 * 4097 - 1);
 static_assert(projected_point_index(4, 7, 1, 1) == -1);
 static_assert(projected_point_index(5, 3, 0, 0) == -1);
-/* Validate materialized color grids and canonical sparse descriptors. */
+/* Native sparse color grids have either zero metadata or the reserved
+ * owner-level sample count (polypaint_stage_master). The null payload
+ * remains authoritative for allocation, never the reserved count. */
 inline constexpr bool color_descriptor_valid(const int owner_level,
                                              const int grid_level,
                                              const int samples,
@@ -62,7 +64,8 @@ inline constexpr bool color_descriptor_valid(const int owner_level,
     return false;
   }
   return materialized ? grid_level == owner_level && samples == n * n :
-                        samples == 0 && (grid_level == 0 || grid_level == owner_level);
+                        (samples == 0 && (grid_level == 0 || grid_level == owner_level)) ||
+                            (grid_level == owner_level && samples == n * n);
 }
 static_assert(color_descriptor_valid(7, 0, 0, false));
 static_assert(!color_descriptor_valid(7, 7, 0, true));

@@ -327,6 +327,9 @@ static void test_quad_domain_v18()
     assert(md::color_descriptor_valid(level, level, 0, false));
     assert(!md::color_descriptor_valid(level, level, n * n - 1, true));
     assert(!md::color_descriptor_valid(level, level + 1, n * n, true));
+    assert(md::color_descriptor_valid(level, level, n * n, false));
+    assert(!md::color_descriptor_valid(level, 0, n * n, false));
+    assert(!md::color_descriptor_valid(level, level, n * n - 1, false));
     assert(!md::color_descriptor_valid(level, level, 1, false));
     assert(!md::color_descriptor_valid(level, level + 1, 0, false));
   }
