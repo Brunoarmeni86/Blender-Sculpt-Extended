@@ -833,7 +833,31 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   sculpt_change_mark_grids(face_set_nodes, nodes, changes.face_set_grids);
   sculpt_change_mark_grids(color_nodes, nodes, changes.color_grids);
   changes.channel_revisions = pbvh.channel_revisions();
-  ss.multires_owner.observe(ss.multires_owner.view(), changes.channel_revisions);
+  const bool owner_observed = ss.multires_owner.observe(ss.multires_owner.view(), changes.channel_revisions);
+  if (bke::multires_journal::runtime_enabled()) {
+    std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+    /* The actual publication epoch has not been wired yet; 1 is an
+     * initial observation interval, never a proof of publication. */
+    const bke::multires_journal::Scope scope{ss.multires_owner.epoch(),
+                                            ss.multires_owner.view(),
+                                            1, ccg.level, ccg.grids_num, ccg.grid_area};
+    auto &audit = ccg.sculpt_journal_observation;
+    if (owner_observed) {
+      audit.bind_unknown(scope);
+    }
+    else {
+      audit.invalidate();
+    }
+    std::printf("[T15_JOURNAL_OBSERVATION] owner=%llu view=%llu interval=unbound "
+                "coverage=%d tracked=%llu untracked=%llu invalidations=%llu "
+                "coords_pending=%d exact_grids=%d pbvh_grids=%d authority=0\n",
+                static_cast<unsigned long long>(scope.owner),
+                static_cast<unsigned long long>(scope.view), int(audit.observation.coverage()),
+                static_cast<unsigned long long>(audit.tracked),
+                static_cast<unsigned long long>(audit.untracked),
+                static_cast<unsigned long long>(audit.invalidations), int(ccg.dirty.coords),
+                exact_candidate_grids, pbvh_candidate_grids);
+  }
   if (const char *audit = BLI_getenv("BLENDER_MULTIRES_SHARED_AUDIT");
       audit && audit[0] == '1' && audit[1] == '\0') {
     const auto &r = changes.channel_revisions.channel;
@@ -3381,6 +3405,11 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
   t15_trace.mark("rebind_evaluator");
 
+  if (bke::multires_journal::runtime_enabled()) {
+    std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+    ccg->sculpt_journal_observation.invalidate();
+  }
+
   /* Refresh the existing CCG in-place. Do not allocate another CCG and do
    * not destroy the Sculpt PBVH. */
   if (!BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr)) {
@@ -3819,6 +3848,10 @@ void multires_stitch_grids(Object *ob)
   }
   BLI_assert(bke::object::pbvh_get(*ob) &&
              bke::object::pbvh_get(*ob)->type() == bke::pbvh::Type::Grids);
+  if (bke::multires_journal::runtime_enabled()) {
+    std::lock_guard<std::mutex> lock(subdiv_ccg->sculpt_dirty_position_grids_mutex);
+    subdiv_ccg->sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
+  }
   BKE_subdiv_ccg_average_stitch_faces(*subdiv_ccg, IndexMask(subdiv_ccg->faces.size()));
 }
 
