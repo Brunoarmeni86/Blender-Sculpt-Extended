@@ -394,6 +394,16 @@ void multires_reshape_store_original_grids(MultiresReshapeContext *reshape_conte
 void multires_reshape_object_grids_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context);
 
+/* T15 shadow: exact-level native base candidate in caller-owned scratch.
+ * No writable CustomData, no allocation of persistent grids, no publication.
+ * Failure leaves scratch unspecified; discard it. Caller establishes native
+ * base eligibility, stable evaluator and quiescent positions. */
+bool multires_reshape_stage_native_grids(Mesh &mesh,
+                                         SubdivCCG &ccg,
+                                         int top_level,
+                                         Span<int> grids,
+                                         MutableSpan<float3> staged);
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
