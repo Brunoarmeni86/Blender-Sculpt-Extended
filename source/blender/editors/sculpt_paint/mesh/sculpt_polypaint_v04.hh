@@ -1024,7 +1024,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   if(paint)for(const auto &entry:paint_result.writes){const auto &v=entry.second.after;color_vert_set(faces,corner_verts,vert_faces,attribute.domain,entry.first,float4(v[0],v[1],v[2],v[3]),attribute.span);}
   else for(const auto &entry:result.writes){const auto &v=entry.second;color_vert_set(faces,corner_verts,vert_faces,attribute.domain,entry.first,float4(v[0],v[1],v[2],v[3]),attribute.span);}
   attribute.finish();
-  tree.tag_attribute_changed(support_nodes,name);
+  tree.tag_colors_changed(support_nodes,name);
  }
  const double publish_start=diagnostics?BLI_time_now_seconds():0.0;
  for(auto &entry:staged){
@@ -1065,7 +1065,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   });
   const char *dirty_env=std::getenv("BLENDER_PP07B_DIRTY_NODES_V01");
   const bool selective_dirty=paint&&!small_dab&&dirty_env&&std::strcmp(dirty_env,"1")==0;
-  if(external_grids.empty()&&!selective_dirty)tree.tag_attribute_changed(node_mask,name);
+  if(external_grids.empty()&&!selective_dirty)tree.tag_colors_changed(node_mask,name);
   else{
    IndexMaskMemory redraw_memory;
    const IndexMask candidates=external_grids.empty()?node_mask:bke::pbvh::all_leaf_nodes(tree,redraw_memory);
@@ -1073,7 +1073,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     for(const int grid:grid_nodes[n].grids())if(staged.contains(grid))return true;
     return false;
    },exec_mode::grain_size(1));
-   tree.tag_attribute_changed(redraw,name);
+   tree.tag_colors_changed(redraw,name);
    if(selective_dirty)pp07b_dirty_nodes+=redraw.size();
    if(polypaint_v04_diagnostics_enabled()){
     std::printf("[POLYPAINT_V04_REDRAW] mode=BOUNDARY nodes=%lld external_grids=%llu\n",
@@ -1081,7 +1081,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
    }
   }
  }
- else tree.tag_attribute_changed(node_mask,name);
+ else tree.tag_colors_changed(node_mask,name);
  const double redraw_end=diagnostics?BLI_time_now_seconds():0.0;
  if(polypaint_v04_diagnostics_enabled()){
   std::printf("[POLYPAINT_V04] level=%d master=%d brush=%d grids=%llu changed=%llu\n",int(mmd->sculptlvl),master_level,int(brush.sculpt_brush_type),(unsigned long long)staged.size(),(unsigned long long)changed_count);std::fflush(stdout);
