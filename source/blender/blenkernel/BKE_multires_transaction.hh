@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <vector>
 #include <algorithm>
+#include <type_traits>
+#include "BKE_multires_change_contract.hh"
 
 namespace blender::bke::multires_transaction {
 
@@ -56,6 +58,92 @@ class Plan {
     state_ = State::Published;
     return true;
   }
+};
+
+/* Multi-channel publication gate. Reuses Plan's checked arithmetic.
+ * No payload types are imposed: geometry vectors, float colors/masks,
+ * categorical IDs and bitmaps may have different owners and layouts.
+ * owner_epoch is a non-reused runtime binding supplied by the native owner.
+ * The owner must serialize stage/seal/publish and verify ordered topology,
+ * every descriptor and all external edits. Notification revisions alone
+ * are not sufficient proof of current data or persistent identity. */
+class ChannelPlan {
+  using Revisions = multires_changes::Revisions;
+  using Mask = multires_changes::ChannelMask;
+  using Channel = multires_changes::Channel;
+  Plan plan_;
+  uint64_t owner_epoch_;
+  Revisions initial_;
+  Mask writes_;
+  Mask reads_;
+  Mask prepared_ = 0;
+  bool current(uint64_t owner_epoch, const Revisions &revisions) const
+  {
+    return owner_epoch != 0 && owner_epoch == owner_epoch_ &&
+           initial_.matches(revisions, reads_ | writes_);
+  }
+
+ public:
+  ChannelPlan(size_t budget, uint64_t owner_epoch, const Revisions &initial,
+              Mask writes, Mask reads)
+      : plan_(budget), owner_epoch_(owner_epoch), initial_(initial),
+        writes_(writes), reads_(reads)
+  {
+    using namespace multires_changes;
+    if (!owner_epoch || !writes || !valid_mask(writes) || !valid_mask(reads) ||
+        initial.exhausted ||
+        ((writes & bit(Channel::Topology)) && writes != all_channels)) {
+      plan_.abort();
+    }
+  }
+  State state() const { return plan_.state(); }
+  size_t bytes() const { return plan_.bytes(); }
+  bool reserve(Channel channel, size_t count, size_t element_size)
+  {
+    if (!(writes_ & multires_changes::bit(channel)) ||
+        (prepared_ & multires_changes::bit(channel))) {
+      plan_.abort();
+      return false;
+    }
+    return plan_.reserve(count, element_size);
+  }
+  /* Validation includes even implicit/empty channels; no silent omitted
+   * channel on a topology transaction. May reserve zero-byte payloads. */
+  bool prepared(Channel channel, bool valid)
+  {
+    const Mask b = multires_changes::bit(channel);
+    if (plan_.state()!=State::Preparing) { return false; }
+    if (!valid || !(writes_ & b) || (prepared_ & b)) {
+      plan_.abort();
+      return false;
+    }
+    prepared_ |= b;
+    return true;
+  }
+  bool seal(uint64_t owner_epoch, const Revisions &revisions, bool external_validated)
+  {
+    return plan_.seal(external_validated && current(owner_epoch, revisions) &&
+                      prepared_ == writes_);
+  }
+  /* Only no-fail exchanges after validation, not a rollback mechanism.
+   * Check revision capacity BEFORE publishing any payload. A callback
+   * which allocates or mutates outside the declared set violates the
+   * contract even if it is marked noexcept. */
+  template<typename Publish> bool publish(uint64_t owner_epoch, Revisions &revisions,
+                                          Publish &&exchange_noexcept)
+  {
+    static_assert(std::is_nothrow_invocable_v<Publish>);
+    if (plan_.state()!=State::Ready) { return false; }
+    Revisions next = revisions;
+    if (!current(owner_epoch, revisions) || !next.notify(writes_)) {
+      plan_.abort();
+      return false;
+    }
+    exchange_noexcept();
+    revisions = next;
+    return plan_.mark_published();
+  }
+  bool abort() { return plan_.abort(); }
 };
 
 /* Sparse capture/dirty index set. Callers must bind indices to the current
