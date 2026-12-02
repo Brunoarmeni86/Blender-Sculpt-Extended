@@ -692,6 +692,9 @@ void Tree::tag_positions_changed(const IndexMask &node_mask)
   journal_nodes(bounds_dirty_, node_mask);
   journal_nodes(normals_dirty_, node_mask);
   journal_nodes(change_positions_, node_mask);
+  if (!node_mask.is_empty()) {
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Positions));
+  }
   if (this->draw_data) {
     this->draw_data->tag_positions_changed(node_mask);
   }
@@ -715,6 +718,11 @@ IndexMask Tree::changed_nodes(const ChangeType type, IndexMaskMemory &memory) co
   return {};
 }
 
+IndexMask Tree::changed_color_nodes(IndexMaskMemory &memory) const
+{
+  return IndexMask::from_bits(change_color_bits_, memory);
+}
+
 void Tree::clear_changes()
 {
   /* Vector::clear() keeps capacity, so repeated sculpt flushes do not scan PBVH-sized bitsets. */
@@ -723,6 +731,8 @@ void Tree::clear_changes()
   change_visibility_.clear();
   change_face_sets_.clear();
   change_topology_.clear();
+  change_color_bits_.fill(false);
+  /* Revision counters are never reset by consumption. */
 }
 
 void Tree::tag_visibility_changed(const IndexMask &node_mask)
@@ -730,6 +740,9 @@ void Tree::tag_visibility_changed(const IndexMask &node_mask)
   visibility_dirty_.resize(std::max(visibility_dirty_.size(), node_mask.min_array_size()), false);
   node_mask.set_bits(visibility_dirty_);
   journal_nodes(change_visibility_, node_mask);
+  if (!node_mask.is_empty()) {
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Visibility));
+  }
   if (this->draw_data) {
     this->draw_data->tag_visibility_changed(node_mask);
   }
@@ -738,6 +751,9 @@ void Tree::tag_visibility_changed(const IndexMask &node_mask)
 void Tree::tag_topology_changed(const IndexMask &node_mask)
 {
   journal_nodes(change_topology_, node_mask);
+  if (!node_mask.is_empty()) {
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Topology));
+  }
   if (this->draw_data) {
     this->draw_data->tag_topology_changed(node_mask);
   }
@@ -746,6 +762,9 @@ void Tree::tag_topology_changed(const IndexMask &node_mask)
 void Tree::tag_face_sets_changed(const IndexMask &node_mask)
 {
   journal_nodes(change_face_sets_, node_mask);
+  if (!node_mask.is_empty()) {
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::FaceSets));
+  }
   if (this->draw_data) {
     this->draw_data->tag_face_sets_changed(node_mask);
   }
@@ -754,6 +773,9 @@ void Tree::tag_face_sets_changed(const IndexMask &node_mask)
 void Tree::tag_masks_changed(const IndexMask &node_mask)
 {
   journal_nodes(change_masks_, node_mask);
+  if (!node_mask.is_empty()) {
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Masks));
+  }
   if (this->draw_data) {
     this->draw_data->tag_masks_changed(node_mask);
   }
@@ -764,6 +786,17 @@ void Tree::tag_attribute_changed(const IndexMask &node_mask, const StringRef att
   if (this->draw_data) {
     this->draw_data->tag_attribute_changed(node_mask, attribute_name);
   }
+}
+
+void Tree::tag_colors_changed(const IndexMask &node_mask, const StringRef attribute_name)
+{
+  if (!node_mask.is_empty()) {
+    change_color_bits_.resize(std::max(change_color_bits_.size(), node_mask.min_array_size()),
+                             false);
+    node_mask.set_bits(change_color_bits_);
+    channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Colors));
+  }
+  tag_attribute_changed(node_mask, attribute_name);
 }
 
 static bool tree_is_empty(const Tree &pbvh)
