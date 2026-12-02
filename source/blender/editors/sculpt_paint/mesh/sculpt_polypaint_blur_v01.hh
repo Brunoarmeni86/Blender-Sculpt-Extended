@@ -198,7 +198,7 @@ static void do_polypaint_blur_grids_v01(const Depsgraph &depsgraph,const Sculpt 
     MEM_SAFE_DELETE(grid.colors);grid.colors=stage->colors;stage->colors=nullptr;
     grid.level=mmd.sculpt_color_level;grid.totcolor=area;
   }
-  if (!staged.empty()) { tree.tag_attribute_changed(node_mask,attribute); }
+  if (!staged.empty()) { tree.tag_colors_changed(node_mask,attribute); }
   const double elapsed_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
   std::printf("[POLYPAINT_COLOR_LOCAL_V03] changed=%lld grids=%llu sampled=%llu total=%d groups=%llu ms=%.3f level=%d smear=%d\n",
       (long long)changed_samples,(unsigned long long)staged.size(),
