@@ -2120,6 +2120,10 @@ void BKE_sculptsession_free_pbvh(Object &object)
   blender::bke::sculpt_cold_v01::event("PBVH_FREE", "object=%p pbvh=%p boundary=%d islands=%d",
     static_cast<void *>(&object), static_cast<void *>(ss->pbvh.get()),
     int(bool(ss->boundary_info_cache)), int(bool(ss->topology_island_cache)));
+  if (ss->pbvh) {
+    ss->multires_owner.observe(ss->multires_owner.view(), ss->pbvh->channel_revisions());
+  }
+  ss->multires_owner.retire();
   ss->pbvh.reset();
   ss->edge_to_face_offsets = {};
   ss->edge_to_face_indices = {};
@@ -2907,10 +2911,34 @@ static std::unique_ptr<pbvh::Tree> build_pbvh_from_ccg(Object *ob, SubdivCCG &su
 
 namespace bke::object {
 
+/* Only original object/mesh IDs and modifier UID identify the owner. Never
+ * derive the owner epoch from an evaluated array or pointer address. */
+static void observe_multires_owner(Object &object, SculptSession &ss, const pbvh::Tree &tree)
+{
+  const auto *mesh = id_cast<const Mesh *>(object.data);
+  const auto *mmd = ss.multires_modifier ? ss.multires_modifier :
+                                         multires_layers::base_modifier(object);
+  auto &owner = ss.multires_owner;
+  if (!mesh || !mmd || ss.bm) {
+    owner.bind({});
+    return;
+  }
+  if (!owner.bind({object.id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid})) {
+    return;
+  }
+  if (!owner.view()) {
+    owner.attach(tree.channel_revisions());
+  }
+  else {
+    owner.observe(owner.view(), tree.channel_revisions());
+  }
+}
+
 pbvh::Tree &pbvh_ensure(Depsgraph &depsgraph, Object &object)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("paint.pbvh_ensure", &object);
   if (pbvh::Tree *pbvh = pbvh_get(object)) {
+    observe_multires_owner(object, *object.runtime->sculpt_session, *pbvh);
     blender::bke::sculpt_cold_v01::event("PBVH", "object=%p mode=HIT pbvh=%p", static_cast<void *>(&object), static_cast<void *>(pbvh));
     return *pbvh;
   }
@@ -2933,6 +2961,10 @@ pbvh::Tree &pbvh_ensure(Depsgraph &depsgraph, Object &object)
     }
   }
 
+  /* A rebuild always starts a fresh view, even if an allocator reuses its
+   * address. Preserve the session owner epoch for the same original data. */
+  ss.multires_owner.retire();
+  observe_multires_owner(object, ss, *ss.pbvh);
   blender::bke::sculpt_cold_v01::event("PBVH", "object=%p mode=BUILD pbvh=%p ccg=%p",
     static_cast<void *>(&object), static_cast<void *>(object::pbvh_get(object)),
     static_cast<void *>(ss.subdiv_ccg));
