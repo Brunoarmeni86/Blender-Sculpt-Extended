@@ -43,6 +43,7 @@ class Baseline {
  private:
   Scope scope_{};
   uint64_t count_ = 0;
+  bool finite_validated_ = false;
   std::unique_ptr<Position[]> positions_;
   std::unique_ptr<uint64_t[]> seam_writes_;
   std::atomic<bool> seam_trace_active_{false};
@@ -59,6 +60,14 @@ class Baseline {
   const Scope &scope() const { return scope_; }
   uint64_t count() const { return count_; }
   const Position &position(uint64_t index) const { return positions_[index]; }
+  /* The caller must pass the same contiguous, tightly packed 3-float grid
+   * layout. Equal bytes inherit the finite proof from the immutable capture. */
+  bool finite_grid_equal(int grid, const void *live, size_t bytes) const
+  {
+    return active() && finite_validated_ && grid >= 0 && grid < scope_.grids && live &&
+           bytes == size_t(scope_.area) * sizeof(Position) &&
+           std::memcmp(positions_.get() + uint64_t(grid) * scope_.area, live, bytes) == 0;
+  }
   /* Fast check for writers that must not take a lock on detached CCGs.
    * Availability and the bitmap itself are read only under the mutex. */
   bool seam_trace_active() const
@@ -99,11 +108,12 @@ class Baseline {
     seam_write_events_ = seam_mask_events_ = 0;
     scope_ = {};
     count_ = 0;
+    finite_validated_ = false;
   }
 
   template<typename Read>
   CaptureStatus capture(const Scope &scope, uint64_t count, const Read &read,
-                        bool trace_seams = false)
+                        bool trace_seams = false, bool validate_finite = false)
   {
     retire();
     if (!scope.valid() || count != uint64_t(scope.grids) * uint64_t(scope.area)) {
@@ -122,11 +132,15 @@ class Baseline {
       baseline_reserved.store(false, std::memory_order_release);
       return CaptureStatus::AllocationFailed;
     }
+    finite_validated_ = validate_finite;
     for (uint64_t i = 0; i < count; ++i) {
       const auto &p = read(i);
       for (int axis = 0; axis < 3; ++axis) {
         const float component = p[axis];
         std::memcpy(&positions_[i][axis], &component, sizeof(float));
+        if (validate_finite && !std::isfinite(component)) {
+          finite_validated_ = false;
+        }
       }
     }
     scope_ = scope;
