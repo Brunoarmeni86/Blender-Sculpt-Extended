@@ -125,7 +125,22 @@ class SparseWriteCoordinator {
     if (!epoch.owns_lock()) {
       return false;
     }
-    inspect(storage_);
+    inspect(std::as_const(storage_));
+    return true;
+  }
+
+  /* Same exclusive epoch for net comparison. On a busy interval leave
+   * output invalid; never reuse an earlier successful comparison. */
+  template<typename ReadGrid, typename Observer>
+  bool try_compare(const Scope &scope, const ReadGrid &read,
+                   const Observer &observe, PrewriteDelta &out)
+  {
+    out = {};
+    std::unique_lock<std::shared_mutex> epoch(epoch_mutex_, std::try_to_lock);
+    if (!epoch.owns_lock()) {
+      return false;
+    }
+    out = storage_.compare_captured(scope, read, observe);
     return true;
   }
 };
