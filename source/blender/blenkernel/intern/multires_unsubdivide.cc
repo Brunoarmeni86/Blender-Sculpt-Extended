@@ -1271,7 +1271,9 @@ int multiresModifier_rebuild_subdiv(Depsgraph *depsgraph,
 {
   Mesh *mesh = id_cast<Mesh *>(object->data);
 
-  multires_force_sculpt_rebuild(object);
+  if (!multires_force_sculpt_rebuild(object)) {
+    return 0;
+  }
 
   MultiresUnsubdivideContext unsubdiv_context{};
   MultiresReshapeContext reshape_context{};
