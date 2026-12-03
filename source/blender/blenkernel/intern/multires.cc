@@ -786,6 +786,36 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
   sculpt_change_mark_grids(position_nodes, nodes, candidates);
   const bool samples_available = ccg.sculpt_dirty_position_sample_flags.size() ==
                                  ccg.positions.size();
+  uint64_t missing_seam = 0, missing_boundary = 0, missing_zero_only = 0;
+  uint64_t missing_numeric = 0, missing_invalid = 0;
+  double missing_max_squared = 0.0;
+  const auto missing_observer = [&](uint64_t i, int grid, int offset,
+                                    bool finite, double squared) {
+    if (!seam_trace_enabled()) {
+      return;
+    }
+    const int x = offset % ccg.grid_size;
+    const int y = offset / ccg.grid_size;
+    const bool boundary = x == 0 || y == 0 || x == ccg.grid_size - 1 ||
+                          y == ccg.grid_size - 1;
+    const bool seam = baseline.seam_written(i);
+    missing_seam += seam;
+    missing_boundary += boundary;
+    missing_invalid += !finite;
+    missing_zero_only += finite && squared == 0.0;
+    missing_numeric += finite && squared > 0.0;
+    if (finite && squared > missing_max_squared) {
+      missing_max_squared = squared;
+    }
+    /* Aggregate all misses; only print a bounded number of exact addresses. */
+    if (missing_invalid + missing_zero_only + missing_numeric <= 128) {
+      std::printf("[T153_MISSING_SAMPLE] window=%llu index=%llu grid=%d x=%d y=%d "
+                  "boundary=%d seam_written=%d finite=%d distance=%.12g authority=0\n",
+                  static_cast<unsigned long long>(scope.publication),
+                  static_cast<unsigned long long>(i), grid, x, y, int(boundary),
+                  int(seam), int(finite), finite ? std::sqrt(squared) : 0.0);
+    }
+  };
   const auto result = compare_coverage(
       baseline.scope(), scope, baseline.count(), uint64_t(ccg.positions.size()),
       [&](uint64_t i) -> const Baseline::Position & { return baseline.position(i); },
@@ -793,7 +823,25 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
       [&](int g) { return bool(journal[g]); },
       [&](int g) { return bool(candidates[g]); },
       [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
-      samples_available);
+      samples_available, baseline_budget, missing_observer);
+  if (seam_trace_enabled()) {
+    std::printf("[T153_SEAM_ORACLE] window=%llu trace_available=%d "
+                "seam_position_events=%llu seam_mask_events=%llu "
+                "missing_samples=%llu missing_seam_written=%llu missing_boundary=%llu "
+                "missing_zero_only=%llu missing_numeric=%llu missing_invalid=%llu "
+                "missing_max=%.12g authority=0\n",
+                static_cast<unsigned long long>(scope.publication),
+                int(baseline.seam_trace_available()),
+                static_cast<unsigned long long>(baseline.seam_write_events()),
+                static_cast<unsigned long long>(baseline.seam_mask_events()),
+                static_cast<unsigned long long>(result.missing_samples),
+                static_cast<unsigned long long>(missing_seam),
+                static_cast<unsigned long long>(missing_boundary),
+                static_cast<unsigned long long>(missing_zero_only),
+                static_cast<unsigned long long>(missing_numeric),
+                static_cast<unsigned long long>(missing_invalid),
+                std::sqrt(missing_max_squared));
+  }
   std::printf("[T15_JOURNAL_COVERAGE] window=%llu status=%d reason=%d "
               "samples=%llu changed_samples=%llu changed_grids=%llu missing_grids=%llu "
               "missing_pbvh=%llu missing_samples=%llu outside_pbvh=%llu extra_grids=%llu "
@@ -830,7 +878,8 @@ static void multires_journal_capture_baseline(const SculptSession &ss, const Sub
                     bke::multires_owner::allocate_epoch(), ccg.level, ccg.grids_num, ccg.grid_area};
   const auto result = ccg.sculpt_journal_baseline.capture(
       scope, uint64_t(ccg.positions.size()),
-      [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; });
+      [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; },
+      seam_trace_enabled());
   std::printf("[T15_JOURNAL_BASELINE] window=%llu status=%d samples=%llu authority=0\n",
               static_cast<unsigned long long>(scope.publication), int(result),
               static_cast<unsigned long long>(ccg.sculpt_journal_baseline.count()));
