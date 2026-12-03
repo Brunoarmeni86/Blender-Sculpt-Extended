@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "BLI_time.h"
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
@@ -1380,7 +1381,7 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
                                  const int grid_element_a,
                                  const int grid_element_b)
 {
-  const bool trace = bke::multires_journal::seam_trace_enabled();
+  const bool trace = subdiv_ccg.sculpt_journal_baseline.seam_trace_active();
   float3 before_a, before_b;
   float mask_a = 0.0f, mask_b = 0.0f;
   if (trace) {
@@ -1446,7 +1447,7 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
                                      const int destination,
                                      const GridElementAccumulator &accumulator)
 {
-  const bool trace = bke::multires_journal::seam_trace_enabled();
+  const bool trace = subdiv_ccg.sculpt_journal_baseline.seam_trace_active();
   float3 before;
   float before_mask = 0.0f;
   if (trace) {
