@@ -1769,15 +1769,19 @@ Mesh *BKE_mesh_from_object(Object *ob)
   return nullptr;
 }
 
-void BKE_mesh_assign_object(Main *bmain, Object *ob, Mesh *mesh)
+bool BKE_mesh_assign_object(Main *bmain, Object *ob, Mesh *mesh)
 {
   ID *old = nullptr;
 
   if (ob == nullptr) {
-    return;
+    return false;
   }
 
-  multires_force_sculpt_rebuild(ob);
+  /* Keep the old mesh and its user counts until pending CCG data has
+   * been published and the old PBVH has been safely released. */
+  if (!multires_force_sculpt_rebuild(ob)) {
+    return false;
+  }
 
   if (ob->type == OB_MESH) {
     old = ob->data;
@@ -1791,6 +1795,7 @@ void BKE_mesh_assign_object(Main *bmain, Object *ob, Mesh *mesh)
   BKE_object_materials_sync_length(bmain, ob, id_cast<ID *>(mesh));
 
   BKE_modifiers_test_object(ob);
+  return true;
 }
 
 void BKE_mesh_material_index_remove(Mesh *mesh, short index)
