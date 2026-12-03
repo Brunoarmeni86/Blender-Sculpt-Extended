@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "BKE_multires_region_transaction.hh"
+#include <cstdio>
+#include <cstdlib>
+
+using namespace blender::bke::multires_journal;
+static void check(bool b) { if (!b) std::abort(); }
+
+struct Fixture {
+  GridTriple grids[3][2] = {{{1,2,3},{4,5,6}},{{7,8,9},{10,11,12}},{{13,14,15},{16,17,18}}};
+  GridTriple original[3][2];
+  GridTriple replacement[2]{};
+  const int selected[2]={2,0};
+  int binding=1, revision=3, publishes=0, restores=0;
+  bool replaced=false;
+  RegionTransaction tx;
+  Fixture() {
+    std::memcpy(original,grids,sizeof(grids));
+    check(tx.prepare(3,1,2,selected,2,4,
+          [&](int g){return GridPayloadView{grids[g],1,2};},
+          [](uint64_t i,int a){return float(100+i*3+a);}));
+  }
+  GridTriple *destination(int g) { return replaced && g==0 ? replacement : grids[g]; }
+  bool install(bool result) {
+    ++publishes;
+    check(grids[2][0][0]==100 && grids[0][0][0]==106);
+    binding=2; ++revision;
+    return result;
+  }
+  bool restore(bool result) {
+    ++restores;
+    check(std::memcmp(original,grids,sizeof(grids))==0);
+    binding=1; ++revision;
+    return result;
+  }
+  template<typename Publish,typename Restore>
+  RegionCommitResult commit(const Publish &p,const Restore &r,bool inject=false) {
+    return tx.commit_with_publication([&](int g){return destination(g);},p,r,inject);
+  }
+  bool unchanged() { return std::memcmp(original,grids,sizeof(grids))==0; }
+};
+
+int main()
+{
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Committed);
+    check(f.binding==2 && f.publishes==1 && f.restores==0 && f.revision==4);
+    check(std::memcmp(f.original[1],f.grids[1],sizeof(f.grids[1]))==0);
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},[&]{return f.restore(true);})==
+          RegionCommitResult::RolledBack);
+    check(f.unchanged() && f.binding==1 && f.revision==5);
+    check(f.publishes==1 && f.restores==1);
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Refused);
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{++f.publishes;return false;},[&]{return f.restore(true);})==
+          RegionCommitResult::RolledBack);
+    check(f.unchanged() && f.binding==1 && f.restores==1);
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},[&]{return f.restore(false);})==
+          RegionCommitResult::Fatal);
+    check(f.unchanged());
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{f.install(true);f.grids[0][0][0]=42;return true;},
+                   [&]{return f.restore(true);})==RegionCommitResult::RolledBack);
+    check(f.unchanged() && f.binding==1);
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);},true)==
+          RegionCommitResult::RolledBack);
+    check(f.unchanged() && f.publishes==0 && f.restores==0);
+  }
+  {
+    Fixture f;
+    f.replaced=true;
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Refused);
+    check(f.unchanged() && f.publishes==0 && f.restores==0);
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{f.install(false);f.replaced=true;return false;},
+                   [&]{return f.restore(true);})==RegionCommitResult::Fatal);
+    check(f.restores==0 && f.binding==2); /* no unsafe pointer rollback */
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},[&]{
+      f.restore(true);f.grids[0][0][0]=42;return true;
+    })==RegionCommitResult::Fatal);
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=9");
+}
