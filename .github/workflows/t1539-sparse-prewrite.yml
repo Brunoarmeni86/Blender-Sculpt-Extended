@@ -25,3 +25,26 @@ jobs:
           /tmp/equal
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1535_region_transaction_test.cc -o /tmp/transaction
           /tmp/transaction
+      - name: Post-copy publication transaction
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
+          /tmp/publication
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Python comparators and validation
+        run: |
+          python -m pip install numpy==2.2.6
+          python doc/sculpt_extended/tests/audit03_surface_compare.py --self-test
+          python doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
+          python doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py --self-test
+          python -m py_compile doc/sculpt_extended/tests/v17_dense_mask_probe.py
+      - name: Parse consolidated native launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t153_audit04.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; exit 1 }
+          Write-Host 'AUDIT04_POWERSHELL_PARSE_PASS'
