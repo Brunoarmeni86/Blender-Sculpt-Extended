@@ -6,7 +6,7 @@ param(
     [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
     [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
-    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault')]
+    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault')]
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save')
 )
 $ErrorActionPreference = 'Stop'
@@ -74,7 +74,7 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SURFACE_AUDIT03'] = '1'
     $f['T153_AUDIT03_MODE'] = $Mode
     $f['T153_AUDIT03_NATIVE_RAY'] = $(if ($NativeRay) {'1'} else {'0'})
-    $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage','savefault')) {'1'} else {'0'})
+    $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage','savefault','undofault')) {'1'} else {'0'})
     $f['T153_AUDIT03_RAW_DIR'] = Join-Path $raw $Name
     $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
@@ -130,6 +130,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             'repeat' {'AUDIT03_REPEAT_COMPLETE'}
             'save' {'AUDIT03_SAVE_CAPTURE_COMPLETE'}
             'savefault' {'AUDIT04_SAVEFAULT_COMPLETE'}
+            'undofault' {'AUDIT04_UNDOFAULT_COMPLETE'}
             'reopen' {'T1536_REOPEN_COMPLETE'}
             default {'T15_FOLLOWUP_COMPLETE'}
         }
@@ -218,6 +219,9 @@ try {
             'savefault' {
                 Invoke-Phase 'SAVEFAULT' 'savefault' 'OFF' 0 $true $true
                 Invoke-Phase 'SAVEFAULT_CONTROL' 'savefault' 'OFF' 0 $true $true
+            }
+            'undofault' {
+                Invoke-Phase 'UNDOFAULT' 'undofault' 'OFF' 0 $true $true
             }
         }
     }
