@@ -4350,7 +4350,7 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
     }
   }
   if (extended) {
-    std::printf("[T1538_PUBLICATION] result=%d rebound=%d injected=%d restored=%d\\n",
+    std::printf("[T1538_PUBLICATION] result=%d rebound=%d injected=%d restored=%d\n",
                 int(result), int(out.evaluator_rebound), int(inject_rebind),
                 int(result == RegionCommitResult::RolledBack &&
                     subdiv->displacement_evaluator == previous_evaluator && binding_valid()));
