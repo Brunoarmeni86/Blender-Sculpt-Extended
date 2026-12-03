@@ -294,6 +294,12 @@ static wmOperatorStatus screen_render_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
+  if (!ED_editors_flush_edits_checked(mainp, true, false).success) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot render: Multires sculpt publication failed");
+    return OPERATOR_CANCELLED;
+  }
+
   re = RE_NewSceneRender(scene);
 
   G.is_break = false;
@@ -1006,8 +1012,13 @@ static wmOperatorStatus screen_render_invoke(bContext *C, wmOperator *op, const 
   /* handle UI stuff */
   WM_cursor_wait(true);
 
-  /* flush sculpt and editmode changes */
-  ED_editors_flush_edits_ex(bmain, true, false);
+  /* Refuse before opening a result area or allocating the render job. */
+  if (!ED_editors_flush_edits_checked(bmain, true, false).success) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot render: Multires sculpt publication failed");
+    WM_cursor_wait(false);
+    return OPERATOR_CANCELLED;
+  }
 
   /* store spare
    * get view3d layer, local layer, make this nice API call to render
