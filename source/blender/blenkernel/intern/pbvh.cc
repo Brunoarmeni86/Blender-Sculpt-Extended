@@ -1425,7 +1425,7 @@ bool multires_seam_producer_supported(const Object &object, const Tree &pbvh)
          !mesh.id.override_library && !mesh.key && mmd.sculpt_layers.is_empty() &&
          !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
          !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
-         !CustomData_external_test(&mesh.corner_data, CD_MDISPS) &&
+         !CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS) &&
          ccg.subdiv && ccg.level > 0 && ccg.level <= 13 &&
          ccg.level == mmd.totlvl && ccg.level == mmd.sculptlvl &&
          ccg.grids_num > 0 && ccg.grids_num == mesh.corners_num &&
