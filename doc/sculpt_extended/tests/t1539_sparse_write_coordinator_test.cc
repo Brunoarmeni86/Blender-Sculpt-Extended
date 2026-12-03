@@ -120,5 +120,63 @@ int main()
       [&](P *,P *,uint64_t){mutated=true;}));
     check(!mutated && !f.delta().valid);
   }
-  std::puts("T1539_SPARSE_WRITE_COORDINATOR_PASS cases=8");
+  {
+    Fixture f;
+    f.add(1);
+    auto read=[&](int g){return f.live[g];};
+    auto observe=[](int,int){};
+    check(f.writer.try_commit_quiescent(scope,read,observe,
+      [&](const SparsePrewrite &s,const PrewriteDelta &d){
+        check(s.original(1)[0][0]==0 && d.changed_samples==1);
+        return false;
+      })==QuiescentCommit::Refused);
+    check(f.writer.try_inspect([](const SparsePrewrite &s){
+      check(s.state()==PrewriteState::Armed && s.original(1)[0][0]==0);
+    }));
+    f.add(1);
+    check(f.writer.try_commit_quiescent(scope,read,observe,
+      [&](const SparsePrewrite &,const PrewriteDelta &d){
+        check(d.changed_samples==1 && f.live[1][0][0]==2);
+        return true;
+      })==QuiescentCommit::Committed);
+    check(f.writer.try_inspect([](const SparsePrewrite &s){
+      check(s.state()==PrewriteState::Idle && s.original(1)==nullptr);
+    }));
+  }
+  {
+    Fixture f;
+    f.add(1);
+    std::promise<void> entered,release,attempted;
+    auto ready=entered.get_future(),proceed=release.get_future(),attempt=attempted.get_future();
+    std::atomic<bool> mutated{false};
+    std::thread publisher([&]{
+      check(f.writer.try_commit_quiescent(scope,[&](int g){return f.live[g];},[](int,int){},
+        [&](const SparsePrewrite &,const PrewriteDelta &d){
+          check(d.changed_samples==1);
+          entered.set_value();proceed.wait();
+          check(!mutated.load() && f.live[2][0][0]==0);
+          return true;
+        })==QuiescentCommit::Committed);
+    });
+    ready.wait();
+    std::thread worker([&]{
+      attempted.set_value();
+      check(!f.writer.with_grid_write(scope,2,f.live[2],2,
+        [&](P *,uint64_t){mutated.store(true);}));
+    });
+    attempt.wait();
+    check(!f.writer.try_retire_after_verified_boundary());
+    release.set_value();publisher.join();worker.join();
+    check(!mutated.load());
+  }
+  {
+    Fixture f;
+    f.writer.with_unknown_write([&]{f.live[2][0][0]=42;});
+    bool published=false;
+    check(f.writer.try_commit_quiescent(scope,[&](int g){return f.live[g];},[](int,int){},
+      [&](const SparsePrewrite &,const PrewriteDelta &){published=true;return true;})==
+      QuiescentCommit::Invalid);
+    check(!published);
+  }
+  std::puts("T1539_SPARSE_WRITE_COORDINATOR_PASS cases=11");
 }
