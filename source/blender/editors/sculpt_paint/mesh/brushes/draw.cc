@@ -300,6 +300,9 @@ void do_draw_brush(const Depsgraph &depsgraph,
                 double(offset[0]), double(offset[1]), double(offset[2]));
   }
   offset_positions(depsgraph, sd, object, offset, node_mask, OffsetBrushKind::Draw);
+  if (trace && trace[0] == '1' && trace[1] == '\0' && ss.subdiv_ccg) {
+    std::fflush(stdout);
+  }
 }
 
 void do_nudge_brush(const Depsgraph &depsgraph,
