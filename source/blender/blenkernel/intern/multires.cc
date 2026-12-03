@@ -1068,6 +1068,13 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
                        footprint(ccg.dirty.masks, mask_nodes.size()) == Footprint::Full;
   changes.visibility_full = footprint(ccg.dirty.hidden, visibility_nodes.size()) == Footprint::Full;
   changes.topology_changed = !topology_nodes.is_empty();
+  if (ccg.sculpt_seam_footprint_invalid) {
+    std::printf("[T1532_FALLBACK_SYNC] positions_full=%d masks_full=%d "
+                "coords_pending=%d masks_pending=%d authority=0\n",
+                int(changes.positions_full), int(changes.masks_full),
+                int(ccg.dirty.coords), int(ccg.dirty.masks));
+    std::fflush(stdout);
+  }
   changes.revision++;
 }
 
