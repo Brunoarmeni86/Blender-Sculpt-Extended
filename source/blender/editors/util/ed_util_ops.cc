@@ -559,10 +559,14 @@ static void ED_OT_lib_id_override_editable_toggle(wmOperatorType *ot)
 /** \name General editor utils.
  * \{ */
 
-static wmOperatorStatus ed_flush_edits_exec(bContext *C, wmOperator * /*op*/)
+static wmOperatorStatus ed_flush_edits_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
-  ED_editors_flush_edits(bmain);
+  if (!ED_editors_flush_edits_checked(bmain).success) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot flush edits: Multires sculpt publication failed");
+    return OPERATOR_CANCELLED;
+  }
   return OPERATOR_FINISHED;
 }
 
