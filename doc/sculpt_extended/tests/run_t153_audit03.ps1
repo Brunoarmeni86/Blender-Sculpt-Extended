@@ -1,0 +1,209 @@
+[CmdletBinding()]
+param(
+    [string]$Root = 'C:\BlenderDev',
+    [string]$SourceDirectory = 'C:\BlenderDev\blender-t15-20261202_215757',
+    [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
+    [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
+    [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
+    [Parameter(Mandatory=$true)][string]$ExpectedCommit,
+    [ValidateSet('repeat','repro','save','coverage')]
+    [string[]]$Modules = @('repeat','repro','save','coverage')
+)
+$ErrorActionPreference = 'Stop'
+if ($env:T13_PERSISTENCE_PHASE) { throw 'T13 must remain inactive' }
+$fixtureHash = '7DB6B2DF0198F418BB0568BCE3272B220859A28D569F585A6939D21AA3886FD4'
+$priorHead = '7f7c30cd220326e5e094b813dd35d8190c460856'
+$prior = Get-Content -LiteralPath (Join-Path $Previous 'identity.json') -Raw | ConvertFrom-Json
+if ($prior.source_head -ne $priorHead -or $prior.fixture_sha256 -ne $fixtureHash) {
+    throw 'Wrong previous FIX02 campaign'
+}
+$baseFlagsPath = Join-Path $Previous 'CORE_OFF\flags.json'
+$nativeFlagsPath = Join-Path $Previous 'CORE_OFF_flags.json'
+$baseFlags = Get-Content -LiteralPath $baseFlagsPath -Raw | ConvertFrom-Json
+$nativeFlags = Get-Content -LiteralPath $nativeFlagsPath -Raw | ConvertFrom-Json
+$baseFlagsHash = (Get-FileHash -LiteralPath $baseFlagsPath -Algorithm SHA256).Hash
+$nativeFlagsHash = (Get-FileHash -LiteralPath $nativeFlagsPath -Algorithm SHA256).Hash
+$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$reports = Join-Path $Root "T153_AUDIT03_CAMPAIGN_$stamp"
+$raw = Join-Path $Root "T153_AUDIT03_RAW_$stamp"
+$install = Join-Path $Root "install-t153-audit03-$stamp"
+New-Item -ItemType Directory -Path $reports,$raw | Out-Null
+$tests = Join-Path $SourceDirectory 'doc\sculpt_extended\tests'
+$probe = Join-Path $tests 'v17_dense_mask_probe.py'
+$compare = Join-Path $tests 'audit03_surface_compare.py'
+$exe = Join-Path $install 'blender.exe'
+$binaryHash = $null
+$status = [ordered]@{}
+function Assert-Identity {
+    $head = git -C $SourceDirectory rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or $head -ne $ExpectedCommit) { throw "Unexpected source HEAD $head" }
+    $dirty = @(git -C $SourceDirectory status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'Tracked source is not clean' }
+    if ((Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash -ne $fixtureHash) { throw 'Fixture changed' }
+    if ($binaryHash -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $binaryHash) { throw 'Binary changed' }
+    if ((Get-FileHash -LiteralPath $baseFlagsPath -Algorithm SHA256).Hash -ne $baseFlagsHash -or
+        (Get-FileHash -LiteralPath $nativeFlagsPath -Algorithm SHA256).Hash -ne $nativeFlagsHash) { throw 'Prior configuration changed' }
+}
+function Set-Flags([hashtable]$Flags,[scriptblock]$Action) {
+    $saved = @{}
+    try {
+        foreach ($k in $Flags.Keys) {
+            $saved[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
+            [Environment]::SetEnvironmentVariable($k,$Flags[$k],'Process')
+        }
+        & $Action
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k,$saved[$k],'Process') }
+    }
+}
+function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
+                   [bool]$NativeRay,[string]$Profile,[string]$Module,[string]$Roundtrip) {
+    $f = @{}
+    foreach ($obj in @($baseFlags,$nativeFlags)) {
+        foreach ($p in $obj.PSObject.Properties) {
+            $f[$p.Name] = if ($null -eq $p.Value) {$null} else {[string]$p.Value}
+        }
+    }
+    $dir = Join-Path $reports $Name
+    $f['V17_DENSE_OUT'] = $dir
+    $f['BLENDER_SCULPT_COLD_START_LOG'] = Join-Path $dir 'cold_start.log'
+    $f['BLENDER_MULTIRES_DRAW_PROFILE_LOG'] = Join-Path $dir 'multires_draw.log'
+    $f['BLENDER_SCULPT_DETERMINISTIC_AREA_AUDIT03'] = $(if ($Ordered) {'1'} else {'0'})
+    $f['BLENDER_SCULPT_INFLUENCE_AUDIT03'] = $(if ($Mode -in @('repeat','repro')) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_SURFACE_AUDIT03'] = '1'
+    $f['T153_AUDIT03_MODE'] = $Mode
+    $f['T153_AUDIT03_NATIVE_RAY'] = $(if ($NativeRay) {'1'} else {'0'})
+    $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save')) {'1'} else {'0'})
+    $f['T153_AUDIT03_RAW_DIR'] = Join-Path $raw $Name
+    $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
+    $active = $Writer -ne 'OFF'
+    $f['BLENDER_MULTIRES_REGION_WRITER_T1534'] = $Writer
+    $f['BLENDER_MULTIRES_REGION_BENCHMARK_T1537'] = '1'
+    $f['BLENDER_MULTIRES_GEOMETRY_PROBE_T151'] = '1'
+    $f['BLENDER_MULTIRES_SEAM_PRODUCER_T1531'] = '1'
+    $f['BLENDER_MULTIRES_JOURNAL_BASELINE_T15'] = $(if ($active) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_REGION_INDEX_T1533'] = $(if ($active) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_REGION_CACHE_T1533C'] = $(if ($active) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_REGION_INDEX_AUDIT_T1533'] = $(if ($active) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_NATIVE_CLEAN_AUDIT_T15'] = $(if ($active) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_JOURNAL_SEAMS_T153'] = $(if ($active) {'1'} else {'0'})
+    $f['T1534_CAMPAIGN_FIX01'] = '0'
+    $f['T1534_CAMPAIGN_FIX02'] = $Module
+    $f['T15_FOLLOWUP_CASES'] = $Profile
+    $f['T1536_ROUNDTRIP_PHASE'] = $Roundtrip
+    $f['T1536_EXPORT_DIR'] = ''
+    $f['T13_PERSISTENCE_PHASE'] = ''
+    $f['T1532_DEPENDENCY_CASE'] = ''
+    return $f
+}
+function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
+                      [bool]$Ordered,[bool]$NativeRay,[string]$Profile='',
+                      [string]$Module='',[string]$Roundtrip='',[string]$InputFile=$Fixture,
+                      [string]$ExportDir='') {
+    Assert-Identity
+    $dir = Join-Path $reports $Name
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $f = New-Flags $Name $Mode $Writer $Ordered $NativeRay $Profile $Module $Roundtrip
+    $f['T1536_EXPORT_DIR'] = $ExportDir
+    $f | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir 'flags.json')
+    $inputHash = (Get-FileHash -LiteralPath $InputFile -Algorithm SHA256).Hash
+    Write-Host "`n=== $Name ($Threads threads; ordered=$Ordered; native ray=$NativeRay) ===" -ForegroundColor Cyan
+    try {
+        Set-Flags $f {
+            $args = @('--factory-startup','--threads',[string]$Threads,
+                      ('"' + $InputFile + '"'),'--python-exit-code','1',
+                      '--python',('"' + $probe + '"'))
+            $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -Wait `
+                -RedirectStandardOutput (Join-Path $dir 'dense.stdout.log') `
+                -RedirectStandardError (Join-Path $dir 'dense.stderr.log')
+            if ($p.ExitCode -ne 0) { throw "Native exit $($p.ExitCode)" }
+        }
+        $log = Get-Content -LiteralPath (Join-Path $dir 'dense.stdout.log') -Raw
+        $marker = switch ($Mode) {
+            'repeat' {'AUDIT03_REPEAT_COMPLETE'}
+            'save' {'AUDIT03_SAVE_CAPTURE_COMPLETE'}
+            'reopen' {'T1536_REOPEN_COMPLETE'}
+            default {'T15_FOLLOWUP_COMPLETE'}
+        }
+        if (!$log -or !$log.Contains($marker)) { throw "Missing $marker" }
+        $status[$Name] = @{status='COMPLETED';threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}
+    } catch {
+        $message=$_.ToString()
+        $status[$Name] = @{status='FAILED_OR_PARTIAL';error=$message;threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}
+        $message | Set-Content (Join-Path $dir 'error.txt')
+        Write-Warning "$Name : $message"
+    } finally {
+        $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
+    }
+    if ((Get-FileHash -LiteralPath $InputFile -Algorithm SHA256).Hash -ne $inputHash) { throw 'Phase input modified' }
+    Assert-Identity
+}
+try {
+    Assert-Identity
+    Write-Host '=== ONE DIAGNOSTIC NATIVE BUILD ===' -ForegroundColor Cyan
+    & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
+        -BuildDirectory $BuildDirectory -InstallDirectory $install -Fixture $Fixture -BuildOnly -SkipWintab
+    $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    # Prefer system numpy; fallback to the installed Blender Python if available.
+    $py = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if ($py) {
+        & $py -c 'import numpy' 2>$null
+        if ($LASTEXITCODE -ne 0) { $py=$null }
+    }
+    if (!$py) {
+        $py = (Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'python.exe' |
+            Select-Object -First 1).FullName
+    }
+    if (!$py) { throw 'No Python with numpy found; comparison requires numpy' }
+    & $py $compare --self-test
+    if ($LASTEXITCODE -ne 0) { throw 'Numeric comparator self-test failed' }
+    [ordered]@{source_head=$ExpectedCommit;binary=$exe;binary_sha256=$binaryHash;
+        fixture=$Fixture;fixture_sha256=$fixtureHash;previous=$Previous;
+        previous_flags_sha256=$baseFlagsHash;previous_native_flags_sha256=$nativeFlagsHash;
+        probe_sha256=(Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash;
+        comparator_sha256=(Get-FileHash -LiteralPath $compare -Algorithm SHA256).Hash;
+        raw_directory=$raw;modules=@($Modules)} |
+        ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'identity.json')
+    foreach ($module in ($Modules | Select-Object -Unique)) {
+        switch ($module) {
+            'repeat' {
+                Invoke-Phase 'AUTO_A' 'repeat' 'OFF' 0 $false $false
+                Invoke-Phase 'AUTO_B' 'repeat' 'OFF' 0 $false $false
+                Invoke-Phase 'SERIAL_A' 'repeat' 'OFF' 1 $false $false
+                Invoke-Phase 'SERIAL_B' 'repeat' 'OFF' 1 $false $false
+                Invoke-Phase 'ORDERED_A' 'repeat' 'OFF' 0 $true $false
+                Invoke-Phase 'ORDERED_B' 'repeat' 'OFF' 0 $true $false
+            }
+            'repro' {
+                Invoke-Phase 'REPRO_LEGACY' 'repro' 'OFF' 0 $true $false 'full' 'repro'
+                Invoke-Phase 'REPRO_NATIVE' 'repro' 'OFF' 0 $true $true 'full' 'repro'
+            }
+            'save' {
+                foreach ($writer in @('OFF','VERIFY')) {
+                    $name = "SAVE_$writer"
+                    Invoke-Phase $name 'save' $writer 0 $true $false 'pilot' 'persistence' 'export'
+                    $export = Join-Path $reports $name
+                    $saved = Join-Path $export 'T1536_roundtrip.blend'
+                    if ((Test-Path -LiteralPath $saved) -and (Test-Path -LiteralPath (Join-Path $export 't1536_export.json'))) {
+                        Invoke-Phase ($name+'_REOPEN') 'reopen' 'OFF' 0 $true $false '' '' 'reopen' $saved $export
+                    }
+                }
+            }
+            'coverage' {
+                Invoke-Phase 'COVERAGE' 'coverage' 'VERIFY' 0 $false $false 'pilot' 'transaction'
+            }
+        }
+    }
+    & $py $compare --raw $raw --reports $reports --output (Join-Path $reports 'AUDIT03_NUMERIC.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Numeric comparison failed' }
+} catch {
+    $_.ToString() | Set-Content (Join-Path $reports 'campaign_error.txt')
+    throw
+} finally {
+    $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
+    Get-ChildItem $reports -Recurse -File -Filter 'dense.stdout.log' |
+        Select-String -Pattern '\[AUDIT03_|\[T1539_|AUDIT03_CAPTURE_COMPLETE|AUDIT03_REPEAT_COMPLETE|AUDIT03_SAVE_CAPTURE_COMPLETE|T1536_REOPEN_COMPLETE' |
+        Out-File (Join-Path $reports 'AUDIT03_DIAGNOSTICS.txt') -Encoding UTF8
+    Write-Host "REPORTS: $reports" -ForegroundColor Yellow
+    Write-Host "RAW SURFACES (retain locally; do not archive): $raw" -ForegroundColor Yellow
+}
