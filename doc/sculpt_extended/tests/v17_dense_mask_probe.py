@@ -91,6 +91,28 @@ def equal(a, b, keys):
 t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
+audit03 = os.environ.get("T153_AUDIT03_MODE", "")
+if audit03 not in ("", "repeat", "save", "reopen", "repro", "coverage"):
+    raise RuntimeError("Unknown AUDIT03 mode")
+audit03_native_ray = os.environ.get("T153_AUDIT03_NATIVE_RAY") == "1"
+audit03_fixed_input = os.environ.get("T153_AUDIT03_FIXED_INPUT") == "1"
+
+def audit03_dump(label):
+    if not audit03:
+        return
+    root = Path(os.environ["T153_AUDIT03_RAW_DIR"])
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / (label + ".mrgeo")
+    if target.exists():
+        raise RuntimeError("AUDIT03 refuses to overwrite a raw surface")
+    finished(bpy.ops.sculpt.multires_base_fingerprint(
+        label=label, include_layer_payloads=True, include_surface=True,
+        audit03_dump_path=str(target)), label)
+    expected = 40 + 6144 * 65 * 65 * 17
+    if not target.is_file() or target.stat().st_size != expected:
+        raise RuntimeError("AUDIT03 surface capture incomplete")
+    print("AUDIT03_CAPTURE_COMPLETE", label, expected, flush=True)
+
 fix02 = os.environ.get("T1534_CAMPAIGN_FIX02", "")
 if fix02 not in ("", "core", "mask", "hide", "combined", "transaction", "persistence", "bench", "repro"):
     raise RuntimeError("Unknown FIX02 module")
@@ -172,21 +194,33 @@ def t1536_export():
         raise RuntimeError("T153.6 refuses to overwrite a file")
     before = snapshot("T1536_BEFORE_SAVE")
     t13_fingerprint("t1536_before_save")
+    if audit03 == "save":
+        audit03_dump("BEFORE_SAVE")
     finished(bpy.ops.wm.save_as_mainfile(filepath=str(target), copy=True,
                                        check_existing=False), "T153.6 save copy")
     if not target.is_file() or target.stat().st_size == 0:
         raise RuntimeError("T153.6 save missing")
     after = snapshot("T1536_AFTER_SAVE")
     t13_fingerprint("t1536_after_save")
+    if audit03 == "save":
+        audit03_dump("AFTER_SAVE")
     diff = t13_compare(before, after)
-    if any(diff.values()) or before["hidden"] != after["hidden"]:
+    if audit03 != "save" and (any(diff.values()) or before["hidden"] != after["hidden"]):
         raise RuntimeError("T153.6 save mutated live state")
     (out / "t1536_export.json").write_text(json.dumps({
         "build_hash": bpy.app.build_hash.decode("ascii", "replace"),
         "object": bpy.context.active_object.name,
         "saved_file": str(target.resolve()), "differences": diff
     }, indent=2), encoding="utf-8")
-    print("T1536_EXPORT_COMPLETE", flush=True)
+    if audit03 == "save":
+        # Preserve evidence and allow independent reopen even if a numerical
+        # discrepancy exists. This is diagnostic, not T1536 acceptance.
+        print("AUDIT03_SAVE_CAPTURE_COMPLETE", json.dumps(diff), flush=True)
+        if diff["persistent_summaries"] or any(
+                k != "positions_hash" for k in diff["evaluated_channels"]):
+            raise RuntimeError("AUDIT03 save changed nongeometry state")
+    else:
+        print("T1536_EXPORT_COMPLETE", flush=True)
 
 def t1536_reopen():
     if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
@@ -205,6 +239,8 @@ def t1536_reopen():
                  "T153.6 reconstruct Sculpt session")
     after = snapshot("T1536_REOPEN")
     t13_fingerprint("t1536_reopen")
+    if audit03 == "reopen":
+        audit03_dump("REOPEN")
     before = json.loads((export / "T1536_AFTER_SAVE_HR.json").read_text(encoding="utf-8"))
     diff = t13_compare(before, after)
     # Live CCG and a freshly rebuilt CCG are not interchangeable oracles.
@@ -785,7 +821,7 @@ def main():
                         points.append(dict(name="", location=tuple(co), mouse=mouse,
                                            mouse_event=mouse, pressure=1.0, size=float(size),
                                            time=i*0.02, is_start=(i == 0), x_tilt=0.0, y_tilt=0.0))
-                    if trace_label:
+                    if trace_label or audit03:
                         brush = bpy.context.tool_settings.sculpt.brush
                         print("T153_STROKE_CONTEXT", json.dumps({
                             "label": trace_label, "brush": brush.name,
@@ -798,10 +834,22 @@ def main():
                             "symmetry_x": bool(obj.data.use_mirror_x),
                             "screen_path": [list(p["mouse"]) for p in points],
                             "ray_hits_object_space": [list(p["location"]) for p in points],
-                            "ray_hit_source": "object.ray_cast; not native dab contribution"
+                            "ray_hit_source": "object.ray_cast; not native dab contribution",
+                            "override_location": audit03_native_ray,
+                            "jitter": getattr(brush, "jitter", None),
+                            "jitter_absolute": getattr(brush, "jitter_absolute", None),
+                            "use_pressure_size": getattr(brush, "use_pressure_size", None),
+                            "use_pressure_strength": getattr(brush, "use_pressure_strength", None),
+                            "sculpt_plane": str(getattr(brush, "sculpt_plane", "unknown"))
                         }, sort_keys=True), flush=True)
+                    if audit03 and audit03_fixed_input and brush.sculpt_brush_type == "DRAW":
+                        # Only deterministic-input variants change these
+                        # replay brush parameters; do not disable protection.
+                        brush.jitter = 0.0
+                        brush.jitter_absolute = 0
                     return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points,
-                        mode="NORMAL", ignore_background_click=False)
+                        mode="NORMAL", ignore_background_click=False,
+                        override_location=audit03_native_ray)
                 # Blender's Sculpt keymap activates Draw from Essentials;
                 # the generic brush tool is not named builtin_brush.draw.
                 finished(bpy.ops.wm.tool_set_by_id(name="builtin.brush", space_type="VIEW_3D"),
@@ -818,6 +866,8 @@ def main():
                 print("T12_SHARED_DRAW_ASSET_PASS", draw.name, flush=True)
                 finished(bpy.ops.ed.undo_push(message="T12 shared channel baseline"), "shared baseline")
                 history = [snapshot("SHARED_BASE")]
+                if audit03 == "repeat":
+                    audit03_dump("SHARED_BASE")
                 def fingerprint(label):
                     # Existing read-only native operator; no flush, no Undo.
                     finished(bpy.ops.sculpt.multires_base_fingerprint(
@@ -835,8 +885,13 @@ def main():
                     if not all(before[k] != after[k] for k in required):
                         raise RuntimeError(label + ": intended channel did not change")
                     history.append(after)
-                check_step("shared_geometry", lambda: shared_stroke(55),
+                check_step("shared_geometry", lambda: shared_stroke(55, trace_label=(
+                           "AUDIT03_SHARED_GEOMETRY" if audit03 else None)),
                            ("positions_hash",), ("positions_hash", "layer_hash"))
+                if audit03 == "repeat":
+                    audit03_dump("SHARED_GEOMETRY")
+                    print("AUDIT03_REPEAT_COMPLETE", flush=True)
+                    return
                 finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="PAINT"), "shared Paint brush")
                 paint = bpy.context.tool_settings.sculpt.brush
                 if not paint or paint.sculpt_brush_type != "PAINT":
@@ -1007,6 +1062,8 @@ def main():
                                 (30, -35, -20, 25, 0.3),
                                 (35, -20, 20, 35, 0.35)]))
                         before = snapshot(label + "_BEFORE")
+                        if audit03 == "repro" and label == "J09B":
+                            audit03_dump("J09B_BEFORE")
                         attempts = []
                         for i, (sz, x, y, ln, strength) in enumerate(candidates):
                             activate_geometry(asset, kind, sz, strength)
@@ -1041,8 +1098,12 @@ def main():
                                 # The successful attempt's preceding state has
                                 # the exact same evaluated fields as the original.
                                 edited = snapshot(label + "_EDITED")
+                                if audit03 == "repro" and label == "J09B":
+                                    audit03_dump("J09B_AFTER")
                                 return before, edited, x, y, attempts
                             equal(before, edited, keys)
+                        if audit03 == "repro" and label == "J09B":
+                            audit03_dump("J09B_AFTER")
                         raise RuntimeError(label + ": all deterministic stroke paths ineffective; protection retained")
 
                     def geometry_case(label, size=55, dx=0, dy=0, length=100,
