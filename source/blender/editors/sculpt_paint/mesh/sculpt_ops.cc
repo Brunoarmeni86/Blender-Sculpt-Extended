@@ -1014,6 +1014,12 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
   if (!observed) {
     return fail("dependency_oracle");
   }
+  const char *expansion = std::getenv("BLENDER_MULTIRES_REGION_EXPANSION_T1533");
+  if (expansion && std::strcmp(expansion, "1") == 0) {
+    if (mode != 0 || !multires_region_expansion_probe_t1533(*ob, ga, gb)) {
+      return fail("regional_expansion");
+    }
+  }
   /* Freeze the edited surface to verify that the existing persistent route
    * does not change it. Mask-only may legitimately report preserved=false. */
   for (int i = 0; i < count; ++i) {
