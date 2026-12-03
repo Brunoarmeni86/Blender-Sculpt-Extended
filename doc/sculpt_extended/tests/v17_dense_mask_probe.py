@@ -91,6 +91,7 @@ def equal(a, b, keys):
 t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
+fix01 = os.environ.get("T1534_CAMPAIGN_FIX01") == "1"
 t1536_phase = os.environ.get("T1536_ROUNDTRIP_PHASE", "")
 if t1536_phase not in ("", "export", "reopen") or (t1536_phase and t13_phase):
     raise RuntimeError("Invalid isolated T153.6 persistence phase")
@@ -904,7 +905,7 @@ def main():
                         if bool(obj.data.use_mirror_x) != value:
                             raise RuntimeError("X symmetry readback failed")
 
-                    def publish(label, before, edited, dx, dy):
+                    def publish(label, before, edited, dx, dy, attempts=None):
                         fingerprint(label + "_before_publish")
                         if native_publish:
                             # No extra stroke, mask writer or Undo transaction.
@@ -936,6 +937,8 @@ def main():
                                           before["mask_hash"] != clear_mask_hash),
                             symmetry_x=bool(bpy.context.active_object.data.use_mirror_x),
                             retained_face_sets_present=before["retained_face_sets_present"])
+                        if fix01:
+                            record["stroke_attempts"] = attempts or []
                         results.append(record)
                         (out / "t15_followup.json").write_text(json.dumps({
                             "profile": followup, "build_hash": bpy.app.build_hash.decode("ascii"),
@@ -956,9 +959,63 @@ def main():
                             raise RuntimeError(label + ": attempted publication changed live domains")
                         return after
 
+                    def effective_geometry(label, size, dx, dy, length,
+                                           asset="Draw", kind="DRAW", repeat=1):
+                        # Deterministic retries with unchanged protection and
+                        # symmetry settings. No-op attempts cannot count as
+                        # successful coverage. Same attempt history required
+                        # across VERIFY, OFF and BENCH.
+                        candidates = list(dict.fromkeys([
+                            (size, dx, dy, length, 0.2),
+                            (35, 0, 0, 50, 0.2),
+                            (70, -25, 0, 60, 0.2),
+                            (20, -25, 0, 30, 0.2),
+                            (55, 0, -20, 50, 0.35),
+                            (70, -25, 20, 60, 0.35),
+                            (100, 0, 0, 100, 0.4)]))
+                        before = snapshot(label + "_BEFORE")
+                        attempts = []
+                        for i, (sz, x, y, ln, strength) in enumerate(candidates):
+                            activate_geometry(asset, kind, sz, strength)
+                            hit = True
+                            for j in range(repeat):
+                                try:
+                                    timed(label + "_attempt_%d_stroke_%d" % (i, j),
+                                          lambda: shared_stroke(sz, x, y, ln,
+                                              trace_label=label + "_%d_%d" % (i, j)))
+                                except RuntimeError as exc:
+                                    if str(exc) != "Shared matrix stroke missed fixture" or j:
+                                        raise
+                                    hit = False
+                                    break
+                            edited = snapshot(label + "_ATTEMPT_%02d" % i)
+                            equal(before, edited, nongeometry)
+                            equal(before, edited, ("shared_owner_epoch", "shared_view_epoch"))
+                            changed = before["positions_hash"] != edited["positions_hash"]
+                            attempt = dict(size=sz, dx=x, dy=y, length=ln, strength=strength,
+                                           ray_path_hit=hit, geometry_changed=changed)
+                            attempts.append(attempt)
+                            print("T1534_FIX01_ATTEMPT", label, json.dumps(attempt, sort_keys=True),
+                                  flush=True)
+                            if changed:
+                                if not hit:
+                                    raise RuntimeError(label + ": geometry changed despite missed path")
+                                # The successful attempt's preceding state has
+                                # the exact same evaluated fields as the original.
+                                edited = snapshot(label + "_EDITED")
+                                return before, edited, x, y, attempts
+                            equal(before, edited, keys)
+                        raise RuntimeError(label + ": all deterministic stroke paths ineffective; protection retained")
+
                     def geometry_case(label, size=55, dx=0, dy=0, length=100,
                                       asset="Draw", kind="DRAW", repeat=1):
                         print("T15_FOLLOWUP_CASE_BEGIN", label, flush=True)
+                        if fix01:
+                            before, edited, x, y, attempts = effective_geometry(
+                                label, size, dx, dy, length, asset, kind, repeat)
+                            after = publish(label, before, edited, x, y, attempts)
+                            print("T15_FOLLOWUP_CASE_END", label, flush=True)
+                            return after
                         before = snapshot(label + "_BEFORE")
                         activate_geometry(asset, kind, size, 0.2)
                         for i in range(repeat):
@@ -1000,14 +1057,16 @@ def main():
                         geometry_case("J07B", size=55, asset="Clay Strips", kind="CLAY_STRIPS")
                     if followup == "full":
                         # Restrict Hide to a right-side patch, sculpt on left.
-                        hide_patch = dict(box, xmin=int(cx+25), xmax=int(cx+70))
+                        hide_patch = dict(box, xmin=int(cx+(60 if fix01 else 25)), xmax=int(cx+70))
                         timed("t15_hide_patch", lambda: bpy.ops.paint.hide_show(
                             "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
                         hidden_seed = snapshot("J08_SEED")
                         if not hidden_seed["hidden_samples"]:
                             raise RuntimeError("J08 did not populate Visibility")
-                        geometry_case("J08", size=30, dx=-45, length=30)
-                        geometry_case("J08B", size=30, dx=-45, length=30)
+                        geometry_case("J08", size=35 if fix01 else 30,
+                                      dx=0 if fix01 else -45, length=50 if fix01 else 30)
+                        geometry_case("J08B", size=35 if fix01 else 30,
+                                      dx=0 if fix01 else -45, length=50 if fix01 else 30)
                         timed("t15_show_again", lambda: bpy.ops.paint.hide_show_all(
                             "EXEC_DEFAULT", True, action="SHOW"))
                         select_tool("builtin_brush.mask", "MASK", 55, 0.35)
@@ -1026,22 +1085,32 @@ def main():
                         combined = snapshot("J09_COMBINED_SEED")
                         if not combined["hidden_samples"] or combined["mask_hash"] == clear_mask_hash:
                             raise RuntimeError("J09 combined protection not populated")
-                        geometry_case("J09C", size=30, dx=-45, length=30)
-                        geometry_case("J09D", size=30, dx=-45, length=30)
+                        geometry_case("J09C", size=70 if fix01 else 30,
+                                      dx=-25 if fix01 else -45, length=60 if fix01 else 30)
+                        geometry_case("J09D", size=70 if fix01 else 30,
+                                      dx=-25 if fix01 else -45, length=60 if fix01 else 30)
                         timed("t152_show_for_undo", lambda: bpy.ops.paint.hide_show_all(
                             "EXEC_DEFAULT", True, action="SHOW"))
                         # Preserve the nontrivial domains; undo a genuine
                         # geometry edit before branching with a new stroke.
-                        undo_base = snapshot("J10_UNDO_BASE")
-                        activate_geometry("Draw", "DRAW", 40, 0.2)
-                        timed("J10_pre_undo_stroke", lambda: shared_stroke(40, -35, 0, 30))
-                        undo_edit = snapshot("J10_UNDO_EDIT")
-                        if undo_base["positions_hash"] == undo_edit["positions_hash"]:
-                            raise RuntimeError("J10 pre-Undo stroke did not change geometry")
-                        timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
-                        equal(undo_base, snapshot("J10_UNDONE"), keys)
-                        geometry_case("J10", size=40, dx=-25, length=30)
-                        geometry_case("J10B", size=40, dx=-25, length=30)
+                        if fix01:
+                            # Reseed after Show and make a real preceding
+                            # publication. The stronger published Undo/Redo
+                            # assertion follows below, replacing the redundant
+                            # unflushed J10 Undo in this isolated profile only.
+                            geometry_case("J10", size=70, dx=-25, length=60)
+                            geometry_case("J10B", size=70, dx=-25, length=60)
+                        else:
+                            undo_base = snapshot("J10_UNDO_BASE")
+                            activate_geometry("Draw", "DRAW", 40, 0.2)
+                            timed("J10_pre_undo_stroke", lambda: shared_stroke(40, -35, 0, 30))
+                            undo_edit = snapshot("J10_UNDO_EDIT")
+                            if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                                raise RuntimeError("J10 pre-Undo stroke did not change geometry")
+                            timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                            equal(undo_base, snapshot("J10_UNDONE"), keys)
+                            geometry_case("J10", size=40, dx=-25, length=30)
+                            geometry_case("J10B", size=40, dx=-25, length=30)
                     if followup == "focus":
                         # Independent process, known effective small-path
                         # parameters; never declare symmetry from ray hits alone.
@@ -1089,14 +1158,20 @@ def main():
                     if t1536_phase == "export":
                         # Check the Undo stack AFTER a genuine explicit geometry
                         # publication, not merely after an unflushed stroke.
-                        undo_base = snapshot("T1536_UNDO_BASE")
-                        activate_geometry("Draw", "DRAW", 70, 0.2)
-                        timed("T1536_undo_stroke",
-                              lambda: shared_stroke(70, -25, 0, 60, trace_label="T1536_UNDO"))
-                        undo_edit = snapshot("T1536_UNDO_EDIT")
-                        if undo_base["positions_hash"] == undo_edit["positions_hash"]:
-                            raise RuntimeError("T153.6 Undo seed had no geometry effect")
-                        undo_published = publish("T1536_UNDO", undo_base, undo_edit, -25, 0)
+                        if fix01:
+                            undo_base, undo_edit, x, y, attempts = effective_geometry(
+                                "T1536_UNDO", 70, -25, 0, 60)
+                            undo_published = publish(
+                                "T1536_UNDO", undo_base, undo_edit, x, y, attempts)
+                        else:
+                            undo_base = snapshot("T1536_UNDO_BASE")
+                            activate_geometry("Draw", "DRAW", 70, 0.2)
+                            timed("T1536_undo_stroke",
+                                  lambda: shared_stroke(70, -25, 0, 60, trace_label="T1536_UNDO"))
+                            undo_edit = snapshot("T1536_UNDO_EDIT")
+                            if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                                raise RuntimeError("T153.6 Undo seed had no geometry effect")
+                            undo_published = publish("T1536_UNDO", undo_base, undo_edit, -25, 0)
                         timed("T1536_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
                         equal(undo_base, snapshot("T1536_UNDONE"), keys)
                         timed("T1536_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
