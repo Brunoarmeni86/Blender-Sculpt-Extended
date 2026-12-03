@@ -1484,9 +1484,16 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
       const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float3> positions = subdiv_ccg.positions;
-      if (!node_mask.is_empty() && bke::multires_journal::runtime_enabled()) {
+      if (!node_mask.is_empty() &&
+          (bke::multires_journal::runtime_enabled() ||
+           bke::multires_journal::sparse_prewrite_shadow_enabled())) {
         std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
-        subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
+        if (bke::multires_journal::runtime_enabled()) {
+          subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
+        }
+        if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+          subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
+        }
       }
       node_mask.foreach_index(
           [&](const int i) {
@@ -10926,7 +10933,15 @@ void apply_translations(const Span<float3> translations,
   Vector<SculptSampleRun, 32> exact_dirty_runs;
   SculptSampleRunBuilder run_builder;
   const auto emit_run = [&](const SculptSampleRun run) { exact_dirty_runs.append(run); };
+  const bool sparse_shadow = bke::multires_journal::sparse_prewrite_shadow_enabled();
   for (const int i : grids.index_range()) {
+    /* Diagnostic serialization only. Keep the capture and actual write in
+     * the same critical section; no change to default brush arithmetic. */
+    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
+                                               std::defer_lock);
+    if (sparse_shadow) {
+      prewrite_lock.lock();
+    }
     const Span<float3> grid_translations = translations.slice(bke::ccg::grid_range(key, i));
     MutableSpan<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grids[i]));
     bool grid_changed = false;
@@ -10934,6 +10949,9 @@ void apply_translations(const Span<float3> translations,
     for (const int offset : grid_positions.index_range()) {
       const float3 delta = grid_translations[offset];
       if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f) {
+        if (sparse_shadow && !grid_changed) {
+          subdiv_ccg.sparse_capture_grid_locked(grids[i]);
+        }
         grid_positions[offset] += delta;
         grid_changed = true;
         run_builder.add(int64_t(grids[i]) * int64_t(key.grid_area) + offset, emit_run);
