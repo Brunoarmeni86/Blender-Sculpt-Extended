@@ -91,7 +91,10 @@ def equal(a, b, keys):
 t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
-fix01 = os.environ.get("T1534_CAMPAIGN_FIX01") == "1"
+fix02 = os.environ.get("T1534_CAMPAIGN_FIX02", "")
+if fix02 not in ("", "core", "mask", "hide", "combined", "transaction", "persistence", "bench"):
+    raise RuntimeError("Unknown FIX02 module")
+fix01 = os.environ.get("T1534_CAMPAIGN_FIX01") == "1" or bool(fix02)
 t1536_phase = os.environ.get("T1536_ROUNDTRIP_PHASE", "")
 if t1536_phase not in ("", "export", "reopen") or (t1536_phase and t13_phase):
     raise RuntimeError("Invalid isolated T153.6 persistence phase")
@@ -225,7 +228,7 @@ def main():
             return
         if t1536_phase == "export" and (
                 os.environ.get("T12_SHARED_CHANNEL_MATRIX") != "1" or
-                os.environ.get("T15_FOLLOWUP_CASES") != "full" or
+                (os.environ.get("T15_FOLLOWUP_CASES") != "full" and fix02 != "persistence") or
                 os.environ.get("BLENDER_MULTIRES_GEOMETRY_PROBE_T151") != "1"):
             raise RuntimeError("T153.6 export requires the native full followup")
         if t13_phase == "reopen":
@@ -943,7 +946,7 @@ def main():
                         (out / "t15_followup.json").write_text(json.dumps({
                             "profile": followup, "build_hash": bpy.app.build_hash.decode("ascii"),
                             "records": results, "native_evidence_required": True,
-                            "release_acceptance": False
+                            "release_acceptance": False, "fix02_module": fix02
                         }, indent=2), encoding="utf-8")
                         print("T15_FOLLOWUP_RESULT", json.dumps(record, sort_keys=True), flush=True)
                         if native_publish and not record["geometry_changed"]:
@@ -959,6 +962,26 @@ def main():
                             raise RuntimeError(label + ": attempted publication changed live domains")
                         return after
 
+                    dab_records = []
+                    cold_path = os.environ.get("BLENDER_SCULPT_COLD_START_LOG")
+                    def native_dab_trace(label, attempt, repeat_index, start):
+                        if not fix02 or not cold_path:
+                            return
+                        with open(cold_path, "rb") as stream:
+                            stream.seek(start)
+                            lines = stream.read().decode("utf-8", "replace").splitlines()
+                        data = dict(label=label, attempt=attempt, repeat=repeat_index,
+                                    native_dabs=sum(" event=DAB " in l for l in lines),
+                                    native_start_hits=sum("scope=sculpt.test_start" in l and
+                                                          "stage=raycast_over_mesh" in l for l in lines),
+                                    cache_init=sum("scope=sculpt.test_start" in l and
+                                                   "stage=stroke_cache_init" in l for l in lines),
+                                    source="cold_start byte interval; update_step entry, not nonzero factors")
+                        dab_records.append(data)
+                        (out / "fix02_dabs.json").write_text(json.dumps(dab_records, indent=2),
+                                                              encoding="utf-8")
+                        print("T1534_FIX02_DAB", json.dumps(data, sort_keys=True), flush=True)
+
                     def effective_geometry(label, size, dx, dy, length,
                                            asset="Draw", kind="DRAW", repeat=1):
                         # Deterministic retries with unchanged protection and
@@ -973,12 +996,24 @@ def main():
                             (55, 0, -20, 50, 0.35),
                             (70, -25, 20, 60, 0.35),
                             (100, 0, 0, 100, 0.4)]))
+                        if fix02 in ("mask", "hide", "combined"):
+                            # All candidate strokes stay near the known active
+                            # centre/left, away from the deliberately separate
+                            # right-hand protection seed. Do not clear protection.
+                            candidates = list(dict.fromkeys([
+                                (size, dx, dy, length, 0.2),
+                                (35, 0, 0, 50, 0.2),
+                                (20, -25, 0, 30, 0.2),
+                                (30, -35, -20, 25, 0.3),
+                                (35, -20, 20, 35, 0.35)]))
                         before = snapshot(label + "_BEFORE")
                         attempts = []
                         for i, (sz, x, y, ln, strength) in enumerate(candidates):
                             activate_geometry(asset, kind, sz, strength)
                             hit = True
                             for j in range(repeat):
+                                log_start = (Path(cold_path).stat().st_size
+                                             if fix02 and cold_path and Path(cold_path).exists() else 0)
                                 try:
                                     timed(label + "_attempt_%d_stroke_%d" % (i, j),
                                           lambda: shared_stroke(sz, x, y, ln,
@@ -988,6 +1023,9 @@ def main():
                                         raise
                                     hit = False
                                     break
+                                finally:
+                                    if fix02 and cold_path and Path(cold_path).exists():
+                                        native_dab_trace(label, i, j, log_start)
                             edited = snapshot(label + "_ATTEMPT_%02d" % i)
                             equal(before, edited, nongeometry)
                             equal(before, edited, ("shared_owner_epoch", "shared_view_epoch"))
@@ -1055,7 +1093,36 @@ def main():
                                 mirror_x(False)
                         geometry_case("J07A", size=55, asset="Smooth", kind="SMOOTH")
                         geometry_case("J07B", size=55, asset="Clay Strips", kind="CLAY_STRIPS")
-                    if followup == "full":
+                    if fix02 in ("mask", "hide", "combined"):
+                        # Isolated protection suite: same initial fixture and
+                        # warmup per process. Seed on the right, draw at centre.
+                        seed_before = snapshot("FIX02_PROTECTION_BEFORE")
+                        patch = dict(box, xmin=int(cx+45), xmax=int(cx+70),
+                                     ymin=int(cy-45), ymax=int(cy+45))
+                        if fix02 in ("mask", "combined"):
+                            timed("fix02_mask_seed", lambda: bpy.ops.paint.mask_box_gesture(
+                                "EXEC_DEFAULT", True, mode="VALUE", value=1.0, **patch))
+                        if fix02 in ("hide", "combined"):
+                            # Keep hidden and masked zones separately nontrivial.
+                            hide_patch = dict(patch, ymin=int(cy+12))
+                            timed("fix02_hide_seed", lambda: bpy.ops.paint.hide_show(
+                                "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                        seed = snapshot("FIX02_PROTECTION_SEED")
+                        equal(seed_before, seed, invariants)
+                        if fix02 in ("mask", "combined") and seed["mask_hash"] == clear_mask_hash:
+                            raise RuntimeError("FIX02 isolated mask seed ineffective")
+                        if fix02 in ("hide", "combined") and not seed["hidden_samples"]:
+                            raise RuntimeError("FIX02 isolated hide seed ineffective")
+                        for i in range(3):
+                            geometry_case("FIX02_PROTECT_%02d" % i, size=35, length=50)
+                    if fix02 == "bench":
+                        # Same deterministic workload in OFF and BENCH. No
+                        # cold_start trace or independent detached audit per dab.
+                        for i, (sz, dx, length) in enumerate(((20,-25,30),(35,0,50),
+                                                              (55,0,70),(70,-25,60),
+                                                              (35,0,50),(20,-25,30))):
+                            geometry_case("FIX02_BENCH_%02d" % i, size=sz, dx=dx, length=length)
+                    if followup == "full" and not fix02:
                         # Restrict Hide to a right-side patch, sculpt on left.
                         hide_patch = dict(box, xmin=int(cx+(60 if fix01 else 25)), xmax=int(cx+70))
                         timed("t15_hide_patch", lambda: bpy.ops.paint.hide_show(
