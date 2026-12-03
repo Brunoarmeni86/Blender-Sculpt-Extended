@@ -5,6 +5,7 @@ import json
 import math
 import re
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -165,21 +166,50 @@ class TestSurface(unittest.TestCase):
             with b.open("ab") as f:f.write(b"x")
             with self.assertRaises(ValueError):compare(a,b)
 
-def main():
+def blender_preflight(expected):
+    import bpy
+    actual = bpy.app.build_hash.decode("ascii", "replace")
+    require(len(actual) in (12, 40) and expected.startswith(actual),
+            "Native build mismatch: " + actual)
+    fingerprint = bpy.ops.sculpt.multires_base_fingerprint.get_rna_type().properties
+    stroke = bpy.ops.sculpt.brush_stroke.get_rna_type().properties
+    require("audit03_dump_path" in fingerprint, "Native audit03_dump_path RNA property missing")
+    require(fingerprint["audit03_dump_path"].type == "STRING", "Invalid capture property type")
+    require("override_location" in stroke, "Native override_location property missing")
+    print("AUDIT03_PREFLIGHT", json.dumps({
+        "build_hash": actual, "numpy": np.__version__, "python": sys.version,
+        "capture_property": True, "override_location": True,
+    }), flush=True)
+
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test",action="store_true")
     parser.add_argument("--raw",type=Path)
     parser.add_argument("--reports",type=Path)
     parser.add_argument("--output",type=Path)
-    args=parser.parse_args()
+    parser.add_argument("--expected-native-hash")
+    args=parser.parse_args(argv)
+    if args.expected_native_hash:
+        blender_preflight(args.expected_native_hash)
     if args.self_test:
-        return 0 if unittest.TextTestRunner(verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(TestSurface)).wasSuccessful() else 1
+        ok = unittest.TextTestRunner(verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(TestSurface)).wasSuccessful()
+        if ok:
+            print("AUDIT03_COMPARATOR_SELFTEST_PASS", flush=True)
+        return 0 if ok else 1
     if not args.raw or not args.reports or not args.output:parser.error("--raw --reports --output required")
     result=campaign(args.raw,args.reports)
     args.output.write_text(json.dumps(result,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     print(json.dumps(result,indent=2,allow_nan=False))
+    print("AUDIT03_COMPARATOR_RESULT_COMPLETE", flush=True)
     return 0
 
 if __name__=="__main__":
-    raise SystemExit(main())
+    if "--" in sys.argv:
+        # Blender passes its own command line before the separator.
+        # Let --python-exit-code handle any exception; no embedded SystemExit.
+        code = main(sys.argv[sys.argv.index("--") + 1:])
+        if code:
+            raise RuntimeError("AUDIT03 comparator failed: " + str(code))
+    else:
+        raise SystemExit(main())
