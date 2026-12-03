@@ -2429,6 +2429,44 @@ static AreaNormalCenterData calc_area_normal_and_center_reduce(const AreaNormalC
   return joined;
 }
 
+/* AUDIT03: keep expensive per-node sampling parallel; merge the independent
+ * accumulators in the stable IndexMask order. Same partition/layout and input
+ * are required for exact reproducibility. Disabled by default. */
+static AreaNormalCenterData audit03_reduce_grid_area(
+    const Object &object, const Brush &brush, const AverageDataFlags flag,
+    const Span<bke::pbvh::GridsNode> nodes, const IndexMask &node_mask,
+    threading::EnumerableThreadSpecific<SampleLocalData> &all_tls)
+{
+  const char *enabled = std::getenv("BLENDER_SCULPT_DETERMINISTIC_AREA_AUDIT03");
+  if (enabled && enabled[0] == '1' && enabled[1] == '\0') {
+    Array<AreaNormalCenterData> partial(node_mask.size());
+    threading::parallel_for(node_mask.index_range(), 1, [&](const IndexRange range) {
+      SampleLocalData &tls = all_tls.local();
+      for (const int64_t i : range) {
+        AreaNormalCenterData value{};
+        calc_area_normal_and_center_node_grids(
+            object, brush, flag, nodes[node_mask[i]], tls, value);
+        partial[i] = value;
+      }
+    });
+    AreaNormalCenterData result{};
+    for (const AreaNormalCenterData &value : partial) {
+      result = calc_area_normal_and_center_reduce(result, value);
+    }
+    return result;
+  }
+  return threading::parallel_reduce(
+      node_mask.index_range(), 1, AreaNormalCenterData{},
+      [&](const IndexRange range, AreaNormalCenterData result) {
+        SampleLocalData &tls = all_tls.local();
+        node_mask.slice(range).foreach_index([&](const int i) {
+          calc_area_normal_and_center_node_grids(object, brush, flag, nodes[i], tls, result);
+        });
+        return result;
+      },
+      calc_area_normal_and_center_reduce);
+}
+
 void calc_area_center(const Depsgraph &depsgraph,
                       const Brush &brush,
                       const Object &ob,
@@ -2493,19 +2531,8 @@ void calc_area_center(const Depsgraph &depsgraph,
     }
     case bke::pbvh::Type::Grids: {
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
-      anctd = threading::parallel_reduce(
-          node_mask.index_range(),
-          1,
-          AreaNormalCenterData{},
-          [&](const IndexRange range, AreaNormalCenterData anctd) {
-            SampleLocalData &tls = all_tls.local();
-            node_mask.slice(range).foreach_index([&](const int i) {
-              calc_area_normal_and_center_node_grids(
-                  ob, brush, AverageDataFlags::Position, nodes[i], tls, anctd);
-            });
-            return anctd;
-          },
-          calc_area_normal_and_center_reduce);
+      anctd = audit03_reduce_grid_area(
+          ob, brush, AverageDataFlags::Position, nodes, node_mask, all_tls);
       break;
     }
   }
@@ -2599,19 +2626,8 @@ std::optional<float3> calc_area_normal(const Depsgraph &depsgraph,
     }
     case bke::pbvh::Type::Grids: {
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
-      anctd = threading::parallel_reduce(
-          node_mask.index_range(),
-          1,
-          AreaNormalCenterData{},
-          [&](const IndexRange range, AreaNormalCenterData anctd) {
-            SampleLocalData &tls = all_tls.local();
-            node_mask.slice(range).foreach_index([&](const int i) {
-              calc_area_normal_and_center_node_grids(
-                  ob, brush, AverageDataFlags::Normal, nodes[i], tls, anctd);
-            });
-            return anctd;
-          },
-          calc_area_normal_and_center_reduce);
+      anctd = audit03_reduce_grid_area(
+          ob, brush, AverageDataFlags::Normal, nodes, node_mask, all_tls);
       break;
     }
   }
@@ -2791,19 +2807,8 @@ void calc_area_normal_and_center(const Depsgraph &depsgraph,
     }
     case bke::pbvh::Type::Grids: {
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
-      anctd = threading::parallel_reduce(
-          node_mask.index_range(),
-          1,
-          AreaNormalCenterData{},
-          [&](const IndexRange range, AreaNormalCenterData anctd) {
-            SampleLocalData &tls = all_tls.local();
-            node_mask.slice(range).foreach_index([&](const int i) {
-              calc_area_normal_and_center_node_grids(
-                  ob, brush, AverageDataFlags::All, nodes[i], tls, anctd);
-            });
-            return anctd;
-          },
-          calc_area_normal_and_center_reduce);
+      anctd = audit03_reduce_grid_area(
+          ob, brush, AverageDataFlags::All, nodes, node_mask, all_tls);
       break;
     }
   }
@@ -10104,22 +10109,70 @@ void calc_factors_common_grids(const Depsgraph &depsgraph,
 
   r_factors.resize(positions.size());
   const MutableSpan<float> factors = r_factors;
+  const char *trace = std::getenv("BLENDER_SCULPT_INFLUENCE_AUDIT03");
+  const bool audit = trace && trace[0] == '1' && trace[1] == '\0' &&
+                     brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW;
+  const auto nonzero = [&]() {
+    int64_t n = 0;
+    if (audit) {
+      for (const float v : factors) {
+        n += std::isfinite(v) && v != 0.0f;
+      }
+    }
+    return n;
+  };
   fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+  const int64_t after_protection = nonzero();
   filter_region_clip_factors(ss, positions, factors);
   if (brush.flag & BRUSH_FRONTFACE) {
     calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
   }
 
+  const int64_t after_clip_front = nonzero();
   r_distances.resize(positions.size());
   const MutableSpan<float> distances = r_distances;
   calc_brush_distances(ss, positions, eBrushFalloffShape(brush.falloff_shape), distances);
   filter_distances_with_radius(cache.radius, distances, factors);
+  const int64_t after_radius = nonzero();
+  int64_t in_radius = 0, in_radius_protected = 0;
+  if (audit) {
+    for (const int i : distances.index_range()) {
+      if (std::isfinite(distances[i]) && distances[i] <= cache.radius) {
+        ++in_radius;
+        const int g = grids[i / subdiv_ccg.grid_area];
+        const int k = i % subdiv_ccg.grid_area;
+        const int64_t slot = int64_t(g) * subdiv_ccg.grid_area + k;
+        const bool hidden = !subdiv_ccg.grid_hidden.is_empty() && subdiv_ccg.grid_hidden[g][k];
+        const bool masked = !subdiv_ccg.masks.is_empty() && subdiv_ccg.masks[slot] >= 1.0f;
+        in_radius_protected += hidden || masked;
+      }
+    }
+  }
   apply_hardness_to_distances(cache, distances);
   calc_brush_strength_factors(cache, brush, distances, factors);
 
+  const int64_t after_falloff = nonzero();
   auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
+  const int64_t after_automask = nonzero();
 
   calc_brush_texture_factors(ss, brush, subdiv_ccg, grids, positions, factors);
+  if (audit) {
+    std::printf("[AUDIT03_FACTORS] dab=%d mirror=%d grid=%d samples=%lld "
+                "after_protection=%lld after_clip_front=%lld in_radius=%lld "
+                "in_radius_protected=%lld after_radius=%lld after_falloff=%lld "
+                "after_automask=%lld after_texture=%lld\n",
+                int(cache.iteration_count), int(cache.mirror_symmetry_pass),
+                grids.is_empty() ? -1 : grids.first(),
+                static_cast<long long>(factors.size()),
+                static_cast<long long>(after_protection),
+                static_cast<long long>(after_clip_front),
+                static_cast<long long>(in_radius),
+                static_cast<long long>(in_radius_protected),
+                static_cast<long long>(after_radius),
+                static_cast<long long>(after_falloff),
+                static_cast<long long>(after_automask),
+                static_cast<long long>(nonzero()));
+  }
 }
 
 void calc_factors_common_bmesh(const Depsgraph &depsgraph,
