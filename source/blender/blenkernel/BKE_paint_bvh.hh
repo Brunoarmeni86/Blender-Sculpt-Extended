@@ -372,7 +372,8 @@ class Tree {
 
   /** T153.1: consume the completed live averaging footprint, not diagnostic evidence. */
   void record_multires_seam_writes(SubdivCCG &ccg,
-                                   const multires_journal::SeamWrites &writes);
+                                   const multires_journal::SeamWrites &writes,
+                                   const IndexMask *normal_nodes_processed = nullptr);
 
   void update_visibility(const Object &object);
 
