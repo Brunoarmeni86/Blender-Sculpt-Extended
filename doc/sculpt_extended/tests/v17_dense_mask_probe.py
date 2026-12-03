@@ -1037,6 +1037,30 @@ def main():
                             "shared_owner_epoch", "shared_view_epoch", "shared_owner_notifications"))
                         print("T151_CLEAN_REJECTION_PASS", flush=True)
                     print("T15_FOLLOWUP_COMPLETE", followup, len(results), flush=True)
+                    dependency_case = os.environ.get("T1532_DEPENDENCY_CASE", "")
+                    if dependency_case:
+                        if (followup != "pilot" or not native_publish or
+                                os.environ.get("BLENDER_MULTIRES_JOURNAL_BASELINE_T15") == "1"):
+                            raise RuntimeError("Dependency probe requires isolated pilot, baseline off")
+                        mode = int(dependency_case)
+                        if mode not in (0, 1, 2, 3):
+                            raise RuntimeError("Invalid dependency case")
+                        if not bpy.ops.sculpt.multires_dependency_probe_t1532.poll():
+                            raise RuntimeError("Native dependency probe unavailable")
+                        before_dependency = snapshot("T1532_BEFORE")
+                        fingerprint("T1532_before")
+                        timed("t1532_dependency", lambda: bpy.ops.sculpt.multires_dependency_probe_t1532(
+                            "EXEC_DEFAULT", test_case=mode))
+                        fingerprint("T1532_after")
+                        after_dependency = snapshot("T1532_AFTER")
+                        allowed = ("positions_hash", "mask_hash", "protection_hash")
+                        equal(before_dependency, after_dependency, tuple(
+                            k for k in keys if k not in allowed))
+                        if mode != 1 and before_dependency["positions_hash"] == after_dependency["positions_hash"]:
+                            raise RuntimeError("Dependency geometry seed missing")
+                        if mode != 0 and before_dependency["mask_hash"] == after_dependency["mask_hash"]:
+                            raise RuntimeError("Dependency mask seed missing")
+                        print("T1532_DEPENDENCY_COMPLETE", mode, flush=True)
                 if t13_phase == "export":
                     t13_export()
             if oracle:
