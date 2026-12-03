@@ -4,7 +4,8 @@ param(
     [string]$SourceDirectory = 'C:\BlenderDev\blender-t15-20261202_215757',
     [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
     [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
-    [Parameter(Mandatory=$true)][string]$ExpectedCommit
+    [Parameter(Mandatory=$true)][string]$ExpectedCommit,
+    [string]$ReuseCampaign = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +28,8 @@ if ($LASTEXITCODE -ne 0 -or $head -ne $ExpectedCommit) {
 $dirty = @(git -C $SourceDirectory status --porcelain --untracked-files=no)
 if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'Tracked source is not clean' }
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-$reports = Join-Path $Root "T1534_T1537_CAMPAIGN_$stamp"
+$prefix = if ($ReuseCampaign) {'T1534_T1537_FIX01_CAMPAIGN'} else {'T1534_T1537_CAMPAIGN'}
+$reports = Join-Path $Root "${prefix}_$stamp"
 $install = Join-Path $Root "install-t1534-t1537-$stamp"
 New-Item -ItemType Directory -Path $reports | Out-Null
 $tests = Join-Path $SourceDirectory 'doc\sculpt_extended\tests'
@@ -35,7 +37,33 @@ $validator = Join-Path $tests 'validate_t1534_t1537_campaign.py'
 $probe = Join-Path $tests 'v17_dense_mask_probe.py'
 $exe = Join-Path $install 'blender.exe'
 $binaryHash = $null
+$binarySource = $ExpectedCommit
 $status = @()
+if ($ReuseCampaign) {
+    $old = Get-Content -LiteralPath (Join-Path $ReuseCampaign 'identity.json') -Raw | ConvertFrom-Json
+    $binarySource = '59c39fb26c8d3f5d83ccc61ecba46dc0692de397'
+    if ($old.source_head -ne $binarySource -or $old.fixture_sha256 -ne $fixtureHash -or
+        $old.binary_sha256 -ne '48B6BFEAE321A689E91C1F05BB55EA94F136DD015F687AB9C753CB20AC5DF59D') {
+        throw 'Prior campaign identity does not match the compiled FIX01 base'
+    }
+    # Reuse only if all changed paths are explicitly test-only. Never infer
+    # native equivalence from build hash alone.
+    $changed = @(git -C $SourceDirectory diff --name-only $binarySource $ExpectedCommit)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compare binary source and test source' }
+    $allowed = @(
+        'doc/sculpt_extended/tests/v17_dense_mask_probe.py',
+        'doc/sculpt_extended/tests/run_t1534_t1537_campaign.ps1',
+        'doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py',
+        'doc/sculpt_extended/T1534_T1537_FIX01.md'
+    )
+    if (!$changed.Count -or @($changed | Where-Object { $_ -notin $allowed }).Count) {
+        throw "Unexpected binary/test source diff: $changed"
+    }
+    $exe = [string]$old.binary
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing prior executable: $exe" }
+    $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($binaryHash -ne $old.binary_sha256) { throw 'Prior binary hash mismatch' }
+}
 
 function Assert-Identity {
     if ((git -C $SourceDirectory rev-parse HEAD) -ne $ExpectedCommit -or $LASTEXITCODE -ne 0) {
@@ -95,6 +123,7 @@ function New-PhaseFlags([string]$Mode, [string]$Profile, [bool]$Export, [bool]$A
         BLENDER_MULTIRES_NATIVE_RECONSTRUCTION_T15 = '0'
         BLENDER_MULTIRES_NATIVE_SEAM_AUDIT_T15 = '0'
         BLENDER_MULTIRES_NATIVE_REBUILD_T15 = '0'
+        T1534_CAMPAIGN_FIX01 = $(if ($ReuseCampaign) {'1'} else {'0'})
         T15_FOLLOWUP_CASES = $Profile
         T1532_DEPENDENCY_CASE = ''
         T1536_ROUNDTRIP_PHASE = $(if ($Export) {'export'} else {''})
@@ -192,14 +221,20 @@ try {
     } else {
         Write-Warning 'cl.exe unavailable in current shell; standalone C++ test not run locally'
     }
-    Write-Host '=== ONE INCREMENTAL BUILD ===' -ForegroundColor Cyan
-    & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
-        -BuildDirectory $BuildDirectory -InstallDirectory $install `
-        -Fixture $Fixture -BuildOnly -SkipWintab
-    if (!(Test-Path -LiteralPath $exe)) { throw 'Installed executable missing' }
-    $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($ReuseCampaign) {
+        Write-Host '=== REUSE VERIFIED NATIVE BINARY (NO BLENDER BUILD) ===' -ForegroundColor Cyan
+    } else {
+        Write-Host '=== ONE INCREMENTAL BUILD ===' -ForegroundColor Cyan
+        & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
+            -BuildDirectory $BuildDirectory -InstallDirectory $install `
+            -Fixture $Fixture -BuildOnly -SkipWintab
+        if (!(Test-Path -LiteralPath $exe)) { throw 'Installed executable missing' }
+        $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    }
     [ordered]@{
-        source_head=$ExpectedCommit; binary=$exe; binary_sha256=$binaryHash
+        source_head=$ExpectedCommit; binary_source_head=$binarySource
+        reuse_campaign=$ReuseCampaign; fix01=[bool]$ReuseCampaign
+        binary=$exe; binary_sha256=$binaryHash
         fixture=$Fixture; fixture_sha256=$fixtureHash
         validator_sha256=(Get-FileHash -LiteralPath $validator -Algorithm SHA256).Hash
         probe_sha256=(Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash
