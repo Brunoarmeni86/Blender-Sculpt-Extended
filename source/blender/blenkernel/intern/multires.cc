@@ -5509,6 +5509,13 @@ static void multires_grid_paint_mask_downsample(GridPaintMask *gpm, const int le
 
 static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int lvl)
 {
+  /* Also called by level synchronization, not only the checked Delete
+   * Higher operator. Flush before acquiring writable CustomData pointers. */
+  if (!multires_force_sculpt_rebuild(ob)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Cannot truncate Multires levels while sculpt publication failed");
+    return;
+  }
   Mesh *mesh = id_cast<Mesh *>(ob->data);
   const OffsetIndices faces = mesh->faces();
   const int levels = mmd->totlvl - lvl;
@@ -5521,8 +5528,6 @@ static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int
       CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
   gpm = static_cast<GridPaintMask *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-
-  multires_force_sculpt_rebuild(ob);
 
   if (mdisps && levels > 0) {
     if (lvl > 0) {
