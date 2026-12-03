@@ -552,6 +552,13 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
   bool is_not_empty = ustack->step_active != nullptr;
   eUndoPushReturn retval = UNDO_PUSH_RET_FAILURE;
 
+  /* For uninitialized MemFile pushes, refuse before removing redo steps.
+   * Initialized native steps have their own lifetime/encode protocol. */
+  if (!ustack->step_init && ut->step_encode_preflight &&
+      !ut->step_encode_preflight(G_MAIN)) {
+    return retval;
+  }
+
   /* Might not be final place for this to be called - probably only want to call it from some
    * undo handlers, not all of them? */
   eRNAOverrideMatchResult report_flags = RNA_OVERRIDE_MATCH_RESULT_INIT;
