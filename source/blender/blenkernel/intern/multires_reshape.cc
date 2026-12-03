@@ -1757,7 +1757,9 @@ void multiresModifier_base_apply(Depsgraph *depsgraph,
                                  MultiresModifierData *mmd,
                                  const ApplyBaseMode mode)
 {
-  multires_force_sculpt_rebuild(object);
+  if (!multires_force_sculpt_rebuild(object)) {
+    return;
+  }
 
   MultiresReshapeContext reshape_context;
   if (!multires_reshape_context_create_from_object(&reshape_context, depsgraph, object, mmd)) {
