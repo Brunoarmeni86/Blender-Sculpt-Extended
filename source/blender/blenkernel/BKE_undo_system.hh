@@ -131,6 +131,11 @@ struct UndoType {
 
   bool (*step_encode)(bContext *C, Main *bmain, UndoStep *us);
 
+  /** Optional preflight for uninitialized pushes, before truncating redo.
+   * May flush persistent edits but must not alter the Undo stack.
+   * The encoder still checks its own prerequisites. */
+  bool (*step_encode_preflight)(Main *bmain);
+
   /**
    * \param is_final: whether the step being decoded is the target undo step being restored.
    */
