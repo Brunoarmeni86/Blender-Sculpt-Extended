@@ -57,6 +57,36 @@ class RegionTransaction {
   template<typename Destination>
   RegionCommitResult commit(const Destination &destination, bool inject_after_first = false)
   {
+    return commit_impl<false>(destination, [] { return true; }, [] { return true; },
+                              inject_after_first);
+  }
+
+  /* T153.8 standalone extension. Caller prepares the replacement evaluator
+   * before entering this operation and retains the old binding until success.
+   * publish() is a reversible, nonthrowing installation + postcondition check;
+   * restore() reinstalls and verifies the old external state after the bytes
+   * have been restored, even when publish() returned false partway through.
+   * Neither callback may replace/resize/free destination storage or expose
+   * partially published state to readers. Fatal means NO global fallback.
+   * The caller may finalize/release the old binding only after Committed.
+   * Revision counters must never be rewound. This is not native authority.
+   */
+  template<typename Destination, typename Publish, typename Restore>
+  RegionCommitResult commit_with_publication(const Destination &destination,
+                                              const Publish &publish,
+                                              const Restore &restore,
+                                              bool inject_after_first = false)
+  {
+    return commit_impl<true>(destination, publish, restore, inject_after_first);
+  }
+
+ private:
+  template<bool External, typename Destination, typename Publish, typename Restore>
+  RegionCommitResult commit_impl(const Destination &destination,
+                                 const Publish &publish,
+                                 const Restore &restore,
+                                 bool inject_after_first)
+  {
     if (!ready_) {
       return RegionCommitResult::Refused;
     }
@@ -89,11 +119,48 @@ class RegionTransaction {
         }
       }
     }
+    bool external_started = false;
+    const auto same_destinations = [&]() {
+      for (size_t i = 0; i < ids.size(); ++i) {
+        if (destination(ids[i]) != destinations_[i]) {
+          return false;
+        }
+      }
+      return true;
+    };
+    if constexpr (External) {
+      if (ok) {
+        external_started = true;
+        ok = publish();
+        /* Re-resolve before dereferencing any saved pointer: a callback
+         * violating the pinned-storage contract is a fatal refusal, never
+         * a rollback through a stale address. */
+        if (!same_destinations()) {
+          return RegionCommitResult::Fatal;
+        }
+        if (ok) {
+          for (size_t i = 0; i < ids.size(); ++i) {
+            if (std::memcmp(destinations_[i], next_.get() + i * area, bytes_) != 0) {
+              ok = false;
+              break;
+            }
+          }
+        }
+      }
+    }
     if (ok) {
       return RegionCommitResult::Committed;
     }
     for (size_t i = 0; i < written; ++i) {
       std::memcpy(destinations_[i], old_.get() + i * area, bytes_);
+    }
+    if constexpr (External) {
+      if (external_started) {
+        const bool restored = restore();
+        if (!same_destinations() || !restored) {
+          return RegionCommitResult::Fatal;
+        }
+      }
     }
     for (size_t i = 0; i < ids.size(); ++i) {
       if (std::memcmp(destinations_[i], old_.get() + i * area, bytes_) != 0) {
