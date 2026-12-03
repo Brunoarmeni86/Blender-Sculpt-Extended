@@ -13,6 +13,8 @@ on:
       - doc/sculpt_extended/tests/t153_regional_plan_reference.py
       - doc/sculpt_extended/tests/t1531_seam_footprint_test.cc
       - doc/sculpt_extended/tests/t1532_region_closure_test.cc
+      - doc/sculpt_extended/tests/t1533_region_payload_test.cc
+      - source/blender/blenkernel/BKE_multires_region_payload.hh
       - source/blender/blenkernel/BKE_multires_region_closure.hh
       - source/blender/blenkernel/BKE_multires_seam_footprint.hh
       - doc/sculpt_extended/tests/v17_dense_mask_probe.py
@@ -48,6 +50,8 @@ jobs:
             doc/sculpt_extended/tests/t153_regional_plan_reference.py
             doc/sculpt_extended/tests/t1531_seam_footprint_test.cc
             doc/sculpt_extended/tests/t1532_region_closure_test.cc
+            doc/sculpt_extended/tests/t1533_region_payload_test.cc
+            source/blender/blenkernel/BKE_multires_region_payload.hh
             source/blender/blenkernel/BKE_multires_region_closure.hh
             source/blender/blenkernel/BKE_multires_seam_footprint.hh
             doc/sculpt_extended/tests/v17_dense_mask_probe.py
@@ -105,3 +109,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t1532_region_closure_test.cc -o "$RUNNER_TEMP/t1532_region_closure_test"
           "$RUNNER_TEMP/t1532_region_closure_test"
+      - name: Compile and run prepared regional payload reference
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -I source/blender/blenkernel doc/sculpt_extended/tests/t1533_region_payload_test.cc -o "$RUNNER_TEMP/t1533_region_payload_test"
+          "$RUNNER_TEMP/t1533_region_payload_test"
