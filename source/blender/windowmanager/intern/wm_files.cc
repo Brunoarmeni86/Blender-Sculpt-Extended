@@ -2205,10 +2205,15 @@ static bool wm_file_write(bContext *C,
     BKE_packedfile_pack_all(bmain, reports, false);
   }
 
-  ED_editors_flush_edits(bmain);
-
-  /* XXX(ton): temp solution to solve bug, real fix coming. */
-  bmain->recovered = false;
+  const bool flush_ok = ED_editors_flush_edits_checked(bmain).success;
+  if (!flush_ok) {
+    BKE_report(reports, RPT_ERROR,
+               "Cannot save: Multires sculpt changes could not be published; pending edits retained");
+  }
+  else {
+    /* XXX(ton): temp solution to solve bug, real fix coming. */
+    bmain->recovered = false;
+  }
 
   BlendFileWriteParams blend_write_params{};
   blend_write_params.remap_mode = remap_mode;
@@ -2216,7 +2221,10 @@ static bool wm_file_write(bContext *C,
   blend_write_params.use_save_as_copy = use_save_as_copy;
   blend_write_params.thumb = thumb;
 
-  const bool success = BLO_write_file(bmain, filepath, fileflags, &blend_write_params, reports);
+  /* Use the existing failure callback and thumbnail/cursor cleanup below.
+   * In particular do not touch the target file or its save versions. */
+  const bool success = flush_ok &&
+                       BLO_write_file(bmain, filepath, fileflags, &blend_write_params, reports);
 
   if (success) {
     const bool do_history_file_update = (G.background == false) &&
@@ -2329,8 +2337,14 @@ bool WM_autosave_is_scheduled(wmWindowManager *wm)
 
 bool WM_autosave_write(wmWindowManager *wm, Main *bmain, ReportList *reports)
 {
-  ED_editors_flush_edits(bmain);
-  ED_image_internal_autosave_flush(bmain);
+  const bool flush_ok = ED_editors_flush_edits_checked(bmain).success;
+  if (flush_ok) {
+    ED_image_internal_autosave_flush(bmain);
+  }
+  else {
+    BKE_report(reports, RPT_ERROR,
+               "Auto-save deferred: Multires sculpt publication failed; pending edits retained");
+  }
 
   char filepath[FILE_MAX];
   wm_autosave_location(filepath);
@@ -2340,9 +2354,10 @@ bool WM_autosave_write(wmWindowManager *wm, Main *bmain, ReportList *reports)
 
   /* Error reporting into console. */
   BlendFileWriteParams params{};
-  const bool success = BLO_write_file(bmain, filepath, fileflags, &params, reports);
+  const bool success = flush_ok &&
+                       BLO_write_file(bmain, filepath, fileflags, &params, reports);
 
-  /* Restart auto-save timer. */
+  /* Restart auto-save timer, including on publication failure. */
   wm_autosave_timer_end(wm);
   wm_autosave_timer_begin(wm);
 
@@ -2580,7 +2595,12 @@ static wmOperatorStatus wm_homefile_write_exec(bContext *C, wmOperator *op)
 
   CLOG_INFO_NOCHECK(&LOG, "Writing startup file: \"%s\" ", filepath);
 
-  ED_editors_flush_edits(bmain);
+  if (!ED_editors_flush_edits_checked(bmain).success) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot save startup file: Multires sculpt publication failed");
+    BKE_callback_exec_string(bmain, "", BKE_CB_EVT_SAVE_POST_FAIL);
+    return OPERATOR_CANCELLED;
+  }
 
   /* Force save as regular blend file. */
   fileflags = G.fileflags & ~G_FILE_COMPRESS;
