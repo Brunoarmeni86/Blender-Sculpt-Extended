@@ -4410,9 +4410,9 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
    * Environment is read on each invocation so a test can retry the same
    * dirty CCG after clearing the fault. */
   const char *fault = BLI_getenv("BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04");
+  const bool fault_enabled = fault && std::strcmp(fault, "1") == 0;
   const char *diagnostic = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
-  if (fault && std::strcmp(fault, "1") == 0 &&
-      diagnostic && std::strcmp(diagnostic, "1") == 0) {
+  if (fault_enabled && diagnostic && std::strcmp(diagnostic, "1") == 0) {
     std::printf("[AUDIT04_FLUSH_REFUSAL] pending_retained=1 before_sync=1 authority=0\n");
     std::fflush(stdout);
     return false;
