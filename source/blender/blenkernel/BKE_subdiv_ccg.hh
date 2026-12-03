@@ -28,6 +28,7 @@
 #include "BKE_ccg.hh"
 #include "BKE_multires_journal_baseline.hh"
 #include "BKE_multires_sparse_prewrite.hh"
+#include "BKE_multires_sparse_shadow_locks.hh"
 #include "BKE_multires_seam_footprint.hh"
 
 namespace blender {
@@ -164,6 +165,7 @@ struct SubdivCCG : NonCopyable {
   /* T153.9A shadow only. Access under the same journal mutex; never used
    * to authorize a write or replace the independent global baseline. */
   mutable bke::multires_journal::SparsePrewrite sculpt_sparse_prewrite;
+  bke::multires_journal::SparseShadowLocks sculpt_sparse_shadow_locks;
 
 
   /* SCULPT_EXACT_DIRTY_SAMPLES_V1_1
@@ -208,8 +210,9 @@ struct SubdivCCG : NonCopyable {
    * stored in contiguous chunks of size #grid_area in the same order.
    */
   Array<float3> positions;
-  /* Caller holds sculpt_dirty_position_grids_mutex across capture and
-   * instrumented mutation. Shadow never changes the legacy writer outcome. */
+  /* Caller holds the metadata mutex and, in parallel shadow mode, the
+   * destination shard lease across capture and the instrumented mutation.
+   * Shadow never changes the legacy writer outcome. */
   void sparse_capture_grid_locked(const int grid)
   {
     using namespace bke::multires_journal;
@@ -225,6 +228,14 @@ struct SubdivCCG : NonCopyable {
     }
     sculpt_sparse_prewrite.capture_before(
         bound, grid, positions.data() + int64_t(grid) * grid_area, uint64_t(grid_area));
+  }
+  bke::multires_journal::SparseShadowLocks::Lease sparse_shadow_lease(int a, int b)
+  {
+    using namespace bke::multires_journal;
+    return SparseShadowLocks::Lease(sculpt_sparse_shadow_locks,
+                                    sculpt_dirty_position_grids_mutex,
+                                    sparse_prewrite_shadow_enabled(),
+                                    sparse_shadow_parallel_enabled(), a, b);
   }
   /** Vertex normals with the same indexing as #positions. */
   Array<float3> normals;
