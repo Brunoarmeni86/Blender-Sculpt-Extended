@@ -4181,7 +4181,7 @@ static bool t1534_verify_reference(Mesh &mesh, MultiresModifierData &mmd,
 }
 
 struct T1534Decision {
-  bool committed = false, fatal = false, oracle = false;
+  bool committed = false, fatal = false, oracle = false, evaluator_rebound = false;
   const char *reason = "disabled";
   double copy_ms = 0.0;
 };
@@ -4272,6 +4272,20 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
       ccg.sculpt_region_covered_window != p->window || !t1534_same_coarse(mesh, *p)) {
     return refuse("pre_acquire_revision");
   }
+  const char *publication_env = BLI_getenv("BLENDER_MULTIRES_PUBLICATION_T1538");
+  const bool extended = publication_env && std::strcmp(publication_env, "1") == 0;
+  auto *subdiv = ccg.subdiv;
+  auto *previous_evaluator = subdiv->displacement_evaluator;
+  using PreparedEvaluator = std::unique_ptr<bke::subdiv::Displacement,
+                                            decltype(&bke::subdiv::displacement_free_prepared)>;
+  PreparedEvaluator prepared(nullptr, bke::subdiv::displacement_free_prepared);
+  if (extended) {
+    prepared.reset(bke::subdiv::displacement_prepare_native_publication(
+        *subdiv, mesh, mmd, multires_texture_mapping_matrix(mmd, object)));
+    if (!prepared) {
+      return refuse("evaluator_prepare");
+    }
+  }
   /* Native mutable acquisition increments the implicit-sharing revision.
    * A COW or unexpected descriptor/revision is not eligible. No original
    * displacement bytes have been written yet in that case. */
@@ -4283,9 +4297,65 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
       writable.sharing != layer.sharing || writable.version != layer.version + 1) {
     return refuse("mutable_acquire");
   }
-  const auto result = tx.commit([&](int g) -> GridTriple * {
+  const auto resolve = [&](int g) -> GridTriple * {
+    const auto now = T1533CStorageAudit::state(mesh);
+    if (!now.valid || !now.unique || now.data != writable.data ||
+        now.sharing != writable.sharing || now.version != writable.version) {
+      return nullptr;
+    }
     return dst[g].level == ccg.level && dst[g].totdisp == ccg.grid_area ? dst[g].disps : nullptr;
-  }, mode == T1534Mode::Rollback);
+  };
+  const char *fault_env = BLI_getenv("BLENDER_MULTIRES_PUBLICATION_FAULT_T1538");
+  const bool inject_rebind = extended && mode == T1534Mode::Verify && fault_env &&
+                            std::strcmp(fault_env, "after_install") == 0;
+  bool installed = false;
+  const auto binding_valid = [&]() {
+    return ss.subdiv_ccg == &ccg && ccg.subdiv == subdiv &&
+           ss.multires_owner.epoch() == owner && ss.multires_owner.view() == view &&
+           bke::subdiv::displacement_matches_native_publication(
+               subdiv->displacement_evaluator, *subdiv, mesh, mmd);
+  };
+  const auto result = extended ?
+      tx.commit_with_publication(
+          resolve,
+          [&]() {
+            if (subdiv->displacement_evaluator != previous_evaluator || !binding_valid()) {
+              return false;
+            }
+            subdiv->displacement_evaluator = prepared.get();
+            installed = true;
+            return !inject_rebind && binding_valid();
+          },
+          [&]() {
+            if (installed) {
+              if (subdiv->displacement_evaluator != prepared.get()) {
+                return false;
+              }
+              subdiv->displacement_evaluator = previous_evaluator;
+              installed = false;
+            }
+            return subdiv->displacement_evaluator == previous_evaluator && binding_valid();
+          },
+          mode == T1534Mode::Rollback) :
+      tx.commit(resolve, mode == T1534Mode::Rollback);
+  if (extended && installed) {
+    /* On success the active Subdiv owns the prepared evaluator. On a
+     * fatal failure do not free an evaluator that may still be attached. */
+    if (subdiv->displacement_evaluator == prepared.get()) {
+      prepared.release();
+    }
+    if (result == RegionCommitResult::Committed) {
+      bke::subdiv::displacement_free_prepared(previous_evaluator);
+      out.evaluator_rebound = true;
+    }
+  }
+  if (extended) {
+    std::printf("[T1538_PUBLICATION] result=%d rebound=%d injected=%d restored=%d\\n",
+                int(result), int(out.evaluator_rebound), int(inject_rebind),
+                int(result == RegionCommitResult::RolledBack &&
+                    subdiv->displacement_evaluator == previous_evaluator && binding_valid()));
+    std::fflush(stdout);
+  }
   out.copy_ms = (BLI_time_now_seconds() - start) * 1000.0;
   if (result == RegionCommitResult::Fatal) {
     out.fatal = true;
@@ -4296,7 +4366,7 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
     std::printf("[T1535_ROLLBACK] result=RESTORED grids=%lld revision_advanced=1\n",
                 static_cast<long long>(grids.size()));
     std::fflush(stdout);
-    return refuse("injected_rollback");
+    return refuse(inject_rebind ? "evaluator_rollback" : "injected_rollback");
   }
   if (result != RegionCommitResult::Committed) {
     return refuse("destination_changed");
@@ -4681,8 +4751,10 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     t15_trace.mark("invalidate_weight_cache");
     if (keep_view) {
       /* Refresh evaluator ownership, not the live arrays/PBVH. */
-      bke::subdiv::displacement_attach_from_multires(
-          ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
+      if (!decision.evaluator_rebound) {
+        bke::subdiv::displacement_attach_from_multires(
+            ccg->subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *object));
+      }
       t15_trace.mark("rebind_evaluator");
       *r_local_surface_preserved = true;
       t15_capture_candidate = bke::multires_journal::baseline_enabled() &&
