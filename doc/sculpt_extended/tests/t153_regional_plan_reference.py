@@ -28,11 +28,11 @@ class Plan:
     reason: str
     grids: tuple = ()
     payload_bytes: int = 0
-    sample_route: bool = False
+    sample_evidence_complete: bool = False
     authority: bool = False
 
 
-def plan(scope, observed_scope, *, direct, actual, pbvh, missing_samples,
+def plan(scope, observed_scope, *, direct, actual, pbvh, missing_samples, sample_checked,
          producers_complete, domains_clean, topology_valid,
          groups, staged_boundary_changes, budget=64 * 1024 * 1024):
     """Expand only seam groups whose boundary payloads change in staging.
@@ -48,7 +48,8 @@ def plan(scope, observed_scope, *, direct, actual, pbvh, missing_samples,
         return reject("stale_scope")
     if not producers_complete or not domains_clean or not topology_valid:
         return reject("unproved_preconditions")
-    if type(missing_samples) is not int or missing_samples < 0:
+    if (type(sample_checked) is not bool or type(missing_samples) is not int or
+            missing_samples < 0 or (not sample_checked and missing_samples)):
         return reject("invalid_sample_evidence")
     if type(budget) is not int or budget <= 0:
         return reject("invalid_budget")
@@ -94,14 +95,14 @@ def plan(scope, observed_scope, *, direct, actual, pbvh, missing_samples,
                     pending.append(member)
     return Plan("CANDIDATE", "modeled_closure", tuple(sorted(selected)),
                 len(selected) * bytes_per_grid,
-                sample_route=(missing_samples == 0))
+                sample_evidence_complete=(sample_checked and missing_samples == 0))
 
 
 class Reference(unittest.TestCase):
     def setUp(self):
         self.scope = Scope(1, 2, 3, 7, 8, 4225)
         self.args = dict(direct={0}, actual={0}, pbvh={0, 1},
-                         missing_samples=0, producers_complete=True,
+                         missing_samples=0, sample_checked=True, producers_complete=True,
                          domains_clean=True, topology_valid=True,
                          groups={"a": (0, 1), "b": (1, 2)},
                          staged_boundary_changes={0: ("a",), 1: ("b",), 2: ()})
@@ -128,7 +129,13 @@ class Reference(unittest.TestCase):
     def test_sample_only_mismatch(self):
         p = self.run_plan(missing_samples=67)
         self.assertEqual(p.status, "CANDIDATE")
-        self.assertFalse(p.sample_route)
+        self.assertFalse(p.sample_evidence_complete)
+        self.assertFalse(p.authority)
+
+    def test_missing_sample_oracle(self):
+        p = self.run_plan(sample_checked=False)
+        self.assertEqual(p.status, "CANDIDATE")
+        self.assertFalse(p.sample_evidence_complete)
         self.assertFalse(p.authority)
 
     def test_untracked_writer(self):
