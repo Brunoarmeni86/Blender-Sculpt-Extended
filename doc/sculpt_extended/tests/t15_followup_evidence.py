@@ -65,7 +65,92 @@ def native_boundary(before, after):
                 for k in ("object", "modifier", "sculpt", "top", "corners", "verts")))
 
 
+def analyze_dependency(lines):
+    """Separate synthetic native dependency evidence from brush intervals."""
+    begin = [line.split()[-1] for line in lines
+             if line.startswith("T1532_DEPENDENCY_BEGIN ")]
+    end = [line.split()[-1] for line in lines
+           if line.startswith("T1532_DEPENDENCY_COMPLETE ")]
+    if not begin:
+        return None
+    d = [fields(line) for line in lines if line.startswith("[T1532_DEPENDENCY] ")]
+    p = [fields(line) for line in lines if line.startswith("[T1532_PUBLICATION] ")]
+    sync = [fields(line) for line in lines if line.startswith("[T1532_FALLBACK_SYNC] ")]
+    result = {"status": "INCOMPLETE", "dependency": d, "publication": p,
+              "fallback_sync": sync, "release_acceptance": False}
+    if any(row.get("result") == "FAIL" for row in d + p):
+        result["status"] = "FAIL"
+        return result
+    if len(begin) != 1 or begin != end or len(d) != 1 or len(p) != 1:
+        return result
+    mode = begin[0]
+    if mode not in ("0", "1", "2", "3") or any(
+            row.get("result") != "OBSERVED" or row.get("case") != mode
+            for row in d + p):
+        result["status"] = "FAIL"
+        return result
+    row, pub = d[0], p[0]
+    fingerprints = [json.loads(line.split(" ", 1)[1]) for line in lines
+                    if line.startswith("[MULTIRES_BASE_AUDIT] ")]
+    before = [r for r in fingerprints if r.get("label") == "T1532_before"]
+    after = [r for r in fingerprints if r.get("label") == "T1532_after"]
+    if len(before) != 1 or len(after) != 1:
+        return result
+    a, b = before[0], after[0]
+    try:
+        pos, mask = integer(row, "changed_pos"), integer(row, "changed_mask")
+        stable = ("object", "modifier", "sculpt", "top", "verts", "corners",
+                  "native_words", "cage_hash", "metadata_hash", "mask_base_hash",
+                  "visibility_base_hash", "visibility_master_hash")
+        fp_ok = (all(k in a and a[k] == b.get(k) for k in stable) and
+                 all(r.get("invalid") == r.get("pending_coords") ==
+                     r.get("mask_dirty") == 0 and r.get("native_available") ==
+                     r.get("surface_read") == 1 for r in (a, b)) and
+                 a.get("sculpt") == a.get("top") == 7 and a.get("corners") == 6144 and
+                 all(isinstance(r.get(k), str) and re.fullmatch(r"[0-9a-f]{16}", r[k])
+                     for k in ("native_hash", "surface_hash", "mask_master_hash",
+                               "mask_live_hash") for r in (a, b)) and
+                 (a["native_hash"] != b["native_hash"]) == bool(pos) and
+                 (a["surface_hash"] != b["surface_hash"]) == bool(pos) and
+                 (a["mask_master_hash"] != b["mask_master_hash"]) == bool(mask) and
+                 (a["mask_live_hash"] != b["mask_live_hash"]) == bool(mask))
+        oracle_ok = (integer(row, "node_a") != integer(row, "node_b") and
+                     all(integer(row, k) == 0 for k in
+                         ("missing_pos_node", "missing_mask_node", "bad_bounds",
+                          "mask_outside_pair", "nonfinite")) and
+                     integer(row, "mask_flags_ok") == 1 and
+                     integer(pub, "clean") == 1 and
+                     all(integer(pub, k) == 0 for k in
+                         ("live_diff", "mask_diff", "master_mask_diff")) and
+                     (not pos or integer(pub, "preserved") == 1))
+        if mode == "3":
+            route_ok = (pos > 0 and mask == 2 and
+                        all(integer(row, k) == 1 for k in
+                            ("target_pos", "target_mask", "fallback", "all_leaves_pos",
+                             "all_leaves_mask", "pos_overflow", "mask_overflow")) and
+                        bool(sync) and all(all(integer(r, k) == 1 for k in
+                            ("positions_full", "masks_full", "coords_pending", "masks_pending"))
+                            for r in sync))
+        else:
+            route_ok = (not sync and all(integer(row, k) == 0 for k in
+                        ("fallback", "pos_overflow", "mask_overflow",
+                         "missing_sample", "missing_grid_slots")) and
+                        (mode == "1" or (pos > 0 and integer(row, "target_pos") == 1)) and
+                        (mask == 0 if mode == "0" else
+                         mask == 2 and integer(row, "target_mask") == 1))
+        if not (fp_ok and oracle_ok and route_ok):
+            result["status"] = "FAIL"
+        elif mode == "1" and pos:
+            result["status"] = "MASK_WITH_GEOMETRY"
+        else:
+            result["status"] = "OBSERVED"
+    except (ValueError, KeyError, TypeError):
+        result["status"] = "INCOMPLETE"
+    return result
+
+
 def analyze(lines):
+    lines = list(lines)
     fingerprints, captures, intervals, records = {}, set(), {}, {}
     current = None
     completed = None
@@ -260,7 +345,8 @@ def analyze(lines):
         }
     return {"cases": report, "complete": complete, "completion_marker": completed,
             "clean_rejection_marker": clean_rejection,
-            "symmetry_pairs": symmetry_pairs, "release_acceptance": False}
+            "symmetry_pairs": symmetry_pairs, "dependency_test": analyze_dependency(lines),
+            "release_acceptance": False}
 
 
 class ReferenceTests(unittest.TestCase):
@@ -383,6 +469,22 @@ class ReferenceTests(unittest.TestCase):
     def test_seam_producer_late_write(self):
         r = analyze(self.seam_fixture(late=True))["cases"]["J01B"]
         self.assertEqual(r["seam_producer_gate"], "INCONCLUSIVE")
+
+    def test_dependency_incomplete(self):
+        r = analyze_dependency(["T1532_DEPENDENCY_BEGIN 3"])
+        self.assertEqual(r["status"], "INCOMPLETE")
+
+    def test_dependency_failure(self):
+        r = analyze_dependency(["T1532_DEPENDENCY_BEGIN 3",
+                                "[T1532_DEPENDENCY] result=FAIL reason=scope"])
+        self.assertEqual(r["status"], "FAIL")
+
+    def test_dependency_missing_fingerprints(self):
+        r = analyze_dependency(["T1532_DEPENDENCY_BEGIN 0",
+                                "[T1532_DEPENDENCY] result=OBSERVED case=0",
+                                "[T1532_PUBLICATION] result=OBSERVED case=0",
+                                "T1532_DEPENDENCY_COMPLETE 0"])
+        self.assertEqual(r["status"], "INCOMPLETE")
 
     def test_mask_drift(self):
         lines = self.fixture()
