@@ -470,6 +470,56 @@ class ReferenceTests(unittest.TestCase):
         r = analyze(self.seam_fixture(late=True))["cases"]["J01B"]
         self.assertEqual(r["seam_producer_gate"], "INCONCLUSIVE")
 
+    def dependency_fixture(self, mode=3, with_geometry=True):
+        pos = 2 if with_geometry else 0
+        mask = 0 if mode == 0 else 2
+        before = json.loads(self.fixture()[1].split(" ", 1)[1])
+        before.update(label="T1532_before", pending_coords=0, native_words=777)
+        after = dict(before, label="T1532_after")
+        if pos:
+            after.update(native_hash="2"*16, surface_hash="b"*16)
+        if mask:
+            after.update(mask_master_hash="b"*16, mask_live_hash="b"*16)
+        overflow = int(mode == 3)
+        row = dict(result="OBSERVED", case=mode, changed_pos=pos, changed_mask=mask,
+                   node_a=3, node_b=5, missing_pos_node=0, missing_mask_node=0,
+                   bad_bounds=0, mask_outside_pair=0, nonfinite=0, mask_flags_ok=1,
+                   target_pos=int(bool(pos)), target_mask=int(bool(mask)),
+                   missing_sample=overflow, missing_grid_slots=overflow,
+                   fallback=overflow, all_leaves_pos=overflow, all_leaves_mask=overflow,
+                   pos_overflow=overflow, mask_overflow=overflow)
+        pub = dict(result="OBSERVED", case=mode, clean=1, preserved=int(bool(pos)),
+                   live_diff=0, mask_diff=0, master_mask_diff=0)
+        def record(tag, row):
+            return tag + " " + " ".join(f"{k}={v}" for k, v in row.items())
+        lines = [f"T1532_DEPENDENCY_BEGIN {mode}",
+                 "[MULTIRES_BASE_AUDIT] " + json.dumps(before),
+                 record("[T1532_DEPENDENCY]", row)]
+        if overflow:
+            lines.append("[T1532_FALLBACK_SYNC] positions_full=1 masks_full=1 "
+                         "coords_pending=1 masks_pending=1")
+        lines.extend([record("[T1532_PUBLICATION]", pub),
+                      "[MULTIRES_BASE_AUDIT] " + json.dumps(after),
+                      f"T1532_DEPENDENCY_COMPLETE {mode}"])
+        return lines
+
+    def test_dependency_overflow(self):
+        lines = self.dependency_fixture()
+        self.assertEqual(analyze_dependency(lines)["status"], "OBSERVED")
+        self.assertEqual(analyze_dependency([x for x in lines if
+                         not x.startswith("[T1532_FALLBACK_SYNC]")])["status"], "FAIL")
+
+    def test_dependency_mask_only(self):
+        self.assertEqual(analyze_dependency(self.dependency_fixture(1, False))["status"],
+                         "OBSERVED")
+        self.assertEqual(analyze_dependency(self.dependency_fixture(1, True))["status"],
+                         "MASK_WITH_GEOMETRY")
+
+    def test_dependency_geometry_and_mixed(self):
+        for mode in (0, 2):
+            self.assertEqual(analyze_dependency(self.dependency_fixture(mode))["status"],
+                             "OBSERVED")
+
     def test_dependency_incomplete(self):
         r = analyze_dependency(["T1532_DEPENDENCY_BEGIN 3"])
         self.assertEqual(r["status"], "INCOMPLETE")
