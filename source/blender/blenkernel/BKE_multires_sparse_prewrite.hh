@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -19,7 +21,17 @@ namespace blender::bke::multires_journal {
 enum class PrewriteState { Idle, Armed, Invalid };
 enum class PrewriteFailure { None, Scope, Layout, Budget, Allocation, UnknownWriter, Nonfinite };
 enum class PrewriteResult { Captured, AlreadyCaptured, Refused };
-using PrewritePosition = float[3];
+using PrewritePosition = std::array<float, 3>;
+static_assert(sizeof(PrewritePosition) == 3 * sizeof(float));
+
+inline bool sparse_prewrite_shadow_enabled()
+{
+  static const bool enabled = []() {
+    const char *v = std::getenv("BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return enabled;
+}
 
 struct PrewriteDelta {
   bool valid = false;
@@ -95,8 +107,9 @@ class SparsePrewrite {
    * A refusal cannot authorize a sparse write, but the caller may proceed
    * on its conservative path AFTER invalidation. Already captured grids
    * always retain the very first original bytes. */
+  template<typename Position>
   PrewriteResult capture_before(const Scope &scope, int grid,
-                                const PrewritePosition *live, uint64_t samples)
+                                const Position *live, uint64_t samples)
   {
     if (state_ != PrewriteState::Armed) {
       return PrewriteResult::Refused;
@@ -130,7 +143,12 @@ class SparsePrewrite {
       invalidate(PrewriteFailure::Allocation);
       return PrewriteResult::Refused;
     }
-    std::memcpy(p.get(), live, size_t(bytes));
+    for (uint64_t i = 0; i < samples; ++i) {
+      for (int a = 0; a < 3; ++a) {
+        const float component = live[i][a];
+        std::memcpy(&p[i][a], &component, sizeof(float));
+      }
+    }
     originals_[grid] = std::move(p);
     captured_[count_++] = grid;
     bytes_ += bytes;
@@ -168,7 +186,12 @@ class SparsePrewrite {
           finite &= std::isfinite(now[k][a]);
         }
         out.nonfinite += !finite;
-        if (std::memcmp(before[k], now[k], sizeof(PrewritePosition)) != 0) {
+        bool changed = false;
+        for (int a = 0; a < 3; ++a) {
+          const float component = now[k][a];
+          changed |= std::memcmp(&before[k][a], &component, sizeof(float)) != 0;
+        }
+        if (changed) {
           grid_changed = true;
           ++out.changed_samples;
           observe(g, k);
