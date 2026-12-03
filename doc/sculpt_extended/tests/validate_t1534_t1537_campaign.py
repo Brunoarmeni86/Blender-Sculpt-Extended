@@ -129,6 +129,7 @@ def check_routes(records, errors, mode):
 def check_fix01_workload(followup, routes, mode, roundtrip):
     records = followup["records"]
     labels = [r["label"] for r in records]
+    require(bool(labels), "empty FIX01 workload")
     require(len(labels) == len(set(labels)), "duplicate FIX01 workload label")
     for record in records:
         label = record["label"]
@@ -174,6 +175,9 @@ def run_report(root, name, mode, roundtrip=True):
                 "FIX01 binary source mismatch")
         require(identity.get("binary_sha256") == "48B6BFEAE321A689E91C1F05BB55EA94F136DD015F687AB9C753CB20AC5DF59D",
                 "FIX01 binary identity mismatch")
+        binary = read_json(folder / "binary.json")
+        require(binary["Hash"].upper() == identity["binary_sha256"].upper(),
+                name + " FIX01 executed binary mismatch")
         provenance = read_json(folder / "source_provenance.json")
         require(provenance["source_head"] == identity["source_head"] and
                 not provenance["tracked_changes"] and
@@ -288,6 +292,9 @@ class TestEvidence(unittest.TestCase):
     def test_full_no_region(self):
         with self.assertRaises(ValueError):
             check_routes(*parse_routes(self.fallback()+self.regional()),"full")
+    def test_fix01_empty(self):
+        with self.assertRaises(ValueError):
+            check_fix01_workload({"records":[]}, [], "rollback", False)
     def test_fix01_reject_no_effect(self):
         record = {"label":"J01A", "geometry_changed":False, "stroke_attempts":[
             {"geometry_changed":False, "ray_path_hit":True}]}
