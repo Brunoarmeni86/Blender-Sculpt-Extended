@@ -555,6 +555,58 @@ void displacement_attach_from_multires(Subdiv *subdiv,
   subdiv->displacement_evaluator = displacement;
 }
 
+bool displacement_matches_native_publication(const Displacement *displacement,
+                                              const Subdiv &subdiv,
+                                              const Mesh &mesh,
+                                              const MultiresModifierData &mmd)
+{
+  if (!displacement || displacement->eval_displacement != eval_displacement ||
+      !displacement->user_data) {
+    return false;
+  }
+  const auto &data = *static_cast<const MultiresDisplacementData *>(displacement->user_data);
+  return data.subdiv == &subdiv && data.mesh == &mesh && data.mmd == &mmd &&
+         !data.borrowed_native_shadow && data.sampled_layers.is_empty() &&
+         data.grid_size == grid_size_from_level(mmd.totlvl) &&
+         data.mdisps && data.mdisps == CustomData_get_layer(&mesh.corner_data, CD_MDISPS) &&
+         data.masks == CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) &&
+         data.faces.size() == mesh.faces_num;
+}
+
+void displacement_free_prepared(Displacement *displacement)
+{
+  if (displacement) {
+    if (displacement->free) {
+      displacement->free(displacement);
+    }
+    MEM_delete(displacement);
+  }
+}
+
+Displacement *displacement_prepare_native_publication(Subdiv &subdiv,
+                                                       const Mesh &mesh,
+                                                       const MultiresModifierData &mmd,
+                                                       const float4x4 &texture_matrix)
+{
+  if (!mmd.sculpt_layers.is_empty() || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled || mmd.totlvl <= 0 ||
+      mmd.sculptlvl != mmd.totlvl || !subdiv.topology_refiner ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS) ||
+      !displacement_matches_native_publication(subdiv.displacement_evaluator, subdiv, mesh, mmd)) {
+    return nullptr;
+  }
+  Displacement *next = MEM_new_zeroed<Displacement>("multires prepared displacement");
+  next->user_data = MEM_new<MultiresDisplacementData>("multires prepared displacement data");
+  displacement_init_data(*next, subdiv, mesh, mmd);
+  static_cast<MultiresDisplacementData *>(next->user_data)->texture_matrix = texture_matrix;
+  displacement_init_functions(next);
+  if (!displacement_matches_native_publication(next, subdiv, mesh, mmd)) {
+    displacement_free_prepared(next);
+    return nullptr;
+  }
+  return next;
+}
+
 bool displacement_attach_native_shadow(Subdiv *subdiv,
                                        const Mesh *mesh,
                                        const MultiresModifierData *mmd,
