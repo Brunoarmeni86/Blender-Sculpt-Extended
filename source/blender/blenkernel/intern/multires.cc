@@ -824,6 +824,15 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
                   int(seam), int(finite), finite ? std::sqrt(squared) : 0.0);
     }
   };
+  const char *fast_env = BLI_getenv("BLENDER_MULTIRES_COVERAGE_AUDIT_T1539");
+  const bool fast_audit = fast_env && std::strcmp(fast_env, "1") == 0;
+  static_assert(sizeof(float3) == sizeof(Baseline::Position));
+  const auto grid_equal = [&](int grid) {
+    return fast_audit && baseline.finite_grid_equal(
+        grid, ccg.positions.data() + int64_t(grid) * ccg.grid_area,
+        size_t(ccg.grid_area) * sizeof(float3));
+  };
+  const double compare_start = fast_audit ? BLI_time_now_seconds() : 0.0;
   const auto result = compare_coverage(
       baseline.scope(), scope, baseline.count(), uint64_t(ccg.positions.size()),
       [&](uint64_t i) -> const Baseline::Position & { return baseline.position(i); },
@@ -831,7 +840,39 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
       [&](int g) { return bool(journal[g]); },
       [&](int g) { return bool(candidates[g]); },
       [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
-      samples_available, baseline_budget, missing_observer);
+      samples_available, baseline_budget, missing_observer, grid_equal);
+  if (fast_audit) {
+    const double fast_ms = (BLI_time_now_seconds() - compare_start) * 1000.0;
+    const double reference_start = BLI_time_now_seconds();
+    const auto reference = compare_coverage(
+        baseline.scope(), scope, baseline.count(), uint64_t(ccg.positions.size()),
+        [&](uint64_t i) -> const Baseline::Position & { return baseline.position(i); },
+        [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; },
+        [&](int g) { return bool(journal[g]); },
+        [&](int g) { return bool(candidates[g]); },
+        [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
+        samples_available);
+    const double reference_ms = (BLI_time_now_seconds() - reference_start) * 1000.0;
+    const bool match = result.status == reference.status && result.reason == reference.reason &&
+        result.samples == reference.samples && result.changed_samples == reference.changed_samples &&
+        result.changed_grids == reference.changed_grids && result.missing_grids == reference.missing_grids &&
+        result.missing_pbvh == reference.missing_pbvh && result.missing_samples == reference.missing_samples &&
+        result.journal_outside_pbvh == reference.journal_outside_pbvh &&
+        result.extra_grids == reference.extra_grids && result.nonfinite == reference.nonfinite &&
+        result.sample_checked == reference.sample_checked && result.max_distance == reference.max_distance &&
+        result.rms_distance == reference.rms_distance;
+    std::printf("[T1539_COVERAGE_AUDIT] result=%s window=%llu skipped=%llu total_grids=%d "
+                "fast_ms=%.3f reference_ms=%.3f authority=0\n",
+                match ? "MATCH" : "MISMATCH",
+                static_cast<unsigned long long>(scope.publication),
+                static_cast<unsigned long long>(result.skipped_equal_grids),
+                ccg.grids_num, fast_ms, reference_ms);
+    std::fflush(stdout);
+    if (!match) {
+      baseline.retire();
+      return;
+    }
+  }
   if (result.status == CompareStatus::Covered && result.sample_checked &&
       result.changed_samples && ccg.dirty.coords) {
     ccg.sculpt_region_covered_window = scope.publication;
@@ -889,10 +930,19 @@ static void multires_journal_capture_baseline(const SculptSession &ss, const Sub
   /* Unique observation window, not a persistent storage revision. */
   const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
                     bke::multires_owner::allocate_epoch(), ccg.level, ccg.grids_num, ccg.grid_area};
+  const char *fast_env = BLI_getenv("BLENDER_MULTIRES_COVERAGE_AUDIT_T1539");
+  const bool fast_audit = fast_env && std::strcmp(fast_env, "1") == 0;
+  const double capture_start = fast_audit ? BLI_time_now_seconds() : 0.0;
   const auto result = ccg.sculpt_journal_baseline.capture(
       scope, uint64_t(ccg.positions.size()),
       [&](uint64_t i) -> const float3 & { return ccg.positions[int64_t(i)]; },
-      seam_trace_enabled());
+      seam_trace_enabled(), fast_audit);
+  if (fast_audit) {
+    std::printf("[T1539_CAPTURE] window=%llu status=%d ms=%.3f authority=0\n",
+                static_cast<unsigned long long>(scope.publication), int(result),
+                (BLI_time_now_seconds() - capture_start) * 1000.0);
+    std::fflush(stdout);
+  }
   std::printf("[T15_JOURNAL_BASELINE] window=%llu status=%d samples=%llu authority=0\n",
               static_cast<unsigned long long>(scope.publication), int(result),
               static_cast<unsigned long long>(ccg.sculpt_journal_baseline.count()));
