@@ -19,7 +19,7 @@ RULES={
     "publication_boundary": r"\b(?:multires_flush_sculpt_updates|multires_force_sculpt_rebuild|push_multires_mesh_begin|push_multires_mesh_end|displacement_attach_from_multires|BKE_subdiv_ccg_evaluate_existing)\s*\(",
     "common_writer":r"\b(?:apply_translations|restore_position_grids|write_simulation_grids_positions|average_grid_element|element_accumulator_copy|sparse_capture_grid_locked)\s*\(",
     "persistent_storage":r"\b(?:CD_MDISPS|MDisps|multiresModifier_reshape\w*|weight_direct_delta|sculpt_region_publication)\b",
-    "mutable_access":r"\b(?:MutableSpan\s*<\s*float3\s*>|positions_for_write|vert_positions_for_write|positions\.as_mutable_span|positions\.data\s*\(|positions\.copy_from|positions\.reinitialize|positions\.resize)\b",
+    "mutable_access":r"\b(?:MutableSpan\s*<\s*float3\s*>|positions_for_write|vert_positions_for_write|positions\.as_mutable_span|positions\.data\s*\(|positions\.copy_from|positions\.reinitialize|positions\.resize)(?!\w)",
     "direct_assignment":r"\b(?:positions|ccg_positions|grid_positions|current|pos)\s*\[[^\]\n]+\]\s*(?:\+=|-=|\*=|/=|=(?!=))",
     "transfer_candidate":r"\b(?:memcpy|memmove|copy_v3_v3|add_v3_v3|std::swap|copy_from|readback|download|GPU_storagebuf_read)\b",
     "ccg_reference":r"\b(?:SubdivCCG|subdiv_ccg|sculpt_sparse_prewrite|sculpt_dirty_position_grids)\b",
@@ -116,6 +116,8 @@ def main():
     print(json.dumps({k:v for k,v in result.items() if k not in
                      ("candidates","unchecked_boundary_candidates")},indent=2))
     print("UNCHECKED_BOUNDARY_CANDIDATES",len(result["unchecked_boundary_candidates"]))
+    for row in result["unchecked_boundary_candidates"]:
+        print("BOUNDARY_REVIEW",row["path"],row["line"],row["context_sha256"][:12])
     return 0 if not result["read_errors"] else 1
 
 if __name__=="__main__":
