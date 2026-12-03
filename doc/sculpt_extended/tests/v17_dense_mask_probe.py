@@ -724,6 +724,10 @@ def main():
                             "label": trace_label, "brush": brush.name,
                             "kind": brush.sculpt_brush_type,
                             "size": brush.size, "strength": brush.strength,
+                            "stroke_method": str(getattr(brush, "stroke_method", "unknown")),
+                            "spacing": getattr(brush, "spacing", None),
+                            "auto_smooth_factor": getattr(brush, "auto_smooth_factor", None),
+                            "front_faces_only": getattr(brush, "use_frontface", None),
                             "symmetry_x": bool(obj.data.use_mirror_x),
                             "screen_path": [list(p["mouse"]) for p in points],
                             "ray_hits_object_space": [list(p["location"]) for p in points],
@@ -802,7 +806,7 @@ def main():
                 print("T12_SHARED_NATIVE_MATRIX_PASS channels=5 undo=5 redo=5", flush=True)
                 followup = os.environ.get("T15_FOLLOWUP_CASES", "")
                 if followup:
-                    if t13_phase or followup not in ("pilot", "full"):
+                    if t13_phase or followup not in ("pilot", "full", "clay", "focus"):
                         raise RuntimeError("Invalid isolated T15 followup profile")
                     # Reuse the established mixed-history initialization.
                     # Never save the input fixture or create a layer.
@@ -911,7 +915,7 @@ def main():
                     geometry_case("J01A", size=35, length=50)
                     geometry_case("J01B", size=35, length=50)
                     geometry_case("J01C", size=35, length=50)
-                    if followup == "full":
+                    if followup in ("full", "clay"):
                         geometry_case("J02", size=20, dx=-25, length=30)
                         geometry_case("J03", size=150, length=100)
                         geometry_case("J04", size=55, repeat=2)
@@ -931,6 +935,7 @@ def main():
                                 mirror_x(False)
                         geometry_case("J07A", size=55, asset="Smooth", kind="SMOOTH")
                         geometry_case("J07B", size=55, asset="Clay Strips", kind="CLAY_STRIPS")
+                    if followup == "full":
                         # Restrict Hide to a right-side patch, sculpt on left.
                         hide_patch = dict(box, xmin=int(cx+25), xmax=int(cx+70))
                         timed("t15_hide_patch", lambda: bpy.ops.paint.hide_show(
@@ -974,6 +979,50 @@ def main():
                         equal(undo_base, snapshot("J10_UNDONE"), keys)
                         geometry_case("J10", size=40, dx=-25, length=30)
                         geometry_case("J10B", size=40, dx=-25, length=30)
+                    if followup == "focus":
+                        # Independent process, known effective small-path
+                        # parameters; never declare symmetry from ray hits alone.
+                        geometry_case("J06_OFF", size=20, dx=-25, length=30)
+                        mirror_x(True)
+                        try:
+                            geometry_case("J06", size=20, dx=-25, length=30)
+                        finally:
+                            mirror_x(False)
+                        hide_patch = dict(box, xmin=int(cx+60), xmax=int(cx+70))
+                        timed("t153_hide_seed", lambda: bpy.ops.paint.hide_show(
+                            "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                        if not snapshot("J08_SEED")["hidden_samples"]:
+                            raise RuntimeError("Focus Hide did not populate Visibility")
+                        geometry_case("J08", size=35, length=50)
+                        geometry_case("J08B", size=35, length=50)
+                        timed("t153_show_again", lambda: bpy.ops.paint.hide_show_all(
+                            "EXEC_DEFAULT", True, action="SHOW"))
+                        select_tool("builtin_brush.mask", "MASK", 55, 0.35)
+                        timed("t153_mask_seed", lambda: shared_stroke(55, 0, 0, 50))
+                        if snapshot("J09_SEED")["mask_hash"] == clear_mask_hash:
+                            raise RuntimeError("Focus Mask did not populate Mask")
+                        geometry_case("J09", size=70, dx=-25, length=60)
+                        geometry_case("J09B", size=70, dx=-25, length=60)
+                        timed("t153_combined_hide", lambda: bpy.ops.paint.hide_show(
+                            "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                        combined = snapshot("J09_COMBINED_SEED")
+                        if not combined["hidden_samples"] or combined["mask_hash"] == clear_mask_hash:
+                            raise RuntimeError("Focus combined protection not populated")
+                        geometry_case("J09C", size=70, dx=-25, length=60)
+                        geometry_case("J09D", size=70, dx=-25, length=60)
+                        timed("t153_show_for_undo", lambda: bpy.ops.paint.hide_show_all(
+                            "EXEC_DEFAULT", True, action="SHOW"))
+                        undo_base = snapshot("J10_UNDO_BASE")
+                        activate_geometry("Draw", "DRAW", 70, 0.2)
+                        timed("J10_pre_undo_stroke",
+                              lambda: shared_stroke(70, -25, 0, 60, trace_label="J10_PRE"))
+                        undo_edit = snapshot("J10_UNDO_EDIT")
+                        if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                            raise RuntimeError("Focus pre-Undo stroke had no effect")
+                        timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(undo_base, snapshot("J10_UNDONE"), keys)
+                        geometry_case("J10", size=70, dx=-25, length=60)
+                        geometry_case("J10B", size=70, dx=-25, length=60)
                     if native_publish:
                         # Clean geometry must be rejected before the flush. No
                         # synthetic dirty flags or layer setup in this test.
