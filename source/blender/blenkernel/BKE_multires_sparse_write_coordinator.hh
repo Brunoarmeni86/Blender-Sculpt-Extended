@@ -19,6 +19,8 @@ namespace blender::bke::multires_journal {
  * Caller must route every native position access through a compatible
  * contract before using sparse coverage as authority. Not a complete barrier.
  */
+enum class QuiescentCommit { Busy, Invalid, Refused, Committed };
+
 class SparseWriteCoordinator {
   static constexpr size_t shard_count = 64;
   mutable std::shared_mutex epoch_mutex_;
@@ -142,6 +144,39 @@ class SparseWriteCoordinator {
     }
     out = storage_.compare_captured(scope, read, observe);
     return true;
+  }
+
+  /* T153.9D2: a comparison followed by an independent publication call
+   * would release the epoch lock in between (TOCTOU). Keep the exclusive
+   * lease across comparison, independent validation, publication and
+   * retirement. The caller must establish complete native writer coverage,
+   * validate independent storage/evaluator invariants and handle rollback.
+   * This prototype never authorizes publication based on delta.valid alone.
+   *
+   * A false publication result preserves the original snapshots for retry;
+   * the callback must already have restored any external mutations or
+   * explicitly arrange fatal handling. It must not reenter this coordinator.
+   * A successful callback certifies a new independently verified boundary.
+   */
+  template<typename ReadGrid, typename Observer, typename Publish>
+  QuiescentCommit try_commit_quiescent(const Scope &scope,
+                                       const ReadGrid &read,
+                                       const Observer &observe,
+                                       const Publish &publish)
+  {
+    std::unique_lock<std::shared_mutex> epoch(epoch_mutex_, std::try_to_lock);
+    if (!epoch.owns_lock()) {
+      return QuiescentCommit::Busy;
+    }
+    const auto delta = storage_.compare_captured(scope, read, observe);
+    if (!delta.valid) {
+      return QuiescentCommit::Invalid;
+    }
+    if (!publish(std::as_const(storage_), delta)) {
+      return QuiescentCommit::Refused;
+    }
+    storage_.retire_after_verified_boundary();
+    return QuiescentCommit::Committed;
   }
 };
 
