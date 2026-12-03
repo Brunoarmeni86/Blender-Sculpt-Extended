@@ -4,6 +4,9 @@
 
 #include "editors/sculpt_paint/mesh/brushes/brushes.hh"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "DNA_brush_types.h"
 #include "smooth_preserve_shape.hh"
 #include "DNA_mesh_types.h"
@@ -282,7 +285,8 @@ static void calc_grids(const Depsgraph &depsgraph,
                        const Brush &brush,
                        const float strength,
                        const bke::pbvh::GridsNode &node,
-                       LocalData &tls)
+                       LocalData &tls,
+                       const MutableSpan<float3> staged_translations = {})
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
@@ -305,8 +309,13 @@ static void calc_grids(const Depsgraph &depsgraph,
                                                    tls.factors,
                                                    new_positions);
 
-  tls.translations.resize(positions.size());
-  const MutableSpan<float3> translations = tls.translations;
+  if (staged_translations.is_empty()) {
+    tls.translations.resize(positions.size());
+  }
+  const MutableSpan<float3> translations = staged_translations.is_empty() ?
+                                               tls.translations.as_mutable_span() :
+                                               staged_translations;
+  BLI_assert(translations.size() == positions.size());
   translations_from_new_positions(new_positions, positions, translations);
   if (brush.flag2 & BRUSH_SCULPT_SMOOTH_SHAPE_PRESERVE) {
     tls.normals.resize(positions.size());
@@ -318,7 +327,9 @@ static void calc_grids(const Depsgraph &depsgraph,
   scale_translations(translations, tls.factors);
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (staged_translations.is_empty()) {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 /* DELTA_SMOOTH_V01: fixed sparse reference, Jacobi reads followed by separate writes.
@@ -527,6 +538,68 @@ void do_smooth_brush(const Depsgraph &depsgraph,
       const Mesh &base_mesh = *id_cast<const Mesh *>(object.data);
       const OffsetIndices faces = base_mesh.faces();
       const Span<int> corner_verts = base_mesh.corner_verts();
+
+      /* D3-FIX01: opt-in experiment. Keep ordinary CCG neighbor reads and
+       * coordinate writes in separate joined phases per iteration.
+       * This is not a D4 lifetime or publication barrier. The default route
+       * retains the existing numerical iteration order. */
+      const char *jacobi_env = std::getenv("BLENDER_MULTIRES_SMOOTH_JACOBI_T1539");
+      if (jacobi_env && jacobi_env[0] == '1' && jacobi_env[1] == '\0' &&
+          !node_mask.is_empty()) {
+        SubdivCCG &ccg = *ss.subdiv_ccg;
+        const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+        const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+        /* Bound the additional translation buffer; existing per-thread
+         * scratch is separate. Precheck before constructing int offsets. */
+        constexpr int64_t sample_cap = (int64_t(64) * 1024 * 1024) / sizeof(float3);
+        int64_t samples = 0;
+        bool fits = key.grid_area > 0;
+        node_mask.foreach_index([&](const int i) {
+          if (!fits || nodes[i].grids().size() > (sample_cap - samples) / key.grid_area) {
+            fits = false;
+            return;
+          }
+          samples += int64_t(nodes[i].grids().size()) * key.grid_area;
+        });
+        if (fits && samples > 0) {
+          Array<int> offset_data;
+          const OffsetIndices<int> offsets = create_node_vert_offsets(
+              key, nodes, node_mask, offset_data);
+          BLI_assert(offsets.total_size() == samples);
+          Array<float3> changes(offsets.total_size());
+          threading::EnumerableThreadSpecific<LocalData> all_tls;
+          std::printf("[T1539_SMOOTH_JACOBI] route=JACOBI samples=%lld bytes=%lld\\n",
+                      static_cast<long long>(samples),
+                      static_cast<long long>(samples * sizeof(float3)));
+          for (const float strength : iteration_strengths(brush_strength)) {
+            node_mask.foreach_index(
+                [&](const int i, const int pos) {
+                  calc_grids(depsgraph,
+                             sd,
+                             faces,
+                             corner_verts,
+                             ss.boundary_info_cache->verts,
+                             ss.boundary_info_cache->edges,
+                             object,
+                             brush,
+                             strength,
+                             nodes[i],
+                             all_tls.local(),
+                             changes.as_mutable_span().slice(offsets[pos]));
+                },
+                exec_mode::grain_size(1));
+            /* foreach_index joins the read phase before any writer runs. */
+            node_mask.foreach_index(
+                [&](const int i, const int pos) {
+                  apply_translations(changes.as_span().slice(offsets[pos]), nodes[i].grids(), ccg);
+                },
+                exec_mode::grain_size(1));
+          }
+          break;
+        }
+        /* No claim of Jacobi coverage on this explicit legacy fallback. */
+        std::printf("[T1539_SMOOTH_JACOBI] route=LEGACY_FALLBACK reason=budget_or_empty\\n");
+      }
 
       threading::EnumerableThreadSpecific<LocalData> all_tls;
       for (const float strength : iteration_strengths(brush_strength)) {
