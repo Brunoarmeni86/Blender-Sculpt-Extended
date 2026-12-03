@@ -25,6 +25,7 @@
 #include "BLI_vector.hh"
 #include "BKE_multires_change_contract.hh"
 #include "BKE_multires_owner_registry.hh"
+#include "BKE_multires_mutation_batch.hh"
 
 #include "DNA_brush_enums.h"
 #include "DNA_meshdata_types.h"
@@ -449,6 +450,8 @@ struct SculptSession : NonCopyable, NonMovable {
   SculptChangeSet change_set;
   /* Original-owner observation survives evaluated PBVH replacement. */
   bke::multires_owner::Ledger multires_owner;
+  /* D4.2A diagnostic gate; unbound, not an owner/CCG/PBVH lifetime pin. */
+  bke::multires_journal::MutationBatchGate multires_mutation_probe;
 
   /* Object is deformed with some modifiers. */
   bool deform_modifiers_active = false;

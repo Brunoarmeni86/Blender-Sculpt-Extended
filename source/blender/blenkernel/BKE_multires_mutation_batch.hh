@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -16,6 +17,21 @@ namespace blender::bke::multires_journal {
  * No lock is held for the duration of a task or across a callback.
  * Busy never waits for a batch to drain (short state mutex only).
  */
+inline bool native_batch_probe_enabled()
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return enabled;
+}
+
+inline bool native_batch_injection_enabled()
+{
+  const char *v = std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_INJECT_T1539");
+  return native_batch_probe_enabled() && v && v[0] == '1' && v[1] == '\0';
+}
+
 struct MutationBinding {
   uint64_t generation = 0, owner = 0, view = 0, layout = 0, storage = 0;
   bool valid() const
@@ -64,7 +80,7 @@ class MutationBatchGate {
     explicit operator bool() const { return bool(lease_); }
     bool matches(const MutationBinding &b) const
     {
-      return lease_ && lease_->initial == b;
+      return lease_ && b.valid() && lease_->initial == b;
     }
   };
 
@@ -111,6 +127,22 @@ class MutationBatchGate {
       return {};
     }
     auto lease = std::make_shared<Reservation>(state_, expected);
+    state_->mode = Mode::Batch;
+    return Batch(std::move(lease));
+  }
+
+  /* D4.2A native diagnostic only: reserve an unbound session's gate without
+   * inventing layout/storage generations. An unbound token never matches a
+   * real binding; do not use it as identity, lifetime or sparse proof.
+   * Must not coexist with authoritative binding use on the same gate.
+   */
+  Batch try_begin_unbound_probe()
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (!(state_->binding == MutationBinding{}) || state_->mode != Mode::Idle) {
+      return {};
+    }
+    auto lease = std::make_shared<Reservation>(state_, MutationBinding{});
     state_->mode = Mode::Batch;
     return Batch(std::move(lease));
   }

@@ -4431,6 +4431,17 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     return true;
   }
   SculptSession &ss = *object->runtime->sculpt_session;
+  /* D4.2A: exclude the instrumented outer stroke before reading dirty
+   * flags, including the initially clean case. Diagnostic only: this
+   * does not yet exclude structural replacement or other writer families. */
+  bke::multires_journal::MutationBatchGate::Exclusive mutation_exclusive;
+  if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg) {
+    mutation_exclusive = ss.multires_mutation_probe.try_exclusive({});
+    if (!mutation_exclusive) {
+      std::printf("[T1539_D4_BATCH] phase=FLUSH_BUSY refused=1 authority=0\n");
+      return false;
+    }
+  }
   SubdivCCG *ccg = ss.subdiv_ccg;
   if (ccg == nullptr || (!ccg->dirty.coords && !ccg->dirty.hidden && !ccg->dirty.masks)) {
     return true;

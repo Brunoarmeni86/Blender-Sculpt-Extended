@@ -124,5 +124,17 @@ int main()
     check(token.matches(initial));
     token={};
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=10");
+  {
+    Gate g;
+    auto token = g.try_begin_unbound_probe();
+    check(bool(token) && !token.matches({}) && !token.matches(initial));
+    check(!g.try_exclusive({}) && !g.try_begin_unbound_probe());
+    token = {};
+    auto exclusive = g.try_exclusive({});
+    check(bool(exclusive) && !g.try_begin_unbound_probe());
+    check(exclusive.rebind(initial));
+    exclusive = {};
+    check(!g.try_begin_unbound_probe() && bool(g.try_begin(initial)));
+  }
+  std::puts("T1539_MUTATION_BATCH_PASS cases=11");
 }

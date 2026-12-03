@@ -8,9 +8,11 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
     [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault','parallel','sparsecoverage')]
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save'),
-    [switch]$SmoothJacobi
+    [switch]$SmoothJacobi,
+    [switch]$D4Batch
 )
 $ErrorActionPreference = 'Stop'
+if ($D4Batch -and !$SmoothJacobi) { throw 'D4Batch requires focused SmoothJacobi pair' }
 if ($SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
     throw 'SmoothJacobi is a focused parallel-only diagnostic'
 }
@@ -88,6 +90,8 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539'] = $(if ($Name -eq 'SPARSE_COVERAGE') {'1'} else {'0'})
     $f['T153_AUDIT04_PARALLEL_PAIR'] = $(if ($Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SMOOTH_JACOBI_T1539'] = $(if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539'] = $(if ($D4Batch -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_MUTATION_BATCH_INJECT_T1539'] = $f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539']
     $f['BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04'] = '0'
     $f['BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04'] = '0'
     $f['T153_AUDIT04_SAVEFAULT_CONTROL'] = $(if ($Name -eq 'SAVEFAULT_CONTROL') {'1'} else {'0'})
@@ -148,6 +152,19 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             if (!$smooth.Success -or $smooth.Value -notmatch '\[T1539_SMOOTH_JACOBI\] route=JACOBI samples=[1-9][0-9]* bytes=[1-9][0-9]*' -or
                 $log.Contains('[T1539_SMOOTH_JACOBI] route=LEGACY_FALLBACK')) {
                 throw 'Jacobi diagnostic route missing in J07A or legacy fallback encountered'
+            }
+        }
+        if ($D4Batch -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
+            $counts = @()
+            foreach ($stage in @('BEFORE_RESTORE','BEFORE_DIRTY_TAG','AFTER_DIRTY_TAG')) {
+                $good = [regex]::Matches($log, ('\[T1539_D4_BATCH\] phase=' + $stage + ' refused=1 authority=0')).Count
+                $counts += $good
+                if (!$good) { throw "Missing D4 injected refusal at $stage" }
+            }
+            $busy = [regex]::Matches($log, '\[T1539_D4_BATCH\] phase=FLUSH_BUSY refused=1 authority=0').Count
+            if ($counts[0] -ne $counts[1] -or $counts[1] -ne $counts[2] -or
+                $busy -ne (3 * $counts[0]) -or $log -match '\[T1539_D4_BATCH\] phase=(BEGIN refused=1|[^ ]+ refused=0)') {
+                throw 'D4 batch refusal count mismatch or unexpected refusal/success'
             }
         }
         $status[$Name] = @{status='COMPLETED';threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}

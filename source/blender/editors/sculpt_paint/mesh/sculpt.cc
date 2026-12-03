@@ -8329,6 +8329,26 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
 
 
   stroke_modifiers_check(depsgraph, this->vc.rv3d, sd, ob, &brush);
+  /* D4.2A: rely on the existing native stroke lifetime, not on this gate
+   * for ownership. Cover restore, symmetry, normal/seam updates, worker
+   * journals and the final dirty tag in flush_update_step. No binding
+   * authority. Structural and non-stroke callers are not yet covered. */
+  using bke::multires_journal::MutationBatchGate;
+  MutationBatchGate::Batch mutation_batch;
+  if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg) {
+    mutation_batch = ss.multires_mutation_probe.try_begin_unbound_probe();
+    if (!mutation_batch) {
+      std::printf("[T1539_D4_BATCH] phase=BEGIN refused=1 authority=0\n");
+      return;
+    }
+  }
+  const auto inject_busy_flush = [&](const char *phase) {
+    if (mutation_batch && bke::multires_journal::native_batch_injection_enabled()) {
+      const bool refused = !multires_flush_sculpt_updates(&ob);
+      std::printf("[T1539_D4_BATCH] phase=%s refused=%d authority=0\n", phase, int(refused));
+    }
+  };
+  inject_busy_flush("BEFORE_RESTORE");
   stroke_cache_update(itemptr);
   restore_from_undo_step_if_necessary(depsgraph, sd, ob);
   if (stroke_profile_enabled) { stroke_profile_prepared = BLI_time_now_seconds(); }
@@ -8359,6 +8379,7 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
 
   if (stroke_profile_enabled) { stroke_profile_fixed = BLI_time_now_seconds(); }
 
+  inject_busy_flush("BEFORE_DIRTY_TAG");
   /* Cleanup. */
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_MASK) {
     flush_update_step(this->vc, *this->object, UpdateType::Mask);
@@ -8377,6 +8398,8 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
   else {
     flush_update_step(this->vc, *this->object, UpdateType::Position);
   }
+  inject_busy_flush("AFTER_DIRTY_TAG");
+  mutation_batch = {};
   if (stroke_profile_enabled) {
     const double finished = BLI_time_now_seconds();
     const SubdivCCG *ccg = ss.subdiv_ccg;
