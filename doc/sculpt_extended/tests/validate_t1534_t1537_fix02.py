@@ -4,6 +4,7 @@ import argparse
 import collections
 import json
 import math
+import re
 import statistics
 import sys
 import unittest
@@ -118,6 +119,32 @@ def check_boundaries(lines):
     require(opened is None, "unfinished publication boundary")
     return seen
 
+def check_independent_windows(lines, routes):
+    # The writer's COVERED claim alone is not independent proof. Bind each
+    # positive route to the preceding exact net-coordinate scan in its window.
+    last = None
+    used = set()
+    for line in lines:
+        if "[T15_JOURNAL_COVERAGE]" in line:
+            last = dict(re.findall(r"([a-z_]+)=([^\s]+)", line))
+        elif "[T1534_COVERAGE]" in line:
+            claim = dict(re.findall(r"([a-z_]+)=([^\s]+)", line))
+            require(last and claim.get("window") == last.get("window") and
+                    claim.get("changed_samples") == last.get("changed_samples") and
+                    last.get("status") == "1" and last.get("sample_checked") == "1" and
+                    last.get("coords_pending") == "1" and last.get("samples") == "25958400" and
+                    int(last.get("changed_samples",0)) > 0 and
+                    all(last.get(k) == "0" for k in ("missing_grids","missing_pbvh",
+                        "missing_samples","outside_pbvh","nonfinite")),
+                    "regional coverage claim lacks same-window independent scan")
+            window = claim["window"]
+            require(window not in used, "reused regional coverage window")
+            used.add(window)
+            last = None
+    require(len(used) == sum(r["route"]["result"] == "REGIONAL" for r in routes),
+            "coverage claim/committed route count differs")
+    return len(used)
+
 def run(root, identity, status, name, module, mode):
     phase = status.get(name, {})
     require(phase.get("status") == "COMPLETED" and phase.get("module") == module,
@@ -140,6 +167,7 @@ def run(root, identity, status, name, module, mode):
     require(check_boundaries(lines) == set(labels_for(module)), "publication boundaries incomplete")
     routes, errors = parse_routes(lines)
     counts = check_routes(routes, errors, mode)
+    counts["independent_windows"] = check_independent_windows(lines, routes)
     selected = check_labels(module, followup, routes, mode)
     report = read_json(folder / "dense_report.json")
     require(report["build_hash"] == followup["build_hash"], "inconsistent runtime identity")
@@ -287,6 +315,17 @@ def audit(root):
     return output
 
 class Tests(unittest.TestCase):
+    def test_independent_window(self):
+        scan = ("[T15_JOURNAL_COVERAGE] window=7 status=1 sample_checked=1 "
+                "coords_pending=1 samples=25958400 changed_samples=3 missing_grids=0 "
+                "missing_pbvh=0 missing_samples=0 outside_pbvh=0 nonfinite=0")
+        claim = "[T1534_COVERAGE] result=COVERED window=7 changed_samples=3 grids=2"
+        route = [{"route":{"result":"REGIONAL"}}]
+        self.assertEqual(check_independent_windows([scan,claim],route),1)
+        with self.assertRaises(ValueError):
+            check_independent_windows([scan.replace("window=7","window=8"),claim],route)
+        with self.assertRaises(ValueError):
+            check_independent_windows([scan.replace("missing_samples=0","missing_samples=1"),claim],route)
     def test_bounds(self):
         self.assertEqual(check_boundaries(["T15_FOLLOWUP_PUBLISH_BEGIN A",
                          "T15_FOLLOWUP_PUBLISH_END A"]), {"A"})
