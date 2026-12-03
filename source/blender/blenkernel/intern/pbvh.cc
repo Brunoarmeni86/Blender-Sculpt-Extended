@@ -27,9 +27,11 @@
 #include "BLI_vector_set.hh"
 
 #include "DNA_object_types.h"
+#include "DNA_modifier_types.h"
 
 #include "BKE_attribute.hh"
 #include "BKE_ccg.hh"
+#include "BKE_customdata.hh"
 #include "BKE_mesh.hh"
 #include "BKE_object.hh"
 #include "BKE_paint.hh"
@@ -1393,6 +1395,157 @@ static void update_normals_mesh(Object &object_orig,
   }
 }
 
+bool multires_seam_producer_supported(const Object &object, const Tree &pbvh)
+{
+  if (!multires_journal::seam_producer_enabled() || object.type != OB_MESH ||
+      object.mode != OB_MODE_SCULPT || object.id.lib || object.id.override_library ||
+      !object.modifiers.is_single() || pbvh.type() != Type::Grids ||
+      bke::object::pbvh_get(object) != &pbvh) {
+    return false;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_modifier) {
+    return false;
+  }
+  const SubdivCCG &ccg = *ss->subdiv_ccg;
+  const auto &mmd = *ss->multires_modifier;
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  bool original_modifier = false;
+  for (const ModifierData &md : object.modifiers) {
+    original_modifier |= &md == &mmd.modifier && md.type == eModifierType_Multires;
+  }
+  return original_modifier && mesh.id.us == 1 && !mesh.id.lib &&
+         !mesh.id.override_library && !mesh.key && mmd.sculpt_layers.is_empty() &&
+         !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+         !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
+         !CustomData_external_test(&mesh.corner_data, CD_MDISPS) &&
+         ccg.level > 0 && ccg.level == mmd.totlvl && ccg.level == mmd.sculptlvl &&
+         ccg.grids_num > 0 && ccg.grids_num == mesh.corners_num &&
+         ccg.grid_area > 0 && ccg.positions.size() == int64_t(ccg.grids_num) * ccg.grid_area &&
+         (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size());
+}
+
+void Tree::record_multires_seam_writes(SubdivCCG &ccg,
+                                      const multires_journal::SeamWrites &writes,
+                                      const IndexMask *normal_nodes_processed)
+{
+  using namespace multires_journal;
+  if (writes.empty()) {
+    return;
+  }
+  BLI_assert(this->type() == Type::Grids);
+  /* The caller has joined all averaging tasks. Map ALL changed destinations,
+   * not just the input brush nodes. No persistent data writes occur here. */
+  const bool pos_changed = writes.has_positions();
+  const bool mask_changed = writes.has_masks();
+  ccg.dirty.coords |= pos_changed;
+  ccg.dirty.masks |= mask_changed;
+  const int grids = ccg.grids_num;
+  const int area = ccg.grid_area;
+  const int64_t count = ccg.positions.size();
+  bool valid = !writes.position_overflow && !writes.mask_overflow &&
+               !ccg.sculpt_seam_footprint_invalid && grids > 0 && area > 0 &&
+               count == int64_t(grids) * area;
+  if (mask_changed && ccg.masks.size() != count) {
+    valid = false;
+  }
+  IndexMaskMemory leaf_memory, pos_memory, mask_memory, normal_memory;
+  const IndexMask leaves = all_leaf_nodes(*this, leaf_memory);
+  const Span<GridsNode> nodes = this->nodes<GridsNode>();
+  BitVector<> position_nodes(nodes.size(), false), mask_nodes(nodes.size(), false);
+  if (valid) {
+    Array<int> owners(grids, -1);
+    leaves.foreach_index([&](const int node) {
+      for (const int grid : nodes[node].grids()) {
+        if (grid < 0 || grid >= grids || owners[grid] != -1) {
+          valid = false;
+          continue;
+        }
+        owners[grid] = node;
+      }
+    });
+    const auto map_samples = [&](const std::vector<int> &ids, BitVector<> &bits) {
+      for (const int sample : ids) {
+        const int grid = seam_sample_grid(sample, grids, area, count);
+        if (grid < 0 || owners[grid] < 0) {
+          valid = false;
+          continue;
+        }
+        bits[owners[grid]].set();
+      }
+    };
+    map_samples(writes.positions, position_nodes);
+    map_samples(writes.masks, mask_nodes);
+  }
+  {
+    std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+    auto &flags = ccg.sculpt_dirty_position_grid_flags;
+    auto &samples = ccg.sculpt_dirty_position_sample_flags;
+    auto &ids = ccg.sculpt_dirty_position_grids;
+    if (pos_changed && valid) {
+      /* An inconsistent existing footprint must not be repaired by erasing
+       * prior writes. Force the full route and retain evidence instead. */
+      if ((flags.size() != grids && (!flags.is_empty() || !ids.is_empty())) ||
+          (samples.size() != count && (!samples.is_empty() || !ids.is_empty()))) {
+        valid = false;
+      }
+      else {
+        if (flags.size() != grids) {
+          flags.reinitialize(grids);
+          flags.fill(false);
+        }
+        if (samples.size() != count) {
+          samples.resize(count, false);
+          samples.fill(false);
+        }
+        for (const int sample : writes.positions) {
+          const int grid = seam_sample_grid(sample, grids, area, count);
+          samples[sample].set();
+          if (!flags[grid]) {
+            flags[grid] = true;
+            ids.append(grid);
+          }
+        }
+      }
+    }
+    ccg.sculpt_seam_footprint_invalid |= !valid;
+    if (multires_journal::runtime_enabled() && pos_changed) {
+      ccg.sculpt_journal_observation.record(valid ? Writer::Tracked : Writer::Untracked);
+    }
+  }
+  const IndexMask pos = !pos_changed ? IndexMask() :
+      valid ? IndexMask::from_bits(position_nodes, pos_memory) : leaves;
+  const IndexMask mask = !mask_changed ? IndexMask() :
+      valid ? IndexMask::from_bits(mask_nodes, mask_memory) : leaves;
+  if (!pos.is_empty()) {
+    this->tag_positions_changed(pos);
+    if (normal_nodes_processed) {
+      /* The current normals pass has already averaged its own nodes.
+       * Keep newly reached neighbors pending without re-running all the
+       * original nodes solely because the seam copy changed their slots. */
+      const IndexMask remaining = IndexMask::from_difference(
+          pos, *normal_nodes_processed, normal_memory);
+      normals_dirty_.clear();
+      journal_nodes(normals_dirty_, remaining);
+    }
+    this->update_bounds_grids(ccg.positions, area);
+  }
+  if (!mask.is_empty()) {
+    this->tag_masks_changed(mask);
+    update_mask_grids(ccg, mask, *this);
+  }
+  if (multires_journal::runtime_enabled()) {
+    std::printf("[T1531_SEAM_PRODUCER] result=%s position_events=%llu mask_events=%llu "
+                "position_nodes=%lld mask_nodes=%lld pos_overflow=%d mask_overflow=%d authority=0\n",
+                valid ? "RECORDED" : "FULL_FALLBACK",
+                static_cast<unsigned long long>(writes.positions.size()),
+                static_cast<unsigned long long>(writes.masks.size()),
+                static_cast<long long>(pos.size()), static_cast<long long>(mask.size()),
+                int(writes.position_overflow), int(writes.mask_overflow));
+    std::fflush(stdout);
+  }
+}
+
 void Tree::update_normals(Object &object_orig, Object &object_eval)
 {
   PRF_scope(ProfileCategory::Core);
@@ -1411,6 +1564,16 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
       IndexMaskMemory memory;
       const IndexMask faces_to_update = nodes_to_face_selection_grids(
           subdiv_ccg, nodes, nodes_to_update, memory);
+      if (!faces_to_update.is_empty() && (subdiv_ccg.dirty.coords || ss.cache) &&
+          multires_seam_producer_supported(object_orig, *this)) {
+        multires_journal::SeamWrites writes;
+        BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, &writes);
+        /* Retire only the normal work just consumed before tagging newly
+         * affected neighbors. The geometry/Mask journals are not cleared. */
+        normals_dirty_.clear();
+        record_multires_seam_writes(subdiv_ccg, writes, &nodes_to_update);
+        return;
+      }
       BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update);
       break;
     }
