@@ -11,6 +11,8 @@ on:
       - doc/sculpt_extended/tests/t15_journal_coverage_reference.py
       - doc/sculpt_extended/tests/t15_followup_evidence.py
       - doc/sculpt_extended/tests/t153_regional_plan_reference.py
+      - doc/sculpt_extended/tests/t1531_seam_footprint_test.cc
+      - source/blender/blenkernel/BKE_multires_seam_footprint.hh
       - doc/sculpt_extended/tests/v17_dense_mask_probe.py
       - doc/sculpt_extended/tests/t15_journal_observation_test.cc
       - source/blender/blenkernel/BKE_multires_journal_observation.hh
@@ -42,6 +44,8 @@ jobs:
             doc/sculpt_extended/tests/t15_journal_coverage_reference.py
             doc/sculpt_extended/tests/t15_followup_evidence.py
             doc/sculpt_extended/tests/t153_regional_plan_reference.py
+            doc/sculpt_extended/tests/t1531_seam_footprint_test.cc
+            source/blender/blenkernel/BKE_multires_seam_footprint.hh
             doc/sculpt_extended/tests/v17_dense_mask_probe.py
             doc/sculpt_extended/tests/t15_journal_observation_test.cc
             source/blender/blenkernel/BKE_multires_journal_observation.hh
@@ -89,3 +93,7 @@ jobs:
           python3 doc/sculpt_extended/tests/t15_followup_evidence.py --self-test
       - name: Validate whole-grid planning reference
         run: python3 doc/sculpt_extended/tests/t153_regional_plan_reference.py -v
+      - name: Compile and run live seam producer footprint reference
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pthread -I source/blender/blenkernel doc/sculpt_extended/tests/t1531_seam_footprint_test.cc -o "$RUNNER_TEMP/t1531_seam_footprint_test"
+          "$RUNNER_TEMP/t1531_seam_footprint_test"
