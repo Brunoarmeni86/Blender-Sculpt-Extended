@@ -124,5 +124,26 @@ int main()
     assert(!baseline_fits(dense, 25958400, 24));
     assert(!baseline_fits(dense, 25958399, 12));
   }
-  std::puts("T15_JOURNAL_STREAMING_REFERENCE_PASS cases=15");
+  {
+    auto after = before;
+    after[0][0] = -0.0f;
+    after[3][0] = 2.0f;
+    after[4][1] = 1.0f;
+    int seen = 0;
+    const auto r = compare_coverage(
+        scope, scope, before.size(), after.size(),
+        [&](uint64_t i) -> const Position & { return before[i]; },
+        [&](uint64_t i) -> const Position & { return after[i]; },
+        [](int) { return true; }, [](int) { return true; },
+        [](uint64_t i) { return i == 4; }, true, baseline_budget,
+        [&](uint64_t i, int grid, int offset, bool finite, double squared) {
+          assert(finite && grid == int(i / 2) && offset == int(i % 2));
+          assert((seen == 0 && i == 0 && squared == 0) ||
+                 (seen == 1 && i == 3 && squared == 4));
+          ++seen;
+        });
+    assert(seen == 2 && r.status == CompareStatus::Mismatch &&
+           r.missing_samples == 2 && r.missing_grids == 0);
+  }
+  std::puts("T15_JOURNAL_STREAMING_REFERENCE_PASS cases=16");
 }
