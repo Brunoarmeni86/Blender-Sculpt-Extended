@@ -180,7 +180,7 @@ def audit04_check_phase(name, lines):
         require(regional==0 and not pub,"unexpected experimental publication in control")
     return dict(regional=regional,coverage=coverage,sparse=sparse,publication=pub)
 
-def audit04_fingerprint(lines,label):
+def audit04_fingerprint(lines,label,pending=0,include_surface=False):
     candidates=[]
     for line in lines:
         if line.startswith("[MULTIRES_BASE_AUDIT] "):
@@ -190,10 +190,35 @@ def audit04_fingerprint(lines,label):
     require(len(candidates)==1,"missing/duplicate persistent fingerprint: "+label)
     row=candidates[0]
     require(row["invalid"]==0 and row["native_available"]==1 and
-            row["pending_coords"]==0 and row["mask_dirty"]==0,"invalid or pending persistent state")
-    return {k:row[k] for k in ("native_hash","native_words","cage_hash","metadata_hash",
+            row["pending_coords"]==pending and row["mask_dirty"]==0,"invalid or unexpected pending persistent state")
+    fields=("native_hash","native_words","cage_hash","metadata_hash",
         "mask_base_hash","mask_master_hash","mask_live_hash","visibility_base_hash",
-        "visibility_master_hash","sculpt","top","verts","corners","layers")}
+        "visibility_master_hash","sculpt","top","verts","corners","layers")
+    if include_surface:
+        require(row["surface_read"]==1,"missing live surface fingerprint")
+        fields+=("surface_hash",)
+    return {k:row[k] for k in fields}
+
+def audit04_check_savefault(fault,control):
+    require(sum("[AUDIT04_FLUSH_REFUSAL]" in l for l in fault)>=2,
+            "missing native pre-publication refusal")
+    require(not any("[AUDIT04_FLUSH_REFUSAL]" in l for l in control),
+            "fault leaked into control")
+    a=audit04_fingerprint(fault,"savefault_before",pending=1,include_surface=True)
+    b=audit04_fingerprint(control,"savefault_before",pending=1,include_surface=True)
+    require(a==b,"fault/control initial state mismatch")
+    for label in ("fresh","existing"):
+        require(any("AUDIT04_SAVE_REFUSAL_PASS "+label in l for l in fault),
+                "missing target-integrity evidence: "+label)
+        require(a==audit04_fingerprint(fault,"savefault_"+label+"_refused",
+                pending=1,include_surface=True),"refusal mutated pending or persistent state")
+    after=audit04_fingerprint(fault,"savefault_after_retry",include_surface=True)
+    expected=audit04_fingerprint(control,"savefault_after_retry",include_surface=True)
+    require(after==expected,"retry/control fingerprint mismatch")
+    require(after["native_hash"]!=a["native_hash"],"retry did not publish displacement")
+    return dict(result="PASS_DIAGNOSTIC",native_refusals=sum(
+        "[AUDIT04_FLUSH_REFUSAL]" in l for l in fault),retry=after)
+
 
 def audit04_gate(raw,reports):
     identity=json.loads((reports/"identity.json").read_text(encoding="utf-8-sig"))
@@ -245,6 +270,19 @@ def audit04_gate(raw,reports):
                                   raw/("SAVE_VERIFY/"+label+".mrgeo")))
                 exact(compare(raw/"SAVE_OFF_REOPEN/REOPEN.mrgeo",
                               raw/"SAVE_VERIFY_REOPEN/REOPEN.mrgeo"))
+            elif module=="savefault":
+                fault=lines("SAVEFAULT")
+                control=lines("SAVEFAULT_CONTROL")
+                report["phases"]["SAVEFAULT"]=audit04_check_savefault(fault,control)
+                for name in ("SAVEFAULT","SAVEFAULT_CONTROL"):
+                    target=reports/name/"savefault_retry.blend"
+                    require(target.is_file() and target.stat().st_size>0,"retry file missing")
+                require(not (reports/"SAVEFAULT"/"savefault_fresh.blend").exists(),
+                        "refused fresh file exists")
+                require((reports/"SAVEFAULT"/"savefault_existing.blend").read_bytes()==
+                        b"AUDIT04 disposable existing target","refused existing file overwritten")
+                exact(compare(raw/"SAVEFAULT/SAVEFAULT_AFTER_RETRY.mrgeo",
+                              raw/"SAVEFAULT_CONTROL/SAVEFAULT_AFTER_RETRY.mrgeo"))
             elif module=="repeat":
                 for key in ("repeat_serial_base","repeat_serial_geometry",
                             "repeat_ordered_base","repeat_ordered_geometry"):
@@ -305,6 +343,31 @@ class TestSurface(unittest.TestCase):
         self.assertEqual(audit04_check_phase("SHADOW",rows)["regional"],2)
         with self.assertRaises(ValueError):
             audit04_check_phase("SHADOW",[r.replace("original_mismatch=0","original_mismatch=1") for r in rows])
+    def test_savefault_gate(self):
+        def row(label,pending,native):
+            keys=("native_words","cage_hash","metadata_hash","mask_base_hash",
+                  "mask_master_hash","mask_live_hash","visibility_base_hash",
+                  "visibility_master_hash","sculpt","top","verts","corners","layers",
+                  "surface_hash")
+            data=dict.fromkeys(keys,1)
+            data.update(label=label,pending_coords=pending,native_hash=native,
+                        native_available=1,invalid=0,mask_dirty=0,surface_read=1)
+            return "[MULTIRES_BASE_AUDIT] "+json.dumps(data)
+        before=row("savefault_before",1,"a")
+        after=row("savefault_after_retry",0,"b")
+        fault=[before,"[AUDIT04_FLUSH_REFUSAL] pending_retained=1",
+               row("savefault_fresh_refused",1,"a"),"AUDIT04_SAVE_REFUSAL_PASS fresh",
+               "[AUDIT04_FLUSH_REFUSAL] pending_retained=1",
+               row("savefault_existing_refused",1,"a"),"AUDIT04_SAVE_REFUSAL_PASS existing",after]
+        control=[before,after]
+        self.assertEqual(audit04_check_savefault(fault,control)["result"],"PASS_DIAGNOSTIC")
+        with self.assertRaises(ValueError):
+            audit04_check_savefault(fault[:2]+[row("savefault_fresh_refused",0,"a")]+fault[3:],control)
+        with self.assertRaises(ValueError):
+            audit04_check_savefault(fault,[before,row("savefault_after_retry",0,"c")])
+        with self.assertRaises(ValueError):
+            audit04_check_savefault(fault[:-1]+[row("savefault_after_retry",0,"a")],
+                                    [before,row("savefault_after_retry",0,"a")])
     def test_invalid(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"a";b=Path(root)/"b"
