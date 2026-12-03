@@ -1445,7 +1445,14 @@ static void write_simulation_grids_positions(const CCGKey &key,
   MutableSpan<float3> positions = subdiv_ccg.positions;
   Vector<int, 32> changed_grids;
   Vector<int64_t, 256> changed_samples;
+  const bool sparse_shadow = bke::multires_journal::sparse_prewrite_shadow_enabled();
   for (const int grid : grids) {
+    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
+                                               std::defer_lock);
+    if (sparse_shadow) {
+      prewrite_lock.lock();
+      subdiv_ccg.sparse_capture_grid_locked(grid);
+    }
     const IndexRange range = bke::ccg::grid_range(key, grid);
     MutableSpan<float3> current = positions.slice(range);
     const Span<float3> next = simulation_positions.slice(range);
@@ -1453,7 +1460,11 @@ static void write_simulation_grids_positions(const CCGKey &key,
     for (const int i : current.index_range()) {
       const float3 &a = current[i];
       const float3 &b = next[i];
-      if (a.x != b.x || a.y != b.y || a.z != b.z) {
+      /* The absolute copy preserves signed zero too. Compare the three
+       * actual components bitwise rather than numeric float equality. */
+      if (std::memcmp(&a.x, &b.x, sizeof(float)) != 0 ||
+          std::memcmp(&a.y, &b.y, sizeof(float)) != 0 ||
+          std::memcmp(&a.z, &b.z, sizeof(float)) != 0) {
         changed_samples.append(int64_t(grid) * int64_t(key.grid_area) + i);
         changed = true;
       }
