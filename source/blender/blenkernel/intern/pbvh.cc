@@ -1408,20 +1408,30 @@ bool multires_seam_producer_supported(const Object &object, const Tree &pbvh)
     return false;
   }
   const SubdivCCG &ccg = *ss->subdiv_ccg;
-  const auto &mmd = *ss->multires_modifier;
-  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
-  bool original_modifier = false;
+  const MultiresModifierData *original_mmd = nullptr;
   for (const ModifierData &md : object.modifiers) {
-    original_modifier |= &md == &mmd.modifier && md.type == eModifierType_Multires;
+    if (md.type == eModifierType_Multires &&
+        reinterpret_cast<const MultiresModifierData *>(&md) == ss->multires_modifier) {
+      original_mmd = reinterpret_cast<const MultiresModifierData *>(&md);
+      break;
+    }
   }
-  return original_modifier && mesh.id.us == 1 && !mesh.id.lib &&
+  if (!original_mmd) {
+    return false;
+  }
+  const auto &mmd = *original_mmd;
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  return mesh.id.us == 1 && !mesh.id.lib &&
          !mesh.id.override_library && !mesh.key && mmd.sculpt_layers.is_empty() &&
          !(mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
          !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled &&
          !CustomData_external_test(&mesh.corner_data, CD_MDISPS) &&
-         ccg.level > 0 && ccg.level == mmd.totlvl && ccg.level == mmd.sculptlvl &&
+         ccg.subdiv && ccg.level > 0 && ccg.level <= 13 &&
+         ccg.level == mmd.totlvl && ccg.level == mmd.sculptlvl &&
          ccg.grids_num > 0 && ccg.grids_num == mesh.corners_num &&
-         ccg.grid_area > 0 && ccg.positions.size() == int64_t(ccg.grids_num) * ccg.grid_area &&
+         ccg.grid_size > 1 && ccg.grid_area > 0 &&
+         int64_t(ccg.grid_size) * ccg.grid_size == ccg.grid_area &&
+         ccg.positions.size() == int64_t(ccg.grids_num) * ccg.grid_area &&
          (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size());
 }
 
@@ -1464,24 +1474,40 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
         owners[grid] = node;
       }
     });
+    for (const int owner : owners) {
+      valid &= owner >= 0;
+    }
     const auto map_samples = [&](const std::vector<int> &ids, BitVector<> &bits) {
-      for (const int sample : ids) {
-        const int grid = seam_sample_grid(sample, grids, area, count);
-        if (grid < 0 || owners[grid] < 0) {
-          valid = false;
-          continue;
-        }
-        bits[owners[grid]].set();
-      }
+      return seam_sample_nodes(ids, grids, area, count, nodes.size(),
+                               [&](int grid) { return owners[grid]; },
+                               [&](int node) { bits[node].set(); });
     };
-    map_samples(writes.positions, position_nodes);
-    map_samples(writes.masks, mask_nodes);
+    valid = valid && map_samples(writes.positions, position_nodes) &&
+            map_samples(writes.masks, mask_nodes);
   }
   {
     std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
     auto &flags = ccg.sculpt_dirty_position_grid_flags;
     auto &samples = ccg.sculpt_dirty_position_sample_flags;
     auto &ids = ccg.sculpt_dirty_position_grids;
+    if (pos_changed && valid && flags.size() == grids) {
+      BitVector<> seen(grids, false);
+      for (const int grid : ids) {
+        if (grid < 0 || grid >= grids || seen[grid] || !flags[grid]) {
+          valid = false;
+          break;
+        }
+        seen[grid].set();
+      }
+      if (valid) {
+        for (int grid = 0; grid < grids; ++grid) {
+          if (bool(seen[grid]) != flags[grid]) {
+            valid = false;
+            break;
+          }
+        }
+      }
+    }
     if (pos_changed && valid) {
       /* An inconsistent existing footprint must not be repaired by erasing
        * prior writes. Force the full route and retain evidence instead. */
