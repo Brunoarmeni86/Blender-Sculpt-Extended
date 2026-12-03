@@ -135,6 +135,137 @@ def campaign(raw, reports):
     result["result"]="DIAGNOSTIC_ONLY"
     return result
 
+def audit04_records(lines, tag):
+    return [dict(re.findall(r"([a-z_]+)=([^\s]+)", line))
+            for line in lines if "["+tag+"]" in line]
+
+def audit04_check_phase(name, lines):
+    """Require positive native evidence, never just completion or marker presence."""
+    routes = audit04_records(lines,"T1534_ROUTE")
+    coverage = audit04_records(lines,"T1539_COVERAGE_AUDIT")
+    sparse = audit04_records(lines,"T1539_PREWRITE_SHADOW")
+    pub = audit04_records(lines,"T1538_PUBLICATION")
+    regional = sum(r.get("result")=="REGIONAL" for r in routes)
+    require(not any(r.get("result")=="FATAL" for r in routes),"fatal route")
+    require(not any(r.get("result")=="MISMATCH" for r in coverage+sparse),
+            "coverage or sparse mismatch")
+    if name in ("COVERAGE","SHADOW","FAULT","ROLLBACK"):
+        require(len(coverage)>=2 and all(r.get("result")=="MATCH" for r in coverage),
+                "insufficient exact coverage parity")
+    if name=="COVERAGE":
+        require(regional>=2,"missing regional publications")
+    elif name=="SHADOW":
+        positive=[r for r in sparse if r.get("result")=="MATCH_NET_SHADOW" and
+                  int(r.get("changed_samples",0))>0]
+        require(len(positive)>=2,"insufficient positive sparse windows")
+        require(all(int(r["original_mismatch"])==0 and
+                    r["changed_samples"]==r["reference_samples"] and
+                    r["changed_grids"]==r["reference_grids"] for r in positive),
+                "sparse original/net mismatch")
+        require(regional>=2,"missing regional publications")
+        require(sum(p.get("result")=="1" and p.get("rebound")=="1" for p in pub)==regional,
+                "missing evaluator commit evidence")
+    elif name in ("FAULT","ROLLBACK"):
+        require(regional==0,"rollback experiment published regionally")
+        positive=[p for p in pub if p.get("result")=="2" and p.get("restored")=="1"
+                  and p.get("injected")==("1" if name=="FAULT" else "0")]
+        reason="evaluator_rollback" if name=="FAULT" else "injected_rollback"
+        require(bool(positive) and len(positive)==sum(r.get("result")=="GLOBAL" and
+                r.get("reason")==reason for r in routes),"rollback/fallback evidence mismatch")
+    elif name=="SAVE_VERIFY":
+        require(regional>=3 and
+                sum(p.get("result")=="1" and p.get("rebound")=="1" for p in pub)==regional,
+                "insufficient transactional regional persistence")
+    elif name=="SAVE_OFF":
+        require(regional==0 and not pub,"unexpected experimental publication in control")
+    return dict(regional=regional,coverage=coverage,sparse=sparse,publication=pub)
+
+def audit04_fingerprint(lines,label):
+    candidates=[]
+    for line in lines:
+        if line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row=json.loads(line.split(" ",1)[1])
+            if row.get("label")==label:
+                candidates.append(row)
+    require(len(candidates)==1,"missing/duplicate persistent fingerprint: "+label)
+    row=candidates[0]
+    require(row["invalid"]==0 and row["native_available"]==1 and
+            row["pending_coords"]==0 and row["mask_dirty"]==0,"invalid or pending persistent state")
+    return {k:row[k] for k in ("native_hash","native_words","cage_hash","metadata_hash",
+        "mask_base_hash","mask_master_hash","mask_live_hash","visibility_base_hash",
+        "visibility_master_hash","sculpt","top","verts","corners","layers")}
+
+def audit04_gate(raw,reports):
+    identity=json.loads((reports/"identity.json").read_text(encoding="utf-8-sig"))
+    status=json.loads((reports/"phase_status.json").read_text(encoding="utf-8-sig"))
+    modules=identity["modules"]
+    report={"production_authority":False,"modules":{},"phases":{},
+            "note":"Fixture-specific diagnostic gate; no sparse-only publication authority."}
+    require(identity["source_head"]==identity["binary_source_head"],"source/binary mismatch")
+    require(status["PREFLIGHT"]["status"]=="COMPLETED","preflight incomplete")
+    numeric=json.loads((reports/"AUDIT03_NUMERIC.json").read_text(encoding="utf-8-sig"))
+    def lines(name):
+        require(status[name]["status"]=="COMPLETED",name+": incomplete")
+        return (reports/name/"dense.stdout.log").read_text(encoding="utf-8-sig",errors="replace").splitlines()
+    def phase(name):
+        data=lines(name)
+        report["phases"][name]=audit04_check_phase(name,data)
+        return data
+    def exact(result):
+        require(result.get("exact_geometry") and result.get("exact_protection"),
+                "cross-route exact geometry/protection mismatch")
+    for module in modules:
+        try:
+            if module in ("coverage","shadow","fault","rollback"):
+                phase(module.upper())
+            elif module=="save":
+                states=[]
+                for name in ("SAVE_OFF","SAVE_VERIFY"):
+                    log=phase(name)
+                    reopen=lines(name+"_REOPEN")
+                    require(any("T1536_UNDO_REDO_PASS" in l for l in log) and
+                            any("T1536_CUMULATIVE_PASS" in l for l in log),
+                            "Undo or cumulative marker missing")
+                    a=audit04_fingerprint(log,"t1536_before_save")
+                    b=audit04_fingerprint(log,"t1536_after_save")
+                    c=audit04_fingerprint(reopen,"t1536_reopen")
+                    require(a==b==c,"persistent fingerprint changed")
+                    states.append(a)
+                    suffix=name.lower().replace("save_","")
+                    drift=numeric["comparisons"]["save_"+suffix]
+                    # Fixture-specific conservative diagnostic bound, not a
+                    # general geometry tolerance. Persistent hashes stay exact.
+                    require(drift["status"]=="MEASURED" and drift["exact_protection"] and
+                            drift["nonfinite_samples"]==0 and drift["max_distance"]<=1e-8,
+                            "save reconstruction exceeds fixture diagnostic bound")
+                    exact(numeric["comparisons"]["reopen_"+suffix])
+                require(states[0]==states[1],"persistent OFF/VERIFY mismatch")
+                for label in ("BEFORE_SAVE","AFTER_SAVE"):
+                    exact(compare(raw/("SAVE_OFF/"+label+".mrgeo"),
+                                  raw/("SAVE_VERIFY/"+label+".mrgeo")))
+                exact(compare(raw/"SAVE_OFF_REOPEN/REOPEN.mrgeo",
+                              raw/"SAVE_VERIFY_REOPEN/REOPEN.mrgeo"))
+            elif module=="repeat":
+                for key in ("repeat_serial_base","repeat_serial_geometry",
+                            "repeat_ordered_base","repeat_ordered_geometry"):
+                    exact(numeric["comparisons"][key])
+                for name in ("AUTO_A","AUTO_B","SERIAL_A","SERIAL_B","ORDERED_A","ORDERED_B"):
+                    lines(name)
+            elif module=="repro":
+                lines("REPRO_NATIVE")
+                result=numeric["comparisons"]["j09b_native_effect"]
+                require(result["status"]=="MEASURED" and result["changed_samples"]>0 and
+                        result["exact_protection"] and not result["nonfinite_samples"],
+                        "native ray control ineffective")
+            else:
+                raise ValueError("unknown module "+module)
+            report["modules"][module]={"result":"PASS_DIAGNOSTIC"}
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            report["modules"][module]={"result":"FAIL_OR_INCOMPLETE","error":str(exc)}
+    report["result"]="PASS_SELECTED_DIAGNOSTICS" if modules and all(
+        v["result"]=="PASS_DIAGNOSTIC" for v in report["modules"].values()) else "INCOMPLETE_OR_FAILED"
+    return report
+
 class TestSurface(unittest.TestCase):
     def write(self,path,positions,masks,hidden):
         with path.open("wb") as f:
@@ -157,6 +288,23 @@ class TestSurface(unittest.TestCase):
             self.assertTrue(r["exact_protection"])
             self.assertAlmostEqual(r["max_distance"],0.001)
             self.assertTrue(compare(a,a)["exact_geometry"])
+    def test_audit04_rollback(self):
+        rows=["[T1539_COVERAGE_AUDIT] result=MATCH"]*2+[
+            "[T1538_PUBLICATION] result=2 rebound=0 injected=1 restored=1",
+            "[T1534_ROUTE] result=GLOBAL reason=evaluator_rollback"]
+        self.assertEqual(audit04_check_phase("FAULT",rows)["regional"],0)
+        with self.assertRaises(ValueError):
+            audit04_check_phase("FAULT",[r.replace("restored=1","restored=0") for r in rows])
+        with self.assertRaises(ValueError):
+            audit04_check_phase("FAULT",rows+["[T1534_ROUTE] result=REGIONAL"])
+    def test_audit04_shadow(self):
+        rows=["[T1539_COVERAGE_AUDIT] result=MATCH"]*2+[
+            "[T1539_PREWRITE_SHADOW] result=MATCH_NET_SHADOW changed_samples=5 reference_samples=5 changed_grids=1 reference_grids=1 original_mismatch=0",
+            "[T1538_PUBLICATION] result=1 rebound=1 injected=0 restored=0",
+            "[T1534_ROUTE] result=REGIONAL"]*2
+        self.assertEqual(audit04_check_phase("SHADOW",rows)["regional"],2)
+        with self.assertRaises(ValueError):
+            audit04_check_phase("SHADOW",[r.replace("original_mismatch=0","original_mismatch=1") for r in rows])
     def test_invalid(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"a";b=Path(root)/"b"
@@ -188,6 +336,7 @@ def main(argv=None):
     parser.add_argument("--reports",type=Path)
     parser.add_argument("--output",type=Path)
     parser.add_argument("--expected-native-hash")
+    parser.add_argument("--audit04",action="store_true")
     args=parser.parse_args(argv)
     if args.expected_native_hash:
         blender_preflight(args.expected_native_hash)
@@ -198,10 +347,10 @@ def main(argv=None):
             print("AUDIT03_COMPARATOR_SELFTEST_PASS", flush=True)
         return 0 if ok else 1
     if not args.raw or not args.reports or not args.output:parser.error("--raw --reports --output required")
-    result=campaign(args.raw,args.reports)
+    result=audit04_gate(args.raw,args.reports) if args.audit04 else campaign(args.raw,args.reports)
     args.output.write_text(json.dumps(result,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     print(json.dumps(result,indent=2,allow_nan=False))
-    print("AUDIT03_COMPARATOR_RESULT_COMPLETE", flush=True)
+    print("AUDIT04_VALIDATION_COMPLETE" if args.audit04 else "AUDIT03_COMPARATOR_RESULT_COMPLETE", flush=True)
     return 0
 
 if __name__=="__main__":
