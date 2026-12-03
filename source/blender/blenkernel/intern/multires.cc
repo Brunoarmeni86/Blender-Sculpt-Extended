@@ -73,6 +73,9 @@
 #include <new>
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
+#include "BKE_multires_region_closure.hh"
+#include <array>
+#include <limits>
 #include <cstdlib>
 #include <cstdint>
 #include <mutex>
@@ -2937,6 +2940,165 @@ static bool multires_journal_storage_fingerprints(
   return true;
 }
 
+/* T153.2: stage complete selected grids, inspect changed tangent boundary
+ * slots, and expand their native seam groups. No writable CustomData access.
+ * Round/visit/payload limits are conservative refusal, never partial approval. */
+static bool multires_journal_plan_shadow(Mesh &mesh,
+                                         SubdivCCG &ccg,
+                                         const int level,
+                                         const Span<int> direct,
+                                         Vector<int> &r_grids,
+                                         std::unique_ptr<float3[]> &r_stage,
+                                         int64_t &r_count)
+{
+  using namespace bke::multires_journal;
+  r_grids.clear();
+  r_stage.reset();
+  r_count = 0;
+  RegionClosure plan(ccg.grids_num, ccg.grid_area);
+  int rounds = 0;
+  const auto reject = [&](const char *why) {
+    std::printf("[T1532_PLAN] result=FALLBACK reason=%s direct=%lld attempted=%llu "
+                "rounds=%d visits=%llu authority=0\n",
+                why, static_cast<long long>(direct.size()),
+                static_cast<unsigned long long>(plan.grids().size()), rounds,
+                static_cast<unsigned long long>(plan.visits()));
+    std::fflush(stdout);
+    return false;
+  };
+  const int side = ccg.grid_size;
+  if (!plan.valid() || direct.is_empty() || side < 2 ||
+      side > std::numeric_limits<short>::max() || ccg.level != level ||
+      int64_t(side) * side != ccg.grid_area ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      ccg.grids_num != mesh.corners_num || ccg.faces.size() != mesh.faces().size() ||
+      ccg.adjacent_edges.size() != mesh.edges_num ||
+      ccg.adjacent_verts.size() != mesh.verts_num) {
+    return reject("layout");
+  }
+  for (const int face : ccg.faces.index_range()) {
+    const IndexRange a = ccg.faces[face], b = mesh.faces()[face];
+    if (a.start() != b.start() || a.size() != 4 || b.size() != 4 ||
+        a.start() < 0 || a.one_after_last() > ccg.grids_num) {
+      return reject("face_layout");
+    }
+  }
+  const auto *mdisps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!mdisps) {
+    return reject("storage");
+  }
+  for (int g = 0; g < ccg.grids_num; ++g) {
+    if (!mdisps[g].disps || mdisps[g].level != level || mdisps[g].totdisp != ccg.grid_area) {
+      return reject("storage_layout");
+    }
+  }
+  for (const int g : direct) {
+    if (!plan.seed(g)) {
+      return reject(plan.reason());
+    }
+  }
+  for (rounds = 1; rounds <= RegionClosure::max_rounds; ++rounds) {
+    const Span<int> grids(plan.grids().data(), int64_t(plan.grids().size()));
+    const int64_t count = grids.size() * ccg.grid_area;
+    std::unique_ptr<float3[]> staged(new (std::nothrow) float3[count]);
+    if (!staged || !multires_reshape_stage_native_grids(
+                       mesh, ccg, level, grids, MutableSpan<float3>(staged.get(), count))) {
+      return reject("stage_rejected");
+    }
+    const auto inspect = [&](int g, int offset, int staged_index) {
+      const float *stored = mdisps[g].disps[offset];
+      bool changed = false;
+      for (int axis = 0; axis < 3; ++axis) {
+        const float old = stored[axis];
+        if (!std::isfinite(old)) {
+          return BoundaryDelta::Invalid;
+        }
+        if (staged_index >= 0) {
+          const float value = staged[int64_t(staged_index) * ccg.grid_area + offset][axis];
+          if (!std::isfinite(value)) {
+            return BoundaryDelta::Invalid;
+          }
+          changed |= std::memcmp(&old, &value, sizeof(float)) != 0;
+        }
+      }
+      return changed ? BoundaryDelta::Changed : BoundaryDelta::Unchanged;
+    };
+    const auto coord = [](int g, int x, int y) {
+      return SubdivCCGCoord{g, short(x), short(y)};
+    };
+    const auto group = [&](int64_t n, const auto &read) {
+      if (n < 0 || n > RegionClosure::max_members) {
+        return false;
+      }
+      std::array<int64_t, RegionClosure::max_members> slots{};
+      for (int j = 0; j < n; ++j) {
+        const SubdivCCGCoord p = read(j);
+        if (p.grid_index < 0 || p.grid_index >= ccg.grids_num ||
+            p.x < 0 || p.y < 0 || p.x >= side || p.y >= side) {
+          return false;
+        }
+        slots[j] = int64_t(p.grid_index) * ccg.grid_area + p.y * side + p.x;
+      }
+      return plan.group(slots.data(), int(n), inspect);
+    };
+    for (const int face : ccg.faces.index_range()) {
+      const IndexRange face_grids = ccg.faces[face];
+      int prev = int(face_grids.one_after_last() - 1);
+      for (const int g : face_grids) {
+        for (int i = 1; i < side; ++i) {
+          if (!group(2, [&](int j) { return j == 0 ? coord(prev, i, 0) : coord(g, 0, i); })) {
+            return reject(plan.valid() ? "face_group" : plan.reason());
+          }
+        }
+        prev = g;
+      }
+      if (!group(face_grids.size(), [&](int j) {
+            return coord(int(face_grids.start()) + j, 0, 0);
+          })) {
+        return reject(plan.valid() ? "face_center" : plan.reason());
+      }
+    }
+    for (const SubdivCCGAdjacentEdge &edge : ccg.adjacent_edges) {
+      const int64_t n = edge.boundary_coords.size();
+      for (const auto &row : edge.boundary_coords) {
+        if (row.size() != 2 * side) {
+          return reject("edge_layout");
+        }
+      }
+      if (n < 2) {
+        continue;
+      }
+      for (int i = 1; i < 2 * side - 1; ++i) {
+        if (!group(n, [&](int j) { return edge.boundary_coords[j][i]; })) {
+          return reject(plan.valid() ? "edge_group" : plan.reason());
+        }
+      }
+    }
+    for (const SubdivCCGAdjacentVertex &vertex : ccg.adjacent_verts) {
+      if (!group(vertex.corner_coords.size(), [&](int j) { return vertex.corner_coords[j]; })) {
+        return reject(plan.valid() ? "vertex_group" : plan.reason());
+      }
+    }
+    if (!plan.advance()) {
+      if (!plan.valid()) {
+        return reject(plan.reason());
+      }
+      r_grids.extend(grids);
+      r_count = count;
+      r_stage = std::move(staged);
+      std::printf("[T1532_PLAN] result=CANDIDATE direct=%lld selected=%lld rounds=%d "
+                  "visits=%llu payload_bytes=%llu coverage=unverified authority=0\n",
+                  static_cast<long long>(direct.size()), static_cast<long long>(grids.size()),
+                  rounds, static_cast<unsigned long long>(plan.visits()),
+                  static_cast<unsigned long long>(count) * sizeof(float3));
+      std::fflush(stdout);
+      return true;
+    }
+  }
+  return reject("round_budget");
+}
+
 static void multires_journal_compare_native_stage(const Mesh &mesh,
                                                    const SubdivCCG &ccg,
                                                    const Span<int> grids,
@@ -3134,6 +3296,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   multires_sculpt_changes_sync(ss, *pbvh, *ccg);
   t15_trace.mark("sync_footprints");
   SculptChangeSet &changes = ss.change_set;
+  const bool t1532_geometry_only = ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden;
 
   /* Resolve the modifier which produced this session, not another Multires entry. */
   MultiresModifierData *mmd = nullptr;
@@ -3254,11 +3417,31 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     t15_trace.mark("native_base_preflight");
     const char *stage_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_STAGE_T15");
     const bool stage_enabled = stage_env && std::strcmp(stage_env, "1") == 0;
-    const Span<int> stage_grids = changes.position_grids.as_span();
+    Span<int> stage_grids = changes.position_grids.as_span();
+    Vector<int> planned_grids;
+    const char *plan_env = BLI_getenv("BLENDER_MULTIRES_REGION_PLAN_T1532");
+    const bool plan_enabled = plan_env && std::strcmp(plan_env, "1") == 0;
     constexpr int64_t stage_budget = int64_t(64) * 1024 * 1024;
     int64_t stage_count = 0;
     std::unique_ptr<float3[]> stage;
-    if (stage_enabled) {
+    if (stage_enabled && plan_enabled) {
+      if (keep_view && t1532_geometry_only && !changes.positions_full &&
+          !ccg->sculpt_seam_footprint_invalid) {
+        if (multires_journal_plan_shadow(*mesh, *ccg, mmd->totlvl, stage_grids,
+                                         planned_grids, stage, stage_count)) {
+          stage_grids = planned_grids.as_span();
+        }
+      }
+      else {
+        std::printf("[T1532_PLAN] result=FALLBACK reason=scope authority=0\n");
+      }
+      if (!stage) {
+        stage_grids = {};
+        std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=region_plan authority=0\n");
+      }
+      t15_trace.mark("shadow_region_plan");
+    }
+    else if (stage_enabled) {
       if (keep_view && !changes.positions_full && !stage_grids.is_empty() &&
           stage_grids.size() <= ccg->grids_num && ccg->grid_area > 0 &&
           stage_grids.size() <= stage_budget / int64_t(sizeof(float3)) / ccg->grid_area)
