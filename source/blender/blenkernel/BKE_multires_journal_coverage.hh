@@ -44,7 +44,12 @@ inline bool baseline_fits(const Scope &scope,
  * consumer's already narrowed candidate set. All inputs are read-only.
  * Baseline budget is payload only, not allocator or total process memory.
  * A Covered result covers NET coordinate changes in this interval only. */
-template<typename Before, typename After, typename GridJournal, typename Pbvh, typename SampleJournal>
+struct IgnoreMissingSample {
+  void operator()(uint64_t, int, int, bool, double) const {}
+};
+
+template<typename Before, typename After, typename GridJournal, typename Pbvh,
+         typename SampleJournal, typename MissingObserver = IgnoreMissingSample>
 CoverageResult compare_coverage(const Scope &before_scope,
                                 const Scope &after_scope,
                                 uint64_t before_count,
@@ -55,7 +60,8 @@ CoverageResult compare_coverage(const Scope &before_scope,
                                 const Pbvh &pbvh,
                                 const SampleJournal &sample,
                                 bool sample_available,
-                                uint64_t budget = baseline_budget)
+                                uint64_t budget = baseline_budget,
+                                const MissingObserver &on_missing = {})
 {
   static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
   CoverageResult out;
@@ -113,6 +119,7 @@ CoverageResult compare_coverage(const Scope &before_scope,
         ++out.changed_samples;
         if (sample_available && !sample(i)) {
           ++out.missing_samples;
+          on_missing(i, grid, offset, finite, squared);
         }
       }
     }
