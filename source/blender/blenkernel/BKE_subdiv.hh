@@ -309,6 +309,19 @@ const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv);
 
 void displacement_detach(Subdiv *subdiv);
 
+/* T153.8: prepare an independent native-base evaluator without detaching
+ * the working one. Caller owns the returned object and the quiescent
+ * Subdiv/mesh lifetime; neither helper changes the active binding. */
+Displacement *displacement_prepare_native_publication(Subdiv &subdiv,
+                                                       const Mesh &mesh,
+                                                       const MultiresModifierData &mmd,
+                                                       const float4x4 &texture_matrix);
+bool displacement_matches_native_publication(const Displacement *displacement,
+                                              const Subdiv &subdiv,
+                                              const Mesh &mesh,
+                                              const MultiresModifierData &mmd);
+void displacement_free_prepared(Displacement *displacement);
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
