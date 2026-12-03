@@ -45,6 +45,7 @@ class Baseline {
   uint64_t count_ = 0;
   std::unique_ptr<Position[]> positions_;
   std::unique_ptr<uint64_t[]> seam_writes_;
+  std::atomic<bool> seam_trace_active_{false};
   uint64_t seam_write_events_ = 0;
   uint64_t seam_mask_events_ = 0;
 
@@ -58,6 +59,12 @@ class Baseline {
   const Scope &scope() const { return scope_; }
   uint64_t count() const { return count_; }
   const Position &position(uint64_t index) const { return positions_[index]; }
+  /* Fast check for writers that must not take a lock on detached CCGs.
+   * Availability and the bitmap itself are read only under the mutex. */
+  bool seam_trace_active() const
+  {
+    return seam_trace_active_.load(std::memory_order_acquire);
+  }
   bool seam_trace_available() const { return bool(seam_writes_); }
   bool seam_written(uint64_t i) const
   {
@@ -83,11 +90,12 @@ class Baseline {
 
   void retire()
   {
+    seam_trace_active_.store(false, std::memory_order_release);
+    seam_writes_.reset();
     if (positions_) {
       positions_.reset();
       baseline_reserved.store(false, std::memory_order_release);
     }
-    seam_writes_.reset();
     seam_write_events_ = seam_mask_events_ = 0;
     scope_ = {};
     count_ = 0;
@@ -127,6 +135,7 @@ class Baseline {
       const uint64_t words = count / 64 + uint64_t(count % 64 != 0);
       if (words <= seam_trace_budget / sizeof(uint64_t)) {
         seam_writes_.reset(new (std::nothrow) uint64_t[words]());
+        seam_trace_active_.store(bool(seam_writes_), std::memory_order_release);
       }
     }
     return CaptureStatus::Captured;
