@@ -804,6 +804,10 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
   }
   /* Require a fully visible fixture and exact zero mask; avoid touching a
    * protected slot. Require live and persistent mask payloads already equal. */
+  if (!ccg.grid_hidden.is_empty() &&
+      (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != area)) {
+    return fail("hidden_layout");
+  }
   for (int g = 0; g < ccg.grids_num; ++g) {
     if (!ccg.grid_hidden.is_empty()) {
       for (const bool hidden : ccg.grid_hidden[g]) {
@@ -825,10 +829,16 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
     for (int j = 0; j < area; ++j) {
       const float live = ccg.masks[int64_t(g) * area + j];
       const float stored = mask_store[g].data[j];
-      if (live != 0.0f || stored != live) {
+      if (live != 0.0f || stored != live || std::signbit(live) || std::signbit(stored)) {
         return fail("mask_not_clear");
       }
     }
+  }
+  IndexMaskMemory clean_pos_memory, clean_mask_memory, clean_topology_memory;
+  if (!pbvh->changed_nodes(bke::pbvh::ChangeType::Positions, clean_pos_memory).is_empty() ||
+      !pbvh->changed_nodes(bke::pbvh::ChangeType::Masks, clean_mask_memory).is_empty() ||
+      !pbvh->changed_nodes(bke::pbvh::ChangeType::Topology, clean_topology_memory).is_empty()) {
+    return fail("pending_pbvh");
   }
   IndexMaskMemory leaf_memory;
   const IndexMask leaves = bke::pbvh::all_leaf_nodes(*pbvh, leaf_memory);
@@ -954,7 +964,8 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
   const bool all_leaves_pos = !changed_pos || pn.size() == leaves.size();
   const bool all_leaves_mask = !changed_mask || mn.size() == leaves.size();
   const bool observed = !nonfinite && !bad_bounds && !miss_pos_node && !miss_mask_node &&
-      (!seed_pos || target_pos) && (!seed_mask || target_mask) &&
+      (!seed_pos || (target_pos && ccg.positions[a].x == ccg.positions[b].x)) &&
+      (!seed_mask || target_mask) &&
       (!seed_mask || (ccg.masks[a] == 0.25f && ccg.masks[b] == 0.25f &&
                       mask_outside_pair == 0)) &&
       (overflow ? fallback && all_leaves_pos && all_leaves_mask &&
