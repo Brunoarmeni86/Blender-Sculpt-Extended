@@ -51,6 +51,10 @@ class RegionClosure {
   const char *reason() const { return reason_ ? reason_ : "none"; }
   uint64_t visits() const { return visits_; }
   const std::vector<int> &grids() const { return grids_; }
+  bool staged(int grid) const
+  {
+    return valid() && grid >= 0 && grid < grids_num_ && stage_index_[grid] >= 0;
+  }
 
   bool seed(int grid)
   {
