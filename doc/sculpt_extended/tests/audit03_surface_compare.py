@@ -236,6 +236,23 @@ def audit04_check_undofault(lines):
     return dict(result="PASS_DIAGNOSTIC",redo_present=probes[0].get("redo_present"),
                 entries=probes[0].get("entries"),fingerprint=after)
 
+def audit04_check_parallel(control,parallel):
+    records=[]
+    for mode,lines in (("0",control),("1",parallel)):
+        evidence=audit04_check_phase("SHADOW",lines)
+        require(evidence["sparse"] and all(r.get("parallel")==mode and
+                r.get("result")=="MATCH_NET_SHADOW" for r in evidence["sparse"]),
+                "missing or refused native Shadow mode")
+        # Publication IDs may differ; compare actual ordered window outcomes.
+        fields=("captured","changed_grids","reference_grids","changed_samples",
+                "reference_samples","original_mismatch","bytes")
+        records.append([tuple(r[k] for k in fields) for r in evidence["sparse"]])
+    require(records[0]==records[1],"serial/parallel sparse window footprint mismatch")
+    a=audit04_fingerprint(control,"parallel_shadow_final",include_surface=True)
+    b=audit04_fingerprint(parallel,"parallel_shadow_final",include_surface=True)
+    require(a==b,"serial/parallel persistent fingerprint mismatch")
+    return dict(result="PASS_DIAGNOSTIC",windows=len(records[0]),fingerprint=a)
+
 def audit04_gate(raw,reports):
     identity=json.loads((reports/"identity.json").read_text(encoding="utf-8-sig"))
     status=json.loads((reports/"phase_status.json").read_text(encoding="utf-8-sig"))
@@ -299,6 +316,11 @@ def audit04_gate(raw,reports):
                         b"AUDIT04 disposable existing target","refused existing file overwritten")
                 exact(compare(raw/"SAVEFAULT/SAVEFAULT_AFTER_RETRY.mrgeo",
                               raw/"SAVEFAULT_CONTROL/SAVEFAULT_AFTER_RETRY.mrgeo"))
+            elif module=="parallel":
+                report["phases"]["PARALLEL"]=audit04_check_parallel(
+                    lines("SHADOW_CONTROL"),lines("SHADOW_PARALLEL"))
+                exact(compare(raw/"SHADOW_CONTROL/PARALLEL_SHADOW_FINAL.mrgeo",
+                              raw/"SHADOW_PARALLEL/PARALLEL_SHADOW_FINAL.mrgeo"))
             elif module=="undofault":
                 report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
             elif module=="repeat":
@@ -405,6 +427,25 @@ class TestSurface(unittest.TestCase):
             audit04_check_undofault([l.replace("same_stack=1","same_stack=0") for l in lines])
         with self.assertRaises(ValueError):
             audit04_check_undofault([l.replace("phase=preflight","phase=encode") for l in lines])
+    def test_parallel_gate(self):
+        def log(mode):
+            keys=("native_words","cage_hash","metadata_hash","mask_base_hash",
+                  "mask_master_hash","mask_live_hash","visibility_base_hash",
+                  "visibility_master_hash","sculpt","top","verts","corners","layers",
+                  "surface_hash","native_hash")
+            data=dict.fromkeys(keys,1)
+            data.update(label="parallel_shadow_final",pending_coords=0,native_available=1,
+                        invalid=0,mask_dirty=0,surface_read=1)
+            return ["[T1539_COVERAGE_AUDIT] result=MATCH",
+                    "[T1539_PREWRITE_SHADOW] result=MATCH_NET_SHADOW captured=1 changed_grids=1 reference_grids=1 changed_samples=5 reference_samples=5 original_mismatch=0 bytes=24 parallel="+mode,
+                    "[T1538_PUBLICATION] result=1 rebound=1",
+                    "[T1534_ROUTE] result=REGIONAL"]*2+[
+                    "[MULTIRES_BASE_AUDIT] "+json.dumps(data)]
+        self.assertEqual(audit04_check_parallel(log("0"),log("1"))["windows"],2)
+        with self.assertRaises(ValueError):
+            audit04_check_parallel(log("0"),log("0"))
+        with self.assertRaises(ValueError):
+            audit04_check_parallel(log("0"),[l.replace("bytes=24","bytes=48") for l in log("1")])
     def test_invalid(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"a";b=Path(root)/"b"
