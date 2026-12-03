@@ -253,6 +253,24 @@ def audit04_check_parallel(control,parallel):
     require(a==b,"serial/parallel persistent fingerprint mismatch")
     return dict(result="PASS_DIAGNOSTIC",windows=len(records[0]),fingerprint=a)
 
+def audit04_check_sparsecoverage(lines):
+    evidence=audit04_check_phase("SHADOW",lines)
+    candidates=audit04_records(lines,"T1539_SPARSE_COVERAGE_CANDIDATE")
+    shadow=evidence["sparse"]
+    require(len(candidates)==len(shadow) and len(candidates)>=2,
+            "missing sparse candidate windows")
+    require(len({r.get("window") for r in candidates})==len(candidates),
+            "duplicate sparse candidate windows")
+    for candidate,original in zip(candidates,shadow):
+        require(candidate.get("result")=="MATCH" and
+                original.get("result")=="MATCH_NET_SHADOW" and
+                candidate.get("window")==original.get("window") and
+                candidate.get("captured")==original.get("captured") and
+                candidate.get("changed")==original.get("changed_samples") and
+                candidate.get("authority")=="0",
+                "sparse candidate/reference mismatch")
+    return dict(result="PASS_DIAGNOSTIC",windows=len(candidates),candidate=candidates)
+
 def audit04_gate(raw,reports):
     identity=json.loads((reports/"identity.json").read_text(encoding="utf-8-sig"))
     status=json.loads((reports/"phase_status.json").read_text(encoding="utf-8-sig"))
@@ -316,6 +334,9 @@ def audit04_gate(raw,reports):
                         b"AUDIT04 disposable existing target","refused existing file overwritten")
                 exact(compare(raw/"SAVEFAULT/SAVEFAULT_AFTER_RETRY.mrgeo",
                               raw/"SAVEFAULT_CONTROL/SAVEFAULT_AFTER_RETRY.mrgeo"))
+            elif module=="sparsecoverage":
+                report["phases"]["SPARSE_COVERAGE"]=audit04_check_sparsecoverage(
+                    lines("SPARSE_COVERAGE"))
             elif module=="parallel":
                 report["phases"]["PARALLEL"]=audit04_check_parallel(
                     lines("SHADOW_CONTROL"),lines("SHADOW_PARALLEL"))
@@ -446,6 +467,19 @@ class TestSurface(unittest.TestCase):
             audit04_check_parallel(log("0"),log("0"))
         with self.assertRaises(ValueError):
             audit04_check_parallel(log("0"),[l.replace("bytes=24","bytes=48") for l in log("1")])
+    def test_sparsecoverage_gate(self):
+        rows=[]
+        for window in (1,2):
+            rows.extend(["[T1539_COVERAGE_AUDIT] result=MATCH",
+                f"[T1539_PREWRITE_SHADOW] result=MATCH_NET_SHADOW window={window} captured=1 changed_grids=1 reference_grids=1 changed_samples=5 reference_samples=5 original_mismatch=0 bytes=24",
+                f"[T1539_SPARSE_COVERAGE_CANDIDATE] result=MATCH window={window} captured=1 changed=5 authority=0",
+                "[T1538_PUBLICATION] result=1 rebound=1",
+                "[T1534_ROUTE] result=REGIONAL"])
+        self.assertEqual(audit04_check_sparsecoverage(rows)["windows"],2)
+        with self.assertRaises(ValueError):
+            audit04_check_sparsecoverage([r.replace("authority=0","authority=1") for r in rows])
+        with self.assertRaises(ValueError):
+            audit04_check_sparsecoverage([r for r in rows if "CANDIDATE" not in r])
     def test_invalid(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"a";b=Path(root)/"b"
