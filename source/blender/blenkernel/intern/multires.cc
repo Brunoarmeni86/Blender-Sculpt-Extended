@@ -3372,14 +3372,34 @@ static void multires_region_payload_probe(const Object &object,
                        [&](uint64_t i, int axis) { return staged[i][axis]; })) {
     return reject(payload.reason());
   }
-  auto scratch = payload.copy_to_scratch();
+  /* Independently allocated scratch; reverse grid order to exercise the
+   * selected-ID scatter rather than merely copying a contiguous stage. */
+  std::unique_ptr<GridTriple[]> scratch(new (std::nothrow) GridTriple[payload.samples()]);
   if (!scratch) {
     return reject("scratch_allocation");
   }
-  uint64_t different = 0;
+  Array<int> destination_index(ccg.grids_num, -1);
+  for (const int i : grids.index_range()) {
+    destination_index[grids[i]] = int(grids.size() - 1 - i);
+  }
   for (uint64_t i = 0; i < payload.samples(); ++i) {
     for (int axis = 0; axis < 3; ++axis) {
-      different += std::memcmp(&scratch[i][axis], &staged[i][axis], sizeof(float)) != 0;
+      scratch[i][axis] = std::numeric_limits<float>::quiet_NaN();
+    }
+  }
+  if (!payload.scatter_to_scratch([&](int g) -> GridTriple * {
+        return scratch.get() + int64_t(destination_index[g]) * ccg.grid_area;
+      })) {
+    return reject("scratch_scatter");
+  }
+  uint64_t different = 0;
+  for (const int i : grids.index_range()) {
+    for (int k = 0; k < ccg.grid_area; ++k) {
+      const auto &dst = scratch[int64_t(destination_index[grids[i]]) * ccg.grid_area + k];
+      const float3 &src = staged[int64_t(i) * ccg.grid_area + k];
+      for (int axis = 0; axis < 3; ++axis) {
+        different += std::memcmp(&dst[axis], &src[axis], sizeof(float)) != 0;
+      }
     }
   }
   const bool stable = layer.data == mdisps && layer.sharing_info->version() == version &&
