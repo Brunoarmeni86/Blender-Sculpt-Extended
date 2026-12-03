@@ -1463,6 +1463,8 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
   const IndexMask leaves = all_leaf_nodes(*this, leaf_memory);
   const Span<GridsNode> nodes = this->nodes<GridsNode>();
   BitVector<> position_nodes(nodes.size(), false), mask_nodes(nodes.size(), false);
+  uint64_t new_samples = 0, new_grids = 0;
+  int64_t outside_normal_nodes = normal_nodes_processed ? 0 : -1;
   if (valid) {
     Array<int> owners(grids, -1);
     leaves.foreach_index([&](const int node) {
@@ -1526,8 +1528,10 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
         }
         for (const int sample : writes.positions) {
           const int grid = seam_sample_grid(sample, grids, area, count);
+          new_samples += !bool(samples[sample]);
           samples[sample].set();
           if (!flags[grid]) {
+            ++new_grids;
             flags[grid] = true;
             ids.append(grid);
           }
@@ -1551,6 +1555,7 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
        * original nodes solely because the seam copy changed their slots. */
       const IndexMask remaining = IndexMask::from_difference(
           pos, *normal_nodes_processed, normal_memory);
+      outside_normal_nodes = remaining.size();
       normals_dirty_.clear();
       journal_nodes(normals_dirty_, remaining);
     }
@@ -1562,11 +1567,15 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
   }
   if (multires_journal::runtime_enabled()) {
     std::printf("[T1531_SEAM_PRODUCER] result=%s position_events=%llu mask_events=%llu "
-                "position_nodes=%lld mask_nodes=%lld pos_overflow=%d mask_overflow=%d authority=0\n",
+                "position_nodes=%lld mask_nodes=%lld new_samples=%llu new_grids=%llu "
+                "outside_normal_nodes=%lld pos_overflow=%d mask_overflow=%d authority=0\n",
                 valid ? "RECORDED" : "FULL_FALLBACK",
                 static_cast<unsigned long long>(writes.positions.size()),
                 static_cast<unsigned long long>(writes.masks.size()),
                 static_cast<long long>(pos.size()), static_cast<long long>(mask.size()),
+                static_cast<unsigned long long>(new_samples),
+                static_cast<unsigned long long>(new_grids),
+                static_cast<long long>(outside_normal_nodes),
                 int(writes.position_overflow), int(writes.mask_overflow));
     std::fflush(stdout);
   }
