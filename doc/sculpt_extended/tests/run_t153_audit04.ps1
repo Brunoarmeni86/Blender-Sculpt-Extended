@@ -6,7 +6,7 @@ param(
     [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
     [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
-    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault')]
+    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault','parallel')]
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save')
 )
 $ErrorActionPreference = 'Stop'
@@ -79,7 +79,9 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_FAULT_T1538'] = $(if ($Name -eq 'FAULT') {'after_install'} else {''})
-    $f['BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW') {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539'] = $(if ($Name -in @('SHADOW','SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_SPARSE_PARALLEL_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW_PARALLEL') {'1'} else {'0'})
+    $f['T153_AUDIT04_PARALLEL_PAIR'] = $(if ($Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04'] = '0'
     $f['BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04'] = '0'
     $f['T153_AUDIT04_SAVEFAULT_CONTROL'] = $(if ($Name -eq 'SAVEFAULT_CONTROL') {'1'} else {'0'})
@@ -222,6 +224,10 @@ try {
             }
             'undofault' {
                 Invoke-Phase 'UNDOFAULT' 'undofault' 'OFF' 0 $true $true
+            }
+            'parallel' {
+                Invoke-Phase 'SHADOW_CONTROL' 'coverage' 'VERIFY' 0 $true $true 'clay' 'core'
+                Invoke-Phase 'SHADOW_PARALLEL' 'coverage' 'VERIFY' 0 $true $true 'clay' 'core'
             }
         }
     }
