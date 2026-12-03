@@ -268,12 +268,30 @@ static void clear_images_poly(const Span<Image *> ob_image_array, const ClearFla
   }
 }
 
+/* Preflight every selected mesh before clearing images or allocating job
+ * state. Partial publication of other objects is allowed; baking is not. */
+static bool multiresbake_flush_selected(bContext *C, wmOperator *op)
+{
+  bool ok = true;
+  CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
+    if (!multires_flush_sculpt_updates(base->object)) {
+      ok = false;
+    }
+  }
+  CTX_DATA_END;
+  if (!ok) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot bake Multires: sculpt publication failed; pending edits retained");
+  }
+  return ok;
+}
+
 static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *op)
 {
   Scene *scene = CTX_data_scene(C);
   int objects_baked = 0;
 
-  if (!multiresbake_check(C, op)) {
+  if (!multiresbake_check(C, op) || !multiresbake_flush_selected(C, op)) {
     return OPERATOR_CANCELLED;
   }
 
@@ -304,8 +322,6 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     BLI_assert(object.type == OB_MESH);
 
     MultiresBakeRender bake;
-
-    multires_flush_sculpt_updates(&object);
 
     /* Copy data stored in job descriptor. */
     bake.bake_margin = scene->r.bake.margin;
@@ -361,8 +377,6 @@ static void init_multiresbake_job(bContext *C, MultiresBakeJob *bkj)
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     Object &object = *base->object;
     BLI_assert(object.type == OB_MESH);
-
-    multires_flush_sculpt_updates(&object);
 
     MultiresBakerJobData *data = MEM_new<MultiresBakerJobData>(__func__);
 
@@ -453,7 +467,7 @@ static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
 {
   Scene *scene = CTX_data_scene(C);
 
-  if (!multiresbake_check(C, op)) {
+  if (!multiresbake_check(C, op) || !multiresbake_flush_selected(C, op)) {
     return OPERATOR_CANCELLED;
   }
 
