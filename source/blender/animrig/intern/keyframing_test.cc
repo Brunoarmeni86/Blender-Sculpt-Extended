@@ -84,7 +84,7 @@ class KeyframingTest : public bke::BlenderGTestBase {
     /* Removing the implicit id user. Using BKE_mesh_assign_object increments the user count which
      * would leave it at 2 otherwise. */
     id_us_min(&cube_mesh->id);
-    BKE_mesh_assign_object(bmain, cube, cube_mesh);
+    EXPECT_TRUE(BKE_mesh_assign_object(bmain, cube, cube_mesh));
     material = BKE_material_add(bmain, "material");
     material_rna_pointer = RNA_id_pointer_create(&material->id);
 
@@ -340,7 +340,7 @@ TEST_F(KeyframingTest, insert_keyframes__action_reuse_multiuser)
 {
   Object *another_object = BKE_object_add_only_object(bmain, OB_MESH, "another_object");
   PointerRNA another_object_rna_pointer = RNA_id_pointer_create(&another_object->id);
-  BKE_mesh_assign_object(bmain, another_object, cube_mesh);
+  ASSERT_TRUE(BKE_mesh_assign_object(bmain, another_object, cube_mesh));
 
   ASSERT_EQ(ID_REFCOUNTING_USERS(&cube_mesh->id), 2);
 
