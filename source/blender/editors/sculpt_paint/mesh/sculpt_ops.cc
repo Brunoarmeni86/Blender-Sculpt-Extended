@@ -674,7 +674,7 @@ static void SCULPT_OT_multires_base_fingerprint(wmOperatorType *ot)
   RNA_def_string(ot->srna, "label", "manual", 128, "Label", "Label written to the launch log");
   RNA_def_boolean(ot->srna, "include_layer_payloads", true, "Read Layer Payloads", "Read every stored layer sample; explicit cost on large meshes");
   RNA_def_boolean(ot->srna, "include_surface", true, "Read Live Surface", "Read live CCG coordinates without evaluating the object");
-  RNA_def_string(ot->srna, "audit03_dump_path", "", 1024, "Audit03 Dump Path",
+  RNA_def_string(ot->srna, "audit03_dump_path", nullptr, 1024, "Audit03 Dump Path",
                  "Opt-in test-only read-only binary capture; refuses existing files");
 }
 
