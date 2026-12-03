@@ -23,6 +23,10 @@ jobs:
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_shadow_locks_test.cc -o /tmp/shadow_locks
           timeout 30s /tmp/shadow_locks
+      - name: Sparse coverage candidate and synthetic L8 budget
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_coverage_test.cc -o /tmp/sparse_coverage
+          /tmp/sparse_coverage
       - name: Existing exact-grid coverage and transaction tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal
