@@ -1432,11 +1432,31 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
                                                std::defer_lock);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
       prewrite_lock.lock();
-      subdiv_ccg.sparse_capture_grid_locked(grid_element_a / subdiv_ccg.grid_area);
-      subdiv_ccg.sparse_capture_grid_locked(grid_element_b / subdiv_ccg.grid_area);
+      /* Compute exactly the same pair average on local values first.
+       * A no-op destination needs no original grid snapshot. Keep the
+       * actual legacy stores, including signed-zero and nonfinite bits. */
+      float3 &a = subdiv_ccg.positions[grid_element_a];
+      float3 &b = subdiv_ccg.positions[grid_element_b];
+      float3 next_a = a, next_b = b;
+      if (grid_element_a == grid_element_b) {
+        average_grid_element_value_v3(next_a, next_a);
+        next_b = next_a;
+      }
+      else {
+        average_grid_element_value_v3(next_a, next_b);
+      }
+      if (std::memcmp(&a[0], &next_a[0], 3 * sizeof(float)) != 0) {
+        subdiv_ccg.sparse_capture_grid_locked(grid_element_a / subdiv_ccg.grid_area);
+      }
+      if (std::memcmp(&b[0], &next_b[0], 3 * sizeof(float)) != 0) {
+        subdiv_ccg.sparse_capture_grid_locked(grid_element_b / subdiv_ccg.grid_area);
+      }
+      average_grid_element_value_v3(a, b);
     }
-    average_grid_element_value_v3(subdiv_ccg.positions[grid_element_a],
-                                  subdiv_ccg.positions[grid_element_b]);
+    else {
+      average_grid_element_value_v3(subdiv_ccg.positions[grid_element_a],
+                                    subdiv_ccg.positions[grid_element_b]);
+    }
   }
   if (!subdiv_ccg.normals.is_empty()) {
     average_grid_element_value_v3(subdiv_ccg.normals[grid_element_a],
@@ -1506,7 +1526,10 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
                                                std::defer_lock);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
       prewrite_lock.lock();
-      subdiv_ccg.sparse_capture_grid_locked(destination / subdiv_ccg.grid_area);
+      const float3 &old = subdiv_ccg.positions[destination];
+      if (std::memcmp(&old[0], &accumulator.co[0], 3 * sizeof(float)) != 0) {
+        subdiv_ccg.sparse_capture_grid_locked(destination / subdiv_ccg.grid_area);
+      }
     }
     subdiv_ccg.positions[destination] = accumulator.co;
   }
