@@ -76,6 +76,7 @@
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
+#include "BKE_multires_sparse_coverage.hh"
 #include "BLI_implicit_sharing.hh"
 #include <array>
 #include <limits>
@@ -917,6 +918,34 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
                 (BLI_time_now_seconds() - shadow_start) * 1000.0,
                 int(sparse_shadow_parallel_enabled()));
     std::fflush(stdout);
+    const char *candidate_env = BLI_getenv("BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539");
+    if (candidate_env && std::strcmp(candidate_env, "1") == 0) {
+      const double candidate_start = BLI_time_now_seconds();
+      const auto candidate = compare_sparse_candidate(
+          sparse, scope, uint64_t(ccg.positions.size()),
+          [&](int g) { return ccg.positions.data() + int64_t(g) * scope.area; },
+          [&](int g) { return bool(journal[g]); },
+          [&](int g) { return bool(candidates[g]); },
+          [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
+          samples_available);
+      const bool parity = match && sparse_candidate_matches(candidate, result);
+      std::printf("[T1539_SPARSE_COVERAGE_CANDIDATE] result=%s window=%llu "
+                  "captured=%llu changed=%llu missing_grids=%llu missing_pbvh=%llu "
+                  "missing_samples=%llu extra_grids=%llu ms=%.3f authority=0\n",
+                  parity ? "MATCH" : (candidate.valid && match ? "MISMATCH" : "REFUSED"),
+                  static_cast<unsigned long long>(scope.publication),
+                  static_cast<unsigned long long>(candidate.captured_grids),
+                  static_cast<unsigned long long>(candidate.assumed.changed_samples),
+                  static_cast<unsigned long long>(candidate.assumed.missing_grids),
+                  static_cast<unsigned long long>(candidate.assumed.missing_pbvh),
+                  static_cast<unsigned long long>(candidate.assumed.missing_samples),
+                  static_cast<unsigned long long>(candidate.assumed.extra_grids),
+                  (BLI_time_now_seconds() - candidate_start) * 1000.0);
+      std::fflush(stdout);
+      if (!parity) {
+        sparse.unknown_before_write();
+      }
+    }
     if (!match) {
       sparse.unknown_before_write();
     }
