@@ -310,6 +310,9 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
     return;
   }
 
+  if (!multires_flush_sculpt_updates(object)) {
+    return;
+  }
   MultiresReshapeContext reshape_context;
 
   /* There was no multires at all, all displacement is at 0. Can simply make sure all mdisps grids
@@ -336,10 +339,6 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
     else {
       multires_set_tot_level(object, mmd, top_level);
     }
-    return;
-  }
-
-  if (!multires_flush_sculpt_updates(object)) {
     return;
   }
 
@@ -1100,6 +1099,14 @@ void multiresModifier_subdivide_to_level(Object *object,
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
+
+  /* Publish before initializing HR companion masters or remapping/allocating
+   * layer storage. Never try to flush an old CCG against a new level. */
+  if (!multires_flush_sculpt_updates(object)) {
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Cannot subdivide: pending Sculpt publication failed");
+    return;
+  }
 
   /* Capture Face Sets before subdivision. From this point onward the CCG-grid
    * master survives independently of the coarse face-domain attribute. */
