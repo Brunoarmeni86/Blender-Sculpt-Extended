@@ -1047,6 +1047,7 @@ def main():
                             raise RuntimeError("Invalid dependency case")
                         if not bpy.ops.sculpt.multires_dependency_probe_t1532.poll():
                             raise RuntimeError("Native dependency probe unavailable")
+                        print("T1532_DEPENDENCY_BEGIN", mode, flush=True)
                         before_dependency = snapshot("T1532_BEFORE")
                         fingerprint("T1532_before")
                         timed("t1532_dependency", lambda: bpy.ops.sculpt.multires_dependency_probe_t1532(
@@ -1056,6 +1057,8 @@ def main():
                         allowed = ("positions_hash", "mask_hash", "protection_hash")
                         equal(before_dependency, after_dependency, tuple(
                             k for k in keys if k not in allowed))
+                        equal(before_dependency, after_dependency, (
+                            "shared_owner_epoch", "shared_view_epoch"))
                         if mode != 1 and before_dependency["positions_hash"] == after_dependency["positions_hash"]:
                             raise RuntimeError("Dependency geometry seed missing")
                         if mode != 0 and before_dependency["mask_hash"] == after_dependency["mask_hash"]:
