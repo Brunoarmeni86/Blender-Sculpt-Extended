@@ -27,6 +27,7 @@
 
 #include "BKE_ccg.hh"
 #include "BKE_multires_journal_baseline.hh"
+#include "BKE_multires_sparse_prewrite.hh"
 #include "BKE_multires_seam_footprint.hh"
 
 namespace blender {
@@ -160,6 +161,9 @@ struct SubdivCCG : NonCopyable {
   mutable bke::multires_journal::RuntimeObservation sculpt_journal_observation;
   /* Optional single-owner diagnostic baseline, never a geometry authority. */
   mutable bke::multires_journal::Baseline sculpt_journal_baseline;
+  /* T153.9A shadow only. Access under the same journal mutex; never used
+   * to authorize a write or replace the independent global baseline. */
+  mutable bke::multires_journal::SparsePrewrite sculpt_sparse_prewrite;
 
 
   /* SCULPT_EXACT_DIRTY_SAMPLES_V1_1
