@@ -4405,6 +4405,18 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   if (ccg == nullptr || (!ccg->dirty.coords && !ccg->dirty.hidden && !ccg->dirty.masks)) {
     return true;
   }
+  /* Fixture-only fault before any publication work. Reuse the explicit
+   * diagnostic surface opt-in; never enabled by normal artist settings.
+   * Environment is read on each invocation so a test can retry the same
+   * dirty CCG after clearing the fault. */
+  const char *fault = BLI_getenv("BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04");
+  const char *diagnostic = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
+  if (fault && std::strcmp(fault, "1") == 0 &&
+      diagnostic && std::strcmp(diagnostic, "1") == 0) {
+    std::printf("[AUDIT04_FLUSH_REFUSAL] pending_retained=1 before_sync=1 authority=0\n");
+    std::fflush(stdout);
+    return false;
+  }
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*object);
   if (!pbvh || pbvh->type() != bke::pbvh::Type::Grids || !ss.multires_modifier) {
     return false;
