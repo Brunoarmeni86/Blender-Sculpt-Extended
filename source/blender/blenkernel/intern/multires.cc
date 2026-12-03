@@ -74,6 +74,8 @@
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 #include "BKE_multires_region_closure.hh"
+#include "BKE_multires_region_payload.hh"
+#include "BLI_implicit_sharing.hh"
 #include <array>
 #include <limits>
 #include <cstdlib>
@@ -3313,6 +3315,74 @@ bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int ex
   return !ok || reached;
 }
 
+/* T15.3I-A: prepare exact native payload and exercise a scratch copy.
+ * No writable CustomData acquisition, live copy or publication authority. */
+static void multires_region_payload_probe(const Object &object,
+                                           const Mesh &mesh,
+                                           const MultiresModifierData &mmd,
+                                           const SculptSession &ss,
+                                           const SubdivCCG &ccg,
+                                           const Span<int> grids,
+                                           const Span<float3> staged)
+{
+  using namespace bke::multires_journal;
+  const auto reject = [](const char *why) {
+    std::printf("[T1533_PAYLOAD] result=REFUSED reason=%s live_write=0 authority=0\n", why);
+    std::fflush(stdout);
+  };
+  if (ss.subdiv_ccg != &ccg || ss.multires_modifier != &mmd ||
+      ss.multires_owner.epoch() == 0 || ss.multires_owner.view() == 0 ||
+      ss.multires_owner.key() != bke::multires_owner::Key{
+          object.id.session_uid, mesh.id.session_uid, mmd.modifier.persistent_uid} ||
+      ccg.sculpt_seam_footprint_invalid || !ccg.dirty.coords ||
+      ccg.dirty.masks || ccg.dirty.hidden) {
+    return reject("scope");
+  }
+  const int index = CustomData_get_active_layer_index(&mesh.corner_data, CD_MDISPS);
+  if (index < 0 || index >= mesh.corner_data.totlayer) {
+    return reject("layer");
+  }
+  const CustomDataLayer &layer = mesh.corner_data.layers[index];
+  const auto *mdisps = static_cast<const MDisps *>(layer.data);
+  if (!mdisps || !layer.sharing_info || layer.sharing_info->is_expired()) {
+    return reject("sharing");
+  }
+  const bool unique = layer.sharing_info->is_mutable();
+  const int64_t version = layer.sharing_info->version();
+  PreparedRegionPayload payload;
+  if (!payload.prepare(ccg.grids_num, ccg.level, ccg.grid_area, grids.data(),
+                       grids.size(), staged.size(),
+                       [&](int g) {
+                         return GridPayloadView{mdisps[g].disps, mdisps[g].level,
+                                                mdisps[g].totdisp};
+                       },
+                       [&](uint64_t i, int axis) { return staged[i][axis]; })) {
+    return reject(payload.reason());
+  }
+  auto scratch = payload.copy_to_scratch();
+  if (!scratch) {
+    return reject("scratch_allocation");
+  }
+  uint64_t different = 0;
+  for (uint64_t i = 0; i < payload.samples(); ++i) {
+    for (int axis = 0; axis < 3; ++axis) {
+      different += std::memcmp(&scratch[i][axis], &staged[i][axis], sizeof(float)) != 0;
+    }
+  }
+  const bool stable = layer.data == mdisps && layer.sharing_info->version() == version &&
+                      layer.sharing_info->is_mutable() == unique;
+  std::printf("[T1533_PAYLOAD] result=%s grids=%lld samples=%llu component_diff=%llu "
+              "unique_layer=%d sharing_stable=%d owner=%llu view=%llu "
+              "live_write=0 authority=0\n",
+              stable && !different ? "SCRATCH_MATCH" : "MISMATCH",
+              static_cast<long long>(grids.size()),
+              static_cast<unsigned long long>(payload.samples()),
+              static_cast<unsigned long long>(different), int(unique), int(stable),
+              static_cast<unsigned long long>(ss.multires_owner.epoch()),
+              static_cast<unsigned long long>(ss.multires_owner.view()));
+  std::fflush(stdout);
+}
+
 static void multires_journal_compare_native_stage(const Mesh &mesh,
                                                    const SubdivCCG &ccg,
                                                    const Span<int> grids,
@@ -3674,6 +3744,12 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
         std::printf("[T15_NATIVE_STAGE] result=INCONCLUSIVE reason=scope_or_budget authority=0\n");
       }
       t15_trace.mark("shadow_stage");
+    }
+    const char *payload_env = BLI_getenv("BLENDER_MULTIRES_REGION_PAYLOAD_T1533");
+    if (payload_env && std::strcmp(payload_env, "1") == 0 && stage) {
+      multires_region_payload_probe(*object, *mesh, *mmd, ss, *ccg, stage_grids,
+                                     Span<float3>(stage.get(), stage_count));
+      t15_trace.mark("shadow_payload_prepare");
     }
     const char *reconstruction_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_RECONSTRUCTION_T15");
     const bool reconstruction = reconstruction_env && std::strcmp(reconstruction_env, "1") == 0;
