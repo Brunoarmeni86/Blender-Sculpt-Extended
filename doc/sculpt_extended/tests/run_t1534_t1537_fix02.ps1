@@ -5,7 +5,7 @@ param(
      [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
     [string]$ReuseCampaign = 'C:\BlenderDev\T1534_T1537_CAMPAIGN_20261203_145640',
-    [ValidateSet('core','mask','hide','combined','transaction','persistence','bench')]
+    [ValidateSet('core','mask','hide','combined','transaction','persistence','bench','repro')]
     [string[]]$Modules = @('core','mask','hide','combined','transaction','persistence','bench')
 )
 
@@ -252,6 +252,10 @@ try {
                 $name = $module.ToUpperInvariant()
                 Invoke-Isolated "${name}_OFF" 'OFF' 'pilot' $false $true $module
                 Invoke-Isolated "${name}_VERIFY" 'VERIFY' 'pilot' $false $true $module
+            }
+            'repro' {
+                Invoke-Isolated 'REPRO_OFF' 'OFF' 'full' $false $true 'repro'
+                Invoke-Isolated 'REPRO_VERIFY' 'VERIFY' 'full' $false $true 'repro'
             }
             'transaction' {
                 Invoke-Isolated 'ROLLBACK' 'ROLLBACK' 'pilot' $false $true 'transaction'
