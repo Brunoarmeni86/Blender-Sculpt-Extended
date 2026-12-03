@@ -11,6 +11,13 @@ SAMPLES = 25958400
 FULL_CASES = ("J01A", "J01B", "J01C", "J02", "J03", "J04", "J05", "J06_OFF", "J06", "J06_ALT_OFF", "J06_ALT",
               "J07A", "J07B", "J08", "J08B", "J09", "J09B", "J09C", "J09D",
               "J10", "J10B")
+PROFILE_CASES = {
+    "pilot": ("J01A", "J01B", "J01C"),
+    "full": FULL_CASES,
+    "clay": FULL_CASES[:FULL_CASES.index("J07B") + 1],
+    "focus": ("J01A", "J01B", "J01C", "J06_OFF", "J06", "J08", "J08B",
+              "J09", "J09B", "J09C", "J09D", "J10", "J10B"),
+}
 PROTECTED = ("mask_base_hash", "mask_master_hash", "mask_live_hash",
              "visibility_base_hash", "visibility_master_hash",
              "cage_hash", "metadata_hash", "surface_hash")
@@ -79,7 +86,8 @@ def analyze(lines):
             if current in intervals:
                 raise ValueError("duplicate interval " + current)
             intervals[current] = {"coverage": [], "stage": [], "rebuild": [],
-                                  "ended": False, "boundary": [], "native_probe": []}
+                                  "ended": False, "boundary": [], "native_probe": [],
+                                  "seam_oracle": [], "missing_detail": []}
         elif line.startswith("T15_FOLLOWUP_PUBLISH_END "):
             if current != line.split()[-1]:
                 raise ValueError("unmatched publication end")
@@ -96,6 +104,10 @@ def analyze(lines):
                 if "window" in row:
                     row["captured_before"] = integer(row, "window") in captures
                 interval["coverage"].append(row)
+            elif line.startswith("[T153_SEAM_ORACLE] "):
+                interval["seam_oracle"].append(fields(line))
+            elif line.startswith("[T153_MISSING_SAMPLE] "):
+                interval["missing_detail"].append(fields(line))
             elif line.startswith("[T15_NATIVE_STAGE] "):
                 interval["stage"].append(fields(line))
             elif line.startswith("[T15_NATIVE_REBUILD] "):
@@ -190,9 +202,10 @@ def analyze(lines):
             "scenario_condition_observed": expected_condition,
             "record": record, "coverage_rows": interval["coverage"],
             "stage_rows": interval["stage"], "rebuild_rows": interval["rebuild"],
+            "seam_oracle_rows": interval["seam_oracle"],
+            "missing_sample_details": interval["missing_detail"],
         }
-    expected = FULL_CASES if completed and completed["profile"] == "full" else (
-        "J01A", "J01B", "J01C") if completed and completed["profile"] == "pilot" else ()
+    expected = PROFILE_CASES.get(completed["profile"], ()) if completed else ()
     complete = bool(expected) and current is None and completed["count"] == len(expected) and (
         tuple(report) == expected and set(records) == set(expected))
     symmetry_pairs = {}
