@@ -257,6 +257,9 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   {
     std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
     subdiv_ccg.sculpt_journal_baseline.retire();
+    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
+    }
     subdiv_ccg.sculpt_region_publication.reset();
     subdiv_ccg.sculpt_region_covered_window = 0;
     subdiv_ccg.sculpt_region_changed_samples = 0;
@@ -1424,8 +1427,17 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
       mask_b = subdiv_ccg.masks[grid_element_b];
     }
   }
-  average_grid_element_value_v3(subdiv_ccg.positions[grid_element_a],
-                                subdiv_ccg.positions[grid_element_b]);
+  {
+    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
+                                               std::defer_lock);
+    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      prewrite_lock.lock();
+      subdiv_ccg.sparse_capture_grid_locked(grid_element_a / subdiv_ccg.grid_area);
+      subdiv_ccg.sparse_capture_grid_locked(grid_element_b / subdiv_ccg.grid_area);
+    }
+    average_grid_element_value_v3(subdiv_ccg.positions[grid_element_a],
+                                  subdiv_ccg.positions[grid_element_b]);
+  }
   if (!subdiv_ccg.normals.is_empty()) {
     average_grid_element_value_v3(subdiv_ccg.normals[grid_element_a],
                                   subdiv_ccg.normals[grid_element_b]);
@@ -1489,7 +1501,15 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
       before_mask = subdiv_ccg.masks[destination];
     }
   }
-  subdiv_ccg.positions[destination] = accumulator.co;
+  {
+    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
+                                               std::defer_lock);
+    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      prewrite_lock.lock();
+      subdiv_ccg.sparse_capture_grid_locked(destination / subdiv_ccg.grid_area);
+    }
+    subdiv_ccg.positions[destination] = accumulator.co;
+  }
   if (!subdiv_ccg.normals.is_empty()) {
     subdiv_ccg.normals[destination] = accumulator.no;
   }
