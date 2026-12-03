@@ -3417,13 +3417,13 @@ struct T1533CStorageAudit {
   std::unique_ptr<float3[]> values;
   int grids = 0, area = 0, level = 0;
   bool active = false;
-  double start = 0.0;
 
   static const MDisps *storage(const Mesh &mesh, const SubdivCCG &ccg)
   {
     const auto *data = static_cast<const MDisps *>(
         CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
-    if (!data || ccg.grids_num <= 0 || ccg.grid_area <= 0 ||
+    if (!data || ccg.grids_num <= 0 || ccg.grid_area <= 0 || ccg.grid_size < 2 ||
+        int64_t(ccg.grid_size) * ccg.grid_size != ccg.grid_area ||
         mesh.corners_num != ccg.grids_num) {
       return nullptr;
     }
@@ -3525,7 +3525,7 @@ struct T1533CStorageAudit {
       included[g].set();
     }
     uint64_t changed_grids = 0, changed_samples = 0, changed_components = 0;
-    uint64_t finite_components = 0, nonfinite = 0, boundary = 0, interior = 0;
+    uint64_t finite_components = 0, changed_finite = 0, nonfinite = 0, boundary = 0, interior = 0;
     uint64_t above_1e7 = 0, above_1e5 = 0, signed_zero_only = 0;
     double max_abs = 0.0, sum_sq = 0.0;
     for (int g = 0; g < grids; ++g) {
@@ -3546,6 +3546,7 @@ struct T1533CStorageAudit {
             continue;
           }
           ++finite_components;
+          changed_finite += changed;
           const double delta = std::abs(double(a) - double(b));
           signed_zero_only += changed && delta == 0.0;
           above_1e7 += delta > 1e-7;
@@ -3566,10 +3567,11 @@ struct T1533CStorageAudit {
       changed_grids += grid_changed;
     }
     const double rms = finite_components ? std::sqrt(sum_sq / double(finite_components)) : 0.0;
+    const double rms_changed = changed_finite ? std::sqrt(sum_sq / double(changed_finite)) : 0.0;
     std::printf("[T1533C_NUMERIC] result=%s excluded_changed=%llu changed_samples=%llu "
                 "changed_components=%llu boundary_samples=%llu interior_samples=%llu "
                 "signed_zero_only=%llu above_1e-7=%llu above_1e-5=%llu max_abs=%.9g "
-                "rms_all_finite=%.9g nonfinite=%llu space=tangent authority=0\n",
+                "rms_all_finite=%.9g rms_changed_finite=%.9g nonfinite=%llu space=tangent authority=0\n",
                 nonfinite ? "INCONCLUSIVE" : "OBSERVED",
                 static_cast<unsigned long long>(changed_grids),
                 static_cast<unsigned long long>(changed_samples),
@@ -3578,7 +3580,7 @@ struct T1533CStorageAudit {
                 static_cast<unsigned long long>(interior),
                 static_cast<unsigned long long>(signed_zero_only),
                 static_cast<unsigned long long>(above_1e7),
-                static_cast<unsigned long long>(above_1e5), max_abs, rms,
+                static_cast<unsigned long long>(above_1e5), max_abs, rms, rms_changed,
                 static_cast<unsigned long long>(nonfinite));
     std::fflush(stdout);
   }
@@ -3618,6 +3620,9 @@ static void multires_region_payload_probe(const Object &object,
   }
   const bool unique = layer.sharing_info->is_mutable();
   const int64_t version = layer.sharing_info->version();
+  const uint64_t owner_before = ss.multires_owner.epoch();
+  const uint64_t view_before = ss.multires_owner.view();
+  const auto layer_before = T1533CStorageAudit::state(mesh);
   PreparedRegionPayload payload;
   if (!payload.prepare(ccg.grids_num, ccg.level, ccg.grid_area, grids.data(),
                        grids.size(), staged.size(),
@@ -3662,8 +3667,15 @@ static void multires_region_payload_probe(const Object &object,
                       layer.sharing_info->is_mutable() == unique;
   const char *preflight_env = BLI_getenv("BLENDER_MULTIRES_REGION_PREFLIGHT_T1533C");
   if (preflight_env && std::strcmp(preflight_env, "1") == 0) {
+    const auto layer_after = T1533CStorageAudit::state(mesh);
+    const bool identity_stable = layer_before.valid && layer_after.valid &&
+                                 layer_before.data == layer_after.data &&
+                                 layer_before.sharing == layer_after.sharing &&
+                                 layer_before.version == layer_after.version &&
+                                 layer_before.unique == layer_after.unique;
     const bool scope_stable = ss.subdiv_ccg == &ccg && ss.multires_modifier == &mmd &&
-                              ss.multires_owner.epoch() != 0 && ss.multires_owner.view() != 0 &&
+                              ss.multires_owner.epoch() == owner_before &&
+                              ss.multires_owner.view() == view_before &&
                               ss.multires_owner.key() == bke::multires_owner::Key{
                                   object.id.session_uid, mesh.id.session_uid,
                                   mmd.modifier.persistent_uid} &&
@@ -3671,8 +3683,8 @@ static void multires_region_payload_probe(const Object &object,
                               !ccg.sculpt_seam_footprint_invalid;
     std::printf("[T1533C_PREFLIGHT] result=%s scope_stable=%d sharing_stable=%d unique=%d "
                 "scratch_diff=%llu coverage=unverified live_write=0 authority=0\n",
-                stable && scope_stable && !different ? "SHADOW_READY" : "REFUSED",
-                int(scope_stable), int(stable), int(unique),
+                stable && identity_stable && scope_stable && !different ? "SHADOW_READY" : "REFUSED",
+                int(scope_stable), int(stable && identity_stable), int(unique),
                 static_cast<unsigned long long>(different));
   }
   std::printf("[T1533_PAYLOAD] result=%s grids=%lld samples=%llu component_diff=%llu "
@@ -4114,14 +4126,23 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     }
     T1533CStorageAudit storage_c;
     storage_c.capture(*mesh, *ccg, bool(stage));
-    const double native_start_c = BLI_time_now_seconds();
+    if (storage_c.active) {
+      t15_trace.mark("shadow_storage_c_before");
+    }
+    const double native_start_c = storage_c.active ? BLI_time_now_seconds() : 0.0;
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       t15_trace.mark("native_reshape_failed");
       return false;
     }
-    const double native_ms_c = (BLI_time_now_seconds() - native_start_c) * 1000.0;
-    storage_c.finish(*mesh, *ccg, stage_grids, native_ms_c);
+    const double native_ms_c = storage_c.active ?
+                                  (BLI_time_now_seconds() - native_start_c) * 1000.0 : 0.0;
     t15_trace.mark("native_reshape");
+    if (storage_c.active) {
+      storage_c.finish(*mesh, *ccg, stage_grids, native_ms_c);
+      storage_c.values.reset();
+      storage_c.addresses.reset();
+      t15_trace.mark("shadow_storage_c_after");
+    }
     if (rebuild_audit && !hybrid_positions.is_empty()) {
       Array<float3> full_positions;
       if (multires_journal_rebuild_shadow(
