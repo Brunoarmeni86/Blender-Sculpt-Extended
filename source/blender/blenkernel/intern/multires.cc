@@ -744,8 +744,8 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
   if (!baseline.active()) {
     return;
   }
-  if (!baseline_enabled() || !owner_observed) {
-    std::printf("[T15_JOURNAL_COVERAGE] result=INCONCLUSIVE reason=owner_or_topology authority=0\n");
+  if (!baseline_enabled() || !owner_observed || ccg.sculpt_seam_footprint_invalid) {
+    std::printf("[T15_JOURNAL_COVERAGE] result=INCONCLUSIVE reason=owner_topology_or_seam_footprint authority=0\n");
     baseline.retire();
     return;
   }
@@ -946,6 +946,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
     exact_candidate_grids = int(ccg.sculpt_dirty_position_grids.size());
 
     bool exact_is_valid =
+        !ccg.sculpt_seam_footprint_invalid &&
         ccg.sculpt_dirty_position_grid_flags.size() == ccg.grids_num &&
         !ccg.sculpt_dirty_position_grids.is_empty();
 
@@ -1061,8 +1062,10 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
    * Preserve correctness by explicitly promoting only that domain to a full update. */
   using bke::multires_changes::Footprint;
   using bke::multires_changes::footprint;
-  changes.positions_full = footprint(ccg.dirty.coords, position_nodes.size()) == Footprint::Full;
-  changes.masks_full = footprint(ccg.dirty.masks, mask_nodes.size()) == Footprint::Full;
+  changes.positions_full = (ccg.dirty.coords && ccg.sculpt_seam_footprint_invalid) ||
+                           footprint(ccg.dirty.coords, position_nodes.size()) == Footprint::Full;
+  changes.masks_full = (ccg.dirty.masks && ccg.sculpt_seam_footprint_invalid) ||
+                       footprint(ccg.dirty.masks, mask_nodes.size()) == Footprint::Full;
   changes.visibility_full = footprint(ccg.dirty.hidden, visibility_nodes.size()) == Footprint::Full;
   changes.topology_changed = !topology_nodes.is_empty();
   changes.revision++;
@@ -1088,6 +1091,7 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
     /* Any native journal clear ends this diagnostic window, even attribute-only. */
     ccg->sculpt_journal_baseline.retire();
+    ccg->sculpt_seam_footprint_invalid = false;
     /* SCULPT_EXACT_DIRTY_SAMPLES_CLEAR_V1_1
      * Clear only samples belonging to exact dirty grids. This keeps successful
      * tiny commits O(dirty grids * grid area), not O(total Multires samples). */
@@ -4372,6 +4376,14 @@ void multires_stitch_grids(Object *ob)
   }
   BLI_assert(bke::object::pbvh_get(*ob) &&
              bke::object::pbvh_get(*ob)->type() == bke::pbvh::Type::Grids);
+  bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob);
+  if (pbvh && bke::pbvh::multires_seam_producer_supported(*ob, *pbvh)) {
+    bke::multires_journal::SeamWrites writes;
+    BKE_subdiv_ccg_average_stitch_faces(
+        *subdiv_ccg, IndexMask(subdiv_ccg->faces.size()), &writes);
+    pbvh->record_multires_seam_writes(*subdiv_ccg, writes);
+    return;
+  }
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(subdiv_ccg->sculpt_dirty_position_grids_mutex);
     subdiv_ccg->sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
