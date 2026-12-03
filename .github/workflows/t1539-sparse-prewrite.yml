@@ -19,6 +19,10 @@ jobs:
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_write_coordinator_test.cc -o /tmp/coordinator
           timeout 30s /tmp/coordinator
+      - name: Native shadow lease bridge
+        run: |
+          g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_shadow_locks_test.cc -o /tmp/shadow_locks
+          timeout 30s /tmp/shadow_locks
       - name: Existing exact-grid coverage and transaction tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal
