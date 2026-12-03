@@ -75,6 +75,7 @@
 #include "BKE_multires_reconstruction_audit.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
+#include "BKE_multires_region_transaction.hh"
 #include "BLI_implicit_sharing.hh"
 #include <array>
 #include <limits>
@@ -746,6 +747,8 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
   using namespace bke::multires_journal;
   std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
   auto &baseline = ccg.sculpt_journal_baseline;
+  ccg.sculpt_region_covered_window = 0;
+  ccg.sculpt_region_changed_samples = 0;
   if (!baseline.active()) {
     return;
   }
@@ -829,6 +832,11 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
       [&](int g) { return bool(candidates[g]); },
       [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
       samples_available, baseline_budget, missing_observer);
+  if (result.status == CompareStatus::Covered && result.sample_checked &&
+      result.changed_samples && ccg.dirty.coords) {
+    ccg.sculpt_region_covered_window = scope.publication;
+    ccg.sculpt_region_changed_samples = result.changed_samples;
+  }
   if (seam_trace_enabled()) {
     std::printf("[T153_SEAM_ORACLE] window=%llu trace_available=%d "
                 "seam_position_events=%llu seam_mask_events=%llu "
@@ -1103,6 +1111,9 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
     /* Any native journal clear ends this diagnostic window, even attribute-only. */
     ccg->sculpt_journal_baseline.retire();
+    ccg->sculpt_region_covered_window = 0;
+    ccg->sculpt_region_changed_samples = 0;
+    ccg->sculpt_region_publication.reset();
     if (ccg->sculpt_seam_footprint_invalid) {
       /* Successful conservative publication consumes the entire suspect
        * footprint, including any flags outside the recorded grid vector. */
@@ -3875,9 +3886,315 @@ static void multires_journal_report_rebuild(const char *route,
   std::fflush(stdout);
 }
 
+/* T153.4-7: explicitly opted-in fixture experiment. Default route unchanged.
+ * VERIFY compares a detached global reference on every eligible publication.
+ * BENCH verifies the first publication in each uninterrupted owner/view
+ * interval, then measures guarded commits. ROLLBACK injects a failure after
+ * the first grid copy and always returns to the legacy writer on success. */
+enum class T1534Mode { Off, Verify, Rollback, Bench };
+static T1534Mode t1534_mode()
+{
+  const char *v = BLI_getenv("BLENDER_MULTIRES_REGION_WRITER_T1534");
+  if (v && std::strcmp(v, "VERIFY") == 0) { return T1534Mode::Verify; }
+  if (v && std::strcmp(v, "ROLLBACK") == 0) { return T1534Mode::Rollback; }
+  if (v && std::strcmp(v, "BENCH") == 0) { return T1534Mode::Bench; }
+  return T1534Mode::Off;
+}
+
+static void t1534_forget_verified(SubdivCCG &ccg)
+{
+  ccg.sculpt_region_verified_owner = 0;
+  ccg.sculpt_region_verified_view = 0;
+}
+
+/* Capture after the same successful retained-view publication and journal
+ * baseline. Store the identity of the persistent layer, not a mutable pointer.
+ * All comparisons are performed again before the first live displacement copy. */
+static void t1534_capture_publication(const Mesh &mesh, SubdivCCG &ccg)
+{
+  ccg.sculpt_region_publication.reset();
+  if (t1534_mode() == T1534Mode::Off || !ccg.sculpt_journal_baseline.active()) {
+    return;
+  }
+  const auto layer = T1533CStorageAudit::state(mesh);
+  if (!layer.valid || !layer.unique || !ccg.subdiv) {
+    t1534_forget_verified(ccg);
+    return;
+  }
+  const auto positions = mesh.vert_positions();
+  const auto edges = mesh.edges();
+  const auto corner_edges = mesh.corner_edges();
+  const auto corner_verts = mesh.corner_verts();
+  const auto faces = mesh.faces();
+  const int64_t bytes = positions.size() * int64_t(sizeof(float3)) +
+                        edges.size() * int64_t(sizeof(int2)) +
+                        (corner_edges.size() + corner_verts.size() +
+                         faces.size() + 1) * int64_t(sizeof(int));
+  if (bytes > 16 * 1024 * 1024 || faces.is_empty()) {
+    t1534_forget_verified(ccg);
+    return;
+  }
+  auto p = std::make_unique<SubdivCCG::SculptRegionPublication>();
+  p->window = ccg.sculpt_journal_baseline.scope().publication;
+  p->layer_data = layer.data;
+  p->sharing = layer.sharing;
+  p->version = layer.version;
+  p->mesh = &mesh;
+  p->subdiv = ccg.subdiv;
+  p->coarse_positions = Array<float3>(positions.size());
+  p->coarse_edges = Array<int2>(edges.size());
+  p->corner_edges = Array<int>(corner_edges.size());
+  p->corner_verts = Array<int>(corner_verts.size());
+  p->face_offsets = Array<int>(faces.size() + 1);
+  std::copy(positions.begin(), positions.end(), p->coarse_positions.begin());
+  std::copy(edges.begin(), edges.end(), p->coarse_edges.begin());
+  std::copy(corner_edges.begin(), corner_edges.end(), p->corner_edges.begin());
+  std::copy(corner_verts.begin(), corner_verts.end(), p->corner_verts.begin());
+  for (const int f : faces.index_range()) {
+    p->face_offsets[f] = int(faces[f].start());
+  }
+  p->face_offsets[faces.size()] = mesh.corners_num;
+  ccg.sculpt_region_publication = std::move(p);
+}
+
+/* No hash collision can hide a changed coarse vertex/corner/edge here.
+ * Owner/view invalidation must still cover modifier/evaluator state. */
+static bool t1534_same_coarse(const Mesh &mesh, const SubdivCCG::SculptRegionPublication &p)
+{
+  const auto pos = mesh.vert_positions();
+  const auto edges = mesh.edges();
+  const auto ce = mesh.corner_edges(), cv = mesh.corner_verts();
+  const auto faces = mesh.faces();
+  if (pos.size() != p.coarse_positions.size() || edges.size() != p.coarse_edges.size() ||
+      ce.size() != p.corner_edges.size() || cv.size() != p.corner_verts.size() ||
+      faces.size() + 1 != p.face_offsets.size() ||
+      !std::equal(ce.begin(), ce.end(), p.corner_edges.begin()) ||
+      !std::equal(cv.begin(), cv.end(), p.corner_verts.begin()) ||
+      p.face_offsets[faces.size()] != mesh.corners_num) {
+    return false;
+  }
+  for (const int i : pos.index_range()) {
+    for (int a = 0; a < 3; ++a) {
+      if (!std::isfinite(pos[i][a]) ||
+          std::memcmp(&pos[i][a], &p.coarse_positions[i][a], sizeof(float)) != 0) {
+        return false;
+      }
+    }
+  }
+  for (const int i : edges.index_range()) {
+    if (edges[i][0] != p.coarse_edges[i][0] || edges[i][1] != p.coarse_edges[i][1]) {
+      return false;
+    }
+  }
+  for (const int f : faces.index_range()) {
+    if (faces[f].start() != p.face_offsets[f] ||
+        faces[f].one_after_last() != p.face_offsets[f + 1]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Independent oracle: run the existing writer on a detached copy of the
+ * original coarse mesh, compare selected tangent payload bitwise, then
+ * reconstruct the hybrid and full storage through separate CPU evaluators.
+ * It deliberately does not require the global writer's excluded tangent
+ * re-encoding to be bit-identical, only the reconstructed geometry.
+ * No write to the original mesh is performed by this oracle. */
+static bool t1534_verify_reference(Mesh &mesh, MultiresModifierData &mmd,
+                                  SubdivCCG &ccg, Span<int> grids, Span<float3> stage)
+{
+  const double start = BLI_time_now_seconds();
+  Mesh *reference = BKE_mesh_copy_for_eval(mesh);
+  if (!reference) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, reference); });
+  if (!multiresModifier_reshapeFromCCG(mmd.totlvl, reference, &ccg)) {
+    return false;
+  }
+  const MDisps *r = T1533CStorageAudit::storage(*reference, ccg);
+  if (!r) {
+    return false;
+  }
+  uint64_t tangent_diff = 0, geometry_diff = 0, nonfinite = 0;
+  for (const int i : grids.index_range()) {
+    for (int k = 0; k < ccg.grid_area; ++k) {
+      for (int a = 0; a < 3; ++a) {
+        tangent_diff += std::memcmp(&stage[int64_t(i) * ccg.grid_area + k][a],
+                                    &r[grids[i]].disps[k][a], sizeof(float)) != 0;
+      }
+    }
+  }
+  Array<float3> hybrid, full;
+  const bool rebuilt = !tangent_diff &&
+      multires_journal_rebuild_shadow(mesh, mmd, ccg, grids, stage, true, hybrid) &&
+      multires_journal_rebuild_shadow(*reference, mmd, ccg, grids, {}, false, full) &&
+      hybrid.size() == full.size() && full.size() == ccg.positions.size();
+  if (rebuilt) {
+    for (const int64_t i : full.index_range()) {
+      bool changed = false;
+      for (int a = 0; a < 3; ++a) {
+        nonfinite += !std::isfinite(full[i][a]) || !std::isfinite(hybrid[i][a]);
+        changed |= std::memcmp(&full[i][a], &hybrid[i][a], sizeof(float)) != 0;
+      }
+      geometry_diff += changed;
+    }
+  }
+  const bool ok = rebuilt && !tangent_diff && !geometry_diff && !nonfinite;
+  std::printf("[T1534_REFERENCE] result=%s selected_diff=%llu rebuilt_diff=%llu "
+              "nonfinite=%llu rebuilt=%d ms=%.3f\n", ok ? "MATCH" : "REFUSED",
+              static_cast<unsigned long long>(tangent_diff),
+              static_cast<unsigned long long>(geometry_diff),
+              static_cast<unsigned long long>(nonfinite), int(rebuilt),
+              (BLI_time_now_seconds() - start) * 1000.0);
+  std::fflush(stdout);
+  return ok;
+}
+
+struct T1534Decision {
+  bool committed = false, fatal = false, oracle = false;
+  const char *reason = "disabled";
+  double copy_ms = 0.0;
+};
+
+static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierData &mmd,
+                                  SculptSession &ss, SubdivCCG &ccg, bool allowed,
+                                  Span<int> grids, Span<float3> stage, T1534Mode mode)
+{
+  using namespace bke::multires_journal;
+  T1534Decision out;
+  if (mode == T1534Mode::Off) {
+    return out;
+  }
+  const auto refuse = [&](const char *why) {
+    t1534_forget_verified(ccg);
+    out.reason = why;
+    return out;
+  };
+  const auto layer = T1533CStorageAudit::state(mesh);
+  if (!layer.valid || !layer.unique) {
+    return refuse("shared_or_invalid_storage");
+  }
+  if (!allowed || grids.is_empty() || stage.is_empty() || ss.subdiv_ccg != &ccg ||
+      ss.multires_modifier != &mmd || ss.cache || ss.filter_cache || ss.expand_cache ||
+      ss.multires_owner.notifications().exhausted ||
+      !(ss.multires_owner.key() == bke::multires_owner::Key{
+          object.id.session_uid, mesh.id.session_uid, mmd.modifier.persistent_uid}) ||
+      !ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+      ccg.sculpt_seam_footprint_invalid || stage.size() != grids.size() * int64_t(ccg.grid_area)) {
+    return refuse("scope");
+  }
+  const auto *p = ccg.sculpt_region_publication.get();
+  const uint64_t owner = ss.multires_owner.epoch(), view = ss.multires_owner.view();
+  const auto &baseline = ccg.sculpt_journal_baseline;
+  if (!p || !baseline.active() || !owner || !view ||
+      !(baseline.scope() == Scope{owner, view, p->window, ccg.level, ccg.grids_num, ccg.grid_area}) ||
+      p->window != ccg.sculpt_region_covered_window || !ccg.sculpt_region_changed_samples ||
+      p->layer_data != layer.data || p->sharing != layer.sharing || p->version != layer.version ||
+      p->mesh != &mesh || p->subdiv != ccg.subdiv || !t1534_same_coarse(mesh, *p)) {
+    return refuse("coverage_or_revision");
+  }
+  /* The independent net-coordinate comparison already checked every sample
+   * against the raw journal AND PBVH. Require all journal grids in the FINAL
+   * closure, not just the input seed. The flush caller must be quiescent. */
+  BitVector<> included(ccg.grids_num, false);
+  for (const int g : grids) {
+    if (g < 0 || g >= ccg.grids_num || included[g]) {
+      return refuse("region_layout");
+    }
+    included[g].set();
+  }
+  for (const int g : ccg.sculpt_dirty_position_grids) {
+    if (g < 0 || g >= ccg.grids_num || !included[g]) {
+      return refuse("missing_journal_grid");
+    }
+  }
+  if (ccg.sculpt_dirty_position_grids.is_empty()) {
+    return refuse("empty_journal");
+  }
+  const MDisps *old = T1533CStorageAudit::storage(mesh, ccg);
+  if (!old || layer.version == std::numeric_limits<int64_t>::max()) {
+    return refuse("descriptors");
+  }
+  RegionTransaction tx;
+  if (!tx.prepare(ccg.grids_num, ccg.level, ccg.grid_area, grids.data(), grids.size(),
+                  stage.size(),
+                  [&](int g) { return GridPayloadView{old[g].disps, old[g].level, old[g].totdisp}; },
+                  [&](uint64_t i, int a) { return stage[int64_t(i)][a]; })) {
+    return refuse("prepare");
+  }
+  const bool need_oracle = mode == T1534Mode::Verify ||
+      (mode == T1534Mode::Bench &&
+       (ccg.sculpt_region_verified_owner != owner || ccg.sculpt_region_verified_view != view));
+  if (need_oracle) {
+    out.oracle = true;
+    if (!t1534_verify_reference(mesh, mmd, ccg, grids, stage)) {
+      return refuse("reference");
+    }
+  }
+  /* The detached oracle can temporarily share the original layer. Check
+   * identity, uniqueness and version again after its destruction. */
+  const auto current = T1533CStorageAudit::state(mesh);
+  if (!current.valid || !current.unique || current.data != layer.data ||
+      current.sharing != layer.sharing || current.version != layer.version ||
+      ss.multires_owner.epoch() != owner || ss.multires_owner.view() != view ||
+      ss.subdiv_ccg != &ccg || ccg.sculpt_seam_footprint_invalid ||
+      ccg.sculpt_region_covered_window != p->window || !t1534_same_coarse(mesh, *p)) {
+    return refuse("pre_acquire_revision");
+  }
+  /* Native mutable acquisition increments the implicit-sharing revision.
+   * A COW or unexpected descriptor/revision is not eligible. No original
+   * displacement bytes have been written yet in that case. */
+  const double start = BLI_time_now_seconds();
+  MDisps *dst = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+  const auto writable = T1533CStorageAudit::state(mesh);
+  if (!dst || !writable.valid || !writable.unique || writable.data != layer.data ||
+      writable.sharing != layer.sharing || writable.version != layer.version + 1) {
+    return refuse("mutable_acquire");
+  }
+  const auto result = tx.commit([&](int g) -> GridTriple * {
+    return dst[g].level == ccg.level && dst[g].totdisp == ccg.grid_area ? dst[g].disps : nullptr;
+  }, mode == T1534Mode::Rollback);
+  out.copy_ms = (BLI_time_now_seconds() - start) * 1000.0;
+  if (result == RegionCommitResult::Fatal) {
+    out.fatal = true;
+    out.reason = "rollback_failed";
+    return out;
+  }
+  if (result == RegionCommitResult::RolledBack) {
+    std::printf("[T1535_ROLLBACK] result=RESTORED grids=%lld revision_advanced=1\n",
+                static_cast<long long>(grids.size()));
+    std::fflush(stdout);
+    return refuse("injected_rollback");
+  }
+  if (result != RegionCommitResult::Committed) {
+    return refuse("destination_changed");
+  }
+  out.committed = true;
+  out.reason = "verified_coverage";
+  ccg.sculpt_region_verified_owner = owner;
+  ccg.sculpt_region_verified_view = view;
+  std::printf("[T1534_COVERAGE] result=COVERED window=%llu changed_samples=%llu grids=%lld\n",
+              static_cast<unsigned long long>(p->window),
+              static_cast<unsigned long long>(ccg.sculpt_region_changed_samples),
+              static_cast<long long>(grids.size()));
+  return out;
+}
+
 bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
 {
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.flush_sculpt_updates", object);
+  const auto region_mode = t1534_mode();
+  const char *bench_env = BLI_getenv("BLENDER_MULTIRES_REGION_BENCHMARK_T1537");
+  const bool region_timing = region_mode != T1534Mode::Off ||
+                             (bench_env && std::strcmp(bench_env, "1") == 0);
+  const double region_flush_start = region_timing ? BLI_time_now_seconds() : 0.0;
+  bool timed_native = false, region_committed = false, region_oracle = false;
+  int64_t region_grid_count = 0;
+  double region_writer_ms = 0.0, region_copy_ms = 0.0;
+  const char *region_reason = "disabled";
   if (r_local_surface_preserved) {
     *r_local_surface_preserved = false;
   }
@@ -4016,11 +4333,13 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     }
     t15_trace.mark("native_base_preflight");
     const char *stage_env = BLI_getenv("BLENDER_MULTIRES_NATIVE_STAGE_T15");
-    const bool stage_enabled = stage_env && std::strcmp(stage_env, "1") == 0;
+    const bool stage_enabled = region_mode != T1534Mode::Off ||
+                               (stage_env && std::strcmp(stage_env, "1") == 0);
     Span<int> stage_grids = changes.position_grids.as_span();
     Vector<int> planned_grids;
     const char *plan_env = BLI_getenv("BLENDER_MULTIRES_REGION_PLAN_T1532");
-    const bool plan_enabled = plan_env && std::strcmp(plan_env, "1") == 0;
+    const bool plan_enabled = region_mode != T1534Mode::Off ||
+                              (plan_env && std::strcmp(plan_env, "1") == 0);
     constexpr int64_t stage_budget = int64_t(64) * 1024 * 1024;
     int64_t stage_count = 0;
     std::unique_ptr<float3[]> stage;
@@ -4129,14 +4448,39 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     if (storage_c.active) {
       t15_trace.mark("shadow_storage_c_before");
     }
-    const double native_start_c = storage_c.active ? BLI_time_now_seconds() : 0.0;
-    if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
+    const double native_start_c = (storage_c.active || region_timing) ? BLI_time_now_seconds() : 0.0;
+    const auto decision = t1534_publish(
+        *mesh, *object, *mmd, ss, *ccg,
+        keep_view && t1532_geometry_only && !changes.positions_full &&
+            !rebuild_audit && !reconstruction && !storage_c.active,
+        stage_grids, Span<float3>(stage.get(), stage_count), region_mode);
+    if (decision.fatal) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Experimental regional rollback failed; pending data retained");
+      std::printf("[T1534_ROUTE] result=FATAL reason=%s\n", decision.reason);
+      std::fflush(stdout);
+      return false;
+    }
+    if (!decision.committed && !multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       t15_trace.mark("native_reshape_failed");
       return false;
     }
-    const double native_ms_c = storage_c.active ?
+    const double native_ms_c = (storage_c.active || region_timing) ?
                                   (BLI_time_now_seconds() - native_start_c) * 1000.0 : 0.0;
-    t15_trace.mark("native_reshape");
+    timed_native = region_timing;
+    region_committed = decision.committed;
+    region_oracle = decision.oracle;
+    region_reason = decision.reason;
+    region_grid_count = decision.committed ? stage_grids.size() : ccg->grids_num;
+    region_writer_ms = native_ms_c;
+    region_copy_ms = decision.copy_ms;
+    if (region_timing) {
+      std::printf("[T1534_ROUTE] result=%s reason=%s grids=%lld oracle=%d copy_ms=%.3f\n",
+                  region_committed ? "REGIONAL" : "GLOBAL", region_reason,
+                  static_cast<long long>(region_grid_count), int(region_oracle), region_copy_ms);
+      std::fflush(stdout);
+    }
+    t15_trace.mark(decision.committed ? "regional_reshape" : "native_reshape");
     if (storage_c.active) {
       storage_c.finish(*mesh, *ccg, stage_grids, native_ms_c);
       storage_c.values.reset();
@@ -4535,6 +4879,19 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   multires_sculpt_changes_clear(ss, *pbvh);
   if (t15_capture_candidate) {
     multires_journal_capture_baseline(ss, *ccg);
+    t1534_capture_publication(*mesh, *ccg);
+  }
+  else if (region_mode != T1534Mode::Off) {
+    t1534_forget_verified(*ccg);
+  }
+  if (timed_native) {
+    std::printf("[T1537_TIMING] route=%s reason=%s grids=%lld oracle=%d "
+                "writer_ms=%.3f copy_ms=%.3f flush_ms=%.3f\n",
+                region_committed ? "REGIONAL" : "GLOBAL", region_reason,
+                static_cast<long long>(region_grid_count), int(region_oracle),
+                region_writer_ms, region_copy_ms,
+                (BLI_time_now_seconds() - region_flush_start) * 1000.0);
+    std::fflush(stdout);
   }
   return true;
 }
