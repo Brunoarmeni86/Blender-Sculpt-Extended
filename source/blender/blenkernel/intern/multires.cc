@@ -3278,6 +3278,41 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
   return match;
 }
 
+bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int expected_grid)
+{
+  const char *enabled = BLI_getenv("BLENDER_MULTIRES_REGION_EXPANSION_T1533");
+  SculptSession *ss = object.runtime->sculpt_session;
+  bke::pbvh::Tree *pbvh = bke::object::pbvh_get(object);
+  if (!enabled || std::strcmp(enabled, "1") != 0 || !ss || !pbvh ||
+      !bke::pbvh::multires_seam_producer_supported(object, *pbvh) ||
+      !ss->subdiv_ccg || ss->cache || ss->filter_cache || ss->expand_cache) {
+    return false;
+  }
+  SubdivCCG &ccg = *ss->subdiv_ccg;
+  if (!ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+      ccg.sculpt_seam_footprint_invalid || seed_grid == expected_grid ||
+      seed_grid < 0 || expected_grid < 0 || seed_grid >= ccg.grids_num ||
+      expected_grid >= ccg.grids_num) {
+    return false;
+  }
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  Vector<int> grids;
+  std::unique_ptr<float3[]> stage;
+  int64_t count = 0;
+  /* Deliberately omit the other changed grid. This input is not the actual
+   * journal, and must never reach the persistent route or ordinary stage. */
+  const bool ok = multires_journal_plan_shadow(
+      mesh, ccg, ccg.level, Span<int>(&seed_grid, 1), grids, stage, count);
+  const bool reached = ok && std::find(grids.begin(), grids.end(), expected_grid) != grids.end();
+  std::printf("[T1533_EXPANSION] result=%s seed=%d expected=%d selected=%lld "
+              "reached=%d synthetic_underseed=1 authority=0\n",
+              reached ? "EXPANDED" : ok ? "MISMATCH" : "REFUSED",
+              seed_grid, expected_grid, static_cast<long long>(grids.size()), int(reached));
+  std::fflush(stdout);
+  /* A safe refusal is logged distinctly; never claim it proves expansion. */
+  return !ok || reached;
+}
+
 static void multires_journal_compare_native_stage(const Mesh &mesh,
                                                    const SubdivCCG &ccg,
                                                    const Span<int> grids,
