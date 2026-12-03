@@ -10,6 +10,7 @@ on:
       - 'source/blender/blenkernel/BKE_multires_region_payload.hh'
       - 'source/blender/blenkernel/BKE_subdiv_ccg.hh'
       - 'source/blender/blenkernel/intern/multires.cc'
+      - 'source/blender/blenkernel/intern/subdiv_ccg.cc'
       - 'doc/sculpt_extended/tests/t1535_region_transaction_test.cc'
       - 'doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py'
       - 'doc/sculpt_extended/tests/run_t1534_t1537_campaign.ps1'
@@ -34,3 +35,12 @@ jobs:
         run: |
           python3 doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
           python3 -m py_compile doc/sculpt_extended/tests/v17_dense_mask_probe.py
+      - name: Parse PowerShell campaign launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t1534_t1537_campaign.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; exit 1 }
+          Write-Host 'T1534_T1537_POWERSHELL_PARSE_PASS'
