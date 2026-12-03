@@ -903,7 +903,7 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
     std::printf("[T1539_PREWRITE_SHADOW] result=%s window=%llu state=%d reason=%d "
                 "captured=%llu changed_grids=%llu reference_grids=%llu "
                 "changed_samples=%llu reference_samples=%llu original_mismatch=%llu "
-                "bytes=%llu ms=%.3f authority=0\n",
+                "bytes=%llu ms=%.3f parallel=%d authority=0\n",
                 match ? "MATCH_NET_SHADOW" : (!delta.valid || !independent_scan ?
                                                   "REFUSED" : "MISMATCH"),
                 static_cast<unsigned long long>(scope.publication), int(sparse.state()),
@@ -914,7 +914,8 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
                 static_cast<unsigned long long>(result.changed_samples),
                 static_cast<unsigned long long>(wrong_originals),
                 static_cast<unsigned long long>(delta.bytes),
-                (BLI_time_now_seconds() - shadow_start) * 1000.0);
+                (BLI_time_now_seconds() - shadow_start) * 1000.0,
+                int(sparse_shadow_parallel_enabled()));
     std::fflush(stdout);
     if (!match) {
       sparse.unknown_before_write();
