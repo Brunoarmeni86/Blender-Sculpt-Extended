@@ -432,7 +432,11 @@ static wmOperatorStatus multires_conform_layers_exec(bContext *C, wmOperator *op
   if (!mmd) {
     return OPERATOR_CANCELLED;
   }
-  ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name);
+  if (!ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name)) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot modify Multires base: sculpt publication failed");
+    return OPERATOR_CANCELLED;
+  }
 
   printf("[CONFORM_TRACE] AWARE OPERATOR ENTER\n");
   fflush(stdout);
@@ -507,7 +511,11 @@ static wmOperatorStatus multires_base_apply_exec(bContext *C, wmOperator *op)
                                  ApplyBaseMode::ForSubdivision :
                                  ApplyBaseMode::Base;
 
-  ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name);
+  if (!ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name)) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Cannot modify Multires base: sculpt publication failed");
+    return OPERATOR_CANCELLED;
+  }
 
   if (mode == ApplyBaseMode::Base) {
     const char *error = multiresModifier_conform_layers(object, mmd, false);
