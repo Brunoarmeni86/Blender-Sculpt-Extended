@@ -806,6 +806,8 @@ def main():
                     brush.strength = strength
                     return brush
                 def shared_stroke(size, dx=0, dy=0, length=100, trace_label=None):
+                    use_native_ray = audit03_native_ray and (
+                        audit03 != "repro" or str(trace_label).startswith("J09B_"))
                     obj = bpy.context.active_object
                     inv = obj.matrix_world.inverted()
                     dg = bpy.context.evaluated_depsgraph_get()
@@ -835,7 +837,7 @@ def main():
                             "screen_path": [list(p["mouse"]) for p in points],
                             "ray_hits_object_space": [list(p["location"]) for p in points],
                             "ray_hit_source": "object.ray_cast; not native dab contribution",
-                            "override_location": audit03_native_ray,
+                            "override_location": use_native_ray,
                             "jitter": getattr(brush, "jitter", None),
                             "jitter_absolute": getattr(brush, "jitter_absolute", None),
                             "use_pressure_size": getattr(brush, "use_pressure_size", None),
@@ -849,7 +851,7 @@ def main():
                         brush.jitter_absolute = 0
                     return bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points,
                         mode="NORMAL", ignore_background_click=False,
-                        override_location=audit03_native_ray)
+                        override_location=use_native_ray)
                 # Blender's Sculpt keymap activates Draw from Essentials;
                 # the generic brush tool is not named builtin_brush.draw.
                 finished(bpy.ops.wm.tool_set_by_id(name="builtin.brush", space_type="VIEW_3D"),
