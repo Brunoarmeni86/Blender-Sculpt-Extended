@@ -25,11 +25,12 @@ int main()
     assert(p.seed(0));
     const int64_t a[] = {0, 4}, b[] = {5, 8};
     assert(p.group(a, 2, changed));
+    assert(p.staged(0) && !p.staged(1) && !p.staged(-1) && !p.staged(5));
     assert(p.group(b, 2, [&](int, int, int i) {
       assert(i == -1);
       return BoundaryDelta::Unchanged;
     }));
-    assert(p.advance() && p.grids().size() == 2);
+    assert(p.advance() && p.grids().size() == 2 && p.staged(1));
     assert(p.group(b, 2, changed));
     assert(p.advance() && p.grids().size() == 3);
     assert(p.group(a, 2, changed) && p.group(b, 2, changed));
