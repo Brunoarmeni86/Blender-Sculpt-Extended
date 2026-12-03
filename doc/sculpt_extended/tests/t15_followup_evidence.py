@@ -236,7 +236,7 @@ def analyze(lines):
                                    "SEAM_COVERED" if seam_covered else "INCONCLUSIVE"),
         }
     expected = PROFILE_CASES.get(completed["profile"], ()) if completed else ()
-    complete = bool(expected) and current is None and completed["count"] == len(expected) and (
+    complete = bool(expected) and current is None and active_case is None and completed["count"] == len(expected) and (
         tuple(report) == expected and set(records) == set(expected))
     symmetry_pairs = {}
     for off, on in (("J06_OFF", "J06"), ("J06_ALT_OFF", "J06_ALT")):
