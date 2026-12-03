@@ -92,7 +92,7 @@ t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
 fix02 = os.environ.get("T1534_CAMPAIGN_FIX02", "")
-if fix02 not in ("", "core", "mask", "hide", "combined", "transaction", "persistence", "bench"):
+if fix02 not in ("", "core", "mask", "hide", "combined", "transaction", "persistence", "bench", "repro"):
     raise RuntimeError("Unknown FIX02 module")
 fix01 = os.environ.get("T1534_CAMPAIGN_FIX01") == "1" or bool(fix02)
 t1536_phase = os.environ.get("T1536_ROUNDTRIP_PHASE", "")
@@ -1097,8 +1097,10 @@ def main():
                         # Isolated protection suite: same initial fixture and
                         # warmup per process. Seed on the right, draw at centre.
                         seed_before = snapshot("FIX02_PROTECTION_BEFORE")
-                        patch = dict(box, xmin=int(cx+45), xmax=int(cx+70),
+                        patch = dict(box, xmin=int(cx+100), xmax=int(cx+140),
                                      ymin=int(cy-45), ymax=int(cy+45))
+                        if patch["xmax"] >= region.width:
+                            raise RuntimeError("FIX02 protection patch outside viewport")
                         if fix02 in ("mask", "combined"):
                             timed("fix02_mask_seed", lambda: bpy.ops.paint.mask_box_gesture(
                                 "EXEC_DEFAULT", True, mode="VALUE", value=1.0, **patch))
@@ -1122,7 +1124,7 @@ def main():
                                                               (55,0,70),(70,-25,60),
                                                               (35,0,50),(20,-25,30))):
                             geometry_case("FIX02_BENCH_%02d" % i, size=sz, dx=dx, length=length)
-                    if followup == "full" and not fix02:
+                    if followup == "full" and fix02 in ("", "repro"):
                         # Restrict Hide to a right-side patch, sculpt on left.
                         hide_patch = dict(box, xmin=int(cx+(60 if fix01 else 25)), xmax=int(cx+70))
                         timed("t15_hide_patch", lambda: bpy.ops.paint.hide_show(
@@ -1144,40 +1146,41 @@ def main():
                             raise RuntimeError("J09 did not populate Mask")
                         geometry_case("J09", size=70, dx=-25, length=60)
                         geometry_case("J09B", size=70, dx=-25, length=60)
-                        # Simultaneously nontrivial Mask and Visibility. The
-                        # first publication may reseed after Hide; the next
-                        # must observe a real nonzero interval on this view.
-                        timed("t152_hide_with_mask", lambda: bpy.ops.paint.hide_show(
-                            "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
-                        combined = snapshot("J09_COMBINED_SEED")
-                        if not combined["hidden_samples"] or combined["mask_hash"] == clear_mask_hash:
-                            raise RuntimeError("J09 combined protection not populated")
-                        geometry_case("J09C", size=70 if fix01 else 30,
-                                      dx=-25 if fix01 else -45, length=60 if fix01 else 30)
-                        geometry_case("J09D", size=70 if fix01 else 30,
-                                      dx=-25 if fix01 else -45, length=60 if fix01 else 30)
-                        timed("t152_show_for_undo", lambda: bpy.ops.paint.hide_show_all(
-                            "EXEC_DEFAULT", True, action="SHOW"))
-                        # Preserve the nontrivial domains; undo a genuine
-                        # geometry edit before branching with a new stroke.
-                        if fix01:
-                            # Reseed after Show and make a real preceding
-                            # publication. The stronger published Undo/Redo
-                            # assertion follows below, replacing the redundant
-                            # unflushed J10 Undo in this isolated profile only.
-                            geometry_case("J10", size=70, dx=-25, length=60)
-                            geometry_case("J10B", size=70, dx=-25, length=60)
-                        else:
-                            undo_base = snapshot("J10_UNDO_BASE")
-                            activate_geometry("Draw", "DRAW", 40, 0.2)
-                            timed("J10_pre_undo_stroke", lambda: shared_stroke(40, -35, 0, 30))
-                            undo_edit = snapshot("J10_UNDO_EDIT")
-                            if undo_base["positions_hash"] == undo_edit["positions_hash"]:
-                                raise RuntimeError("J10 pre-Undo stroke did not change geometry")
-                            timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
-                            equal(undo_base, snapshot("J10_UNDONE"), keys)
-                            geometry_case("J10", size=40, dx=-25, length=30)
-                            geometry_case("J10B", size=40, dx=-25, length=30)
+                        if fix02 != "repro":
+                            # Simultaneously nontrivial Mask and Visibility. The
+                            # first publication may reseed after Hide; the next
+                            # must observe a real nonzero interval on this view.
+                            timed("t152_hide_with_mask", lambda: bpy.ops.paint.hide_show(
+                                "EXEC_DEFAULT", True, action="HIDE", area="Inside", **hide_patch))
+                            combined = snapshot("J09_COMBINED_SEED")
+                            if not combined["hidden_samples"] or combined["mask_hash"] == clear_mask_hash:
+                                raise RuntimeError("J09 combined protection not populated")
+                            geometry_case("J09C", size=70 if fix01 else 30,
+                                          dx=-25 if fix01 else -45, length=60 if fix01 else 30)
+                            geometry_case("J09D", size=70 if fix01 else 30,
+                                          dx=-25 if fix01 else -45, length=60 if fix01 else 30)
+                            timed("t152_show_for_undo", lambda: bpy.ops.paint.hide_show_all(
+                                "EXEC_DEFAULT", True, action="SHOW"))
+                            # Preserve the nontrivial domains; undo a genuine
+                            # geometry edit before branching with a new stroke.
+                            if fix01:
+                                # Reseed after Show and make a real preceding
+                                # publication. The stronger published Undo/Redo
+                                # assertion follows below, replacing the redundant
+                                # unflushed J10 Undo in this isolated profile only.
+                                geometry_case("J10", size=70, dx=-25, length=60)
+                                geometry_case("J10B", size=70, dx=-25, length=60)
+                            else:
+                                undo_base = snapshot("J10_UNDO_BASE")
+                                activate_geometry("Draw", "DRAW", 40, 0.2)
+                                timed("J10_pre_undo_stroke", lambda: shared_stroke(40, -35, 0, 30))
+                                undo_edit = snapshot("J10_UNDO_EDIT")
+                                if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                                    raise RuntimeError("J10 pre-Undo stroke did not change geometry")
+                                timed("J10_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                                equal(undo_base, snapshot("J10_UNDONE"), keys)
+                                geometry_case("J10", size=40, dx=-25, length=30)
+                                geometry_case("J10B", size=40, dx=-25, length=30)
                     if followup == "focus":
                         # Independent process, known effective small-path
                         # parameters; never declare symmetry from ray hits alone.
