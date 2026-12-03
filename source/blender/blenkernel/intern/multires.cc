@@ -2952,7 +2952,9 @@ static bool multires_journal_plan_shadow_impl(Mesh &mesh,
                                          Vector<int> &r_grids,
                                          std::unique_ptr<float3[]> &r_stage,
                                          int64_t &r_count,
-                                         bool indexed)
+                                         bool indexed,
+                                         const uint64_t owner,
+                                         const uint64_t view)
 {
   using namespace bke::multires_journal;
   r_grids.clear();
@@ -2996,17 +2998,49 @@ static bool multires_journal_plan_shadow_impl(Mesh &mesh,
       return reject("storage_layout");
     }
   }
-  /* Per-call coarse incidence index. Validate every stored coordinate before
-   * trusting the two grid IDs of each edge row. No view-lifetime cache yet.
-   * Each corner owns two coarse edges and one coarse vertex. */
-  Array<int> grid_face, grid_edge, grid_vertex;
-  if (indexed) {
+  /* Cache only validated, immutable incidence. No displacement or stage data
+   * is retained. The noncached path remains independently selectable. */
+  using Index = SubdivCCG::SculptRegionIndex;
+  std::unique_ptr<Index> local_index;
+  const Index *index = nullptr;
+  std::unique_lock<std::mutex> index_lock(ccg.sculpt_region_index_mutex, std::defer_lock);
+  const char *cache_env = BLI_getenv("BLENDER_MULTIRES_REGION_CACHE_T1533C");
+  const bool cache_enabled = indexed && owner && view && cache_env &&
+                             std::strcmp(cache_env, "1") == 0;
+  const double index_start = BLI_time_now_seconds();
+  if (cache_enabled) {
+    index_lock.lock();
+    const auto *old = ccg.sculpt_region_index.get();
+    const Span<int> edges = mesh.corner_edges(), verts = mesh.corner_verts();
+    if (old && old->owner == owner && old->view == view && old->mesh == &mesh &&
+        old->subdiv == ccg.subdiv && old->level == level && old->side == side &&
+        old->grids == ccg.grids_num && old->edges == mesh.edges_num &&
+        old->verts == mesh.verts_num && old->corner_edges.size() == edges.size() &&
+        old->corner_verts.size() == verts.size() &&
+        std::equal(edges.begin(), edges.end(), old->corner_edges.begin()) &&
+        std::equal(verts.begin(), verts.end(), old->corner_verts.begin()))
+    {
+      index = old;
+      std::printf("[T1533C_CACHE] result=HIT owner=%llu view=%llu ms=%.3f authority=0\n",
+                  static_cast<unsigned long long>(owner), static_cast<unsigned long long>(view),
+                  (BLI_time_now_seconds() - index_start) * 1000.0);
+    }
+    else {
+      ccg.sculpt_region_index.reset();
+    }
+  }
+  if (indexed && !index) {
     constexpr int64_t index_budget = int64_t(16) * 1024 * 1024;
-    if (int64_t(ccg.grids_num) * 4 * sizeof(int) +
+    const int64_t ints_per_grid = cache_enabled ? 6 : 4;
+    if (int64_t(ccg.grids_num) * ints_per_grid * sizeof(int) +
             mesh.faces().size() + int64_t(mesh.edges_num) + mesh.verts_num >
         index_budget) {
       return reject("index_budget");
     }
+    local_index = std::make_unique<Index>();
+    auto &grid_face = local_index->grid_face;
+    auto &grid_edge = local_index->grid_edge;
+    auto &grid_vertex = local_index->grid_vertex;
     grid_face = Array<int>(ccg.grids_num, -1);
     grid_edge = Array<int>(int64_t(ccg.grids_num) * 2, -1);
     grid_vertex = Array<int>(ccg.grids_num, -1);
@@ -3089,6 +3123,30 @@ static bool multires_journal_plan_shadow_impl(Mesh &mesh,
     }
     std::printf("[T1533_INDEX] result=BUILT grids=%d slots=%llu authority=0\n",
                 ccg.grids_num, static_cast<unsigned long long>(index_slots));
+    index = local_index.get();
+    if (cache_enabled) {
+      const Span<int> edges = mesh.corner_edges(), verts = mesh.corner_verts();
+      if (edges.size() != ccg.grids_num || verts.size() != ccg.grids_num) {
+        return reject("cache_topology_layout");
+      }
+      local_index->corner_edges = Array<int>(edges.size());
+      local_index->corner_verts = Array<int>(verts.size());
+      std::copy(edges.begin(), edges.end(), local_index->corner_edges.begin());
+      std::copy(verts.begin(), verts.end(), local_index->corner_verts.begin());
+      local_index->owner = owner;
+      local_index->view = view;
+      local_index->mesh = &mesh;
+      local_index->subdiv = ccg.subdiv;
+      local_index->level = level;
+      local_index->side = side;
+      local_index->grids = ccg.grids_num;
+      local_index->edges = mesh.edges_num;
+      local_index->verts = mesh.verts_num;
+      ccg.sculpt_region_index = std::move(local_index);
+      std::printf("[T1533C_CACHE] result=BUILT owner=%llu view=%llu ms=%.3f authority=0\n",
+                  static_cast<unsigned long long>(owner), static_cast<unsigned long long>(view),
+                  (BLI_time_now_seconds() - index_start) * 1000.0);
+    }
   }
   for (const int g : direct) {
     if (!plan.seed(g)) {
@@ -3145,10 +3203,10 @@ static bool multires_journal_plan_shadow_impl(Mesh &mesh,
       selected_edges.resize(ccg.adjacent_edges.size(), false);
       selected_vertices.resize(ccg.adjacent_verts.size(), false);
       for (const int g : grids) {
-        selected_faces[grid_face[g]].set();
-        selected_edges[grid_edge[int64_t(g) * 2]].set();
-        selected_edges[grid_edge[int64_t(g) * 2 + 1]].set();
-        selected_vertices[grid_vertex[g]].set();
+        selected_faces[index->grid_face[g]].set();
+        selected_edges[index->grid_edge[int64_t(g) * 2]].set();
+        selected_edges[index->grid_edge[int64_t(g) * 2 + 1]].set();
+        selected_vertices[index->grid_vertex[g]].set();
       }
     }
     for (const int face : ccg.faces.index_range()) {
@@ -3227,6 +3285,8 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
                                          Vector<int> &r_grids,
                                          std::unique_ptr<float3[]> &r_stage,
                                          int64_t &r_count,
+                                         const uint64_t owner,
+                                         const uint64_t view,
                                          bool *r_audit_mismatch = nullptr)
 {
   if (r_audit_mismatch) {
@@ -3240,7 +3300,7 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
   const bool audit = indexed && enabled("BLENDER_MULTIRES_REGION_INDEX_AUDIT_T1533");
   const double start = BLI_time_now_seconds();
   const bool ok = multires_journal_plan_shadow_impl(
-      mesh, ccg, level, direct, r_grids, r_stage, r_count, indexed);
+      mesh, ccg, level, direct, r_grids, r_stage, r_count, indexed, owner, view);
   const double indexed_ms = (BLI_time_now_seconds() - start) * 1000.0;
   if (!audit) {
     return ok;
@@ -3250,7 +3310,7 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
   int64_t reference_count = 0;
   const double ref_start = BLI_time_now_seconds();
   const bool ref_ok = multires_journal_plan_shadow_impl(
-      mesh, ccg, level, direct, reference_grids, reference_stage, reference_count, false);
+      mesh, ccg, level, direct, reference_grids, reference_stage, reference_count, false, 0, 0);
   const double reference_ms = (BLI_time_now_seconds() - ref_start) * 1000.0;
   bool match = ok && ref_ok && r_count == reference_count &&
                r_grids.size() == reference_grids.size();
@@ -3317,7 +3377,8 @@ bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int ex
    * journal, and must never reach the persistent route or ordinary stage. */
   bool audit_mismatch = false;
   const bool ok = multires_journal_plan_shadow(
-      mesh, ccg, ccg.level, Span<int>(&seed_grid, 1), grids, stage, count, &audit_mismatch);
+      mesh, ccg, ccg.level, Span<int>(&seed_grid, 1), grids, stage, count,
+      ss->multires_owner.epoch(), ss->multires_owner.view(), &audit_mismatch);
   const bool reached = ok && std::find(grids.begin(), grids.end(), expected_grid) != grids.end();
   std::printf("[T1533_EXPANSION] result=%s seed=%d expected=%d selected=%lld "
               "reached=%d synthetic_underseed=1 authority=0\n",
@@ -3327,6 +3388,201 @@ bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int ex
   /* A safe refusal is logged distinctly; never claim it proves expansion. */
   return !audit_mismatch && (!ok || reached);
 }
+
+/* T153.3C: read-only observation of the original native publication.
+ * Addresses are recorded as integers, never dereferenced after publication.
+ * The optional numerical snapshot is bounded and does not become a writer. */
+struct T1533CStorageAudit {
+  struct LayerState {
+    uintptr_t data = 0, sharing = 0;
+    int64_t version = 0;
+    bool valid = false, unique = false;
+  };
+  static LayerState state(const Mesh &mesh)
+  {
+    const int i = CustomData_get_active_layer_index(&mesh.corner_data, CD_MDISPS);
+    if (i < 0 || i >= mesh.corner_data.totlayer) {
+      return {};
+    }
+    const CustomDataLayer &layer = mesh.corner_data.layers[i];
+    if (!layer.data || !layer.sharing_info || layer.sharing_info->is_expired()) {
+      return {};
+    }
+    return {reinterpret_cast<uintptr_t>(layer.data),
+            reinterpret_cast<uintptr_t>(layer.sharing_info),
+            layer.sharing_info->version(), true, layer.sharing_info->is_mutable()};
+  }
+  LayerState before;
+  std::unique_ptr<uintptr_t[]> addresses;
+  std::unique_ptr<float3[]> values;
+  int grids = 0, area = 0, level = 0;
+  bool active = false;
+  double start = 0.0;
+
+  static const MDisps *storage(const Mesh &mesh, const SubdivCCG &ccg)
+  {
+    const auto *data = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+    if (!data || ccg.grids_num <= 0 || ccg.grid_area <= 0 ||
+        mesh.corners_num != ccg.grids_num) {
+      return nullptr;
+    }
+    for (int g = 0; g < ccg.grids_num; ++g) {
+      if (!data[g].disps || data[g].level != ccg.level ||
+          data[g].totdisp != ccg.grid_area) {
+        return nullptr;
+      }
+    }
+    return data;
+  }
+
+  void capture(const Mesh &mesh, const SubdivCCG &ccg, bool has_stage)
+  {
+    const char *sharing_env = BLI_getenv("BLENDER_MULTIRES_REGION_SHARING_T1533C");
+    const char *numeric_env = BLI_getenv("BLENDER_MULTIRES_REGION_NUMERIC_T1533C");
+    const bool sharing = sharing_env && std::strcmp(sharing_env, "1") == 0;
+    const bool numeric = numeric_env && (std::strcmp(numeric_env, "1") == 0 ||
+                                         std::strcmp(numeric_env, "2") == 0);
+    if (!sharing && !numeric) {
+      return;
+    }
+    before = state(mesh);
+    const MDisps *data = storage(mesh, ccg);
+    if (!has_stage || !before.valid || !data ||
+        int64_t(ccg.grids_num) * sizeof(uintptr_t) > 4 * 1024 * 1024) {
+      std::printf("[T1533C_STORAGE] result=INCONCLUSIVE reason=preflight authority=0\n");
+      return;
+    }
+    grids = ccg.grids_num;
+    area = ccg.grid_area;
+    level = ccg.level;
+    addresses.reset(new (std::nothrow) uintptr_t[grids]);
+    if (!addresses) {
+      std::printf("[T1533C_STORAGE] result=INCONCLUSIVE reason=addresses authority=0\n");
+      return;
+    }
+    for (int g = 0; g < grids; ++g) {
+      addresses[g] = reinterpret_cast<uintptr_t>(data[g].disps);
+    }
+    active = true;
+    /* Mode 1 isolates shared-layer publication, mode 2 audits all eligible ones.
+     * Budget covers only the additional snapshot, not total process RSS. */
+    if (numeric && (!before.unique || std::strcmp(numeric_env, "2") == 0)) {
+      constexpr int64_t budget = int64_t(384) * 1024 * 1024;
+      const int64_t count = int64_t(grids) * area;
+      if (count <= budget / int64_t(sizeof(float3))) {
+        values.reset(new (std::nothrow) float3[count]);
+      }
+      if (!values) {
+        std::printf("[T1533C_NUMERIC] result=INCONCLUSIVE reason=budget_or_alloc authority=0\n");
+      }
+      else {
+        for (int g = 0; g < grids; ++g) {
+          for (int k = 0; k < area; ++k) {
+            for (int axis = 0; axis < 3; ++axis) {
+              std::memcpy(&values[int64_t(g) * area + k][axis],
+                          &data[g].disps[k][axis], sizeof(float));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  void finish(const Mesh &mesh, const SubdivCCG &ccg, const Span<int> selected,
+              const double native_ms)
+  {
+    if (!active) {
+      return;
+    }
+    const LayerState after = state(mesh);
+    const MDisps *data = storage(mesh, ccg);
+    if (!after.valid || !data || grids != ccg.grids_num || area != ccg.grid_area ||
+        level != ccg.level) {
+      std::printf("[T1533C_STORAGE] result=INCONCLUSIVE reason=post_layout authority=0\n");
+      return;
+    }
+    uint64_t moved = 0;
+    for (int g = 0; g < grids; ++g) {
+      moved += addresses[g] != reinterpret_cast<uintptr_t>(data[g].disps);
+    }
+    std::printf("[T1533C_STORAGE] result=OBSERVED unique_before=%d unique_after=%d "
+                "layer_moved=%d sharing_moved=%d version_before=%lld version_after=%lld "
+                "grid_addresses_changed=%llu logical_moved_bytes=%llu native_ms=%.3f authority=0\n",
+                int(before.unique), int(after.unique), int(before.data != after.data),
+                int(before.sharing != after.sharing), static_cast<long long>(before.version),
+                static_cast<long long>(after.version), static_cast<unsigned long long>(moved),
+                static_cast<unsigned long long>(moved) * area * 3 * sizeof(float), native_ms);
+    if (!values) {
+      return;
+    }
+    BitVector<> included(grids, false);
+    for (const int g : selected) {
+      if (g < 0 || g >= grids) {
+        std::printf("[T1533C_NUMERIC] result=INCONCLUSIVE reason=selection authority=0\n");
+        return;
+      }
+      included[g].set();
+    }
+    uint64_t changed_grids = 0, changed_samples = 0, changed_components = 0;
+    uint64_t finite_components = 0, nonfinite = 0, boundary = 0, interior = 0;
+    uint64_t above_1e7 = 0, above_1e5 = 0, signed_zero_only = 0;
+    double max_abs = 0.0, sum_sq = 0.0;
+    for (int g = 0; g < grids; ++g) {
+      if (included[g]) {
+        continue;
+      }
+      bool grid_changed = false;
+      for (int k = 0; k < area; ++k) {
+        bool sample_changed = false;
+        for (int axis = 0; axis < 3; ++axis) {
+          const float &a = values[int64_t(g) * area + k][axis];
+          const float &b = data[g].disps[k][axis];
+          const bool changed = std::memcmp(&a, &b, sizeof(float)) != 0;
+          changed_components += changed;
+          sample_changed |= changed;
+          if (!std::isfinite(a) || !std::isfinite(b)) {
+            ++nonfinite;
+            continue;
+          }
+          ++finite_components;
+          const double delta = std::abs(double(a) - double(b));
+          signed_zero_only += changed && delta == 0.0;
+          above_1e7 += delta > 1e-7;
+          above_1e5 += delta > 1e-5;
+          max_abs = std::max(max_abs, delta);
+          sum_sq += delta * delta;
+        }
+        changed_samples += sample_changed;
+        grid_changed |= sample_changed;
+        if (sample_changed) {
+          const int x = k % ccg.grid_size, y = k / ccg.grid_size;
+          const bool seam = x == 0 || y == 0 || x == ccg.grid_size - 1 ||
+                            y == ccg.grid_size - 1;
+          boundary += seam;
+          interior += !seam;
+        }
+      }
+      changed_grids += grid_changed;
+    }
+    const double rms = finite_components ? std::sqrt(sum_sq / double(finite_components)) : 0.0;
+    std::printf("[T1533C_NUMERIC] result=%s excluded_changed=%llu changed_samples=%llu "
+                "changed_components=%llu boundary_samples=%llu interior_samples=%llu "
+                "signed_zero_only=%llu above_1e-7=%llu above_1e-5=%llu max_abs=%.9g "
+                "rms_all_finite=%.9g nonfinite=%llu space=tangent authority=0\n",
+                nonfinite ? "INCONCLUSIVE" : "OBSERVED",
+                static_cast<unsigned long long>(changed_grids),
+                static_cast<unsigned long long>(changed_samples),
+                static_cast<unsigned long long>(changed_components),
+                static_cast<unsigned long long>(boundary),
+                static_cast<unsigned long long>(interior),
+                static_cast<unsigned long long>(signed_zero_only),
+                static_cast<unsigned long long>(above_1e7),
+                static_cast<unsigned long long>(above_1e5), max_abs, rms,
+                static_cast<unsigned long long>(nonfinite));
+    std::fflush(stdout);
+  }
+};
 
 /* T15.3I-A: prepare exact native payload and exercise a scratch copy.
  * No writable CustomData acquisition, live copy or publication authority. */
@@ -3404,6 +3660,21 @@ static void multires_region_payload_probe(const Object &object,
   }
   const bool stable = layer.data == mdisps && layer.sharing_info->version() == version &&
                       layer.sharing_info->is_mutable() == unique;
+  const char *preflight_env = BLI_getenv("BLENDER_MULTIRES_REGION_PREFLIGHT_T1533C");
+  if (preflight_env && std::strcmp(preflight_env, "1") == 0) {
+    const bool scope_stable = ss.subdiv_ccg == &ccg && ss.multires_modifier == &mmd &&
+                              ss.multires_owner.epoch() != 0 && ss.multires_owner.view() != 0 &&
+                              ss.multires_owner.key() == bke::multires_owner::Key{
+                                  object.id.session_uid, mesh.id.session_uid,
+                                  mmd.modifier.persistent_uid} &&
+                              ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden &&
+                              !ccg.sculpt_seam_footprint_invalid;
+    std::printf("[T1533C_PREFLIGHT] result=%s scope_stable=%d sharing_stable=%d unique=%d "
+                "scratch_diff=%llu coverage=unverified live_write=0 authority=0\n",
+                stable && scope_stable && !different ? "SHADOW_READY" : "REFUSED",
+                int(scope_stable), int(stable), int(unique),
+                static_cast<unsigned long long>(different));
+  }
   std::printf("[T1533_PAYLOAD] result=%s grids=%lld samples=%llu component_diff=%llu "
               "unique_layer=%d sharing_stable=%d owner=%llu view=%llu "
               "live_write=0 authority=0\n",
@@ -3745,7 +4016,8 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       if (keep_view && t1532_geometry_only && !changes.positions_full &&
           !ccg->sculpt_seam_footprint_invalid) {
         if (multires_journal_plan_shadow(*mesh, *ccg, mmd->totlvl, stage_grids,
-                                         planned_grids, stage, stage_count)) {
+                                         planned_grids, stage, stage_count,
+                                         ss.multires_owner.epoch(), ss.multires_owner.view())) {
           stage_grids = planned_grids.as_span();
         }
       }
@@ -3840,10 +4112,15 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
       }
       t15_trace.mark("shadow_storage_before");
     }
+    T1533CStorageAudit storage_c;
+    storage_c.capture(*mesh, *ccg, bool(stage));
+    const double native_start_c = BLI_time_now_seconds();
     if (!multiresModifier_reshapeFromCCG(mmd->totlvl, mesh, ccg)) {
       t15_trace.mark("native_reshape_failed");
       return false;
     }
+    const double native_ms_c = (BLI_time_now_seconds() - native_start_c) * 1000.0;
+    storage_c.finish(*mesh, *ccg, stage_grids, native_ms_c);
     t15_trace.mark("native_reshape");
     if (rebuild_audit && !hybrid_positions.is_empty()) {
       Array<float3> full_positions;
