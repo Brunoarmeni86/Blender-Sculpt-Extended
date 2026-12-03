@@ -876,7 +876,12 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
       return v.grid_index >= 0 && v.grid_index < ccg.grids_num &&
              v.x >= 0 && v.y >= 0 && v.x < side && v.y < side;
     };
-    if (!valid(p) || !valid(q) || owners[p.grid_index] == owners[q.grid_index] ||
+    const auto outer_interior = [&](const SubdivCCGCoord &v) {
+      return (v.x == side - 1 && v.y > 0 && v.y < side - 1) ||
+             (v.y == side - 1 && v.x > 0 && v.x < side - 1);
+    };
+    if (!valid(p) || !valid(q) || !outer_interior(p) || !outer_interior(q) ||
+        owners[p.grid_index] == owners[q.grid_index] ||
         ccg.grid_to_face_map[p.grid_index] == ccg.grid_to_face_map[q.grid_index]) {
       continue;
     }
@@ -969,21 +974,23 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
       (!seed_mask || (ccg.masks[a] == 0.25f && ccg.masks[b] == 0.25f &&
                       mask_outside_pair == 0)) &&
       (overflow ? fallback && all_leaves_pos && all_leaves_mask &&
-                      (writes.position_overflow || writes.mask_overflow) :
+                      writes.position_overflow && writes.mask_overflow :
                   !fallback && !miss_sample && !miss_grid) &&
       ccg.dirty.coords == (changed_pos != 0) && ccg.dirty.masks == (changed_mask != 0);
   std::printf("[T1532_DEPENDENCY] result=%s case=%d a=%d b=%d node_a=%d node_b=%d "
               "changed_pos=%llu changed_mask=%llu target_pos=%d target_mask=%d "
               "missing_sample=%llu missing_grid_slots=%llu missing_pos_node=%llu "
               "missing_mask_node=%llu bad_bounds=%llu mask_outside_pair=%llu "
-              "nonfinite=%llu fallback=%d all_leaves_pos=%d all_leaves_mask=%d authority=0\n",
+              "nonfinite=%llu fallback=%d all_leaves_pos=%d all_leaves_mask=%d "
+              "pos_overflow=%d mask_overflow=%d authority=0\n",
               observed ? "OBSERVED" : "FAIL", mode, a, b, owners[ga], owners[gb],
               (unsigned long long)changed_pos, (unsigned long long)changed_mask,
               int(target_pos), int(target_mask), (unsigned long long)miss_sample,
               (unsigned long long)miss_grid, (unsigned long long)miss_pos_node,
               (unsigned long long)miss_mask_node, (unsigned long long)bad_bounds,
               (unsigned long long)mask_outside_pair, (unsigned long long)nonfinite,
-              int(fallback), int(all_leaves_pos), int(all_leaves_mask));
+              int(fallback), int(all_leaves_pos), int(all_leaves_mask),
+              int(writes.position_overflow), int(writes.mask_overflow));
   std::fflush(stdout);
   if (!observed) {
     return fail("dependency_oracle");
