@@ -19,6 +19,18 @@ inline bool baseline_enabled()
   return runtime_enabled() && value && value[0] == '1' && value[1] == '\0';
 }
 
+/* This diagnostic must be configured before process launch. It adds a
+ * bounded bitmap to the independent baseline, never to the writer journal. */
+inline bool seam_trace_enabled()
+{
+  static const bool enabled = []() {
+    const char *v = std::getenv("BLENDER_MULTIRES_JOURNAL_SEAMS_T153");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return enabled;
+}
+
+inline constexpr uint64_t seam_trace_budget = uint64_t(4) * 1024 * 1024;
 inline std::atomic<bool> baseline_reserved{false};
 
 enum class CaptureStatus : uint8_t { Captured, InvalidLayout, Budget, Busy, AllocationFailed };
@@ -32,6 +44,9 @@ class Baseline {
   Scope scope_{};
   uint64_t count_ = 0;
   std::unique_ptr<Position[]> positions_;
+  std::unique_ptr<uint64_t[]> seam_writes_;
+  uint64_t seam_write_events_ = 0;
+  uint64_t seam_mask_events_ = 0;
 
  public:
   Baseline() = default;
@@ -43,6 +58,28 @@ class Baseline {
   const Scope &scope() const { return scope_; }
   uint64_t count() const { return count_; }
   const Position &position(uint64_t index) const { return positions_[index]; }
+  bool seam_trace_available() const { return bool(seam_writes_); }
+  bool seam_written(uint64_t i) const
+  {
+    return seam_writes_ && i < count_ &&
+           (seam_writes_[i / 64] & (uint64_t(1) << (i % 64)));
+  }
+  uint64_t seam_write_events() const { return seam_write_events_; }
+  uint64_t seam_mask_events() const { return seam_mask_events_; }
+
+  /* Caller holds the CCG journal mutex, and supplies a bitwise write result
+   * from the actual destination slot. This does not claim exclusive cause. */
+  void note_seam_write(uint64_t i, bool position_changed, bool mask_changed)
+  {
+    if (!seam_writes_ || i >= count_) {
+      return;
+    }
+    if (position_changed) {
+      seam_writes_[i / 64] |= uint64_t(1) << (i % 64);
+      ++seam_write_events_;
+    }
+    seam_mask_events_ += mask_changed;
+  }
 
   void retire()
   {
@@ -50,12 +87,15 @@ class Baseline {
       positions_.reset();
       baseline_reserved.store(false, std::memory_order_release);
     }
+    seam_writes_.reset();
+    seam_write_events_ = seam_mask_events_ = 0;
     scope_ = {};
     count_ = 0;
   }
 
   template<typename Read>
-  CaptureStatus capture(const Scope &scope, uint64_t count, const Read &read)
+  CaptureStatus capture(const Scope &scope, uint64_t count, const Read &read,
+                        bool trace_seams = false)
   {
     retire();
     if (!scope.valid() || count != uint64_t(scope.grids) * uint64_t(scope.area)) {
@@ -83,6 +123,12 @@ class Baseline {
     }
     scope_ = scope;
     count_ = count;
+    if (trace_seams) {
+      const uint64_t words = count / 64 + uint64_t(count % 64 != 0);
+      if (words <= seam_trace_budget / sizeof(uint64_t)) {
+        seam_writes_.reset(new (std::nothrow) uint64_t[words]());
+      }
+    }
     return CaptureStatus::Captured;
   }
 };
