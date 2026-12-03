@@ -1,0 +1,23 @@
+name: T1539 sparse prewrite shadow checks
+on:
+  push:
+    branches:
+      - audit/t1539-sparse-prewrite
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sparse prewrite and missing-writer negative tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_prewrite_test.cc -o /tmp/prewrite
+          /tmp/prewrite
+      - name: Existing exact-grid coverage and transaction tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal
+          /tmp/equal
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1535_region_transaction_test.cc -o /tmp/transaction
+          /tmp/transaction
