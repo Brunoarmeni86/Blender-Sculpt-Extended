@@ -6,6 +6,7 @@ param(
     [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
     [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
+    [string]$ReuseAuditCampaign = '',
     [ValidateSet('repeat','repro','save','coverage')]
     [string[]]$Modules = @('repeat','repro','save','coverage')
 )
@@ -24,7 +25,7 @@ $nativeFlags = Get-Content -LiteralPath $nativeFlagsPath -Raw | ConvertFrom-Json
 $baseFlagsHash = (Get-FileHash -LiteralPath $baseFlagsPath -Algorithm SHA256).Hash
 $nativeFlagsHash = (Get-FileHash -LiteralPath $nativeFlagsPath -Algorithm SHA256).Hash
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-$reports = Join-Path $Root "T153_AUDIT03_CAMPAIGN_$stamp"
+$reports = Join-Path $Root "T153_AUDIT03_FIX01_CAMPAIGN_$stamp"
 $raw = Join-Path $Root "T153_AUDIT03_RAW_$stamp"
 $install = Join-Path $Root "install-t153-audit03-$stamp"
 New-Item -ItemType Directory -Path $reports,$raw | Out-Null
@@ -34,6 +35,33 @@ $compare = Join-Path $tests 'audit03_surface_compare.py'
 $exe = Join-Path $install 'blender.exe'
 $binaryHash = $null
 $status = [ordered]@{}
+$nativeSource = $ExpectedCommit
+if ($ReuseAuditCampaign) {
+    $oldBuilds = @(Get-ChildItem -LiteralPath $ReuseAuditCampaign -Recurse -File -Filter 'build.json')
+    if ($oldBuilds.Count -ne 1) { throw 'Expected exactly one prior build.json' }
+    $oldBuild = Get-Content -LiteralPath $oldBuilds[0].FullName -Raw | ConvertFrom-Json
+    $nativeSource = '7ddd5e6c7cbc50b59a60aef13a82a492ef791b22'
+    if ($oldBuild.source_head -ne $nativeSource -or $oldBuild.status -ne 'installed' -or
+        $oldBuild.source -ne $SourceDirectory) { throw 'Wrong previous AUDIT03 build' }
+    $startup = Get-Content -LiteralPath (Join-Path $oldBuilds[0].DirectoryName 'startup.log') -Raw
+    if (!$startup.Contains('T12_BUILD_HASH=7ddd5e6c7cbc')) { throw 'Missing prior runtime build hash' }
+    git -C $SourceDirectory merge-base --is-ancestor $nativeSource $ExpectedCommit
+    if ($LASTEXITCODE -ne 0) { throw 'Test source does not descend from native build' }
+    $changed = @(git -C $SourceDirectory diff --name-only $nativeSource $ExpectedCommit)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compare native/test sources' }
+    $allow = @('doc/sculpt_extended/tests/run_t153_audit03.ps1',
+               'doc/sculpt_extended/tests/audit03_surface_compare.py',
+               'doc/sculpt_extended/AUDIT03_LAUNCH_FIX01.md')
+    if (@($changed | Where-Object { $_ -notin $allow }).Count) {
+        throw "Unexpected native/test diff: $changed"
+    }
+    $install = [string]$oldBuild.install
+    $exe = Join-Path $install 'blender.exe'
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing installed binary: $exe" }
+    Copy-Item -LiteralPath $oldBuilds[0].FullName -Destination (Join-Path $reports 'reused_build.json')
+    # Previous failed campaign did not reach binary hash recording.
+    # This run records its hash and checks runtime build identity in preflight.
+}
 function Assert-Identity {
     $head = git -C $SourceDirectory rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $head -ne $ExpectedCommit) { throw "Unexpected source HEAD $head" }
@@ -138,32 +166,43 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
     if ((Get-FileHash -LiteralPath $InputFile -Algorithm SHA256).Hash -ne $inputHash) { throw 'Phase input modified' }
     Assert-Identity
 }
+function Invoke-Comparator([string]$Name,[string[]]$PythonArgs,[string]$Marker) {
+    Assert-Identity
+    $stdout = Join-Path $reports ($Name + '.stdout.log')
+    $stderr = Join-Path $reports ($Name + '.stderr.log')
+    $cmd = @('--background','--factory-startup','--python-exit-code','1',
+             '--python',('"' + $compare + '"'),'--') + $PythonArgs
+    $p = Start-Process -FilePath $exe -ArgumentList $cmd -Wait -PassThru `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $log = Get-Content -LiteralPath $stdout -Raw
+    if ($p.ExitCode -ne 0 -or !$log -or !$log.Contains($Marker)) {
+        throw "$Name failed (exit $($p.ExitCode)); read $stdout and $stderr"
+    }
+    Assert-Identity
+}
 try {
     Assert-Identity
-    Write-Host '=== ONE DIAGNOSTIC NATIVE BUILD ===' -ForegroundColor Cyan
-    & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
-        -BuildDirectory $BuildDirectory -InstallDirectory $install -Fixture $Fixture -BuildOnly -SkipWintab
+    if ($ReuseAuditCampaign) {
+        Write-Host '=== REUSE INSTALLED AUDIT03 BINARY ===' -ForegroundColor Cyan
+    } else {
+        Write-Host '=== ONE DIAGNOSTIC NATIVE BUILD ===' -ForegroundColor Cyan
+        & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
+            -BuildDirectory $BuildDirectory -InstallDirectory $install -Fixture $Fixture -BuildOnly -SkipWintab
+    }
     $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-    # Prefer system numpy; fallback to the installed Blender Python if available.
-    $py = (Get-Command python -ErrorAction SilentlyContinue).Source
-    if ($py) {
-        & $py -c 'import numpy' 2>$null
-        if ($LASTEXITCODE -ne 0) { $py=$null }
-    }
-    if (!$py) {
-        $py = (Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'python.exe' |
-            Select-Object -First 1).FullName
-    }
-    if (!$py) { throw 'No Python with numpy found; comparison requires numpy' }
-    & $py $compare --self-test
-    if ($LASTEXITCODE -ne 0) { throw 'Numeric comparator self-test failed' }
-    [ordered]@{source_head=$ExpectedCommit;binary=$exe;binary_sha256=$binaryHash;
+    [ordered]@{source_head=$ExpectedCommit;binary_source_head=$nativeSource;
+        reused_campaign=$ReuseAuditCampaign;binary=$exe;binary_sha256=$binaryHash;
+        prior_binary_hash_verified=$false;
         fixture=$Fixture;fixture_sha256=$fixtureHash;previous=$Previous;
         previous_flags_sha256=$baseFlagsHash;previous_native_flags_sha256=$nativeFlagsHash;
         probe_sha256=(Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash;
         comparator_sha256=(Get-FileHash -LiteralPath $compare -Algorithm SHA256).Hash;
         raw_directory=$raw;modules=@($Modules)} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'identity.json')
+    # Never depend on host Python/numpy or PowerShell stderr semantics.
+    Invoke-Comparator 'preflight' @('--expected-native-hash',$nativeSource,'--self-test') 'AUDIT03_COMPARATOR_SELFTEST_PASS'
+    $status['PREFLIGHT'] = @{status='COMPLETED';native_source=$nativeSource}
+    $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
     foreach ($module in ($Modules | Select-Object -Unique)) {
         switch ($module) {
             'repeat' {
@@ -194,10 +233,14 @@ try {
             }
         }
     }
-    & $py $compare --raw $raw --reports $reports --output (Join-Path $reports 'AUDIT03_NUMERIC.json')
-    if ($LASTEXITCODE -ne 0) { throw 'Numeric comparison failed' }
+    Invoke-Comparator 'numeric_compare' @('--raw',('"' + $raw + '"'),
+        '--reports',('"' + $reports + '"'),'--output',
+        ('"' + (Join-Path $reports 'AUDIT03_NUMERIC.json') + '"')) 'AUDIT03_COMPARATOR_RESULT_COMPLETE'
+    $status['NUMERIC_COMPARE'] = @{status='COMPLETED'}
 } catch {
-    $_.ToString() | Set-Content (Join-Path $reports 'campaign_error.txt')
+    ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
+        $_.Exception.ToString() + "`nScript stack:`n" + $_.ScriptStackTrace |
+        Set-Content (Join-Path $reports 'campaign_error.txt')
     throw
 } finally {
     $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
