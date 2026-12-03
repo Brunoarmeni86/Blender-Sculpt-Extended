@@ -42,6 +42,9 @@ struct IsectRayPrecalc;
 struct Mesh;
 struct SubdivCCG;
 struct SubdivCCGCoord;
+namespace bke::multires_journal {
+struct SeamWrites;
+}
 struct Image;
 struct ImageUser;
 struct Object;
@@ -367,6 +370,10 @@ class Tree {
 
   void update_normals(Object &object_orig, Object &object_eval);
 
+  /** T153.1: consume the completed live averaging footprint, not diagnostic evidence. */
+  void record_multires_seam_writes(SubdivCCG &ccg,
+                                   const multires_journal::SeamWrites &writes);
+
   void update_visibility(const Object &object);
 
  private:
@@ -595,6 +602,8 @@ void store_bounds_orig(Tree &pbvh);
 /** Update node "fully masked" and "fully unmasked" values after mask values have been changed. */
 void update_mask_mesh(const Mesh &mesh, const IndexMask &node_mask, Tree &pbvh);
 void update_mask_grids(const SubdivCCG &subdiv_ccg, const IndexMask &node_mask, Tree &pbvh);
+/** Opt-in simple original exact-level native-base scope only. */
+bool multires_seam_producer_supported(const Object &object, const Tree &pbvh);
 void update_mask_bmesh(const BMesh &bm, const IndexMask &node_mask, Tree &pbvh);
 
 void update_normals(const Depsgraph &depsgraph, Object &object_orig, Tree &pbvh);
