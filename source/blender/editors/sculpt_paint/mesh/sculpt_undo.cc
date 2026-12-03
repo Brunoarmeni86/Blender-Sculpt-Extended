@@ -5387,7 +5387,9 @@ void register_type(UndoType *ut)
  *
  *   static int operator_exec(bContext *C, wmOperator *op) {
  *
- *      ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name);
+ *      if (!ed::sculpt_paint::undo::push_multires_mesh_begin(C, op->type->name)) {
+ *        return OPERATOR_CANCELLED;
+ *      }
  *      // Modify base mesh.
  *      ed::sculpt_paint::undo::push_multires_mesh_end(C, op->type->name);
  *
@@ -5410,20 +5412,23 @@ static bool use_multires_mesh(bContext *C)
   return sculpt_session->multires_modifier;
 }
 
-void push_multires_mesh_begin(bContext *C, const char *str)
+bool push_multires_mesh_begin(bContext *C, const char *str)
 {
   if (!use_multires_mesh(C)) {
-    return;
+    return true;
   }
 
   const Scene &scene = *CTX_data_scene(C);
   Object *object = CTX_data_active_object(C);
 
-  multires_flush_sculpt_updates(object);
+  if (!multires_flush_sculpt_updates(object)) {
+    return false;
+  }
 
   push_begin_ex(scene, *object, str);
 
   geometry_push(*object);
+  return true;
 }
 
 void push_multires_mesh_end(bContext *C, const char *str)
