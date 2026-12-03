@@ -7,9 +7,13 @@ param(
     [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
     [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault','parallel','sparsecoverage')]
-    [string[]]$Modules = @('coverage','shadow','fault','rollback','save')
+    [string[]]$Modules = @('coverage','shadow','fault','rollback','save'),
+    [switch]$SmoothJacobi
 )
 $ErrorActionPreference = 'Stop'
+if ($SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
+    throw 'SmoothJacobi is a focused parallel-only diagnostic'
+}
 if ($env:T13_PERSISTENCE_PHASE) { throw 'T13 must remain inactive' }
 $fixtureHash = '7DB6B2DF0198F418BB0568BCE3272B220859A28D569F585A6939D21AA3886FD4'
 $priorHead = '7f7c30cd220326e5e094b813dd35d8190c460856'
@@ -83,6 +87,7 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SPARSE_PARALLEL_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW_PARALLEL') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539'] = $(if ($Name -eq 'SPARSE_COVERAGE') {'1'} else {'0'})
     $f['T153_AUDIT04_PARALLEL_PAIR'] = $(if ($Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_SMOOTH_JACOBI_T1539'] = $(if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04'] = '0'
     $f['BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04'] = '0'
     $f['T153_AUDIT04_SAVEFAULT_CONTROL'] = $(if ($Name -eq 'SAVEFAULT_CONTROL') {'1'} else {'0'})
@@ -138,6 +143,13 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             default {'T15_FOLLOWUP_COMPLETE'}
         }
         if (!$log -or !$log.Contains($marker)) { throw "Missing $marker" }
+        if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
+            $smooth = [regex]::Match($log, '(?s)T15_FOLLOWUP_CASE_BEGIN J07A\b.*?T15_FOLLOWUP_CASE_END J07A\b')
+            if (!$smooth.Success -or $smooth.Value -notmatch '\[T1539_SMOOTH_JACOBI\] route=JACOBI samples=[1-9][0-9]* bytes=[1-9][0-9]*' -or
+                $log.Contains('[T1539_SMOOTH_JACOBI] route=LEGACY_FALLBACK')) {
+                throw 'Jacobi diagnostic route missing in J07A or legacy fallback encountered'
+            }
+        }
         $status[$Name] = @{status='COMPLETED';threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}
     } catch {
         $message=$_.ToString()
