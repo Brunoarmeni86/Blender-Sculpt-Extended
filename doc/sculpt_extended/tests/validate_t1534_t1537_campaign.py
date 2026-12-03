@@ -246,7 +246,7 @@ class TestEvidence(unittest.TestCase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", nargs="?", type=Path)
-    parser.add_argument("--gate", choices=("verify","rollback","all"), default="all")
+    parser.add_argument("--gate", choices=("verify","rollback","control","all"), default="all")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
@@ -259,14 +259,15 @@ def main():
     try:
         verify = run_report(args.campaign, "VERIFY", "verify")
         report["verify"] = verify["counts"]
-        if args.gate in ("rollback","all"):
+        if args.gate in ("rollback","control","all"):
             rollback = run_report(args.campaign, "ROLLBACK", "rollback", False)
             report["rollback"] = rollback["counts"]
-        if args.gate == "all":
+        if args.gate in ("control","all"):
             full = run_report(args.campaign, "BENCH_FULL", "full")
-            region = run_report(args.campaign, "BENCH_REGION", "bench")
             compare_runs(full, verify, "VERIFY")
             report["full"] = full["counts"]
+        if args.gate == "all":
+            region = run_report(args.campaign, "BENCH_REGION", "bench")
             report["region"] = region["counts"]
             report["benchmark"] = bench(full,region)
         report["result"] = "PASS_" + args.gate.upper()
