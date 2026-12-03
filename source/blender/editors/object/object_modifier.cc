@@ -1071,7 +1071,13 @@ static bool modifier_apply_obdata(ReportList *reports,
 
     /* Multires: ensure that recent sculpting is applied */
     if (md_eval->type == eModifierType_Multires) {
-      multires_force_sculpt_rebuild(ob);
+      /* A failed publication must not be followed by a destructive modifier
+       * apply. The sculpt session may still contain unpublished coordinates. */
+      if (!multires_force_sculpt_rebuild(ob)) {
+        BKE_report(reports, RPT_ERROR,
+                   "Multires sculpt publication failed; modifier apply cancelled");
+        return false;
+      }
     }
 
     if (mmd && mmd->totlvl &&
