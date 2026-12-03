@@ -1447,12 +1447,7 @@ static void write_simulation_grids_positions(const CCGKey &key,
   Vector<int64_t, 256> changed_samples;
   const bool sparse_shadow = bke::multires_journal::sparse_prewrite_shadow_enabled();
   for (const int grid : grids) {
-    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
-                                               std::defer_lock);
-    if (sparse_shadow) {
-      prewrite_lock.lock();
-      subdiv_ccg.sparse_capture_grid_locked(grid);
-    }
+    auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(grid, grid);
     const IndexRange range = bke::ccg::grid_range(key, grid);
     MutableSpan<float3> current = positions.slice(range);
     const Span<float3> next = simulation_positions.slice(range);
@@ -1468,6 +1463,9 @@ static void write_simulation_grids_positions(const CCGKey &key,
         changed_samples.append(int64_t(grid) * int64_t(key.grid_area) + i);
         changed = true;
       }
+    }
+    if (sparse_shadow && changed) {
+      prewrite_lease.capture([&] { subdiv_ccg.sparse_capture_grid_locked(grid); });
     }
     /* Preserve the original absolute copy, including its floating-point bits.
      * Do not replace this with positions += simulation - positions. */
