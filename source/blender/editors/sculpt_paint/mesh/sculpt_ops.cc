@@ -917,6 +917,7 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
 
   /* Deliberate seed is tracked separately from subsequent real averaging.
    * From this point cancellation does NOT restore the fixture. */
+  const float expected_x = (before[a].x + 0.001f + before[b].x) * 0.5f;
   if (seed_pos) {
     ccg.positions[a].x += 0.001f;
   }
@@ -952,9 +953,20 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
       miss_sample += !sample_layout || !ccg.sculpt_dirty_position_sample_flags[i];
       miss_grid += !grid_layout || !ccg.sculpt_dirty_position_grid_flags[g];
       miss_pos_node += !pn.contains(n);
-      const auto &bounds = nodes[n].bounds();
-      for (int axis = 0; axis < 3; ++axis) {
-        bad_bounds += p[axis] < bounds.min[axis] || p[axis] > bounds.max[axis];
+      int bound_node = n;
+      int depth = 0;
+      while (bound_node >= 0) {
+        if (bound_node >= nodes.size() || ++depth > nodes.size()) {
+          ++bad_bounds;
+          break;
+        }
+        const auto &bounds = nodes[bound_node].bounds();
+        for (int axis = 0; axis < 3; ++axis) {
+          bad_bounds += !std::isfinite(bounds.min[axis]) ||
+                        !std::isfinite(bounds.max[axis]) ||
+                        p[axis] < bounds.min[axis] || p[axis] > bounds.max[axis];
+        }
+        bound_node = nodes[bound_node].parent().value_or(-1);
       }
       target_pos |= i == b;
     }
@@ -965,11 +977,18 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
       target_mask |= i == b;
     }
   }
+  const auto mask_flags_clear = [&](int n) {
+    return !(nodes[n].flag_ & (bke::pbvh::Node::FullyMasked | bke::pbvh::Node::FullyUnmasked));
+  };
+  const bool mask_flags_ok = !seed_mask ||
+      (mask_flags_clear(owners[ga]) && mask_flags_clear(owners[gb]));
   const bool fallback = ccg.sculpt_seam_footprint_invalid;
   const bool all_leaves_pos = !changed_pos || pn.size() == leaves.size();
   const bool all_leaves_mask = !changed_mask || mn.size() == leaves.size();
   const bool observed = !nonfinite && !bad_bounds && !miss_pos_node && !miss_mask_node &&
-      (!seed_pos || (target_pos && ccg.positions[a].x == ccg.positions[b].x)) &&
+      mask_flags_ok && (!seed_pos || (target_pos && ccg.positions[a].x == expected_x &&
+                                      ccg.positions[b].x == expected_x &&
+                                      ccg.positions[b].x != before[b].x)) &&
       (!seed_mask || target_mask) &&
       (!seed_mask || (ccg.masks[a] == 0.25f && ccg.masks[b] == 0.25f &&
                       mask_outside_pair == 0)) &&
@@ -982,7 +1001,7 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
               "missing_sample=%llu missing_grid_slots=%llu missing_pos_node=%llu "
               "missing_mask_node=%llu bad_bounds=%llu mask_outside_pair=%llu "
               "nonfinite=%llu fallback=%d all_leaves_pos=%d all_leaves_mask=%d "
-              "pos_overflow=%d mask_overflow=%d authority=0\n",
+              "pos_overflow=%d mask_overflow=%d mask_flags_ok=%d authority=0\n",
               observed ? "OBSERVED" : "FAIL", mode, a, b, owners[ga], owners[gb],
               (unsigned long long)changed_pos, (unsigned long long)changed_mask,
               int(target_pos), int(target_mask), (unsigned long long)miss_sample,
@@ -990,7 +1009,7 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
               (unsigned long long)miss_mask_node, (unsigned long long)bad_bounds,
               (unsigned long long)mask_outside_pair, (unsigned long long)nonfinite,
               int(fallback), int(all_leaves_pos), int(all_leaves_mask),
-              int(writes.position_overflow), int(writes.mask_overflow));
+              int(writes.position_overflow), int(writes.mask_overflow), int(mask_flags_ok));
   std::fflush(stdout);
   if (!observed) {
     return fail("dependency_oracle");
@@ -1021,8 +1040,11 @@ static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
       master_diff += after_mask[g].data[j] != before_mask[i];
     }
   }
+  IndexMaskMemory after_pos_memory, after_mask_memory;
   const bool clean = !ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden &&
-                     !ccg.sculpt_seam_footprint_invalid && ccg.sculpt_dirty_position_grids.is_empty();
+      !ccg.sculpt_seam_footprint_invalid && ccg.sculpt_dirty_position_grids.is_empty() &&
+      pbvh->changed_nodes(bke::pbvh::ChangeType::Positions, after_pos_memory).is_empty() &&
+      pbvh->changed_nodes(bke::pbvh::ChangeType::Masks, after_mask_memory).is_empty();
   const bool pass = clean && !live_diff && !mask_diff && !master_diff &&
                     (!changed_pos || preserved);
   std::printf("[T1532_PUBLICATION] result=%s case=%d preserved=%d clean=%d "
