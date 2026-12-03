@@ -208,6 +208,24 @@ struct SubdivCCG : NonCopyable {
    * stored in contiguous chunks of size #grid_area in the same order.
    */
   Array<float3> positions;
+  /* Caller holds sculpt_dirty_position_grids_mutex across capture and
+   * instrumented mutation. Shadow never changes the legacy writer outcome. */
+  void sparse_capture_grid_locked(const int grid)
+  {
+    using namespace bke::multires_journal;
+    if (sculpt_sparse_prewrite.state() != PrewriteState::Armed) {
+      return;
+    }
+    const Scope &bound = sculpt_sparse_prewrite.scope();
+    if (grid < 0 || grid >= grids_num || grid_area <= 0 ||
+        level != bound.level || grid_area != bound.area || grids_num != bound.grids ||
+        positions.size() != int64_t(grids_num) * grid_area) {
+      sculpt_sparse_prewrite.unknown_before_write();
+      return;
+    }
+    sculpt_sparse_prewrite.capture_before(
+        bound, grid, positions.data() + int64_t(grid) * grid_area, uint64_t(grid_area));
+  }
   /** Vertex normals with the same indexing as #positions. */
   Array<float3> normals;
   /** Optional mask values with the same indexing as #positions. */
