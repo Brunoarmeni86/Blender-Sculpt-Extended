@@ -100,7 +100,7 @@ def analyze(lines):
                 raise ValueError("duplicate interval " + current)
             intervals[current] = {"coverage": [], "stage": [], "rebuild": [],
                                   "ended": False, "boundary": [], "native_probe": [],
-                                  "seam_oracle": [], "missing_detail": []}
+                                  "seam_oracle": [], "missing_detail": [], "region_plan": []}
         elif line.startswith("T15_FOLLOWUP_PUBLISH_END "):
             if current != line.split()[-1]:
                 raise ValueError("unmatched publication end")
@@ -121,6 +121,8 @@ def analyze(lines):
                 interval["seam_oracle"].append(fields(line))
             elif line.startswith("[T153_MISSING_SAMPLE] "):
                 interval["missing_detail"].append(fields(line))
+            elif line.startswith("[T1532_PLAN] "):
+                interval["region_plan"].append(fields(line))
             elif line.startswith("[T15_NATIVE_STAGE] "):
                 interval["stage"].append(fields(line))
             elif line.startswith("[T15_NATIVE_REBUILD] "):
@@ -230,6 +232,7 @@ def analyze(lines):
             "stage_rows": interval["stage"], "rebuild_rows": interval["rebuild"],
             "seam_oracle_rows": interval["seam_oracle"],
             "missing_sample_details": interval["missing_detail"],
+            "region_plan_rows": interval["region_plan"],
             "seam_producer_rows": producer, "late_seam_producer_rows": late,
             "seam_producer_gate": ("MISMATCH" if bad else
                                    "FALLBACK" if fallback else
