@@ -41,6 +41,17 @@ bool ED_editors_flush_edits_for_object(Main *bmain, Object *ob);
 bool ED_editors_flush_edits_ex(Main *bmain, bool for_render, bool check_needs_flush);
 bool ED_editors_flush_edits(Main *bmain);
 
+/** Checked publication boundary for callers about to serialize persistent data.
+ * Legacy bool APIs report whether edits were flushed, not success. A failure
+ * can coexist with successfully flushed edits on other objects. */
+struct EditorFlushResult {
+  bool has_edited = false;
+  bool success = true;
+};
+EditorFlushResult ED_editors_flush_edits_checked(Main *bmain,
+                                                bool for_render = false,
+                                                bool check_needs_flush = false);
+
 /**
  * Use to free ID references within runtime data (stored outside of DNA)
  *
