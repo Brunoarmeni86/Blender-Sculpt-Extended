@@ -48,3 +48,13 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; exit 1 }
           Write-Host 'AUDIT04_POWERSHELL_PARSE_PASS'
+      - name: Inventory actual checked-out writer and boundary candidates
+        run: |
+          python doc/sculpt_extended/tests/audit04_writer_census.py --self-test
+          python doc/sculpt_extended/tests/audit04_writer_census.py --output /tmp/AUDIT04_WRITER_CENSUS.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AUDIT04_WRITER_CENSUS
+          path: /tmp/AUDIT04_WRITER_CENSUS.json
+          if-no-files-found: warn
