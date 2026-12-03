@@ -71,8 +71,21 @@ def analyze(lines):
     completed = None
     clean_rejection = False
     stroke_contexts = {}
+    producers, late_producers = {}, {}
+    active_case = None
     for line in lines:
-        if line.startswith("[MULTIRES_BASE_AUDIT] "):
+        if line.startswith("T15_FOLLOWUP_CASE_BEGIN "):
+            if active_case is not None:
+                raise ValueError("nested case")
+            active_case = line.split()[-1]
+        elif line.startswith("T15_FOLLOWUP_CASE_END "):
+            if active_case != line.split()[-1]:
+                raise ValueError("unmatched case end")
+            active_case = None
+        elif line.startswith("[T1531_SEAM_PRODUCER] ") and active_case is not None:
+            rows = late_producers if intervals.get(active_case, {}).get("ended") else producers
+            rows.setdefault(active_case, []).append(fields(line))
+        elif line.startswith("[MULTIRES_BASE_AUDIT] "):
             row = json.loads(line.split(" ", 1)[1])
             label = row["label"]
             if label.endswith(("_before_publish", "_after_publish")):
@@ -188,6 +201,19 @@ def analyze(lines):
             "J09C": record.get("mask_nonzero") is True and bool(record.get("hidden_samples")),
             "J09D": record.get("mask_nonzero") is True and bool(record.get("hidden_samples")),
         }.get(label, True)
+        producer = producers.get(label, [])
+        late = late_producers.get(label, [])
+        fallback = any(r.get("result") != "RECORDED" for r in producer + late)
+        traced_positive = any(
+            r.get("window") in {str(w) for w in positive} and
+            r.get("trace_available") == "1" and
+            integer(r, "seam_position_events") > 0 and
+            integer(r, "missing_samples") == 0
+            for r in interval["seam_oracle"])
+        new_samples = sum(integer(r, "new_samples") for r in producer
+                          if r.get("result") == "RECORDED")
+        seam_covered = (domain_ok and not bad and bool(positive) and traced_positive
+                        and new_samples > 0 and not fallback and not late)
         report[label] = {
             "domain_fingerprints": "MATCH" if domain_ok else "INCONCLUSIVE",
             "geometry_effect": ("NONZERO" if record.get("geometry_changed") is True else
@@ -204,6 +230,10 @@ def analyze(lines):
             "stage_rows": interval["stage"], "rebuild_rows": interval["rebuild"],
             "seam_oracle_rows": interval["seam_oracle"],
             "missing_sample_details": interval["missing_detail"],
+            "seam_producer_rows": producer, "late_seam_producer_rows": late,
+            "seam_producer_gate": ("MISMATCH" if bad else
+                                   "FALLBACK" if fallback else
+                                   "SEAM_COVERED" if seam_covered else "INCONCLUSIVE"),
         }
     expected = PROFILE_CASES.get(completed["profile"], ()) if completed else ()
     complete = bool(expected) and current is None and completed["count"] == len(expected) and (
@@ -314,6 +344,42 @@ class ReferenceTests(unittest.TestCase):
         r = analyze(lines)["cases"]["J01B"]
         self.assertEqual(r["geometry_effect"], "NO_EFFECT")
         self.assertEqual(r["journal"], "INCONCLUSIVE")
+
+    def seam_fixture(self, result="RECORDED", events=63, missing=0, late=False):
+        lines = self.direct_fixture()
+        lines[3] = lines[3].replace("missing_samples=0", f"missing_samples={missing}")
+        if missing:
+            lines[3] = lines[3].replace("status=1", "status=2")
+        producer = (f"[T1531_SEAM_PRODUCER] result={result} position_events={events} "
+                    "mask_events=0 new_samples=57 new_grids=0 authority=0")
+        lines.insert(4, f"[T153_SEAM_ORACLE] window=4 trace_available=1 "
+                     f"seam_position_events={events} missing_samples={missing} authority=0")
+        lines.insert(2, producer)
+        lines.insert(1, "T15_FOLLOWUP_CASE_BEGIN J01B")
+        if late:
+            lines.append(producer)
+        lines.append("T15_FOLLOWUP_CASE_END J01B")
+        return lines
+
+    def test_seam_producer_nonzero_gate(self):
+        r = analyze(self.seam_fixture())["cases"]["J01B"]
+        self.assertEqual(r["seam_producer_gate"], "SEAM_COVERED")
+
+    def test_seam_producer_still_missing(self):
+        r = analyze(self.seam_fixture(missing=1))["cases"]["J01B"]
+        self.assertEqual(r["seam_producer_gate"], "MISMATCH")
+
+    def test_seam_producer_vacuous(self):
+        r = analyze(self.seam_fixture(events=0))["cases"]["J01B"]
+        self.assertEqual(r["seam_producer_gate"], "INCONCLUSIVE")
+
+    def test_seam_producer_fallback(self):
+        r = analyze(self.seam_fixture(result="FULL_FALLBACK"))["cases"]["J01B"]
+        self.assertEqual(r["seam_producer_gate"], "FALLBACK")
+
+    def test_seam_producer_late_write(self):
+        r = analyze(self.seam_fixture(late=True))["cases"]["J01B"]
+        self.assertEqual(r["seam_producer_gate"], "INCONCLUSIVE")
 
     def test_mask_drift(self):
         lines = self.fixture()
