@@ -126,6 +126,40 @@ def check_routes(records, errors, mode):
                 "not enough fast regional publications or no verified warmup")
     return dict(counts)
 
+def check_fix01_workload(followup, routes, mode, roundtrip):
+    records = followup["records"]
+    labels = [r["label"] for r in records]
+    require(len(labels) == len(set(labels)), "duplicate FIX01 workload label")
+    for record in records:
+        label = record["label"]
+        attempts = record.get("stroke_attempts", [])
+        require(attempts and record["geometry_changed"] and
+                attempts[-1]["ray_path_hit"] and attempts[-1]["geometry_changed"] and
+                not any(a["geometry_changed"] for a in attempts[:-1]),
+                label + ": no proven effective deterministic stroke")
+        require(not record["edit_other_domains"] and not record["publish_changed_fields"] and
+                record["same_view"], label + ": geometry publication invariant failed")
+    if roundtrip:
+        by_label = {r["label"]: r for r in records}
+        required = ("J06", "J06_ALT", "J08", "J08B", "J09", "J09B",
+                    "J09C", "J09D", "J10", "J10B", "T1536_UNDO",
+                    "T1536_CUM_00", "T1536_CUM_01", "T1536_CUM_02", "T1536_CUM_03")
+        require(all(k in by_label for k in required), "FIX01 workload incomplete")
+        for label in ("J06", "J06_ALT"):
+            require(by_label[label]["symmetry_x"], label + ": symmetry not enabled")
+        for label in ("J08", "J08B", "J09C", "J09D"):
+            require(by_label[label]["hidden_samples"] > 0, label + ": no hidden domain")
+        for label in ("J09", "J09B", "J09C", "J09D"):
+            require(by_label[label]["mask_nonzero"], label + ": no nontrivial mask")
+        undo_routes = [r for r in routes if r["label"] == "T1536_UNDO"]
+        expected = "GLOBAL" if mode == "full" else "REGIONAL"
+        require(len(undo_routes) == 1 and undo_routes[0]["route"]["result"] == expected,
+                "Undo/Redo seed did not use required writer " + expected)
+        if mode in ("verify", "bench"):
+            cumulative = [r for r in routes if (r["label"] or "").startswith("T1536_CUM_") and
+                          r["route"]["result"] == "REGIONAL"]
+            require(len(cumulative) >= 2, "fewer than two actual cumulative regional publications")
+
 def run_report(root, name, mode, roundtrip=True):
     folder = root / name
     lines = (folder / "dense.stdout.log").read_text(encoding="utf-8-sig", errors="replace").splitlines()
@@ -134,6 +168,18 @@ def run_report(root, name, mode, roundtrip=True):
     rec, errs = parse_routes(lines)
     counts = check_routes(rec, errs, mode)
     result = {"counts": counts, "routes": rec}
+    identity = read_json(root / "identity.json")
+    if identity.get("fix01"):
+        require(identity.get("binary_source_head") == "59c39fb26c8d3f5d83ccc61ecba46dc0692de397",
+                "FIX01 binary source mismatch")
+        require(identity.get("binary_sha256") == "48B6BFEAE321A689E91C1F05BB55EA94F136DD015F687AB9C753CB20AC5DF59D",
+                "FIX01 binary identity mismatch")
+        provenance = read_json(folder / "source_provenance.json")
+        require(provenance["source_head"] == identity["source_head"] and
+                not provenance["tracked_changes"] and
+                provenance["script_sha256"].upper() == identity["probe_sha256"].upper(),
+                name + " FIX01 probe provenance mismatch")
+        check_fix01_workload(read_json(folder / "t15_followup.json"), rec, mode, roundtrip)
     if roundtrip:
         for marker in ("T1536_UNDO_REDO_PASS", "T1536_CUMULATIVE_PASS", "T1536_EXPORT_COMPLETE"):
             require(any(marker in l for l in lines), name + " missing " + marker)
@@ -242,6 +288,20 @@ class TestEvidence(unittest.TestCase):
     def test_full_no_region(self):
         with self.assertRaises(ValueError):
             check_routes(*parse_routes(self.fallback()+self.regional()),"full")
+    def test_fix01_reject_no_effect(self):
+        record = {"label":"J01A", "geometry_changed":False, "stroke_attempts":[
+            {"geometry_changed":False, "ray_path_hit":True}]}
+        with self.assertRaises(ValueError):
+            check_fix01_workload({"records":[record]}, [], "rollback", False)
+    def test_fix01_effective_retry(self):
+        record = {"label":"J01A", "geometry_changed":True, "stroke_attempts":[
+            {"geometry_changed":False, "ray_path_hit":True},
+            {"geometry_changed":True, "ray_path_hit":True}],
+            "edit_other_domains":[], "publish_changed_fields":[], "same_view":True}
+        check_fix01_workload({"records":[record]}, [], "rollback", False)
+        record["stroke_attempts"][0]["geometry_changed"] = True
+        with self.assertRaises(ValueError):
+            check_fix01_workload({"records":[record]}, [], "rollback", False)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
