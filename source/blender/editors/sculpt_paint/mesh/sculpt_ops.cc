@@ -810,6 +810,76 @@ static wmOperatorStatus sculpt_multires_geometry_probe_exec(bContext *C, wmOpera
   return OPERATOR_FINISHED;
 }
 
+/* AUDIT04F: disposable-fixture negative control. Attempt the real MemFile
+ * push while the pre-publication fault is armed. No normal Undo action is
+ * added by this operator, and no existing stack entries should change. */
+static wmOperatorStatus sculpt_multires_undo_refusal_probe_exec(bContext *C, wmOperator *op)
+{
+  const char *fault = BLI_getenv("BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04");
+  const bool fault_enabled = fault && std::strcmp(fault, "1") == 0;
+  const char *audit = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
+  if (!fault_enabled || !audit || std::strcmp(audit, "1") != 0) {
+    return OPERATOR_CANCELLED;
+  }
+  Object *ob = CTX_data_active_object(C);
+  SculptSession *ss = ob ? ob->runtime->sculpt_session : nullptr;
+  SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
+  UndoStack *stack = ED_undo_stack_get();
+  if (!ccg || !ccg->dirty.coords || ss->cache || ss->filter_cache ||
+      ss->expand_cache || !stack || !stack->step_active || stack->step_init ||
+      stack->group_level != 0) {
+    BKE_report(op->reports, RPT_ERROR, "AUDIT04 Undo refusal probe prerequisites missing");
+    return OPERATOR_CANCELLED;
+  }
+  struct Entry {
+    const UndoStep *step;
+    bool skip, applied, memfile, reuse;
+    size_t bytes;
+  };
+  std::vector<Entry> before;
+  for (const UndoStep &step : stack->steps) {
+    before.push_back({&step, step.skip, step.is_applied, step.use_memfile_step,
+                      step.use_old_bmain_data, step.data_size});
+  }
+  const UndoStep *active = stack->step_active;
+  const UndoStep *memfile = stack->step_active_memfile;
+  const bool has_redo = active->next != nullptr;
+  const auto result = BKE_undosys_step_push_with_type(
+      stack, C, "AUDIT04 rejected MemFile", BKE_UNDOSYS_TYPE_MEMFILE);
+  bool same = stack->step_active == active && stack->step_active_memfile == memfile &&
+              !stack->step_init && stack->group_level == 0;
+  size_t i = 0;
+  for (const UndoStep &step : stack->steps) {
+    if (i >= before.size()) {
+      same = false;
+      break;
+    }
+    const Entry &old = before[i++];
+    same &= old.step == &step && old.skip == step.skip && old.applied == step.is_applied &&
+            old.memfile == step.use_memfile_step && old.reuse == step.use_old_bmain_data &&
+            old.bytes == step.data_size;
+  }
+  same &= i == before.size();
+  const bool pending = ob->runtime->sculpt_session == ss && ss->subdiv_ccg == ccg &&
+                       ccg->dirty.coords && ss->needs_flush_to_id;
+  const bool pass = result == UNDO_PUSH_RET_FAILURE && same && pending;
+  std::printf("[AUDIT04_UNDO_REFUSAL_PROBE] result=%s same_stack=%d pending=%d "
+              "redo_present=%d entries=%zu authority=0\n",
+              pass ? "PASS" : "FAIL", int(same), int(pending), int(has_redo), before.size());
+  std::fflush(stdout);
+  return pass ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+}
+
+static void SCULPT_OT_multires_undo_refusal_probe_audit04(wmOperatorType *ot)
+{
+  ot->name = "Multires Undo Refusal Probe AUDIT04";
+  ot->idname = "SCULPT_OT_multires_undo_refusal_probe_audit04";
+  ot->description = "Diagnostic-only negative MemFile publication test on a disposable fixture";
+  ot->exec = sculpt_multires_undo_refusal_probe_exec;
+  ot->poll = sculpt_mode_poll;
+  ot->flag = 0;
+}
+
 static void SCULPT_OT_multires_geometry_probe_t151(wmOperatorType *ot)
 {
   ot->name = "Multires Geometry Publication Probe T15.1";
@@ -4770,6 +4840,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_base_capture);
   WM_operatortype_append(SCULPT_OT_multires_base_fingerprint);
   WM_operatortype_append(SCULPT_OT_multires_geometry_probe_t151);
+  WM_operatortype_append(SCULPT_OT_multires_undo_refusal_probe_audit04);
   WM_operatortype_append(SCULPT_OT_multires_dependency_probe_t1532);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
