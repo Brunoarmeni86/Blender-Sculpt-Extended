@@ -1,0 +1,36 @@
+name: T1534-T1537 region transaction checks
+
+on:
+  push:
+    branches:
+      - experiment/polypaint-compute-performance-v01
+      - experiment/t1534-t1537-transaction
+    paths:
+      - 'source/blender/blenkernel/BKE_multires_region_transaction.hh'
+      - 'source/blender/blenkernel/BKE_multires_region_payload.hh'
+      - 'source/blender/blenkernel/BKE_subdiv_ccg.hh'
+      - 'source/blender/blenkernel/intern/multires.cc'
+      - 'doc/sculpt_extended/tests/t1535_region_transaction_test.cc'
+      - 'doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py'
+      - 'doc/sculpt_extended/tests/run_t1534_t1537_campaign.ps1'
+      - 'doc/sculpt_extended/tests/v17_dense_mask_probe.py'
+      - 'doc/sculpt_extended/T1534_T1537_REGION_TRANSACTION_CAMPAIGN.md'
+      - '.github/workflows/t1534-region-transaction.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checked transaction and rollback
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -I source/blender/blenkernel doc/sculpt_extended/tests/t1535_region_transaction_test.cc -o /tmp/t1535-test
+          /tmp/t1535-test
+      - name: Evidence validator
+        run: |
+          python3 doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
+          python3 -m py_compile doc/sculpt_extended/tests/v17_dense_mask_probe.py
