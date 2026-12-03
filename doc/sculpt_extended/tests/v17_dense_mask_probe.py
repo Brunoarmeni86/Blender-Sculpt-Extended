@@ -92,7 +92,7 @@ t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
 audit03 = os.environ.get("T153_AUDIT03_MODE", "")
-if audit03 not in ("", "repeat", "save", "reopen", "repro", "coverage", "savefault"):
+if audit03 not in ("", "repeat", "save", "reopen", "repro", "coverage", "savefault", "undofault"):
     raise RuntimeError("Unknown AUDIT03 mode")
 audit03_native_ray = os.environ.get("T153_AUDIT03_NATIVE_RAY") == "1"
 audit03_fixed_input = os.environ.get("T153_AUDIT03_FIXED_INPUT") == "1"
@@ -890,6 +890,27 @@ def main():
                 check_step("shared_geometry", lambda: shared_stroke(55, trace_label=(
                            "AUDIT03_SHARED_GEOMETRY" if audit03 else None)),
                            ("positions_hash",), ("positions_hash", "layer_hash"))
+                if audit03 == "undofault":
+                    before = snapshot("UNDOFAULT_BEFORE")
+                    fingerprint("undofault_before")
+                    key = "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04"
+                    old_flag = os.environ.get(key)
+                    try:
+                        os.environ[key] = "1"
+                        finished(bpy.ops.sculpt.multires_undo_refusal_probe_audit04(
+                            "EXEC_DEFAULT"), "native MemFile refusal")
+                        fingerprint("undofault_after")
+                        after = snapshot("UNDOFAULT_AFTER")
+                        equal(before, after, invariants + (
+                            "mask_hash", "protection_hash", "hidden", "hidden_samples",
+                            "shared_owner_epoch", "shared_view_epoch"))
+                        print("AUDIT04_UNDOFAULT_COMPLETE", flush=True)
+                    finally:
+                        if old_flag is None:
+                            os.environ.pop(key, None)
+                        else:
+                            os.environ[key] = old_flag
+                    return
                 if audit03 == "savefault":
                     # Dedicated disposable fixture. Never overwrite the input.
                     initial_path = bpy.data.filepath
