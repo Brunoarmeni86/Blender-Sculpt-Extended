@@ -149,5 +149,33 @@ int main()
     check(layer_local_route(true,false,true)==LayerLocalRoute::LegacyControl);
     check(layer_local_route(true,true,false)==LayerLocalRoute::Verified);
   }
-  std::puts("T1539_SPARSE_PREWRITE_PASS cases=14");
+  {
+    Fixture f;
+    f.live[0][0][0]=42;
+    f.live[2][1][0]=99;
+    /* Old grid journal is a strict subset of PBVH candidates: the old
+     * inclusion check succeeds while the independent scan catches grid 2. */
+    const auto full=compare_coverage(scope,scope,6,6,
+        [&](uint64_t i)->const P&{return f.reference[i/2][i%2];},
+        [&](uint64_t i)->const P&{return f.live[i/2][i%2];},
+        [](int g){return g==0;},[](int){return true;},[](uint64_t i){return i==0;},true);
+    check(full.status==CompareStatus::Mismatch && full.missing_grids==1 &&
+          full.missing_samples==1 && full.journal_outside_pbvh==0);
+    check(layer_local_route(true,false,false)==LayerLocalRoute::Full);
+  }
+  {
+    Fixture f;
+    f.live[0][0][0]=42;
+    f.live[0][1][0]=99;
+    /* Both grid journals agree, but a second writer in the same grid
+     * changes an omitted sample. */
+    const auto full=compare_coverage(scope,scope,6,6,
+        [&](uint64_t i)->const P&{return f.reference[i/2][i%2];},
+        [&](uint64_t i)->const P&{return f.live[i/2][i%2];},
+        [](int g){return g==0;},[](int g){return g==0;},[](uint64_t i){return i==0;},true);
+    check(full.status==CompareStatus::Mismatch && full.missing_grids==0 &&
+          full.missing_samples==1);
+    check(layer_local_route(true,false,false)==LayerLocalRoute::Full);
+  }
+  std::puts("T1539_SPARSE_PREWRITE_PASS cases=16");
 }
