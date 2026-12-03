@@ -53,6 +53,8 @@ void multires_mark_as_modified(Depsgraph *depsgraph, Object *object, MultiresMod
  * layer publication that leaves the live CCG surface untouched. All other
  * paths, including no-op, native-base and global commits, leave it false. */
 bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved = nullptr);
+/** Test-only under-seeded regional Shadow plan. Never use as a publication footprint. */
+bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int expected_grid);
 /** Copy only mask grids from an evaluated CCG to the original mesh. */
 bool multires_flush_mask_updates(const SubdivCCG &ccg, Mesh &mesh, int level);
 bool multires_flush_mask_brush_updates(Object &object);
