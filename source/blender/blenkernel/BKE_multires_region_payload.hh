@@ -112,6 +112,49 @@ class PreparedRegionPayload {
     return true;
   }
 
+  /* All destinations must be scratch owned by the caller in this phase.
+   * Resolve and validate every destination before the first byte is copied.
+   * No allocations, lookup, callbacks or failure branch in the copy loop.
+   * This helper is not a live-storage transaction or ownership proof. */
+  template<typename ScratchDestination>
+  bool scatter_to_scratch(const ScratchDestination &destination) const
+  {
+    if (!valid()) {
+      return false;
+    }
+    const uintptr_t bytes = uintptr_t(area_) * sizeof(GridTriple);
+    const uintptr_t source = reinterpret_cast<uintptr_t>(values_.get());
+    if (samples() * sizeof(GridTriple) > std::numeric_limits<uintptr_t>::max() - source) {
+      return false;
+    }
+    const uintptr_t source_end = source + uintptr_t(samples() * sizeof(GridTriple));
+    std::vector<GridTriple *> targets;
+    std::vector<uintptr_t> addresses;
+    targets.reserve(grids_.size());
+    addresses.reserve(grids_.size());
+    for (const int g : grids_) {
+      GridTriple *dst = destination(g);
+      const uintptr_t addr = reinterpret_cast<uintptr_t>(dst);
+      if (!dst || addr % alignof(float) ||
+          bytes > std::numeric_limits<uintptr_t>::max() - addr ||
+          (addr < source_end && source < addr + bytes)) {
+        return false;
+      }
+      targets.push_back(dst);
+      addresses.push_back(addr);
+    }
+    std::sort(addresses.begin(), addresses.end());
+    for (size_t i = 1; i < addresses.size(); ++i) {
+      if (addresses[i - 1] + bytes > addresses[i]) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < targets.size(); ++i) {
+      std::memcpy(targets[i], values_.get() + i * area_, bytes);
+    }
+    return true;
+  }
+
   /* Test the exact native float[3] layout without taking mutable CustomData
    * ownership. No allocations or callbacks inside the copy loop. */
   std::unique_ptr<GridTriple[]> copy_to_scratch() const
