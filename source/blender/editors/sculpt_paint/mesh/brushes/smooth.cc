@@ -568,7 +568,7 @@ void do_smooth_brush(const Depsgraph &depsgraph,
           BLI_assert(offsets.total_size() == samples);
           Array<float3> changes(offsets.total_size());
           threading::EnumerableThreadSpecific<LocalData> all_tls;
-          std::printf("[T1539_SMOOTH_JACOBI] route=JACOBI samples=%lld bytes=%lld\\n",
+          std::printf("[T1539_SMOOTH_JACOBI] route=JACOBI samples=%lld bytes=%lld\n",
                       static_cast<long long>(samples),
                       static_cast<long long>(samples * sizeof(float3)));
           for (const float strength : iteration_strengths(brush_strength)) {
@@ -598,7 +598,7 @@ void do_smooth_brush(const Depsgraph &depsgraph,
           break;
         }
         /* No claim of Jacobi coverage on this explicit legacy fallback. */
-        std::printf("[T1539_SMOOTH_JACOBI] route=LEGACY_FALLBACK reason=budget_or_empty\\n");
+        std::printf("[T1539_SMOOTH_JACOBI] route=LEGACY_FALLBACK reason=budget_or_empty\n");
       }
 
       threading::EnumerableThreadSpecific<LocalData> all_tls;
