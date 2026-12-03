@@ -23,10 +23,13 @@ PAIRS = {
     "combined": ("COMBINED_OFF", "COMBINED_VERIFY"),
     "persistence": ("PERSIST_OFF", "PERSIST_VERIFY"),
     "bench": ("BENCH_FULL", "BENCH_REGION"),
+    "repro": ("REPRO_OFF", "REPRO_VERIFY"),
 }
 
 def labels_for(module):
     pilot = ["J01A", "J01B", "J01C"]
+    if module == "repro":
+        return labels_for("core") + ["J08", "J08B", "J09", "J09B"]
     if module == "core":
         return pilot + ["J02", "J03", "J04", "J05", "J06_OFF", "J06",
                         "J06_ALT_OFF", "J06_ALT", "J07A", "J07B"]
@@ -212,6 +215,31 @@ def benchmark(full, regional):
 def summarize(result):
     return {k:result[k] for k in ("counts","labels","dabs") if k in result}
 
+def partial_diagnostics(root, name):
+    """Report partial observations, never use them as a completed gate."""
+    folder = root / name
+    result = {}
+    try:
+        traces = read_json(folder / "fix02_dabs.json")
+        groups = collections.defaultdict(list)
+        for row in traces:
+            groups[(row["label"],row["attempt"])].append(row)
+        attempts = []
+        for (label, i), rows in groups.items():
+            entry = dict(label=label, attempt=i,
+                         native_dab_entries=sum(row["native_dabs"] for row in rows),
+                         cache_inits=sum(row["cache_init"] for row in rows))
+            before = folder / (label+"_BEFORE_HR.json")
+            after = folder / (label+"_ATTEMPT_%02d_HR.json" % i)
+            if before.is_file() and after.is_file():
+                a,b = read_json(before),read_json(after)
+                entry["geometry_changed"] = a["positions_hash"] != b["positions_hash"]
+            attempts.append(entry)
+        result["attempts"] = attempts
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    return result
+
 def audit(root):
     identity = read_json(root / "identity.json")
     require(identity.get("fix02") and identity["binary_source_head"] == NATIVE and
@@ -223,7 +251,9 @@ def audit(root):
               "global protection hashes are not protected-sample geometry proof",
               "symmetry flag is not reflected-dab coverage",
               "post-copy evaluator transaction and exhaustive writer census remain open"]}
-    for module in MODULES:
+    requested = tuple(dict.fromkeys(identity.get("modules", MODULES)))
+    require(all(m in MODULES or m == "repro" for m in requested), "unknown requested module")
+    for module in MODULES + (("repro",) if "repro" in requested else ()):
         item = {"result":"NOT_RUN","phases":{}}
         output["modules"][module] = item
         names = ("ROLLBACK",) if module == "transaction" else PAIRS[module]
@@ -237,7 +267,8 @@ def audit(root):
                 results[name] = run(root, identity, status, name, module, mode)
                 item["phases"][name] = {"result":"PASS",**summarize(results[name])}
             except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
-                item["phases"][name] = {"result":"FAIL_OR_INCOMPLETE","error":str(exc)}
+                item["phases"][name] = {"result":"FAIL_OR_INCOMPLETE","error":str(exc),
+                                        "partial":partial_diagnostics(root,name)}
         if len(results) != len(names):
             item["result"] = "FAIL_OR_INCOMPLETE"
             continue
@@ -251,6 +282,8 @@ def audit(root):
             item["result"] = "FAIL_OR_INCOMPLETE"; item["error"] = str(exc)
     if all(x["result"] == "PASS_DIAGNOSTIC" for x in output["modules"].values()):
         output["result"] = "PASS_FIX02_DIAGNOSTIC"
+    elif requested and all(output["modules"][m]["result"] == "PASS_DIAGNOSTIC" for m in requested):
+        output["result"] = "PASS_SELECTED_MODULES_DIAGNOSTIC"
     return output
 
 class Tests(unittest.TestCase):
@@ -305,7 +338,7 @@ def main():
     if args.output:
         args.output.write_text(output+"\n",encoding="utf-8")
     print(output)
-    return 0 if result["result"] == "PASS_FIX02_DIAGNOSTIC" else 1
+    return 0 if result["result"] in ("PASS_FIX02_DIAGNOSTIC","PASS_SELECTED_MODULES_DIAGNOSTIC") else 1
 
 if __name__ == "__main__":
     sys.exit(main())
