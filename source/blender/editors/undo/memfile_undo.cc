@@ -87,8 +87,13 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
   /* Important we only use 'main' from the context (see: BKE_undosys_stack_init_from_main). */
   UndoStack *ustack = ED_undo_stack_get();
 
-  if (bmain->is_memfile_undo_flush_needed) {
-    ED_editors_flush_edits_ex(bmain, false, true);
+  /* Do not encode stale persistent data, even if the historical Main
+   * scheduling flag missed a dirty CCG. A failed encode is supported by
+   * the generic Undo system. No MemFile payload has been allocated yet. */
+  if (!ED_editors_flush_edits_checked(bmain, false, true).success) {
+    std::printf("[AUDIT04_UNDO_REFUSED] phase=encode pending_retained=1 authority=0\n");
+    std::fflush(stdout);
+    return false;
   }
 
   /* can be null, use when set. */
