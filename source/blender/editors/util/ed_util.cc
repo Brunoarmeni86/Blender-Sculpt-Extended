@@ -29,6 +29,7 @@
 #include "BKE_packedFile.hh"
 #include "BKE_paint.hh"
 #include "BKE_scene.hh"
+#include "BKE_subdiv_ccg.hh"
 #include "BKE_screen.hh"
 #include "BKE_undo_system.hh"
 
@@ -282,53 +283,76 @@ void ED_editors_exit(Main *bmain, bool do_undo_system)
   ED_mesh_mirror_topo_table_end(nullptr);
 }
 
+static EditorFlushResult editors_flush_object_checked(Main *bmain,
+                                                       Object *ob,
+                                                       bool for_render,
+                                                       bool check_needs_flush)
+{
+  using namespace blender::ed;
+  EditorFlushResult result;
+  if (ob->mode & OB_MODE_SCULPT) {
+    SculptSession *ss = ob->runtime->sculpt_session;
+    if (!ss) {
+      return result;
+    }
+    const SubdivCCG *ccg = ss->subdiv_ccg;
+    const bool pending = ccg && (ccg->dirty.coords || ccg->dirty.hidden || ccg->dirty.masks);
+    /* A dirty CCG is evidence even if the historical scheduling flag is
+     * stale. Never attempt publication with an active geometry writer. */
+    if (ccg && (ss->cache || ss->filter_cache || ss->expand_cache)) {
+      if (pending || ss->needs_flush_to_id) {
+        ss->needs_flush_to_id = true;
+        result.success = false;
+      }
+      return result;
+    }
+    if (ss->cache || (check_needs_flush && !ss->needs_flush_to_id && !pending)) {
+      return result;
+    }
+    if (!multires_flush_sculpt_updates(ob)) {
+      /* Preserve scheduling and pending data on failure. In particular do
+       * not proceed into BMesh conversion or pretend edits were flushed. */
+      if (ob->runtime->sculpt_session) {
+        ob->runtime->sculpt_session->needs_flush_to_id = true;
+      }
+      result.success = false;
+      return result;
+    }
+    if (ob->runtime->sculpt_session) {
+      ob->runtime->sculpt_session->needs_flush_to_id = false;
+    }
+    result.has_edited = true;
+    if (for_render) {
+      BKE_sculptsession_bm_to_me_for_render(ob);
+    }
+    else {
+      BKE_sculptsession_bm_to_me(ob);
+    }
+  }
+  else if (ob->mode & OB_MODE_EDIT) {
+    char *needs_flush_ptr = BKE_object_data_editmode_flush_ptr_get(ob->data);
+    if (needs_flush_ptr != nullptr) {
+      if (check_needs_flush && (*needs_flush_ptr == 0)) {
+        return result;
+      }
+      *needs_flush_ptr = 0;
+    }
+    result.has_edited = true;
+    object::editmode_load(bmain, ob);
+  }
+  return result;
+}
+
 bool ED_editors_flush_edits_for_object_ex(Main *bmain,
                                           Object *ob,
                                           bool for_render,
                                           bool check_needs_flush)
 {
-  using namespace blender::ed;
-  bool has_edited = false;
-  if (ob->mode & OB_MODE_SCULPT) {
-    /* Don't allow flushing while in the middle of a stroke (frees data in use).
-     * Auto-save prevents this from happening but scripts
-     * may cause a flush on saving: #53986. */
-    if (ob->runtime->sculpt_session != nullptr && ob->runtime->sculpt_session->cache == nullptr) {
-      if (check_needs_flush && !ob->runtime->sculpt_session->needs_flush_to_id) {
-        return false;
-      }
-      ob->runtime->sculpt_session->needs_flush_to_id = false;
-
-      /* flush multires changes (for sculpt) */
-      multires_flush_sculpt_updates(ob);
-      has_edited = true;
-
-      if (for_render) {
-        /* flush changes from dynamic topology sculpt */
-        BKE_sculptsession_bm_to_me_for_render(ob);
-      }
-      else {
-        /* Set reorder=false so that saving the file doesn't reorder
-         * the BMesh's elements */
-        BKE_sculptsession_bm_to_me(ob);
-      }
-    }
+  const auto result = editors_flush_object_checked(bmain, ob, for_render, check_needs_flush);
+  if (!result.success) {
+    bmain->is_memfile_undo_flush_needed = true;
   }
-  else if (ob->mode & OB_MODE_EDIT) {
-
-    char *needs_flush_ptr = BKE_object_data_editmode_flush_ptr_get(ob->data);
-    if (needs_flush_ptr != nullptr) {
-      if (check_needs_flush && (*needs_flush_ptr == 0)) {
-        return false;
-      }
-      *needs_flush_ptr = 0;
-    }
-
-    /* get editmode results */
-    has_edited = true;
-    object::editmode_load(bmain, ob);
-  }
-  return has_edited;
+  return result.has_edited;
 }
 
 bool ED_editors_flush_edits_for_object(Main *bmain, Object *ob)
@@ -336,20 +360,25 @@ bool ED_editors_flush_edits_for_object(Main *bmain, Object *ob)
   return ED_editors_flush_edits_for_object_ex(bmain, ob, false, false);
 }
 
+EditorFlushResult ED_editors_flush_edits_checked(Main *bmain,
+                                                bool for_render,
+                                                bool check_needs_flush)
+{
+  EditorFlushResult result;
+  /* Continue the independent objects; do not confuse partial progress with
+   * success. The caller must not serialize if any object refused. */
+  for (Object &ob : bmain->objects) {
+    const auto one = editors_flush_object_checked(bmain, &ob, for_render, check_needs_flush);
+    result.has_edited |= one.has_edited;
+    result.success &= one.success;
+  }
+  bmain->is_memfile_undo_flush_needed = !result.success;
+  return result;
+}
+
 bool ED_editors_flush_edits_ex(Main *bmain, bool for_render, bool check_needs_flush)
 {
-  bool has_edited = false;
-
-  /* loop through all data to find edit mode or object mode, because during
-   * exiting we might not have a context for edit object and multiple sculpt
-   * objects can exist at the same time */
-  for (Object &ob : bmain->objects) {
-    has_edited |= ED_editors_flush_edits_for_object_ex(bmain, &ob, for_render, check_needs_flush);
-  }
-
-  bmain->is_memfile_undo_flush_needed = false;
-
-  return has_edited;
+  return ED_editors_flush_edits_checked(bmain, for_render, check_needs_flush).has_edited;
 }
 
 bool ED_editors_flush_edits(Main *bmain)
