@@ -91,6 +91,9 @@ def equal(a, b, keys):
 t13_phase = os.environ.get("T13_PERSISTENCE_PHASE", "")
 if t13_phase not in ("", "export", "reopen"):
     raise RuntimeError("Unknown T13 persistence phase")
+t1536_phase = os.environ.get("T1536_ROUNDTRIP_PHASE", "")
+if t1536_phase not in ("", "export", "reopen") or (t1536_phase and t13_phase):
+    raise RuntimeError("Invalid isolated T153.6 persistence phase")
 
 def t13_fingerprint(label):
     finished(bpy.ops.sculpt.multires_base_fingerprint(
@@ -159,11 +162,71 @@ def t13_reopen():
         raise RuntimeError("T13 exact summary/geometry hash roundtrip differs; inspect report")
     print("T13_ROUNDTRIP_SUMMARY_PASS", flush=True)
 
+def t1536_export():
+    target = out / "T1536_roundtrip.blend"
+    if target.exists() or target.resolve() == Path(bpy.data.filepath).resolve():
+        raise RuntimeError("T153.6 refuses to overwrite a file")
+    before = snapshot("T1536_BEFORE_SAVE")
+    t13_fingerprint("t1536_before_save")
+    finished(bpy.ops.wm.save_as_mainfile(filepath=str(target), copy=True,
+                                       check_existing=False), "T153.6 save copy")
+    if not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError("T153.6 save missing")
+    after = snapshot("T1536_AFTER_SAVE")
+    t13_fingerprint("t1536_after_save")
+    diff = t13_compare(before, after)
+    if any(diff.values()) or before["hidden"] != after["hidden"]:
+        raise RuntimeError("T153.6 save mutated live state")
+    (out / "t1536_export.json").write_text(json.dumps({
+        "build_hash": bpy.app.build_hash.decode("ascii", "replace"),
+        "object": bpy.context.active_object.name,
+        "saved_file": str(target.resolve()), "differences": diff
+    }, indent=2), encoding="utf-8")
+    print("T1536_EXPORT_COMPLETE", flush=True)
+
+def t1536_reopen():
+    if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
+        raise RuntimeError("T153.6 reopen requires T09 and shared inventory audit")
+    export = Path(os.environ["T1536_EXPORT_DIR"]).resolve()
+    meta = json.loads((export / "t1536_export.json").read_text(encoding="utf-8"))
+    if Path(bpy.data.filepath).resolve() != Path(meta["saved_file"]).resolve():
+        raise RuntimeError("T153.6 wrong reopened file")
+    if bpy.app.build_hash.decode("ascii", "replace") != meta["build_hash"]:
+        raise RuntimeError("T153.6 wrong binary")
+    ob = bpy.context.active_object
+    if not ob or ob.name != meta["object"] or ob.type != "MESH":
+        raise RuntimeError("T153.6 wrong active object")
+    if ob.mode != "SCULPT":
+        finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"),
+                 "T153.6 reconstruct Sculpt session")
+    after = snapshot("T1536_REOPEN")
+    t13_fingerprint("t1536_reopen")
+    before = json.loads((export / "T1536_AFTER_SAVE_HR.json").read_text(encoding="utf-8"))
+    diff = t13_compare(before, after)
+    # Live CCG and a freshly rebuilt CCG are not interchangeable oracles.
+    # Require exact cross-route reopened geometry in the campaign validator.
+    other = [k for k in diff["evaluated_channels"] if k != "positions_hash"]
+    report = {"differences": diff, "nongeometry_match":
+              not diff["persistent_summaries"] and not other and before["hidden"] == after["hidden"],
+              "reopened_positions_hash": after["positions_hash"]}
+    (out / "t1536_reopen.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if not report["nongeometry_match"]:
+        raise RuntimeError("T153.6 reopened nongeometry domains differ")
+    print("T1536_REOPEN_COMPLETE", json.dumps(report), flush=True)
+
 def main():
     window = bpy.context.window
     area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window, area=area, region=region):
+        if t1536_phase == "reopen":
+            t1536_reopen()
+            return
+        if t1536_phase == "export" and (
+                os.environ.get("T12_SHARED_CHANNEL_MATRIX") != "1" or
+                os.environ.get("T15_FOLLOWUP_CASES") != "full" or
+                os.environ.get("BLENDER_MULTIRES_GEOMETRY_PROBE_T151") != "1"):
+            raise RuntimeError("T153.6 export requires the native full followup")
         if t13_phase == "reopen":
             t13_reopen()
             return
@@ -1023,6 +1086,28 @@ def main():
                         equal(undo_base, snapshot("J10_UNDONE"), keys)
                         geometry_case("J10", size=70, dx=-25, length=60)
                         geometry_case("J10B", size=70, dx=-25, length=60)
+                    if t1536_phase == "export":
+                        # Check the Undo stack AFTER a genuine explicit geometry
+                        # publication, not merely after an unflushed stroke.
+                        undo_base = snapshot("T1536_UNDO_BASE")
+                        activate_geometry("Draw", "DRAW", 70, 0.2)
+                        timed("T1536_undo_stroke",
+                              lambda: shared_stroke(70, -25, 0, 60, trace_label="T1536_UNDO"))
+                        undo_edit = snapshot("T1536_UNDO_EDIT")
+                        if undo_base["positions_hash"] == undo_edit["positions_hash"]:
+                            raise RuntimeError("T153.6 Undo seed had no geometry effect")
+                        undo_published = publish("T1536_UNDO", undo_base, undo_edit, -25, 0)
+                        timed("T1536_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                        equal(undo_base, snapshot("T1536_UNDONE"), keys)
+                        timed("T1536_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                        equal(undo_published, snapshot("T1536_REDONE"), keys)
+                        print("T1536_UNDO_REDO_PASS", flush=True)
+                        # Repeated actual publications on the restored view.
+                        for i in range(4):
+                            geometry_case("T1536_CUM_%02d" % i, size=35, length=50)
+                            if not results[-1]["geometry_changed"]:
+                                raise RuntimeError("T153.6 cumulative stroke had no effect")
+                        print("T1536_CUMULATIVE_PASS publications=4", flush=True)
                     if native_publish:
                         # Clean geometry must be rejected before the flush. No
                         # synthetic dirty flags or layer setup in this test.
@@ -1064,6 +1149,8 @@ def main():
                         if mode != 0 and before_dependency["mask_hash"] == after_dependency["mask_hash"]:
                             raise RuntimeError("Dependency mask seed missing")
                         print("T1532_DEPENDENCY_COMPLETE", mode, flush=True)
+                if t1536_phase == "export":
+                    t1536_export()
                 if t13_phase == "export":
                     t13_export()
             if oracle:
