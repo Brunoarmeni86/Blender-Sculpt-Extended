@@ -873,6 +873,55 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
       return;
     }
   }
+  if (sparse_prewrite_shadow_enabled()) {
+    auto &sparse = ccg.sculpt_sparse_prewrite;
+    const double shadow_start = BLI_time_now_seconds();
+    uint64_t wrong_originals = 0;
+    for (uint64_t j = 0; j < sparse.captured_count(); ++j) {
+      const int g = sparse.captured_grid(j);
+      const auto *old = sparse.original(g);
+      if (!(sparse.scope() == scope) || g < 0 || g >= scope.grids || !old) {
+        ++wrong_originals;
+        continue;
+      }
+      for (int k = 0; k < scope.area; ++k) {
+        const auto &reference = baseline.position(uint64_t(g) * scope.area + k);
+        wrong_originals += std::memcmp(&old[k][0], &reference[0],
+                                       sizeof(PrewritePosition)) != 0;
+      }
+    }
+    const auto delta = sparse.compare_captured(
+        scope,
+        [&](int grid) { return ccg.positions.data() + int64_t(grid) * scope.area; },
+        [](int, int) {});
+    const bool independent_scan = result.samples == baseline.count() &&
+                                  result.nonfinite == 0 &&
+                                  result.reason == CompareReason::None;
+    const bool match = independent_scan && delta.valid && !wrong_originals &&
+                       delta.changed_samples == result.changed_samples &&
+                       delta.changed_grids == result.changed_grids;
+    std::printf("[T1539_PREWRITE_SHADOW] result=%s window=%llu state=%d reason=%d "
+                "captured=%llu changed_grids=%llu reference_grids=%llu "
+                "changed_samples=%llu reference_samples=%llu original_mismatch=%llu "
+                "bytes=%llu ms=%.3f authority=0\n",
+                match ? "MATCH_NET_SHADOW" : (!delta.valid || !independent_scan ?
+                                                  "REFUSED" : "MISMATCH"),
+                static_cast<unsigned long long>(scope.publication), int(sparse.state()),
+                int(sparse.failure()), static_cast<unsigned long long>(delta.captured_grids),
+                static_cast<unsigned long long>(delta.changed_grids),
+                static_cast<unsigned long long>(result.changed_grids),
+                static_cast<unsigned long long>(delta.changed_samples),
+                static_cast<unsigned long long>(result.changed_samples),
+                static_cast<unsigned long long>(wrong_originals),
+                static_cast<unsigned long long>(delta.bytes),
+                (BLI_time_now_seconds() - shadow_start) * 1000.0);
+    std::fflush(stdout);
+    if (!match) {
+      sparse.unknown_before_write();
+    }
+    /* The existing independent coverage gate remains authoritative for this
+     * experiment. Sparse parity is diagnostic only; it cannot grant writes. */
+  }
   if (result.status == CompareStatus::Covered && result.sample_checked &&
       result.changed_samples && ccg.dirty.coords) {
     ccg.sculpt_region_covered_window = scope.publication;
@@ -941,6 +990,14 @@ static void multires_journal_capture_baseline(const SculptSession &ss, const Sub
     std::printf("[T1539_CAPTURE] window=%llu status=%d ms=%.3f authority=0\n",
                 static_cast<unsigned long long>(scope.publication), int(result),
                 (BLI_time_now_seconds() - capture_start) * 1000.0);
+    std::fflush(stdout);
+  }
+  if (sparse_prewrite_shadow_enabled()) {
+    const bool armed = result == CaptureStatus::Captured &&
+                       ccg.sculpt_sparse_prewrite.arm_clean(scope);
+    std::printf("[T1539_PREWRITE_ARM] result=%s window=%llu authority=0\n",
+                armed ? "ARMED" : "REFUSED",
+                static_cast<unsigned long long>(scope.publication));
     std::fflush(stdout);
   }
   std::printf("[T15_JOURNAL_BASELINE] window=%llu status=%d samples=%llu authority=0\n",
@@ -1159,8 +1216,17 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
   /* Clear only the recorded exact footprint after a successful flush. */
   if (SubdivCCG *ccg = ss.subdiv_ccg) {
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
-    /* Any native journal clear ends this diagnostic window, even attribute-only. */
+    /* Any native journal clear ends this diagnostic window, even attribute-only.
+     * Sparse arming still requires a subsequent independent clean baseline. */
     ccg->sculpt_journal_baseline.retire();
+    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      if (ccg->dirty.coords) {
+        ccg->sculpt_sparse_prewrite.unknown_before_write();
+      }
+      else {
+        ccg->sculpt_sparse_prewrite.retire_after_verified_boundary();
+      }
+    }
     ccg->sculpt_region_covered_window = 0;
     ccg->sculpt_region_changed_samples = 0;
     ccg->sculpt_region_publication.reset();
@@ -1944,6 +2010,10 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
     });
   }
 
+  if (!payload_grids.is_empty() && bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+    std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+    ccg->sculpt_sparse_prewrite.unknown_before_write();
+  }
   if (hot_enabled) {
     threading::parallel_for(payload_grids.index_range(),1,[&](const IndexRange range){
       for (const int j: range) {
@@ -4639,9 +4709,28 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     }
     const bool commit_route_trace = multires_layer_commit_trace_enabled();
     const double commit_route_start = commit_route_trace ? BLI_time_now_seconds() : 0.0;
-    const char *commit_route_reason = "unknown";
-    const MultiresLocalCommitResult local_result = multires_sculpt_layer_commit_top_level_local(
-        *mesh, *mmd, *layer, *ccg, changes, &commit_route_reason);
+    const char *commit_route_reason = "independent_layer_coverage_required";
+    /* AUDIT04: neither the native-base baseline nor the legacy PBVH/journal
+     * subset check authorizes local active-layer publication. The layer-specific
+     * proof is not implemented yet; use the full staged layer solver. Only an
+     * explicitly named diagnostic control can exercise the old local route. */
+    const char *legacy_control = BLI_getenv("BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04");
+    const auto layer_route = bke::multires_journal::layer_local_route(
+        multires_sculpt_local_commit_enabled(), false,
+        legacy_control && std::strcmp(legacy_control, "1") == 0);
+    if (layer_route == bke::multires_journal::LayerLocalRoute::LegacyControl) {
+      std::printf("[AUDIT04_LAYER_GUARD] route=LEGACY_CONTROL authority=0\n");
+    }
+    else {
+      std::printf("[AUDIT04_LAYER_GUARD] route=GLOBAL reason=%s authority=0\n",
+                  commit_route_reason);
+    }
+    std::fflush(stdout);
+    const MultiresLocalCommitResult local_result =
+        layer_route == bke::multires_journal::LayerLocalRoute::Full ?
+            MultiresLocalCommitResult::NotApplicable :
+            multires_sculpt_layer_commit_top_level_local(
+                *mesh, *mmd, *layer, *ccg, changes, &commit_route_reason);
     if (local_result == MultiresLocalCommitResult::Success) {
       if (commit_route_trace) {
         std::printf(
