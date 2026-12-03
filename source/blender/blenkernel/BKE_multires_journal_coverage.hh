@@ -24,7 +24,7 @@ struct CoverageResult {
   uint64_t samples = 0, changed_samples = 0, changed_grids = 0;
   uint64_t missing_grids = 0, missing_pbvh = 0, missing_samples = 0;
   uint64_t journal_outside_pbvh = 0, extra_grids = 0;
-  uint64_t nonfinite = 0;
+  uint64_t nonfinite = 0, skipped_equal_grids = 0;
   bool sample_checked = false;
   double max_distance = 0.0, rms_distance = 0.0;
 };
@@ -48,8 +48,16 @@ struct IgnoreMissingSample {
   void operator()(uint64_t, int, int, bool, double) const {}
 };
 
+/* Optional fast equality predicate MUST prove that every component in
+ * the complete grid is finite and byte-identical to the immutable baseline.
+ * A hash, dirty bit, or partial comparison is not sufficient. */
+struct NoFiniteEqualGrid {
+  bool operator()(int) const { return false; }
+};
+
 template<typename Before, typename After, typename GridJournal, typename Pbvh,
-         typename SampleJournal, typename MissingObserver = IgnoreMissingSample>
+         typename SampleJournal, typename MissingObserver = IgnoreMissingSample,
+         typename FiniteEqualGrid = NoFiniteEqualGrid>
 CoverageResult compare_coverage(const Scope &before_scope,
                                 const Scope &after_scope,
                                 uint64_t before_count,
@@ -61,7 +69,8 @@ CoverageResult compare_coverage(const Scope &before_scope,
                                 const SampleJournal &sample,
                                 bool sample_available,
                                 uint64_t budget = baseline_budget,
-                                const MissingObserver &on_missing = {})
+                                const MissingObserver &on_missing = {},
+                                const FiniteEqualGrid &finite_equal_grid = {})
 {
   static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
   CoverageResult out;
@@ -87,6 +96,11 @@ CoverageResult compare_coverage(const Scope &before_scope,
     const bool pbvh_grid = pbvh(grid);
     if (journal_grid && !pbvh_grid) {
       ++out.journal_outside_pbvh;
+    }
+    if (finite_equal_grid(grid)) {
+      ++out.skipped_equal_grids;
+      out.extra_grids += journal_grid;
+      continue;
     }
     bool grid_changed = false;
     for (int offset = 0; offset < before_scope.area; ++offset) {
