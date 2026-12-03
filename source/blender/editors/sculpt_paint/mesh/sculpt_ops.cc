@@ -11,6 +11,7 @@
 #include "ANIM_action.hh"
 #include "BLI_color.hh"
 #include "BLI_bit_vector.hh"
+#include "BLI_fileops.h"
 #include "BLI_bitmap.h"
 #include "BLI_index_mask.hh"
 #include "BLI_path_utils.hh"
@@ -382,6 +383,59 @@ static bool sculpt_multires_base_fingerprint_poll(bContext *C)
          BKE_modifiers_findby_type(object, eModifierType_Multires);
 }
 
+/* AUDIT03 exact, bounded, read-only capture. Format: magic MRGEO03\0,
+ * uint64 little-endian level/grids/area/count, then per-grid packed positions,
+ * masks and one logical visibility byte per sample. No padding or pointer
+ * addresses. Test runner verifies identity and compares corresponding slots. */
+static bool audit03_surface_dump(const SubdivCCG &ccg, const char *path)
+{
+  static_assert(sizeof(float3) == 3 * sizeof(float) && sizeof(float) == 4);
+  const uint32_t endian = 1;
+  if (*reinterpret_cast<const unsigned char *>(&endian) != 1) {
+    return false;
+  }
+  const int64_t count = ccg.positions.size();
+  constexpr int64_t budget = int64_t(512) * 1024 * 1024;
+  if (ccg.grids_num <= 0 || ccg.grid_size < 2 || ccg.grid_area <= 0 ||
+      int64_t(ccg.grid_size) * ccg.grid_size != ccg.grid_area ||
+      count != int64_t(ccg.grids_num) * ccg.grid_area || count <= 0 ||
+      count > budget / 17 ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != count) ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != ccg.grid_area)) ||
+      BLI_exists(path)) {
+    return false;
+  }
+  std::vector<float> clear_mask(ccg.grid_area, 0.0f);
+  std::vector<uint8_t> hidden(ccg.grid_area, 0);
+  FILE *file = BLI_fopen(path, "wb");
+  if (!file) {
+    return false;
+  }
+  const char magic[8] = {'M','R','G','E','O','0','3','\0'};
+  const uint64_t header[4] = {uint64_t(ccg.level), uint64_t(ccg.grids_num),
+                              uint64_t(ccg.grid_area), uint64_t(count)};
+  bool ok = std::fwrite(magic, 1, sizeof(magic), file) == sizeof(magic) &&
+            std::fwrite(header, sizeof(uint64_t), 4, file) == 4;
+  for (int g = 0; ok && g < ccg.grids_num; ++g) {
+    const int64_t start = int64_t(g) * ccg.grid_area;
+    const float *mask = ccg.masks.is_empty() ? clear_mask.data() : ccg.masks.data() + start;
+    if (!ccg.grid_hidden.is_empty()) {
+      const BitSpan bits = ccg.grid_hidden[g];
+      for (int k = 0; k < ccg.grid_area; ++k) {
+        hidden[k] = uint8_t(bool(bits[k]));
+      }
+    }
+    const size_t area = size_t(ccg.grid_area);
+    ok = std::fwrite(ccg.positions.data() + start, sizeof(float3), area, file) == area &&
+         std::fwrite(mask, sizeof(float), area, file) == area &&
+         std::fwrite(hidden.data(), sizeof(uint8_t), area, file) == area;
+  }
+  const int closed = std::fclose(file);
+  return ok && closed == 0;
+}
+
 static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOperator *op)
 {
   Object *object = CTX_data_active_object(C);
@@ -399,6 +453,16 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
   }
   const Mesh &mesh = *id_cast<const Mesh *>(object->data);
   const SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
+  char dump_path[1024];
+  RNA_string_get(op->ptr, "audit03_dump_path", dump_path);
+  if (dump_path[0]) {
+    const char *enabled = std::getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
+    if (!enabled || std::strcmp(enabled, "1") != 0 || !ss || !ccg || ss->expand_cache ||
+        !audit03_surface_dump(*ccg, dump_path)) {
+      BKE_report(op->reports, RPT_ERROR, "AUDIT03 capture refused or failed");
+      return OPERATOR_CANCELLED;
+    }
+  }
   char label[128];
   RNA_string_get(op->ptr, "label", label);
   const bool payloads = RNA_boolean_get(op->ptr, "include_layer_payloads");
@@ -610,6 +674,8 @@ static void SCULPT_OT_multires_base_fingerprint(wmOperatorType *ot)
   RNA_def_string(ot->srna, "label", "manual", 128, "Label", "Label written to the launch log");
   RNA_def_boolean(ot->srna, "include_layer_payloads", true, "Read Layer Payloads", "Read every stored layer sample; explicit cost on large meshes");
   RNA_def_boolean(ot->srna, "include_surface", true, "Read Live Surface", "Read live CCG coordinates without evaluating the object");
+  RNA_def_string(ot->srna, "audit03_dump_path", "", 1024, "Audit03 Dump Path",
+                 "Opt-in test-only read-only binary capture; refuses existing files");
 }
 
 
