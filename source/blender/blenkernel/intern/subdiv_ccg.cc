@@ -1075,6 +1075,8 @@ static void subdiv_ccg_init_faces_vertex_neighborhood(SubdivCCG &subdiv_ccg)
 
 static void subdiv_ccg_init_faces_neighborhood(SubdivCCG &subdiv_ccg)
 {
+  std::lock_guard lock(subdiv_ccg.sculpt_region_index_mutex);
+  subdiv_ccg.sculpt_region_index.reset();
   subdiv_ccg_init_faces_edge_neighborhood(subdiv_ccg);
   subdiv_ccg_init_faces_vertex_neighborhood(subdiv_ccg);
 }
