@@ -1428,10 +1428,9 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
     }
   }
   {
-    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
-                                               std::defer_lock);
+    auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(
+        grid_element_a / subdiv_ccg.grid_area, grid_element_b / subdiv_ccg.grid_area);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-      prewrite_lock.lock();
       /* Compute exactly the same pair average on local values first.
        * A no-op destination needs no original grid snapshot. Keep the
        * actual legacy stores, including signed-zero and nonfinite bits. */
@@ -1445,11 +1444,17 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
       else {
         average_grid_element_value_v3(next_a, next_b);
       }
-      if (std::memcmp(&a[0], &next_a[0], 3 * sizeof(float)) != 0) {
-        subdiv_ccg.sparse_capture_grid_locked(grid_element_a / subdiv_ccg.grid_area);
-      }
-      if (std::memcmp(&b[0], &next_b[0], 3 * sizeof(float)) != 0) {
-        subdiv_ccg.sparse_capture_grid_locked(grid_element_b / subdiv_ccg.grid_area);
+      const bool changed_a = std::memcmp(&a[0], &next_a[0], 3 * sizeof(float)) != 0;
+      const bool changed_b = std::memcmp(&b[0], &next_b[0], 3 * sizeof(float)) != 0;
+      if (changed_a || changed_b) {
+        prewrite_lease.capture([&] {
+          if (changed_a) {
+            subdiv_ccg.sparse_capture_grid_locked(grid_element_a / subdiv_ccg.grid_area);
+          }
+          if (changed_b) {
+            subdiv_ccg.sparse_capture_grid_locked(grid_element_b / subdiv_ccg.grid_area);
+          }
+        });
       }
       average_grid_element_value_v3(a, b);
     }
@@ -1522,13 +1527,14 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
     }
   }
   {
-    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
-                                               std::defer_lock);
+    auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(
+        destination / subdiv_ccg.grid_area, destination / subdiv_ccg.grid_area);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-      prewrite_lock.lock();
       const float3 &old = subdiv_ccg.positions[destination];
       if (std::memcmp(&old[0], &accumulator.co[0], 3 * sizeof(float)) != 0) {
-        subdiv_ccg.sparse_capture_grid_locked(destination / subdiv_ccg.grid_area);
+        prewrite_lease.capture([&] {
+          subdiv_ccg.sparse_capture_grid_locked(destination / subdiv_ccg.grid_area);
+        });
       }
     }
     subdiv_ccg.positions[destination] = accumulator.co;
