@@ -1409,6 +1409,9 @@ def main():
                         equal(negative_before, negative_after, keys + (
                             "shared_owner_epoch", "shared_view_epoch", "shared_owner_notifications"))
                         print("T151_CLEAN_REJECTION_PASS", flush=True)
+                    if os.environ.get("T153_AUDIT04_PARALLEL_PAIR") == "1":
+                        fingerprint("parallel_shadow_final")
+                        audit03_dump("PARALLEL_SHADOW_FINAL")
                     print("T15_FOLLOWUP_COMPLETE", followup, len(results), flush=True)
                     dependency_case = os.environ.get("T1532_DEPENDENCY_CASE", "")
                     if dependency_case:
