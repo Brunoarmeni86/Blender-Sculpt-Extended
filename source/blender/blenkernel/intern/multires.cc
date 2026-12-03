@@ -1091,6 +1091,12 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
     /* Any native journal clear ends this diagnostic window, even attribute-only. */
     ccg->sculpt_journal_baseline.retire();
+    if (ccg->sculpt_seam_footprint_invalid) {
+      /* Successful conservative publication consumes the entire suspect
+       * footprint, including any flags outside the recorded grid vector. */
+      ccg->sculpt_dirty_position_sample_flags.resize(0);
+      ccg->sculpt_dirty_position_grid_flags = {};
+    }
     ccg->sculpt_seam_footprint_invalid = false;
     /* SCULPT_EXACT_DIRTY_SAMPLES_CLEAR_V1_1
      * Clear only samples belonging to exact dirty grids. This keeps successful
