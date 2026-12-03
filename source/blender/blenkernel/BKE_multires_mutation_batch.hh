@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <utility>
+
+namespace blender::bke::multires_journal {
+
+/* D4.1: standalone batch lifetime reference. The native adapter must pin
+ * actual owner, CCG, PBVH and buffers independently and acquire BEFORE
+ * obtaining mutable spans. The IDs are caller-proven generations, not
+ * addresses. This object alone neither pins Blender data nor grants authority.
+ * One outer mutation batch per owner; its worker copies share the reservation.
+ * No lock is held for the duration of a task or across a callback.
+ * Busy never waits for a batch to drain (short state mutex only).
+ */
+struct MutationBinding {
+  uint64_t generation = 0, owner = 0, view = 0, layout = 0, storage = 0;
+  bool valid() const
+  {
+    return generation && owner && view && layout && storage;
+  }
+  bool operator==(const MutationBinding &b) const
+  {
+    return generation == b.generation && owner == b.owner && view == b.view &&
+           layout == b.layout && storage == b.storage;
+  }
+};
+
+class MutationBatchGate {
+  enum class Mode { Idle, Batch, Exclusive };
+  struct State {
+    std::mutex mutex;
+    MutationBinding binding;
+    Mode mode = Mode::Idle;
+  };
+  struct Reservation {
+    std::shared_ptr<State> state;
+    const MutationBinding initial;
+    explicit Reservation(std::shared_ptr<State> s, MutationBinding b)
+        : state(std::move(s)), initial(b)
+    {}
+    ~Reservation()
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->mode = Mode::Idle;
+    }
+  };
+  const std::shared_ptr<State> state_ = std::make_shared<State>();
+
+ public:
+  /* Copy into joined worker tasks; retain outer token through journal,
+   * dirty flags, seams and PBVH completion. Last copy releases exclusion.
+   * Do not concurrently mutate the same handle. No borrowed data in token.
+   */
+  class Batch {
+    friend class MutationBatchGate;
+    std::shared_ptr<Reservation> lease_;
+    explicit Batch(std::shared_ptr<Reservation> lease) : lease_(std::move(lease)) {}
+   public:
+    Batch() = default;
+    explicit operator bool() const { return bool(lease_); }
+    bool matches(const MutationBinding &b) const
+    {
+      return lease_ && lease_->initial == b;
+    }
+  };
+
+  /* Noncopyable capability for compare/prepare/commit/rebind/retire.
+   * Keep it until rollback or confirmed boundary is complete. A refusal
+   * does not advance binding. Native publication remains the caller's job.
+   */
+  class Exclusive {
+    friend class MutationBatchGate;
+    std::shared_ptr<Reservation> lease_;
+    explicit Exclusive(std::shared_ptr<Reservation> lease) : lease_(std::move(lease)) {}
+   public:
+    Exclusive() = default;
+    Exclusive(const Exclusive &) = delete;
+    Exclusive &operator=(const Exclusive &) = delete;
+    Exclusive(Exclusive &&) = default;
+    Exclusive &operator=(Exclusive &&) = default;
+    explicit operator bool() const { return bool(lease_); }
+
+    bool rebind(const MutationBinding &next)
+    {
+      if (!lease_ || !next.valid()) {
+        return false;
+      }
+      State &s = *lease_->state;
+      std::lock_guard<std::mutex> lock(s.mutex);
+      if (next.generation <= s.binding.generation) {
+        return false;
+      }
+      s.binding = next;
+      return true;
+    }
+  };
+
+  MutationBatchGate() = default;
+  MutationBatchGate(const MutationBatchGate &) = delete;
+  MutationBatchGate &operator=(const MutationBatchGate &) = delete;
+
+  Batch try_begin(const MutationBinding &expected)
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (!expected.valid() || !(state_->binding == expected) ||
+        state_->mode != Mode::Idle) {
+      return {};
+    }
+    auto lease = std::make_shared<Reservation>(state_, expected);
+    state_->mode = Mode::Batch;
+    return Batch(std::move(lease));
+  }
+
+  /* An all-zero expected binding is accepted only before initial bind.
+   * No blocking upgrade. Nested workers must inherit a batch token instead.
+   * Allocation precedes setting busy, so allocation failure cannot strand it.
+   */
+  Exclusive try_exclusive(const MutationBinding &expected)
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (!(state_->binding == expected) || state_->mode != Mode::Idle) {
+      return {};
+    }
+    auto lease = std::make_shared<Reservation>(state_, expected);
+    state_->mode = Mode::Exclusive;
+    return Exclusive(std::move(lease));
+  }
+};
+
+}  // namespace blender::bke::multires_journal

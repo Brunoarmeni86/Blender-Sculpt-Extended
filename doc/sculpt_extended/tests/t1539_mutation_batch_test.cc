@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "BKE_multires_mutation_batch.hh"
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
+#include <stdexcept>
+#include <thread>
+#include <type_traits>
+
+using namespace blender::bke::multires_journal;
+using Gate = MutationBatchGate;
+using Binding = MutationBinding;
+static constexpr Binding initial{1, 11, 12, 13, 14};
+static void check(bool b) { if (!b) std::abort(); }
+static void bind(Gate &g)
+{
+  auto e = g.try_exclusive({});
+  check(bool(e) && e.rebind(initial));
+}
+int main()
+{
+  static_assert(!std::is_copy_constructible_v<Gate::Exclusive>);
+  static_assert(std::is_copy_constructible_v<Gate::Batch>);
+  {
+    Gate g;
+    check(!g.try_begin({}) && !g.try_begin(initial));
+    bind(g);
+    check(bool(g.try_begin(initial)) && !g.try_exclusive({}));
+  }
+  {
+    Gate g; bind(g);
+    auto batch = g.try_begin(initial);
+    check(batch.matches(initial));
+    check(!g.try_exclusive(initial) && !g.try_begin(initial));
+    batch = {};
+    check(bool(g.try_exclusive(initial)));
+  }
+  {
+    Gate g; bind(g);
+    auto root = g.try_begin(initial);
+    auto worker = root;
+    root = {};
+    check(worker.matches(initial) && !g.try_exclusive(initial));
+    worker = {};
+    check(bool(g.try_exclusive(initial)));
+  }
+  {
+    Gate g; bind(g);
+    auto root = g.try_begin(initial);
+    std::promise<void> wrote, resume, journal;
+    auto ready = wrote.get_future(), proceed = resume.get_future(), merged = journal.get_future();
+    std::atomic<int> stage{0};
+    std::thread worker([token=root, &wrote, &proceed, &journal, &stage] {
+      check(token.matches(initial));
+      stage = 1; wrote.set_value();
+      proceed.wait();
+      stage = 2; journal.set_value();
+    });
+    check(ready.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    check(stage == 1 && !g.try_exclusive(initial));
+    resume.set_value();
+    check(merged.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    worker.join();
+    // Journal merged, PBVH/bounds not yet tagged: outer reservation still active.
+    check(stage == 2 && !g.try_exclusive(initial));
+    stage = 3; root = {};
+    check(stage == 3 && bool(g.try_exclusive(initial)));
+  }
+  {
+    Gate g; bind(g);
+    auto root = g.try_begin(initial);
+    std::promise<void> a, b, resume;
+    auto ar=a.get_future(), br=b.get_future();
+    auto go=resume.get_future().share();
+    std::thread x([token=root,&a,go]{check(token.matches(initial));a.set_value();go.wait();});
+    std::thread y([token=root,&b,go]{check(token.matches(initial));b.set_value();go.wait();});
+    check(ar.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    check(br.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    check(!g.try_exclusive(initial));
+    resume.set_value();x.join();y.join();
+    check(!g.try_exclusive(initial));
+  }
+  {
+    Gate g; bind(g);
+    auto e = g.try_exclusive(initial);
+    check(bool(e) && !g.try_begin(initial) && !g.try_exclusive(initial));
+    Binding next=initial; ++next.generation; ++next.storage;
+    check(!e.rebind(initial) && e.rebind(next));
+    check(!g.try_begin(next));
+    e = {};
+    check(!g.try_begin(initial) && bool(g.try_begin(next)));
+  }
+  {
+    Gate g; bind(g);
+    Binding stale=initial; ++stale.view;
+    check(!g.try_begin(stale) && !g.try_exclusive(stale));
+    auto e=g.try_exclusive(initial);
+    Binding bad=initial; ++bad.generation; bad.owner=0;
+    check(!e.rebind(bad));
+    e={}; check(bool(g.try_begin(initial)));
+  }
+  {
+    Gate g; bind(g);
+    try {
+      auto token=g.try_begin(initial);
+      check(bool(token)); throw std::runtime_error("injected");
+    } catch (const std::runtime_error &) {}
+    check(bool(g.try_exclusive(initial)));
+  }
+  {
+    Gate g; bind(g);
+    try {
+      auto e=g.try_exclusive(initial);
+      check(bool(e)); throw std::runtime_error("refusal");
+    } catch (const std::runtime_error &) {}
+    check(bool(g.try_begin(initial)));
+  }
+  {
+    Gate::Batch token;
+    { Gate g; bind(g); token=g.try_begin(initial); }
+    // Only the gate control block survives, not a native owner or data buffer.
+    check(token.matches(initial));
+    token={};
+  }
+  std::puts("T1539_MUTATION_BATCH_PASS cases=10");
+}
