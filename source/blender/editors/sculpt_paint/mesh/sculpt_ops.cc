@@ -21,6 +21,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <memory>
+#include <new>
+#include <limits>
 #include <string>
 #include "MEM_guardedalloc.h"
 
@@ -749,6 +752,280 @@ static void SCULPT_OT_multires_geometry_probe_t151(wmOperatorType *ot)
   ot->exec = sculpt_multires_geometry_probe_exec;
   ot->poll = sculpt_multires_geometry_probe_poll;
   ot->flag = 0; /* Existing sculpt strokes own their Undo steps. */
+}
+
+/* T153.2: deliberately seed a discontinuity on a disposable native fixture.
+ * Explicit opt-in; no Undo step and no saving. Not a brush or release tool.
+ * The caller must terminate this test process afterwards, including on failure. */
+static bool t1532_dependency_poll(bContext *C)
+{
+  const char *enabled = std::getenv("BLENDER_MULTIRES_DEPENDENCY_PROBE_T1532");
+  return enabled && std::strcmp(enabled, "1") == 0 &&
+         sculpt_multires_geometry_probe_poll(C) &&
+         bke::multires_journal::seam_producer_enabled();
+}
+
+static wmOperatorStatus t1532_dependency_exec(bContext *C, wmOperator *op)
+{
+  using namespace bke::multires_journal;
+  const auto fail = [&](const char *why) {
+    std::printf("[T1532_DEPENDENCY] result=FAIL reason=%s authority=0\n", why);
+    std::fflush(stdout);
+    BKE_report(op->reports, RPT_ERROR, why);
+    return OPERATOR_CANCELLED;
+  };
+  if (!t1532_dependency_poll(C)) {
+    return fail("disabled");
+  }
+  Object *ob = CTX_data_active_object(C);
+  SculptSession *ss = ob->runtime->sculpt_session;
+  bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob);
+  if (!ss || !pbvh || !bke::pbvh::multires_seam_producer_supported(*ob, *pbvh) ||
+      ss->cache || ss->filter_cache || ss->expand_cache || !ss->subdiv_ccg) {
+    return fail("scope");
+  }
+  SubdivCCG &ccg = *ss->subdiv_ccg;
+  Mesh &mesh = *id_cast<Mesh *>(ob->data);
+  const int count = int(ccg.positions.size());
+  const int area = ccg.grid_area;
+  const int side = ccg.grid_size;
+  const int mode = RNA_int_get(op->ptr, "test_case");
+  const bool seed_pos = mode != 1;
+  const bool seed_mask = mode != 0;
+  const bool overflow = mode == 3;
+  constexpr int64_t snapshot_budget = int64_t(512) * 1024 * 1024;
+  if (mode < 0 || mode > 3 || ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+      ccg.sculpt_seam_footprint_invalid || !ccg.sculpt_dirty_position_grids.is_empty() ||
+      ccg.positions.size() > std::numeric_limits<int>::max() || count <= 0 ||
+      int64_t(count) > snapshot_budget / (sizeof(float3) + sizeof(float)) ||
+      ccg.masks.size() != count || side < 3 || ccg.normals.size() != count ||
+      ccg.sculpt_journal_baseline.active()) {
+    return fail("clean_layout_or_snapshot_budget");
+  }
+  /* Require a fully visible fixture and exact zero mask; avoid touching a
+   * protected slot. Require live and persistent mask payloads already equal. */
+  for (int g = 0; g < ccg.grids_num; ++g) {
+    if (!ccg.grid_hidden.is_empty()) {
+      for (const bool hidden : ccg.grid_hidden[g]) {
+        if (hidden) {
+          return fail("hidden_fixture");
+        }
+      }
+    }
+  }
+  const auto *mask_store = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!mask_store) {
+    return fail("mask_storage");
+  }
+  for (int g = 0; g < ccg.grids_num; ++g) {
+    if (!mask_store[g].data || mask_store[g].level != ccg.level) {
+      return fail("mask_descriptor");
+    }
+    for (int j = 0; j < area; ++j) {
+      const float live = ccg.masks[int64_t(g) * area + j];
+      const float stored = mask_store[g].data[j];
+      if (live != 0.0f || stored != live) {
+        return fail("mask_not_clear");
+      }
+    }
+  }
+  IndexMaskMemory leaf_memory;
+  const IndexMask leaves = bke::pbvh::all_leaf_nodes(*pbvh, leaf_memory);
+  const auto nodes = pbvh->nodes<bke::pbvh::GridsNode>();
+  Array<int> owners(ccg.grids_num, -1);
+  bool layout_ok = true;
+  leaves.foreach_index([&](const int n) {
+    for (const int g : nodes[n].grids()) {
+      if (g < 0 || g >= ccg.grids_num || owners[g] != -1) {
+        layout_ok = false;
+      }
+      else {
+        owners[g] = n;
+      }
+    }
+  });
+  for (const int owner : owners) {
+    layout_ok &= owner >= 0;
+  }
+  if (!layout_ok || ccg.grid_to_face_map.size() != ccg.grids_num) {
+    return fail("owner_map");
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  int a = -1, b = -1, ga = -1, gb = -1;
+  for (const auto &edge : ccg.adjacent_edges) {
+    if (edge.boundary_coords.size() != 2 || edge.boundary_coords[0].size() != 2 * side ||
+        edge.boundary_coords[1].size() != 2 * side) {
+      continue;
+    }
+    /* Avoid base vertices and the duplicated midpoint. */
+    const int k = side / 2;
+    const auto p = edge.boundary_coords[0][k];
+    const auto q = edge.boundary_coords[1][k];
+    const auto valid = [&](const SubdivCCGCoord &v) {
+      return v.grid_index >= 0 && v.grid_index < ccg.grids_num &&
+             v.x >= 0 && v.y >= 0 && v.x < side && v.y < side;
+    };
+    if (!valid(p) || !valid(q) || owners[p.grid_index] == owners[q.grid_index] ||
+        ccg.grid_to_face_map[p.grid_index] == ccg.grid_to_face_map[q.grid_index]) {
+      continue;
+    }
+    const int i = p.to_index(key), j = q.to_index(key);
+    if (i == j || i < 0 || j < 0 || i >= count || j >= count) {
+      continue;
+    }
+    const float3 &x = ccg.positions[i], &y = ccg.positions[j];
+    if (std::memcmp(&x[0], &y[0], 3 * sizeof(float)) != 0 ||
+        !std::isfinite(x.x) || !std::isfinite(x.y) || !std::isfinite(x.z) ||
+        x.x + 0.001f == x.x) {
+      continue;
+    }
+    a = i; b = j; ga = p.grid_index; gb = q.grid_index;
+    break;
+  }
+  if (a < 0) {
+    return fail("no_cross_node_pair");
+  }
+  const int face = ccg.grid_to_face_map[ga];
+  if (face < 0 || face >= ccg.faces.size()) {
+    return fail("face");
+  }
+  std::unique_ptr<float3[]> before(new (std::nothrow) float3[count]);
+  std::unique_ptr<float[]> before_mask(new (std::nothrow) float[count]);
+  if (!before || !before_mask) {
+    return fail("allocation");
+  }
+  for (int i = 0; i < count; ++i) {
+    before[i] = ccg.positions[i];
+    before_mask[i] = ccg.masks[i];
+  }
+
+  /* Deliberate seed is tracked separately from subsequent real averaging.
+   * From this point cancellation does NOT restore the fixture. */
+  if (seed_pos) {
+    ccg.positions[a].x += 0.001f;
+  }
+  if (seed_mask) {
+    ccg.masks[a] = 0.5f;
+  }
+  SeamWrites seed;
+  seed.note(a, seed_pos, seed_mask);
+  pbvh->record_multires_seam_writes(ccg, seed);
+  const IndexMask initial(IndexRange(owners[ga], 1));
+  SeamWrites writes(overflow ? 0 : seam_event_limit);
+  BKE_subdiv_ccg_update_normals(ccg, IndexMask(IndexRange(face, 1)), &writes);
+  pbvh->record_multires_seam_writes(ccg, writes, &initial);
+
+  IndexMaskMemory pos_memory, mask_memory;
+  const IndexMask pn = pbvh->changed_nodes(bke::pbvh::ChangeType::Positions, pos_memory);
+  const IndexMask mn = pbvh->changed_nodes(bke::pbvh::ChangeType::Masks, mask_memory);
+  uint64_t changed_pos = 0, changed_mask = 0, miss_sample = 0, miss_grid = 0;
+  uint64_t miss_pos_node = 0, miss_mask_node = 0, bad_bounds = 0, nonfinite = 0;
+  uint64_t mask_outside_pair = 0;
+  bool target_pos = false, target_mask = false;
+  const bool sample_layout = ccg.sculpt_dirty_position_sample_flags.size() == count;
+  const bool grid_layout = ccg.sculpt_dirty_position_grid_flags.size() == ccg.grids_num;
+  for (int i = 0; i < count; ++i) {
+    const int g = i / area, n = owners[g];
+    const float3 &p = ccg.positions[i];
+    const bool pc = std::memcmp(&p[0], &before[i][0], 3 * sizeof(float)) != 0;
+    const bool mc = std::memcmp(&ccg.masks[i], &before_mask[i], sizeof(float)) != 0;
+    nonfinite += !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                 !std::isfinite(ccg.masks[i]);
+    if (pc) {
+      ++changed_pos;
+      miss_sample += !sample_layout || !ccg.sculpt_dirty_position_sample_flags[i];
+      miss_grid += !grid_layout || !ccg.sculpt_dirty_position_grid_flags[g];
+      miss_pos_node += !pn.contains(n);
+      const auto &bounds = nodes[n].bounds();
+      for (int axis = 0; axis < 3; ++axis) {
+        bad_bounds += p[axis] < bounds.min[axis] || p[axis] > bounds.max[axis];
+      }
+      target_pos |= i == b;
+    }
+    if (mc) {
+      ++changed_mask;
+      miss_mask_node += !mn.contains(n);
+      mask_outside_pair += i != a && i != b;
+      target_mask |= i == b;
+    }
+  }
+  const bool fallback = ccg.sculpt_seam_footprint_invalid;
+  const bool all_leaves_pos = !changed_pos || pn.size() == leaves.size();
+  const bool all_leaves_mask = !changed_mask || mn.size() == leaves.size();
+  const bool observed = !nonfinite && !bad_bounds && !miss_pos_node && !miss_mask_node &&
+      (!seed_pos || target_pos) && (!seed_mask || target_mask) &&
+      (!seed_mask || (ccg.masks[a] == 0.25f && ccg.masks[b] == 0.25f &&
+                      mask_outside_pair == 0)) &&
+      (overflow ? fallback && all_leaves_pos && all_leaves_mask &&
+                      (writes.position_overflow || writes.mask_overflow) :
+                  !fallback && !miss_sample && !miss_grid) &&
+      ccg.dirty.coords == (changed_pos != 0) && ccg.dirty.masks == (changed_mask != 0);
+  std::printf("[T1532_DEPENDENCY] result=%s case=%d a=%d b=%d node_a=%d node_b=%d "
+              "changed_pos=%llu changed_mask=%llu target_pos=%d target_mask=%d "
+              "missing_sample=%llu missing_grid_slots=%llu missing_pos_node=%llu "
+              "missing_mask_node=%llu bad_bounds=%llu mask_outside_pair=%llu "
+              "nonfinite=%llu fallback=%d all_leaves_pos=%d all_leaves_mask=%d authority=0\n",
+              observed ? "OBSERVED" : "FAIL", mode, a, b, owners[ga], owners[gb],
+              (unsigned long long)changed_pos, (unsigned long long)changed_mask,
+              int(target_pos), int(target_mask), (unsigned long long)miss_sample,
+              (unsigned long long)miss_grid, (unsigned long long)miss_pos_node,
+              (unsigned long long)miss_mask_node, (unsigned long long)bad_bounds,
+              (unsigned long long)mask_outside_pair, (unsigned long long)nonfinite,
+              int(fallback), int(all_leaves_pos), int(all_leaves_mask));
+  std::fflush(stdout);
+  if (!observed) {
+    return fail("dependency_oracle");
+  }
+  /* Freeze the edited surface to verify that the existing persistent route
+   * does not change it. Mask-only may legitimately report preserved=false. */
+  for (int i = 0; i < count; ++i) {
+    before[i] = ccg.positions[i];
+    before_mask[i] = ccg.masks[i];
+  }
+  bool preserved = false;
+  const bool ok = multires_flush_sculpt_updates(ob, &preserved);
+  if (!ok || ob->runtime->sculpt_session != ss || ss->subdiv_ccg != &ccg ||
+      bke::object::pbvh_get(*ob) != pbvh) {
+    return fail("publication_or_view");
+  }
+  const auto *after_mask = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  uint64_t live_diff = 0, mask_diff = 0, master_diff = 0;
+  for (int g = 0; g < ccg.grids_num; ++g) {
+    if (!after_mask || !after_mask[g].data || after_mask[g].level != ccg.level) {
+      return fail("published_mask_layout");
+    }
+    for (int j = 0; j < area; ++j) {
+      const int i = g * area + j;
+      live_diff += std::memcmp(&ccg.positions[i][0], &before[i][0], 3 * sizeof(float)) != 0;
+      mask_diff += ccg.masks[i] != before_mask[i];
+      master_diff += after_mask[g].data[j] != before_mask[i];
+    }
+  }
+  const bool clean = !ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden &&
+                     !ccg.sculpt_seam_footprint_invalid && ccg.sculpt_dirty_position_grids.is_empty();
+  const bool pass = clean && !live_diff && !mask_diff && !master_diff &&
+                    (!changed_pos || preserved);
+  std::printf("[T1532_PUBLICATION] result=%s case=%d preserved=%d clean=%d "
+              "live_diff=%llu mask_diff=%llu master_mask_diff=%llu authority=0\n",
+              pass ? "OBSERVED" : "FAIL", mode, int(preserved), int(clean),
+              (unsigned long long)live_diff, (unsigned long long)mask_diff,
+              (unsigned long long)master_diff);
+  std::fflush(stdout);
+  return pass ? OPERATOR_FINISHED : fail("publication_oracle");
+}
+
+static void SCULPT_OT_multires_dependency_probe_t1532(wmOperatorType *ot)
+{
+  ot->name = "Multires Dependency Probe T153.2";
+  ot->idname = "SCULPT_OT_multires_dependency_probe_t1532";
+  ot->description = "Destructive test-only seam seed on a disposable fixture; no Undo or save";
+  ot->poll = t1532_dependency_poll;
+  ot->exec = t1532_dependency_exec;
+  ot->flag = 0;
+  RNA_def_int(ot->srna, "test_case", 0, 0, 3, "Test Case",
+              "0 geometry, 1 mask, 2 mixed, 3 overflow", 0, 3);
 }
 
 /* Named color selection is a storage transaction, not a geometry rebuild. */
@@ -4381,6 +4658,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_base_capture);
   WM_operatortype_append(SCULPT_OT_multires_base_fingerprint);
   WM_operatortype_append(SCULPT_OT_multires_geometry_probe_t151);
+  WM_operatortype_append(SCULPT_OT_multires_dependency_probe_t1532);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);
