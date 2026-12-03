@@ -26,6 +26,7 @@
 
 #include "BKE_ccg.hh"
 #include "BKE_multires_journal_baseline.hh"
+#include "BKE_multires_seam_footprint.hh"
 
 namespace blender {
 
@@ -165,6 +166,8 @@ struct SubdivCCG : NonCopyable {
    * actually receive a non-zero translation. Protected by the existing
    * sculpt_dirty_position_grids_mutex. */
   BitVector<> sculpt_dirty_position_sample_flags;
+  /* Failed experimental seam footprint must force full domain publication. */
+  bool sculpt_seam_footprint_invalid = false;
   /**
    * Positions represent limit surface, with displacement applied. The vertices in each grid are
    * stored in contiguous chunks of size #grid_area in the same order.
@@ -275,13 +278,17 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg);
 
 /** Update normals of affected faces. */
-void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg, const IndexMask &face_mask);
+void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
+                                   const IndexMask &face_mask,
+                                   bke::multires_journal::SeamWrites *writes = nullptr);
 
 /** Average grid coordinates and normals along the grid boundaries. */
 void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg);
 
 /** Similar to above, but only updates given faces. */
-void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg, const IndexMask &face_mask);
+void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
+                                         const IndexMask &face_mask,
+                                         bke::multires_journal::SeamWrites *writes = nullptr);
 
 /** Stitch positions and update normals while reusing one coarse adjacency build. */
 void BKE_subdiv_ccg_stitch_update_normals_reuse(SubdivCCG &subdiv_ccg,
