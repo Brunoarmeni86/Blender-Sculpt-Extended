@@ -6,7 +6,7 @@ param(
     [string]$Fixture = 'C:\BlenderDev\PP08_L7_FIXTURE.blend',
     [string]$Previous = 'C:\BlenderDev\T1534_T1537_FIX02_CAMPAIGN_20261203_164746',
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
-    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback')]
+    [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault')]
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save')
 )
 $ErrorActionPreference = 'Stop'
@@ -74,13 +74,15 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SURFACE_AUDIT03'] = '1'
     $f['T153_AUDIT03_MODE'] = $Mode
     $f['T153_AUDIT03_NATIVE_RAY'] = $(if ($NativeRay) {'1'} else {'0'})
-    $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage')) {'1'} else {'0'})
+    $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage','savefault')) {'1'} else {'0'})
     $f['T153_AUDIT03_RAW_DIR'] = Join-Path $raw $Name
     $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_FAULT_T1538'] = $(if ($Name -eq 'FAULT') {'after_install'} else {''})
     $f['BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04'] = '0'
+    $f['BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04'] = '0'
+    $f['T153_AUDIT04_SAVEFAULT_CONTROL'] = $(if ($Name -eq 'SAVEFAULT_CONTROL') {'1'} else {'0'})
     $active = $Writer -ne 'OFF'
     $f['BLENDER_MULTIRES_REGION_WRITER_T1534'] = $Writer
     $f['BLENDER_MULTIRES_REGION_BENCHMARK_T1537'] = '1'
@@ -127,6 +129,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
         $marker = switch ($Mode) {
             'repeat' {'AUDIT03_REPEAT_COMPLETE'}
             'save' {'AUDIT03_SAVE_CAPTURE_COMPLETE'}
+            'savefault' {'AUDIT04_SAVEFAULT_COMPLETE'}
             'reopen' {'T1536_REOPEN_COMPLETE'}
             default {'T15_FOLLOWUP_COMPLETE'}
         }
@@ -211,6 +214,10 @@ try {
             }
             'rollback' {
                 Invoke-Phase 'ROLLBACK' 'coverage' 'ROLLBACK' 0 $true $true 'pilot' 'transaction'
+            }
+            'savefault' {
+                Invoke-Phase 'SAVEFAULT' 'savefault' 'OFF' 0 $true $true
+                Invoke-Phase 'SAVEFAULT_CONTROL' 'savefault' 'OFF' 0 $true $true
             }
         }
     }
