@@ -247,6 +247,22 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
                                       SubdivCCGMaskEvaluator *mask_evaluator)
 {
+  /* A complete reevaluation replaces the coordinate baseline even if the
+   * allocation and owner/view IDs are retained. Never carry publication
+   * evidence or incidence-cache validation through it. Locks are separate. */
+  {
+    std::lock_guard lock(subdiv_ccg.sculpt_region_index_mutex);
+    subdiv_ccg.sculpt_region_index.reset();
+  }
+  {
+    std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    subdiv_ccg.sculpt_journal_baseline.retire();
+    subdiv_ccg.sculpt_region_publication.reset();
+    subdiv_ccg.sculpt_region_covered_window = 0;
+    subdiv_ccg.sculpt_region_changed_samples = 0;
+    subdiv_ccg.sculpt_region_verified_owner = 0;
+    subdiv_ccg.sculpt_region_verified_view = 0;
+  }
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool layer_trace = layer_trace_env && layer_trace_env[0] && layer_trace_env[0] != '0';
