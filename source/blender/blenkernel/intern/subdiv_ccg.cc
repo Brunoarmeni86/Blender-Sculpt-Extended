@@ -1353,10 +1353,44 @@ static void average_grid_element_value_v3(float a[3], float b[3])
   copy_v3_v3(b, a);
 }
 
+/* Observe actual seam destinations only; never modify the geometric journal.
+ * Detached/evaluation CCGs have no captured baseline and are ignored.
+ * The existing averaging tasks already own disjoint destination slots;
+ * the mutex serializes only diagnostic bitmap updates. */
+static void t153_note_seam_destination(SubdivCCG &ccg,
+                                       const int index,
+                                       const float3 &before,
+                                       const float before_mask)
+{
+  const float3 &after = ccg.positions[index];
+  bool position_changed = false;
+  for (int axis = 0; axis < 3; ++axis) {
+    position_changed |= std::memcmp(&before[axis], &after[axis], sizeof(float)) != 0;
+  }
+  const bool mask_changed = !ccg.masks.is_empty() &&
+      std::memcmp(&before_mask, &ccg.masks[index], sizeof(float)) != 0;
+  if (!position_changed && !mask_changed) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+  ccg.sculpt_journal_baseline.note_seam_write(uint64_t(index), position_changed, mask_changed);
+}
+
 static void average_grid_element(SubdivCCG &subdiv_ccg,
                                  const int grid_element_a,
                                  const int grid_element_b)
 {
+  const bool trace = bke::multires_journal::seam_trace_enabled();
+  float3 before_a, before_b;
+  float mask_a = 0.0f, mask_b = 0.0f;
+  if (trace) {
+    before_a = subdiv_ccg.positions[grid_element_a];
+    before_b = subdiv_ccg.positions[grid_element_b];
+    if (!subdiv_ccg.masks.is_empty()) {
+      mask_a = subdiv_ccg.masks[grid_element_a];
+      mask_b = subdiv_ccg.masks[grid_element_b];
+    }
+  }
   average_grid_element_value_v3(subdiv_ccg.positions[grid_element_a],
                                 subdiv_ccg.positions[grid_element_b]);
   if (!subdiv_ccg.normals.is_empty()) {
@@ -1367,6 +1401,10 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
     float mask = (subdiv_ccg.masks[grid_element_a] + subdiv_ccg.masks[grid_element_b]) * 0.5f;
     subdiv_ccg.masks[grid_element_a] = mask;
     subdiv_ccg.masks[grid_element_b] = mask;
+  }
+  if (trace) {
+    t153_note_seam_destination(subdiv_ccg, grid_element_a, before_a, mask_a);
+    t153_note_seam_destination(subdiv_ccg, grid_element_b, before_b, mask_b);
   }
 }
 
@@ -1408,12 +1446,24 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
                                      const int destination,
                                      const GridElementAccumulator &accumulator)
 {
+  const bool trace = bke::multires_journal::seam_trace_enabled();
+  float3 before;
+  float before_mask = 0.0f;
+  if (trace) {
+    before = subdiv_ccg.positions[destination];
+    if (!subdiv_ccg.masks.is_empty()) {
+      before_mask = subdiv_ccg.masks[destination];
+    }
+  }
   subdiv_ccg.positions[destination] = accumulator.co;
   if (!subdiv_ccg.normals.is_empty()) {
     subdiv_ccg.normals[destination] = accumulator.no;
   }
   if (!subdiv_ccg.masks.is_empty()) {
     subdiv_ccg.masks[destination] = accumulator.mask;
+  }
+  if (trace) {
+    t153_note_seam_destination(subdiv_ccg, destination, before, before_mask);
   }
 }
 
