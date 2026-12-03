@@ -9,6 +9,7 @@
 #pragma once
 
 #include <mutex>
+#include <cstdint>
 
 #include <memory>
 
@@ -168,6 +169,20 @@ struct SubdivCCG : NonCopyable {
   BitVector<> sculpt_dirty_position_sample_flags;
   /* Failed experimental seam footprint must force full domain publication. */
   bool sculpt_seam_footprint_invalid = false;
+
+  /* T153.3C: diagnostic incidence index, owned by this CCG (never by a global
+   * pointer map). Reuse additionally requires the same owner/view and exact
+   * coarse corner topology. Only the quiescent Shadow planner consumes it. */
+  struct SculptRegionIndex {
+    uint64_t owner = 0, view = 0;
+    const Mesh *mesh = nullptr;
+    const bke::subdiv::Subdiv *subdiv = nullptr;
+    int level = -1, side = 0, grids = 0, edges = 0, verts = 0;
+    Array<int> grid_face, grid_edge, grid_vertex;
+    Array<int> corner_edges, corner_verts;
+  };
+  std::mutex sculpt_region_index_mutex;
+  std::unique_ptr<SculptRegionIndex> sculpt_region_index;
   /**
    * Positions represent limit surface, with displacement applied. The vertices in each grid are
    * stored in contiguous chunks of size #grid_area in the same order.
