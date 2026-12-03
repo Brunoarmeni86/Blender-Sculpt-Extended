@@ -220,6 +220,22 @@ def audit04_check_savefault(fault,control):
         "[AUDIT04_FLUSH_REFUSAL]" in l for l in fault),retry=after)
 
 
+def audit04_check_undofault(lines):
+    probes=audit04_records(lines,"AUDIT04_UNDO_REFUSAL_PROBE")
+    refusals=audit04_records(lines,"AUDIT04_UNDO_REFUSED")
+    require(len(probes)==1 and probes[0].get("result")=="PASS" and
+            probes[0].get("same_stack")=="1" and probes[0].get("pending")=="1",
+            "missing exact native Undo refusal evidence")
+    require(any(p.get("phase")=="preflight" for p in refusals),
+            "MemFile refusal did not occur at preflight")
+    require(any("[AUDIT04_FLUSH_REFUSAL]" in l for l in lines),
+            "missing injected flush refusal")
+    before=audit04_fingerprint(lines,"undofault_before",pending=1,include_surface=True)
+    after=audit04_fingerprint(lines,"undofault_after",pending=1,include_surface=True)
+    require(before==after,"Undo refusal changed pending/persistent fingerprint")
+    return dict(result="PASS_DIAGNOSTIC",redo_present=probes[0].get("redo_present"),
+                entries=probes[0].get("entries"),fingerprint=after)
+
 def audit04_gate(raw,reports):
     identity=json.loads((reports/"identity.json").read_text(encoding="utf-8-sig"))
     status=json.loads((reports/"phase_status.json").read_text(encoding="utf-8-sig"))
@@ -283,6 +299,8 @@ def audit04_gate(raw,reports):
                         b"AUDIT04 disposable existing target","refused existing file overwritten")
                 exact(compare(raw/"SAVEFAULT/SAVEFAULT_AFTER_RETRY.mrgeo",
                               raw/"SAVEFAULT_CONTROL/SAVEFAULT_AFTER_RETRY.mrgeo"))
+            elif module=="undofault":
+                report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
             elif module=="repeat":
                 for key in ("repeat_serial_base","repeat_serial_geometry",
                             "repeat_ordered_base","repeat_ordered_geometry"):
@@ -368,6 +386,25 @@ class TestSurface(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit04_check_savefault(fault[:-1]+[row("savefault_after_retry",0,"a")],
                                     [before,row("savefault_after_retry",0,"a")])
+    def test_undofault_gate(self):
+        def row(label):
+            keys=("native_words","cage_hash","metadata_hash","mask_base_hash",
+                  "mask_master_hash","mask_live_hash","visibility_base_hash",
+                  "visibility_master_hash","sculpt","top","verts","corners","layers",
+                  "surface_hash","native_hash")
+            data=dict.fromkeys(keys,1)
+            data.update(label=label,pending_coords=1,native_available=1,
+                        invalid=0,mask_dirty=0,surface_read=1)
+            return "[MULTIRES_BASE_AUDIT] "+json.dumps(data)
+        lines=[row("undofault_before"),"[AUDIT04_FLUSH_REFUSAL] pending_retained=1",
+               "[AUDIT04_UNDO_REFUSED] phase=preflight",
+               "[AUDIT04_UNDO_REFUSAL_PROBE] result=PASS same_stack=1 pending=1 redo_present=0 entries=4",
+               row("undofault_after")]
+        self.assertEqual(audit04_check_undofault(lines)["result"],"PASS_DIAGNOSTIC")
+        with self.assertRaises(ValueError):
+            audit04_check_undofault([l.replace("same_stack=1","same_stack=0") for l in lines])
+        with self.assertRaises(ValueError):
+            audit04_check_undofault([l.replace("phase=preflight","phase=encode") for l in lines])
     def test_invalid(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"a";b=Path(root)/"b"
