@@ -2943,13 +2943,14 @@ static bool multires_journal_storage_fingerprints(
 /* T153.2: stage complete selected grids, inspect changed tangent boundary
  * slots, and expand their native seam groups. No writable CustomData access.
  * Round/visit/payload limits are conservative refusal, never partial approval. */
-static bool multires_journal_plan_shadow(Mesh &mesh,
+static bool multires_journal_plan_shadow_impl(Mesh &mesh,
                                          SubdivCCG &ccg,
                                          const int level,
                                          const Span<int> direct,
                                          Vector<int> &r_grids,
                                          std::unique_ptr<float3[]> &r_stage,
-                                         int64_t &r_count)
+                                         int64_t &r_count,
+                                         bool indexed)
 {
   using namespace bke::multires_journal;
   r_grids.clear();
@@ -2992,6 +2993,100 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
     if (!mdisps[g].disps || mdisps[g].level != level || mdisps[g].totdisp != ccg.grid_area) {
       return reject("storage_layout");
     }
+  }
+  /* Per-call coarse incidence index. Validate every stored coordinate before
+   * trusting the two grid IDs of each edge row. No view-lifetime cache yet.
+   * Each corner owns two coarse edges and one coarse vertex. */
+  Array<int> grid_face, grid_edge, grid_vertex;
+  if (indexed) {
+    constexpr int64_t index_budget = int64_t(16) * 1024 * 1024;
+    if (int64_t(ccg.grids_num) * 4 * sizeof(int) +
+            mesh.faces().size() + int64_t(mesh.edges_num) + mesh.verts_num >
+        index_budget) {
+      return reject("index_budget");
+    }
+    grid_face = Array<int>(ccg.grids_num, -1);
+    grid_edge = Array<int>(int64_t(ccg.grids_num) * 2, -1);
+    grid_vertex = Array<int>(ccg.grids_num, -1);
+    for (const int face : ccg.faces.index_range()) {
+      for (const int g : ccg.faces[face]) {
+        if (grid_face[g] != -1) {
+          return reject("index_face_duplicate");
+        }
+        grid_face[g] = face;
+      }
+    }
+    const auto add_edge = [&](int g, int edge) {
+      int &a = grid_edge[int64_t(g) * 2];
+      int &b = grid_edge[int64_t(g) * 2 + 1];
+      if (a == edge || b == edge) {
+        return false;
+      }
+      if (a == -1) {
+        a = edge;
+        return true;
+      }
+      if (b == -1) {
+        b = edge;
+        return true;
+      }
+      return false;
+    };
+    uint64_t index_slots = 0;
+    for (const int edge_i : ccg.adjacent_edges.index_range()) {
+      const auto &edge = ccg.adjacent_edges[edge_i];
+      if (edge.boundary_coords.size() > RegionClosure::max_members) {
+        return reject("index_edge_members");
+      }
+      for (const auto &row : edge.boundary_coords) {
+        if (row.size() != 2 * side ||
+            uint64_t(row.size()) > RegionClosure::visit_limit - index_slots) {
+          return reject("index_edge_layout_or_budget");
+        }
+        index_slots += row.size();
+        const int a = row[0].grid_index, b = row[side].grid_index;
+        if (a < 0 || b < 0 || a >= ccg.grids_num || b >= ccg.grids_num || a == b ||
+            grid_face[a] < 0 || grid_face[a] != grid_face[b] ||
+            !add_edge(a, edge_i) || !add_edge(b, edge_i)) {
+          return reject("index_edge_incidence");
+        }
+        /* Match the exact native edge construction, including orientation. */
+        const bool flipped = row[0].y == side - 1 && row[side - 1].x == 0;
+        for (int k = 0; k < side; ++k) {
+          const auto &p = row[k];
+          const auto &q = row[side + k];
+          const bool layout = flipped ?
+              (p.x == side - k - 1 && p.y == side - 1 && q.x == side - 1 && q.y == k) :
+              (p.x == side - 1 && p.y == side - k - 1 && q.x == k && q.y == side - 1);
+          if (!layout || p.grid_index != a || q.grid_index != b) {
+            return reject("index_edge_coordinates");
+          }
+        }
+      }
+    }
+    for (const int vertex_i : ccg.adjacent_verts.index_range()) {
+      const auto &vertex = ccg.adjacent_verts[vertex_i];
+      if (vertex.corner_coords.size() > RegionClosure::max_members ||
+          uint64_t(vertex.corner_coords.size()) > RegionClosure::visit_limit - index_slots) {
+        return reject("index_vertex_members");
+      }
+      index_slots += vertex.corner_coords.size();
+      for (const SubdivCCGCoord &p : vertex.corner_coords) {
+        if (p.grid_index < 0 || p.grid_index >= ccg.grids_num ||
+            p.x != side - 1 || p.y != side - 1 || grid_vertex[p.grid_index] != -1) {
+          return reject("index_vertex_coordinates");
+        }
+        grid_vertex[p.grid_index] = vertex_i;
+      }
+    }
+    for (int g = 0; g < ccg.grids_num; ++g) {
+      if (grid_face[g] < 0 || grid_vertex[g] < 0 ||
+          grid_edge[int64_t(g) * 2] < 0 || grid_edge[int64_t(g) * 2 + 1] < 0) {
+        return reject("index_missing_incidence");
+      }
+    }
+    std::printf("[T1533_INDEX] result=BUILT grids=%d slots=%llu authority=0\n",
+                ccg.grids_num, static_cast<unsigned long long>(index_slots));
   }
   for (const int g : direct) {
     if (!plan.seed(g)) {
@@ -3042,7 +3137,22 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
       }
       return plan.group(slots.data(), int(n), inspect);
     };
+    BitVector<> selected_faces, selected_edges, selected_vertices;
+    if (indexed) {
+      selected_faces.resize(ccg.faces.size(), false);
+      selected_edges.resize(ccg.adjacent_edges.size(), false);
+      selected_vertices.resize(ccg.adjacent_verts.size(), false);
+      for (const int g : grids) {
+        selected_faces[grid_face[g]].set();
+        selected_edges[grid_edge[int64_t(g) * 2]].set();
+        selected_edges[grid_edge[int64_t(g) * 2 + 1]].set();
+        selected_vertices[grid_vertex[g]].set();
+      }
+    }
     for (const int face : ccg.faces.index_range()) {
+      if (indexed && !selected_faces[face]) {
+        continue;
+      }
       const IndexRange face_grids = ccg.faces[face];
       int prev = int(face_grids.one_after_last() - 1);
       for (const int g : face_grids) {
@@ -3059,7 +3169,11 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
         return reject(plan.valid() ? "face_center" : plan.reason());
       }
     }
-    for (const SubdivCCGAdjacentEdge &edge : ccg.adjacent_edges) {
+    for (const int edge_i : ccg.adjacent_edges.index_range()) {
+      if (indexed && !selected_edges[edge_i]) {
+        continue;
+      }
+      const auto &edge = ccg.adjacent_edges[edge_i];
       const int64_t n = edge.boundary_coords.size();
       for (const auto &row : edge.boundary_coords) {
         if (row.size() != 2 * side) {
@@ -3075,7 +3189,11 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
         }
       }
     }
-    for (const SubdivCCGAdjacentVertex &vertex : ccg.adjacent_verts) {
+    for (const int vertex_i : ccg.adjacent_verts.index_range()) {
+      if (indexed && !selected_vertices[vertex_i]) {
+        continue;
+      }
+      const auto &vertex = ccg.adjacent_verts[vertex_i];
       if (!group(vertex.corner_coords.size(), [&](int j) { return vertex.corner_coords[j]; })) {
         return reject(plan.valid() ? "vertex_group" : plan.reason());
       }
@@ -3088,16 +3206,76 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
       r_count = count;
       r_stage = std::move(staged);
       std::printf("[T1532_PLAN] result=CANDIDATE direct=%lld selected=%lld rounds=%d "
-                  "visits=%llu payload_bytes=%llu coverage=unverified authority=0\n",
+                  "visits=%llu payload_bytes=%llu indexed=%d coverage=unverified authority=0\n",
                   static_cast<long long>(direct.size()), static_cast<long long>(grids.size()),
                   rounds, static_cast<unsigned long long>(plan.visits()),
-                  static_cast<unsigned long long>(count) * sizeof(float3));
+                  static_cast<unsigned long long>(count) * sizeof(float3), int(indexed));
       std::fflush(stdout);
       return true;
     }
   }
   rounds = RegionClosure::max_rounds;
   return reject("round_budget");
+}
+
+static bool multires_journal_plan_shadow(Mesh &mesh,
+                                         SubdivCCG &ccg,
+                                         const int level,
+                                         const Span<int> direct,
+                                         Vector<int> &r_grids,
+                                         std::unique_ptr<float3[]> &r_stage,
+                                         int64_t &r_count)
+{
+  const auto enabled = [](const char *name) {
+    const char *v = BLI_getenv(name);
+    return v && std::strcmp(v, "1") == 0;
+  };
+  const bool indexed = enabled("BLENDER_MULTIRES_REGION_INDEX_T1533");
+  const bool audit = indexed && enabled("BLENDER_MULTIRES_REGION_INDEX_AUDIT_T1533");
+  const bool ok = multires_journal_plan_shadow_impl(
+      mesh, ccg, level, direct, r_grids, r_stage, r_count, indexed);
+  if (!audit) {
+    return ok;
+  }
+  Vector<int> reference_grids;
+  std::unique_ptr<float3[]> reference_stage;
+  int64_t reference_count = 0;
+  const bool ref_ok = multires_journal_plan_shadow_impl(
+      mesh, ccg, level, direct, reference_grids, reference_stage, reference_count, false);
+  bool match = ok && ref_ok && r_count == reference_count &&
+               r_grids.size() == reference_grids.size();
+  if (match) {
+    Array<int> reference_index(ccg.grids_num, -1);
+    for (const int i : reference_grids.index_range()) {
+      reference_index[reference_grids[i]] = i;
+    }
+    for (const int i : r_grids.index_range()) {
+      const int j = reference_index[r_grids[i]];
+      if (j < 0) {
+        match = false;
+        break;
+      }
+      for (int k = 0; k < ccg.grid_area && match; ++k) {
+        const float3 &a = r_stage[int64_t(i) * ccg.grid_area + k];
+        const float3 &b = reference_stage[int64_t(j) * ccg.grid_area + k];
+        for (int axis = 0; axis < 3; ++axis) {
+          match &= std::memcmp(&a[axis], &b[axis], sizeof(float)) == 0;
+        }
+      }
+    }
+  }
+  std::printf("[T1533_INDEX_AUDIT] result=%s indexed_ok=%d reference_ok=%d "
+              "indexed_grids=%lld reference_grids=%lld authority=0\n",
+              match ? "MATCH" : (!ok && !ref_ok) ? "BOTH_REFUSED" : "MISMATCH",
+              int(ok), int(ref_ok), static_cast<long long>(r_grids.size()),
+              static_cast<long long>(reference_grids.size()));
+  std::fflush(stdout);
+  if (!match) {
+    r_grids.clear();
+    r_stage.reset();
+    r_count = 0;
+  }
+  return match;
 }
 
 static void multires_journal_compare_native_stage(const Mesh &mesh,
