@@ -75,4 +75,29 @@ inline int seam_sample_grid(int64_t index, int grids, int area, int64_t count)
   return int(index / area);
 }
 
+/* A destination can belong to a node outside the initial brush mask.
+ * Mapping is independent of brush candidates; reject missing/invalid owners. */
+template<typename Owner, typename Mark>
+bool seam_sample_nodes(const std::vector<int> &ids,
+                       int grids,
+                       int area,
+                       int64_t count,
+                       int64_t nodes,
+                       const Owner &owner,
+                       const Mark &mark)
+{
+  for (const int sample : ids) {
+    const int grid = seam_sample_grid(sample, grids, area, count);
+    if (grid < 0) {
+      return false;
+    }
+    const int node = owner(grid);
+    if (node < 0 || node >= nodes) {
+      return false;
+    }
+    mark(node);
+  }
+  return true;
+}
+
 }  // namespace blender::bke::multires_journal
