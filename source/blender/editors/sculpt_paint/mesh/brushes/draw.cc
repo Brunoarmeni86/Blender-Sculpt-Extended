@@ -4,6 +4,11 @@
 
 #include "editors/sculpt_paint/mesh/brushes/brushes.hh"
 
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
 #include "DNA_brush_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_object_types.h"
@@ -92,8 +97,44 @@ static void calc_grids(const Depsgraph &depsgraph,
   const MutableSpan<float3> translations = tls.translations;
   translations_from_offset_and_factors(offset, tls.factors, translations);
 
+  const char *trace = std::getenv("BLENDER_SCULPT_INFLUENCE_AUDIT03");
+  const bool audit = trace && trace[0] == '1' && trace[1] == '\0' &&
+                     brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW;
+  const auto nonzero = [&]() {
+    int64_t n = 0;
+    if (audit) {
+      for (const float3 &v : translations) {
+        n += std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) &&
+             (v[0] != 0.0f || v[1] != 0.0f || v[2] != 0.0f);
+      }
+    }
+    return n;
+  };
+  const int64_t before_clip = nonzero();
   clip_and_lock_translations(sd, ss, positions, translations);
+  const int64_t after_clip = nonzero();
   apply_translations(translations, grids, subdiv_ccg);
+  if (audit) {
+    int64_t changed = 0, nonfinite = 0;
+    for (const int64_t i : positions.index_range()) {
+      const int g = grids[i / subdiv_ccg.grid_area];
+      const int64_t slot = int64_t(g) * subdiv_ccg.grid_area + i % subdiv_ccg.grid_area;
+      const float3 &a = positions[i], &b = subdiv_ccg.positions[slot];
+      bool differs = false, finite = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        differs |= std::memcmp(&a[axis], &b[axis], sizeof(float)) != 0;
+        finite &= std::isfinite(a[axis]) && std::isfinite(b[axis]);
+      }
+      changed += differs;
+      nonfinite += !finite;
+    }
+    std::printf("[AUDIT03_TRANSLATIONS] dab=%d mirror=%d grid=%d "
+                "before_clip=%lld after_clip=%lld actual_changed=%lld nonfinite=%lld\n",
+                int(ss.cache->iteration_count), int(ss.cache->mirror_symmetry_pass),
+                grids.is_empty() ? -1 : grids.first(),
+                static_cast<long long>(before_clip), static_cast<long long>(after_clip),
+                static_cast<long long>(changed), static_cast<long long>(nonfinite));
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -247,6 +288,17 @@ void do_draw_brush(const Depsgraph &depsgraph,
   const float3 offset = effective_normal * ss.cache->radius * ss.cache->scale *
                         ss.cache->bstrength;
 
+  const char *trace = std::getenv("BLENDER_SCULPT_INFLUENCE_AUDIT03");
+  if (trace && trace[0] == '1' && trace[1] == '\0' && ss.subdiv_ccg) {
+    const auto &c = *ss.cache;
+    std::printf("[AUDIT03_DRAW] dab=%d mirror=%d nodes=%lld radius=%.9g strength=%.9g "
+                "location=%.9g,%.9g,%.9g normal=%.9g,%.9g,%.9g offset=%.9g,%.9g,%.9g\n",
+                int(c.iteration_count), int(c.mirror_symmetry_pass),
+                static_cast<long long>(node_mask.size()), double(c.radius), double(c.bstrength),
+                double(c.location_symm[0]), double(c.location_symm[1]), double(c.location_symm[2]),
+                double(effective_normal[0]), double(effective_normal[1]), double(effective_normal[2]),
+                double(offset[0]), double(offset[1]), double(offset[2]));
+  }
   offset_positions(depsgraph, sd, object, offset, node_mask, OffsetBrushKind::Draw);
 }
 
