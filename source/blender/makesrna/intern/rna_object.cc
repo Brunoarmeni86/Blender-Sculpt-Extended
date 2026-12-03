@@ -600,7 +600,11 @@ static void rna_Object_data_set(PointerRNA *ptr, PointerRNA value, ReportList *r
     }
   }
   else if (ob->type == OB_MESH) {
-    BKE_mesh_assign_object(G_MAIN, ob, reinterpret_cast<Mesh *>(id));
+    if (!BKE_mesh_assign_object(G_MAIN, ob, reinterpret_cast<Mesh *>(id))) {
+      BKE_report(reports, RPT_ERROR,
+                 "Cannot replace mesh: Multires sculpt publication failed");
+      return;
+    }
   }
   else {
     if (ob->data) {
