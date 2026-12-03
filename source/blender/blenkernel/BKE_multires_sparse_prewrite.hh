@@ -21,6 +21,23 @@ namespace blender::bke::multires_journal {
 enum class PrewriteState { Idle, Armed, Invalid };
 enum class PrewriteFailure { None, Scope, Layout, Budget, Allocation, UnknownWriter, Nonfinite };
 enum class PrewriteResult { Captured, AlreadyCaptured, Refused };
+
+/* AUDIT04: a PBVH subset test and two agreeing journals are not independent
+ * proof. Until an active-layer-specific proof is implemented, the native
+ * caller supplies false. Legacy control is explicitly diagnostic only. */
+enum class LayerLocalRoute { Full, Verified, LegacyControl };
+inline LayerLocalRoute layer_local_route(bool local_enabled,
+                                         bool independent_layer_proof,
+                                         bool legacy_control)
+{
+  if (!local_enabled) {
+    return LayerLocalRoute::Full;
+  }
+  if (independent_layer_proof) {
+    return LayerLocalRoute::Verified;
+  }
+  return legacy_control ? LayerLocalRoute::LegacyControl : LayerLocalRoute::Full;
+}
 using PrewritePosition = std::array<float, 3>;
 static_assert(sizeof(PrewritePosition) == 3 * sizeof(float));
 
