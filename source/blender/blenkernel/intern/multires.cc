@@ -4005,6 +4005,14 @@ static bool t1534_verify_reference(Mesh &mesh, MultiresModifierData &mmd,
                                   SubdivCCG &ccg, Span<int> grids, Span<float3> stage)
 {
   const double start = BLI_time_now_seconds();
+  /* Extra detached storage is bounded independently of evaluator/baseline
+   * buffers. This is a modeled allocation, not a process RSS guarantee. */
+  constexpr uint64_t reference_budget = uint64_t(384) * 1024 * 1024;
+  if (ccg.grids_num <= 0 || ccg.grid_area <= 0 ||
+      uint64_t(ccg.grids_num) * uint64_t(ccg.grid_area) >
+          reference_budget / sizeof(float[3])) {
+    return false;
+  }
   Mesh *reference = BKE_mesh_copy_for_eval(mesh);
   if (!reference) {
     return false;
@@ -4076,7 +4084,8 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   if (!layer.valid || !layer.unique) {
     return refuse("shared_or_invalid_storage");
   }
-  if (!allowed || grids.is_empty() || stage.is_empty() || ss.subdiv_ccg != &ccg ||
+  if (!allowed || !baseline_enabled() || grids.is_empty() || stage.is_empty() ||
+      ss.subdiv_ccg != &ccg ||
       ss.multires_modifier != &mmd || ss.cache || ss.filter_cache || ss.expand_cache ||
       ss.multires_owner.notifications().exhausted ||
       !(ss.multires_owner.key() == bke::multires_owner::Key{
@@ -4453,7 +4462,8 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
         *mesh, *object, *mmd, ss, *ccg,
         keep_view && t1532_geometry_only && !changes.positions_full &&
             !rebuild_audit && !reconstruction && !storage_c.active,
-        stage_grids, Span<float3>(stage.get(), stage_count), region_mode);
+        stage_grids, stage ? Span<float3>(stage.get(), stage_count) : Span<float3>(),
+        region_mode);
     if (decision.fatal) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Experimental regional rollback failed; pending data retained");
