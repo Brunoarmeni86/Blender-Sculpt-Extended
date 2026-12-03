@@ -10935,13 +10935,10 @@ void apply_translations(const Span<float3> translations,
   const auto emit_run = [&](const SculptSampleRun run) { exact_dirty_runs.append(run); };
   const bool sparse_shadow = bke::multires_journal::sparse_prewrite_shadow_enabled();
   for (const int i : grids.index_range()) {
-    /* Diagnostic serialization only. Keep the capture and actual write in
-     * the same critical section; no change to default brush arithmetic. */
-    std::unique_lock<std::mutex> prewrite_lock(subdiv_ccg.sculpt_dirty_position_grids_mutex,
-                                               std::defer_lock);
-    if (sparse_shadow) {
-      prewrite_lock.lock();
-    }
+    /* The lease spans capture and all position stores in this grid.
+     * Parallel shadow mode does not hold the global metadata mutex while
+     * applying translations. Legacy/no-shadow paths are preserved. */
+    auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(grids[i], grids[i]);
     const Span<float3> grid_translations = translations.slice(bke::ccg::grid_range(key, i));
     MutableSpan<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grids[i]));
     bool grid_changed = false;
@@ -10950,7 +10947,7 @@ void apply_translations(const Span<float3> translations,
       const float3 delta = grid_translations[offset];
       if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f) {
         if (sparse_shadow && !grid_changed) {
-          subdiv_ccg.sparse_capture_grid_locked(grids[i]);
+          prewrite_lease.capture([&] { subdiv_ccg.sparse_capture_grid_locked(grids[i]); });
         }
         grid_positions[offset] += delta;
         grid_changed = true;
