@@ -80,6 +80,16 @@ static bool memfile_undosys_poll(bContext *C)
   return true;
 }
 
+static bool memfile_undosys_step_preflight(Main *bmain)
+{
+  if (!ED_editors_flush_edits_checked(bmain, false, true).success) {
+    std::printf("[AUDIT04_UNDO_REFUSED] phase=preflight pending_retained=1 authority=0\n");
+    std::fflush(stdout);
+    return false;
+  }
+  return true;
+}
+
 static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
 {
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
@@ -400,6 +410,7 @@ void ED_memfile_undosys_type(UndoType *ut)
   ut->name = "Global Undo";
   ut->poll = memfile_undosys_poll;
   ut->step_encode = memfile_undosys_step_encode;
+  ut->step_encode_preflight = memfile_undosys_step_preflight;
   ut->step_decode = memfile_undosys_step_decode;
   ut->step_free = memfile_undosys_step_free;
 
