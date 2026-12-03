@@ -183,6 +183,22 @@ struct SubdivCCG : NonCopyable {
   };
   std::mutex sculpt_region_index_mutex;
   std::unique_ptr<SculptRegionIndex> sculpt_region_index;
+  /* T153.4: proof belongs to the exact same quiescent baseline interval.
+   * Neither the journal nor an unchanged pointer is sufficient on its own. */
+  mutable uint64_t sculpt_region_covered_window = 0;
+  mutable uint64_t sculpt_region_changed_samples = 0;
+  struct SculptRegionPublication {
+    uint64_t window = 0;
+    uintptr_t layer_data = 0, sharing = 0;
+    int64_t version = 0;
+    const Mesh *mesh = nullptr;
+    const bke::subdiv::Subdiv *subdiv = nullptr;
+    Array<float3> coarse_positions;
+    Array<int2> coarse_edges;
+    Array<int> corner_edges, corner_verts, face_offsets;
+  };
+  std::unique_ptr<SculptRegionPublication> sculpt_region_publication;
+  uint64_t sculpt_region_verified_owner = 0, sculpt_region_verified_view = 0;
   /**
    * Positions represent limit surface, with displacement applied. The vertices in each grid are
    * stored in contiguous chunks of size #grid_area in the same order.
