@@ -3096,6 +3096,7 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
       return true;
     }
   }
+  rounds = RegionClosure::max_rounds;
   return reject("round_budget");
 }
 
