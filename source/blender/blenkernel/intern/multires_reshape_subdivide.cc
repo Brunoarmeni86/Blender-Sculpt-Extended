@@ -57,8 +57,10 @@ static void multires_subdivide_create_object_space_linear_grids(Mesh *mesh)
 void multires_subdivide_create_tangent_displacement_linear_grids(Object *object,
                                                                  MultiresModifierData *mmd)
 {
+  if (!multires_force_sculpt_rebuild(object)) {
+    return;
+  }
   Mesh *coarse_mesh = id_cast<Mesh *>(object->data);
-  multires_force_sculpt_rebuild(object);
 
   MultiresReshapeContext reshape_context;
 
