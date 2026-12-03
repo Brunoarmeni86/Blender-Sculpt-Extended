@@ -3226,24 +3226,32 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
                                          const Span<int> direct,
                                          Vector<int> &r_grids,
                                          std::unique_ptr<float3[]> &r_stage,
-                                         int64_t &r_count)
+                                         int64_t &r_count,
+                                         bool *r_audit_mismatch = nullptr)
 {
+  if (r_audit_mismatch) {
+    *r_audit_mismatch = false;
+  }
   const auto enabled = [](const char *name) {
     const char *v = BLI_getenv(name);
     return v && std::strcmp(v, "1") == 0;
   };
   const bool indexed = enabled("BLENDER_MULTIRES_REGION_INDEX_T1533");
   const bool audit = indexed && enabled("BLENDER_MULTIRES_REGION_INDEX_AUDIT_T1533");
+  const double start = BLI_time_now_seconds();
   const bool ok = multires_journal_plan_shadow_impl(
       mesh, ccg, level, direct, r_grids, r_stage, r_count, indexed);
+  const double indexed_ms = (BLI_time_now_seconds() - start) * 1000.0;
   if (!audit) {
     return ok;
   }
   Vector<int> reference_grids;
   std::unique_ptr<float3[]> reference_stage;
   int64_t reference_count = 0;
+  const double ref_start = BLI_time_now_seconds();
   const bool ref_ok = multires_journal_plan_shadow_impl(
       mesh, ccg, level, direct, reference_grids, reference_stage, reference_count, false);
+  const double reference_ms = (BLI_time_now_seconds() - ref_start) * 1000.0;
   bool match = ok && ref_ok && r_count == reference_count &&
                r_grids.size() == reference_grids.size();
   if (match) {
@@ -3267,10 +3275,14 @@ static bool multires_journal_plan_shadow(Mesh &mesh,
     }
   }
   std::printf("[T1533_INDEX_AUDIT] result=%s indexed_ok=%d reference_ok=%d "
-              "indexed_grids=%lld reference_grids=%lld authority=0\n",
+              "indexed_grids=%lld reference_grids=%lld indexed_ms=%.3f reference_ms=%.3f "
+              "authority=0\n",
               match ? "MATCH" : (!ok && !ref_ok) ? "BOTH_REFUSED" : "MISMATCH",
               int(ok), int(ref_ok), static_cast<long long>(r_grids.size()),
-              static_cast<long long>(reference_grids.size()));
+              static_cast<long long>(reference_grids.size()), indexed_ms, reference_ms);
+  if (r_audit_mismatch) {
+    *r_audit_mismatch = !match && (ok || ref_ok);
+  }
   std::fflush(stdout);
   if (!match) {
     r_grids.clear();
@@ -3303,16 +3315,17 @@ bool multires_region_expansion_probe_t1533(Object &object, int seed_grid, int ex
   int64_t count = 0;
   /* Deliberately omit the other changed grid. This input is not the actual
    * journal, and must never reach the persistent route or ordinary stage. */
+  bool audit_mismatch = false;
   const bool ok = multires_journal_plan_shadow(
-      mesh, ccg, ccg.level, Span<int>(&seed_grid, 1), grids, stage, count);
+      mesh, ccg, ccg.level, Span<int>(&seed_grid, 1), grids, stage, count, &audit_mismatch);
   const bool reached = ok && std::find(grids.begin(), grids.end(), expected_grid) != grids.end();
   std::printf("[T1533_EXPANSION] result=%s seed=%d expected=%d selected=%lld "
               "reached=%d synthetic_underseed=1 authority=0\n",
-              reached ? "EXPANDED" : ok ? "MISMATCH" : "REFUSED",
+              reached ? "EXPANDED" : (ok || audit_mismatch) ? "MISMATCH" : "REFUSED",
               seed_grid, expected_grid, static_cast<long long>(grids.size()), int(reached));
   std::fflush(stdout);
   /* A safe refusal is logged distinctly; never claim it proves expansion. */
-  return !ok || reached;
+  return !audit_mismatch && (!ok || reached);
 }
 
 /* T15.3I-A: prepare exact native payload and exercise a scratch copy.
@@ -3332,8 +3345,8 @@ static void multires_region_payload_probe(const Object &object,
   };
   if (ss.subdiv_ccg != &ccg || ss.multires_modifier != &mmd ||
       ss.multires_owner.epoch() == 0 || ss.multires_owner.view() == 0 ||
-      ss.multires_owner.key() != bke::multires_owner::Key{
-          object.id.session_uid, mesh.id.session_uid, mmd.modifier.persistent_uid} ||
+      !(ss.multires_owner.key() == bke::multires_owner::Key{
+          object.id.session_uid, mesh.id.session_uid, mmd.modifier.persistent_uid}) ||
       ccg.sculpt_seam_footprint_invalid || !ccg.dirty.coords ||
       ccg.dirty.masks || ccg.dirty.hidden) {
     return reject("scope");
