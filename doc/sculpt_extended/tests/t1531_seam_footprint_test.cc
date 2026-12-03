@@ -79,5 +79,23 @@ int main()
       assert(index % 2 == 0);
     }
   }
-  std::puts("T1531_SEAM_FOOTPRINT_REFERENCE_PASS cases=7");
+  {
+    /* The original brush touched node 0. A seam writes grid 2 owned by
+     * node 3: it must not be dropped because it is outside that region. */
+    const int owners[] = {0, 0, 3, 5};
+    bool touched[6] = {};
+    assert(seam_sample_nodes(std::vector<int>{0, 8, 9}, 4, 4, 16, 6,
+                             [&](int g) { return owners[g]; },
+                             [&](int n) { touched[n] = true; }));
+    assert(touched[0] && touched[3] && !touched[5]);
+  }
+  {
+    const int owners[] = {0, -1, 7};
+    auto owner = [&](int g) { return owners[g]; };
+    auto mark = [](int) {};
+    assert(!seam_sample_nodes(std::vector<int>{4}, 3, 4, 12, 4, owner, mark));
+    assert(!seam_sample_nodes(std::vector<int>{8}, 3, 4, 12, 4, owner, mark));
+    assert(!seam_sample_nodes(std::vector<int>{12}, 3, 4, 12, 4, owner, mark));
+  }
+  std::puts("T1531_SEAM_FOOTPRINT_REFERENCE_PASS cases=9");
 }
