@@ -44,5 +44,18 @@ int main()
   assert(std::strcmp(p.reason(), "payload_budget") == 0);
   assert(p.prepare(3, 2, 4, grids, 2, 8, desc, read));
   assert(std::memcmp(p.copy_to_scratch().get(), staged, sizeof(staged)) == 0);
-  std::puts("T1533_REGION_PAYLOAD_REFERENCE_PASS cases=9");
+  GridTriple destinations[3][4] = {};
+  destinations[1][0][0] = 123.0f;
+  assert(p.scatter_to_scratch([&](int g) { return destinations[g]; }));
+  assert(std::memcmp(destinations[2], staged, 4 * sizeof(GridTriple)) == 0);
+  assert(std::memcmp(destinations[0], staged + 4, 4 * sizeof(GridTriple)) == 0);
+  assert(destinations[1][0][0] == 123.0f);
+  GridTriple failed[3][4] = {};
+  assert(!p.scatter_to_scratch([&](int) { return failed[0]; }));
+  assert(failed[0][0][0] == 0.0f);
+  assert(!p.scatter_to_scratch([&](int g) -> GridTriple * {
+    return g == 0 ? nullptr : failed[g];
+  }));
+  assert(failed[2][0][0] == 0.0f);
+  std::puts("T1533_REGION_PAYLOAD_REFERENCE_PASS cases=12");
 }
