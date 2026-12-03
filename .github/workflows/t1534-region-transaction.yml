@@ -5,6 +5,7 @@ on:
     branches:
       - experiment/polypaint-compute-performance-v01
       - experiment/t1534-t1537-transaction
+      - audit/t1534-t1537-fix02
     paths:
       - 'source/blender/blenkernel/BKE_multires_region_transaction.hh'
       - 'source/blender/blenkernel/BKE_multires_region_payload.hh'
@@ -15,6 +16,9 @@ on:
       - 'doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py'
       - 'doc/sculpt_extended/tests/run_t1534_t1537_campaign.ps1'
       - 'doc/sculpt_extended/tests/v17_dense_mask_probe.py'
+      - 'doc/sculpt_extended/tests/run_t1534_t1537_fix02.ps1'
+      - 'doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py'
+      - 'doc/sculpt_extended/AUDIT02_T1534_T1537_FIX02.md'
       - 'doc/sculpt_extended/T1534_T1537_REGION_TRANSACTION_CAMPAIGN.md'
       - '.github/workflows/t1534-region-transaction.yml'
   workflow_dispatch:
@@ -34,6 +38,7 @@ jobs:
       - name: Evidence validator
         run: |
           python3 doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
+          python3 doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py --self-test
           python3 -m py_compile doc/sculpt_extended/tests/v17_dense_mask_probe.py
       - name: Parse PowerShell campaign launcher
         shell: pwsh
@@ -44,3 +49,12 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; exit 1 }
           Write-Host 'T1534_T1537_POWERSHELL_PARSE_PASS'
+      - name: Parse FIX02 modular launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t1534_t1537_fix02.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; exit 1 }
+          Write-Host 'T1534_T1537_FIX02_POWERSHELL_PARSE_PASS'
