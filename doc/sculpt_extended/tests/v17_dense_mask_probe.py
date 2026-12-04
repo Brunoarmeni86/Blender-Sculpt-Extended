@@ -1210,6 +1210,15 @@ def main():
                         if recovery_control and label == recovery_case:
                             recovery_master("MASTER_CONTROL_AFTER")
                             audit03_dump("RECOVERY_CONTROL_SURFACE")
+                            if os.environ.get("BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE") == "1":
+                                template = Path(os.environ["T153_AUDIT03_RAW_DIR"])/"recovery-template.blend"
+                                if template.exists() or template.resolve() == Path(bpy.data.filepath).resolve():
+                                    raise RuntimeError("Refuse to overwrite recovery template")
+                                finished(bpy.ops.wm.save_as_mainfile(filepath=str(template),copy=True,
+                                           check_existing=False), "recovery clean template")
+                                fingerprint("recovery_template_saved")
+                                equal(after, snapshot("RECOVERY_TEMPLATE_SAVED"), keys)
+                                print("RECOVERY_EVALUATOR_TEMPLATE_COMPLETE", str(template), flush=True)
                             print("RECOVERY_CONTROL_COMPLETE", label, flush=True)
                             sys.stderr.flush()
                             sys.stdout.flush()

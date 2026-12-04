@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Fresh evaluator test after verified detached replay. Never saves a blend."""
+import bpy
+import hashlib
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+from audit03_surface_compare import compare
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run():
+    try:
+        if os.environ.get("BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE") != "1":
+            raise RuntimeError("Explicit disposable evaluator fixture required")
+        root = Path(os.environ["T1539_RECOVERY_EVALUATOR_CAMPAIGN"]).resolve()
+        gate = json.loads((root/"reports/AUDIT04_VALIDATION.json").read_text(encoding="utf-8-sig"))
+        recovery = gate["phases"]["RECOVERY_FATAL"]
+        replay = recovery["detached_replay"]
+        if recovery["result"] != "PASS_DIAGNOSTIC" or replay["result"] != "PASS_DETACHED_REPLAY":
+            raise RuntimeError("No verified detached replay")
+        raw = Path(os.environ["T1539_RECOVERY_EVALUATOR_RAW"]).resolve()
+        template = raw/"RECOVERY_CONTROL/recovery-template.blend"
+        candidate = raw/"RECOVERY_FATAL/detached-replay/candidate.mdm"
+        if Path(bpy.data.filepath).resolve() != template or sha(candidate) != replay["candidate_sha256"]:
+            raise RuntimeError("Template or candidate identity mismatch")
+        if bpy.context.mode != "OBJECT":
+            if bpy.ops.object.mode_set(mode="OBJECT") != {"FINISHED"}:
+                raise RuntimeError("Cannot enter Object mode on disposable template")
+        out = raw/"RECOVERY_EVALUATOR"
+        out.mkdir(exist_ok=False)
+        reference, recovered = out/"reference.mrgeo", out/"recovered.mrgeo"
+        result = bpy.ops.sculpt.multires_base_fingerprint(
+            label="detached_evaluator", recovery_evaluator_input=str(candidate),
+            recovery_evaluator_reference=str(reference), recovery_evaluator_candidate=str(recovered))
+        if result != {"FINISHED"}:
+            raise RuntimeError("Detached evaluator refused")
+        metrics = compare(reference,recovered)
+        if not metrics["exact_geometry"] or not metrics["exact_protection"]:
+            raise RuntimeError("Fresh evaluator coordinate/mask mismatch")
+        report = {"result":"PASS_FRESH_EVALUATOR", "metrics":metrics,
+                  "build_hash":bpy.app.build_hash.decode("ascii"),
+                  "candidate_sha256":sha(candidate), "visibility_scope":"not_evaluated",
+                  "native_owner_replaced":False,"recovery_authorized":False,
+                  "production_authority":False}
+        (out/"evaluator.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        print("T1539_RECOVERY_EVALUATOR_COMPLETE",flush=True)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
+
+
+if __name__=="__main__":
+    bpy.app.timers.register(run,first_interval=1.0)

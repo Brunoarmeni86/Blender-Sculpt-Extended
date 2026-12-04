@@ -75,6 +75,7 @@
 #include "BKE_undo_system.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_subdiv.hh"
+#include "BKE_subdiv_eval.hh"
 
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_query.hh"
@@ -480,6 +481,144 @@ static bool recovery_master_dump(const Mesh &mesh,
   return ok && closed == 0;
 }
 
+/* R3 fixture: compare two newly constructed CPU evaluators. The recovered
+ * master is an independently validated MDMSTR01 file, NOT written to Mesh
+ * CustomData. Only read-only topology/mask inputs are borrowed synchronously.
+ * No active CCG/PBVH, depsgraph binding, Undo or persistent storage replaced.
+ * Visibility synchronization belongs to SculptSession, not this CCG builder.
+ */
+static bool recovery_detached_evaluator(const Object &object,
+                                        const Mesh &mesh,
+                                        const MultiresModifierData &mmd,
+                                        const char *input,
+                                        const char *reference_path,
+                                        const char *candidate_path)
+{
+  using namespace bke::subdiv;
+  const uint32_t endian = 1;
+  if (*reinterpret_cast<const unsigned char *>(&endian) != 1 ||
+      object.mode != OB_MODE_OBJECT || object.runtime->sculpt_session ||
+      mesh.key || mesh.id.lib || object.id.lib ||
+      BLI_listbase_count(&object.modifiers) != 1 ||
+      mmd.totlvl != 7 || mmd.sculptlvl != 7 || mesh.corners_num != 6144 ||
+      !mmd.sculpt_layers.is_empty() || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled ||
+      (mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS) ||
+      !input[0] || !reference_path[0] || !candidate_path[0] ||
+      std::strcmp(reference_path, candidate_path) == 0 ||
+      BLI_exists(reference_path) || BLI_exists(candidate_path)) {
+    return false;
+  }
+  constexpr int area = 65 * 65;
+  constexpr int64_t count = int64_t(6144) * area;
+  using Triple = float[3];
+  static_assert(sizeof(Triple) == 12);
+  const auto *master = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!master) {
+    return false;
+  }
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    if (!master[g].disps || master[g].level != 7 || master[g].totdisp != area) {
+      return false;
+    }
+  }
+
+  std::unique_ptr<Triple[]> recovered(new (std::nothrow) Triple[count]);
+  if (!recovered) {
+    return false;
+  }
+  FILE *file = BLI_fopen(input, "rb");
+  if (!file) {
+    return false;
+  }
+  char magic[8];
+  uint64_t header[3];
+  const bool read_ok = std::fread(magic, 1, 8, file) == 8 &&
+      std::memcmp(magic, "MDMSTR01", 8) == 0 &&
+      std::fread(header, sizeof(uint64_t), 3, file) == 3 &&
+      header[0] == 7 && header[1] == 6144 && header[2] == area &&
+      std::fread(recovered.get(), sizeof(Triple), count, file) == size_t(count) &&
+      std::fgetc(file) == EOF && !std::ferror(file);
+  const int closed = std::fclose(file);
+  if (!read_ok || closed != 0) {
+    return false;
+  }
+  std::vector<MDisps> descriptors(mesh.corners_num);
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    Triple *data = recovered.get() + int64_t(g) * area;
+    /* Independent replay gate already compared all master bytes. Check
+     * the reopened template again; fail even for signed-zero mismatch. */
+    if (std::memcmp(data, master[g].disps, size_t(area) * sizeof(Triple)) != 0) {
+      return false;
+    }
+    for (int k = 0; k < area; ++k) {
+      for (int a = 0; a < 3; ++a) {
+        if (!std::isfinite(data[k][a])) {
+          return false;
+        }
+      }
+    }
+    descriptors[g].disps = data;
+    descriptors[g].level = 7;
+    descriptors[g].totdisp = area;
+    descriptors[g].hidden = nullptr;
+  }
+
+  const auto evaluate = [&](bool candidate, const char *path) {
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &mmd);
+    Subdiv *subdiv = new_from_mesh(&settings, &mesh);
+    if (!subdiv) {
+      return false;
+    }
+    if (candidate) {
+      if (!displacement_attach_native_shadow(
+              subdiv, &mesh, &mmd, descriptors.data(), mesh.corners_num)) {
+        free(subdiv);
+        return false;
+      }
+    }
+    else {
+      displacement_attach_from_multires(subdiv, &mesh, &mmd);
+    }
+    if (!eval_begin_from_mesh(subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU)) {
+      free(subdiv);
+      return false;
+    }
+    SubdivCCGMaskEvaluator mask{};
+    const bool has_mask = BKE_subdiv_ccg_mask_init_from_paint(&mask, &mesh);
+    const SubdivToCCGSettings ccg_settings{129, true, has_mask};
+    /* Successfully initialized Subdiv is consumed by BKE_subdiv_to_ccg,
+     * including its internal failure path. Do not double-free. */
+    auto ccg = BKE_subdiv_to_ccg(*subdiv, ccg_settings, mesh, has_mask ? &mask : nullptr);
+    if (has_mask) {
+      mask.free(&mask);
+    }
+    if (!ccg || ccg->level != 7 || ccg->grids_num != 6144 || ccg->grid_area != area ||
+        !ccg->grid_hidden.is_empty()) {
+      return false;
+    }
+    return audit03_surface_dump(*ccg, path);
+  };
+  /* Sequential builds: never retain both dense CCGs simultaneously.
+   * Each is destroyed before descriptors or borrowed mesh can disappear. */
+  if (!evaluate(false, reference_path) || !evaluate(true, candidate_path)) {
+    return false;
+  }
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    if (std::memcmp(master[g].disps, descriptors[g].disps, size_t(area) * sizeof(Triple)) != 0) {
+      return false;
+    }
+  }
+  std::printf("[T1539_RECOVERY_EVALUATOR] result=CAPTURED fresh=2 samples=%lld "
+              "master_unchanged=1 visibility_scope=none authority=0\n",
+              static_cast<long long>(count));
+  std::fflush(stdout);
+  return true;
+}
+
 static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOperator *op)
 {
   Object *object = CTX_data_active_object(C);
@@ -497,6 +636,21 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
   }
   const Mesh &mesh = *id_cast<const Mesh *>(object->data);
   const SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
+  char recovered_path[1024], reference_path[1024], candidate_path[1024];
+  RNA_string_get(op->ptr, "recovery_evaluator_input", recovered_path);
+  RNA_string_get(op->ptr, "recovery_evaluator_reference", reference_path);
+  RNA_string_get(op->ptr, "recovery_evaluator_candidate", candidate_path);
+  if (recovered_path[0] || reference_path[0] || candidate_path[0]) {
+    const char *enabled = std::getenv("BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE");
+    if (!enabled || std::strcmp(enabled, "1") != 0 ||
+        multires_publication_recovery_required(*object) ||
+        !recovery_detached_evaluator(*object, mesh, *mmd, recovered_path,
+                                     reference_path, candidate_path)) {
+      BKE_report(op->reports, RPT_ERROR, "Detached recovery evaluator fixture refused");
+      return OPERATOR_CANCELLED;
+    }
+    return OPERATOR_FINISHED;
+  }
   char dump_path[1024];
   RNA_string_get(op->ptr, "audit03_dump_path", dump_path);
   if (dump_path[0]) {
@@ -734,6 +888,12 @@ static void SCULPT_OT_multires_base_fingerprint(wmOperatorType *ot)
                  "Opt-in test-only read-only binary capture; refuses existing files");
   RNA_def_string(ot->srna, "recovery_master_path", nullptr, 1024, "Recovery Master Path",
                  "Disposable fixture only; exact original displacement capture");
+  RNA_def_string(ot->srna, "recovery_evaluator_input", nullptr, 1024, "Recovered Master",
+                 "Fixture-only validated MDMSTR01 input");
+  RNA_def_string(ot->srna, "recovery_evaluator_reference", nullptr, 1024, "Fresh Reference",
+                 "Fixture-only fresh native CCG capture");
+  RNA_def_string(ot->srna, "recovery_evaluator_candidate", nullptr, 1024, "Fresh Candidate",
+                 "Fixture-only fresh detached CCG capture");
 }
 
 
