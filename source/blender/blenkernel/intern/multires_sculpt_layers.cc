@@ -5413,6 +5413,72 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   const double support_ms = (BLI_time_now_seconds() - support_start) * 1000.0;
 
+  /* Resolve the exact coarse support and PBVH publication footprint before
+   * any evaluator or CCG writes. A nonempty node set alone is not coverage. */
+  const double coverage_start = BLI_time_now_seconds();
+  const OffsetIndices publication_faces = mesh->faces();
+  BitVector<> dirty_grids(ccg->grids_num, false);
+  int previous_face = -1;
+  int64_t grid_cursor = 0;
+  for (const int face : support->dirty_faces) {
+    if (face <= previous_face || face >= publication_faces.size()) {
+      return false;
+    }
+    previous_face = face;
+    for (const int grid : publication_faces[face]) {
+      if (grid < 0 || grid >= ccg->grids_num ||
+          grid_cursor >= support->dirty_grids.size() ||
+          support->dirty_grids[grid_cursor] != grid)
+      {
+        return false;
+      }
+      ++grid_cursor;
+      dirty_grids[grid].set();
+    }
+  }
+  if (grid_cursor == 0 || grid_cursor != support->dirty_grids.size()) {
+    return false;
+  }
+
+  const Span<bke::pbvh::GridsNode> nodes = pbvh->nodes<bke::pbvh::GridsNode>();
+  IndexMaskMemory node_memory;
+  const IndexMask changed_nodes = IndexMask::from_predicate(
+      nodes.index_range(),
+      node_memory,
+      [&](const int node_i) {
+        for (const int grid : nodes[node_i].grids()) {
+          if (grid >= 0 && grid < dirty_grids.size() && dirty_grids[grid]) {
+            return true;
+          }
+        }
+        return false;
+      },
+      exec_mode::grain_size(1));
+  if (changed_nodes.is_empty()) {
+    return false;
+  }
+
+  BitVector<> covered_grids(ccg->grids_num, false);
+  bool valid_nodes = true;
+  changed_nodes.foreach_index([&](const int node_i) {
+    for (const int grid : nodes[node_i].grids()) {
+      if (grid < 0 || grid >= ccg->grids_num) {
+        valid_nodes = false;
+        continue;
+      }
+      covered_grids[grid].set();
+    }
+  });
+  if (!valid_nodes) {
+    return false;
+  }
+  for (const int grid : support->dirty_grids) {
+    if (!covered_grids[grid]) {
+      return false;
+    }
+  }
+  const double coverage_ms = (BLI_time_now_seconds() - coverage_start) * 1000.0;
+
   const double cage_start = BLI_time_now_seconds();
   Array<float3> cage_positions(mesh->verts_num);
   int evaluated_verts = 0;
@@ -5595,32 +5661,6 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   const double pbvh_start = BLI_time_now_seconds();
 
-  BitVector<> dirty_grids(ccg->grids_num, false);
-  for (const int grid : support->dirty_grids) {
-    if (grid >= 0 && grid < ccg->grids_num) {
-      dirty_grids[grid].set();
-    }
-  }
-
-  const Span<bke::pbvh::GridsNode> nodes = pbvh->nodes<bke::pbvh::GridsNode>();
-  IndexMaskMemory node_memory;
-  const IndexMask changed_nodes = IndexMask::from_predicate(
-      nodes.index_range(),
-      node_memory,
-      [&](const int node_i) {
-        for (const int grid : nodes[node_i].grids()) {
-          if (grid >= 0 && grid < dirty_grids.size() && dirty_grids[grid]) {
-            return true;
-          }
-        }
-        return false;
-      },
-      exec_mode::grain_size(1));
-
-  if (changed_nodes.is_empty()) {
-    return false;
-  }
-
   pbvh->tag_positions_changed(changed_nodes);
   pbvh->update_bounds_grids(ccg->positions, ccg->grid_area);
   pbvh->flush_bounds_to_parents();
@@ -5628,7 +5668,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   pbvh->clear_changes();
   ccg->dirty.coords = false;
 
-  const double pbvh_ms = (BLI_time_now_seconds() - pbvh_start) * 1000.0;
+  const double pbvh_ms = coverage_ms + (BLI_time_now_seconds() - pbvh_start) * 1000.0;
   const double total_ms = (BLI_time_now_seconds() - total_start) * 1000.0;
 
   if (shape_key_local_trace_enabled()) {

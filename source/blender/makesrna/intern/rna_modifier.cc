@@ -1859,6 +1859,47 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason = "NO_PBVH_NODES";
     return false;
   }
+  /* Cover every grid in the region, including the seam/normal support ring,
+   * before either direct delta or a fresh regional evaluation can write. */
+  BitVector<> covered_grids(ccg->grids_num, false);
+  bool valid_nodes = true;
+  changed_nodes.foreach_index([&](const int node_i) {
+    for (const int grid : nodes[node_i].grids()) {
+      if (grid < 0 || grid >= ccg->grids_num) {
+        valid_nodes = false;
+        continue;
+      }
+      covered_grids[grid].set();
+    }
+  });
+  if (!valid_nodes) {
+    r_reason = "INVALID_PBVH_GRID";
+    return false;
+  }
+  const auto cover_face = [&](const int face) {
+    for (const int grid : faces[face]) {
+      if (!covered_grids[grid]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (sparse_region) {
+    for (const int face : affected_face_indices) {
+      if (!cover_face(face)) {
+        r_reason = "INCOMPLETE_PBVH_COVERAGE";
+        return false;
+      }
+    }
+  }
+  else {
+    for (const int face : faces.index_range()) {
+      if (affected[face] && !cover_face(face)) {
+        r_reason = "INCOMPLETE_PBVH_COVERAGE";
+        return false;
+      }
+    }
+  }
   r_changed_nodes = int(changed_nodes.size());
 
   IndexMaskMemory face_memory;

@@ -244,6 +244,28 @@ def check_composition_fallback(rna, multi, ccg):
     assert "return false;" not in published, "Local CCG refusal must precede publication"
 
 
+def check_regional_publication_coverage(layers, rna):
+    shape = layers.split("bool shape_key_fast_update(", 1)[1]
+    require_order(shape, "const OffsetIndices publication_faces",
+                  "face <= previous_face", "support->dirty_grids[grid_cursor] != grid",
+                  "grid_cursor != support->dirty_grids.size()",
+                  "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
+                  "BitVector<> covered_grids", "if (!valid_nodes)",
+                  "if (!covered_grids[grid])", "const double cage_start",
+                  "displacement_attach_from_multires(", "setCoarsePositions(",
+                  "BKE_subdiv_ccg_evaluate_faces_existing(", "if (!eval_ok)",
+                  "return false;", "pbvh->tag_positions_changed(changed_nodes)")
+    assert "return false;" not in shape.split("const double ccg_ms =", 1)[1].split(
+        "return true;", 1)[0], "No recoverable refusal after regional coordinates publish"
+    refresh = rna.split("static bool rna_multires_visible_fast_refresh(Object &ob,", 2)[2].split(
+        "static void rna_MultiresSculptLayer_strength_animation_update", 1)[0]
+    require_order(refresh, "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
+                  "BitVector<> covered_grids", "if (!valid_nodes)",
+                  "if (!covered_grids[grid])", "if (sparse_region)",
+                  "if (!cover_face(face))", "if (affected[face] && !cover_face(face))",
+                  "weight_direct_delta(", "BKE_subdiv_ccg_evaluate_faces_existing(")
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -328,6 +350,23 @@ class Contract(unittest.TestCase):
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
                 check_composition_fallback(*case)
+
+    def test_regional_publication_coverage(self):
+        check_regional_publication_coverage(self.layers, self.rna)
+
+    def test_regional_publication_rejects_missing_coverage(self):
+        cases = [
+            (self.layers.replace("support->dirty_grids[grid_cursor] != grid", "false"), self.rna),
+            (self.layers.replace("if (!covered_grids[grid])", "if (false)"), self.rna),
+            (self.layers.replace("const double ccg_ms =", "if (true) { return false; }\n  const double ccg_ms =").replace(
+                "const double pbvh_start = BLI_time_now_seconds();",
+                "const double pbvh_start = BLI_time_now_seconds();\n  return false;"), self.rna),
+            (self.layers, self.rna.replace("if (!cover_face(face))", "if (false)")),
+            (self.layers, self.rna.replace("if (affected[face] && !cover_face(face))", "if (false)")),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
+                check_regional_publication_coverage(*case)
 
     def test_source(self):
         check_remove(self.ed)
