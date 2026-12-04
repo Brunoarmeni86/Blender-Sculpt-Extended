@@ -27,6 +27,10 @@ jobs:
           BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=/tmp/d4-batch.csv timeout 30s /tmp/mutation_batch
           pwsh -NoProfile -File doc/sculpt_extended/tests/validate_t1539_d4_trace.ps1 -SelfTest
           pwsh -NoProfile -File doc/sculpt_extended/tests/validate_t1539_d4_trace.ps1 -Path /tmp/d4-batch.csv
+      - name: Position footprint mismatch preservation
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_position_footprint_guard_test.cc -o /tmp/footprint_guard
+          /tmp/footprint_guard
       - name: Native shadow lease bridge
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_shadow_locks_test.cc -o /tmp/shadow_locks

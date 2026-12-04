@@ -1478,6 +1478,9 @@ static void write_simulation_grids_positions(const CCGKey &key,
     return;
   }
   std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+  if (!subdiv_ccg.sculpt_position_footprint_merge_allowed_locked()) {
+    return;
+  }
   if (subdiv_ccg.sculpt_dirty_position_grid_flags.size() != subdiv_ccg.grids_num) {
     subdiv_ccg.sculpt_dirty_position_grid_flags.reinitialize(subdiv_ccg.grids_num);
     subdiv_ccg.sculpt_dirty_position_grid_flags.fill(false);

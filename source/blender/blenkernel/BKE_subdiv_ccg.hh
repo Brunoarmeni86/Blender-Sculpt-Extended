@@ -30,6 +30,7 @@
 #include "BKE_multires_sparse_prewrite.hh"
 #include "BKE_multires_sparse_shadow_locks.hh"
 #include "BKE_multires_seam_footprint.hh"
+#include "BKE_multires_position_footprint_guard.hh"
 
 namespace blender {
 
@@ -173,8 +174,39 @@ struct SubdivCCG : NonCopyable {
    * actually receive a non-zero translation. Protected by the existing
    * sculpt_dirty_position_grids_mutex. */
   BitVector<> sculpt_dirty_position_sample_flags;
-  /* Failed experimental seam footprint must force full domain publication. */
+  /* Invalid seam or position footprint forces conservative full publication.
+   * Sticky until successful publication consumes the pending journal. */
   bool sculpt_seam_footprint_invalid = false;
+
+  /* E2-01: caller holds sculpt_dirty_position_grids_mutex. Called before
+   * modifying exact journal storage, after native coordinate stores. Retain
+   * old evidence and original snapshots on refusal; invalidate their use as
+   * a regional proof. The outer native writer still tags dirty/PBVH state.
+   * Not a guard on CCG lifetime or the coordinate store itself. */
+  bool sculpt_position_footprint_merge_allowed_locked()
+  {
+    using namespace bke::multires_journal;
+    if (position_footprint_merge(grids_num,
+                                 positions.size(),
+                                 grid_area,
+                                 sculpt_dirty_position_grid_flags.size(),
+                                 sculpt_dirty_position_sample_flags.size(),
+                                 sculpt_dirty_position_grids.size(),
+                                 sculpt_seam_footprint_invalid) != FootprintMerge::PreserveInvalid)
+    {
+      return true;
+    }
+    sculpt_seam_footprint_invalid = true;
+    sculpt_region_covered_window = 0;
+    sculpt_region_changed_samples = 0;
+    if (runtime_enabled()) {
+      sculpt_journal_observation.record(Writer::Untracked);
+    }
+    if (sparse_prewrite_shadow_enabled()) {
+      sculpt_sparse_prewrite.unknown_before_write();
+    }
+    return false;
+  }
 
   /* T153.3C: diagnostic incidence index, owned by this CCG (never by a global
    * pointer map). Reuse additionally requires the same owner/view and exact

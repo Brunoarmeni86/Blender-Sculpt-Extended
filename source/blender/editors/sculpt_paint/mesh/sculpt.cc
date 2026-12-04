@@ -10986,6 +10986,9 @@ void apply_translations(const Span<float3> translations,
   run_builder.finish(emit_run);
   if (!exact_dirty_grids.is_empty()) {
     std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    if (!subdiv_ccg.sculpt_position_footprint_merge_allowed_locked()) {
+      return;
+    }
     if (bke::multires_journal::runtime_enabled()) {
       subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Tracked);
     }

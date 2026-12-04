@@ -2247,6 +2247,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     exact_sample_lock = std::unique_lock<std::mutex>(ccg.sculpt_dirty_position_grids_mutex);
 
     bool journals_match =
+        !ccg.sculpt_seam_footprint_invalid &&
         ccg.sculpt_dirty_position_sample_flags.size() == ccg.positions.size() &&
         ccg.sculpt_dirty_position_grid_flags.size() == ccg.grids_num &&
         ccg.sculpt_dirty_position_grids.size() == grids.size();
