@@ -33,7 +33,7 @@ struct CacheHash {
 };
 enum class CacheStatus {hit,reserved,busy,budget,invalid,stale,published,allocation_failed};
 using TileLease=std::shared_ptr<const std::vector<Surface>>;
-struct Reservation {CacheKey key;U64 serial,bytes,count;};
+struct Reservation {CacheKey key;U64 serial,bytes,count;std::shared_ptr<const int> pool;};
 struct Acquire {CacheStatus status;TileLease lease;std::optional<Reservation> ticket;};
 struct CacheStats {U64 budget,bytes,reserved,slots,hits,misses,evictions,refusals;};
 class TileCache {
@@ -45,6 +45,12 @@ class TileCache {
   };
   mutable std::mutex mutex_;
   U64 budget_,max_slots_,bytes_=0,reserved_=0,serial_=0,hits_=0,misses_=0,evictions_=0,refusals_=0;
+  // One explicitly admitted immutable snapshot per pool. Advancing the
+  // snapshot is a trusted caller operation; native epoch authority remains external.
+  Binding active_;
+  U64 epoch_=1;
+  bool active_valid_=true;
+  const std::shared_ptr<const int> identity_=std::make_shared<const int>(0);
   std::list<CacheKey> lru_; // front most recent
   std::unordered_map<CacheKey,Entry,CacheHash> map_;
   using It=decltype(map_)::iterator;
@@ -79,11 +85,13 @@ class TileCache {
     return true;
   }
   bool matches(It i,const Reservation &r)const{
-    return i!=map_.end() && i->second.loading && i->second.serial==r.serial &&
+    return r.pool==identity_ && i!=map_.end() && i->second.loading && i->second.serial==r.serial &&
       i->second.bytes==r.bytes && i->second.count==r.count;
   }
  public:
-  TileCache(U64 budget,U64 max_slots):budget_(budget),max_slots_(max_slots){}
+  TileCache(U64 budget,U64 max_slots,Binding active):budget_(budget),max_slots_(max_slots),active_(active){
+    if(!active.valid())throw std::invalid_argument("invalid cache snapshot");
+  }
   TileCache(const TileCache &)=delete;
   TileCache &operator=(const TileCache &)=delete;
   Acquire acquire(const CacheKey &key){
@@ -94,6 +102,7 @@ class TileCache {
     U64 count,bytes;
     if(!r || !mul(r->x1-r->x0+1,r->y1-r->y0+1,count) ||
        !mul(count,sizeof(Surface),bytes))return {CacheStatus::invalid,{},{}};
+    if(!active_valid_ || !(key.binding==active_))return {CacheStatus::stale,{},{}};
     collect();
     auto i=map_.find(key);
     if(i!=map_.end()){
@@ -112,7 +121,7 @@ class TileCache {
         map_.emplace(key,Entry{++serial_,bytes,count,true,false,{},lru_.begin()});
       }catch(...){lru_.pop_front();throw;}
       reserved_+=bytes;
-      return {CacheStatus::reserved,{},Reservation{key,serial_,bytes,count}};
+      return {CacheStatus::reserved,{},Reservation{key,serial_,bytes,count,identity_}};
     }catch(const std::bad_alloc &){return {CacheStatus::allocation_failed,{},{}};}
     catch(const std::length_error &){return {CacheStatus::allocation_failed,{},{}};}
   }
@@ -124,7 +133,7 @@ class TileCache {
     auto i=map_.find(r.key);
     if(!matches(i,r))return {CacheStatus::stale,{},{}};
     auto &e=i->second;
-    if(e.retired || !(observed==r.key.binding)){erase(i);return {CacheStatus::stale,{},{}};}
+    if(e.retired || !active_valid_ || !(active_==r.key.binding) || !(observed==r.key.binding)){erase(i);return {CacheStatus::stale,{},{}};}
     if(values.size()!=r.count || values.capacity()!=r.count){
       erase(i);return {CacheStatus::invalid,{},{}};
     }
@@ -148,8 +157,19 @@ class TileCache {
   // until producer completes/abandons; pinned payloads remain accounted.
   void retire(const Binding &binding){
     std::lock_guard<std::mutex> lock(mutex_);
+    if(active_==binding)active_valid_=false;
     for(auto &p:map_)if(p.first.binding==binding)p.second.retired=true;
     collect();
+  }
+  // Monotonic caller epoch and never-reused Binding are required. No old
+  // snapshot can be reacquired merely because its last tile was evicted.
+  bool advance(Binding next,U64 epoch){
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!next.valid() || epoch<=epoch_ || next==active_)return false;
+    // One owner/modifier per pool; replace pool on owner identity change.
+    if(next.owner!=active_.owner || next.modifier!=active_.modifier)return false;
+    for(auto &p:map_)p.second.retired=true;
+    active_=next;epoch_=epoch;active_valid_=true;collect();return true;
   }
   bool set_budget(U64 budget){
     std::lock_guard<std::mutex> lock(mutex_);
