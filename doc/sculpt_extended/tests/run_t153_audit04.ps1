@@ -16,6 +16,7 @@ param(
     [switch]$Audit08,
     [switch]$Audit09,
     [switch]$RecoveryRetest,
+    [switch]$MeasureNative,
     [string]$ReuseBinaryFromCampaign
 )
 $ErrorActionPreference = 'Stop'
@@ -182,10 +183,51 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             $args = @('--factory-startup','--threads',[string]$Threads,
                       ('"' + $InputFile + '"'),'--python-exit-code','1',
                       '--python',('"' + $probe + '"'))
-            $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -Wait `
-                -RedirectStandardOutput (Join-Path $dir 'dense.stdout.log') `
-                -RedirectStandardError (Join-Path $dir 'dense.stderr.log')
-            if ($p.ExitCode -ne 0) { throw "Native exit $($p.ExitCode)" }
+            $processArgs = @{
+                FilePath = $exe
+                ArgumentList = $args
+                PassThru = $true
+                RedirectStandardOutput = Join-Path $dir 'dense.stdout.log'
+                RedirectStandardError = Join-Path $dir 'dense.stderr.log'
+            }
+            if ($MeasureNative) {
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                $p = Start-Process @processArgs
+                $peak = $null
+                try {
+                    $null = $p.Handle
+                    while (!$p.HasExited) {
+                        try {
+                            $p.Refresh()
+                            $bytes = $p.PeakWorkingSet64
+                            if ($bytes -gt 0 -and ($null -eq $peak -or $bytes -gt $peak)) {
+                                $peak = $bytes
+                            }
+                        } catch [System.InvalidOperationException] {
+                            # The process can exit between HasExited and the query.
+                        }
+                        $null = $p.WaitForExit(250)
+                    }
+                    $p.WaitForExit()
+                    $exitCode = $p.ExitCode
+                } finally {
+                    $timer.Stop()
+                    $p.Dispose()
+                }
+                [ordered]@{
+                    elapsed_ms = $timer.ElapsedMilliseconds
+                    sampled_peak_working_set_bytes = $peak
+                    scope = 'whole child process including startup and fixture IO'
+                    sampling_interval_ms = 250
+                    exit_code = $exitCode
+                } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'native_process_metrics.json')
+                if ($null -eq $exitCode -or $exitCode -ne 0) {
+                    throw "Native exit missing or failed: $exitCode"
+                }
+            } else {
+                $p = Start-Process @processArgs -Wait
+                if ($p.ExitCode -ne 0) { throw "Native exit $($p.ExitCode)" }
+            }
         }
         $log = Get-Content -LiteralPath (Join-Path $dir 'dense.stdout.log') -Raw
         $marker = switch ($Mode) {
