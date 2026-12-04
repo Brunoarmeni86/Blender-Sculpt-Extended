@@ -23,6 +23,7 @@
 #include "BLI_color.hh"
 #include "multires_layer_base_math.hh"
 #include "multires_layer_corner_identity.hh"
+#include "multires_shape_key_support.hh"
 #include "BKE_attribute.hh"
 #include "BKE_idprop.hh"
 #include "BKE_subdiv.hh"
@@ -5079,7 +5080,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     const Span<float3> key_data(static_cast<const float3 *>(key_block.data), key_block.totelem);
     const Span<float3> relative_data(static_cast<const float3 *>(relative->data), relative->totelem);
 
-    BitVector<> affected_verts(mesh->verts_num, false);
+    Vector<int> affected_verts;
     for (const int vert : IndexRange(mesh->verts_num)) {
       bool changed = false;
       for (const int axis : IndexRange(3)) {
@@ -5091,7 +5092,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
         changed |= value != reference;
       }
       if (changed) {
-        affected_verts[vert].set();
+        affected_verts.append(vert);
         support.affected_vert_count++;
       }
     }
@@ -5121,44 +5122,6 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
      *   BLENDER_SHAPEKEY_DIRTY_SUPPORT=2  -> force legacy two rings
      *   unset / anything else             -> topology-aware auto mode
      */
-    BitVector<> direct_faces(mesh->faces_num, false);
-    for (const int vert : IndexRange(mesh->verts_num)) {
-      if (!affected_verts[vert]) {
-        continue;
-      }
-      for (const int face : vert_to_face[vert]) {
-        direct_faces[face].set();
-      }
-    }
-
-    const auto expand_vertex_face_ring = [&](const BitVector<> &source) {
-      BitVector<> expanded(mesh->faces_num, false);
-      for (const int face : IndexRange(mesh->faces_num)) {
-        if (!source[face]) {
-          continue;
-        }
-        expanded[face].set();
-        for (const int corner : faces[face]) {
-          const int vert = corner_verts[corner];
-          for (const int neighbor_face : vert_to_face[vert]) {
-            expanded[neighbor_face].set();
-          }
-        }
-      }
-      return expanded;
-    };
-
-    const auto count_faces = [](const BitVector<> &bits) {
-      int count = 0;
-      for (const bool value : bits) {
-        count += int(value);
-      }
-      return count;
-    };
-
-    BitVector<> ring1_faces = expand_vertex_face_ring(direct_faces);
-    BitVector<> dirty_faces = ring1_faces;
-
     int support_mode = 0; /* 0 = topology-aware auto. */
     if (const char *support_env = BLI_getenv("BLENDER_SHAPEKEY_DIRTY_SUPPORT")) {
       if (support_env[0] == '1' && support_env[1] == '\0') {
@@ -5169,77 +5132,49 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
       }
     }
 
-    int irregular_seed_faces = 0;
-    if (support_mode == 2) {
-      dirty_faces = expand_vertex_face_ring(ring1_faces);
-    }
-    else if (support_mode == 0) {
-      BitVector<> irregular_faces(mesh->faces_num, false);
-
-      for (const int face : IndexRange(mesh->faces_num)) {
-        if (!ring1_faces[face]) {
-          continue;
-        }
-
-        bool irregular = faces[face].size() != 4;
-        if (!irregular) {
-          for (const int corner : faces[face]) {
-            const int vert = corner_verts[corner];
-
-            /* On a closed regular quad surface a smooth interior vertex has
-             * four incident coarse faces. Boundary vertices, poles and most
-             * irregular neighborhoods therefore take the conservative path. */
-            if (vert_to_face[vert].size() != 4) {
-              irregular = true;
-              break;
-            }
-          }
-        }
-
-        if (irregular) {
-          irregular_faces[face].set();
-          irregular_seed_faces++;
+    const auto incident = [&](const int vert, const auto &visit) {
+      for (const int face : vert_to_face[vert]) {
+        visit(face);
+      }
+    };
+    const auto neighbors = [&](const int face, const auto &visit) {
+      for (const int corner : faces[face]) {
+        incident(corner_verts[corner], visit);
+      }
+    };
+    const auto irregular = [&](const int face) {
+      if (faces[face].size() != 4) {
+        return true;
+      }
+      for (const int corner : faces[face]) {
+        if (vert_to_face[corner_verts[corner]].size() != 4) {
+          return true;
         }
       }
+      return false;
+    };
 
-      if (irregular_seed_faces > 0) {
-        const BitVector<> irregular_halo = expand_vertex_face_ring(irregular_faces);
-        for (const int face : IndexRange(mesh->faces_num)) {
-          if (irregular_halo[face]) {
-            dirty_faces[face].set();
-          }
-        }
-      }
-    }
-
-    if (shape_key_local_trace_enabled()) {
-      const int direct_count = count_faces(direct_faces);
-      const int ring1_count = count_faces(ring1_faces);
-      const int final_count = count_faces(dirty_faces);
-
-      /* Compute the former region only for diagnostics; never on cache hits. */
-      const BitVector<> legacy_faces = expand_vertex_face_ring(ring1_faces);
-      const int legacy_count = count_faces(legacy_faces);
+    const bool trace_support = shape_key_local_trace_enabled();
+    const shape_support::Result region = shape_support::build(
+        mesh->faces_num, affected_verts, incident, neighbors, irregular, support_mode, trace_support);
+    if (trace_support) {
+      const int final_count = int(region.faces.size());
       const char *mode_name = support_mode == 1 ? "RING1" :
                               support_mode == 2 ? "LEGACY2" : "AUTO";
-
       std::printf(
           "[SHAPEKEY_SUPPORT] mode=%s direct=%d ring1=%d irregular=%d "
           "final=%d legacy=%d saved=%d\n",
           mode_name,
-          direct_count,
-          ring1_count,
-          irregular_seed_faces,
+          region.direct,
+          region.ring1,
+          region.irregular,
           final_count,
-          legacy_count,
-          std::max(0, legacy_count - final_count));
+          region.legacy,
+          std::max(0, region.legacy - final_count));
     }
-
-    support.dirty_faces.reserve(mesh->faces_num / 4);
-    for (const int face : IndexRange(mesh->faces_num)) {
-      if (dirty_faces[face]) {
-        support.dirty_faces.append(face);
-      }
+    support.dirty_faces.reserve(region.faces.size());
+    for (const int face : region.faces) {
+      support.dirty_faces.append(face);
     }
 
     if (support.dirty_faces.is_empty()) {
