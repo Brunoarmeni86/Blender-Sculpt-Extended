@@ -31,6 +31,7 @@
 #include "BKE_multires_sparse_shadow_locks.hh"
 #include "BKE_multires_seam_footprint.hh"
 #include "BKE_multires_position_footprint_guard.hh"
+#include "BKE_multires_lifetime_witness.hh"
 
 namespace blender {
 
@@ -131,6 +132,9 @@ struct SubdivCCGAdjacentVertex {
 
 /** Representation of subdivision surface which uses CCG grids. */
 struct SubdivCCG : NonCopyable {
+  /* Optional instance witness; does not own or pin the evaluated mesh. */
+  bke::multires_journal::LifetimeWitness sculpt_lifetime_witness{
+      bke::multires_journal::native_lifetime_probe_enabled()};
   /**
    * This is a subdivision surface this CCG was created for.
    *

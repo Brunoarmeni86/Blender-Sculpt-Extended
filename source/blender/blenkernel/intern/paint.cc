@@ -2181,6 +2181,23 @@ void BKE_sculptsession_free(Object *ob)
   }
 }
 
+void SculptSession::multires_bind_ccg_view(SubdivCCG *next)
+{
+  if (bke::multires_journal::native_lifetime_probe_enabled()) {
+    /* Detect a distinct instance even if the allocator reused its address.
+     * Retire only the observed owner view; this is not structural exclusion.
+     * Existing legacy assignment is preserved with the probe disabled. */
+    if (next != this->subdiv_ccg ||
+        (next && !this->multires_ccg_lifetime.same_instance(
+                     next, next->sculpt_lifetime_witness)))
+    {
+      this->multires_owner.retire();
+    }
+    this->multires_ccg_lifetime.bind(next, next ? &next->sculpt_lifetime_witness : nullptr);
+  }
+  this->subdiv_ccg = next;
+}
+
 SculptSession::SculptSession() = default;
 
 SculptSession::~SculptSession()
@@ -2446,7 +2463,7 @@ static void sculpt_update_object(Depsgraph *depsgraph,
      * invalidates all observed dependencies even if PBVH was retained. */
     ss.multires_owner.retire();
   }
-  ss.subdiv_ccg = next_ccg;
+  ss.multires_bind_ccg_view(next_ccg);
 
   pbvh::Tree &pbvh = object::pbvh_ensure(*depsgraph, *ob);
   cold_trace.mark("pbvh_ensure");

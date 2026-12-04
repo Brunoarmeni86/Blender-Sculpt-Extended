@@ -850,7 +850,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
      * surely there is a better way of solving this. */
     if (ctx->object->runtime->sculpt_session != nullptr) {
       SculptSession *sculpt_session = ctx->object->runtime->sculpt_session;
-      sculpt_session->subdiv_ccg = result->runtime->subdiv_ccg.get();
+      sculpt_session->multires_bind_ccg_view(result->runtime->subdiv_ccg.get());
       sculpt_session->multires_modifier = mmd;
     }
     // bke::subdiv::stats_print(&subdiv->stats);

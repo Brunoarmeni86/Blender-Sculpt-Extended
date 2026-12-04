@@ -26,6 +26,7 @@
 #include "BKE_multires_change_contract.hh"
 #include "BKE_multires_owner_registry.hh"
 #include "BKE_multires_mutation_batch.hh"
+#include "BKE_multires_lifetime_witness.hh"
 
 #include "DNA_brush_enums.h"
 #include "DNA_meshdata_types.h"
@@ -439,6 +440,8 @@ struct SculptSession : NonCopyable, NonMovable {
   MultiresModifierData *multires_modifier = nullptr;
   /* Limit surface/grids. */
   SubdivCCG *subdiv_ccg = nullptr;
+  bke::multires_journal::BorrowedLifetime multires_ccg_lifetime;
+  void multires_bind_ccg_view(SubdivCCG *next);
 
   /* BVH tree acceleration structure */
   std::unique_ptr<bke::pbvh::Tree> pbvh;

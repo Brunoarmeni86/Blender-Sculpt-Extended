@@ -1200,6 +1200,8 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
 
 SubdivCCG::~SubdivCCG()
 {
+  /* Mark dead before evaluator/cache destruction, not at member teardown. */
+  sculpt_lifetime_witness.retire();
   ccg_trace_lifecycle_t11("DESTROY_BEGIN", *this);
   bke::multires_layers::smooth_l0_reference_clear(*this);
   if (this->subdiv != nullptr) {
