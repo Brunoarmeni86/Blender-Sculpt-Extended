@@ -21,7 +21,7 @@ def check_remove(ed):
 def check_cache(obj):
     copy = obj.split("static void copy_ccg_data(", 1)[1].split("static bool object_update_from_subsurf_ccg", 1)[0]
     require_order(copy, "if (mesh_dst == mesh_src)", "return;", "CustomData_free_layer(")
-    flush = obj.split("static void object_update_from_subsurf_ccg(", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
+    flush = obj.split("static bool object_update_from_subsurf_ccg(", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
     require_order(flush, "if (!mesh_orig || !data_orig", "return false;", "mesh_cow->corners_num != mesh_orig->corners_num",
                   "mesh_cow->faces_num != mesh_orig->faces_num", "mesh_cow->corner_verts().begin()",
                   "return false;", "multires_flush_mask_updates(", "if (!multiresModifier_reshapeFromCCG(",
