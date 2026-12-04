@@ -35,7 +35,7 @@ $build = Join-Path $root 'build-t15-20261202_215951'
 $fixture = Join-Path $root 'PP08_L7_FIXTURE.blend'
 $baseline = Join-Path $root 'install-t153-audit04-20261204_122958\blender.exe'
 $baselineHash = 'D81646A117E8017E41168F302D54D150A7867ACFDA8961F76D4AAE97ECFFA5FC'
-$commit = '6724b038bb7057f5a9623c3bfb2371e20fdb3085'
+$commit = '641c1f7cf5804f3b5b1f752ef63c22346fd8a334'
 
 if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne $baselineHash) {
     throw 'Validated baseline binary does not match the recorded hash'
@@ -64,3 +64,9 @@ try {
 ## Verification completed
 
 [Actions 47349152399](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/47349152399) passed on the pinned source. Reviewed job log: C++ standalone ASan/UBSan, Python source contracts and comparators, PowerShell launcher parse and 11 AUDIT08 validator cases, writer census. Local PowerShell parser and validator self-test passed. Earlier CI caught an interim PowerShell syntax problem; the final checkpoint includes the fix. Native Blender compilation, memory use and run results remain pending.
+
+## Follow-up — external displacement file preflight
+
+Updated diagnostic build source 641c1f7cf5804f3b5b1f752ef63c22346fd8a334. The kernel resolves the candidate with the same path rules as the reader and checks that the CustomData directory opens, contains the required external displacement entries and allows seeking to them before retiring resident grids. The operation retains the old path and resident storage on preflight refusal. This check reads metadata only; payload compatibility, truncation past the offset and replacement between preflight and reload remain native concerns.
+
+[Actions 47349892712](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/47349892712) passed, including the new source regression for a bypassed preflight. Use the updated source pin in the PowerShell block. Native build and run still pending. For a disposable external fixture, verify missing path / invalid directory / missing displacement entry refusals and a valid control, comparing pathname and resident native fingerprint before and after each refusal. Retain the existing baseline and keep R4 automatic and E3 blocked.
