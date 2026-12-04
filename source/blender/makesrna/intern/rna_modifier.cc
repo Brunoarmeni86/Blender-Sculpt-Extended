@@ -1535,8 +1535,18 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     std::printf("[LAYER_COMMIT_SKIP] op=STRENGTH reason=NO_PENDING_COORDS\n");
   }
   if (!prepared) {
-    multires_force_sculpt_rebuild(ob);
-    DEG_id_tag_update(ptr->owner_id,ID_RECALC_GEOMETRY);
+    /* The pending edits still belong to the old composition. Requesting
+     * geometry evaluation here could evict the cache that owns them. */
+    for (ModifierData &md : ob->modifiers) {
+      if (md.type != eModifierType_Multires) {
+        continue;
+      }
+      auto *mmd = reinterpret_cast<MultiresModifierData *>(&md);
+      if (BLI_findindex(&mmd->sculpt_layers, layer) >= 0) {
+        BKE_modifier_set_error(ob, &md, "Cannot change Sculpt Layer strength: commit was refused");
+        break;
+      }
+    }
     return;
   }
   for (ModifierData &md : ob->modifiers) {
@@ -1548,7 +1558,7 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   layer->strength=value;
   const bool visible=(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE)!=0;
   if (!visible) {
-    DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL);
+    DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
     if (rna_multires_visible_trace_enabled()) {
       std::printf("[LAYER_STRENGTH_LOCAL] mode=METADATA old=%.6f new=%.6f delta=%.6f total=0\n",
                   old_value,value,value-old_value);
@@ -1565,11 +1575,11 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
       eval_ms,bounds_ms,reason);
 
   if (local_ok) {
-    DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL);
+    DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
   else {
     multires_force_sculpt_rebuild(ob);
-    DEG_id_tag_update(ptr->owner_id,ID_RECALC_GEOMETRY);
+    DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
 
   if (rna_multires_visible_trace_enabled()) {
@@ -1935,7 +1945,7 @@ static void rna_MultiresSculptLayer_strength_animation_update(
    * free of recursive graph updates and Sculpt Commit side effects. */
   const Object *ob = id_cast<Object *>(ptr->owner_id);
   if (ob && (ob->mode & OB_MODE_SCULPT) == 0) {
-    DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
+    DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ptr->owner_id);
 }
@@ -3884,7 +3894,8 @@ static void rna_def_modifier_multires_sculpt_layer(BlenderRNA *brna)
   RNA_def_property_float_funcs(prop, nullptr, "rna_MultiresSculptLayer_strength_set", nullptr);
   /* Nested layer RNA is not itself RNA_Modifier. Explicitly connect its
    * animated values to geometry through Blender's existing graph routing. */
-  RNA_def_property_flag(prop, PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL);
+  /* Accepted changes are tagged explicitly; a refused setter must stay untagged. */
+  RNA_def_property_flag(prop, PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE);
   RNA_def_property_range(prop, -10.0f, 10.0f);
   RNA_def_property_ui_text(prop, "Strength", "Multiplier for the layer displacement");
   RNA_def_property_update(prop, 0, "rna_MultiresSculptLayer_strength_animation_update");

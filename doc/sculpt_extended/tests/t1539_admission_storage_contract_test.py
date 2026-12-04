@@ -81,6 +81,27 @@ def check_borrows(multi, disp):
                   "data.mdisps = static_cast<const MDisps *>",
                   "data.masks = static_cast<const GridPaintMask *>", "data.is_initialized = true;")
 
+def check_layer_weight_refusal(rna):
+    setter = rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
+        "/* LAYER_VISIBLE_INCREMENTAL_V1", 1)[0]
+    require_order(setter, "const bool prepared", "if (!prepared)",
+                  "BKE_modifier_set_error(ob, &md", "return;", "layer->strength=value;")
+    refusal = setter.split("if (!prepared)", 1)[1].split("layer->strength=value;", 1)[0]
+    if "multires_force_sculpt_rebuild(" in refusal or "DEG_id_tag_update(" in refusal:
+        raise AssertionError("A refused Layer Weight cannot schedule cache eviction")
+
+    callback = rna.split("static void rna_MultiresSculptLayer_strength_animation_update(", 1)[1].split(
+        "static void rna_MultiresSculptLayer_strength_update(", 1)[0]
+    require_order(callback, "if (ob && (ob->mode & OB_MODE_SCULPT) == 0)",
+                  "DEG_id_tag_update(", "WM_main_add_notifier(")
+    property_def = rna.split('RNA_def_property_float_funcs(prop, nullptr, '
+                             '"rna_MultiresSculptLayer_strength_set", nullptr);', 1)[1].split(
+        'prop = RNA_def_property(srna, "visible"', 1)[0]
+    require_order(property_def, "PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE",
+                  '"rna_MultiresSculptLayer_strength_animation_update"')
+
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -96,6 +117,20 @@ class Contract(unittest.TestCase):
         check_cache(self.obj)
         check_optional_eviction(self.obj)
         check_borrows(self.multi, self.disp)
+
+    def test_layer_weight_refusal(self):
+        check_layer_weight_refusal(self.rna)
+
+    def test_layer_weight_refuses_rebuild_after_commit_failure(self):
+        with self.assertRaises(AssertionError):
+            check_layer_weight_refusal(self.rna.replace(
+                "if (!prepared) {", "if (!prepared) { multires_force_sculpt_rebuild(ob);", 1))
+
+    def test_layer_weight_refuses_implicit_geometry_invalidation(self):
+        with self.assertRaises(AssertionError):
+            check_layer_weight_refusal(self.rna.replace(
+                "PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE", "PROP_FORCE_GEOMETRY_EVAL"))
+
 
     def test_external_path(self):
         check_external_path(self.multi, self.rna)
