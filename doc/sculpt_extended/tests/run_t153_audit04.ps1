@@ -123,8 +123,12 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
     $dir = Join-Path $reports $Name
     New-Item -ItemType Directory -Path $dir | Out-Null
     $f = New-Flags $Name $Mode $Writer $Ordered $NativeRay $Profile $Module $Roundtrip
+    $f['BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539'] = if ($f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539'] -eq '1') {
+        Join-Path $dir 'd4-batch.csv'
+    } else { $null }
     $f['T1536_EXPORT_DIR'] = $ExportDir
     $f | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir 'flags.json')
+    $d4Dabs = $null
     $inputHash = (Get-FileHash -LiteralPath $InputFile -Algorithm SHA256).Hash
     Write-Host "`n=== $Name ($Threads threads; ordered=$Ordered; native ray=$NativeRay) ===" -ForegroundColor Cyan
     try {
@@ -155,19 +159,16 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             }
         }
         if ($D4Batch -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
-            $counts = @()
-            foreach ($stage in @('BEFORE_RESTORE','BEFORE_DIRTY_TAG','AFTER_DIRTY_TAG')) {
-                $good = [regex]::Matches($log, ('\[T1539_D4_BATCH\] phase=' + $stage + ' refused=1 authority=0')).Count
-                $counts += $good
-                if (!$good) { throw "Missing D4 injected refusal at $stage" }
+            $stderr = Get-Content -LiteralPath (Join-Path $dir 'dense.stderr.log') -Raw
+            if ($stderr -and $stderr.Contains('T1539 D4 sidecar write failed')) {
+                throw 'Native D4 sidecar write failed'
             }
-            $busy = [regex]::Matches($log, '\[T1539_D4_BATCH\] phase=FLUSH_BUSY refused=1 authority=0').Count
-            if ($counts[0] -ne $counts[1] -or $counts[1] -ne $counts[2] -or
-                $busy -ne (3 * $counts[0]) -or $log -match '\[T1539_D4_BATCH\] phase=(BEGIN refused=1|[^ ]+ refused=0)') {
-                throw 'D4 batch refusal count mismatch or unexpected refusal/success'
-            }
+            $trace = Join-Path $dir 'd4-batch.csv'
+            $d4Dabs = & (Join-Path $tests 'validate_t1539_d4_trace.ps1') -Path $trace
+            Write-Host "D4 validated dabs: $d4Dabs"
         }
         $status[$Name] = @{status='COMPLETED';threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}
+        if ($d4Dabs) { $status[$Name]['d4_dabs'] = $d4Dabs }
     } catch {
         $message=$_.ToString()
         $status[$Name] = @{status='FAILED_OR_PARTIAL';error=$message;threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}

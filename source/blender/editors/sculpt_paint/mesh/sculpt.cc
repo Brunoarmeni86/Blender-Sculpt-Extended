@@ -8338,14 +8338,14 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
   if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg) {
     mutation_batch = ss.multires_mutation_probe.try_begin_unbound_probe();
     if (!mutation_batch) {
-      std::printf("[T1539_D4_BATCH] phase=BEGIN refused=1 authority=0\n");
+      bke::multires_journal::native_batch_record("BEGIN", true);
       return;
     }
   }
   const auto inject_busy_flush = [&](const char *phase) {
     if (mutation_batch && bke::multires_journal::native_batch_injection_enabled()) {
       const bool refused = !multires_flush_sculpt_updates(&ob);
-      std::printf("[T1539_D4_BATCH] phase=%s refused=%d authority=0\n", phase, int(refused));
+      bke::multires_journal::native_batch_record(phase, refused);
     }
   };
   inject_busy_flush("BEFORE_RESTORE");

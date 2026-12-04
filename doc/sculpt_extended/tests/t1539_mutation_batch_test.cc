@@ -136,5 +136,12 @@ int main()
     exclusive = {};
     check(!g.try_begin_unbound_probe() && bool(g.try_begin(initial)));
   }
+  if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
+    for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {
+      native_batch_record("FLUSH_BUSY", true);
+      std::puts("UNRELATED STDOUT");
+      native_batch_record(stage, true);
+    }
+  }
   std::puts("T1539_MUTATION_BATCH_PASS cases=11");
 }

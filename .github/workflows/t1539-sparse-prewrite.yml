@@ -24,7 +24,9 @@ jobs:
       - name: Outer mutation batch lifetime and exclusive boundary
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_mutation_batch_test.cc -o /tmp/mutation_batch
-          timeout 30s /tmp/mutation_batch
+          BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=/tmp/d4-batch.csv timeout 30s /tmp/mutation_batch
+          pwsh -NoProfile -File doc/sculpt_extended/tests/validate_t1539_d4_trace.ps1 -SelfTest
+          pwsh -NoProfile -File doc/sculpt_extended/tests/validate_t1539_d4_trace.ps1 -Path /tmp/d4-batch.csv
       - name: Native shadow lease bridge
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_shadow_locks_test.cc -o /tmp/shadow_locks

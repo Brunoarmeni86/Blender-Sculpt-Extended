@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cinttypes>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -30,6 +32,67 @@ inline bool native_batch_injection_enabled()
 {
   const char *v = std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_INJECT_T1539");
   return native_batch_probe_enabled() && v && v[0] == '1' && v[1] == '\0';
+}
+
+/* This diagnostic stream is independent of Blender and Python stdout.
+ * The footer is written only on normal teardown of a healthy stream. */
+class NativeBatchTrace {
+  std::mutex mutex_;
+  std::FILE *file_ = nullptr;
+  uint64_t records_ = 0;
+  bool failed_ = false;
+
+  void fail()
+  {
+    if (!failed_) {
+      std::fputs("T1539 D4 sidecar write failed\n", stderr);
+      failed_ = true;
+    }
+  }
+
+ public:
+  explicit NativeBatchTrace(const char *path)
+  {
+    if (path && path[0]) {
+      file_ = std::fopen(path, "wb");
+    }
+    if (!file_) {
+      fail();
+    }
+  }
+
+  ~NativeBatchTrace()
+  {
+    if (file_) {
+      if (!failed_ &&
+          (std::fprintf(file_, "END,%" PRIu64 "\n", records_) < 0 ||
+           std::fflush(file_) != 0))
+      {
+        fail();
+      }
+      if (std::fclose(file_) != 0) {
+        fail();
+      }
+    }
+  }
+
+  void record(const char *phase, bool refused)
+  {
+    std::lock_guard lock(mutex_);
+    ++records_;
+    if (!failed_ &&
+        (std::fprintf(file_, "D4,%" PRIu64 ",%s,%d,0\n", records_, phase, int(refused)) < 0 ||
+         std::fflush(file_) != 0))
+    {
+      fail();
+    }
+  }
+};
+
+inline void native_batch_record(const char *phase, bool refused)
+{
+  static NativeBatchTrace trace(std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"));
+  trace.record(phase, refused);
 }
 
 struct MutationBinding {

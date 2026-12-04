@@ -4438,7 +4438,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg) {
     mutation_exclusive = ss.multires_mutation_probe.try_exclusive({});
     if (!mutation_exclusive) {
-      std::printf("[T1539_D4_BATCH] phase=FLUSH_BUSY refused=1 authority=0\n");
+      bke::multires_journal::native_batch_record("FLUSH_BUSY", true);
       return false;
     }
   }
