@@ -818,7 +818,10 @@ static wmOperatorStatus sculpt_multires_undo_refusal_probe_exec(bContext *C, wmO
   const char *fault = BLI_getenv("BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04");
   const bool fault_enabled = fault && std::strcmp(fault, "1") == 0;
   const char *audit = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
-  if (!fault_enabled || !audit || std::strcmp(audit, "1") != 0) {
+  const char *recovery_fixture = BLI_getenv("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539");
+  const bool recovery_test = recovery_fixture && std::strcmp(recovery_fixture, "1") == 0 &&
+                             multires_publication_serialization_blocked();
+  if ((!fault_enabled && !recovery_test) || !audit || std::strcmp(audit, "1") != 0) {
     return OPERATOR_CANCELLED;
   }
   Object *ob = CTX_data_active_object(C);

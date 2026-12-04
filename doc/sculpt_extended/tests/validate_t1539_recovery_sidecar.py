@@ -65,8 +65,23 @@ def validate(path):
                 remaining -= len(chunk)
         if f.read(8) != struct.pack("<Q", h) or f.read(1):
             raise ValueError("checksum/footer")
-    return dict(m, payload_bytes=n*a*24, checksum=f"{h:016x}",
-                production_authority=False, recovery_authorized=False)
+    # Independent byte comparison of selected original/candidate arrays;
+    # preserves signed zero distinctions. No native restore authorization.
+    changed = 0
+    with path.open("rb") as old, path.open("rb") as new:
+        old.seek(128+n*8)
+        new.seek(128+n*8+n*a*12)
+        remaining = n*a*12
+        while remaining:
+            k=min(remaining,65536)
+            a_bytes,b_bytes=old.read(k),new.read(k)
+            if len(a_bytes)!=k or len(b_bytes)!=k:
+                raise ValueError("truncated comparison")
+            changed += sum(x!=y for x,y in zip(a_bytes,b_bytes))
+            remaining-=k
+    return dict(m, payload_bytes=n*a*24, changed_bytes=changed,
+                checksum=f"{h:016x}", production_authority=False,
+                recovery_authorized=False)
 
 
 class Tests(unittest.TestCase):

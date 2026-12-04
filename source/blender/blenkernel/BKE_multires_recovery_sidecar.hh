@@ -51,7 +51,13 @@ inline bool write_recovery_sidecar(const std::filesystem::path &directory,
       !id.mesh_uid || !id.owner_epoch || !id.view_epoch || !id.window ||
       id.modifier_uid <= 0 || id.storage_revision_before < 0 ||
       id.storage_revision_before == std::numeric_limits<int64_t>::max() ||
-      id.storage_revision_acquired != id.storage_revision_before + 1) {
+      id.storage_revision_acquired != id.storage_revision_before + 1 ||
+      (id.proof_flags != 0 && id.proof_flags != 3) ||
+      (!id.proof_flags && (id.coarse_digest || id.settings_digest))) {
+    return false;
+  }
+  const int side = (1 << (e.level - 1)) + 1;
+  if (e.area != side * side) {
     return false;
   }
   std::error_code ec;

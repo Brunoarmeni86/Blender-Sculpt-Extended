@@ -342,6 +342,44 @@ def audit04_gate(raw,reports):
                     lines("SHADOW_CONTROL"),lines("SHADOW_PARALLEL"))
                 exact(compare(raw/"SHADOW_CONTROL/PARALLEL_SHADOW_FINAL.mrgeo",
                               raw/"SHADOW_PARALLEL/PARALLEL_SHADOW_FINAL.mrgeo"))
+            elif module=="recoveryfatal":
+                log=lines("RECOVERY_FATAL")
+                root=reports/"RECOVERY_FATAL"
+                sys.path.insert(0,str(Path(__file__).resolve().parent))
+                from validate_t1539_recovery_sidecar import validate
+                evidence=validate(root/"recovery-evidence/evidence.bser")
+                fixture=json.loads((root/"recovery_fixture.json").read_text(encoding="utf-8"))
+                require(fixture["case"] in ("J01B","J01C") and
+                        identity["source_head"].startswith(fixture["build_hash"]),
+                        "fixture identity or case mismatch")
+                require(all(fixture[k] is True for k in (
+                    "retry_with_writer_off","undo_refused","fresh_and_existing_save_refused")),
+                    "fixture assertions incomplete")
+                for marker in ("[T1539_RECOVERY_FIXTURE] postcondition_refused=1 authority=0",
+                               "[T1539_RECOVERY_EVIDENCE] retained=1",
+                               "[T1539_RECOVERY_SIDECAR] exported=1 authority=0",
+                               "[T1534_ROUTE] result=FATAL reason=rollback_failed",
+                               "[T1539_RECOVERY] result=REFUSED reason=rollback_quarantine",
+                               "[AUDIT04_UNDO_REFUSAL_PROBE] result=PASS same_stack=1 pending=1",
+                               "RECOVERY_FATAL_COMPLETE"):
+                    require(any(marker in l for l in log),"missing recovery marker "+marker)
+                require(evidence["proof_flags"]==3 and evidence["changed_bytes"]>0,
+                        "missing provenance or ineffective candidate")
+                baseline=audit04_fingerprint(log,fixture["case"]+"_before_publish",
+                                              pending=1,include_surface=True)
+                for label in ("recovery_after_fatal","recovery_after_retry",
+                              "recovery_after_undo","recovery_after_save_fresh",
+                              "recovery_after_save_existing"):
+                    require(baseline==audit04_fingerprint(log,label,pending=1,include_surface=True),
+                            "recovery fingerprint mismatch "+label)
+                require(not (root/"recovery_fresh.blend").exists() and
+                        (root/"recovery_existing.blend").read_bytes()==
+                            b"T1539 disposable existing recovery target" and
+                        not list(root.glob("recovery_*.blend[0-9]*")),
+                        "recovery save target modified")
+                report["phases"]["RECOVERY_FATAL"]={"result":"PASS_DIAGNOSTIC",
+                    "evidence":evidence,"fingerprint":baseline,
+                    "recovery_authorized":False}
             elif module=="undofault":
                 report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
             elif module=="repeat":

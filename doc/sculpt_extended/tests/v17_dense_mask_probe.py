@@ -1045,13 +1045,104 @@ def main():
                         if bool(obj.data.use_mirror_x) != value:
                             raise RuntimeError("X symmetry readback failed")
 
+                    recovery_campaign = os.environ.get("T1539_RECOVERY_CAMPAIGN") == "1"
+                    if recovery_campaign and (
+                            not native_publish or followup != "pilot" or fix02 != "transaction" or
+                            os.environ.get("BLENDER_MULTIRES_REGION_WRITER_T1534") != "VERIFY" or
+                            os.environ.get("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539") != "1"):
+                        raise RuntimeError("Invalid isolated recovery fixture configuration")
+
+                    def recovery_publish(label, edited):
+                        if not recovery_campaign or label not in ("J01B", "J01C"):
+                            return
+                        # First normal window establishes independent baseline.
+                        # Only arm the injected postcondition for this explicit
+                        # native publication, not for warmup or brush dabs.
+                        key = "BLENDER_MULTIRES_PUBLICATION_FAULT_T1538"
+                        os.environ[key] = "after_restore_verify"
+                        try:
+                            result = bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT")
+                        except RuntimeError as exc:
+                            if "Diagnostic publication not verified" not in str(exc):
+                                raise
+                            result = {"CANCELLED"}
+                        finally:
+                            os.environ.pop(key, None)
+                        if result == {"FINISHED"}:
+                            print("RECOVERY_CANDIDATE_NOT_ELIGIBLE", label, flush=True)
+                            return False
+                        if result != {"CANCELLED"}:
+                            raise RuntimeError("Unexpected recovery publication status")
+                        evidence = Path(os.environ["BLENDER_MULTIRES_RECOVERY_DIR_T1539"])/"evidence.bser"
+                        if not evidence.is_file():
+                            raise RuntimeError("Refusal without completed BSER evidence")
+                        fingerprint("recovery_after_fatal")
+                        equal(edited, snapshot("RECOVERY_AFTER_FATAL"), keys)
+                        os.environ["BLENDER_MULTIRES_REGION_WRITER_T1534"] = "OFF"
+                        try:
+                            retry = bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT")
+                        except RuntimeError as exc:
+                            if "Diagnostic publication not verified" not in str(exc):
+                                raise
+                            retry = {"CANCELLED"}
+                        if retry != {"CANCELLED"}:
+                            raise RuntimeError("Quarantine failed after region route disabled")
+                        fingerprint("recovery_after_retry")
+                        equal(edited, snapshot("RECOVERY_AFTER_RETRY"), keys)
+                        finished(bpy.ops.sculpt.multires_undo_refusal_probe_audit04("EXEC_DEFAULT"),
+                                 "quarantined MemFile refusal")
+                        fingerprint("recovery_after_undo")
+                        equal(edited, snapshot("RECOVERY_AFTER_UNDO"), keys)
+                        initial_path = bpy.data.filepath
+                        sentinel = b"T1539 disposable existing recovery target"
+                        for kind in ("fresh", "existing"):
+                            target = out / ("recovery_" + kind + ".blend")
+                            if target.exists() or target.resolve() == Path(initial_path).resolve():
+                                raise RuntimeError("Non-disposable recovery save target")
+                            if kind == "existing":
+                                target.write_bytes(sentinel)
+                            try:
+                                saved = bpy.ops.wm.save_as_mainfile(filepath=str(target),
+                                        copy=True, check_existing=False)
+                            except RuntimeError as exc:
+                                if not any(msg in str(exc) for msg in (
+                                        "Multires sculpt changes could not be published",
+                                        "Multires recovery required")):
+                                    raise
+                                saved = {"CANCELLED"}
+                            if saved != {"CANCELLED"} or bpy.data.filepath != initial_path:
+                                raise RuntimeError("Quarantine save not refused")
+                            if kind == "existing":
+                                if target.read_bytes() != sentinel:
+                                    raise RuntimeError("Existing recovery sentinel overwritten")
+                            elif target.exists():
+                                raise RuntimeError("Quarantine created a new blend")
+                            if any(out.glob(target.name + "[0-9]*")):
+                                raise RuntimeError("Quarantine touched save versions")
+                            fingerprint("recovery_after_save_" + kind)
+                            equal(edited, snapshot("RECOVERY_AFTER_SAVE_" + kind.upper()), keys)
+                        (out/"recovery_fixture.json").write_text(json.dumps({
+                            "case":label, "production_authority":False, "recovery_authorized":False,
+                            "retry_with_writer_off":True, "undo_refused":True,
+                            "fresh_and_existing_save_refused":True,
+                            "build_hash":bpy.app.build_hash.decode("ascii")
+                        }, indent=2),encoding="utf-8")
+                        print("RECOVERY_FATAL_COMPLETE", flush=True)
+                        # Intentional disposable process termination: no quit
+                        # recovery save, no reuse of a quarantined session.
+                        sys.stderr.flush()
+                        sys.stdout.flush()
+                        os._exit(0)
+
                     def publish(label, before, edited, dx, dy, attempts=None):
                         fingerprint(label + "_before_publish")
+                        recovery_already_published = recovery_publish(label, edited) is False
                         if native_publish:
                             # No extra stroke, mask writer or Undo transaction.
                             print("T15_FOLLOWUP_PUBLISH_BEGIN", label, flush=True)
-                            timed(label + "_publish",
-                                  lambda: bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"))
+                            if not recovery_already_published:
+                                timed(label + "_publish",
+                                      lambda: bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"))
                         else:
                             # Historical zero-strength Mask pilot, retained for A/B.
                             mask = select_tool("builtin_brush.mask", "MASK", 12, 0.0)
@@ -1216,6 +1307,8 @@ def main():
                     geometry_case("J01A", size=35, length=50)
                     geometry_case("J01B", size=35, length=50)
                     geometry_case("J01C", size=35, length=50)
+                    if recovery_campaign:
+                        raise RuntimeError("No eligible native fatal injection route")
                     if followup in ("full", "clay"):
                         geometry_case("J02", size=20, dx=-25, length=30)
                         geometry_case("J03", size=150, length=100)

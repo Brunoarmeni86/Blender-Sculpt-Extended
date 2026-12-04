@@ -10,9 +10,11 @@ param(
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save'),
     [switch]$SmoothJacobi,
     [switch]$D4Batch,
-    [switch]$D4Lifetime
+    [switch]$D4Lifetime,
+    [switch]$RecoveryFatal
 )
 $ErrorActionPreference = 'Stop'
+if ($RecoveryFatal -and !$D4Lifetime) { throw 'RecoveryFatal requires focused D4Lifetime pair' }
 if ($D4Lifetime -and !$D4Batch) { throw 'D4Lifetime requires D4Batch' }
 if ($D4Batch -and !$SmoothJacobi) { throw 'D4Batch requires focused SmoothJacobi pair' }
 if ($SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
@@ -87,6 +89,9 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_FAULT_T1538'] = $(if ($Name -eq 'FAULT') {'after_install'} else {''})
+    $f['T1539_RECOVERY_CAMPAIGN'] = $(if ($Name -eq 'RECOVERY_FATAL') {'1'} else {'0'})
+    $f['BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539'] = $f['T1539_RECOVERY_CAMPAIGN']
+    $f['BLENDER_MULTIRES_RECOVERY_DIR_T1539'] = $(if ($Name -eq 'RECOVERY_FATAL') {Join-Path $dir 'recovery-evidence'} else {''})
     $f['BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539'] = $(if ($Name -in @('SHADOW','SHADOW_CONTROL','SHADOW_PARALLEL','SPARSE_COVERAGE')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SPARSE_PARALLEL_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW_PARALLEL') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539'] = $(if ($Name -eq 'SPARSE_COVERAGE') {'1'} else {'0'})
@@ -155,6 +160,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             'reopen' {'T1536_REOPEN_COMPLETE'}
             default {'T15_FOLLOWUP_COMPLETE'}
         }
+        if ($Name -eq 'RECOVERY_FATAL') { $marker = 'RECOVERY_FATAL_COMPLETE' }
         if (!$log -or !$log.Contains($marker)) { throw "Missing $marker" }
         if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
             $smooth = [regex]::Match($log, '(?s)T15_FOLLOWUP_CASE_BEGIN J07A\b.*?T15_FOLLOWUP_CASE_END J07A\b')
@@ -211,7 +217,7 @@ try {
         previous_flags_sha256=$baseFlagsHash;previous_native_flags_sha256=$nativeFlagsHash;
         probe_sha256=(Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash;
         comparator_sha256=(Get-FileHash -LiteralPath $compare -Algorithm SHA256).Hash;
-        raw_directory=$raw;modules=@($Modules)} |
+        raw_directory=$raw;modules=@($Modules) + $(if ($RecoveryFatal) {@('recoveryfatal')} else {@()})} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'identity.json')
     # Never depend on host Python/numpy or PowerShell stderr semantics.
     Invoke-Comparator 'preflight' @('--expected-native-hash',$nativeSource,'--self-test') 'AUDIT03_COMPARATOR_SELFTEST_PASS'
@@ -269,6 +275,9 @@ try {
                 Invoke-Phase 'SPARSE_COVERAGE' 'coverage' 'VERIFY' 0 $true $true 'clay' 'core'
             }
         }
+    }
+    if ($RecoveryFatal) {
+        Invoke-Phase 'RECOVERY_FATAL' 'coverage' 'VERIFY' 0 $true $true 'pilot' 'transaction'
     }
     Invoke-Comparator 'numeric_compare' @('--raw',('"' + $raw + '"'),
         '--reports',('"' + $reports + '"'),'--output',
