@@ -217,7 +217,7 @@ try {
         previous_flags_sha256=$baseFlagsHash;previous_native_flags_sha256=$nativeFlagsHash;
         probe_sha256=(Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash;
         comparator_sha256=(Get-FileHash -LiteralPath $compare -Algorithm SHA256).Hash;
-        raw_directory=$raw;modules=@($Modules) + $(if ($RecoveryFatal) {@('recoveryfatal')} else {@()})} |
+        raw_directory=$raw;modules=(@($Modules) + @(if ($RecoveryFatal) {'recoveryfatal'}))} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'identity.json')
     # Never depend on host Python/numpy or PowerShell stderr semantics.
     Invoke-Comparator 'preflight' @('--expected-native-hash',$nativeSource,'--self-test') 'AUDIT03_COMPARATOR_SELFTEST_PASS'
