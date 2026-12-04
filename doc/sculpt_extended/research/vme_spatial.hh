@@ -38,6 +38,42 @@ inline std::optional<Bounds> exact_tile_bounds(const Layout &layout,Tile tile,co
   }
   return b;
 }
+/* Finite binary32 origin/direction, finite nonnegative ray interval. Keep
+ * the ray parameter in double; do not normalize or change its units. */
+struct Ray {
+  Vec3 origin,direction;
+  double t_min,t_max;
+  bool valid()const{
+    return finite(origin) && finite(direction) &&
+      (direction[0]!=0 || direction[1]!=0 || direction[2]!=0) &&
+      std::isfinite(t_min) && std::isfinite(t_max) && t_min>=0 && t_min<=t_max;
+  }
+};
+struct RayInterval {double near,far;};
+/* Round outward at subtraction AND division. Inputs are exact float32
+ * values converted to double. Slabs touching at an endpoint are candidates.
+ * Requires ordinary IEEE arithmetic (no fast-math / flush-to-zero). */
+inline std::optional<RayInterval> conservative_ray_interval(const Ray &ray,const Bounds &b){
+  if(!ray.valid() || !b.valid())return {};
+  const double inf=std::numeric_limits<double>::infinity();
+  double near=ray.t_min,far=ray.t_max;
+  for(int k=0;k<3;++k){
+    const double d=ray.direction[k],o=ray.origin[k];
+    if(d==0){
+      if(o<double(b.lo[k]) || o>double(b.hi[k]))return {};
+      continue;
+    }
+    const double lo=double(b.lo[k])-o,hi=double(b.hi[k])-o;
+    const double min_n=d>0?std::nextafter(lo,-inf):std::nextafter(hi,inf);
+    const double max_n=d>0?std::nextafter(hi,inf):std::nextafter(lo,-inf);
+    const double a=std::nextafter(min_n/d,-inf),z=std::nextafter(max_n/d,inf);
+    near=std::max(near,a);far=std::min(far,z);
+    if(near>far)return {};
+  }
+  return RayInterval{near,far};
+}
+struct RayCandidate {Tile tile;RayInterval interval;};
+struct RayQuery {Status status;U64 visits=0;std::vector<RayCandidate> candidates;};
 struct SpatialBudget {U64 max_tiles,max_metadata_bytes,max_raw_calls;};
 struct SpatialQueryBudget {U64 max_visits,max_candidates;};
 struct SpatialQuery {Status status;U64 visits=0;std::vector<Tile> candidates;};
@@ -88,6 +124,21 @@ class SpatialTree {
     }
     collect(n.left,box,budget,out,live);collect(n.right,box,budget,out,live);
   }
+  template<class Live> void collect_ray(U64 i,const Ray &ray,SpatialQueryBudget budget,
+                                        RayQuery &out,Live &live)const{
+    if(auto s=live();s!=Status::ok)throw s;
+    if(out.visits>=budget.max_visits)throw Status::budget;
+    ++out.visits;
+    const Node &n=data_[std::size_t(i)];
+    auto interval=conservative_ray_interval(ray,n.bounds);
+    if(!interval)return;
+    if(n.leaf){
+      if(out.candidates.size()>=budget.max_candidates)throw Status::budget;
+      out.candidates.push_back({n.tile,*interval});return;
+    }
+    collect_ray(n.left,ray,budget,out,live);
+    collect_ray(n.right,ray,budget,out,live);
+  }
  public:
   SpatialTree(const SpatialTree &)=delete;
   SpatialTree &operator=(const SpatialTree &)=delete;
@@ -123,6 +174,33 @@ class SpatialTree {
       if(auto s=live();s!=Status::ok)throw s;
       std::sort(out.candidates.begin(),out.candidates.end(),
                 [](Tile a,Tile b){return tile_order(a)<tile_order(b);});
+      return out;
+    }catch(Status s){return {s,out.visits,{}};}
+     catch(const std::bad_alloc &){return {Status::allocation_failed,out.visits,{}};}
+     catch(const std::length_error &){return {Status::allocation_failed,out.visits,{}};}
+  }
+  /* All-or-none broad-phase candidate query, ordered by conservative entry
+   * parameter and stable tile key. A candidate is NOT a surface hit.
+   * Do not turn unavailable geometry or budget refusal into a miss. */
+  template<class Source,class Cancel>
+  RayQuery query_ray(const Layout &l,Binding expected,U64 policy,const Ray &ray,
+                     SpatialQueryBudget budget,Source &source,Cancel cancelled)const{
+    RayQuery out{Status::ok,0,{}};
+    auto live=[&](){
+      if(cancelled())return Status::cancelled;
+      return source.binding()==binding_?Status::ok:Status::stale;
+    };
+    if(!(expected==binding_) || policy!=policy_ || l.grids()!=grids_ ||
+       l.level()!=binding_.level || l.tile_cells()!=tile_cells_)return {Status::stale,0,{}};
+    if(!ray.valid())return {Status::invalid,0,{}};
+    try{
+      if(auto s=live();s!=Status::ok)throw s;
+      collect_ray(0,ray,budget,out,live);
+      std::sort(out.candidates.begin(),out.candidates.end(),[](const auto &a,const auto &b){
+        return a.interval.near!=b.interval.near?a.interval.near<b.interval.near:
+               tile_order(a.tile)<tile_order(b.tile);
+      });
+      if(auto s=live();s!=Status::ok)throw s;
       return out;
     }catch(Status s){return {s,out.visits,{}};}
      catch(const std::bad_alloc &){return {Status::allocation_failed,out.visits,{}};}

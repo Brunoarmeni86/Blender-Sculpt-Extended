@@ -56,6 +56,42 @@ int main(){
     assert(actual.status==Status::ok && actual.candidates.size()==oracle.size());
     assert(std::equal(actual.candidates.begin(),actual.candidates.end(),oracle.begin(),same_tile));
   }
+  // Exact axis-aligned oracle independent of slab arithmetic, including
+  // signed zero, tangent intervals, origin inside a bound and reverse rays.
+  for(int i=0;i<80;++i){
+    const float x=float((i*37)%85),y=float((i*13)%20);
+    const bool reverse=i%2==0;
+    Ray ray{{x,y,reverse?110.f:-10.f},{-0.f,0.f,reverse?-1.f:1.f},0,120};
+    auto actual=built.tree->query_ray(l,s.id,1,ray,{127,64},s,cancel);
+    assert(actual.status==Status::ok);
+    std::vector<Tile> oracle,actual_tiles;
+    for(U64 g=0;g<l.grids();++g)for(unsigned ty=0;ty<l.axis();++ty)
+      for(unsigned tx=0;tx<l.axis();++tx){
+        Tile tile{g,tx,ty};
+        auto raw=load(tile,10000);
+        auto b=exact_tile_bounds(l,tile,raw.lease);
+        assert(b);
+        if(b->lo[0]<=x && x<=b->hi[0] && b->lo[1]<=y && y<=b->hi[1]){
+          oracle.push_back(tile);
+        }
+      }
+    for(std::size_t j=0;j<actual.candidates.size();++j){
+      const auto &c=actual.candidates[j];
+      actual_tiles.push_back(c.tile);
+      assert(c.interval.near<=c.interval.far && c.interval.near>=0 && c.interval.far<=120);
+      if(j)assert(actual.candidates[j-1].interval.near<=c.interval.near);
+    }
+    std::sort(actual_tiles.begin(),actual_tiles.end(),[](Tile a,Tile b){return tile_order(a)<tile_order(b);});
+    assert(actual_tiles.size()==oracle.size());
+    assert(std::equal(actual_tiles.begin(),actual_tiles.end(),oracle.begin(),same_tile));
+  }
+  const Bounds unit{{0,0,0},{1,1,1}};
+  assert(conservative_ray_interval({{-1,1,1},{1,0,0},1,1},unit));
+  assert(!conservative_ray_interval({{-1,2,1},{1,0,0},0,5},unit));
+  assert(conservative_ray_interval({{.5f,.5f,.5f},{-1,1,0},0,5},unit)->near==0);
+  assert(conservative_ray_interval({{2,2,2},{-1,-1,-1},1,1},unit));
+  assert(built.tree->query_ray(l,s.id,1,{{0,0,0},{0,0,0},0,1},{127,64},s,cancel).status==Status::invalid);
+  assert(built.tree->query_ray(l,s.id,1,{{7,7,110},{0,0,-1},0,120},{1,64},s,cancel).status==Status::budget);
   Bounds all{{-100,-100,-100},{1000,1000,1000}};
   auto full=built.tree->query_box(l,s.id,1,all,{127,64},s,cancel);
   assert(full.status==Status::ok && full.candidates.size()==64);
