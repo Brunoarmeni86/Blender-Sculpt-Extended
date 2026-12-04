@@ -44,5 +44,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_bake_sample.cc -o /tmp/vme_bake_clang
           /tmp/vme_bake_clang
+      - name: C++ host tile cache (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_tile_cache.cc -o /tmp/vme_cache_gcc
+          /tmp/vme_cache_gcc
+      - name: C++ host tile cache (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_tile_cache.cc -o /tmp/vme_cache_clang
+          /tmp/vme_cache_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
