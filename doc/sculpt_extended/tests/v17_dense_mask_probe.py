@@ -336,8 +336,12 @@ def main():
         before = snapshot("BEFORE")
         if before["mask_hash"] != first_touch["mask_hash"] and before["protection_hash"] == first_touch["protection_hash"]:
             raise RuntimeError("Clear Mask changed live values but not retained protection")
+        if audit09_case == "layer_refusal":
+            t13_fingerprint("e2_mask_before")
         timed("warm_mask_stroke_1", dab)
         first = snapshot("FIRST")
+        if audit09_case == "layer_refusal":
+            t13_fingerprint("e2_mask_after")
         equal(before, first, invariants)
         if before["mask_hash"] == first["mask_hash"]:
             raise RuntimeError("First warm stroke did not change mask")
@@ -941,8 +945,10 @@ def main():
                         finally:
                             os.environ.pop(fault, None)
                         print("AUDIT09_E2_END", label, flush=True)
-                    finished(bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"),
-                             "E2 retry native publication")
+                    # The geometry-only T151 probe explicitly rejects layer stacks.
+                    # Exercise the actual artist-facing persistent layer writer.
+                    finished(bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"),
+                             "E2 retry layer publication")
                     fingerprint("e2_retry")
                     after = snapshot("E2_RETRY")
                     equal(dirty, after, tuple(k for k in keys if k != "layer_hash"))

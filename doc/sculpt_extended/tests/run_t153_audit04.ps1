@@ -109,6 +109,7 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SURFACE_AUDIT03'] = '1'
     $f['T153_AUDIT03_MODE'] = $Mode
     $f['T1539_AUDIT09_CASE'] = $(if ($Name -eq 'E2_LAYER_REFUSAL') {'layer_refusal'} else {''})
+    $f['BLENDER_MULTIRES_MASTER_GENERATIONS_T1539'] = $(if ($Name -eq 'E2_LAYER_REFUSAL') {'1'} else {'0'})
     $f['T1539_RECOVERY_MASKED_FIXTURE'] = '0'
     $f['T153_AUDIT03_NATIVE_RAY'] = $(if ($NativeRay) {'1'} else {'0'})
     $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage','savefault','undofault')) {'1'} else {'0'})
@@ -433,7 +434,9 @@ try {
             -RedirectStandardOutput (Join-Path $e2 'validation.stdout.log') `
             -RedirectStandardError (Join-Path $e2 'validation.stderr.log')
         $validated = Get-Content -LiteralPath (Join-Path $e2 'validation.json') -Raw | ConvertFrom-Json
-        if ($p.ExitCode -ne 0 -or $validated.result -ne 'PASS_E2_REFUSAL_DIAGNOSTIC') {
+        if ($p.ExitCode -ne 0 -or $validated.result -ne 'PASS_E2_REFUSAL_DIAGNOSTIC' -or
+            $validated.mask_write_epoch_advanced -isnot [bool] -or !$validated.mask_write_epoch_advanced -or
+            $validated.refused_epochs_unchanged -isnot [bool] -or !$validated.refused_epochs_unchanged) {
             throw 'AUDIT09 E2 independent gate refused'
         }
         $status['E2_LAYER_REFUSAL'].validated = $true

@@ -12,6 +12,7 @@ import sys
 import unittest
 
 CASES = ("weight", "visibility", "level")
+MASK_LABELS = ("e2_mask_before", "e2_mask_after")
 LABELS = ("e2_clean", "e2_dirty") + tuple("e2_refused_"+s for s in CASES) + ("e2_retry",)
 FIELDS = ("object", "modifier", "sculpt", "top", "verts", "corners", "native_available",
           "active", "recording", "layers", "visible", "pending_coords", "native_hash",
@@ -35,7 +36,7 @@ def validate(log, capture, expected_build):
             and all(capture.get(k) is True for k in
                     ("metadata_unchanged", "view_unchanged", "retry_surface_unchanged")),
             "Missing fixture identity or assertions")
-    records, layers = {}, {}
+    records, layers, epochs = {}, {}, {}
     current = None
     for line in log.splitlines():
         if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
@@ -52,7 +53,28 @@ def validate(log, capture, expected_build):
                     and current not in records, "Missing, duplicate or mismatched fingerprint")
             records[current] = record
             current = None
+        elif line.startswith("[T1539_MASTER_WRITE_GENERATIONS] "):
+            row = json.loads(line.split("] ",1)[1])
+            label = row.get("label")
+            require(isinstance(label,str) and label in records and label not in epochs,
+                    "Orphan or duplicate master generation")
+            require(set(row) == {"label","grid_mask","base_mask","layout","authority"}
+                    and all(type(row[k]) is int and 0 <= row[k] < 2**64-1
+                            for k in ("grid_mask","base_mask","layout","authority"))
+                    and row["authority"] == 0, "Invalid generation record")
+            epochs[label] = tuple(row[k] for k in ("grid_mask","base_mask","layout"))
     require(current is None, "Incomplete final record")
+    for label in MASK_LABELS + LABELS:
+        require(label in epochs and label in records, "Missing generation evidence: "+label)
+    a,b=(records[k] for k in MASK_LABELS)
+    ea,eb=(epochs[k] for k in MASK_LABELS)
+    require(a.get("mask_master_hash") != b.get("mask_master_hash") and
+            a.get("mask_live_hash") != b.get("mask_live_hash") and
+            b.get("mask_dirty") == 0 and a.get("invalid") == b.get("invalid") == 0 and
+            a.get("native_hash") == b.get("native_hash") and
+            a.get("surface_hash") == b.get("surface_hash") and
+            eb[0] > ea[0] and eb[1:] == ea[1:],
+            "No isolated committed native mask write with epoch advance")
     for label in LABELS:
         require(label in records, "Missing " + label)
         a = records[label]
@@ -85,14 +107,16 @@ def validate(log, capture, expected_build):
                 in log[start:stop],"Native fault was not reached: "+case)
         label="e2_refused_"+case
         require(all(records[label][k]==dirty[k] for k in FIELDS) and
-                layers[label]==layers["e2_dirty"],"Refusal mutated state: "+case)
+                layers[label]==layers["e2_dirty"] and
+                epochs[label]==epochs["e2_dirty"],"Refusal mutated state: "+case)
     require(retry["surface_hash"]==dirty["surface_hash"] and
             retry["native_hash"]==dirty["native_hash"] and
             layers["e2_retry"][0]["grids_hash"]!=layers["e2_dirty"][0]["grids_hash"],
             "Retry did not preserve surface and publish layer data")
     require(log.count("AUDIT09_E2_CAPTURE_COMPLETE")==1,"Missing completion")
     return {"result":"PASS_E2_REFUSAL_DIAGNOSTIC","cases":list(CASES),
-            "build_hash":expected_build,"production_authority":False}
+            "build_hash":expected_build,"production_authority":False,
+            "mask_write_epoch_advanced":True,"refused_epochs_unchanged":True}
 
 
 class Tests(unittest.TestCase):
@@ -105,10 +129,14 @@ class Tests(unittest.TestCase):
         a.update(object="Mesh",modifier="Multires",sculpt=7,top=7,corners=6144,
                  native_available=1,surface_read=1,layers=1,visible=1,recording=1)
         lines=[]
-        for label in LABELS:
+        for label in MASK_LABELS + LABELS:
             b=dict(a,label=label)
             if label!="e2_clean":b["surface_hash"]="b"*16
-            b["pending_coords"]=int(label not in ("e2_clean","e2_retry"))
+            b["pending_coords"]=int(label not in ("e2_clean","e2_retry",*MASK_LABELS))
+            if label in MASK_LABELS:
+                b["surface_hash"]="a"*16
+                if label == "e2_mask_after":
+                    b["mask_master_hash"]=b["mask_live_hash"]="b"*16
             case=label.removeprefix("e2_refused_") if label.startswith("e2_refused_") else None
             if case:
                 lines+=["AUDIT09_E2_BEGIN "+case,
@@ -117,7 +145,10 @@ class Tests(unittest.TestCase):
                        grids_hash="c"*16 if label=="e2_retry" else "d"*16,l0_hash="e"*16,invalid=0)
             lines+=["[MULTIRES_AUDIT_BEGIN] "+json.dumps(label),
                     "[MULTIRES_LAYER_AUDIT] "+json.dumps(layer),
-                    "[MULTIRES_BASE_AUDIT] "+json.dumps(b)]
+                    "[MULTIRES_BASE_AUDIT] "+json.dumps(b),
+                    "[T1539_MASTER_WRITE_GENERATIONS] "+json.dumps(dict(
+                        label=label,grid_mask=1 if label=="e2_mask_before" else 2,
+                        base_mask=0,layout=0,authority=0))]
             if case:lines+=["AUDIT09_E2_END "+case]
         lines+=["AUDIT09_E2_CAPTURE_COMPLETE"]
         return "\n".join(lines),cap
@@ -132,7 +163,9 @@ class Tests(unittest.TestCase):
                     log.replace("pending_retained=1","pending_retained=0"),
                     log+"\nAUDIT09_E2_CAPTURE_COMPLETE",
                     log.replace('"pending_coords": 1','"pending_coords": 0'),
-                    log.replace('[MULTIRES_BASE_AUDIT]','[BROKEN] ',1)):
+                    log.replace('[MULTIRES_BASE_AUDIT]','[BROKEN] ',1),
+                    log.replace('[T1539_MASTER_WRITE_GENERATIONS]','[BROKEN] ',1),
+                    log.replace('"grid_mask": 1','"grid_mask": 2')):
             with self.assertRaises((ValueError,TypeError,KeyError)):validate(bad,cap,cap["build_hash"])
 
     def test_mutated_refusal_and_identity(self):
