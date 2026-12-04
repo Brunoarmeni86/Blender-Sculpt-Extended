@@ -2834,6 +2834,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   const int node_count = tree.nodes_num();
   undo::push_begin(*CTX_data_scene(C), object, op);
   undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  mesh.runtime->multires_master_writes.before_face_set_write();
   for (auto &stage : staged) {
     auto &stored = mmd.sculpt_face_set_grids[stage->corner];
     const int first = stage->ids[0];
@@ -2938,6 +2939,7 @@ static wmOperatorStatus rc10_grow_shrink(bContext *C, wmOperator *op, const bool
       undo::push_end(object);BKE_report(op->reports,RPT_ERROR,error);return OPERATOR_CANCELLED;
     }
     undo::push_nodes(depsgraph,object,nodes,undo::Type::FaceSet);
+    mesh.runtime->multires_master_writes.before_face_set_write();
     auto base=ensure_face_sets_mesh(mesh);
     for (const int f:faces.index_range()) {
       if (after[f]==before[f]) { continue; }
@@ -3008,6 +3010,7 @@ static wmOperatorStatus rc10_grow_shrink(bContext *C, wmOperator *op, const bool
     undo::push_begin(*CTX_data_scene(C),object,op);
     /* Capture complete old master values before publishing any staged grid. */
     undo::push_nodes(depsgraph,object,nodes,undo::Type::FaceSet);
+    mesh.runtime->multires_master_writes.before_face_set_write();
     for (auto &stage:staged) {
       auto &grid=mmd->sculpt_face_set_grids[stage->corner];
       MEM_SAFE_DELETE(grid.ids);grid.ids=stage->ids;stage->ids=nullptr;
@@ -3458,6 +3461,7 @@ static wmOperatorStatus l0_boundary_edit_v17(bContext *C, wmOperator *op, const 
     return OPERATOR_CANCELLED;
   }
   undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  mesh.runtime->multires_master_writes.before_face_set_write();
   auto base = ensure_face_sets_mesh(mesh);
   for (const int face : faces.index_range()) {
     if (current[face] == original[face]) { continue; }
