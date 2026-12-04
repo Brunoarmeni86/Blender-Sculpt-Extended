@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include "BKE_multires_region_transaction.hh"
 
 namespace blender::bke::multires_journal {
 
@@ -78,6 +79,49 @@ class PublicationRecoveryRegistry {
       }
     }
     return false;
+  }
+};
+
+/* Immutable first-failure evidence, retained independently of native view
+ * destruction. Metadata is observational and is NOT a persistent identity.
+ * Keep first failure only: later fatal events are quarantined independently
+ * but cannot grow the evidence budget or replace the first record. */
+struct RecoveryEvidenceIdentity {
+  uint64_t object_uid = 0, mesh_uid = 0, owner_epoch = 0, view_epoch = 0, window = 0;
+  int modifier_uid = 0;
+  int64_t storage_revision_before = 0, storage_revision_acquired = 0;
+};
+
+class PublicationRecoveryEvidenceStore {
+  mutable std::mutex mutex_;
+  RecoveryEvidenceIdentity identity_;
+  RegionRecoveryEvidence evidence_;
+  bool occupied_ = false;
+
+ public:
+  bool retain(RecoveryEvidenceIdentity identity, RegionRecoveryEvidence &&evidence)
+  {
+    std::lock_guard lock(mutex_);
+    if (occupied_ || !identity.mesh_uid || !identity.owner_epoch || !identity.view_epoch ||
+        !identity.window || !evidence.valid()) {
+      return false;
+    }
+    identity_ = identity;
+    evidence_ = std::move(evidence);
+    occupied_ = true;
+    return true;
+  }
+
+  /* Read-only inspection; caller must not re-enter store or retain references.
+   * No live Blender resources are accessed while this mutex is held. */
+  template<typename Inspect> bool inspect(const Inspect &inspect) const
+  {
+    std::lock_guard lock(mutex_);
+    if (!occupied_) {
+      return false;
+    }
+    inspect(identity_, evidence_);
+    return true;
   }
 };
 

@@ -157,5 +157,49 @@ int main()
     owners.require_recovery(65);
     check(owners.required(999) && owners.serialization_blocked());
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=14");
+  {
+    PublicationRecoveryEvidenceStore store;
+    RecoveryEvidenceIdentity id{11,22,33,44,55,6,7,8};
+    {
+      Fixture f;
+      check(f.commit([&]{return f.install(false);},[&]{return f.restore(false);})==
+            RegionCommitResult::Fatal);
+      auto evidence=f.tx.take_fatal_evidence();
+      check(evidence.valid() && evidence.payload_bytes()==96);
+      check(!f.tx.take_fatal_evidence().valid());
+      check(store.retain(id,std::move(evidence)));
+    }
+    // Fixture and native-like storage no longer exist.
+    check(store.inspect([&](const auto &identity,const auto &e) {
+      check(identity.mesh_uid==22 && identity.window==55);
+      check(e.grids.size()==2 && e.grids[0]==2 && e.grids[1]==0);
+      check(e.original[0][0]==13 && e.original[2][0]==1);
+      check(e.candidate[0][0]==100 && e.candidate[2][0]==106);
+    }));
+    Fixture later;
+    check(later.commit([&]{return later.install(false);},[&]{return later.restore(false);})==
+          RegionCommitResult::Fatal);
+    auto evidence=later.tx.take_fatal_evidence();
+    check(!store.retain(id,std::move(evidence)) && evidence.valid());
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},[&]{return f.restore(true);})==
+          RegionCommitResult::RolledBack);
+    check(!f.tx.take_fatal_evidence().valid());
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Committed);
+    check(!f.tx.take_fatal_evidence().valid());
+  }
+  {
+    Fixture f;
+    f.replaced=true;
+    check(f.commit([&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Refused);
+    check(!f.tx.take_fatal_evidence().valid());
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=18");
 }

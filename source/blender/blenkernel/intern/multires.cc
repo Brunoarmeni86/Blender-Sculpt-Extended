@@ -4212,6 +4212,10 @@ static bool t1534_verify_reference(Mesh &mesh, MultiresModifierData &mmd,
   return ok;
 }
 
+/* Recovery evidence is separate from view/session lifetime. First fatal
+ * record retains at most two bounded regional arrays until process exit. */
+static bke::multires_journal::PublicationRecoveryEvidenceStore multires_recovery_evidence;
+
 struct T1534Decision {
   bool committed = false, fatal = false, oracle = false, evaluator_rebound = false;
   const char *reason = "disabled";
@@ -4347,6 +4351,11 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
            bke::subdiv::displacement_matches_native_publication(
                subdiv->displacement_evaluator, *subdiv, mesh, mmd);
   };
+  /* Capture scalar provenance before publication: never consult an old
+   * publication record merely to build recovery evidence after failure. */
+  const RecoveryEvidenceIdentity recovery_identity{
+      object.id.session_uid, mesh.id.session_uid, owner, view, p->window,
+      mmd.modifier.persistent_uid, layer.version, writable.version};
   const auto result = extended ?
       tx.commit_with_publication(
           resolve,
@@ -4390,6 +4399,14 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   }
   out.copy_ms = (BLI_time_now_seconds() - start) * 1000.0;
   if (result == RegionCommitResult::Fatal) {
+    auto evidence = tx.take_fatal_evidence();
+    const uint64_t bytes = evidence.payload_bytes();
+    const size_t count = evidence.grids.size();
+    const bool retained = multires_recovery_evidence.retain(recovery_identity, std::move(evidence));
+    std::printf("[T1539_RECOVERY_EVIDENCE] retained=%d grids=%llu payload_bytes=%llu authority=0\n",
+                int(retained), static_cast<unsigned long long>(count),
+                static_cast<unsigned long long>(bytes));
+    std::fflush(stdout);
     out.fatal = true;
     out.reason = "rollback_failed";
     return out;

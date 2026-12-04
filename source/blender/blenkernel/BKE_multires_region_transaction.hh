@@ -10,13 +10,34 @@ namespace blender::bke::multires_journal {
  * revision before committing. No allocation or callback during the copy loop. */
 enum class RegionCommitResult { Refused, Committed, RolledBack, Fatal };
 
+/* Pointer-free evidence, not a recovery command. Arrays own independent
+ * bytes, never borrow native displacement storage. */
+struct RegionRecoveryEvidence {
+  int grid_count = 0, level = 0, area = 0;
+  std::vector<int> grids;
+  std::unique_ptr<GridTriple[]> original, candidate;
+  bool valid() const
+  {
+    return grid_count > 0 && level > 0 && area > 0 && !grids.empty() &&
+           original && candidate &&
+           grids.size() <= size_t(grid_count) &&
+           uint64_t(grids.size()) * uint64_t(area) <=
+               PreparedRegionPayload::budget / sizeof(GridTriple);
+  }
+  uint64_t payload_bytes() const
+  {
+    return valid() ? uint64_t(grids.size()) * area * sizeof(GridTriple) * 2 : 0;
+  }
+};
+
 class RegionTransaction {
   PreparedRegionPayload payload_;
   std::unique_ptr<GridTriple[]> old_, next_;
   std::vector<const GridTriple *> expected_;
   std::vector<GridTriple *> destinations_;
   size_t bytes_ = 0;
-  bool ready_ = false;
+  bool ready_ = false, fatal_ = false;
+  int grid_count_ = 0, level_ = 0, area_ = 0;
 
  public:
   template<typename Descriptor, typename Value>
@@ -25,6 +46,10 @@ class RegionTransaction {
                const Descriptor &descriptor, const Value &value)
   {
     ready_ = false;
+    fatal_ = false;
+    grid_count_ = grids;
+    level_ = level;
+    area_ = area;
     old_.reset();
     next_.reset();
     expected_.clear();
@@ -99,7 +124,33 @@ class RegionTransaction {
     return commit_impl<true>(destination, publish, restore, inject_after_first);
   }
 
+  /* One-shot ownership transfer after Fatal. No new sample allocation,
+   * no native pointers and no reads of live storage. */
+  RegionRecoveryEvidence take_fatal_evidence()
+  {
+    if (!fatal_) {
+      return {};
+    }
+    fatal_ = false;
+    RegionRecoveryEvidence result;
+    result.grid_count = grid_count_;
+    result.level = level_;
+    result.area = area_;
+    result.grids = payload_.take_grid_ids_for_recovery();
+    result.original = std::move(old_);
+    result.candidate = std::move(next_);
+    expected_.clear();
+    destinations_.clear();
+    return result;
+  }
+
  private:
+  RegionCommitResult fatal()
+  {
+    fatal_ = true;
+    return RegionCommitResult::Fatal;
+  }
+
   template<bool External, typename Destination, typename Publish, typename Restore>
   RegionCommitResult commit_impl(const Destination &destination,
                                  const Publish &publish,
@@ -155,7 +206,7 @@ class RegionTransaction {
          * violating the pinned-storage contract is a fatal refusal, never
          * a rollback through a stale address. */
         if (!same_destinations()) {
-          return RegionCommitResult::Fatal;
+          return fatal();
         }
         if (ok) {
           for (size_t i = 0; i < ids.size(); ++i) {
@@ -177,13 +228,13 @@ class RegionTransaction {
       if (external_started) {
         const bool restored = restore();
         if (!same_destinations() || !restored) {
-          return RegionCommitResult::Fatal;
+          return fatal();
         }
       }
     }
     for (size_t i = 0; i < ids.size(); ++i) {
       if (std::memcmp(destinations_[i], old_.get() + i * area, bytes_) != 0) {
-        return RegionCommitResult::Fatal;
+        return fatal();
       }
     }
     return RegionCommitResult::RolledBack;

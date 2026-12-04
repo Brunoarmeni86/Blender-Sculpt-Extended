@@ -156,6 +156,17 @@ class PreparedRegionPayload {
     return true;
   }
 
+  /* Consume prepared payload metadata after a fatal transaction. Native
+   * addresses and the redundant staged copy are discarded, not exported. */
+  std::vector<int> take_grid_ids_for_recovery()
+  {
+    values_.reset();
+    descriptors_.clear();
+    area_ = 0;
+    reason_ = "consumed";
+    return std::move(grids_);
+  }
+
   /* All destinations must be scratch owned by the caller in this phase.
    * Resolve and validate every destination before the first byte is copied.
    * No allocations, lookup, callbacks or failure branch in the copy loop.
