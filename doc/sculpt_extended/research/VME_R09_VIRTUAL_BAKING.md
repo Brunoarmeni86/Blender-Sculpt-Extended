@@ -1,5 +1,7 @@
 # VME-R09 — Baking without global high-resolution tessellation
 Research branch, 2026-12-04, based on 13f677a536266a688a47e206cf685af4fa72575d. No native source/runtime changes. VME03 host cache not yet committed; this document adds baking as a first-class consumer of its design. Do not merge into AUDIT09 or enable R4/E3.
+## Scope decision (VME-R10)
+Regional processing is automatic and internal for the initial delivery; user-facing selection, incremental baking and Live Bake are deferred. See VME_R10_AUTOMATIC_BAKE_OPTIMIZATION.md for current priorities.
 ## Goal
 Use L9/L10 as a source for maps on the same multires mesh or an independent retopology. Full-resolution source is the native displaced, stitched surface, not viewport LOD, not decimated geometry and not a scalar depth map. Preserve source/target topology, vector displacement, layers, UV and color semantics. 1536 coarse quads: L9=402653184 quads=805306368 triangles; 405805056 CCG samples. L10=1610612736 quads. No whole explicit high mesh, whole high CCG or global triangle BVH in virtual path. Exporting full mesh is separate.
 ## Existing code (review at research pin)
