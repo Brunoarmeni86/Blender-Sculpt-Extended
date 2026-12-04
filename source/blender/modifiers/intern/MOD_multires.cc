@@ -842,6 +842,16 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
     if (!result->runtime->subdiv_ccg) {
       return result;
     }
+    /* A visible L0 layer can make the evaluator borrow from a private
+     * cage_copy instead of the persistent input Mesh. Do not let the
+     * scope guard free that Mesh while the CCG still references it. */
+    if (cage_copy && result != cage_copy) {
+      BLI_assert(mesh == cage_copy);
+      BLI_assert(!cage_copy->runtime->subdiv_ccg);
+      BLI_assert(!result->runtime->subdiv_ccg->owned_l0_evaluation_cage);
+      result->runtime->subdiv_ccg->owned_l0_evaluation_cage = cage_copy;
+      cage_copy = nullptr;
+    }
     result->runtime->subdiv_ccg_tot_level = mmd->totlvl;
     /* Prepare L0 propagation for the active layer as part of CCG creation
      * (Subdivide, level change, file load), not at every Smooth stroke. */

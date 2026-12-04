@@ -33,6 +33,7 @@
 
 #include "BKE_ccg.hh"
 #include "BKE_mesh.hh"
+#include "BKE_lib_id.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_eval.hh"
 
@@ -1207,6 +1208,11 @@ SubdivCCG::~SubdivCCG()
   bke::multires_layers::smooth_l0_reference_clear(*this);
   if (this->subdiv != nullptr) {
     free(this->subdiv);
+  }
+  /* The displacement evaluator borrows Mesh, CustomData and topology
+   * references from this cage. Release the cage only after the evaluator. */
+  if (this->owned_l0_evaluation_cage) {
+    BKE_id_free(nullptr, this->owned_l0_evaluation_cage);
   }
 }
 

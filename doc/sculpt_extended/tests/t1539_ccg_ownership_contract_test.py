@@ -27,6 +27,16 @@ def check(ccg, mod):
                   "if (!result->runtime->subdiv_ccg)", "return result;",
                   "result->runtime->subdiv_ccg_tot_level", "multires_bind_ccg_view(")
 
+def check_l0_cage(ccg, mod):
+    destructor = ccg.split("SubdivCCG::~SubdivCCG()", 1)[1].split("CCGKey BKE_subdiv_ccg_key", 1)[0]
+    require_order(destructor, "sculpt_lifetime_witness.retire()", "free(this->subdiv)",
+                  "BKE_id_free(nullptr, this->owned_l0_evaluation_cage)")
+    caller = mod.split("result = multires_as_ccg(mmd, ctx, mesh, subdiv);", 1)[1]
+    require_order(caller, "if (!result)", "return result;", "if (!result->runtime->subdiv_ccg)",
+                  "return result;", "if (cage_copy && result != cage_copy)",
+                  "owned_l0_evaluation_cage = cage_copy;", "cage_copy = nullptr;",
+                  "smooth_l0_reference_prepare(", "multires_bind_ccg_view(")
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ccg = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
@@ -34,6 +44,22 @@ class Contract(unittest.TestCase):
 
     def test_checked_out_sources(self):
         check(self.ccg, self.mod)
+
+    def test_l0_cage_boundary(self):
+        check_l0_cage(self.ccg, self.mod)
+
+    def test_reject_missing_cage_transfer(self):
+        with self.assertRaises(AssertionError):
+            check_l0_cage(self.ccg, self.mod.replace("owned_l0_evaluation_cage = cage_copy;", ""))
+
+    def test_reject_double_owner(self):
+        with self.assertRaises(AssertionError):
+            check_l0_cage(self.ccg, self.mod.replace("cage_copy = nullptr;", ""))
+
+    def test_reject_early_cage_free(self):
+        early = self.ccg.replace("free(this->subdiv);", "/* omitted */")
+        with self.assertRaises(AssertionError):
+            check_l0_cage(early, self.mod)
 
     def test_reject_missing_transfer(self):
         with self.assertRaises(AssertionError):

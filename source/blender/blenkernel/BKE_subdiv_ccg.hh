@@ -142,6 +142,10 @@ struct SubdivCCG : NonCopyable {
    * displacement attached to the surface.
    */
   bke::subdiv::Subdiv *subdiv = nullptr;
+  /** Optional private L0 layer evaluation cage. The modifier transfers an
+   * already allocated localized Mesh, never the persistent Mesh or result.
+   * Keep it alive until after the CPU displacement evaluator is destroyed. */
+  Mesh *owned_l0_evaluation_cage = nullptr;
   /**
    * A level at which geometry was subdivided. This is what defines grid
    * resolution. It is NOT the topology refinement level.
