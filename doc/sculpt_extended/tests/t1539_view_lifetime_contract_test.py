@@ -30,7 +30,7 @@ def check_retire(mesh, obj):
     free = mesh.split("static void mesh_free_data(ID *id)", 1)[1].split("static void mesh_foreach_id", 1)[0]
     require_order(free, "mesh->runtime->subdiv_ccg.reset()", "CustomData_free(&mesh->vert_data)",
                   "CustomData_free(&mesh->corner_data)", "delete mesh->runtime")
-    eviction = obj.split("void BKE_object_free_derived_caches(Object *ob)", 1)[1].split("void BKE_object_free_caches", 1)[0]
+    eviction = obj.split("void BKE_object_free_derived_caches(Object *ob)", 1)[1].split("bool BKE_object_try_free_derived_caches", 1)[0]
     require_order(eviction, "object_update_from_subsurf_ccg(ob)", "object_discard_derived_caches(ob)")
     discard = obj.split("static void object_discard_derived_caches(Object *ob)", 1)[1].split(
         "void BKE_object_free_derived_caches", 1)[0]
