@@ -75,7 +75,7 @@ jobs:
           python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py --self-test
           python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py /tmp/t1539-recovery-test/evidence.bser
           python doc/sculpt_extended/tests/replay_t1539_recovery.py --self-test
-          python -m py_compile doc/sculpt_extended/tests/t1539_memfile_late_native.py doc/sculpt_extended/tests/t1539_recovery_evaluator_native.py
+          python -m py_compile doc/sculpt_extended/tests/t1539_memfile_late_native.py doc/sculpt_extended/tests/t1539_recovery_evaluator_native.py doc/sculpt_extended/tests/t1539_ccg_build_native.py
           python doc/sculpt_extended/tests/validate_t1539_d4_filter_trace.py --self-test
           python doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
           python doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py --self-test
@@ -88,6 +88,7 @@ jobs:
           $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t153_audit04.ps1').Path
           $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; exit 1 }
+          & 'doc/sculpt_extended/tests/validate_t1539_audit08.ps1' -SelfTest
           Write-Host 'AUDIT04_POWERSHELL_PARSE_PASS'
       - name: Inventory actual checked-out writer and boundary candidates
         run: |

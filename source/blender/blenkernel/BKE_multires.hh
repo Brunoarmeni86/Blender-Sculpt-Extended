@@ -77,7 +77,8 @@ bool multires_publication_serialization_blocked();
  * change without destroying the PBVH.
  */
 bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd);
-void multires_force_external_reload(Object *object);
+/** Commit a new external path and invalidate resident displacement on admission. */
+bool multires_force_external_reload(Object *object, const char *filepath);
 
 /** Evaluate optional procedural texture displacement in Multires tangent-normal direction. */
 float multires_texture_displacement_sample(const Mesh &mesh,

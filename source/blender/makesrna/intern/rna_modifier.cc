@@ -2199,8 +2199,14 @@ static void rna_MultiresModifier_filepath_set(PointerRNA *ptr, const char *value
   CustomDataExternal *external = (id_cast<Mesh *>(ob->data))->corner_data.external;
 
   if (external && !STREQ(external->filepath, value)) {
-    STRNCPY(external->filepath, value);
-    multires_force_external_reload(ob);
+    if (!multires_force_external_reload(ob, value)) {
+      BKE_modifier_set_error(
+          ob, static_cast<ModifierData *>(ptr->data), "Multires external path change refused");
+      WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ptr->owner_id);
+      return;
+    }
+    DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
+    WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ptr->owner_id);
   }
 }
 
@@ -4193,7 +4199,7 @@ static void rna_def_modifier_multires(BlenderRNA *brna)
                                 "rna_MultiresModifier_filepath_set");
   RNA_def_property_ui_text(prop, "File Path", "Path to external displacements file");
   RNA_def_property_flag(prop, PROP_PATH_SUPPORTS_BLEND_RELATIVE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  /* The setter tags geometry only after the external path change is admitted. */
 
   prop = RNA_def_property(srna, "show_only_control_edges", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flags", eMultiresModifierFlag_ControlEdges);

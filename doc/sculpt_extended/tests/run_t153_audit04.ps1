@@ -127,6 +127,7 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $active = $Writer -ne 'OFF'
     $f['BLENDER_MULTIRES_REGION_WRITER_T1534'] = $Writer
     $f['BLENDER_MULTIRES_REGION_BENCHMARK_T1537'] = '1'
+    $f['BLENDER_T1539_CCG_BUILD_FAULT'] = ''
     $f['BLENDER_MULTIRES_GEOMETRY_PROBE_T151'] = '1'
     $f['BLENDER_MULTIRES_SEAM_PRODUCER_T1531'] = '1'
     $f['BLENDER_MULTIRES_JOURNAL_BASELINE_T15'] = $(if ($active) {'1'} else {'0'})
@@ -279,6 +280,34 @@ try {
         }
         Assert-Identity
     }
+    if ($Audit08) {
+        $ccgProbe = Join-Path $tests 't1539_ccg_build_native.py'
+        foreach ($case in @('control','early','late')) {
+            Assert-Identity
+            $name = 'CCG_BUILD_' + $case.ToUpperInvariant()
+            $dir = Join-Path $reports $name
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $stdout = Join-Path $dir 'dense.stdout.log'
+            $stderr = Join-Path $dir 'dense.stderr.log'
+            $status[$name] = @{status='STARTED';driver_sha256=(Get-FileHash -LiteralPath $ccgProbe -Algorithm SHA256).Hash}
+            try {
+                Set-Flags @{'T1539_AUDIT08_CCG_FIXTURE'='1';'BLENDER_T1539_CCG_BUILD_FAULT'=$case} {
+                    $args = @('--factory-startup','--python-exit-code','1','--python',('"' + $ccgProbe + '"'))
+                    $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                    if ($p.ExitCode -ne 0) { throw "CCG fixture native exit $($p.ExitCode)" }
+                }
+                $out = Get-Content -LiteralPath $stdout -Raw
+                $err = Get-Content -LiteralPath $stderr -Raw
+                & (Join-Path $tests 'validate_t1539_audit08.ps1') -Log ([string]$out) -ErrorLog ([string]$err) -Case $case
+                $status[$name].status = 'COMPLETED'
+            } catch {
+                $status[$name].status = 'FAILED_OR_PARTIAL'
+                $status[$name].error = $_.ToString()
+                Write-Warning $_.ToString()
+            }
+        }
+        Assert-Identity
+    }
     foreach ($module in ($Modules | Select-Object -Unique)) {
         switch ($module) {
             'repeat' {
@@ -381,7 +410,7 @@ try {
             $result = Get-Content -LiteralPath (Join-Path $dir 'evaluator.json') -Raw | ConvertFrom-Json
             if (!$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
                 $result.result -ne 'PASS_FRESH_EVALUATOR' -or
-                !$ExpectedCommit.StartsWith($result.build_hash) -or
+                $result.build_hash -notmatch '^[0-9a-f]{7,40}
                 $result.candidate_sha256 -ne $gate.phases.RECOVERY_FATAL.detached_replay.candidate_sha256) {
                 throw 'Recovery evaluator result missing or wrong identity'
             }
@@ -400,11 +429,60 @@ try {
     }
     if ($Audit08) {
         $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
-        if ($gate.result -ne 'PASS_SELECTED_DIAGNOSTICS' -or
-            $gate.production_authority -ne $false -or
-            $status['MEMFILE_LATE'].status -ne 'COMPLETED' -or
-            $status['RECOVERY_EVALUATOR'].status -ne 'COMPLETED') {
-            throw 'AUDIT08 automated diagnostics failed or incomplete'
+        & (Join-Path $tests 'validate_t1539_audit08.ps1') -Gate $gate -Modules ($Modules + 'recoveryfatal')
+        foreach ($phase in @('MEMFILE_LATE','RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')) {
+            if ($status[$phase].status -cne 'COMPLETED') {
+                throw "AUDIT08 phase failed or incomplete: $phase"
+            }
+        }
+        Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
+    }
+} catch {
+    ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
+        $_.Exception.ToString() + "`nScript stack:`n" + $_.ScriptStackTrace |
+        Set-Content (Join-Path $reports 'campaign_error.txt')
+    throw
+} finally {
+    $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
+    Get-ChildItem $reports -Recurse -File -Filter 'dense.stdout.log' |
+        Select-String -Pattern '\[AUDIT03_|\[T1539_|\[T1538_|\[T1535_|\[T1534_|AUDIT03_CAPTURE_COMPLETE|AUDIT03_REPEAT_COMPLETE|AUDIT03_SAVE_CAPTURE_COMPLETE|T1536_REOPEN_COMPLETE' |
+        Out-File (Join-Path $reports 'AUDIT03_DIAGNOSTICS.txt') -Encoding UTF8
+    Write-Host "REPORTS: $reports" -ForegroundColor Yellow
+    Write-Host "RAW SURFACES (retain locally; do not archive): $raw" -ForegroundColor Yellow
+}
+ -or
+                !$ExpectedCommit.StartsWith($result.build_hash) -or
+                $result.template_sha256 -ne $templateHash -or
+                !$result.metrics.exact_geometry -or !$result.metrics.exact_protection -or
+                $result.channels.geometry -ne 'PASS_EXACT' -or
+                $result.channels.mask -ne 'PASS_EXACT_COMPARISON' -or
+                $result.channels.visibility -ne 'NOT_TESTED' -or
+                $result.channels.polypaint -ne 'NOT_TESTED' -or
+                $result.channels.face_sets -ne 'NOT_TESTED' -or
+                $result.channels.fresh_sculpt_session -ne 'NOT_TESTED' -or
+                $result.candidate_sha256 -ne $gate.phases.RECOVERY_FATAL.detached_replay.candidate_sha256) {
+                throw 'Recovery evaluator result missing or wrong identity'
+            }
+            $status['RECOVERY_EVALUATOR'].status = 'COMPLETED'
+        } catch {
+            $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
+            $status['RECOVERY_EVALUATOR'].error = $_.ToString()
+            throw
+        } finally {
+            if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -ne $templateHash) {
+                $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
+                throw 'Recovery evaluator template was modified'
+            }
+        }
+        Assert-Identity
+    }
+    if ($Audit08) {
+        $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
+        & (Join-Path $tests 'validate_t1539_audit08.ps1') -Gate $gate -Modules ($Modules + 'recoveryfatal')
+        foreach ($phase in @('MEMFILE_LATE','RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')) {
+            if ($status[$phase].status -cne 'COMPLETED') {
+                throw "AUDIT08 phase failed or incomplete: $phase"
+            }
         }
         Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
     }

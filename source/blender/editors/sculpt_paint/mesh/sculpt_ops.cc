@@ -3963,6 +3963,10 @@ bool object_sculpt_mode_exit(Main &bmain, Depsgraph &depsgraph, Scene &scene, Ob
 {
   const eObjectMode mode_flag = OB_MODE_SCULPT;
   Mesh *mesh = BKE_mesh_from_object(&ob);
+  const SculptSession *ss = ob.runtime->sculpt_session;
+  if (ss && ss->subdiv_ccg && (ss->cache || ss->filter_cache || ss->expand_cache)) {
+    return false;
+  }
 
   if (!multires_flush_sculpt_updates(&ob)) {
     return false;

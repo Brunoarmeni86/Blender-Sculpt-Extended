@@ -60,6 +60,7 @@
 #include "BLI_string.h"
 #include "BLI_string_utf8.h"
 #include "BLI_threads.h"
+#include "BLI_threads.h"
 #include "BLI_utildefines.h"
 
 #include "BLT_translation.hh"
@@ -1779,21 +1780,23 @@ static bool object_update_from_subsurf_ccg(Object *object)
       {
         continue;
       }
-      if (multires_flush_sculpt_updates(object_orig)) {
-        /* This evaluated object was copied before publication. Refresh only
-         * the owned Sculpt Layer payload so the imminent Multires evaluation
-         * sees the committed transaction. Scalar modifier settings already
-         * belong to this evaluation and must not be overwritten here. */
+      MultiresModifierData *mmd_eval = object == object_orig ? &mmd : nullptr;
+      if (object != object_orig && md.persistent_uid != 0) {
         for (ModifierData &md_eval : object->modifiers) {
-          if (md_eval.type != eModifierType_Multires || !STREQ(md_eval.name, md.name)) {
-            continue;
+          if (md_eval.type == eModifierType_Multires &&
+              md_eval.persistent_uid == md.persistent_uid)
+          {
+            mmd_eval = reinterpret_cast<MultiresModifierData *>(&md_eval);
+            break;
           }
-          auto &mmd_eval = reinterpret_cast<MultiresModifierData &>(md_eval);
-          if (&mmd_eval != &mmd) {
-            bke::multires_layers::clear(mmd_eval);
-            bke::multires_layers::copy(mmd_eval, mmd);
-          }
-          break;
+        }
+      }
+      /* Validate the evaluated recipient before touching persistent data.
+       * The modifier's name may change across evaluation. */
+      if (mmd_eval && multires_flush_sculpt_updates(object_orig)) {
+        if (mmd_eval != &mmd) {
+          bke::multires_layers::clear(*mmd_eval);
+          bke::multires_layers::copy(*mmd_eval, mmd);
         }
         return true;
       }
@@ -1989,6 +1992,9 @@ void BKE_object_free_derived_caches(Object *ob)
 
 bool BKE_object_try_free_derived_caches(Object *ob)
 {
+  if (!BLI_thread_is_main()) {
+    return false;
+  }
   if (ob->type == OB_MESH) {
     const Object *original = DEG_get_original(ob);
     const SculptSession *ss = original->runtime->sculpt_session;

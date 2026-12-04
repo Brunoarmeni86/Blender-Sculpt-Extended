@@ -61,6 +61,14 @@ def run():
         report = {"result":"PASS_FRESH_EVALUATOR", "metrics":metrics,
                   "build_hash":bpy.app.build_hash.decode("ascii"),
                   "candidate_sha256":sha(candidate), "visibility_scope":"not_evaluated",
+                  "channels": {
+                      "geometry": "PASS_EXACT",
+                      "mask": "PASS_EXACT_COMPARISON",
+                      "visibility": "NOT_TESTED",
+                      "polypaint": "NOT_TESTED",
+                      "face_sets": "NOT_TESTED",
+                      "fresh_sculpt_session": "NOT_TESTED",
+                  },
                   "native_owner_replaced":False,"recovery_authorized":False,
                   "production_authority":False}
         report["template_sha256"] = sha(template)

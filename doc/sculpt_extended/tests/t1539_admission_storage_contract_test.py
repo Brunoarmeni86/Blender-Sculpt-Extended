@@ -22,6 +22,9 @@ def check_cache(obj):
     copy = obj.split("static void copy_ccg_data(", 1)[1].split("static bool object_update_from_subsurf_ccg", 1)[0]
     require_order(copy, "if (mesh_dst == mesh_src)", "return;", "CustomData_free_layer(")
     flush = obj.split("static bool object_update_from_subsurf_ccg(", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
+    require_order(flush, "md_eval.persistent_uid == md.persistent_uid",
+                  "if (mmd_eval && multires_flush_sculpt_updates(object_orig))",
+                  "bke::multires_layers::copy(*mmd_eval, mmd)")
     require_order(flush, "if (!mesh_orig || !data_orig", "return false;", "mesh_cow->corners_num != mesh_orig->corners_num",
                   "mesh_cow->faces_num != mesh_orig->faces_num", "mesh_cow->corner_verts().begin()",
                   "return false;", "multires_flush_mask_updates(", "if (!multiresModifier_reshapeFromCCG(",
@@ -31,12 +34,37 @@ def check_cache(obj):
 def check_optional_eviction(obj):
     checked = obj.split("bool BKE_object_try_free_derived_caches(", 1)[1].split(
         "void BKE_object_free_caches(", 1)[0]
-    require_order(checked, "ss->subdiv_ccg", "return false;",
+    require_order(checked, "BLI_thread_is_main()", "ss->subdiv_ccg", "return false;",
                   "if (!object_update_from_subsurf_ccg(ob))", "return false;",
                   "object_discard_derived_caches(ob)", "return true;")
     purge = obj.split("void BKE_object_free_caches(", 1)[1]
     require_order(purge, "BKE_object_try_free_derived_caches(object)",
                   "update_flag |= ID_RECALC_GEOMETRY")
+
+def check_external_path(multi, rna):
+    reload = multi.split("bool multires_force_external_reload(", 1)[1].split(
+        "/* reset the multires levels", 1)[0]
+    require_order(reload, "BLI_thread_is_main()", "ID_REAL_USERS(&mesh->id) > 1",
+                  "ss->subdiv_ccg", "UnboundNativeBoundary boundary", "sculpt_layers.is_empty()",
+                  "multires_flush_sculpt_updates_impl(object, nullptr)",
+                  "multires_retire_sculpt_view_after_flush(object)",
+                  "STRNCPY(mesh->corner_data.external->filepath, filepath)",
+                  "CustomData_external_reload(", "return true;")
+    setter = rna.split("static void rna_MultiresModifier_filepath_set(", 1)[1].split(
+        "static int rna_MultiresModifier_filepath_length", 1)[0]
+    require_order(setter, "if (!multires_force_external_reload(ob, value))", "return;",
+                  "DEG_id_tag_update(")
+    assert "STRNCPY" not in setter
+    property_def = rna.split('"rna_MultiresModifier_filepath_set");', 1)[1].split(
+        'prop = RNA_def_property(srna, "show_only_control_edges"', 1)[0]
+    assert "RNA_def_property_update" not in property_def
+
+def check_mode_exit(sculpt):
+    exit_body = sculpt.split("bool object_sculpt_mode_exit(Main &bmain", 1)[1].split(
+        "bool object_sculpt_mode_exit(bContext", 1)[0]
+    require_order(exit_body, "ss->subdiv_ccg", "ss->cache", "ss->filter_cache",
+                  "ss->expand_cache", "return false;", "multires_flush_sculpt_updates(&ob)",
+                  "BKE_sculptsession_free(&ob)")
 
 def check_borrows(multi, disp):
     if "== &ss.multires_modifier->modifier" in multi or "== &ss->multires_modifier->modifier" in multi:
@@ -50,6 +78,8 @@ class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
         self.obj = (ROOT / "blenkernel/intern/object.cc").read_text()
+        self.rna = (ROOT / "makesrna/intern/rna_modifier.cc").read_text()
+        self.sculpt = (ROOT / "editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
         self.multi = (ROOT / "blenkernel/intern/multires.cc").read_text()
         self.disp = (ROOT / "blenkernel/intern/subdiv_displacement_multires.cc").read_text()
 
@@ -58,6 +88,36 @@ class Contract(unittest.TestCase):
         check_cache(self.obj)
         check_optional_eviction(self.obj)
         check_borrows(self.multi, self.disp)
+
+    def test_external_path(self):
+        check_external_path(self.multi, self.rna)
+
+    def test_external_rejects_unconditional_eval_tag(self):
+        with self.assertRaises(AssertionError):
+            check_external_path(self.multi, self.rna.replace(
+                "/* The setter tags geometry only after the external path change is admitted. */",
+                'RNA_def_property_update(prop, 0, "rna_Modifier_update");'))
+
+    def test_external_rejects_early_path_mutation(self):
+        write = "STRNCPY(mesh->corner_data.external->filepath, filepath);"
+        with self.assertRaises(AssertionError):
+            check_external_path(self.multi.replace(write, "").replace(
+                "  if (!BLI_thread_is_main() || !object || !filepath",
+                f"  {write}\n  if (!BLI_thread_is_main() || !object || !filepath"), self.rna)
+
+    def test_mode_exit(self):
+        check_mode_exit(self.sculpt)
+
+    def test_mode_exit_rejects_missing_filter_guard(self):
+        with self.assertRaises(AssertionError):
+            check_mode_exit(self.sculpt.replace(
+                "ss->subdiv_ccg && (ss->cache || ss->filter_cache || ss->expand_cache)",
+                "ss->subdiv_ccg && (ss->cache || ss->expand_cache)"))
+
+    def test_layer_copy_rejects_name_only(self):
+        with self.assertRaises(AssertionError):
+            check_cache(self.obj.replace("md_eval.persistent_uid == md.persistent_uid",
+                                         "STREQ(md_eval.name, md.name)"))
 
     def test_missing_shared_scan(self):
         with self.assertRaises(AssertionError):

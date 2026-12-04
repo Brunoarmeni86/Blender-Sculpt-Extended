@@ -27,6 +27,7 @@
 #include "BLI_path_utils.hh"
 #include "BLI_task.h"
 #include "BLI_task.hh"
+#include "BLI_threads.h"
 #include "BLI_time.h"
 #include "BLI_system.h"
 #include "BLI_vector_set.hh"
@@ -5694,39 +5695,46 @@ bool multires_force_sculpt_rebuild(Object *object)
   return multires_force_sculpt_rebuild_impl(object);
 }
 
-void multires_force_external_reload(Object *object)
+bool multires_force_external_reload(Object *object, const char *filepath)
 {
-  if (!object) {
-    return;
+  if (!BLI_thread_is_main() || !object || !filepath || DEG_is_evaluated_id(&object->id)) {
+    return false;
+  }
+  Mesh *mesh = BKE_mesh_from_object(object);
+  if (!mesh || ID_REAL_USERS(&mesh->id) > 1 || !mesh->corner_data.external ||
+      !CustomData_external_test(&mesh->corner_data, CD_MDISPS))
+  {
+    return false;
+  }
+  const SculptSession *ss = object->runtime->sculpt_session;
+  /* Retiring resident external storage while a live SculptSession borrows
+   * it requires a native lifetime protocol, even for an idle sculpt tool. */
+  if (ss && (ss->subdiv_ccg || ss->cache || ss->filter_cache || ss->expand_cache)) {
+    return false;
   }
   using namespace bke::multires_journal;
   UnboundNativeBoundary boundary(multires_native_boundary_gate(object));
   if (!boundary) {
     native_batch_record("EXTERNAL_RELOAD_BUSY", true);
-    return;
-  }
-  if (!multires_native_ccg_witness_valid(object) ||
-      !multires_flush_sculpt_updates_impl(object, nullptr)) {
-    return;
+    return false;
   }
   for (ModifierData &md : object->modifiers) {
     if (md.type == eModifierType_Multires &&
         !reinterpret_cast<MultiresModifierData *>(&md)->sculpt_layers.is_empty()) {
       BKE_modifier_set_error(object, &md, "External reload cannot migrate Sculpt Layers yet");
-      return;
+      return false;
     }
   }
-
-  Mesh *mesh = BKE_mesh_from_object(object);
-  if (!mesh) {
-    return;
+  if (!multires_native_ccg_witness_valid(object) ||
+      !multires_flush_sculpt_updates_impl(object, nullptr)) {
+    return false;
   }
 
-  /* External reload frees resident payloads. Do not attempt another
-   * fallible flush after the release or drop the reservation between
-   * preflight and mutation. The caller still schedules evaluation. */
+  /* Keep the old path through publication and all refusal paths. */
   multires_retire_sculpt_view_after_flush(object);
+  STRNCPY(mesh->corner_data.external->filepath, filepath);
   CustomData_external_reload(&mesh->corner_data, &mesh->id, CD_MASK_MDISPS, mesh->corners_num);
+  return true;
 }
 
 /* reset the multires levels to match the number of mdisps */
