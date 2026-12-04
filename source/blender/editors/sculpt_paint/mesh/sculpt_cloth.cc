@@ -34,6 +34,7 @@
 #include "BKE_layer.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_multires.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -2384,6 +2385,33 @@ static void apply_filter_forces_bmesh(const Depsgraph &depsgraph,
   }
 }
 
+/* D4.2B2: only the modal filter needs its own root reservation. Cloth
+ * brush simulation is nested inside the existing stroke reservation.
+ * No native lifetime pin or structural authority is implied. */
+static bool cloth_filter_try_batch(SculptSession &ss,
+                                   bke::multires_journal::MutationBatchGate::Batch &batch)
+{
+  using namespace bke::multires_journal;
+  if (!native_cloth_batch_probe_enabled() || !ss.subdiv_ccg) {
+    return true;
+  }
+  batch = ss.multires_mutation_probe.try_begin_unbound_probe();
+  if (!batch) {
+    native_batch_record("CLOTH_BEGIN", true);
+    return false;
+  }
+  return true;
+}
+
+static void cloth_filter_probe_flush(
+    Object &ob, const bke::multires_journal::MutationBatchGate::Batch &batch, const char *phase)
+{
+  using namespace bke::multires_journal;
+  if (batch && native_batch_injection_enabled()) {
+    native_batch_record(phase, !multires_flush_sculpt_updates(&ob));
+  }
+}
+
 static wmOperatorStatus sculpt_cloth_filter_modal(bContext *C,
                                                   wmOperator *op,
                                                   const wmEvent *event)
@@ -2396,16 +2424,35 @@ static wmOperatorStatus sculpt_cloth_filter_modal(bContext *C,
   float filter_strength = RNA_float_get(op->ptr, "strength");
 
   if (event->type == LEFTMOUSE && event->val == KM_RELEASE) {
+    bke::multires_journal::MutationBatchGate::Batch batch;
+    if (!cloth_filter_try_batch(ss, batch)) {
+      return OPERATOR_RUNNING_MODAL;
+    }
+    const bool traced = bool(batch) &&
+                        bke::multires_journal::native_batch_injection_enabled();
+    cloth_filter_probe_flush(object, batch, "CLOTH_FINISH_BEFORE");
+    /* Legacy cleanup/Undo can publish. Release before those calls. */
+    batch = {};
     MEM_delete(ss.filter_cache);
     ss.filter_cache = nullptr;
     undo::push_end(object);
     flush_update_done(C, object, UpdateType::Position);
+    if (traced) {
+      /* A return marker, not a proof of successful Undo publication. */
+      bke::multires_journal::native_batch_record("CLOTH_FINISH_RETURN", false);
+    }
     return OPERATOR_FINISHED;
   }
 
   if (event->type != MOUSEMOVE) {
     return OPERATOR_RUNNING_MODAL;
   }
+
+  bke::multires_journal::MutationBatchGate::Batch batch;
+  if (!cloth_filter_try_batch(ss, batch)) {
+    return OPERATOR_RUNNING_MODAL;
+  }
+  cloth_filter_probe_flush(object, batch, "CLOTH_STEP_BEFORE");
 
   const float len = event->prev_press_xy[0] - event->xy[0];
   filter_strength = filter_strength * -len * 0.001f * UI_SCALE_FAC;
@@ -2510,6 +2557,7 @@ static wmOperatorStatus sculpt_cloth_filter_modal(bContext *C,
   do_simulation_step(*depsgraph, sd, object, *ss.filter_cache->cloth_sim, node_mask);
 
   flush_update_step(C, UpdateType::Position);
+  cloth_filter_probe_flush(object, batch, "CLOTH_STEP_AFTER");
   return OPERATOR_RUNNING_MODAL;
 }
 

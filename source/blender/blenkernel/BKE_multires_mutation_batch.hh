@@ -45,6 +45,16 @@ inline bool native_filter_batch_probe_enabled()
   return native_batch_probe_enabled() && enabled;
 }
 
+/* Distinct from brush and mesh-filter campaigns. */
+inline bool native_cloth_batch_probe_enabled()
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_CLOTH_BATCH_PROBE_T1539");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return native_batch_probe_enabled() && enabled;
+}
+
 /* This diagnostic stream is independent of Blender and Python stdout.
  * The footer is written only on normal teardown of a healthy stream. */
 class NativeBatchTrace {

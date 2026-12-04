@@ -2413,12 +2413,14 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
 
   if (event->type == EVT_MODAL_MAP) {
     wmOperatorStatus ret = OPERATOR_FINISHED;
+    bool trace_finish = false;
     switch (event->val) {
       case FILTER_MESH_MODAL_CANCEL: {
         bke::multires_journal::MutationBatchGate::Batch batch;
         if (!mesh_filter_try_batch(ss, batch)) {
           return OPERATOR_RUNNING_MODAL;
         }
+        trace_finish = bool(batch) && bke::multires_journal::native_batch_injection_enabled();
         mesh_filter_probe_flush(ob, batch, "FILTER_CANCEL_BEFORE");
         sculpt_mesh_filter_cancel(C, op);
         mesh_filter_probe_flush(ob, batch, "FILTER_CANCEL_AFTER");
@@ -2434,6 +2436,8 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
         if (!mesh_filter_try_batch(ss, batch)) {
           return OPERATOR_RUNNING_MODAL;
         }
+        trace_finish = bool(batch) && bke::multires_journal::native_batch_injection_enabled();
+        mesh_filter_probe_flush(ob, batch, "FILTER_CONFIRM_BEFORE");
         ret = sculpt_mesh_filter_confirm(ss, op, filter_type);
         batch = {};
         undo::push_end_ex(ob, false);
@@ -2444,6 +2448,11 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
     sculpt_mesh_filter_end(C);
     ED_workspace_status_text(C, nullptr); /* Clear status bar */
     WM_cursor_modal_restore(CTX_wm_window(C));
+    if (trace_finish) {
+      /* Return marker only. Geometry/Undo require independent validation. */
+      bke::multires_journal::native_batch_record(
+          ret == OPERATOR_CANCELLED ? "FILTER_CANCEL_RETURN" : "FILTER_CONFIRM_RETURN", false);
+    }
 
     return ret;
   }
