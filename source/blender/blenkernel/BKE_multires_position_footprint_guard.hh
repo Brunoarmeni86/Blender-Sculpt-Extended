@@ -21,12 +21,13 @@ constexpr FootprintMerge position_footprint_merge(
       grid_flags < 0 || sample_flags < 0 || ids < 0 || ids > grid_count) {
     return FootprintMerge::PreserveInvalid;
   }
-  if ((grid_flags != grid_count && (grid_flags != 0 || ids != 0)) ||
-      (sample_flags != sample_count && (sample_flags != 0 || ids != 0))) {
-    return FootprintMerge::PreserveInvalid;
+  /* Only an entirely empty journal may be initialized. A single missing
+   * buffer can hide evidence in the other one even when the ID list is empty. */
+  if (grid_flags == 0 && sample_flags == 0 && ids == 0) {
+    return FootprintMerge::Initialize;
   }
   return grid_flags == grid_count && sample_flags == sample_count ?
-             FootprintMerge::Append : FootprintMerge::Initialize;
+             FootprintMerge::Append : FootprintMerge::PreserveInvalid;
 }
 
 }  // namespace blender::bke::multires_journal

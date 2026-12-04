@@ -29,6 +29,7 @@
 #include "BKE_layer.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_multires.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
@@ -2372,6 +2373,34 @@ static void sculpt_mesh_filter_cancel(bContext *C, wmOperator * /*op*/)
   pbvh->update_bounds(depsgraph, ob);
 }
 
+/* D4.2B1: reserve before any modal event-history change or restore.
+ * Keep the existing Blender main-thread lifetime contract. A busy modal
+ * event is deferred without closing Undo or deleting the filter cache.
+ * The non-modal exec/replay and structural paths remain outside this probe. */
+static bool mesh_filter_try_batch(SculptSession &ss,
+                                  bke::multires_journal::MutationBatchGate::Batch &batch)
+{
+  using namespace bke::multires_journal;
+  if (!native_filter_batch_probe_enabled() || !ss.subdiv_ccg) {
+    return true;
+  }
+  batch = ss.multires_mutation_probe.try_begin_unbound_probe();
+  if (!batch) {
+    native_batch_record("FILTER_BEGIN", true);
+    return false;
+  }
+  return true;
+}
+
+static void mesh_filter_probe_flush(
+    Object &ob, const bke::multires_journal::MutationBatchGate::Batch &batch, const char *phase)
+{
+  using namespace bke::multires_journal;
+  if (batch && native_batch_injection_enabled()) {
+    native_batch_record(phase, !multires_flush_sculpt_updates(&ob));
+  }
+}
+
 static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, const wmEvent *event)
 {
   Object &ob = *CTX_data_active_object(C);
@@ -2385,16 +2414,31 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
   if (event->type == EVT_MODAL_MAP) {
     wmOperatorStatus ret = OPERATOR_FINISHED;
     switch (event->val) {
-      case FILTER_MESH_MODAL_CANCEL:
+      case FILTER_MESH_MODAL_CANCEL: {
+        bke::multires_journal::MutationBatchGate::Batch batch;
+        if (!mesh_filter_try_batch(ss, batch)) {
+          return OPERATOR_RUNNING_MODAL;
+        }
+        mesh_filter_probe_flush(ob, batch, "FILTER_CANCEL_BEFORE");
         sculpt_mesh_filter_cancel(C, op);
+        mesh_filter_probe_flush(ob, batch, "FILTER_CANCEL_AFTER");
+        /* Undo publication may flush. Never hold a batch across it. */
+        batch = {};
         undo::push_end_ex(ob, true);
         ret = OPERATOR_CANCELLED;
         break;
+      }
 
-      case FILTER_MESH_MODAL_CONFIRM:
+      case FILTER_MESH_MODAL_CONFIRM: {
+        bke::multires_journal::MutationBatchGate::Batch batch;
+        if (!mesh_filter_try_batch(ss, batch)) {
+          return OPERATOR_RUNNING_MODAL;
+        }
         ret = sculpt_mesh_filter_confirm(ss, op, filter_type);
+        batch = {};
         undo::push_end_ex(ob, false);
         break;
+      }
     }
 
     sculpt_mesh_filter_end(C);
@@ -2407,6 +2451,12 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
   if (event->type != MOUSEMOVE) {
     return OPERATOR_RUNNING_MODAL;
   }
+
+  bke::multires_journal::MutationBatchGate::Batch batch;
+  if (!mesh_filter_try_batch(ss, batch)) {
+    return OPERATOR_RUNNING_MODAL;
+  }
+  mesh_filter_probe_flush(ob, batch, "FILTER_STEP_BEFORE");
 
   /* NOTE: some filter types are continuous, for these we store an
    * event history in RNA for continuous.
@@ -2441,6 +2491,7 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
   BKE_sculpt_update_object_for_edit(depsgraph, &ob, false);
 
   sculpt_mesh_filter_apply(C, op);
+  mesh_filter_probe_flush(ob, batch, "FILTER_STEP_AFTER");
 
   return OPERATOR_RUNNING_MODAL;
 }

@@ -34,6 +34,17 @@ inline bool native_batch_injection_enabled()
   return native_batch_probe_enabled() && v && v[0] == '1' && v[1] == '\0';
 }
 
+/* Separate opt-in: the established stroke pair uses its existing strict
+ * event schema. Filter modal events require a distinct native campaign. */
+inline bool native_filter_batch_probe_enabled()
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_FILTER_BATCH_PROBE_T1539");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return native_batch_probe_enabled() && enabled;
+}
+
 /* This diagnostic stream is independent of Blender and Python stdout.
  * The footer is written only on normal teardown of a healthy stream. */
 class NativeBatchTrace {
