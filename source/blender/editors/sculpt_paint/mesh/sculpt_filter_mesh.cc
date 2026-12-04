@@ -2378,11 +2378,11 @@ static void sculpt_mesh_filter_cancel(bContext *C, wmOperator * /*op*/)
  * Keep the existing Blender main-thread lifetime contract. A busy modal
  * event is deferred without closing Undo or deleting the filter cache.
  * The non-modal exec/replay and structural paths remain outside this probe. */
-static bool mesh_filter_try_batch(SculptSession &ss,
+static bool mesh_filter_try_batch(Object &ob, SculptSession &ss,
                                   bke::multires_journal::MutationBatchGate::Batch &batch)
 {
   using namespace bke::multires_journal;
-  if (ss.multires_publication_recovery.required()) {
+  if (multires_publication_recovery_required(ob)) {
     return false;
   }
   if (!native_filter_batch_probe_enabled() || !ss.subdiv_ccg) {
@@ -2425,7 +2425,7 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
     switch (event->val) {
       case FILTER_MESH_MODAL_CANCEL: {
         bke::multires_journal::MutationBatchGate::Batch batch;
-        if (!mesh_filter_try_batch(ss, batch)) {
+        if (!mesh_filter_try_batch(ob, ss, batch)) {
           return OPERATOR_RUNNING_MODAL;
         }
         trace_finish = bool(batch) && bke::multires_journal::native_batch_injection_enabled();
@@ -2441,7 +2441,7 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
 
       case FILTER_MESH_MODAL_CONFIRM: {
         bke::multires_journal::MutationBatchGate::Batch batch;
-        if (!mesh_filter_try_batch(ss, batch)) {
+        if (!mesh_filter_try_batch(ob, ss, batch)) {
           return OPERATOR_RUNNING_MODAL;
         }
         trace_finish = bool(batch) && bke::multires_journal::native_batch_injection_enabled();
@@ -2470,7 +2470,7 @@ static wmOperatorStatus sculpt_mesh_filter_modal(bContext *C, wmOperator *op, co
   }
 
   bke::multires_journal::MutationBatchGate::Batch batch;
-  if (!mesh_filter_try_batch(ss, batch)) {
+  if (!mesh_filter_try_batch(ob, ss, batch)) {
     return OPERATOR_RUNNING_MODAL;
   }
   mesh_filter_probe_flush(ob, batch, "FILTER_STEP_BEFORE");
@@ -2556,7 +2556,7 @@ static wmOperatorStatus sculpt_mesh_filter_start(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
-  if (ob.runtime->sculpt_session->multires_publication_recovery.required()) {
+  if (multires_publication_recovery_required(ob)) {
     BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
     return OPERATOR_CANCELLED;
   }

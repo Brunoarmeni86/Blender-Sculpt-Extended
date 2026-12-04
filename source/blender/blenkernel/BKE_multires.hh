@@ -65,6 +65,13 @@ bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
 
+/** Runtime quarantine after an unverified regional rollback. Mesh identity
+ * is original session UID; serialization is conservatively process-wide.
+ * No reset until an independent recovery procedure is implemented. */
+bool multires_publication_recovery_required(const Mesh &mesh);
+bool multires_publication_recovery_required(const Object &object);
+bool multires_publication_serialization_blocked();
+
 /**
  * Re-evaluate the existing Sculpt SubdivCCG after a Sculpt Layer stack
  * change without destroying the PBVH.

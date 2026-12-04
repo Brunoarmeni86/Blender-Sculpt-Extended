@@ -534,7 +534,8 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
 
 bool multires_flush_mask_updates(const SubdivCCG &ccg, Mesh &mesh, const int level)
 {
-  return multires_flush_mask_updates_impl(ccg, mesh, level, nullptr);
+  return !multires_publication_recovery_required(mesh) &&
+         multires_flush_mask_updates_impl(ccg, mesh, level, nullptr);
 }
 
 bool multires_mask_sync_from_base(Mesh &mesh, const int level)
@@ -4428,12 +4429,34 @@ static bke::multires_journal::MutationBatchGate *multires_native_boundary_gate(O
 /* This is a stale-borrow diagnostic, not a check/use lifetime guarantee.
  * Never dereference the borrowed pointer just to validate the witness.
  * The session itself still has to be alive under native caller ownership. */
-/* The latch is independent of diagnostic flags. Resolve modifier membership
- * before reporting; the cached modifier may no longer be in the stack. */
+/* Process-owned registry survives SculptSession/CCG/PBVH replacement.
+ * No allocation or ID pointer is stored on the fatal path. */
+static bke::multires_journal::PublicationRecoveryRegistry multires_recovery_registry;
+
+bool multires_publication_recovery_required(const Mesh &mesh)
+{
+  return multires_recovery_registry.required(mesh.id.session_uid);
+}
+
+bool multires_publication_recovery_required(const Object &object)
+{
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (ss && ss->multires_publication_recovery.required()) {
+    return true;
+  }
+  const Mesh *mesh = id_cast<const Mesh *>(object.data);
+  return mesh && multires_publication_recovery_required(*mesh);
+}
+
+bool multires_publication_serialization_blocked()
+{
+  return multires_recovery_registry.serialization_blocked();
+}
+
+/* Resolve modifier membership before reporting. */
 static bool multires_publication_recovery_admitted(Object *object)
 {
-  SculptSession *ss = object ? object->runtime->sculpt_session : nullptr;
-  if (!ss || !ss->multires_publication_recovery.required()) {
+  if (!object || !multires_publication_recovery_required(*object)) {
     return true;
   }
   for (ModifierData &md : object->modifiers) {
@@ -4486,12 +4509,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   if (r_local_surface_preserved) {
     *r_local_surface_preserved = false;
   }
-  if (object == nullptr || object->runtime->sculpt_session == nullptr) {
-    return true;
-  }
-  /* Check before the clean/no-view fast path, including internal callers. */
+  /* Check before the clean/no-view/no-session fast path, including
+   * objects sharing the poisoned original mesh. */
   if (!multires_publication_recovery_admitted(object)) {
     return false;
+  }
+  if (object == nullptr || object->runtime->sculpt_session == nullptr) {
+    return true;
   }
   SculptSession &ss = *object->runtime->sculpt_session;
   SubdivCCG *ccg = ss.subdiv_ccg;
@@ -4763,6 +4787,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       /* Never authorize a later full fallback merely because the regional
        * route/diagnostics were disabled or the evaluated view was replaced.
        * Keep pending footprint and diagnostic evidence untouched. */
+      multires_recovery_registry.require_recovery(mesh->id.session_uid);
       ss.multires_publication_recovery.require_recovery();
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Multires rollback failed; recovery required, do not overwrite saved file");

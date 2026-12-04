@@ -122,6 +122,7 @@
 #include "BKE_lib_query.hh"
 #include "BKE_library.hh"
 #include "BKE_main.hh"
+#include "BKE_multires.hh"
 #include "BKE_main_namemap.hh"
 #include "BKE_node.hh"
 #include "BKE_packedFile.hh"
@@ -2076,6 +2077,14 @@ bool BLO_write_file(Main *mainvar,
                     const BlendFileWriteParams *params,
                     ReportList *reports)
 {
+  /* The damaged mesh may have been remapped/copied after failure.
+   * Do not serialize any file in this process until recovery is proven.
+   * Check before opening the destination or rotating backups. */
+  if (multires_publication_serialization_blocked()) {
+    BKE_report(reports, RPT_ERROR,
+               "Multires recovery required after failed rollback; restart from a verified file");
+    return false;
+  }
   RawWriteWrap raw_wrap;
 
   if (write_flags & G_FILE_COMPRESS) {
@@ -2088,6 +2097,9 @@ bool BLO_write_file(Main *mainvar,
 
 bool BLO_write_file_mem(Main *mainvar, MemFile *compare, MemFile *current, const int write_flags)
 {
+  if (multires_publication_serialization_blocked()) {
+    return false;
+  }
   bool use_userdef = false;
 
   const bool err = write_file_handle(

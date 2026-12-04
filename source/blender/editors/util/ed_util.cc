@@ -365,6 +365,13 @@ EditorFlushResult ED_editors_flush_edits_checked(Main *bmain,
                                                 bool check_needs_flush)
 {
   EditorFlushResult result;
+  /* Undo/Save preflight must refuse even when no SculptSession or dirty
+   * CCG survived. Do not start partially flushing other objects. */
+  if (multires_publication_serialization_blocked()) {
+    result.success = false;
+    bmain->is_memfile_undo_flush_needed = true;
+    return result;
+  }
   /* Continue the independent objects; do not confuse partial progress with
    * success. The caller must not serialize if any object refused. */
   for (Object &ob : bmain->objects) {

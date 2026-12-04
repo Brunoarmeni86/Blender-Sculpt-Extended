@@ -2389,11 +2389,11 @@ static void apply_filter_forces_bmesh(const Depsgraph &depsgraph,
 /* D4.2B2: only the modal filter needs its own root reservation. Cloth
  * brush simulation is nested inside the existing stroke reservation.
  * No native lifetime pin or structural authority is implied. */
-static bool cloth_filter_try_batch(SculptSession &ss,
+static bool cloth_filter_try_batch(Object &ob, SculptSession &ss,
                                    bke::multires_journal::MutationBatchGate::Batch &batch)
 {
   using namespace bke::multires_journal;
-  if (ss.multires_publication_recovery.required()) {
+  if (multires_publication_recovery_required(ob)) {
     return false;
   }
   if (!native_cloth_batch_probe_enabled() || !ss.subdiv_ccg) {
@@ -2433,7 +2433,7 @@ static wmOperatorStatus sculpt_cloth_filter_modal(bContext *C,
 
   if (event->type == LEFTMOUSE && event->val == KM_RELEASE) {
     bke::multires_journal::MutationBatchGate::Batch batch;
-    if (!cloth_filter_try_batch(ss, batch)) {
+    if (!cloth_filter_try_batch(object, ss, batch)) {
       return OPERATOR_RUNNING_MODAL;
     }
     const bool traced = bool(batch) &&
@@ -2457,7 +2457,7 @@ static wmOperatorStatus sculpt_cloth_filter_modal(bContext *C,
   }
 
   bke::multires_journal::MutationBatchGate::Batch batch;
-  if (!cloth_filter_try_batch(ss, batch)) {
+  if (!cloth_filter_try_batch(object, ss, batch)) {
     return OPERATOR_RUNNING_MODAL;
   }
   cloth_filter_probe_flush(object, batch, "CLOTH_STEP_BEFORE");
@@ -2575,7 +2575,7 @@ static wmOperatorStatus sculpt_cloth_filter_invoke(bContext *C,
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
-  if (ob.runtime->sculpt_session->multires_publication_recovery.required()) {
+  if (multires_publication_recovery_required(ob)) {
     BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
     return OPERATOR_CANCELLED;
   }

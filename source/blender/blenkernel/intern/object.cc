@@ -1740,6 +1740,20 @@ static void object_update_from_subsurf_ccg(Object *object)
   }
   Object *object_orig = DEG_get_original(object);
   Mesh *mesh_orig = id_cast<Mesh *>(object_orig->data);
+  /* Cache eviction must not bypass quarantine via the native reshape or
+   * mask-only route. The enclosing legacy void free path may still retire
+   * the evaluated CCG: this is publication refusal, not a memory pin. */
+  if (multires_publication_recovery_required(*object_orig)) {
+    for (ModifierData &md : object_orig->modifiers) {
+      if (md.type == eModifierType_Multires) {
+        BKE_modifier_set_error(object_orig, &md,
+                               "Multires recovery required; cache publication blocked");
+      }
+    }
+    std::printf("[T1539_RECOVERY] result=REFUSED reason=cache_eviction authority=0\n");
+    std::fflush(stdout);
+    return;
+  }
   /* Never reshape a native Multires base from a CCG that already contains
    * additive Sculpt Layers. Cache eviction is not an explicit layer operator,
    * so publish the pending transaction through the layer-aware path here. */

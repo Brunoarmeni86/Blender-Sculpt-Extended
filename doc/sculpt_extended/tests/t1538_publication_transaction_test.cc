@@ -132,5 +132,30 @@ int main()
     quarantine.require_recovery();
     check(quarantine.required());
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=11");
+  {
+    PublicationRecoveryRegistry owners;
+    check(!owners.serialization_blocked() && !owners.required(1));
+    owners.require_recovery(17);
+    check(owners.serialization_blocked() && owners.required(17) && !owners.required(18));
+    { PublicationRecoveryLatch new_session; check(!new_session.required()); }
+    // Same master, different object/session; new ID cannot authorize saving.
+    check(owners.required(17) && owners.serialization_blocked());
+    owners.require_recovery(17);
+    check(!owners.required(18));
+    owners.require_recovery(18);
+    check(owners.required(17) && owners.required(18) && !owners.required(19));
+  }
+  {
+    PublicationRecoveryRegistry owners;
+    owners.require_recovery(0);
+    check(owners.required(42) && owners.serialization_blocked());
+  }
+  {
+    PublicationRecoveryRegistry owners;
+    for (uint64_t i=1;i<=64;++i) owners.require_recovery(i);
+    check(!owners.required(65));
+    owners.require_recovery(65);
+    check(owners.required(999) && owners.serialization_blocked());
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=14");
 }
