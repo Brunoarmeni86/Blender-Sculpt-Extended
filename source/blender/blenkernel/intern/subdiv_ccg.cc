@@ -68,6 +68,29 @@ static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
 /** \name Various forward declarations
  * \{ */
 
+void BKE_subdiv_ccg_invalidate_sculpt_publication(SubdivCCG &subdiv_ccg)
+{
+  /* Evaluator writes change the coordinate frame even if the CCG allocation
+   * is retained. Discard its publication evidence, not the dirty footprint.
+   * The two locks are intentionally held separately. */
+  {
+    std::lock_guard lock(subdiv_ccg.sculpt_region_index_mutex);
+    subdiv_ccg.sculpt_region_index.reset();
+  }
+  {
+    std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    subdiv_ccg.sculpt_journal_baseline.retire();
+    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
+    }
+    subdiv_ccg.sculpt_region_publication.reset();
+    subdiv_ccg.sculpt_region_covered_window = 0;
+    subdiv_ccg.sculpt_region_changed_samples = 0;
+    subdiv_ccg.sculpt_region_verified_owner = 0;
+    subdiv_ccg.sculpt_region_verified_view = 0;
+  }
+}
+
 #ifdef WITH_OPENSUBDIV
 
 static void subdiv_ccg_average_inner_face_grids(SubdivCCG &subdiv_ccg,
@@ -244,34 +267,11 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Span<int> face_ptex_offset,
                                           SubdivCCGMaskEvaluator *mask_evaluator);
 
-static void invalidate_sculpt_publication_before_reevaluation(SubdivCCG &subdiv_ccg)
-{
-  /* Evaluator writes change the coordinate frame even if the CCG allocation
-   * is retained. Discard its publication evidence, not the dirty footprint.
-   * The two locks are intentionally held separately. */
-  {
-    std::lock_guard lock(subdiv_ccg.sculpt_region_index_mutex);
-    subdiv_ccg.sculpt_region_index.reset();
-  }
-  {
-    std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
-    subdiv_ccg.sculpt_journal_baseline.retire();
-    if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-      subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
-    }
-    subdiv_ccg.sculpt_region_publication.reset();
-    subdiv_ccg.sculpt_region_covered_window = 0;
-    subdiv_ccg.sculpt_region_changed_samples = 0;
-    subdiv_ccg.sculpt_region_verified_owner = 0;
-    subdiv_ccg.sculpt_region_verified_view = 0;
-  }
-}
-
 bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
                                       SubdivCCGMaskEvaluator *mask_evaluator)
 {
-  invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);
+  BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool layer_trace = layer_trace_env && layer_trace_env[0] && layer_trace_env[0] != '0';
@@ -781,7 +781,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   }
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
 
-  invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);
+  BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
 
   /* SHAPEKEY_LOCAL_CCG_V261
    * Hardened automatic OpenSubdiv batch tuning. One candidate is measured per

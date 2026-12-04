@@ -2051,9 +2051,8 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
     });
   }
 
-  if (!payload_grids.is_empty() && bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-    std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
-    ccg->sculpt_sparse_prewrite.unknown_before_write();
+  if (!payload_grids.is_empty()) {
+    BKE_subdiv_ccg_invalidate_sculpt_publication(*ccg);
   }
   if (hot_enabled) {
     threading::parallel_for(payload_grids.index_range(),1,[&](const IndexRange range){
