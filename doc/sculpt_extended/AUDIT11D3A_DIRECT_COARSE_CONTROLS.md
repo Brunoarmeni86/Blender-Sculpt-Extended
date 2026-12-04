@@ -1,0 +1,7 @@
+# AUDIT11-D3A — Direct coarse control buffer
+
+D1 still creates a localized Mesh ID solely to replace its positions. The existing BKE_subdiv_eval.hh API explicitly accepts an optional coarse vertex position span, while subdiv_eval.cc reads topology, UV and ORCO from the supplied Mesh. Apply Sculpt Layer base deltas to the already-private Shape Key result buffer, validate finite controls, then pass that buffer with the original mesh to the inactive CPU evaluator. No Mesh ID localization or position tagging is required. The original mesh remains read-only in this preparation.
+
+No change to the regional CCG footprint, mask isolation, rollback bindings, full numeric refinement, RNA admission, global fallback, or R4/E3 policy. This is a separate low-risk optimization before persistent support/control caches. Existing source contracts now require the override, composition and finite check before evaluator preparation and reject lost overrides or reintroduced Mesh copies. Source contracts do not establish numerical equivalence or lifetime safety.
+
+Native gate: compare against D1 using relative Shape Keys, nonzero base deltas, UV seams, ORCO/cloth ORCO where present, loose vertices, evaluator reuse on/off, and repeated slider movement; verify coordinate parity, masks/visibility/colors, undo/redo and memory/time (cage, evaluator, total). Report allocation and timing changes without assuming a speedup. D2 and C remain open.

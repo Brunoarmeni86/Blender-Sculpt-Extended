@@ -5408,24 +5408,19 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     return false;
   }
 
-  Mesh *cage = BKE_mesh_copy_for_eval(*mesh);
-  if (cage == nullptr) {
+  /* Compose directly into private coarse controls. OpenSubdiv accepts a position
+   * override; topology, UVs and vertex attributes remain on the read-only mesh.
+   * No temporary Mesh ID, CustomData copy or mesh position tagging is needed. */
+  if (!base_deltas_apply(*mmd, cage_positions.as_mutable_span())) {
     return false;
   }
-  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, cage); });
-
-  cage->vert_positions_for_write().copy_from(cage_positions);
-  if (!base_deltas_apply(*mmd, cage->vert_positions_for_write())) {
-    return false;
-  }
-  for (const float3 &control : cage->vert_positions()) {
+  for (const float3 &control : cage_positions) {
     for (const int axis : IndexRange(3)) {
       if (!std::isfinite(control[axis])) {
         return false;
       }
     }
   }
-  cage->tag_positions_changed();
   const double cage_ms = (BLI_time_now_seconds() - cage_start) * 1000.0;
 
   bke::subdiv::Subdiv *subdiv = ccg->subdiv;
@@ -5509,7 +5504,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   subdiv->shape_key_spare_evaluator = nullptr;
   const bool reused_evaluator = candidate.evaluator != nullptr;
   if (!bke::subdiv::eval_begin_from_mesh(
-          &candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+          &candidate, mesh, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU, cage_positions.as_span()))
   {
     delete candidate.evaluator;
     return false;

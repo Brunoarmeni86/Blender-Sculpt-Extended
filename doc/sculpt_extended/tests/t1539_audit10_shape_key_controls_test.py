@@ -15,9 +15,14 @@ def require_prepared_shape_key(source):
         raise AssertionError("current support and controls must be validated")
     if "setCoarsePositions(" in body or "shape_key_support_cache_find" in body:
         raise AssertionError("unverified live evaluator or support reuse")
+    if "BKE_mesh_copy_for_eval(" in body or "cage->" in body:
+        raise AssertionError("Shape Key preparation must not copy or mutate a Mesh")
     stages = [
         "bke::subdiv::topology_matches_mesh(",
         "BKE_subdiv_ccg_region_grid_footprint(",
+        "BKE_key_evaluate_object_ex(",
+        "base_deltas_apply(*mmd, cage_positions.as_mutable_span())",
+        "std::isfinite(control[axis])",
         "BKE_subdiv_ccg_can_evaluate_faces_existing(",
         "auto *previous_evaluator = subdiv->evaluator;",
         "subdiv->evaluator = previous_evaluator;",
@@ -25,7 +30,7 @@ def require_prepared_shape_key(source):
         "candidate.topology_refiner = subdiv->topology_refiner;",
         "candidate.evaluator = subdiv->shape_key_spare_evaluator;",
         "subdiv->shape_key_spare_evaluator = nullptr;",
-        "&candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU",
+        "&candidate, mesh, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU, cage_positions.as_span()",
         "subdiv->evaluator = candidate.evaluator;",
         "BKE_subdiv_ccg_evaluate_faces_existing(",
         "if (!eval_ok)",
@@ -50,6 +55,15 @@ class ShapeKeyControlContractTests(unittest.TestCase):
         modified = self.source.replace("ShapeKeySupport support;", "ShapeKeySupport support; setCoarsePositions();")
         with self.assertRaises(AssertionError):
             require_prepared_shape_key(modified)
+
+    def test_rejects_lost_position_override_or_mesh_copy(self):
+        for modified in (
+            self.source.replace("SUBDIV_EVALUATOR_TYPE_CPU, cage_positions.as_span()", "SUBDIV_EVALUATOR_TYPE_CPU"),
+            self.source.replace("base_deltas_apply(*mmd, cage_positions.as_mutable_span())", "unchecked()"),
+            self.source.replace("Array<float3> cage_positions(mesh->verts_num);", "Array<float3> cage_positions(mesh->verts_num); BKE_mesh_copy_for_eval(*mesh);"),
+        ):
+            with self.assertRaises(AssertionError):
+                require_prepared_shape_key(modified)
 
     def test_requires_old_binding_restoration(self):
         modified = self.source.replace("subdiv->evaluator = previous_evaluator;", "")

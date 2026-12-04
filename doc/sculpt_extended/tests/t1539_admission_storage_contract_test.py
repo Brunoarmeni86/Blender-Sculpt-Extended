@@ -281,7 +281,7 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
                   "displacement_attach_from_multires(", "eval_init_displacement(subdiv)",
                   "bke::subdiv::Subdiv candidate{};",
                   "candidate.topology_refiner = subdiv->topology_refiner;",
-                  "eval_begin_from_mesh(", "&candidate, cage,",
+                  "eval_begin_from_mesh(", "&candidate, mesh,",
                   "subdiv->evaluator = candidate.evaluator;",
                   "BKE_subdiv_ccg_evaluate_faces_existing(", "if (!eval_ok)",
                   "return false;", "published = true;")
@@ -444,7 +444,7 @@ class Contract(unittest.TestCase):
         cases = [
             (self.layers.replace("BKE_subdiv_ccg_can_evaluate_faces_existing(", "unchecked("), ccg, key),
             (self.layers.replace("subdiv->evaluator = previous_evaluator;", ""), ccg, key),
-            (self.layers.replace("&candidate, cage,", "subdiv, cage,"), ccg, key),
+            (self.layers.replace("&candidate, mesh,", "subdiv, mesh,"), ccg, key),
             (self.layers.replace("bke::subdiv::topology_matches_mesh(", "unchecked("), ccg, key),
             (self.layers.replace("bke::subdiv::Subdiv candidate{};",
                                  "setCoarsePositions(); bke::subdiv::Subdiv candidate{};"), ccg, key),
