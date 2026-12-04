@@ -1449,12 +1449,21 @@ static void apply_but_NUM(bContext *C, Button *but, HandleButtonData *data)
       data->value = button_value_get(but);
     }
     else {
+      data->value = button_value_get(but);
+      data->origvalue = data->value;
       data->cancel = true;
       return;
     }
   }
   else {
-    button_value_set(but, data->value, C);
+    if (!button_value_set(but, data->value, C)) {
+      /* Do not queue update/autokey/undo for a refused scalar transition.
+       * Keep the actual admitted value for display and multi-edit delta. */
+      data->value = button_value_get(but);
+      data->origvalue = data->value;
+      data->cancel = true;
+      return;
+    }
   }
 
   button_update_edited(but);

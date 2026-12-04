@@ -5709,6 +5709,24 @@ bool multires_force_sculpt_rebuild(Object *object)
   return multires_force_sculpt_rebuild_impl(object);
 }
 
+/* A separately constructed PBVH must still refer to the current CCG.
+ * Probe-only admission; neither witness grants a pin across destruction. */
+static bool multires_shape_key_view_witness_valid(Object &object)
+{
+  if (!multires_native_ccg_witness_valid(&object)) {
+    return false;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (bke::multires_journal::native_lifetime_probe_enabled() && ss && ss->pbvh &&
+      ss->pbvh->type() == bke::pbvh::Type::Grids &&
+      (!ss->subdiv_ccg || !ss->multires_pbvh_ccg_lifetime.matches(ss->subdiv_ccg)))
+  {
+    bke::multires_journal::native_batch_record("SHAPEKEY_PBVH_WITNESS_INVALID", true);
+    return false;
+  }
+  return true;
+}
+
 bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
     Object &object, Key &key, KeyBlock &key_block, const float target, const bool allow_local)
 {
@@ -5729,7 +5747,7 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
     native_batch_record("SHAPEKEY_BUSY", true);
     return Outcome::Refused;
   }
-  if (!multires_native_ccg_witness_valid(&object)) {
+  if (!multires_shape_key_view_witness_valid(object)) {
     return Outcome::Refused;
   }
   const SculptSession *ss = object.runtime->sculpt_session;
@@ -5739,18 +5757,23 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
 
   /* Use the internal operations under this outer boundary, never reacquire
    * the non-reentrant gate from commit() or force_sculpt_rebuild(). */
+  /* Revalidate both witnesses after flush; the existing fallback must also
+   * refuse if an intervening operation invalidated the borrowed view. */
   const auto outcome = bke::shape_key_value_transaction::apply(
       key_block.curval,
       target,
       true,
       [&]() {
         return multires_flush_sculpt_updates_impl(&object, nullptr) &&
-               multires_native_ccg_witness_valid(&object);
+               multires_shape_key_view_witness_valid(object);
       },
       [&]() {
         return allow_local && bke::multires_layers::shape_key_fast_update(object, key, key_block);
       },
-      [&]() { return multires_force_sculpt_rebuild_impl(&object); });
+      [&]() {
+        return multires_shape_key_view_witness_valid(object) &&
+               multires_force_sculpt_rebuild_impl(&object);
+      });
   native_batch_record("SHAPEKEY_TRANSACTION", outcome == Outcome::Refused);
   return outcome;
 }

@@ -2837,7 +2837,7 @@ double button_value_get(Button *but)
   return value;
 }
 
-void button_value_set(Button *but, double value, bContext *C)
+bool button_value_set(Button *but, double value, bContext *C)
 {
   /* Value is a HSV value: convert to RGB. */
   if (but->rnaprop) {
@@ -2867,9 +2867,12 @@ void button_value_set(Button *but, double value, bContext *C)
           }
           else {
             if (!RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr,
-                                                   &but->rnapoin, prop, value) && C)
+                                                   &but->rnapoin, prop, value))
             {
-              WM_global_report(RPT_WARNING, "Multires Shape Key change was refused");
+              if (C) {
+                WM_global_report(RPT_WARNING, "Multires Shape Key change was refused");
+              }
+              return false;
             }
           }
           break;
@@ -2935,6 +2938,7 @@ void button_value_set(Button *but, double value, bContext *C)
   }
 
   but_update_select_flag(but, &value);
+  return true;
 }
 
 int button_string_get_maxncpy(Button *but)
@@ -3548,8 +3552,7 @@ bool button_string_set(bContext *C, Button *but, const char *str)
       value = but->hardmax;
     }
 
-    button_value_set(but, value, C);
-    return true;
+    return button_value_set(but, value, C);
   }
 
   return false;

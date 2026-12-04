@@ -29,7 +29,7 @@ class Contract(unittest.TestCase):
         self.assertIn("RNA_property_float_set_with_main(bmain, ptr, prop, value)", access)
         self.assertIn("RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr",
                       read("editors/interface/interface.cc"))
-        self.assertIn("button_value_set(but, data->value, C)",
+        self.assertIn("if (!button_value_set(but, data->value, C))",
                       read("editors/interface/interface_handlers.cc"))
         self.assertIn("RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr",
                       read("python/intern/bpy_rna.cc"))
@@ -51,12 +51,29 @@ class Contract(unittest.TestCase):
         self.assertIn("rna_ShapeKey_find_key(ptr->owner_id)", update)
         self.assertIn("if (!bmain || !key)", update)
 
+    def test_range_constant_and_view_admission(self):
+        key = read("makesrna/intern/rna_key.cc")
+        self.assertIn("static constexpr float SHAPEKEY_SLIDER_TOL", key)
+        self.assertNotIn("undef SHAPEKEY_SLIDER_TOL", key)
+        source = read("blenkernel/intern/multires.cc")
+        guard = source.split("static bool multires_shape_key_view_witness_valid(", 1)[1].split(
+            "Outcome multires_try_set_shape_key_value(", 1)[0]
+        self.assertIn("multires_native_ccg_witness_valid(&object)", guard)
+        self.assertIn("multires_pbvh_ccg_lifetime.matches(ss->subdiv_ccg)", guard)
+        tx = source.split("Outcome multires_try_set_shape_key_value(", 1)[1].split(
+            "bool multires_try_set_sculpt_level(", 1)[0]
+        self.assertGreaterEqual(tx.count("multires_shape_key_view_witness_valid(object)"), 3)
+        ui = read("editors/interface/interface_handlers.cc").split("static void apply_but_NUM(", 1)[1].split(
+            "static void apply_but_VEC(", 1)[0]
+        refusal = ui.split("if (!button_value_set(but, data->value, C))", 1)[1]
+        self.assertLess(refusal.index("return;"), refusal.index("apply_but_func(C, but)"))
+
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(
             "bool multires_try_set_sculpt_level(", 1)[0]
         markers = ("UnboundNativeBoundary boundary(", "if (!boundary)",
-                   "multires_native_ccg_witness_valid(&object)", "ss->cache ||",
+                   "multires_shape_key_view_witness_valid(object)", "ss->cache ||",
                    "bke::shape_key_value_transaction::apply(",
                    "multires_flush_sculpt_updates_impl(&object, nullptr)",
                    "shape_key_fast_update(object, key, key_block)",

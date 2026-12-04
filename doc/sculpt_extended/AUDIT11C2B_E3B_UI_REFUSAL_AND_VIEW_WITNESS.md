@@ -1,0 +1,7 @@
+# AUDIT11-C2B / E3B — native compile screening and view admission
+
+- The slider tolerance macro was undefined before the new transaction used it. Replace it with a scoped C++ constexpr and reject invalid ranges before composition changes.
+- Numeric UI setter reports failure instead of treating a refused transition as success. Numeric and text apply paths stop before apply_but_func, retaining admitted values. Existing multi-button cancel/restore behavior still needs native coverage; no atomic multi-selection claim.
+- Under the existing lifetime probe, check both session CCG and independent PBVH construction witnesses before flush, after flush and before fallback. A mismatch refuses before any further use; this is not a destruction lease.
+- Existing view teardown: BKE_sculptsession_free_pbvh retires owner, resets tree and invalidates tree witness; SubdivCCG destructor retires lifetime witness before freeing Subdiv and owned L0 cage. The existing diagnostic reports rebind/eviction during a batch, but does not prevent all external writer activity.
+- Secondary composition writers (mute, relative_key, vertex_group, point data, key topology, animation copy-back, direct DNA and memfile restore) remain outside the scalar transaction. Do not mark the full C/E audit complete. Native build, UI cancellation/autokey, dirty-channel and lifetime validation remain required. No regional R4/E3 authorization.

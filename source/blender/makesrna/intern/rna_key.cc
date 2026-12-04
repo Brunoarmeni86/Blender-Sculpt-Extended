@@ -148,7 +148,7 @@ static void rna_ShapeKey_value_range(
 }
 
 /* epsilon for how close one end of shapekey range can get to the other */
-#  define SHAPEKEY_SLIDER_TOL 0.001f
+static constexpr float SHAPEKEY_SLIDER_TOL = 0.001f;
 
 static void rna_ShapeKey_slider_min_range(
     PointerRNA *ptr, float *min, float *max, float * /*softmin*/, float * /*softmax*/)
@@ -194,7 +194,6 @@ static void rna_ShapeKey_slider_max_set(PointerRNA *ptr, float value)
   data->slidermax = value;
 }
 
-#  undef SHAPEKEY_SLIDER_TOL
 
 /* ***** Normals accessors for shape-keys. ***** */
 /* NOTE: with this we may recompute several times the same data, should we want to access verts,
@@ -837,7 +836,9 @@ bool rna_shape_key_control_transaction(Main *bmain,
   else {
     return false;
   }
-  if (minimum > maximum) {
+  if (minimum > maximum || minimum < -10.0f || maximum > 10.0f ||
+      maximum - minimum < SHAPEKEY_SLIDER_TOL * 0.5f)
+  {
     return false;
   }
   CLAMP(target, minimum, maximum);
