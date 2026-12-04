@@ -239,7 +239,7 @@ def check_composition_fallback(rna, multi, ccg):
     assert "return false;" not in direct.split("pos[i]+=", 1)[1]
     evaluate = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1].split(
         "\n}", 1)[0]
-    published = evaluate.split("invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);", 1)[1].split(
+    published = evaluate.split("BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);", 1)[1].split(
         "#else", 1)[0]
     assert "return false;" not in published, "Local CCG refusal must precede publication"
 
@@ -290,7 +290,7 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
                   "delete subdiv->evaluator;", "subdiv->evaluator = previous_evaluator;")
     region = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1]
     require_order(region, "BKE_subdiv_ccg_can_evaluate_faces_existing(",
-                  "invalidate_sculpt_publication_before_reevaluation(")
+                  "BKE_subdiv_ccg_invalidate_sculpt_publication(")
     key_update = rna_key.split("static void rna_ShapeKey_value_update(", 1)[1].split(
         "static void rna_ShapeKey_update_minmax(", 1)[0]
     require_order(key_update, "Object *single_user = nullptr;", "if (single_user != nullptr)",
@@ -396,8 +396,8 @@ class Contract(unittest.TestCase):
             (self.rna, self.multi.replace("readonly_weight = require_readonly_context ||",
                                         "readonly_weight ="), ccg),
             (self.rna, self.multi, ccg.replace(
-                "invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);",
-                "invalidate_sculpt_publication_before_reevaluation(subdiv_ccg); return false;")),
+                "BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);",
+                "BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg); return false;")),
         ]
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):

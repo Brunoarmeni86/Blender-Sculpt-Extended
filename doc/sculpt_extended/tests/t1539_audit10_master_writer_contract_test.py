@@ -7,6 +7,7 @@ import unittest
 from t1539_ccg_ownership_contract_test import require_order
 
 SOURCE = Path(__file__).resolve().parents[3] / "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc"
+GESTURE_SOURCE = SOURCE.with_name("sculpt_face_set.cc")
 FACE_SET_HOOK = "mesh.runtime->multires_master_writes.before_face_set_write();"
 COLOR_HOOK = "mesh.runtime->multires_master_writes.before_color_write();"
 
@@ -33,10 +34,27 @@ def check_polypaint(src):
                   "polypaint_attribute_activate(", "mesh.attributes_for_write()")
 
 
+def check_gesture_initialization(src):
+    prepare = src.split("static bool hr_gesture_prepare(", 1)[1].split(
+        "static void gesture_apply_hr(", 1)[0]
+    assert prepare.count(FACE_SET_HOOK) == 1
+    require_order(prepare, "ss.expand_cache ||", "multires_publication_recovery_required(object)",
+                  "return false;", "if (!mmd.sculpt_face_set_grids ||",
+                  FACE_SET_HOOK, "faceset_ensure_from_mesh(")
+    init = src.split("static bool init_operation(gesture::GestureData", 1)[1].split(
+        "static wmOperatorStatus gesture_box_invoke(", 1)[0]
+    assert init.count(FACE_SET_HOOK) == 1
+    require_order(init, "ss->expand_cache || !pbvh", "multires_publication_recovery_required(object)",
+                  "if (!high_resolution && !l0)", "return false;",
+                  'if (!mesh.attributes().contains(".sculpt_face_set")',
+                  FACE_SET_HOOK, "ensure_face_sets_mesh(", "faceset_ensure_from_mesh(")
+
+
 class WriterContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = SOURCE.read_text(encoding="utf-8")
+        cls.gesture = GESTURE_SOURCE.read_text(encoding="utf-8")
 
     def test_explicit_faceset_replacement(self):
         check_faceset(self.src)
@@ -58,6 +76,13 @@ class WriterContract(unittest.TestCase):
     def test_reject_polypaint_without_prewrite_event(self):
         with self.assertRaises(AssertionError):
             check_polypaint(self.src.replace(COLOR_HOOK, ""))
+
+    def test_gesture_initialization_attempt_is_conditional(self):
+        check_gesture_initialization(self.gesture)
+
+    def test_reject_unobserved_gesture_initialization(self):
+        with self.assertRaises(AssertionError):
+            check_gesture_initialization(self.gesture.replace(FACE_SET_HOOK, ""))
 
 
 if __name__ == "__main__":

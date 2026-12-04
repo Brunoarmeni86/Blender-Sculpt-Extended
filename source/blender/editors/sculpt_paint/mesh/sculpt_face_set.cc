@@ -4018,12 +4018,14 @@ static bool hr_gesture_poll(bContext *C)
 static bool hr_gesture_prepare(Object &object, wmOperator &op)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
-  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
   MultiresModifierData &mmd = *ss.multires_modifier;
   const SubdivCCG &ccg = *ss.subdiv_ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const int64_t samples = int64_t(ccg.grids_num) * key.grid_area;
-  if (ss.cache || ss.filter_cache || mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
+  if (ss.cache || ss.filter_cache || ss.expand_cache ||
+      multires_publication_recovery_required(object) ||
+      mesh.id.us != 1 || mesh.id.lib || object.id.lib ||
       mesh.id.override_library || object.id.override_library ||
       !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0 ||
       key.grid_size < 2 || key.grid_area != int64_t(key.grid_size) * key.grid_size ||
@@ -4032,8 +4034,17 @@ static bool hr_gesture_prepare(Object &object, wmOperator &op)
       (!ccg.masks.is_empty() && ccg.masks.size() != samples) ||
       (!ccg.normals.is_empty() && ccg.normals.size() != samples) ||
       (!ccg.grid_hidden.is_empty() &&
-       (ccg.grid_hidden.size() != ccg.grids_num || ccg.grid_hidden.group_size() != key.grid_area)) ||
-      !bke::multires_layers::faceset_ensure_from_mesh(mmd, mesh, mmd.totlvl) ||
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != key.grid_area))) {
+    BKE_report(op.reports, RPT_ERROR, "Invalid HR Face Set master/layout; gesture cancelled");
+    return false;
+  }
+  /* Kept separate from paint batches. A valid existing master does not write
+   * here, whereas initialization or resampling can change retained storage. */
+  if (!mmd.sculpt_face_set_grids || mmd.sculpt_face_set_level < mmd.totlvl) {
+    mesh.runtime->multires_master_writes.before_face_set_write();
+  }
+  if (!bke::multires_layers::faceset_ensure_from_mesh(mmd, mesh, mmd.totlvl) ||
       !bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num)) {
     BKE_report(op.reports, RPT_ERROR, "Invalid HR Face Set master/layout; gesture cancelled");
     return false;
@@ -4477,19 +4488,31 @@ static bool init_operation(gesture::GestureData &gesture_data, wmOperator &op)
    * before its first subdivision, gestures must retain Blender's native
    * base-mesh behavior and native Undo payload. */
   if (rc5_gestures_enabled() && mmd && mmd->totlvl > 0) {
-    Mesh &mesh=*id_cast<Mesh *>(object.data);
-    if (!bke::facesets_rc1::eligible(object,mesh,*mmd) || mesh.id.us!=1 ||
-        bke::object::pbvh_get(object)->type()==bke::pbvh::Type::BMesh) {
-      BKE_report(op.reports,RPT_ERROR,"Face Set gesture requires a supported single Multires mesh");return false;
+    Mesh &mesh = *id_cast<Mesh *>(object.data);
+    const SculptSession *ss = object.runtime->sculpt_session;
+    const bke::pbvh::Tree *pbvh = bke::object::pbvh_get(object);
+    if (!ss || ss->cache || ss->filter_cache || ss->expand_cache || !pbvh ||
+        multires_publication_recovery_required(object) ||
+        !bke::facesets_rc1::eligible(object, mesh, *mmd) || mesh.id.us != 1 ||
+        pbvh->type() == bke::pbvh::Type::BMesh) {
+      BKE_report(op.reports, RPT_ERROR, "Face Set gesture requires a supported single Multires mesh");
+      return false;
     }
-    auto base_ids=ensure_face_sets_mesh(mesh);base_ids.finish();
-    if (!bke::multires_layers::faceset_ensure_from_mesh(*mmd,mesh,mmd->totlvl) ||
-        !bke::facesets_rc1::master_valid(object,mesh,*mmd)) {
-      BKE_report(op.reports,RPT_ERROR,"Cannot initialize gesture master");return false;
-    }
-    l0=mmd->sculptlvl==0 && bke::object::pbvh_get(object)->type()==bke::pbvh::Type::Mesh;
+    l0 = mmd->sculptlvl == 0 && pbvh->type() == bke::pbvh::Type::Mesh;
     if (!high_resolution && !l0) {
-      BKE_report(op.reports,RPT_ERROR,"Unsupported Face Set gesture layout");return false;
+      BKE_report(op.reports, RPT_ERROR, "Unsupported Face Set gesture layout");
+      return false;
+    }
+    if (!mesh.attributes().contains(".sculpt_face_set") || !mmd->sculpt_face_set_grids ||
+        mmd->sculpt_face_set_level < mmd->totlvl) {
+      mesh.runtime->multires_master_writes.before_face_set_write();
+    }
+    auto base_ids = ensure_face_sets_mesh(mesh);
+    base_ids.finish();
+    if (!bke::multires_layers::faceset_ensure_from_mesh(*mmd, mesh, mmd->totlvl) ||
+        !bke::facesets_rc1::master_valid(object, mesh, *mmd)) {
+      BKE_report(op.reports, RPT_ERROR, "Cannot initialize gesture master");
+      return false;
     }
   }
   const bool legacy_l0 = bke::facesets_visibility_rc2::legacy_l0_bridge_enabled() &&
