@@ -175,6 +175,25 @@ def check_retained_faceset_publication(src):
                   hook, "auto base = ensure_face_sets_mesh(mesh);", "base.span[face] = current[face];")
 
 
+def check_faceset_brush_publication(src):
+    hook = "id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();"
+    l0 = src.split("static void do_draw_face_sets_brush_mesh(", 1)[1].split(
+        "static bool facesets_audit_enabled(", 1)[0]
+    assert l0.count(hook) == 1
+    require_order(l0, "undo::capture_facesets_l0_master(", "no L0 write",
+                  "undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);",
+                  hook, "face_set::ensure_face_sets_mesh(", "threading::EnumerableThreadSpecific",
+                  "calc_faces(")
+    hr = src.split("static void do_draw_face_sets_brush_grids(", 1)[1].split(
+        "struct BMeshLocalData", 1)[0]
+    assert hr.count(hook) == 1
+    require_order(hr, "lower-level protection unavailable; no write", "if (!retained_disps) { return; }",
+                  "undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);",
+                  hook, "const auto paint_nodes", "calc_grids(",
+                  "if (high_resolution) {", "paint_nodes(MutableSpan<int>());",
+                  "face_set::ensure_face_sets_mesh(", "paint_nodes(face_sets.span);")
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -218,6 +237,25 @@ class Contract(unittest.TestCase):
             case = hook.join(parts[:index]) + hook.join(parts[index:])
             with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
                 check_retained_faceset_publication(case)
+
+    def test_faceset_brush_batch_epochs(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/brushes/draw_face_sets.cc").read_text()
+        check_faceset_brush_publication(src)
+
+    def test_faceset_brush_rejects_missing_or_worker_epoch(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/brushes/draw_face_sets.cc").read_text()
+        hook = "id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();"
+        parts = src.split(hook)
+        self.assertEqual(len(parts), 3)
+        cases = [
+            parts[0] + hook.join(parts[1:]),
+            hook.join(parts[:2]) + parts[2],
+            src.replace(hook, "", 1).replace("MeshLocalData &tls = all_tls.local();",
+                                             hook + " MeshLocalData &tls = all_tls.local();", 1),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
+                check_faceset_brush_publication(case)
 
     def test_source(self):
         check_remove(self.ed)
