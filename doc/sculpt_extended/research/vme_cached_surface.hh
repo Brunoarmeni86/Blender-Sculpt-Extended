@@ -34,17 +34,17 @@ template<class Source,class QuadNormal,class Cancel>
 CachedTile cached_stitched_tile(TileCache &cache,const Layout &l,const FaceMap &map,
                                const StitchTopology &topo,Tile tile,Binding expected,
                                U64 policy,StitchBudget budget,Source &source,
-                               QuadNormal normal,Cancel cancelled)
+                               QuadNormal normal,Cancel cancelled,bool allow_eviction=true)
 {
   if(cancelled())return {Status::cancelled,false,0,{}};
   if(!(source.binding()==expected))return {Status::stale,false,0,{}};
   if(map.grids()!=l.grids() || topo.grids()!=l.grids() || expected.level!=l.level())
     return {Status::invalid,false,0,{}};
   CacheKey key{expected,tile,l.tile_cells(),l.grids(),policy};
-  auto a=cache.acquire(key);
+  auto a=cache.acquire(key,allow_eviction);
   if(a.status==CacheStatus::hit){
     if(cancelled())return {Status::cancelled,true,0,{}};
-    if(!(source.binding()==expected))return {Status::stale,true,0,{}};
+    if(!(source.binding()==expected) || !cache.admits(expected))return {Status::stale,true,0,{}};
     return {Status::ok,true,0,std::move(a.lease)};
   }
   if(a.status!=CacheStatus::reserved || !a.ticket)

@@ -94,7 +94,8 @@ class TileCache {
   }
   TileCache(const TileCache &)=delete;
   TileCache &operator=(const TileCache &)=delete;
-  Acquire acquire(const CacheKey &key){
+  // Speculative misses may use free capacity only, never evict demand data.
+  Acquire acquire(const CacheKey &key,bool allow_eviction=true){
     std::lock_guard<std::mutex> lock(mutex_);
     auto layout=Layout::make(key.grids,key.binding.level,key.tile_cells);
     if(!layout || !key.binding.valid() || !key.policy)return {CacheStatus::invalid,{},{}};
@@ -112,7 +113,9 @@ class TileCache {
       return {CacheStatus::hit,i->second.lease,{}};
     }
     ++misses_;
-    if(serial_==std::numeric_limits<U64>::max() || !room(bytes)){
+    if(serial_==std::numeric_limits<U64>::max() ||
+       (!allow_eviction && (bytes>budget_-bytes_-reserved_ || map_.size()>=max_slots_)) ||
+       (allow_eviction && !room(bytes))){
       ++refusals_;return {CacheStatus::budget,{},{}};
     }
     try{
@@ -187,6 +190,9 @@ class TileCache {
       erase(map_.find(*i));++evictions_;
     }
     budget_=budget;return true;
+  }
+  bool admits(Binding b)const{
+    std::lock_guard<std::mutex> lock(mutex_);return active_valid_ && active_==b;
   }
   CacheStats stats()const{
     std::lock_guard<std::mutex> lock(mutex_);

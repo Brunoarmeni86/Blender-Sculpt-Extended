@@ -60,5 +60,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_cached_surface.cc -o /tmp/vme_provider_clang
           /tmp/vme_provider_clang
+      - name: C++ coherent tile batch (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_tile_batch.cc -o /tmp/vme_batch_gcc
+          /tmp/vme_batch_gcc
+      - name: C++ coherent tile batch (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_tile_batch.cc -o /tmp/vme_batch_clang
+          /tmp/vme_batch_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
