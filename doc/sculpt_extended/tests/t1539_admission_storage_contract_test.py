@@ -355,12 +355,18 @@ class Contract(unittest.TestCase):
     def test_retained_faceset_rejects_missing_epoch(self):
         src = (ROOT / "editors/sculpt_paint/mesh/sculpt_face_set.cc").read_text()
         hook = "mesh.runtime->multires_master_writes.before_face_set_write();"
-        parts = src.split(hook)
-        self.assertEqual(len(parts), 5)
-        for index in range(1, len(parts)):
-            case = hook.join(parts[:index]) + hook.join(parts[index:])
-            with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
-                check_retained_faceset_publication(case)
+        routes = (("hr_boundary_edit_v17(", "rc10_grow_shrink("),
+                  ("rc10_grow_shrink(", "static void edit_grow_shrink("),
+                  ("l0_boundary_edit_v17(", "static wmOperatorStatus edit_op_exec("))
+        for begin, end in routes:
+            start = src.index("static wmOperatorStatus " + begin)
+            stop = src.index(end, start + len("static wmOperatorStatus " + begin))
+            cursor = start
+            while (index := src.find(hook, cursor, stop)) != -1:
+                case = src[:index] + src[index + len(hook):]
+                with self.subTest(route=begin, offset=index), self.assertRaises((AssertionError, ValueError)):
+                    check_retained_faceset_publication(case)
+                cursor = index + len(hook)
 
     def test_faceset_brush_batch_epochs(self):
         src = (ROOT / "editors/sculpt_paint/mesh/brushes/draw_face_sets.cc").read_text()
