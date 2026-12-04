@@ -702,6 +702,11 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   }
   const double ccg_start = trace ? BLI_time_now_seconds() : 0.0;
   cold_trace.mark("settings_and_displacement_attach");
+  /* Transfer the cached descriptor before calling the consuming API.
+   * A failed build must never leave the cache pointing at freed storage. */
+  MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
+  BLI_assert(runtime_data->subdiv == subdiv);
+  runtime_data->subdiv = nullptr;
   result = BKE_subdiv_to_ccg_mesh(*subdiv, ccg_settings, *mesh);
   cold_trace.mark("evaluate_and_copy_ccg_mesh");
   if (trace) {
@@ -722,12 +727,6 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
       BKE_subdiv_ccg_recalc_normals(ccg);
     }
   }
-
-  /* NOTE: CCG becomes an owner of Subdiv descriptor, so can not share
-   * this pointer. Not sure if it's needed, but might have a second look
-   * on the ownership model here. */
-  MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
-  runtime_data->subdiv = nullptr;
 
   return result;
 }
@@ -833,6 +832,16 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   if ((ctx->object->mode & OB_MODE_SCULPT) && !for_orco && !for_render && !sculpt_base_mesh) {
     /* NOTE: CCG takes ownership over Subdiv. */
     result = multires_as_ccg(mmd, ctx, mesh, subdiv);
+    if (!result) {
+      BKE_modifier_set_error(ctx->object, md, "Multires grid evaluation failed; coarse mesh retained");
+      /* Keep the fallback in result for the cage_copy scope guard. No new
+       * SculptSession view is published on this failure path. */
+      result = mesh;
+      return result;
+    }
+    if (!result->runtime->subdiv_ccg) {
+      return result;
+    }
     result->runtime->subdiv_ccg_tot_level = mmd->totlvl;
     /* Prepare L0 propagation for the active layer as part of CCG creation
      * (Subdivide, level change, file load), not at every Smooth stroke. */

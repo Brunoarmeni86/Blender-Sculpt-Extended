@@ -1172,19 +1172,20 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
                              const Mesh &coarse_mesh)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("subdiv.to_ccg_mesh", &coarse_mesh);
-  /* Make sure evaluator is ready. */
+  /* The caller transfers ownership even if evaluator initialization fails.
+   * BKE_subdiv_to_ccg takes it at the next boundary. */
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
   stats_begin(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
-  if (!eval_begin_from_mesh(&subdiv, &coarse_mesh, SUBDIV_EVALUATOR_TYPE_CPU)) {
-    if (coarse_mesh.faces_num) {
-      return nullptr;
-    }
-  }
+  const bool evaluator_ready = eval_begin_from_mesh(&subdiv, &coarse_mesh, SUBDIV_EVALUATOR_TYPE_CPU);
   stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
+  if (!evaluator_ready && coarse_mesh.faces_num) {
+    return nullptr;
+  }
   cold_trace.mark("evaluator_begin_from_mesh");
   SubdivCCGMaskEvaluator mask_evaluator;
   bool has_mask = BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator, &coarse_mesh);
   std::unique_ptr<SubdivCCG> subdiv_ccg = BKE_subdiv_to_ccg(
-      subdiv, settings, coarse_mesh, has_mask ? &mask_evaluator : nullptr);
+      *owned_subdiv.release(), settings, coarse_mesh, has_mask ? &mask_evaluator : nullptr);
   if (has_mask) {
     mask_evaluator.free(&mask_evaluator);
   }

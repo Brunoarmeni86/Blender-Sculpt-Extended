@@ -349,6 +349,9 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(bke::subdiv::Subdiv &subdiv,
 /**
  * Helper function, creates Mesh structure which is properly setup to use
  * grids.
+ * Takes ownership of subdiv on entry, including evaluator initialization failure.
+ * On success the returned mesh owns the CCG, which owns subdiv.
+ * On failure returns nullptr; the caller must not access or free subdiv.
  */
 Mesh *BKE_subdiv_to_ccg_mesh(bke::subdiv::Subdiv &subdiv,
                              const SubdivToCCGSettings &settings,
