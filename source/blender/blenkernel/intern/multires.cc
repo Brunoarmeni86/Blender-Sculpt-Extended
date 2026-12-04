@@ -4428,8 +4428,30 @@ static bke::multires_journal::MutationBatchGate *multires_native_boundary_gate(O
 /* This is a stale-borrow diagnostic, not a check/use lifetime guarantee.
  * Never dereference the borrowed pointer just to validate the witness.
  * The session itself still has to be alive under native caller ownership. */
+/* The latch is independent of diagnostic flags. Resolve modifier membership
+ * before reporting; the cached modifier may no longer be in the stack. */
+static bool multires_publication_recovery_admitted(Object *object)
+{
+  SculptSession *ss = object ? object->runtime->sculpt_session : nullptr;
+  if (!ss || !ss->multires_publication_recovery.required()) {
+    return true;
+  }
+  for (ModifierData &md : object->modifiers) {
+    if (md.type == eModifierType_Multires) {
+      BKE_modifier_set_error(object, &md,
+                             "Multires recovery required after failed rollback; publication blocked");
+    }
+  }
+  std::printf("[T1539_RECOVERY] result=REFUSED reason=rollback_quarantine authority=0\n");
+  std::fflush(stdout);
+  return false;
+}
+
 static bool multires_native_ccg_witness_valid(Object *object)
 {
+  if (!multires_publication_recovery_admitted(object)) {
+    return false;
+  }
   if (!bke::multires_journal::native_lifetime_probe_enabled() || !object) {
     return true;
   }
@@ -4466,6 +4488,10 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   }
   if (object == nullptr || object->runtime->sculpt_session == nullptr) {
     return true;
+  }
+  /* Check before the clean/no-view fast path, including internal callers. */
+  if (!multires_publication_recovery_admitted(object)) {
+    return false;
   }
   SculptSession &ss = *object->runtime->sculpt_session;
   SubdivCCG *ccg = ss.subdiv_ccg;
@@ -4734,8 +4760,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         stage_grids, stage ? Span<float3>(stage.get(), stage_count) : Span<float3>(),
         region_mode);
     if (decision.fatal) {
+      /* Never authorize a later full fallback merely because the regional
+       * route/diagnostics were disabled or the evaluated view was replaced.
+       * Keep pending footprint and diagnostic evidence untouched. */
+      ss.multires_publication_recovery.require_recovery();
       BKE_modifier_set_error(object, &mmd->modifier,
-                             "Experimental regional rollback failed; pending data retained");
+                             "Multires rollback failed; recovery required, do not overwrite saved file");
       std::printf("[T1534_ROUTE] result=FATAL reason=%s\n", decision.reason);
       std::fflush(stdout);
       return false;

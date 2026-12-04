@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_region_transaction.hh"
+#include "BKE_multires_publication_recovery.hh"
+#include "BKE_multires_mutation_batch.hh"
 #include <cstdio>
 #include <cstdlib>
 
@@ -101,5 +103,34 @@ int main()
       f.restore(true);f.grids[0][0][0]=42;return true;
     })==RegionCommitResult::Fatal);
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=9");
+  {
+    PublicationRecoveryLatch quarantine;
+    Fixture f;
+    const auto result=f.commit([&]{return f.install(false);},[&]{return f.restore(true);});
+    check(result==RegionCommitResult::RolledBack);
+    if (result==RegionCommitResult::Fatal) quarantine.require_recovery();
+    check(!quarantine.required() && f.unchanged());
+  }
+  {
+    PublicationRecoveryLatch quarantine;
+    Fixture f;
+    const auto result=f.commit([&]{return f.install(false);},[&]{return f.restore(false);});
+    check(result==RegionCommitResult::Fatal);
+    if (result==RegionCommitResult::Fatal) quarantine.require_recovery();
+    check(quarantine.required());
+    int fallback=0;
+    auto attempt=[&] {
+      if (quarantine.required()) return false;
+      ++fallback;
+      return true;
+    };
+    check(!attempt() && fallback==0);
+    // Model a new view/reservation while retaining the same session latch.
+    MutationBatchGate gate;
+    { UnboundNativeBoundary boundary(&gate); check(bool(boundary)); }
+    check(!attempt() && fallback==0);
+    quarantine.require_recovery();
+    check(quarantine.required());
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=11");
 }

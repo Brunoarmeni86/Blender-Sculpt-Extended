@@ -26,6 +26,7 @@
 #include "BKE_multires_change_contract.hh"
 #include "BKE_multires_owner_registry.hh"
 #include "BKE_multires_mutation_batch.hh"
+#include "BKE_multires_publication_recovery.hh"
 #include "BKE_multires_lifetime_witness.hh"
 
 #include "DNA_brush_enums.h"
@@ -456,6 +457,8 @@ struct SculptSession : NonCopyable, NonMovable {
   bke::multires_owner::Ledger multires_owner;
   /* D4.2A diagnostic gate; unbound, not an owner/CCG/PBVH lifetime pin. */
   bke::multires_journal::MutationBatchGate multires_mutation_probe;
+  /* Survives evaluated-view and PBVH replacement, not session destruction. */
+  bke::multires_journal::PublicationRecoveryLatch multires_publication_recovery;
 
   /* Object is deformed with some modifiers. */
   bool deform_modifiers_active = false;

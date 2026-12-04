@@ -8055,6 +8055,12 @@ void SculptPaintStroke::stroke_cache_init(const float mval[2])
 bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("sculpt.test_start", this->object);
+  if (const SculptSession *ss = this->object->runtime->sculpt_session) {
+    if (ss->multires_publication_recovery.required()) {
+      BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
+      return false;
+    }
+  }
   /* Don't start the stroke until `mval` goes over the mesh. */
   if (over_mesh(*this->depsgraph, this->vc, *sculpt_, this->brush, op, mval)) {
     cold_trace.mark("raycast_over_mesh");
@@ -8304,6 +8310,9 @@ static bool facesets_id_only_flush_v18(const Sculpt &sd,
 
 void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
 {
+  if (this->object->runtime->sculpt_session->multires_publication_recovery.required()) {
+    return;
+  }
   blender::bke::sculpt_cold_v01::Scope cold_trace("sculpt.update_step", this->object);
   const Scene &scene = *this->scene;
   Depsgraph &depsgraph = *this->depsgraph;

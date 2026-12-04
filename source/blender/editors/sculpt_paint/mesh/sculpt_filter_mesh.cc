@@ -30,6 +30,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_report.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
@@ -2381,6 +2382,9 @@ static bool mesh_filter_try_batch(SculptSession &ss,
                                   bke::multires_journal::MutationBatchGate::Batch &batch)
 {
   using namespace bke::multires_journal;
+  if (ss.multires_publication_recovery.required()) {
+    return false;
+  }
   if (!native_filter_batch_probe_enabled() || !ss.subdiv_ccg) {
     return true;
   }
@@ -2552,6 +2556,10 @@ static wmOperatorStatus sculpt_mesh_filter_start(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
+  if (ob.runtime->sculpt_session->multires_publication_recovery.required()) {
+    BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
   Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
 

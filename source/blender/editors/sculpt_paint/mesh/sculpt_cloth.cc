@@ -35,6 +35,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_report.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -2392,6 +2393,9 @@ static bool cloth_filter_try_batch(SculptSession &ss,
                                    bke::multires_journal::MutationBatchGate::Batch &batch)
 {
   using namespace bke::multires_journal;
+  if (ss.multires_publication_recovery.required()) {
+    return false;
+  }
   if (!native_cloth_batch_probe_enabled() || !ss.subdiv_ccg) {
     return true;
   }
@@ -2571,6 +2575,10 @@ static wmOperatorStatus sculpt_cloth_filter_invoke(bContext *C,
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
+  if (ob.runtime->sculpt_session->multires_publication_recovery.required()) {
+    BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
   Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   SculptSession &ss = *ob.runtime->sculpt_session;
