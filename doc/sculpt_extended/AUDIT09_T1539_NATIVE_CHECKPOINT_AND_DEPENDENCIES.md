@@ -40,3 +40,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot switch safely' }
 ```
 
 R4 automatic and E3 are disabled. Keep the existing independent baseline.
+
+## Layer Weight runtime correction
+
+Source `4c95f39cb84aae86bc7fcaf3ad2d7aefb4e0674e` fixes the precommit refusal branch. It reports the matching modifier and exits before changing REC or layer strength, with no explicit rebuild and no automatic RNA dependency update. Accepted paths retain explicit dependency tags and outside-Sculpt geometry evaluation. The 19 admission/storage source-contract tests passed locally, including three for the refusal route and its RNA registration. Native build and fault injection are still required. Layer Visibility, Layer Merge, Sculpt Level mask synchronization and the post-change regional fallback are separate cases. The native mask MutationLedger is currently created per flush. A new stamp each call cannot protect a borrow across operations. Retain the existing ledger and witness as separate components until complete native lifecycle hooks exist.
+
+Revalidated the local 170132 CSVs with the D4 lifetime validator, 320 dabs on each side. Both traces have SHA-256 `577EF8AEF97DC564A2635BEAB7C3840A7E2A9DFA213B488E280D02F4A185207B`. Re-ran the CCG log validator successfully on control, early and late. Source-contract and fixture checks do not certify mandatory eviction, resource pinning or native writer admission.
+
+For the Layer Weight runtime change use a new incremental build at the source above. In the previous PowerShell block set the pin to that source and replace the final launcher arguments `-RecoveryRetest -ReuseBinaryFromCampaign $old` with `-Audit08`. That existing campaign still needs a separate E2 Layer Weight refusal fixture to reproduce pending edits and compare REC, weight, view and persistent hashes before and after the refused operation.
