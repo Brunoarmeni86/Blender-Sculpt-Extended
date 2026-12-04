@@ -24,10 +24,21 @@ RULES={
     "mutable_access":r"\b(?:MutableSpan\s*<\s*float3\s*>|positions_for_write|vert_positions_for_write|positions\.as_mutable_span|positions\.data\s*\(|positions\.copy_from|positions\.reinitialize|positions\.resize)(?!\w)",
     "direct_assignment":r"\b(?:positions|ccg_positions|grid_positions|current|pos)\s*\[[^\]\n]+\]\s*(?:\+=|-=|\*=|/=|=(?!=))",
     "transfer_candidate":r"\b(?:memcpy|memmove|copy_v3_v3|add_v3_v3|std::swap|copy_from|readback|download|GPU_storagebuf_read)\b",
+    "retained_faceset_storage": r"\b(?:sculpt_face_set_grids(?:_num)?|sculpt_face_set_level|faceset_(?:ensure_from_mesh|resample_up|clear|grid_ensure_dense))\b",
+    "retained_polypaint_storage": r"\b(?:sculpt_color_(?:grids|attributes?)|polypaint_(?:attribute_(?:activate|remove|rename)|attributes_clear|fill_grid_from_base))\b",
+    "persistent_channel_attribute": r'"\.(?:sculpt_face_set|sculpt_mask|hide_poly|hide_vert)"|\b(?:CD_GRID_PAINT_MASK|CD_PAINT_MASK)\b',
+    "customdata_lifetime_boundary": r"\b(?:CustomData_external_(?:read|reload|write|remove)|BKE_object_(?:try_)?free_derived_caches|BKE_sculptsession_free_pbvh)\s*\(",
+    "undo_memfile_boundary": r"\b(?:BLO_read_from_memfile|BLO_write_file_mem|BKE_undosys_step_push_with_type|BKE_undosys_step_(?:undo|redo))\s*\(",
+    "native_master_write_attempt": r"\bmultires_master_writes\.before_\w+_write\s*\(",
     "ccg_reference":r"\b(?:SubdivCCG|subdiv_ccg|sculpt_sparse_prewrite|sculpt_dirty_position_grids)\b",
 }
 PATTERNS={k:re.compile(v) for k,v in RULES.items()}
-BOUNDARY=PATTERNS["publication_boundary"]
+ALWAYS_INCLUDE={
+    "publication_boundary", "persistent_storage", "editor_flush_caller",
+    "storage_replacement_boundary", "retained_faceset_storage",
+    "retained_polypaint_storage", "persistent_channel_attribute",
+    "customdata_lifetime_boundary", "undo_memfile_boundary", "native_master_write_attempt",
+}
 DIRECT_CALL=re.compile(r"^\s*(?:multires_flush_sculpt_updates|multires_force_sculpt_rebuild|push_multires_mesh_begin)\s*\(")
 
 def git(root,*args):
@@ -45,9 +56,7 @@ def candidates(path,source):
         # Always include boundary and persistent candidates even outside
         # sculpt/CCG directories. Keep broad write/alias candidates in CCG
         # and sculpt files; not every unrelated vertex writer in Blender.
-        if not (file_ccg or scoped or "publication_boundary" in tags or
-                "persistent_storage" in tags or "editor_flush_caller" in tags or
-                "storage_replacement_boundary" in tags):
+        if not (file_ccg or scoped or ALWAYS_INCLUDE.intersection(tags)):
             continue
         if tags==["transfer_candidate"] and not (file_ccg or scoped):
             continue
@@ -99,6 +108,24 @@ class Tests(unittest.TestCase):
         self.assertIn("mutable_access",rows[1]["categories"])
         self.assertEqual(rows[1]["context_sha256"],candidates("source/blender/blenkernel/intern/example.cc",
             "SubdivCCG &ccg = x;\nMutableSpan<float3> positions = ccg.positions;\npositions[i] += delta;")[1]["context_sha256"])
+    def test_audit10_master_routes_outside_sculpt(self):
+        path = "source/blender/elsewhere.cc"
+        examples = (
+            ("faceset_grid_ensure_dense(mmd, corner);", "retained_faceset_storage"),
+            ("polypaint_attribute_rename(mmd, a, b);", "retained_polypaint_storage"),
+            ('attrs.remove(".sculpt_face_set");', "persistent_channel_attribute"),
+            ("CustomData_external_reload(data, id, mask, n);", "customdata_lifetime_boundary"),
+            ("BLO_read_from_memfile(context);", "undo_memfile_boundary"),
+            ("mesh.runtime->multires_master_writes.before_color_write();",
+             "native_master_write_attempt"),
+        )
+        for source, category in examples:
+            with self.subTest(category=category):
+                rows = candidates(path, source)
+                self.assertEqual(len(rows), 1)
+                self.assertIn(category, rows[0]["categories"])
+                self.assertEqual(rows[0]["review"], "UNREVIEWED")
+
     def test_persistent_and_unrelated(self):
         self.assertTrue(candidates("source/blender/editors/other.cc","MDisps *data = ptr;"))
         self.assertFalse(candidates("source/blender/editors/other.cc","positions[i] += delta;"))

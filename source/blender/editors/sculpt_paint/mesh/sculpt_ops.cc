@@ -326,6 +326,7 @@ static wmOperatorStatus multires_face_sets_from_base_exec(bContext *C, wmOperato
   MultiresModifierData &mmd = *ss.multires_modifier;
   UndoStack *stack = ED_undo_stack_get();
   if (!bke::multires_layers::faceset_high_resolution_enabled() || ss.cache || ss.filter_cache ||
+      ss.expand_cache || multires_publication_recovery_required(object) ||
       object.id.lib || mesh.id.lib || mesh.id.us != 1 ||
       !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0 || !stack ||
       stack->step_init || stack->group_level != 0 ||
@@ -336,16 +337,20 @@ static wmOperatorStatus multires_face_sets_from_base_exec(bContext *C, wmOperato
                "finish the stroke or Undo transaction first");
     return OPERATOR_CANCELLED;
   }
+  bke::pbvh::Tree *tree = bke::object::pbvh_get(object);
+  if (!tree || tree->type() != bke::pbvh::Type::Grids) {
+    return OPERATOR_CANCELLED;
+  }
+  /* Ensure may allocate or resample the retained master. Record once before
+   * either that operation or the explicit replacement below. */
+  mesh.runtime->multires_master_writes.before_face_set_write();
   if (!bke::multires_layers::faceset_ensure_from_mesh(mmd, mesh, mmd.totlvl) ||
       !bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num))
   {
     BKE_report(op->reports, RPT_ERROR, "Invalid Face Set master; base groups were not propagated");
     return OPERATOR_CANCELLED;
   }
-  bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
-  if (pbvh.type() != bke::pbvh::Type::Grids) {
-    return OPERATOR_CANCELLED;
-  }
+  bke::pbvh::Tree &pbvh = *tree;
   IndexMaskMemory memory;
   const IndexMask nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);
   const bke::AttributeAccessor attributes = mesh.attributes();
@@ -1492,7 +1497,8 @@ static wmOperatorStatus sculpt_multires_polypaint_attribute_exec(bContext *C, wm
   SculptSession *session = object->runtime->sculpt_session;
   if (object->id.lib || mesh.id.lib || mesh.id.us != 1 ||
       !(U.uiflag & USER_GLOBALUNDO) || U.undosteps <= 0 ||
-      (session && (session->cache || session->filter_cache))) {
+      multires_publication_recovery_required(*object) ||
+      (session && (session->cache || session->filter_cache || session->expand_cache))) {
     BKE_report(op->reports, RPT_ERROR, "Finish the stroke and use local single-user mesh data with Global Undo");
     return OPERATOR_CANCELLED;
   }
@@ -1545,6 +1551,9 @@ static wmOperatorStatus sculpt_multires_polypaint_attribute_exec(bContext *C, wm
     BKE_report(op->reports, RPT_ERROR, "Paint attribute checkpoint failed; no data changed");
     return OPERATOR_CANCELLED;
   }
+  /* Activation can move retained storage. Record once before any retained
+   * or base attribute changes, including attempts that later refuse. */
+  mesh.runtime->multires_master_writes.before_color_write();
   /* Bind old one-master files BEFORE changing the mesh's active attribute. */
   if (action != 4 && !mmd->sculpt_color_attribute[0] && mesh.active_color_attribute &&
       mesh.active_color_attribute[0]) {
