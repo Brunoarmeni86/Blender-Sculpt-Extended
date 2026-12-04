@@ -59,3 +59,9 @@ foreach ($phase in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
 }
 $campaign.FullName
 ```
+
+## Continuazione nella chat normale di ChatGPT
+
+Incolla il prompt qui sotto nella nuova chat. Se hai eseguito il blocco PowerShell, allega un archivio della nuova cartella `T153_AUDIT04_CAMPAIGN_*` con `identity.json`, `phase_status.json`, `AUDIT04_VALIDATION.json`, entrambi i `d4-batch.csv` e i log disponibili. Se il test si è fermato prima, allega i file prodotti fino all'errore. Conserva sul PC la cartella RAW corrispondente.
+
+> Riprendi Blender Sculpt Extended dal branch `audit/t1539-d4-batch` di `Brunoarmeni86/Blender-Sculpt-Extended`. Leggi AUDIT05L e AUDIT05K. Il commit sorgente della campagna FIX01 è `10d91db7ba35621ec0e22e291b7d04120118045d`. Verifica l'identità della build, entrambi i tracciati D4, l'attivazione di Jacobi senza fallback e l'esito del confronto RAW esatto della coppia. Se mancano dati o il gate fallisce, individua il primo controllo senza evidenza o il primo errore. Se la coppia passa, resta da eseguire la matrice E2-02 su Layer Delete, Shape Key locale e fallback regionale del peso layer descritta in AUDIT05L. Mantieni la baseline globale come riferimento indipendente ed E3 non autorizzato.
