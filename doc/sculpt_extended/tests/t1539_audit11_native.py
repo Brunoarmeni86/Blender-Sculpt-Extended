@@ -23,6 +23,126 @@ def sha(path):
 def finished(result, label):
     require(result == {"FINISHED"}, label + ": " + str(result))
 
+CHANNEL_FIELDS=("positions_hash","colors_hash","base_color_hash","layer_hash",
+                "mask_hash","protection_hash","face_sets_hash","hidden_samples",
+                "sample_count","level","master_level")
+def channel_snapshot(out,label):
+    path=out/(label+"_channels.json")
+    require(not path.exists(),"Duplicate channel snapshot")
+    finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="SUMMARY",filepath=str(path)),label)
+    row=json.loads(path.read_text(encoding="utf-8"))
+    return {k:row[k] for k in CHANNEL_FIELDS}
+
+def extended(out):
+    """Run on a disposable scene, after timed scalar matrix. No input save."""
+    active_name=bpy.context.object.name
+    def ob():
+        item=bpy.context.object
+        require(item and item.name==active_name and item.mode=="SCULPT","Lost active Sculpt owner")
+        return item
+    def key():
+        return ob().data.shape_keys.key_blocks["AUDIT11_LOCAL"]
+    def snap(label):
+        return channel_snapshot(out,label)
+    def reject(label,fn,read):
+        old=read()
+        try:
+            fn()
+        except (RuntimeError, ValueError, AttributeError):
+            require(read()==old,label+" mutated on refusal")
+        else:
+            raise RuntimeError(label+" was not refused")
+    original=snap("ext_initial")
+    reject("mute",lambda:setattr(key(),"mute",not key().mute),lambda:key().mute)
+    reject("vertex_group",lambda:setattr(key(),"vertex_group","AUDIT11_UNKNOWN"),lambda:key().vertex_group)
+    reject("relative_mode",lambda:setattr(ob().data.shape_keys,"use_relative",False),
+           lambda:ob().data.shape_keys.use_relative)
+    reject("point",lambda:setattr(key().data[0],"co",key().data[0].co+(1.0,0.0,0.0)),
+           lambda:tuple(key().data[0].co))
+    require(snap("ext_refused")==original,"Secondary refusal changed channels")
+    # Use native Sculpt Undo nodes; require a nontrivial mask edit and roundtrip.
+    bpy.context.preferences.edit.use_global_undo=True
+    finished(bpy.ops.paint.hide_show_all("EXEC_DEFAULT",True,action="SHOW"),"show all")
+    finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT",True,mode="VALUE",value=0.0),"clear mask")
+    before=snap("ext_mask_before")
+    finished(bpy.ops.ed.undo_push(message="Audit11 mask baseline"),"undo baseline")
+    finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT",True,mode="VALUE",value=0.5),"fill mask")
+    after=snap("ext_mask_after")
+    require(before["mask_hash"]!=after["mask_hash"],"Mask operation did not change data")
+    require(all(before[k]==after[k] for k in CHANNEL_FIELDS if k not in ("mask_hash","protection_hash")),
+            "Mask edit changed unrelated channels")
+    finished(bpy.ops.ed.undo("EXEC_DEFAULT",True),"mask undo")
+    require(snap("ext_mask_undo")==before,"Mask Undo mismatch")
+    finished(bpy.ops.ed.redo("EXEC_DEFAULT",True),"mask redo")
+    require(snap("ext_mask_redo")==after,"Mask Redo mismatch")
+    # Keep accumulated mask while changing the scalar composition several times.
+    for i,target in enumerate((0.125,0.375,0.25)):
+        key().value=target
+        bpy.context.view_layer.update()
+        require(key().value==target,"Cumulative scalar refused")
+        row=snap("ext_shape_"+str(i))
+        for field in CHANNEL_FIELDS:
+            if field!="positions_hash":
+                require(row[field]==after[field],"Scalar changed channel "+field)
+    final=snap("ext_save_before")
+    target=out/"extended.blend"
+    require(not target.exists(),"Refuse to overwrite saved copy")
+    finished(bpy.ops.wm.save_as_mainfile(filepath=str(target),copy=True,check_existing=False),"save copy")
+    require(target.is_file() and target.stat().st_size>0,"Save missing")
+    require(snap("ext_save_after")==final,"Save changed live channel state")
+    return dict(result="PASS_EXTENDED_LIVE",saved_sha256=sha(target),channels=final,
+                object_name=active_name,value=key().value,
+                secondary_refusals=4,mask_undo=True,mask_redo=True)
+
+def reopen(out,expected):
+    saved=out/"extended.blend"
+    record=json.loads((out/"extended.json").read_text(encoding="utf-8"))
+    require(Path(bpy.data.filepath).resolve()==saved.resolve() and
+            sha(saved)==record["saved_sha256"],"Reopen identity mismatch")
+    item=bpy.data.objects.get(record["object_name"])
+    require(item is not None,"Reopened object missing")
+    if bpy.context.object != item:
+        if bpy.context.object and bpy.context.object.mode!="OBJECT":
+            finished(bpy.ops.object.mode_set(mode="OBJECT"),"reopen object mode")
+        bpy.context.view_layer.objects.active=item
+        item.select_set(True)
+    window=bpy.context.window
+    area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
+    region=next(r for r in area.regions if r.type=="WINDOW")
+    with bpy.context.temp_override(window=window,area=area,region=region):
+        if item.mode!="SCULPT":
+            finished(bpy.ops.object.mode_set(mode="SCULPT"),"reopen sculpt")
+        bpy.context.view_layer.update()
+        key=item.data.shape_keys.key_blocks["AUDIT11_LOCAL"]
+        require(key.value==record["value"],"Reopened scalar mismatch")
+        channels=channel_snapshot(out,"ext_reopened")
+        require(channels==record["channels"],"Fresh-process channel mismatch")
+        # Animation is a separate clean-view diagnostic, not authorization for
+        # animation copy-back while pending Sculpt edits exist.
+        finished(bpy.ops.object.mode_set(mode="OBJECT"),"animation object mode")
+        scene=bpy.context.scene
+        for frame,value in ((1,0.125),(2,0.375)):
+            scene.frame_set(frame)
+            key.value=value
+            require(key.keyframe_insert(data_path="value",frame=frame),"Keyframe insertion failed")
+        scene.frame_set(1)
+        bpy.context.view_layer.update()
+        require(key.value==0.125,"Frame 1 copyback mismatch")
+        finished(bpy.ops.object.mode_set(mode="SCULPT"),"animated sculpt")
+        scene.frame_set(2)
+        bpy.context.view_layer.update()
+        active=bpy.context.object.data.shape_keys.key_blocks["AUDIT11_LOCAL"]
+        require(active.value==0.375,"Frame 2 copyback mismatch")
+        animated=channel_snapshot(out,"ext_animated")
+        for field in CHANNEL_FIELDS:
+            if field!="positions_hash":
+                require(animated[field]==channels[field],"Animation changed channel "+field)
+    (out/"reopen.json").write_text(json.dumps(dict(result="PASS_REOPEN_ANIMATION",
+        source_head=expected,saved_sha256=sha(saved),channels=channels,
+        animated_channels=animated),indent=2,allow_nan=False),encoding="utf-8")
+    print("AUDIT11_REOPEN_COMPLETE",flush=True)
+    bpy.ops.wm.quit_blender()
+
 def run():
     try:
         require(os.environ.get("T1539_AUDIT11_FIXTURE") == "1", "Disposable opt-in required")
@@ -32,6 +152,9 @@ def run():
         require(bool(build) and len(build)>=7 and expected.startswith(build), "Wrong binary source hash")
         require(sha(bpy.app.binary_path).lower()==os.environ["T1539_AUDIT11_BINARY_SHA"].lower(),
                 "Wrong binary bytes")
+        if os.environ.get("T1539_AUDIT11_REOPEN")=="1":
+            reopen(out,expected)
+            return
         fixture=os.environ.get("T1539_AUDIT11_INPUT","")
         level=int(os.environ["T1539_AUDIT11_LEVEL"])
         require(2<=level<=7, "Unsupported fixture level")
@@ -133,6 +256,15 @@ def run():
                     level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False)
         (out/"native.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("AUDIT11_NATIVE_COMPLETE",flush=True)
+        if os.environ.get("T1539_AUDIT11_EXTENDED")=="1":
+            # Use a fresh context after reenter; the input file is never saved.
+            window=bpy.context.window
+            area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
+            region=next(r for r in area.regions if r.type=="WINDOW")
+            with bpy.context.temp_override(window=window,area=area,region=region):
+                extension=extended(out)
+            (out/"extended.json").write_text(json.dumps(extension,indent=2,allow_nan=False),encoding="utf-8")
+            print("AUDIT11_EXTENDED_COMPLETE",flush=True)
         bpy.ops.wm.quit_blender()
     except Exception:
         traceback.print_exc()

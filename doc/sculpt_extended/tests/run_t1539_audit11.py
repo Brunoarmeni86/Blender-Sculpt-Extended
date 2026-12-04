@@ -21,6 +21,7 @@ CASES={
     "INDEX_VERIFY": ("0","1","0","0","1","1"),
     "INDEX_FAST":   ("0","1","0","0","1","0"),
     "ALL":          ("0","1","1","1","1","0"),
+    "ALL_VERIFY":   ("0","1","1","1","1","1"),
 }
 NAMES=("BLENDER_SHAPEKEY_FORCE_GLOBAL","BLENDER_SHAPEKEY_REUSE_PREPARED",
        "BLENDER_OSD_INCREMENTAL_CPU","BLENDER_SHAPEKEY_REUSE_DISPLACEMENT",
@@ -76,10 +77,36 @@ def evidence(case,log):
             "NUMERIC":["local","reuse","numeric"],"BINDING":["local","reuse","binding"],
             "INDEX_VERIFY":["local","reuse","index_verify"],
             "INDEX_FAST":["local","reuse","index_fast"],
-            "ALL":["local","reuse","numeric","binding","index_fast"]}[case]
+            "ALL":["local","reuse","numeric","binding","index_fast"],
+            "ALL_VERIFY":["local","reuse","numeric","binding","index_verify"]}[case]
     missing=[k for k in wanted if not tokens[k]]
     if case=="GLOBAL" and local: missing.append("unexpected local route")
     return dict(counts=tokens,missing=missing)
+def validate_extended(root,statuses):
+    result={}
+    baseline=None
+    for case in ("GLOBAL","ALL_VERIFY"):
+        try:
+            d=root/case
+            require(statuses.get(case+"_REOPEN")==0,"missing successful fresh-process reopen")
+            live=json.loads((d/"extended.json").read_text(encoding="utf-8"))
+            reopened=json.loads((d/"reopen.json").read_text(encoding="utf-8"))
+            require(live["result"]=="PASS_EXTENDED_LIVE" and live["secondary_refusals"]==4
+                    and live["mask_undo"] and live["mask_redo"],"incomplete extended evidence")
+            require(reopened["result"]=="PASS_REOPEN_ANIMATION" and
+                    reopened["saved_sha256"]==live["saved_sha256"]==sha(d/"extended.blend") and
+                    reopened["channels"]==live["channels"],"reopen mismatch")
+            require((d/"stdout.log").read_text(encoding="utf-8").count("AUDIT11_EXTENDED_COMPLETE")==1
+                    and (d/"reopen_stdout.log").read_text(encoding="utf-8").count("AUDIT11_REOPEN_COMPLETE")==1,
+                    "missing extended/reopen completion")
+            compared=(live["channels"],reopened["animated_channels"],live["value"])
+            if case=="GLOBAL": baseline=compared
+            require(compared==baseline,"extended channel mismatch against GLOBAL")
+            result[case]=dict(result="PASS_EXTENDED_DIAGNOSTIC",channels=live["channels"])
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            result[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc))
+    return result
+
 def validate(root):
     results={}
     baseline=None
@@ -119,10 +146,14 @@ def validate(root):
                 median_total_ms=statistics.median(s["total_ms"] for s in steady))
         except (OSError,ValueError,KeyError,TypeError) as exc:
             results[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc))
+    extended=validate_extended(root,statuses)
     return dict(result="PASS_DIAGNOSTIC_MATRIX" if all(v["result"]=="PASS_DIAGNOSTIC"
-            for v in results.values()) else "REVIEW_REQUIRED",production_authority=False,cases=results,
+            for v in results.values()) and all(v["result"]=="PASS_EXTENDED_DIAGNOSTIC"
+            for v in extended.values()) else "REVIEW_REQUIRED",production_authority=False,
+            cases=results,extended=extended,
             limitations=["Exact fingerprint comparison, not direct raw sample comparison",
-                         "No proof of full writer exclusion, Undo, dirty channels or GUI autokey",
+                         "Mask Undo/Redo and clean animation only; no full writer exclusion or GUI autokey proof",
+                         "Polypaint and Face Sets preservation only, not active editing coverage",
                          "INDEX_FAST and ALL are benchmark-only"])
 def run(args):
     source=args.source.resolve(strict=True)
@@ -156,6 +187,7 @@ def run(args):
         d.mkdir()
         flags=dict(fixed,**dict(zip(NAMES,values)))
         flags["T1539_AUDIT11_OUT"]=str(d)
+        flags["T1539_AUDIT11_EXTENDED"]="1" if case in ("GLOBAL","ALL_VERIFY") else "0"
         flags["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"native_batch.jsonl")
         dump(d/"flags.json",flags)
         # Strip inherited experiment flags rather than allowing a stale terminal
@@ -173,6 +205,20 @@ def run(args):
             statuses[case]="TIMEOUT"
         except OSError as exc:
             statuses[case]="LAUNCH_ERROR: "+str(exc)
+        if case in ("GLOBAL","ALL_VERIFY") and statuses[case]==0 and (d/"extended.blend").is_file():
+            check()
+            reopen_env=dict(env,T1539_AUDIT11_REOPEN="1")
+            reopen_env["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"reopen_native_batch.jsonl")
+            reopen_cmd=[str(exe),"--factory-startup","--disable-autoexec",str(d/"extended.blend"),
+                        "--python-exit-code","1","--python",str(probe)]
+            try:
+                with (d/"reopen_stdout.log").open("wb") as stdout,(d/"reopen_stderr.log").open("wb") as stderr:
+                    completed=subprocess.run(reopen_cmd,env=reopen_env,stdout=stdout,stderr=stderr,timeout=args.timeout)
+                statuses[case+"_REOPEN"]=completed.returncode
+            except subprocess.TimeoutExpired:
+                statuses[case+"_REOPEN"]="TIMEOUT"
+            except OSError as exc:
+                statuses[case+"_REOPEN"]="LAUNCH_ERROR: "+str(exc)
         dump(out/"process_status.json",statuses)
         print(case,statuses[case],flush=True)
     check()
@@ -203,6 +249,7 @@ def main():
     p.add_argument("--fixture",type=Path)
     p.add_argument("--root",type=Path,default=Path.cwd())
     p.add_argument("--level",type=int,choices=range(2,8),default=4)
+    p.add_argument("--full",action="store_true",help="Run factory L4 and representative L7 with the same installed binary")
     p.add_argument("--timeout",type=int,default=600)
     p.add_argument("--validate",type=Path)
     p.add_argument("--self-test",action="store_true")
@@ -216,5 +263,26 @@ def main():
         return 0 if report["result"]=="PASS_DIAGNOSTIC_MATRIX" else 1
     if not all((args.source,args.blender,args.commit)) or args.timeout<1:
         p.error("--source, --blender, --commit and positive timeout required")
+    if args.full:
+        if not args.fixture:
+            p.error("--full requires a representative L7 --fixture")
+        root=args.root.resolve()
+        root.mkdir(parents=True,exist_ok=True)
+        full=root/("T153_AUDIT11_FULL_"+time.strftime("%Y%m%d_%H%M%S"))
+        full.mkdir(exist_ok=False)
+        fixture=args.fixture
+        results={}
+        for name,level,input_file in (("FACTORY_L4",4,None),("FIXTURE_L7",7,fixture)):
+            args.root=full/name
+            args.root.mkdir()
+            args.level=level
+            args.fixture=input_file
+            try:
+                results[name]=run(args)
+            except (OSError,ValueError,subprocess.CalledProcessError) as exc:
+                results[name]=str(exc)
+        dump(full/"FULL_STATUS.json",dict(results=results,production_authority=False))
+        print("AUDIT11 FULL REPORT:",full)
+        return 0 if all(value==0 for value in results.values()) else 1
     return run(args)
 if __name__=="__main__": raise SystemExit(main())
