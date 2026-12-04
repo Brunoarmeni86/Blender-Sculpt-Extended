@@ -855,18 +855,17 @@ bool rna_shape_key_control_transaction(Main *bmain,
 
   using bke::shape_key_value_transaction::Outcome;
   const bool changed = target != key_block->curval;
-  const auto outcome = bke::shape_key_value_transaction::apply(
-      key_block->curval,
-      target,
-      sculpt_owner != nullptr,
-      [&]() { return bke::multires_layers::commit(*sculpt_owner); },
-      [&]() {
-        const char *force_global = std::getenv("BLENDER_SHAPEKEY_FORCE_GLOBAL");
-        return users == 1 && single_user == sculpt_owner && key->adt == nullptr &&
-               !(force_global && force_global[0] == '1') &&
-               bke::multires_layers::shape_key_fast_update(*sculpt_owner, *key, *key_block);
-      },
-      [&]() { return multires_force_sculpt_rebuild(sculpt_owner); });
+  const char *force_global = std::getenv("BLENDER_SHAPEKEY_FORCE_GLOBAL");
+  const bool allow_local = users == 1 && single_user == sculpt_owner && key->adt == nullptr &&
+                           !(force_global && force_global[0] == '1');
+  Outcome outcome = Outcome::Unchanged;
+  if (sculpt_owner) {
+    outcome = multires_try_set_shape_key_value(*sculpt_owner, *key, *key_block, target, allow_local);
+  }
+  else if (changed) {
+    key_block->curval = target;
+    outcome = Outcome::Global;
+  }
   if (outcome == Outcome::Refused) {
     return false;
   }

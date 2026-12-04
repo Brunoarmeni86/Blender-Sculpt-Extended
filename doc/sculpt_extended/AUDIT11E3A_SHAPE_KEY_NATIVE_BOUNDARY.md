@@ -1,0 +1,5 @@
+# AUDIT11-E3A — Shape Key native boundary (not R4 or E3 authorization)
+
+The scalar transaction now delegates the Sculpt branch to multires_try_set_shape_key_value in multires.cc. Resolve Main and every owner in RNA, then validate original Object/Key membership, main thread, active tool and recovery under the existing optional native mutation-batch boundary. Hold that boundary across the old-composition flush, prospective scalar/local refresh, restoration and fallible global rebuild. Call internal flush/rebuild functions instead of recursively acquiring the public gate. A stale CCG diagnostic witness before or after flush refuses before new curval. No new geometry tag on refusal. Shared non-Sculpt and non-Multires routes remain separate.
+
+This is diagnostic exclusion against participating writers, not a lifetime pin on SculptSession, CCG or PBVH and not full E closure. Gate coverage and direct DNA/animation writer admission remain open. Native compilation and dirty-state/recovery/refusal/undo tests are required. R4 and regional E3 activation remain prohibited. The global rebuild baseline is retained.

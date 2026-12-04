@@ -13,6 +13,7 @@
 /* for reading old multires */
 #define DNA_DEPRECATED_ALLOW
 
+#include "DNA_key_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
@@ -44,6 +45,8 @@
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_mask_preflight.hh"
+#include "BKE_shape_key_value_transaction.hh"
+#include "BKE_key.hh"
 #include "BKE_multires_writer_scope.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "multires_layer_cache_budget.hh"
@@ -5704,6 +5707,52 @@ bool multires_force_sculpt_rebuild(Object *object)
     return false;
   }
   return multires_force_sculpt_rebuild_impl(object);
+}
+
+bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
+    Object &object, Key &key, KeyBlock &key_block, const float target, const bool allow_local)
+{
+  using namespace bke::multires_journal;
+  using bke::shape_key_value_transaction::Outcome;
+  if (!BLI_thread_is_main() || DEG_is_evaluated_id(&object.id) || !object.runtime ||
+      (object.mode & OB_MODE_SCULPT) == 0 || BKE_key_from_object(&object) != &key ||
+      BLI_findindex(&key.block, &key_block) < 0 ||
+      !std::isfinite(key_block.curval) || !std::isfinite(target))
+  {
+    return Outcome::Refused;
+  }
+
+  /* Same optional native batch gate used by level/rebuild/external writers.
+   * It excludes participating diagnostic writers, not session destruction. */
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) {
+    native_batch_record("SHAPEKEY_BUSY", true);
+    return Outcome::Refused;
+  }
+  if (!multires_native_ccg_witness_valid(&object)) {
+    return Outcome::Refused;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (ss && (ss->cache || ss->filter_cache || ss->expand_cache)) {
+    return Outcome::Refused;
+  }
+
+  /* Use the internal operations under this outer boundary, never reacquire
+   * the non-reentrant gate from commit() or force_sculpt_rebuild(). */
+  const auto outcome = bke::shape_key_value_transaction::apply(
+      key_block.curval,
+      target,
+      true,
+      [&]() {
+        return multires_flush_sculpt_updates_impl(&object, nullptr) &&
+               multires_native_ccg_witness_valid(&object);
+      },
+      [&]() {
+        return allow_local && bke::multires_layers::shape_key_fast_update(object, key, key_block);
+      },
+      [&]() { return multires_force_sculpt_rebuild_impl(&object); });
+  native_batch_record("SHAPEKEY_TRANSACTION", outcome == Outcome::Refused);
+  return outcome;
 }
 
 bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, const int level)

@@ -15,6 +15,11 @@
 namespace blender {
 
 struct Depsgraph;
+struct Key;
+struct KeyBlock;
+namespace bke::shape_key_value_transaction {
+enum class Outcome;
+}
 struct MDisps;
 struct Mesh;
 struct ModifierData;
@@ -64,6 +69,11 @@ bool multires_mask_fill_base(Object &object, float value, bool invert = false);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
+/** Original Sculpt owner only. Hold the native diagnostic mutation boundary
+ * through old-composition flush, local preparation and global fallback.
+ * The caller resolves the complete Main owner set and owns the session lifetime. */
+bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
+    Object &object, Key &key, KeyBlock &key_block, float target, bool allow_local);
 /** Admit a level transition before mask synchronization; no geometry tag on refusal. */
 bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, int level);
 

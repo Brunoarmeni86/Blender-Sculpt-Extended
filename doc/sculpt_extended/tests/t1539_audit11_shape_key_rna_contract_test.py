@@ -33,5 +33,22 @@ class Contract(unittest.TestCase):
                       read("editors/interface/interface_handlers.cc"))
         self.assertIn("RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr",
                       read("python/intern/bpy_rna.cc"))
+    def test_native_outer_boundary(self):
+        src = read("blenkernel/intern/multires.cc").split(
+            "Outcome multires_try_set_shape_key_value(", 1)[1].split(
+            "bool multires_try_set_sculpt_level(", 1)[0]
+        markers = ("UnboundNativeBoundary boundary(", "if (!boundary)",
+                   "multires_native_ccg_witness_valid(&object)", "ss->cache ||",
+                   "bke::shape_key_value_transaction::apply(",
+                   "multires_flush_sculpt_updates_impl(&object, nullptr)",
+                   "shape_key_fast_update(object, key, key_block)",
+                   "multires_force_sculpt_rebuild_impl(&object)", "SHAPEKEY_TRANSACTION")
+        cursor = 0
+        for marker in markers:
+            cursor = src.index(marker, cursor) + len(marker)
+        self.assertNotIn("multires_force_sculpt_rebuild(&object)", src)
+        self.assertNotIn("multires_flush_sculpt_updates(&object", src)
+        self.assertNotIn("bke::multires_layers::commit(", src)
+
 if __name__ == "__main__":
     unittest.main()
