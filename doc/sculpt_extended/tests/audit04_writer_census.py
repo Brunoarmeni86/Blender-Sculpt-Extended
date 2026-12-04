@@ -31,6 +31,11 @@ RULES={
     "undo_memfile_boundary": r"\b(?:BLO_read_from_memfile|BLO_write_file_mem|BKE_undosys_step_push_with_type|BKE_undosys_step_(?:undo|redo))\s*\(",
     "native_master_write_attempt": r"\bmultires_master_writes\.before_\w+_write\s*\(",
     "ccg_reference":r"\b(?:SubdivCCG|subdiv_ccg|sculpt_sparse_prewrite|sculpt_dirty_position_grids)\b",
+    "shape_key_scalar_write":r"\b(?:curval|slidermin|slidermax|shapenr)\s*(?:\+=|-=|\*=|/=|=(?!=))",
+    "shape_key_composition_writer":r"\b(?:BKE_keyblock_copy_settings|rna_ShapeKey_\w+_set|rna_shape_key_control_transaction|multires_try_set_shape_key_value|BKE_animsys_write_to_original_rna_path|BKE_object_shapekey_(?:insert|remove)\w*)\s*\(",
+    "view_lifetime_writer":r"\b(?:multires_bind_ccg_view|multires_retire_sculpt_view_after_flush|multires_ccg_view_valid|BKE_sculptsession_free_pbvh|object_discard_derived_caches|pbvh_ensure|sculpt_lifetime_witness\.retire)\s*\(|\b(?:subdiv_ccg|pbvh|shape_key_spare_evaluator)\s*(?:\.reset\s*\(|=(?!=))",
+    "evaluator_buffer_writer":r"\b(?:setCoarsePositions|setVertexData|setFaceVaryingData|updateVertexData|updateFaceVaryingData|BindCpuBuffer|getSrcBuffer|getFVarSrcBuffer|getSrcVertexDataBuffer|displacement_matches_shape_key_binding|displacement_free_prepared)\s*\(",
+    "pbvh_partition_writer":r"\b(?:prim_indices_|nodes_|grid_to_node_)\s*(?:\.\w+\s*\(|=(?!=)|\[[^\]\n]+\]\s*=(?!=))",
 }
 PATTERNS={k:re.compile(v) for k,v in RULES.items()}
 ALWAYS_INCLUDE={
@@ -38,6 +43,8 @@ ALWAYS_INCLUDE={
     "storage_replacement_boundary", "retained_faceset_storage",
     "retained_polypaint_storage", "persistent_channel_attribute",
     "customdata_lifetime_boundary", "undo_memfile_boundary", "native_master_write_attempt",
+    "shape_key_scalar_write", "shape_key_composition_writer", "view_lifetime_writer",
+    "evaluator_buffer_writer", "pbvh_partition_writer",
 }
 DIRECT_CALL=re.compile(r"^\s*(?:multires_flush_sculpt_updates|multires_force_sculpt_rebuild|push_multires_mesh_begin)\s*\(")
 
@@ -71,7 +78,7 @@ def scan(root):
     head=git(root,"rev-parse","HEAD").decode().strip()
     if git(root,"status","--porcelain","--untracked-files=no").strip():
         raise ValueError("Tracked source is dirty; census must identify a committed revision")
-    paths=git(root,"ls-files","-z","source/blender").decode().split("\0")
+    paths=git(root,"ls-files","-z","source/blender","intern/opensubdiv").decode().split("\0")
     result=[]; scanned=0; errors=[]
     for path in sorted(filter(None,paths)):
         if Path(path).suffix not in SOURCE_EXT:
@@ -122,6 +129,20 @@ class Tests(unittest.TestCase):
         for source, category in examples:
             with self.subTest(category=category):
                 rows = candidates(path, source)
+                self.assertEqual(len(rows), 1)
+                self.assertIn(category, rows[0]["categories"])
+                self.assertEqual(rows[0]["review"], "UNREVIEWED")
+
+    def test_audit11_writer_candidates(self):
+        for source, category in (
+            ("key_block->curval = target;", "shape_key_scalar_write"),
+            ("BKE_animsys_write_to_original_rna_path(path, value);", "shape_key_composition_writer"),
+            ("ss->pbvh.reset();", "view_lifetime_writer"),
+            ("buffer->BindCpuBuffer();", "evaluator_buffer_writer"),
+            ("node.prim_indices_ = indices;", "pbvh_partition_writer"),
+        ):
+            with self.subTest(category=category):
+                rows=candidates("intern/opensubdiv/fixture.cc", source)
                 self.assertEqual(len(rows), 1)
                 self.assertIn(category, rows[0]["categories"])
                 self.assertEqual(rows[0]["review"], "UNREVIEWED")

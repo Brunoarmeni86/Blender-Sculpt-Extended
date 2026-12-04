@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <cstddef>
 
@@ -9,6 +10,14 @@ inline bool exact_cpu_controls_enabled()
 {
   const char *v = std::getenv("BLENDER_OSD_INCREMENTAL_CPU");
   return v && v[0] == '1' && v[1] == '\0';
+}
+
+inline void exact_cpu_trace(const char *mode)
+{
+  const char *trace = std::getenv("BLENDER_SHAPEKEY_LOCAL_TRACE");
+  if (trace && trace[0] == '1') {
+    std::printf("[OSD_EXACT_CPU] upload=%s\n", mode);
+  }
 }
 
 /* The CPU buffer itself owns the authoritative coarse bytes. Never compare
@@ -48,6 +57,7 @@ class ExactCpuControls {
     if (complete_) {
       const float *current = read() + size_t(start) * stride;
       if (std::memcmp(src, current, size_t(count) * stride * sizeof(float)) == 0) {
+        exact_cpu_trace("SKIP");
         return;
       }
       /* Bound fragmented transfers. A full update is cheaper for dense changes. */
@@ -62,6 +72,7 @@ class ExactCpuControls {
         if (runs > 32) break;
       }
       if (runs <= 32) {
+        exact_cpu_trace("RUNS");
         int i = 0;
         while (i < count) {
           if (std::memcmp(src + size_t(i) * stride, current + size_t(i) * stride,

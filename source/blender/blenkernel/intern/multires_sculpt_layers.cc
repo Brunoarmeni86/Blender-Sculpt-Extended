@@ -5338,6 +5338,12 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     return false;
   }
 
+  if (shape_key_local_trace_enabled()) {
+    std::printf("[SHAPEKEY_PBVH_INDEX] mode=%s nodes=%d\n",
+                use_index ? ((!verify_index || verify_index[0] != '0') ? "VERIFY" : "FAST") :
+                            "SCAN",
+                int(changed_nodes.size()));
+  }
   BitVector<> covered_grids(ccg->grids_num, false);
   bool valid_nodes = true;
   changed_nodes.foreach_index([&](const int node_i) {
