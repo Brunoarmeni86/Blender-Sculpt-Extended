@@ -13,10 +13,21 @@ param(
     [switch]$D4Lifetime,
     [switch]$RecoveryFatal,
     [switch]$RecoveryEvaluator,
-    [switch]$Audit08
+    [switch]$Audit08,
+    [switch]$RecoveryRetest,
+    [string]$ReuseBinaryFromCampaign
 )
 $ErrorActionPreference = 'Stop'
 
+if ($Audit08 -and $RecoveryRetest) { throw 'Choose Audit08 or RecoveryRetest' }
+if ($RecoveryRetest) {
+    $Modules = @('parallel')
+    $SmoothJacobi = $true
+    $D4Batch = $true
+    $D4Lifetime = $true
+    $RecoveryFatal = $true
+    $RecoveryEvaluator = $true
+}
 if ($Audit08) {
     $Modules = @('parallel','coverage','shadow','sparsecoverage','fault','rollback','save','savefault','undofault')
     $SmoothJacobi = $true
@@ -233,11 +244,35 @@ function Invoke-Comparator([string]$Name,[string[]]$PythonArgs,[string]$Marker) 
 }
 try {
     Assert-Identity
-    Write-Host '=== ONE AUDIT04 NATIVE BUILD ===' -ForegroundColor Cyan
-    & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
-        -BuildDirectory $BuildDirectory -InstallDirectory $install -Fixture $Fixture -BuildOnly -SkipWintab
-    $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-    [ordered]@{source_head=$ExpectedCommit;binary_source_head=$nativeSource;
+    if ($ReuseBinaryFromCampaign) {
+        # Only reuse when the original native revision and the current
+        # test checkout differ exclusively in test scripts/documentation.
+        $reuse = Get-Content -LiteralPath (Join-Path $ReuseBinaryFromCampaign 'identity.json') -Raw | ConvertFrom-Json
+        $nativeSource = [string]$reuse.binary_source_head
+        if ($nativeSource -cnotmatch '^[0-9a-f]{40}$' -or
+            $reuse.source_head -cne $nativeSource -or
+            $reuse.fixture_sha256 -cne $fixtureHash -or
+            $reuse.binary_sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Invalid reuse manifest'
+        }
+        git -C $SourceDirectory merge-base --is-ancestor $nativeSource $ExpectedCommit
+        if ($LASTEXITCODE -ne 0) { throw 'Native source not an ancestor of test checkout' }
+        $changed = @(git -C $SourceDirectory diff --name-only $nativeSource $ExpectedCommit)
+        if ($LASTEXITCODE -ne 0 -or @($changed | Where-Object {
+            $_ -notmatch '^doc/sculpt_extended/(tests/[^/]+\.(py|ps1)|[^/]+\.md)$'
+        }).Count) { throw 'Native source changed; rebuild required' }
+        $exe = (Resolve-Path -LiteralPath $reuse.binary).Path
+        $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+        if ($binaryHash -ne $reuse.binary_sha256) { throw 'Reused binary hash mismatch' }
+        Write-Host "=== REUSE VERIFIED NATIVE BINARY $nativeSource ===" -ForegroundColor Cyan
+    } else {
+        Write-Host '=== ONE AUDIT04 NATIVE BUILD ===' -ForegroundColor Cyan
+        & (Join-Path $tests 'build_and_run_t12_candidate.ps1') -Root $reports `
+            -BuildDirectory $BuildDirectory -InstallDirectory $install -Fixture $Fixture -BuildOnly -SkipWintab
+        $binaryHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    }
+    [ordered]@{source_head=$nativeSource;binary_source_head=$nativeSource;
+        test_source_head=$ExpectedCommit;reused_binary=[bool]$ReuseBinaryFromCampaign;
         binary=$exe;binary_sha256=$binaryHash;
         fixture=$Fixture;fixture_sha256=$fixtureHash;previous=$Previous;
         previous_flags_sha256=$baseFlagsHash;previous_native_flags_sha256=$nativeFlagsHash;
@@ -280,7 +315,7 @@ try {
         }
         Assert-Identity
     }
-    if ($Audit08) {
+    if ($Audit08 -or $RecoveryRetest) {
         $ccgProbe = Join-Path $tests 't1539_ccg_build_native.py'
         foreach ($case in @('control','early','late')) {
             Assert-Identity
@@ -390,7 +425,8 @@ try {
     if ($RecoveryEvaluator) {
         $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
         if ($gate.phases.RECOVERY_FATAL.result -ne 'PASS_DIAGNOSTIC' -or
-            $gate.phases.RECOVERY_FATAL.detached_replay.result -ne 'PASS_DETACHED_REPLAY') {
+            $gate.phases.RECOVERY_FATAL.detached_replay.result -ne 'PASS_DETACHED_REPLAY' -or
+            $null -eq $gate.phases.RECOVERY_FATAL.template_save_reconstruction) {
             $status['RECOVERY_EVALUATOR'] = @{status='BLOCKED';reason='Detached recovery gate not passed'}
             throw 'Cannot run evaluator on unverified detached recovery'
         }
@@ -421,7 +457,7 @@ try {
             if (!$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
                 $result.result -ne 'PASS_FRESH_EVALUATOR' -or
                 $result.build_hash -notmatch '^[0-9a-f]{7,40}$' -or
-                !$ExpectedCommit.StartsWith($result.build_hash) -or
+                !$nativeSource.StartsWith($result.build_hash) -or
                 $result.template_sha256 -ne $templateHash -or
                 $result.metrics.exact_geometry -isnot [bool] -or !$result.metrics.exact_geometry -or
                 $result.metrics.exact_protection -isnot [bool] -or !$result.metrics.exact_protection -or
@@ -449,15 +485,21 @@ try {
         }
         Assert-Identity
     }
-    if ($Audit08) {
+    if ($Audit08 -or $RecoveryRetest) {
         $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
         & (Join-Path $tests 'validate_t1539_audit08.ps1') -Gate $gate -Modules ($Modules + 'recoveryfatal')
-        foreach ($phase in @('MEMFILE_LATE','RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')) {
+        $requiredPhases = @('RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')
+        if ($Audit08) { $requiredPhases += 'MEMFILE_LATE' }
+        foreach ($phase in $requiredPhases) {
             if ($status[$phase].status -cne 'COMPLETED') {
                 throw "AUDIT08 phase failed or incomplete: $phase"
             }
         }
-        Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
+        if ($Audit08) {
+            Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
+        } else {
+            Write-Host 'AUDIT08_RECOVERY_RETEST_PASS'
+        }
     }
 } catch {
     ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
