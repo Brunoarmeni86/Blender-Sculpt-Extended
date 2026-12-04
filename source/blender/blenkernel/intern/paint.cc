@@ -2194,7 +2194,7 @@ void SculptSession::multires_bind_ccg_view(SubdivCCG *next)
     if (probe && this->multires_mutation_probe.batch_active()) {
       /* Report a lifecycle conflict; do not silently skip required evaluation
        * or wait for the worker on the current thread. */
-      native_batch_record("CCG_BIND_DURING_BATCH", true);
+      native_batch_record("CCG_BIND_DURING_BATCH", false);
     }
   }
   if (probe) {
@@ -2576,7 +2576,7 @@ void BKE_sculpt_update_object_before_eval(Object *ob_eval)
   {
     /* Diagnostic conflict only. The void Depsgraph callback cannot safely
      * veto the caller's evaluation or block waiting for the active batch. */
-    bke::multires_journal::native_batch_record("EVAL_DURING_BATCH", true);
+    bke::multires_journal::native_batch_record("EVAL_DURING_BATCH", false);
   }
 
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob_orig);

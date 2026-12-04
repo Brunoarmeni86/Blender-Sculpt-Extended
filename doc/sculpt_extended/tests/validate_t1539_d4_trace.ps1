@@ -63,8 +63,8 @@ if ($SelfTest) {
     $life = (($records[0..5] + @('D4,7,CCG_WITNESS_VALID,0,0','END,7','')) -join $lf)
     if ((Get-D4Dabs $life $true) -ne 1) { throw 'Valid lifetime trace failed' }
     foreach ($candidate in @($trace, $life.Replace('CCG_WITNESS_VALID','CCG_WITNESS_INVALID'),
-          $life.Replace('CCG_WITNESS_VALID,0,0','EVAL_DURING_BATCH,1,0'),
-          $life.Replace('CCG_WITNESS_VALID,0,0','CCG_BIND_DURING_BATCH,1,0'))) {
+          $life.Replace('CCG_WITNESS_VALID,0,0','EVAL_DURING_BATCH,0,0'),
+          $life.Replace('CCG_WITNESS_VALID,0,0','CCG_BIND_DURING_BATCH,0,0'))) {
         $accepted = $true
         try { $null = Get-D4Dabs $candidate $true } catch { $accepted = $false }
         if ($accepted) { throw 'Invalid lifetime trace accepted' }
