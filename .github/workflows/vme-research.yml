@@ -100,5 +100,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_sparse_master.cc -o /tmp/vme_sparse_clang
           /tmp/vme_sparse_clang
+      - name: Bounded multi-page master cache (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_cache.cc -o /tmp/vme_master_cache_gcc
+          /tmp/vme_master_cache_gcc
+      - name: Bounded multi-page master cache (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_cache.cc -o /tmp/vme_master_cache_clang
+          /tmp/vme_master_cache_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
