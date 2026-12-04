@@ -82,3 +82,5 @@ Allega la cartella dei rapporti della nuova campagna, anche se interrotta. Inclu
 ## Windows compile fix
 
 Campaign 20261204_150615 built 6724b038 and stopped at MSVC C3861 in multires.cc because STRNCPY lacked its declaring header. No native test phase started. Source 052e99f2c352f6e581af5b643986a90b3340104d explicitly includes BLI_string.h and includes the later external directory preflight. Reuse the incremental build with the above pin.
+
+[Actions 47354480544](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/47354480544) passed on `052e99f2c352f6e581af5b643986a90b3340104d`. On the local PC the latest observed campaign is still `T153_AUDIT04_CAMPAIGN_20261204_150615`. Its build manifest confirms the older pin `6724b038bb7057f5a9623c3bfb2371e20fdb3085`, and its phase status is empty. The corrected Windows build and native campaign remain pending. Resume with the PowerShell block above and attach the new campaign logs even if it stops during build.
