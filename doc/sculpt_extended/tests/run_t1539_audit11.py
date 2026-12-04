@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Run the isolated AUDIT11 native matrix and validate exact diagnostic evidence."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+import unittest
+
+CASES={
+    "GLOBAL":       ("1","0","0","0","0","1"),
+    "LOCAL_BASE":   ("0","0","0","0","0","1"),
+    "REUSE":        ("0","1","0","0","0","1"),
+    "NUMERIC":      ("0","1","1","0","0","1"),
+    "BINDING":      ("0","1","0","1","0","1"),
+    "INDEX_VERIFY": ("0","1","0","0","1","1"),
+    "INDEX_FAST":   ("0","1","0","0","1","0"),
+    "ALL":          ("0","1","1","1","1","0"),
+}
+NAMES=("BLENDER_SHAPEKEY_FORCE_GLOBAL","BLENDER_SHAPEKEY_REUSE_PREPARED",
+       "BLENDER_OSD_INCREMENTAL_CPU","BLENDER_SHAPEKEY_REUSE_DISPLACEMENT",
+       "BLENDER_SHAPEKEY_PBVH_INDEX","BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY")
+FIXED={
+    "T1539_AUDIT11_FIXTURE":"1","BLENDER_SHAPEKEY_LOCAL_TRACE":"1",
+    "BLENDER_SHAPEKEY_DIRTY_SUPPORT":"0","BLENDER_SHAPEKEY_LOCAL_MAX_PERCENT":"100",
+    "BLENDER_MULTIRES_SURFACE_AUDIT03":"1","BLENDER_MULTIRES_REGION_WRITER_T1534":"OFF",
+    "BLENDER_MULTIRES_PUBLICATION_T1538":"0","BLENDER_MULTIRES_PUBLICATION_FAULT_T1538":"",
+    "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04":"0","BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539":"0",
+    "BLENDER_MULTIRES_SPARSE_PARALLEL_SHADOW_T1539":"0","BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539":"0",
+    "BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539":"0",
+    "BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539":"1","BLENDER_MULTIRES_MUTATION_BATCH_INJECT_T1539":"0",
+    "BLENDER_MULTIRES_LIFETIME_PROBE_T1539":"1","BLENDER_T1539_CCG_BUILD_FAULT":"",
+}
+LABELS=("initial","s1","s2","s3","s4","s5","s6","repeat","range","refused","reenter")
+FIELDS=("native_hash","native_words","cage_hash","metadata_hash","mask_base_hash",
+        "mask_master_hash","mask_live_hash","visibility_base_hash","visibility_master_hash",
+        "sculpt","top","verts","corners","layers","surface_hash")
+PROTECTION=("native_hash","native_words","mask_base_hash","mask_master_hash",
+            "mask_live_hash","visibility_base_hash","visibility_master_hash")
+def require(ok,msg):
+    if not ok: raise ValueError(msg)
+def dump(path,obj):
+    path.write_text(json.dumps(obj,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+def sha(path):
+    digest=hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024),b""): digest.update(chunk)
+    return digest.hexdigest()
+def fingerprints(log):
+    rows={}
+    for line in log.splitlines():
+        if line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row=json.loads(line.split(" ",1)[1])
+            label=row.get("label")
+            if label not in LABELS: continue
+            require(label not in rows,"duplicate fingerprint "+label)
+            require(row["invalid"]==0 and row["native_available"]==1 and
+                    row["pending_coords"]==0 and row["mask_dirty"]==0 and row["surface_read"]==1,
+                    "invalid native state "+label)
+            rows[label]={k:row[k] for k in FIELDS}
+    require(set(rows)==set(LABELS),"missing native fingerprints")
+    return rows
+def evidence(case,log):
+    local=log.count("[SHAPEKEY_LOCAL]")
+    tokens={"local":local,"reuse":log.count("[SHAPEKEY_OSD] mode=PREPARED_REUSE"),
+            "numeric":log.count("[OSD_EXACT_CPU] upload=SKIP")+log.count("[OSD_EXACT_CPU] upload=RUNS"),
+            "binding":log.count("[SHAPEKEY_DISPLACEMENT] mode=REUSE"),
+            "index_verify":log.count("[SHAPEKEY_PBVH_INDEX] mode=VERIFY"),
+            "index_fast":log.count("[SHAPEKEY_PBVH_INDEX] mode=FAST")}
+    wanted={"GLOBAL":[],"LOCAL_BASE":["local"],"REUSE":["local","reuse"],
+            "NUMERIC":["local","reuse","numeric"],"BINDING":["local","reuse","binding"],
+            "INDEX_VERIFY":["local","reuse","index_verify"],
+            "INDEX_FAST":["local","reuse","index_fast"],
+            "ALL":["local","reuse","numeric","binding","index_fast"]}[case]
+    missing=[k for k in wanted if not tokens[k]]
+    if case=="GLOBAL" and local: missing.append("unexpected local route")
+    return dict(counts=tokens,missing=missing)
+def validate(root):
+    results={}
+    baseline=None
+    identity_record=json.loads((root/"identity.json").read_text(encoding="utf-8"))
+    statuses=json.loads((root/"process_status.json").read_text(encoding="utf-8"))
+    for case in CASES:
+        d=root/case
+        try:
+            require(statuses.get(case)==0,"native process did not exit successfully")
+            native=json.loads((d/"native.json").read_text(encoding="utf-8"))
+            log=(d/"stdout.log").read_text(encoding="utf-8",errors="strict")
+            require(native["result"]=="COMPLETE_NATIVE" and native["refusal"] and
+                    log.count("AUDIT11_NATIVE_COMPLETE")==1,"incomplete native run")
+            f=fingerprints(log)
+            require(f["initial"]["surface_hash"]!=f["s1"]["surface_hash"],"no geometric response")
+            require(f["s6"]==f["repeat"],"same value changed fingerprint")
+            require(f["range"]==f["refused"],"refusal changed fingerprint")
+            require(all(all(f[label][k]==f["initial"][k] for k in PROTECTION) for label in LABELS),
+                    "protected master/mask/visibility changed during scalar control")
+            identity={k:native[k] for k in ("source_head","binary_sha256","fixture_sha256","level","vertex")}
+            require(all(identity[k]==identity_record[k] for k in ("source_head","binary_sha256","fixture_sha256","level")),
+                    "campaign identity mismatch")
+            if case=="GLOBAL": baseline=(identity,f)
+            require(baseline is not None and identity==baseline[0],"baseline identity mismatch")
+            diff={label:[k for k in FIELDS if f[label][k]!=baseline[1][label][k]] for label in LABELS}
+            diff={k:v for k,v in diff.items() if v}
+            coverage=evidence(case,log)
+            steps=native["steps"]
+            require([s["label"] for s in steps]==["s1","s2","s3","s4","s5","s6","repeat","reenter"],
+                    "missing or reordered timing steps")
+            require(all(s["target"]==s["actual"] and all(math.isfinite(s[k]) and s[k]>=0
+                        for k in ("setter_ms","total_ms")) for s in steps),"invalid timings")
+            steady=[s for s in steps if s["label"] in ("s3","s4","s5","s6")]
+            results[case]=dict(result="PASS_DIAGNOSTIC" if not diff and not coverage["missing"] else
+                "MISMATCH" if diff else "NOT_EXERCISED",diff=diff,coverage=coverage,
+                median_setter_ms=statistics.median(s["setter_ms"] for s in steady),
+                median_total_ms=statistics.median(s["total_ms"] for s in steady))
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            results[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc))
+    return dict(result="PASS_DIAGNOSTIC_MATRIX" if all(v["result"]=="PASS_DIAGNOSTIC"
+            for v in results.values()) else "REVIEW_REQUIRED",production_authority=False,cases=results,
+            limitations=["Exact fingerprint comparison, not direct raw sample comparison",
+                         "No proof of full writer exclusion, Undo, dirty channels or GUI autokey",
+                         "INDEX_FAST and ALL are benchmark-only"])
+def run(args):
+    source=args.source.resolve(strict=True)
+    exe=args.blender.resolve(strict=True)
+    fixture=args.fixture.resolve(strict=True) if args.fixture else None
+    expected=args.commit.lower()
+    binary_sha=sha(exe)
+    fixture_sha=sha(fixture) if fixture else ""
+    def git(*cmd):
+        return subprocess.check_output(["git","-C",str(source),*cmd],text=True).strip()
+    def check():
+        require(git("rev-parse","HEAD")==expected,"source HEAD mismatch")
+        require(not git("status","--porcelain","--untracked-files=no"),"tracked source dirty")
+        require(sha(exe)==binary_sha and (not fixture or sha(fixture)==fixture_sha),
+                "binary or fixture changed")
+    check()
+    probe=source/"doc/sculpt_extended/tests/t1539_audit11_native.py"
+    require(probe.is_file(),"missing native probe")
+    out=args.root.resolve()/("T153_AUDIT11_NATIVE_"+time.strftime("%Y%m%d_%H%M%S"))
+    out.mkdir(parents=True,exist_ok=False)
+    identity=dict(source_head=expected,binary_sha256=binary_sha,fixture_sha256=fixture_sha,
+                  level=args.level,executable=str(exe),fixture=str(fixture or ""),production_authority=False)
+    dump(out/"identity.json",identity)
+    fixed=dict(FIXED,T1539_AUDIT11_HEAD=expected,T1539_AUDIT11_BINARY_SHA=binary_sha,
+               T1539_AUDIT11_INPUT=str(fixture or ""),T1539_AUDIT11_INPUT_SHA=fixture_sha,
+               T1539_AUDIT11_LEVEL=str(args.level))
+    statuses={}
+    for case, values in CASES.items():
+        check()
+        d=out/case
+        d.mkdir()
+        flags=dict(fixed,**dict(zip(NAMES,values)))
+        flags["T1539_AUDIT11_OUT"]=str(d)
+        flags["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"native_batch.jsonl")
+        dump(d/"flags.json",flags)
+        # Strip inherited experiment flags rather than allowing a stale terminal
+        # environment to authorize unrelated regional/fault paths.
+        env={k:v for k,v in os.environ.items() if not k.startswith(("BLENDER_","T153","T13_","T15_"))}
+        env.update(flags)
+        cmd=[str(exe),"--factory-startup","--disable-autoexec"]
+        if fixture: cmd.append(str(fixture))
+        cmd+=["--python-exit-code","1","--python",str(probe)]
+        try:
+            with (d/"stdout.log").open("wb") as stdout,(d/"stderr.log").open("wb") as stderr:
+                result=subprocess.run(cmd,env=env,stdout=stdout,stderr=stderr,timeout=args.timeout)
+            statuses[case]=result.returncode
+        except subprocess.TimeoutExpired:
+            statuses[case]="TIMEOUT"
+        except OSError as exc:
+            statuses[case]="LAUNCH_ERROR: "+str(exc)
+        dump(out/"process_status.json",statuses)
+        print(case,statuses[case],flush=True)
+    check()
+    report=validate(out)
+    dump(out/"AUDIT11_VALIDATION.json",report)
+    print("AUDIT11 REPORT:",out,flush=True)
+    print(report["result"])
+    return 0 if report["result"]=="PASS_DIAGNOSTIC_MATRIX" else 1
+class Tests(unittest.TestCase):
+    def test_routes(self):
+        self.assertTrue(evidence("ALL","")["missing"])
+        self.assertEqual(evidence("GLOBAL","[SHAPEKEY_LOCAL]")["missing"],["unexpected local route"])
+        self.assertFalse(evidence("ALL","[SHAPEKEY_LOCAL]\n[SHAPEKEY_OSD] mode=PREPARED_REUSE\n"
+            "[OSD_EXACT_CPU] upload=SKIP\n[SHAPEKEY_DISPLACEMENT] mode=REUSE\n"
+            "[SHAPEKEY_PBVH_INDEX] mode=FAST")["missing"])
+    def test_fingerprints(self):
+        row={k:1 for k in FIELDS}
+        row.update(invalid=0,native_available=1,pending_coords=0,mask_dirty=0,surface_read=1)
+        log="\n".join("[MULTIRES_BASE_AUDIT] "+json.dumps(dict(row,label=l)) for l in LABELS)
+        self.assertEqual(len(fingerprints(log)),len(LABELS))
+        for bad in (log.split("\n",1)[1],log+"\n"+log.splitlines()[0]):
+            with self.assertRaises(ValueError): fingerprints(bad)
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--source",type=Path)
+    p.add_argument("--blender",type=Path)
+    p.add_argument("--commit")
+    p.add_argument("--fixture",type=Path)
+    p.add_argument("--root",type=Path,default=Path.cwd())
+    p.add_argument("--level",type=int,choices=range(2,8),default=4)
+    p.add_argument("--timeout",type=int,default=600)
+    p.add_argument("--validate",type=Path)
+    p.add_argument("--self-test",action="store_true")
+    args=p.parse_args()
+    if args.self_test:
+        return 0 if unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful() else 1
+    if args.validate:
+        report=validate(args.validate)
+        dump(args.validate/"AUDIT11_VALIDATION.json",report)
+        print(report["result"])
+        return 0 if report["result"]=="PASS_DIAGNOSTIC_MATRIX" else 1
+    if not all((args.source,args.blender,args.commit)) or args.timeout<1:
+        p.error("--source, --blender, --commit and positive timeout required")
+    return run(args)
+if __name__=="__main__": raise SystemExit(main())
