@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit03_surface_compare import compare
+from audit03_surface_compare import compare, fresh_recovery_mask_coverage
 
 
 def sha(path):
@@ -63,7 +63,7 @@ def run():
                   "candidate_sha256":sha(candidate), "visibility_scope":"not_evaluated",
                   "channels": {
                       "geometry": "PASS_EXACT",
-                      "mask": "PASS_EXACT_COMPARISON",
+                      "mask": fresh_recovery_mask_coverage(metrics),
                       "visibility": "NOT_TESTED",
                       "polypaint": "NOT_TESTED",
                       "face_sets": "NOT_TESTED",

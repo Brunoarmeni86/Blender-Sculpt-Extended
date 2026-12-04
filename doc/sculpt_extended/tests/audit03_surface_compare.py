@@ -59,7 +59,7 @@ def compare(a_path,b_path):
     result=dict(level=level,grids=grids,samples=count,changed_samples=0,
                 changed_components=0,changed_grids=0,changed_boundary=0,changed_interior=0,
                 nonfinite_samples=0,invalid_protection_samples=0,mask_changed=0,hidden_changed=0,
-                fully_masked_before=0,hidden_before=0,protected_before=0,protected_changed=0,
+                partially_masked_before=0,fully_masked_before=0,hidden_before=0,protected_before=0,protected_changed=0,
                 protected_boundary_changed=0,protected_interior_changed=0,unprotected_changed=0,
                 finite_changed=0,gt_1e_7=0,gt_1e_6=0,gt_1e_5=0,gt_1e_4=0,
                 max_distance=0.0,protected_max_distance=0.0)
@@ -88,6 +88,7 @@ def compare(a_path,b_path):
         result["invalid_protection_samples"]+=c(~valid_p)
         result["mask_changed"]+=c(fx.view("<u4")!=fy.view("<u4"))
         result["hidden_changed"]+=c(hx!=hy)
+        result["partially_masked_before"]+=c((fx>0)&(fx<1))
         result["fully_masked_before"]+=c(fx>=1.0)
         result["hidden_before"]+=c(hx!=0)
         result["protected_before"]+=c(protected)
@@ -113,6 +114,15 @@ def compare(a_path,b_path):
     result["exact_protection"]=not any(result[k] for k in ("mask_changed","hidden_changed","invalid_protection_samples"))
     result["diagnostic_only"]=True
     return result
+
+def fresh_recovery_mask_coverage(metrics):
+    """Claim diagnostic mask coverage only if both protection cases were exercised."""
+    if (metrics.get("exact_protection") is True
+            and metrics.get("partially_masked_before", 0) > 0
+            and metrics.get("fully_masked_before", 0) > 0):
+        return "PASS_EXACT_COMPARISON"
+    return "NOT_TESTED"
+
 
 def campaign(raw, reports):
     result={"production_authority":False,"comparisons":{},"coverage":[]}
@@ -508,6 +518,19 @@ class TestSurface(unittest.TestCase):
             self.assertTrue(r["exact_protection"])
             self.assertAlmostEqual(r["max_distance"],0.001)
             self.assertTrue(compare(a,a)["exact_geometry"])
+    def test_fresh_recovery_mask_coverage(self):
+        with tempfile.TemporaryDirectory() as root:
+            a = Path(root) / "a"
+            b = Path(root) / "b"
+            p = np.zeros((4, 3), dtype=np.float32)
+            for masks in ([0, 0, 0, 0], [1, 0, 0, 0], [0.5, 0, 0, 0]):
+                self.write(a, p, masks, [0, 0, 0, 0])
+                self.assertEqual(fresh_recovery_mask_coverage(compare(a, a)), "NOT_TESTED")
+            self.write(a, p, [0.5, 1, 0, 0], [0, 0, 0, 0])
+            self.assertEqual(fresh_recovery_mask_coverage(compare(a, a)), "PASS_EXACT_COMPARISON")
+            self.write(b, p, [0.25, 1, 0, 0], [0, 0, 0, 0])
+            self.assertEqual(fresh_recovery_mask_coverage(compare(a, b)), "NOT_TESTED")
+
     def test_save_reconstruction_bound(self):
         valid=dict(exact_protection=True,nonfinite_samples=0,protected_changed=0,max_distance=1.862645149230957e-9)
         require_save_reconstruction(valid)

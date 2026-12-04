@@ -454,7 +454,15 @@ try {
             }
             $log = Get-Content -LiteralPath (Join-Path $dir 'dense.stdout.log') -Raw
             $result = Get-Content -LiteralPath (Join-Path $dir 'evaluator.json') -Raw | ConvertFrom-Json
-            if (!$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
+            $partialMasks = $result.metrics.partially_masked_before
+            $fullMasks = $result.metrics.fully_masked_before
+            $expectedMaskStatus = if ($partialMasks -gt 0 -and $fullMasks -gt 0) {
+                'PASS_EXACT_COMPARISON'
+            } else { 'NOT_TESTED' }
+            if (($partialMasks -isnot [int] -and $partialMasks -isnot [long]) -or
+                ($fullMasks -isnot [int] -and $fullMasks -isnot [long]) -or
+                $partialMasks -lt 0 -or $fullMasks -lt 0 -or
+                !$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
                 $result.result -ne 'PASS_FRESH_EVALUATOR' -or
                 $result.build_hash -notmatch '^[0-9a-f]{7,40}$' -or
                 !$nativeSource.StartsWith($result.build_hash) -or
@@ -464,7 +472,7 @@ try {
                 $result.production_authority -isnot [bool] -or $result.production_authority -or
                 $result.native_owner_replaced -isnot [bool] -or $result.native_owner_replaced -or
                 $result.channels.geometry -ne 'PASS_EXACT' -or
-                $result.channels.mask -ne 'PASS_EXACT_COMPARISON' -or
+                $result.channels.mask -cne $expectedMaskStatus -or
                 $result.channels.visibility -ne 'NOT_TESTED' -or
                 $result.channels.polypaint -ne 'NOT_TESTED' -or
                 $result.channels.face_sets -ne 'NOT_TESTED' -or
