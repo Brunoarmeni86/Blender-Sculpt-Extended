@@ -410,47 +410,7 @@ try {
             $result = Get-Content -LiteralPath (Join-Path $dir 'evaluator.json') -Raw | ConvertFrom-Json
             if (!$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
                 $result.result -ne 'PASS_FRESH_EVALUATOR' -or
-                $result.build_hash -notmatch '^[0-9a-f]{7,40}
-                $result.candidate_sha256 -ne $gate.phases.RECOVERY_FATAL.detached_replay.candidate_sha256) {
-                throw 'Recovery evaluator result missing or wrong identity'
-            }
-            $status['RECOVERY_EVALUATOR'].status = 'COMPLETED'
-        } catch {
-            $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
-            $status['RECOVERY_EVALUATOR'].error = $_.ToString()
-            throw
-        } finally {
-            if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -ne $templateHash) {
-                $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
-                throw 'Recovery evaluator template was modified'
-            }
-        }
-        Assert-Identity
-    }
-    if ($Audit08) {
-        $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
-        & (Join-Path $tests 'validate_t1539_audit08.ps1') -Gate $gate -Modules ($Modules + 'recoveryfatal')
-        foreach ($phase in @('MEMFILE_LATE','RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')) {
-            if ($status[$phase].status -cne 'COMPLETED') {
-                throw "AUDIT08 phase failed or incomplete: $phase"
-            }
-        }
-        Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
-    }
-} catch {
-    ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
-        $_.Exception.ToString() + "`nScript stack:`n" + $_.ScriptStackTrace |
-        Set-Content (Join-Path $reports 'campaign_error.txt')
-    throw
-} finally {
-    $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
-    Get-ChildItem $reports -Recurse -File -Filter 'dense.stdout.log' |
-        Select-String -Pattern '\[AUDIT03_|\[T1539_|\[T1538_|\[T1535_|\[T1534_|AUDIT03_CAPTURE_COMPLETE|AUDIT03_REPEAT_COMPLETE|AUDIT03_SAVE_CAPTURE_COMPLETE|T1536_REOPEN_COMPLETE' |
-        Out-File (Join-Path $reports 'AUDIT03_DIAGNOSTICS.txt') -Encoding UTF8
-    Write-Host "REPORTS: $reports" -ForegroundColor Yellow
-    Write-Host "RAW SURFACES (retain locally; do not archive): $raw" -ForegroundColor Yellow
-}
- -or
+                $result.build_hash -notmatch '^[0-9a-f]{7,40}$' -or
                 !$ExpectedCommit.StartsWith($result.build_hash) -or
                 $result.template_sha256 -ne $templateHash -or
                 !$result.metrics.exact_geometry -or !$result.metrics.exact_protection -or
