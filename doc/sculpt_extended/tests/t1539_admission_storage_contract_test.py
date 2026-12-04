@@ -10,8 +10,8 @@ def check_remove(ed):
     guard = ed.split("static bool multires_modifier_removal_admitted(", 1)[1].split("bool modifier_remove(", 1)[0]
     require_order(guard, "multires_publication_recovery_required(*ob)", "bmain->objects.first",
                   "owner->data != ob->data", "object_has_modifier(owner",
-                  "multires_publication_recovery_required(*owner)", "ccg->dirty.coords",
-                  "ccg->dirty.hidden", "ccg->dirty.masks", "ss->cache", "ss->filter_cache",
+                  "multires_publication_recovery_required(*owner)", "ss->subdiv_ccg",
+                  "ss->cache", "ss->filter_cache",
                   "ss->expand_cache", "native_batch_probe_enabled()", "batch_active()")
     remove = ed.split("bool modifier_remove(ReportList", 1)[1].split("static bool modifiers_clear_impl", 1)[0]
     require_order(remove, "if (!multires_modifier_removal_admitted(bmain, ob))", "return false;", "object_modifier_remove(")
@@ -72,9 +72,9 @@ class Contract(unittest.TestCase):
             check_optional_eviction(self.obj.replace(
                 "if (!object_update_from_subsurf_ccg(ob))", "object_update_from_subsurf_ccg(ob);"))
 
-    def test_dirty_shared_owner(self):
+    def test_bound_shared_owner(self):
         with self.assertRaises(AssertionError):
-            check_remove(self.ed.replace("ccg->dirty.hidden", "false"))
+            check_remove(self.ed.replace("ss->subdiv_ccg ||", ""))
 
     def test_missing_external_rebind(self):
         with self.assertRaises(AssertionError):

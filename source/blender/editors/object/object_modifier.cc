@@ -68,7 +68,6 @@
 #include "BKE_object_types.hh"
 #include "BKE_ocean.h"
 #include "BKE_paint.hh"
-#include "BKE_subdiv_ccg.hh"
 #include "BKE_particle.h"
 #include "BKE_pointcloud.hh"
 #include "BKE_report.hh"
@@ -400,11 +399,9 @@ static bool multires_modifier_removal_admitted(Main *bmain, Object *ob)
       return false;
     }
     const SculptSession *ss = owner->runtime->sculpt_session;
-    const SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
-    if (ccg && (ccg->dirty.coords || ccg->dirty.hidden || ccg->dirty.masks)) {
-      return false;
-    }
-    if (ss && (ss->cache || ss->filter_cache || ss->expand_cache ||
+    /* A borrowed CCG can already be stale after mandatory evaluation. Use
+     * only the presence of the binding; never read its dirty flags here. */
+    if (ss && (ss->subdiv_ccg || ss->cache || ss->filter_cache || ss->expand_cache ||
                (bke::multires_journal::native_batch_probe_enabled() &&
                 ss->multires_mutation_probe.batch_active())))
     {
@@ -417,7 +414,7 @@ static bool multires_modifier_removal_admitted(Main *bmain, Object *ob)
 bool modifier_remove(ReportList *reports, Main *bmain, Scene *scene, Object *ob, ModifierData *md)
 {
   if (!multires_modifier_removal_admitted(bmain, ob)) {
-    BKE_report(reports, RPT_ERROR, "Modifier removal blocked by active Multires operation, pending edits or recovery");
+    BKE_report(reports, RPT_ERROR, "Modifier removal blocked by live Multires view, active operation or recovery");
     return false;
   }
   bool sort_depsgraph = false;
@@ -1821,7 +1818,7 @@ static wmOperatorStatus modifiers_clear_exec(bContext *C, wmOperator *op)
   bool changed = false;
   CTX_DATA_BEGIN (C, Object *, object, selected_editable_objects) {
     if (!multires_modifier_removal_admitted(bmain, object)) {
-      BKE_report(op->reports, RPT_ERROR, "Clear modifiers blocked by active Multires operation, pending edits or recovery");
+      BKE_report(op->reports, RPT_ERROR, "Clear modifiers blocked by live Multires view, active operation or recovery");
       continue;
     }
     if (modifiers_clear_impl(bmain, scene, object)) {
