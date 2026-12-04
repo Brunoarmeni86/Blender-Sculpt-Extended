@@ -5321,7 +5321,9 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   const IndexMask changed_nodes = use_index ?
       IndexMask::from_indices(indexed_nodes.as_span(), node_memory) : scan_nodes();
   const char *verify_index = BLI_getenv("BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY");
-  if (use_index && verify_index && verify_index[0] == '1') {
+  /* Until the native partition-writer census is closed, cross-check by
+   * default. Explicit zero is benchmark-only and is not an admission proof. */
+  if (use_index && (!verify_index || verify_index[0] != '0')) {
     const IndexMask scanned = scan_nodes();
     if (scanned.size() != changed_nodes.size()) {
       return false;

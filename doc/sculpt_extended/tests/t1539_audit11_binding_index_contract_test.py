@@ -27,4 +27,5 @@ class Contract(unittest.TestCase):
                        "scanned[i] != changed_nodes[i]", "if (!covered_grids[grid])"):
             self.assertIn(marker, shape)
         self.assertLess(shape.index("if (!covered_grids[grid])"), shape.index("const double cage_start"))
+        self.assertIn("!verify_index || verify_index[0] != '0'", shape)
 if __name__ == "__main__": unittest.main()

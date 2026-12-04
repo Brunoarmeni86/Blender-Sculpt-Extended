@@ -287,7 +287,9 @@ class FaceVaryingVolatileEval {
 
   EVAL_VERTEX_BUFFER *getSrcBuffer() const
   {
-    exact_controls_.invalidate();
+    if (exact_cpu_enabled_) {
+      exact_controls_.expose();
+    }
     return src_face_varying_data_;
   }
 
@@ -661,13 +663,17 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
 
   SRC_VERTEX_BUFFER *getSrcBuffer() const
   {
-    exact_positions_.invalidate();
+    if (exact_cpu_enabled_) {
+      exact_positions_.expose();
+    }
     return src_data_;
   }
 
   SRC_VERTEX_BUFFER *getSrcVertexDataBuffer() const
   {
-    exact_vertex_data_.invalidate();
+    if (exact_cpu_enabled_) {
+      exact_vertex_data_.expose();
+    }
     return src_vertex_data_;
   }
 

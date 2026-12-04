@@ -18,15 +18,23 @@ class ExactCpuControls {
   int initialized_prefix_ = 0;
   bool complete_ = false;
   bool refined_ = false;
+  bool escaped_ = false;
 
  public:
   void invalidate() { initialized_prefix_ = 0; complete_ = refined_ = false; }
-  bool can_skip_refine() const { return complete_ && refined_; }
-  void mark_refined(bool success) { refined_ = complete_ && success; }
+  /* A returned mutable raw pointer may remain live after a subsequent full
+   * upload. One invalidation cannot re-establish exclusivity. */
+  void expose() { invalidate(); escaped_ = true; }
+  bool can_skip_refine() const { return !escaped_ && complete_ && refined_; }
+  void mark_refined(bool success) { refined_ = !escaped_ && complete_ && success; }
 
   template<typename Read, typename Write>
   void update(const float *src, int start, int count, int total, int width, Read read, Write write)
   {
+    if (escaped_) {
+      write(src, start, count);
+      return;
+    }
     if (start < 0 || count < 0 || total < 0 || width <= 0 ||
         start > total || count > total - start) {
       invalidate();

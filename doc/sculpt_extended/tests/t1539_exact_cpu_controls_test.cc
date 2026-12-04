@@ -31,4 +31,15 @@ int main()
   for (int i = 0; i < 100; i += 2) input[i * 3] += 1;
   int before = uploaded; apply(a, aa, 0, 100);
   assert(uploaded - before == 100 && aa == input);
+  /* A retained mutable raw pointer may edit refined bytes at any later time.
+   * Neither a complete upload nor a successful refinement restores ownership. */
+  a.expose();
+  before = uploaded;
+  apply(a, aa, 0, 100);
+  a.mark_refined(true);
+  assert(!a.can_skip_refine());
+  apply(a, aa, 0, 100);
+  assert(uploaded - before == 200);
+  a.invalidate(); apply(a, aa, 0, 100); a.mark_refined(true);
+  assert(!a.can_skip_refine());
 }
