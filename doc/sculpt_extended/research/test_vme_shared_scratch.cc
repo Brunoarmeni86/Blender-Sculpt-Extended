@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <future>
+#include <functional>
 #include <iostream>
 #include <thread>
 using namespace vme;
