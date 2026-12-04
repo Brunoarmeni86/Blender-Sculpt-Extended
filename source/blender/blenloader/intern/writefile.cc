@@ -585,10 +585,12 @@ static bool mywrite_end(WriteData *wd)
   }
 
   if (wd->use_memfile) {
-    BLO_memfile_write_finalize(wd, &wd->mem);
-    CLOG_INFO(&LOG_UNDO,
-              "Memfile undo step written in %.3f seconds",
-              BLI_time_now_seconds() - wd->timestamp_init);
+    BLO_memfile_write_finalize(wd, &wd->mem, !wd->validation_data.critical_error);
+    if (!wd->validation_data.critical_error) {
+      CLOG_INFO(&LOG_UNDO,
+                "Memfile undo step written in %.3f seconds",
+                BLI_time_now_seconds() - wd->timestamp_init);
+    }
   }
   else {
     CLOG_INFO(

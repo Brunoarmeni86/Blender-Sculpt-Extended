@@ -568,11 +568,19 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
     retval |= UNDO_PUSH_RET_OVERRIDE_CHANGED;
   }
 
-  /* Remove all undo-steps after (also when 'ustack->step_active == nullptr'). */
-  while (ustack->steps.last != ustack->step_active) {
-    UndoStep *us_iter = static_cast<UndoStep *>(ustack->steps.last);
-    undosys_step_free_and_unlink(ustack, us_iter);
-    undosys_stack_validate(ustack, is_not_empty);
+  /* An uninitialized MemFile encoder can use the active predecessor while
+   * keeping redo alive until encode succeeds. Other undo types have their
+   * own initialization/companion protocol and retain the legacy ordering. */
+  const bool defer_redo_retirement = !ustack->step_init && ut == BKE_UNDOSYS_TYPE_MEMFILE;
+  const auto retire_redo = [&]() {
+    while (ustack->steps.last != ustack->step_active) {
+      UndoStep *us_iter = static_cast<UndoStep *>(ustack->steps.last);
+      undosys_step_free_and_unlink(ustack, us_iter);
+      undosys_stack_validate(ustack, is_not_empty);
+    }
+  };
+  if (!defer_redo_retirement) {
+    retire_redo();
   }
 
   if (ustack->step_active) {
@@ -619,8 +627,13 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
 
     if (!undosys_step_encode(C, G_MAIN, ustack, us)) {
       MEM_delete(us);
-      undosys_stack_validate(ustack, true);
+      undosys_stack_validate(ustack, is_not_empty);
       return retval;
+    }
+    if (defer_redo_retirement) {
+      /* Successful MemFile references only the active history, not redo.
+       * Free the old future tail backwards before linking the new step. */
+      retire_redo();
     }
     ustack->step_active = us;
     BLI_addtail(&ustack->steps, us);

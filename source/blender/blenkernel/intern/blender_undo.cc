@@ -134,9 +134,8 @@ MemFileUndoData *BKE_memfile_undo_encode(Main *bmain, MemFileUndoData *mfu_prev)
   }
   else {
     MemFile *prevfile = (mfu_prev) ? &(mfu_prev->memfile) : nullptr;
-    if (prevfile) {
-      BLO_memfile_clear_future(prevfile);
-    }
+    /* The writer stages predecessor future flags and publishes them only
+     * after successful serialization. Do not clear the old flags here. */
     if (!BLO_write_file_mem(bmain, prevfile, &mfu->memfile, fileflags)) {
       BKE_memfile_undo_free(mfu);
       return nullptr;

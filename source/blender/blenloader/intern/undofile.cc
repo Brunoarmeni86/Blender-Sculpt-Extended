@@ -127,8 +127,11 @@ void BLO_memfile_write_init(WriteData *wd,
   }
 }
 
-void BLO_memfile_write_finalize(WriteData * /*wd*/, MemFileWriteData *mem_data)
+void BLO_memfile_write_finalize(WriteData * /*wd*/, MemFileWriteData *mem_data, bool success)
 {
+  if (mem_data->reference_memfile) {
+    mem_data->future_stage.finalize(mem_data->reference_memfile->chunks, success);
+  }
   mem_data->id_session_uid_mapping.clear();
 }
 
@@ -155,7 +158,7 @@ void BLO_memfile_chunk_add(MemFileWriteData *mem_data, const char *buf, size_t s
       if (memcmp(compchunk->buf, buf, size) == 0) {
         curchunk->buf = compchunk->buf;
         curchunk->is_identical = true;
-        compchunk->is_identical_future = true;
+        mem_data->future_stage.match(*compchunk);
       }
     }
     *compchunk_step = static_cast<MemFileChunk *>(compchunk->next);

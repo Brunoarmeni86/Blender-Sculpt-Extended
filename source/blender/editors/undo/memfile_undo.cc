@@ -106,9 +106,13 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
     return false;
   }
 
-  /* can be null, use when set. */
-  MemFileUndoStep *us_prev = reinterpret_cast<MemFileUndoStep *>(
-      BKE_undosys_step_find_by_type(ustack, BKE_UNDOSYS_TYPE_MEMFILE));
+  /* Resolve the previous MemFile from the active history, not the list
+   * tail: redo can still be linked while a new MemFile is being encoded. */
+  UndoStep *previous = ustack->step_active;
+  while (previous && previous->type != BKE_UNDOSYS_TYPE_MEMFILE) {
+    previous = previous->prev;
+  }
+  MemFileUndoStep *us_prev = reinterpret_cast<MemFileUndoStep *>(previous);
   us->data = BKE_memfile_undo_encode(bmain, us_prev ? us_prev->data : nullptr);
   if (!us->data) {
     bmain->is_memfile_undo_flush_needed = true;

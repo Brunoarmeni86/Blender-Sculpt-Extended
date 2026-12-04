@@ -12,6 +12,7 @@
 #include "BLI_filereader.h"
 #include "BLI_implicit_sharing.hh"
 #include "BLI_map.hh"
+#include "BLO_memfile_future_stage.hh"
 
 #include "DNA_listBase.h"
 
@@ -66,6 +67,7 @@ struct MemFileWriteData {
 
   /** Maps an ID session uid to its first reference MemFileChunk, if existing. */
   Map<uint, MemFileChunk *> id_session_uid_mapping;
+  blo::MemFileFutureStage<MemFileChunk> future_stage;
 };
 
 struct MemFileUndoData {
@@ -90,7 +92,7 @@ void BLO_memfile_write_init(WriteData *wd,
                             MemFileWriteData *mem_data,
                             MemFile *written_memfile,
                             MemFile *reference_memfile);
-void BLO_memfile_write_finalize(WriteData *wd, MemFileWriteData *mem_data);
+void BLO_memfile_write_finalize(WriteData *wd, MemFileWriteData *mem_data, bool success);
 
 void BLO_memfile_chunk_add(MemFileWriteData *mem_data, const char *buf, size_t size);
 
