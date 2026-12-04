@@ -7,6 +7,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from mathutils import Quaternion
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit03_surface_compare import compare, fresh_recovery_mask_coverage
 
@@ -47,7 +48,42 @@ def run():
         if bpy.context.mode != "OBJECT":
             if bpy.ops.object.mode_set(mode="OBJECT") != {"FINISHED"}:
                 raise RuntimeError("Cannot enter Object mode on disposable template")
-        out = raw/"RECOVERY_EVALUATOR"
+        masked = os.environ.get("T1539_RECOVERY_MASKED_FIXTURE") == "1"
+        phase = "RECOVERY_EVALUATOR_MASKED" if masked else "RECOVERY_EVALUATOR"
+        if masked:
+            # Mutate only a disposable in-memory template, never write its .blend.
+            # The detached evaluator rechecks the full recovered master bytes
+            # against this object before evaluating either independent descriptor.
+            window = bpy.context.window
+            area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+            region = next(a for a in area.regions if a.type == "WINDOW")
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                if bpy.ops.object.mode_set(mode="SCULPT") != {"FINISHED"}:
+                    raise RuntimeError("Cannot create masked Sculpt fixture")
+                rv3d = area.spaces.active.region_3d
+                rv3d.view_perspective = "ORTHO"
+                rv3d.view_rotation = Quaternion((1.0,0.0,0.0,0.0))
+                rv3d.view_location = bpy.context.object.location
+                rv3d.view_distance = 3.2
+                bpy.context.view_layer.update()
+                rv3d.update()
+                if bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW") != {"FINISHED"}:
+                    raise RuntimeError("Masked evaluator cannot show fixture")
+                if bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.0) != {"FINISHED"}:
+                    raise RuntimeError("Masked evaluator cannot clear mask")
+                cx,cy = region.width//2,region.height//2
+                for lo,hi,value in ((-45,-5,0.5),(5,45,1.0)):
+                    box = dict(xmin=cx+lo,xmax=cx+hi,ymin=cy-30,ymax=cy+30,
+                               use_front_faces_only=False)
+                    if not (0 <= box["xmin"] < box["xmax"] < region.width and
+                            0 <= box["ymin"] < box["ymax"] < region.height):
+                        raise RuntimeError("Masked evaluator viewport too small")
+                    if bpy.ops.paint.mask_box_gesture("EXEC_DEFAULT", True, mode="VALUE",
+                                                       value=value, **box) != {"FINISHED"}:
+                        raise RuntimeError("Masked evaluator gesture failed")
+                if bpy.ops.object.mode_set(mode="OBJECT") != {"FINISHED"}:
+                    raise RuntimeError("Masked evaluator cannot publish mask and exit Sculpt")
+        out = raw/phase
         out.mkdir(exist_ok=False)
         reference, recovered = out/"reference.mrgeo", out/"recovered.mrgeo"
         result = bpy.ops.sculpt.multires_base_fingerprint(
@@ -58,7 +94,12 @@ def run():
         metrics = compare(reference,recovered)
         if not metrics["exact_geometry"] or not metrics["exact_protection"]:
             raise RuntimeError("Fresh evaluator coordinate/mask mismatch")
+        if masked and not (fresh_recovery_mask_coverage(metrics) == "PASS_EXACT_COMPARISON"
+                           and metrics["samples"] > metrics["partially_masked_before"] +
+                               metrics["fully_masked_before"]):
+            raise RuntimeError("Masked evaluator did not exercise zero, partial and full masks")
         report = {"result":"PASS_FRESH_EVALUATOR", "metrics":metrics,
+                  "masked_fixture":masked,
                   "build_hash":bpy.app.build_hash.decode("ascii"),
                   "candidate_sha256":sha(candidate), "visibility_scope":"not_evaluated",
                   "channels": {
@@ -72,9 +113,10 @@ def run():
                   "native_owner_replaced":False,"recovery_authorized":False,
                   "production_authority":False}
         report["template_sha256"] = sha(template)
-        (root/"RECOVERY_EVALUATOR/evaluator.json").write_text(
+        (root/phase/"evaluator.json").write_text(
             json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
-        print("T1539_RECOVERY_EVALUATOR_COMPLETE",flush=True)
+        print("T1539_RECOVERY_MASKED_EVALUATOR_COMPLETE" if masked else
+              "T1539_RECOVERY_EVALUATOR_COMPLETE",flush=True)
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(0)

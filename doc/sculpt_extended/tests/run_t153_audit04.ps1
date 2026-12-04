@@ -14,11 +14,13 @@ param(
     [switch]$RecoveryFatal,
     [switch]$RecoveryEvaluator,
     [switch]$Audit08,
+    [switch]$Audit09,
     [switch]$RecoveryRetest,
     [string]$ReuseBinaryFromCampaign
 )
 $ErrorActionPreference = 'Stop'
 
+if ($Audit09) { $Audit08 = $true }
 if ($Audit08 -and $RecoveryRetest) { throw 'Choose Audit08 or RecoveryRetest' }
 if ($RecoveryRetest) {
     $Modules = @('parallel')
@@ -106,6 +108,8 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_SCULPT_INFLUENCE_AUDIT03'] = $(if ($Mode -in @('repeat','repro')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SURFACE_AUDIT03'] = '1'
     $f['T153_AUDIT03_MODE'] = $Mode
+    $f['T1539_AUDIT09_CASE'] = $(if ($Name -eq 'E2_LAYER_REFUSAL') {'layer_refusal'} else {''})
+    $f['T1539_RECOVERY_MASKED_FIXTURE'] = '0'
     $f['T153_AUDIT03_NATIVE_RAY'] = $(if ($NativeRay) {'1'} else {'0'})
     $f['T153_AUDIT03_FIXED_INPUT'] = $(if ($Mode -in @('repeat','repro','save','coverage','savefault','undofault')) {'1'} else {'0'})
     $f['T153_AUDIT03_RAW_DIR'] = Join-Path $raw $Name
@@ -191,6 +195,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             'reopen' {'T1536_REOPEN_COMPLETE'}
             default {'T15_FOLLOWUP_COMPLETE'}
         }
+        if ($Name -eq 'E2_LAYER_REFUSAL') { $marker = 'AUDIT09_E2_CAPTURE_COMPLETE' }
         if ($Name -eq 'RECOVERY_FATAL') { $marker = 'RECOVERY_FATAL_COMPLETE' }
         if ($Name -eq 'RECOVERY_CONTROL') {
             $marker = 'RECOVERY_CONTROL_COMPLETE'
@@ -406,6 +411,33 @@ try {
             }
         }
     }
+    if ($Audit09) {
+        Invoke-Phase 'E2_LAYER_REFUSAL' 'coverage' 'OFF' 0 $true $true
+        if ($status['E2_LAYER_REFUSAL'].status -ne 'COMPLETED') {
+            throw 'AUDIT09 E2 native fixture did not complete'
+        }
+        $e2 = Join-Path $reports 'E2_LAYER_REFUSAL'
+        # Use the pinned Blender Python interpreter, as for the other validators.
+        $e2Validator = Join-Path $tests 'validate_t1539_audit09_e2.py'
+        $e2Args = @('--background','--factory-startup','--python-exit-code','1',
+            '--python',('"' + $e2Validator + '"'),'--','--log',
+            ('"' + (Join-Path $e2 'dense.stdout.log') + '"'),'--capture',
+            ('"' + (Join-Path $e2 'audit09_e2.json') + '"'),'--build',
+            ((Get-Content -LiteralPath (Join-Path $e2 'audit09_e2.json') -Raw | ConvertFrom-Json).build_hash),
+            '--output',('"' + (Join-Path $e2 'validation.json') + '"'))
+        $capture = Get-Content -LiteralPath (Join-Path $e2 'audit09_e2.json') -Raw | ConvertFrom-Json
+        if ($capture.build_hash -notmatch '^[0-9a-f]{7,40}$' -or !$nativeSource.StartsWith($capture.build_hash)) {
+            throw 'E2 build mismatch'
+        }
+        $p = Start-Process -FilePath $exe -ArgumentList $e2Args -PassThru -Wait `
+            -RedirectStandardOutput (Join-Path $e2 'validation.stdout.log') `
+            -RedirectStandardError (Join-Path $e2 'validation.stderr.log')
+        $validated = Get-Content -LiteralPath (Join-Path $e2 'validation.json') -Raw | ConvertFrom-Json
+        if ($p.ExitCode -ne 0 -or $validated.result -ne 'PASS_E2_REFUSAL_DIAGNOSTIC') {
+            throw 'AUDIT09 E2 independent gate refused'
+        }
+        $status['E2_LAYER_REFUSAL'].validated = $true
+    }
     if ($RecoveryFatal) {
         Invoke-Phase 'RECOVERY_FATAL' 'coverage' 'VERIFY' 0 $true $true 'pilot' 'transaction'
         if ($status['RECOVERY_FATAL'].status -eq 'COMPLETED') {
@@ -493,11 +525,65 @@ try {
         }
         Assert-Identity
     }
+    if ($Audit09) {
+        $phase = 'RECOVERY_EVALUATOR_MASKED'
+        $dir = Join-Path $reports $phase
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $flags = New-Flags $phase 'coverage' 'OFF' $true $true '' '' ''
+        $flags['BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE'] = '1'
+        $flags['T1539_RECOVERY_MASKED_FIXTURE'] = '1'
+        $flags['T1539_RECOVERY_EVALUATOR_CAMPAIGN'] = $reports
+        $flags['T1539_RECOVERY_EVALUATOR_RAW'] = $raw
+        $flags['BLENDER_MULTIRES_GEOMETRY_PROBE_T151'] = '0'
+        $flags | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir 'flags.json')
+        $status[$phase] = @{status='STARTED';input_sha256=$templateHash;driver_sha256=(Get-FileHash -LiteralPath $driver -Algorithm SHA256).Hash}
+        try {
+            Set-Flags $flags {
+                $cmd = @('--factory-startup','--threads','0',('"' + $template + '"'),
+                         '--python-exit-code','1','--python',('"' + $driver + '"'))
+                $p = Start-Process -FilePath $exe -ArgumentList $cmd -Wait -PassThru `
+                    -RedirectStandardOutput (Join-Path $dir 'dense.stdout.log') `
+                    -RedirectStandardError (Join-Path $dir 'dense.stderr.log')
+                if ($p.ExitCode -ne 0) { throw "Masked evaluator native exit $($p.ExitCode)" }
+            }
+            $log = Get-Content -LiteralPath (Join-Path $dir 'dense.stdout.log') -Raw
+            $result = Get-Content -LiteralPath (Join-Path $dir 'evaluator.json') -Raw | ConvertFrom-Json
+            if ($result.result -ne 'PASS_FRESH_EVALUATOR' -or !$log.Contains('T1539_RECOVERY_MASKED_EVALUATOR_COMPLETE') -or
+                $result.masked_fixture -isnot [bool] -or !$result.masked_fixture -or
+                $result.metrics.samples -ne 25958400 -or
+                $result.metrics.partially_masked_before -le 0 -or $result.metrics.fully_masked_before -le 0 -or
+                ($result.metrics.partially_masked_before + $result.metrics.fully_masked_before) -ge $result.metrics.samples -or
+                $result.metrics.exact_geometry -isnot [bool] -or !$result.metrics.exact_geometry -or
+                $result.metrics.exact_protection -isnot [bool] -or !$result.metrics.exact_protection -or
+                $result.channels.mask -ne 'PASS_EXACT_COMPARISON' -or
+                $result.channels.visibility -ne 'NOT_TESTED' -or $result.channels.polypaint -ne 'NOT_TESTED' -or
+                $result.channels.face_sets -ne 'NOT_TESTED' -or $result.channels.fresh_sculpt_session -ne 'NOT_TESTED' -or
+                $result.production_authority -isnot [bool] -or $result.production_authority -or
+                $result.native_owner_replaced -isnot [bool] -or $result.native_owner_replaced -or
+                $result.template_sha256 -ne $templateHash -or $result.build_hash -notmatch '^[0-9a-f]{7,40}$' -or
+                !$nativeSource.StartsWith($result.build_hash) -or
+                $result.candidate_sha256 -ne $gate.phases.RECOVERY_FATAL.detached_replay.candidate_sha256) {
+                throw 'Masked evaluator incomplete or wrong identity'
+            }
+            $status[$phase].status = 'COMPLETED'
+        } catch {
+            $status[$phase].status = 'FAILED_OR_PARTIAL'
+            $status[$phase].error = $_.ToString()
+            throw
+        } finally {
+            if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -ne $templateHash) {
+                $status[$phase].status = 'FAILED_OR_PARTIAL'
+                throw 'Masked evaluator modified input template'
+            }
+        }
+        Assert-Identity
+    }
     if ($Audit08 -or $RecoveryRetest) {
         $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
         & (Join-Path $tests 'validate_t1539_audit08.ps1') -Gate $gate -Modules ($Modules + 'recoveryfatal')
         $requiredPhases = @('RECOVERY_EVALUATOR','CCG_BUILD_CONTROL','CCG_BUILD_EARLY','CCG_BUILD_LATE')
         if ($Audit08) { $requiredPhases += 'MEMFILE_LATE' }
+        if ($Audit09) { $requiredPhases += @('E2_LAYER_REFUSAL','RECOVERY_EVALUATOR_MASKED') }
         foreach ($phase in $requiredPhases) {
             if ($status[$phase].status -cne 'COMPLETED') {
                 throw "AUDIT08 phase failed or incomplete: $phase"
@@ -505,6 +591,7 @@ try {
         }
         if ($Audit08) {
             Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
+            if ($Audit09) { Write-Host 'AUDIT09_SELECTED_DIAGNOSTICS_PASS' }
         } else {
             Write-Host 'AUDIT08_RECOVERY_RETEST_PASS'
         }
