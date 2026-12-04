@@ -1,0 +1,5 @@
+# AUDIT11-C2C — conservative secondary composition admission
+
+Explicit-Main Python ordinary property assignment, UI apply/select-context/paste and RNA reset now check secondary composition properties before mutation. For original Multires Keys, refuse if Main/ownership cannot be resolved, recovery is required or any sharing object is in Sculpt. Allow ordinary Object-mode edits with validated Main. No temporary global Main, no post-write flush. Context-free collection writes to protected secondary controls refuse before raw access, including point-coordinate foreach_set (intentional limitation; individual Object-mode assignment remains available).
+
+This is temporary conservative protection, not full secondary transaction support. The direct C++ setters, generated RNA access, Python mathutils component writes, direct DNA writes, animation copy-back and undo restore are not covered by this admission and need native/alias audit. No claims of universal exclusion. Existing global scalar fallback remains. R4/E3 are not enabled. UI cancellation and multi-selection require native validation.

@@ -354,6 +354,7 @@ void rna_object_vcollayer_name_set(PointerRNA *ptr,
                                    int result_maxncpy);
 bool rna_shape_key_controls_require_transaction(PointerRNA *ptr);
 bool rna_shape_key_control_transaction(Main *bmain, PointerRNA *ptr, const char *identifier, float value);
+bool rna_shape_key_secondary_write_allowed(Main *bmain, PointerRNA *ptr);
 PointerRNA rna_object_shapekey_index_get(ID *id, int value);
 int rna_object_shapekey_index_set(ID *id, PointerRNA value, int current);
 

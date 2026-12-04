@@ -2162,6 +2162,9 @@ static void selectcontext_apply(bContext *C,
 
     for (uiSelectContextElem &other : selctx_data->elems) {
       PointerRNA lptr = other.ptr;
+      if (!RNA_property_shape_key_secondary_write_allowed(CTX_data_main(C), &lptr, lprop)) {
+        continue;
+      }
 
       if (rna_type == PROP_FLOAT) {
         float other_value = std::get<float>(delta) + (use_delta ? other.val_f : 0.0f);
@@ -2438,6 +2441,13 @@ static void apply_but(
 #endif
   }
 
+  if (but->rnaprop && !RNA_property_shape_key_secondary_write_allowed(
+                          CTX_data_main(C), &but->rnapoin, but->rnaprop))
+  {
+    WM_global_report(RPT_WARNING, "Exit Sculpt Mode before changing Multires Shape Key composition");
+    data->cancel = true;
+    return;
+  }
   if (!data->cancel && sculpt_controls_property_undo(but)) {
     ED_undo_sculpt_controls_begin(C);
   }
@@ -2966,6 +2976,10 @@ static void but_paste_menu(bContext *C, Button *but, const StringRef value)
   if (!found) {
     WM_global_reportf(
         RPT_ERROR, "Paste of \"%s\": cannot assign value to property", std::string(value).c_str());
+    return;
+  }
+  if (!RNA_property_shape_key_secondary_write_allowed(CTX_data_main(C), &but->rnapoin, prop)) {
+    WM_global_report(RPT_WARNING, "Exit Sculpt Mode before changing Multires Shape Key composition");
     return;
   }
   if (sculpt_controls_property_undo(but)) {

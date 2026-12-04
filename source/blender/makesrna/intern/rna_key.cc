@@ -128,6 +128,35 @@ bool rna_shape_key_controls_require_transaction(PointerRNA *ptr)
   return key && !DEG_is_evaluated_id(&key->id) && rna_shape_key_protected_mesh(ptr);
 }
 
+/* Secondary composition controls do not yet have a complete native
+ * transaction. Explicit Main callers can refuse before any mutation while a
+ * Sculpt owner exists, instead of changing the old composition before flush. */
+bool rna_shape_key_secondary_write_allowed(Main *bmain, PointerRNA *ptr)
+{
+  if (!rna_shape_key_controls_require_transaction(ptr)) {
+    return true;
+  }
+  if (!bmain || !BLI_thread_is_main()) {
+    return false;
+  }
+  Key *key = rna_ShapeKey_find_key(ptr->owner_id);
+  Mesh *mesh = rna_shape_key_protected_mesh(ptr);
+  if (!key || !mesh || BLI_findindex(&bmain->shapekeys, key) < 0 ||
+      BLI_findindex(&bmain->meshes, mesh) < 0 ||
+      multires_publication_recovery_required(*mesh))
+  {
+    return false;
+  }
+  for (Object &ob : bmain->objects) {
+    if (BKE_key_from_object(&ob) == key &&
+        (ob.data != mesh || (ob.mode & OB_MODE_SCULPT) != 0))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void rna_ShapeKey_value_set(PointerRNA *ptr, float value)
 {
   if (rna_shape_key_controls_require_transaction(ptr) || !std::isfinite(value)) {

@@ -3585,6 +3585,39 @@ float RNA_property_float_get(PointerRNA *ptr, PropertyRNA *prop)
   return value;
 }
 
+static bool rna_shape_key_secondary_property(const char *type, const char *name)
+{
+  if (STREQ(type, "ShapeKey")) {
+    return STREQ(name, "mute") || STREQ(name, "relative_key") ||
+           STREQ(name, "vertex_group") || STREQ(name, "interpolation") ||
+           STREQ(name, "frame");
+  }
+  if (STREQ(type, "Key")) {
+    return STREQ(name, "use_relative") || STREQ(name, "eval_time");
+  }
+  if (STREQ(type, "ShapeKeyPoint") || STREQ(type, "ShapeKeyCurvePoint") ||
+      STREQ(type, "ShapeKeyBezierPoint"))
+  {
+    return true;
+  }
+  if (STREQ(type, "Object")) {
+    return STREQ(name, "active_shape_key_index") || STREQ(name, "show_only_shape_key");
+  }
+  return false;
+}
+
+bool RNA_property_shape_key_secondary_write_allowed(Main *bmain,
+                                                    PointerRNA *ptr,
+                                                    PropertyRNA *prop)
+{
+  if (!ptr->type || !prop || prop->magic != RNA_MAGIC ||
+      !rna_shape_key_secondary_property(RNA_struct_identifier(ptr->type), prop->identifier))
+  {
+    return true;
+  }
+  return rna_shape_key_secondary_write_allowed(bmain, ptr);
+}
+
 bool RNA_property_float_set_with_main(Main *bmain, PointerRNA *ptr, PropertyRNA *prop, float value)
 {
   if (ptr->type && STREQ(RNA_struct_identifier(ptr->type), "ShapeKey") &&
@@ -5536,9 +5569,11 @@ static int rna_raw_access(ReportList *reports,
   ptype = RNA_property_pointer_type(ptr, prop);
 
   /* No Main or atomic all-values transaction is available for this bulk path. */
-  if (set && ptype && STREQ(RNA_struct_identifier(ptype), "ShapeKey") &&
-      (STREQ(propname, "value") || STREQ(propname, "slider_min") ||
-       STREQ(propname, "slider_max")) &&
+  if (set && ptype &&
+      ((STREQ(RNA_struct_identifier(ptype), "ShapeKey") &&
+        (STREQ(propname, "value") || STREQ(propname, "slider_min") ||
+         STREQ(propname, "slider_max"))) ||
+       rna_shape_key_secondary_property(RNA_struct_identifier(ptype), propname)) &&
       (!ptr->owner_id || rna_shape_key_controls_require_transaction(ptr)))
   {
     BKE_report(reports, RPT_ERROR, "Multires Shape Key controls require individual transactional writes");
@@ -7941,6 +7976,9 @@ std::optional<StringRefNull> RNA_translate_ui_text(
 
 bool RNA_property_reset(Main *bmain, PointerRNA *ptr, PropertyRNA *prop, int index)
 {
+  if (!RNA_property_shape_key_secondary_write_allowed(bmain, ptr, prop)) {
+    return false;
+  }
   int len;
 
   /* get the length of the array to work with */

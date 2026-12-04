@@ -68,6 +68,27 @@ class Contract(unittest.TestCase):
         refusal = ui.split("if (!button_value_set(but, data->value, C))", 1)[1]
         self.assertLess(refusal.index("return;"), refusal.index("apply_but_func(C, but)"))
 
+    def test_secondary_admission(self):
+        key = read("makesrna/intern/rna_key.cc")
+        body = key.split("bool rna_shape_key_secondary_write_allowed(", 1)[1].split(
+            "static void rna_ShapeKey_value_set(", 1)[0]
+        for marker in ("rna_shape_key_controls_require_transaction(ptr)", "BLI_thread_is_main()",
+                       "BLI_findindex(&bmain->shapekeys, key)", "BLI_findindex(&bmain->meshes, mesh)",
+                       "multires_publication_recovery_required(*mesh)", "for (Object &ob : bmain->objects)",
+                       "ob.mode & OB_MODE_SCULPT"):
+            self.assertIn(marker, body)
+        access = read("makesrna/intern/rna_access.cc")
+        guard = access.split("static bool rna_shape_key_secondary_property(", 1)[1].split(
+            "bool RNA_property_float_set_with_main(", 1)[0]
+        for marker in ('"mute"', '"relative_key"', '"vertex_group"', '"use_relative"',
+                       '"ShapeKeyPoint"', '"active_shape_key_index"'):
+            self.assertIn(marker, guard)
+        for path in ("python/intern/bpy_rna.cc", "editors/interface/interface_handlers.cc"):
+            self.assertIn("RNA_property_shape_key_secondary_write_allowed(", read(path))
+        reset = access.split("bool RNA_property_reset(", 1)[1]
+        self.assertLess(reset.index("RNA_property_shape_key_secondary_write_allowed("),
+                        reset.index("RNA_property_boolean_set("))
+
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(

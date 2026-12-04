@@ -516,6 +516,11 @@ float RNA_property_float_get(PointerRNA *ptr, PropertyRNA *prop);
 void RNA_property_float_set(PointerRNA *ptr, PropertyRNA *prop, float value);
 /** Explicit Main for interactive scalar writes; false is a refused transaction. */
 bool RNA_property_float_set_with_main(Main *bmain, PointerRNA *ptr, PropertyRNA *prop, float value);
+/** Conservative pre-write admission for secondary Shape Key composition controls.
+ * Explicit Main caller; unrelated properties are unaffected. */
+bool RNA_property_shape_key_secondary_write_allowed(Main *bmain,
+                                                    PointerRNA *ptr,
+                                                    PropertyRNA *prop);
 void RNA_property_float_get_array(PointerRNA *ptr, PropertyRNA *prop, float *values);
 void RNA_property_float_get_array_at_most(PointerRNA *ptr,
                                           PropertyRNA *prop,

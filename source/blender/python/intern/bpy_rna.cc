@@ -1666,6 +1666,15 @@ static int pyrna_py_to_prop(PointerRNA *ptr,
                             PyObject **r_value_coerce)
 {
   /* XXX hard limits should be checked here. */
+  if (!data) {
+    bContext *C = BPY_context_get();
+    if (!RNA_property_shape_key_secondary_write_allowed(C ? CTX_data_main(C) : nullptr,
+                                                        ptr, prop))
+    {
+      PyErr_SetString(PyExc_RuntimeError, "Exit Sculpt Mode before changing Multires Shape Key composition");
+      return -1;
+    }
+  }
   const int type = RNA_property_type(prop);
 
   if (const DeprecatedRNA *deprecated = RNA_property_deprecated(prop)) {
