@@ -300,6 +300,7 @@ void BKE_mesh_runtime_clear_cache(Mesh *mesh)
 
 void BKE_mesh_runtime_clear_geometry(Mesh *mesh)
 {
+  mesh->runtime->multires_master_writes.before_layout_change();
   /* Tagging shared caches dirty will free the allocated data if there is only one user. */
   free_bvh_caches(*mesh->runtime);
   mesh->runtime->subdiv_ccg.reset();
@@ -328,6 +329,7 @@ void BKE_mesh_runtime_clear_geometry(Mesh *mesh)
 
 void Mesh::tag_edges_split()
 {
+  this->runtime->multires_master_writes.before_layout_change();
   /* Triangulation didn't change because vertex positions and loop vertex indices didn't change. */
   free_bvh_caches(*this->runtime);
   this->runtime->vert_normals_cache.tag_dirty();

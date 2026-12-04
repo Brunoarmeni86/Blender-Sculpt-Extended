@@ -189,6 +189,16 @@ class Contract(unittest.TestCase):
         require_order(delete, "if (mode == DeleteMode::FullRebuild && !multires_force_sculpt_rebuild(ob))",
                       "return OPERATOR_CANCELLED;", "bke::multires_layers::remove(*mmd, *layer)")
 
+    def test_master_mask_write_epoch(self):
+        flush = self.multi.split("static bool multires_flush_mask_updates_impl(", 1)[1].split(
+            "bool multires_flush_mask_updates(", 1)[0]
+        require_order(flush, "if (reject_after_preflight)", "return false;", "if (writer && !writer->enter())",
+                      "before_grid_mask_write()", "CustomData_get_layer_for_write(")
+        sync = self.multi.split("bool multires_mask_sync_from_base(", 1)[1].split(
+            "bool multires_mask_fill_base(", 1)[0]
+        require_order(sync, "if (!changed) { return true; }", "before_grid_mask_write()",
+                      "CustomData_get_layer_for_write(")
+
     def test_layer_weight_refusal(self):
         check_layer_weight_refusal(self.rna)
 

@@ -26,6 +26,7 @@
 #include "BLI_virtual_array_fwd.hh"
 
 #include "DNA_customdata_types.h"
+#include "BKE_multires_master_write_observations.hh"
 
 namespace blender {
 
@@ -214,6 +215,9 @@ struct MeshRuntime {
    */
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   int subdiv_ccg_tot_level = 0;
+
+  /* Runtime-only diagnostic master observations; not copied to evaluated meshes. */
+  multires_owner::MasterWriteObservations multires_master_writes;
 
   /** Set by modifier stack if only deformed from original. */
   bool deformed_only = false;

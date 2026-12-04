@@ -36,6 +36,10 @@ jobs:
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_lifetime_witness_test.cc -o /tmp/lifetime_witness
           timeout 30s /tmp/lifetime_witness
+      - name: Mesh-owned write epoch observations
+        run: |
+          g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_master_write_observations_test.cc -o /tmp/master_epochs
+          BLENDER_MULTIRES_MASTER_GENERATIONS_T1539=1 timeout 30s /tmp/master_epochs
       - name: Native shadow lease bridge
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_shadow_locks_test.cc -o /tmp/shadow_locks

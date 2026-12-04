@@ -59,6 +59,7 @@
 #include "BKE_material.hh"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_runtime.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_mesh_mirror.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
@@ -879,6 +880,15 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
                                       mask_live.invalid + visibility_base.invalid +
                                       visibility_master.invalid + layer_invalid),
       (BLI_time_now_seconds() - start) * 1000.0);
+  if (bke::multires_owner::master_generation_probe_enabled()) {
+    const auto &writes = mesh.runtime->multires_master_writes;
+    std::printf("[T1539_MASTER_WRITE_GENERATIONS] {\"label\":");
+    multires_audit_json_string(label);
+    std::printf(",\"grid_mask\":%llu,\"base_mask\":%llu,\"layout\":%llu,\"authority\":0}\n",
+                static_cast<unsigned long long>(writes.grid_mask.read()),
+                static_cast<unsigned long long>(writes.base_mask.read()),
+                static_cast<unsigned long long>(writes.layout.read()));
+  }
   if (ss && bke::multires_journal::native_lifetime_probe_enabled()) {
     std::printf("[T1539_VIEW_GENERATIONS] {\"label\":");
     multires_audit_json_string(label);

@@ -176,6 +176,7 @@ static const int multires_side_tot[] = {
 
 void multires_customdata_delete(Mesh *mesh)
 {
+  mesh->runtime->multires_master_writes.before_layout_change();
   if (BMEditMesh *em = mesh->runtime->edit_mesh.get()) {
     /* CustomData_external_remove is used here only to mark layer
      * as non-external for further freeing, so zero element count
@@ -428,6 +429,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
   const void *previous_layer = writer ?
       CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) : nullptr;
   if (writer && !writer->enter()) { return false; }
+  mesh.runtime->multires_master_writes.before_grid_mask_write();
   GridPaintMask *dst = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   /* Some mask tools can materialize CCG masks before the persistent corner
@@ -570,6 +572,7 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
   }
   /* A roundtrip through L0 must not replace unsampled high-resolution detail. */
   if (!changed) { return true; }
+  mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *grids = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   if (!grids) {
@@ -621,6 +624,7 @@ bool multires_mask_fill_base(Object &object, const float value, const bool inver
   auto *mmd = bke::multires_layers::base_modifier(object);
   if (!mmd) { return true; }
   Mesh &mesh = *id_cast<Mesh *>(object.data);
+  mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *grids = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   if (!grids) { return mmd->totlvl == 0 || multires_mask_sync_from_base(mesh, mmd->totlvl); }
@@ -663,6 +667,7 @@ bool multires_mask_sync_to_base(Mesh &mesh)
     sums[vert] += grid.data[side * side - 1];
     counts[vert]++;
   }
+  mesh.runtime->multires_master_writes.before_base_mask_write();
   bke::MutableAttributeAccessor attributes = mesh.attributes_for_write();
   bke::SpanAttributeWriter<float> mask = attributes.lookup_or_add_for_write_span<float>(
       ".sculpt_mask", bke::AttrDomain::Point);
@@ -5306,6 +5311,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       std::swap(layer->disps[corner].disps, result[corner].disps);
     }
     if (masks) {
+      mesh->runtime->multires_master_writes.before_grid_mask_write();
       GridPaintMask *dst = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
           &mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
       BLI_assert(dst != nullptr);
@@ -5792,6 +5798,7 @@ bool multires_force_external_reload(Object *object, const char *filepath)
 
   /* Keep the old path through publication and all refusal paths. */
   multires_retire_sculpt_view_after_flush(object);
+  mesh->runtime->multires_master_writes.before_layout_change();
   STRNCPY(mesh->corner_data.external->filepath, filepath);
   CustomData_external_reload(&mesh->corner_data, &mesh->id, CD_MASK_MDISPS, mesh->corners_num);
   return true;
@@ -5922,6 +5929,7 @@ static void multires_del_higher_impl(MultiresModifierData *mmd, Object *ob, cons
   Mesh *mesh = id_cast<Mesh *>(ob->data);
   const OffsetIndices faces = mesh->faces();
   const int levels = mmd->totlvl - lvl;
+  mesh->runtime->multires_master_writes.before_layout_change();
   MDisps *mdisps;
   GridPaintMask *gpm;
 
