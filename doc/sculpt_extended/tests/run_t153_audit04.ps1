@@ -11,9 +11,11 @@ param(
     [switch]$SmoothJacobi,
     [switch]$D4Batch,
     [switch]$D4Lifetime,
-    [switch]$RecoveryFatal
+    [switch]$RecoveryFatal,
+    [switch]$RecoveryEvaluator
 )
 $ErrorActionPreference = 'Stop'
+if ($RecoveryEvaluator -and !$RecoveryFatal) { throw 'RecoveryEvaluator requires RecoveryFatal' }
 if ($RecoveryFatal -and !$D4Lifetime) { throw 'RecoveryFatal requires focused D4Lifetime pair' }
 if ($D4Lifetime -and !$D4Batch) { throw 'D4Lifetime requires D4Batch' }
 if ($D4Batch -and !$SmoothJacobi) { throw 'D4Batch requires focused SmoothJacobi pair' }
@@ -90,6 +92,7 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_FAULT_T1538'] = $(if ($Name -eq 'FAULT') {'after_install'} else {''})
     $f['T1539_RECOVERY_CAMPAIGN'] = $(if ($Name -eq 'RECOVERY_FATAL') {'1'} elseif ($Name -eq 'RECOVERY_CONTROL') {'control'} else {'0'})
+    $f['BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE'] = $(if ($RecoveryEvaluator -and $Name -eq 'RECOVERY_CONTROL') {'1'} else {'0'})
     $f['T1539_RECOVERY_CONTROL_CASE'] = ''
     if ($Name -eq 'RECOVERY_CONTROL') {
         $case = (Get-Content -LiteralPath (Join-Path $reports 'RECOVERY_FATAL\recovery_fixture.json') -Raw | ConvertFrom-Json).case
@@ -167,7 +170,12 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             default {'T15_FOLLOWUP_COMPLETE'}
         }
         if ($Name -eq 'RECOVERY_FATAL') { $marker = 'RECOVERY_FATAL_COMPLETE' }
-        if ($Name -eq 'RECOVERY_CONTROL') { $marker = 'RECOVERY_CONTROL_COMPLETE' }
+        if ($Name -eq 'RECOVERY_CONTROL') {
+            $marker = 'RECOVERY_CONTROL_COMPLETE'
+            if ($RecoveryEvaluator -and (!$log -or !$log.Contains('RECOVERY_EVALUATOR_TEMPLATE_COMPLETE'))) {
+                throw 'Missing clean recovery evaluator template'
+            }
+        }
         if (!$log -or !$log.Contains($marker)) { throw "Missing $marker" }
         if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
             $smooth = [regex]::Match($log, '(?s)T15_FOLLOWUP_CASE_BEGIN J07A\b.*?T15_FOLLOWUP_CASE_END J07A\b')
@@ -299,6 +307,56 @@ try {
     Invoke-Comparator 'audit04_gate' @('--audit04','--raw',('"' + $raw + '"'),
         '--reports',('"' + $reports + '"'),'--output',
         ('"' + (Join-Path $reports 'AUDIT04_VALIDATION.json') + '"')) 'AUDIT04_VALIDATION_COMPLETE'
+    if ($RecoveryEvaluator) {
+        $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
+        if ($gate.phases.RECOVERY_FATAL.result -ne 'PASS_DIAGNOSTIC' -or
+            $gate.phases.RECOVERY_FATAL.detached_replay.result -ne 'PASS_DETACHED_REPLAY') {
+            $status['RECOVERY_EVALUATOR'] = @{status='BLOCKED';reason='Detached recovery gate not passed'}
+            throw 'Cannot run evaluator on unverified detached recovery'
+        }
+        Assert-Identity
+        $dir = Join-Path $reports 'RECOVERY_EVALUATOR'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $template = Join-Path $raw 'RECOVERY_CONTROL\recovery-template.blend'
+        $templateHash = (Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash
+        $driver = Join-Path $tests 't1539_recovery_evaluator_native.py'
+        $flags = New-Flags 'RECOVERY_EVALUATOR' 'coverage' 'OFF' $true $true '' '' ''
+        $flags['BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE'] = '1'
+        $flags['T1539_RECOVERY_EVALUATOR_CAMPAIGN'] = $reports
+        $flags['T1539_RECOVERY_EVALUATOR_RAW'] = $raw
+        $flags['BLENDER_MULTIRES_GEOMETRY_PROBE_T151'] = '0'
+        $flags | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir 'flags.json')
+        $status['RECOVERY_EVALUATOR'] = @{status='STARTED';input_sha256=$templateHash;driver_sha256=(Get-FileHash -LiteralPath $driver -Algorithm SHA256).Hash}
+        try {
+            Set-Flags $flags {
+                $cmd = @('--factory-startup',('--threads'),'0',('"' + $template + '"'),
+                         '--python-exit-code','1','--python',('"' + $driver + '"'))
+                $p = Start-Process -FilePath $exe -ArgumentList $cmd -Wait -PassThru `
+                    -RedirectStandardOutput (Join-Path $dir 'dense.stdout.log') `
+                    -RedirectStandardError (Join-Path $dir 'dense.stderr.log')
+                if ($p.ExitCode -ne 0) { throw "Recovery evaluator native exit $($p.ExitCode)" }
+            }
+            $log = Get-Content -LiteralPath (Join-Path $dir 'dense.stdout.log') -Raw
+            $result = Get-Content -LiteralPath (Join-Path $dir 'evaluator.json') -Raw | ConvertFrom-Json
+            if (!$log.Contains('T1539_RECOVERY_EVALUATOR_COMPLETE') -or
+                $result.result -ne 'PASS_FRESH_EVALUATOR' -or
+                !$ExpectedCommit.StartsWith($result.build_hash) -or
+                $result.candidate_sha256 -ne $gate.phases.RECOVERY_FATAL.detached_replay.candidate_sha256) {
+                throw 'Recovery evaluator result missing or wrong identity'
+            }
+            $status['RECOVERY_EVALUATOR'].status = 'COMPLETED'
+        } catch {
+            $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
+            $status['RECOVERY_EVALUATOR'].error = $_.ToString()
+            throw
+        } finally {
+            if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -ne $templateHash) {
+                $status['RECOVERY_EVALUATOR'].status = 'FAILED_OR_PARTIAL'
+                throw 'Recovery evaluator template was modified'
+            }
+        }
+        Assert-Identity
+    }
 } catch {
     ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
         $_.Exception.ToString() + "`nScript stack:`n" + $_.ScriptStackTrace |

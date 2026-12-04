@@ -7,6 +7,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit03_surface_compare import compare
 
 
@@ -23,7 +24,13 @@ def run():
         if os.environ.get("BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE") != "1":
             raise RuntimeError("Explicit disposable evaluator fixture required")
         root = Path(os.environ["T1539_RECOVERY_EVALUATOR_CAMPAIGN"]).resolve()
-        gate = json.loads((root/"reports/AUDIT04_VALIDATION.json").read_text(encoding="utf-8-sig"))
+        identity = json.loads((root/"identity.json").read_text(encoding="utf-8-sig"))
+        build = bpy.app.build_hash.decode("ascii")
+        if identity["source_head"] != identity["binary_source_head"] or not identity["source_head"].startswith(build):
+            raise RuntimeError("Evaluator binary identity mismatch")
+        if sha(bpy.app.binary_path).lower() != identity["binary_sha256"].lower():
+            raise RuntimeError("Evaluator executable differs from campaign")
+        gate = json.loads((root/"AUDIT04_VALIDATION.json").read_text(encoding="utf-8-sig"))
         recovery = gate["phases"]["RECOVERY_FATAL"]
         replay = recovery["detached_replay"]
         if recovery["result"] != "PASS_DIAGNOSTIC" or replay["result"] != "PASS_DETACHED_REPLAY":
@@ -31,7 +38,11 @@ def run():
         raw = Path(os.environ["T1539_RECOVERY_EVALUATOR_RAW"]).resolve()
         template = raw/"RECOVERY_CONTROL/recovery-template.blend"
         candidate = raw/"RECOVERY_FATAL/detached-replay/candidate.mdm"
-        if Path(bpy.data.filepath).resolve() != template or sha(candidate) != replay["candidate_sha256"]:
+        metadata = json.loads((root/"RECOVERY_CONTROL/recovery_template.json").read_text(encoding="utf-8"))
+        if (Path(bpy.data.filepath).resolve() != template or sha(candidate) != replay["candidate_sha256"]
+                or sha(template) != metadata["sha256"] or metadata["build_hash"] != build
+                or bpy.context.active_object is None
+                or bpy.context.active_object.name != metadata["object"]):
             raise RuntimeError("Template or candidate identity mismatch")
         if bpy.context.mode != "OBJECT":
             if bpy.ops.object.mode_set(mode="OBJECT") != {"FINISHED"}:
@@ -52,7 +63,9 @@ def run():
                   "candidate_sha256":sha(candidate), "visibility_scope":"not_evaluated",
                   "native_owner_replaced":False,"recovery_authorized":False,
                   "production_authority":False}
-        (out/"evaluator.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        report["template_sha256"] = sha(template)
+        (root/"RECOVERY_EVALUATOR/evaluator.json").write_text(
+            json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("T1539_RECOVERY_EVALUATOR_COMPLETE",flush=True)
         sys.stdout.flush()
         sys.stderr.flush()

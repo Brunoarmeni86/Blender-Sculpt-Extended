@@ -1218,6 +1218,17 @@ def main():
                                            check_existing=False), "recovery clean template")
                                 fingerprint("recovery_template_saved")
                                 equal(after, snapshot("RECOVERY_TEMPLATE_SAVED"), keys)
+                                import hashlib
+                                digest = hashlib.sha256()
+                                with template.open("rb") as stream:
+                                    for chunk in iter(lambda: stream.read(1024*1024), b""):
+                                        digest.update(chunk)
+                                (out/"recovery_template.json").write_text(json.dumps({
+                                    "sha256":digest.hexdigest(),
+                                    "build_hash":bpy.app.build_hash.decode("ascii"),
+                                    "object":bpy.context.active_object.name,
+                                    "case":label, "production_authority":False
+                                },indent=2),encoding="utf-8")
                                 print("RECOVERY_EVALUATOR_TEMPLATE_COMPLETE", str(template), flush=True)
                             print("RECOVERY_CONTROL_COMPLETE", label, flush=True)
                             sys.stderr.flush()
