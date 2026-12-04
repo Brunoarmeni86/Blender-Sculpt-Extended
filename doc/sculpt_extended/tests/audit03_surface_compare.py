@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """AUDIT03 exact sampled CCG comparisons. No tolerance implies release authority."""
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -18,6 +19,21 @@ BUDGET=512*1024*1024
 def require(ok, msg):
     if not ok:
         raise ValueError(msg)
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def require_save_reconstruction(drift):
+    # Existing fixture-specific save bound, not a production tolerance.
+    require(drift.get("exact_protection") is True and
+            drift.get("nonfinite_samples") == 0 and
+            drift.get("protected_changed") == 0 and
+            0 <= drift.get("max_distance", float("inf")) <= 1e-8,
+            "save reconstruction exceeds fixture diagnostic bound")
 
 def load_surface(path):
     with path.open("rb") as f:
@@ -311,9 +327,8 @@ def audit04_gate(raw,reports):
                     drift=numeric["comparisons"]["save_"+suffix]
                     # Fixture-specific conservative diagnostic bound, not a
                     # general geometry tolerance. Persistent hashes stay exact.
-                    require(drift["status"]=="MEASURED" and drift["exact_protection"] and
-                            drift["nonfinite_samples"]==0 and drift["max_distance"]<=1e-8,
-                            "save reconstruction exceeds fixture diagnostic bound")
+                    require(drift["status"]=="MEASURED","save reconstruction missing")
+                    require_save_reconstruction(drift)
                     exact(numeric["comparisons"]["reopen_"+suffix])
                 require(states[0]==states[1],"persistent OFF/VERIFY mismatch")
                 for label in ("BEFORE_SAVE","AFTER_SAVE"):
@@ -414,6 +429,28 @@ def audit04_gate(raw,reports):
                             "retained_face_sets_grid_hashes","retained_face_sets_present",
                             "mask_hash","protection_hash","hidden_samples"):
                     require(fatal_hr[key]==control_hr[key],"recovery control channel mismatch "+key)
+                control_dir=reports/"RECOVERY_CONTROL"
+                control_raw=raw/"RECOVERY_CONTROL"
+                flags=json.loads((control_dir/"flags.json").read_text(encoding="utf-8-sig"))
+                template_check=None
+                if flags.get("BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE") == "1":
+                    require(sum("RECOVERY_EVALUATOR_TEMPLATE_COMPLETE" in l for l in control)==1,
+                            "missing/duplicate recovery template completion")
+                    meta=json.loads((control_dir/"recovery_template.json").read_text(encoding="utf-8"))
+                    require(meta["case"]==case and
+                            identity["source_head"].startswith(meta["build_hash"]) and
+                            meta["production_authority"] is False and
+                            file_sha256(control_raw/"recovery-template.blend")==meta["sha256"],
+                            "recovery template identity mismatch")
+                    saved=audit04_fingerprint(control,"recovery_template_saved")
+                    require(saved=={k:v for k,v in expected.items() if k!="surface_hash"},
+                            "recovery template persistent fingerprint changed")
+                    require(file_sha256(control_raw/"MASTER_CONTROL_AFTER.mdm")==
+                            file_sha256(control_raw/"MASTER_TEMPLATE_SAVED.mdm"),
+                            "recovery template master bytes changed")
+                    template_check=compare(control_raw/"RECOVERY_CONTROL_SURFACE.mrgeo",
+                                           control_raw/"RECOVERY_TEMPLATE_SAVED_SURFACE.mrgeo")
+                    require_save_reconstruction(template_check)
                 from replay_t1539_recovery import replay
                 detached=replay(root/"recovery-evidence/evidence.bser",
                     raw/"RECOVERY_FATAL"/(case+"_MASTER_BEFORE.mdm"),
@@ -424,6 +461,7 @@ def audit04_gate(raw,reports):
                 report["phases"]["RECOVERY_FATAL"]={"result":"PASS_DIAGNOSTIC",
                     "evidence":evidence,"fingerprint":baseline,
                     "detached_replay":detached,"exact_surface_control":surface,
+                    "template_save_reconstruction":template_check,
                     "protected_channel_fingerprints_match":True,"recovery_authorized":False}
             elif module=="undofault":
                 report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
@@ -470,6 +508,16 @@ class TestSurface(unittest.TestCase):
             self.assertTrue(r["exact_protection"])
             self.assertAlmostEqual(r["max_distance"],0.001)
             self.assertTrue(compare(a,a)["exact_geometry"])
+    def test_save_reconstruction_bound(self):
+        valid=dict(exact_protection=True,nonfinite_samples=0,protected_changed=0,max_distance=1.862645149230957e-9)
+        require_save_reconstruction(valid)
+        for key,value in (("exact_protection",False),("nonfinite_samples",1),
+                          ("protected_changed",1),("max_distance",1e-7),
+                          ("max_distance",float("nan")),("max_distance",-1)):
+            with self.assertRaises(ValueError):
+                require_save_reconstruction(dict(valid, **{key:value}))
+        with self.assertRaises(ValueError):
+            require_save_reconstruction({})
     def test_audit04_rollback(self):
         rows=["[T1539_COVERAGE_AUDIT] result=MATCH"]*2+[
             "[T1538_PUBLICATION] result=2 rebound=0 injected=1 restored=1",

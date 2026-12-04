@@ -294,11 +294,17 @@ try {
                 Set-Flags @{'T1539_AUDIT08_CCG_FIXTURE'='1';'BLENDER_T1539_CCG_BUILD_FAULT'=$case} {
                     $args = @('--factory-startup','--python-exit-code','1','--python',('"' + $ccgProbe + '"'))
                     $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                    # Retain the process handle before a timed wait.
+                    $null = $p.Handle
                     if (!$p.WaitForExit(120000)) {
                         $p.Kill()
                         throw 'CCG fixture exceeded 120 seconds'
                     }
-                    if ($p.ExitCode -ne 0) { throw "CCG fixture native exit $($p.ExitCode)" }
+                    $p.WaitForExit()
+                    $exitCode = $p.ExitCode
+                    if ($null -eq $exitCode -or $exitCode -ne 0) {
+                        throw "CCG fixture native exit unavailable or nonzero: $exitCode"
+                    }
                 }
                 $out = Get-Content -LiteralPath $stdout -Raw
                 $err = Get-Content -LiteralPath $stderr -Raw

@@ -1217,7 +1217,12 @@ def main():
                                 finished(bpy.ops.wm.save_as_mainfile(filepath=str(template),copy=True,
                                            check_existing=False), "recovery clean template")
                                 fingerprint("recovery_template_saved")
-                                equal(after, snapshot("RECOVERY_TEMPLATE_SAVED"), keys)
+                                saved = snapshot("RECOVERY_TEMPLATE_SAVED")
+                                # Save can rebuild a clean CCG; persistent master
+                                # bytes and exact replay are separate oracles.
+                                audit03_dump("RECOVERY_TEMPLATE_SAVED_SURFACE")
+                                recovery_master("MASTER_TEMPLATE_SAVED")
+                                equal(after, saved, tuple(k for k in keys if k != "positions_hash"))
                                 import hashlib
                                 digest = hashlib.sha256()
                                 with template.open("rb") as stream:
