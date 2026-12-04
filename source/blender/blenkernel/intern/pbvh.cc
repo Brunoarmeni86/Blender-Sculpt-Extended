@@ -578,6 +578,28 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   store_bounds_orig(pbvh);
   memory_trace.mark("grid_indices_and_bounds");
 
+  /* Build only for explicit A/B until native partition-lifetime validation.
+   * Reject duplicate, missing and out-of-range grid ownership. */
+  const char *index_env = std::getenv("BLENDER_SHAPEKEY_PBVH_INDEX");
+  if (index_env && index_env[0] == '1') {
+    Array<int> inverse(subdiv_ccg.grids_num, -1);
+    bool valid = true;
+    int seen = 0;
+    for (int node : nodes.index_range()) {
+      for (int grid : nodes[node].grids()) {
+        if (grid < 0 || grid >= inverse.size() || inverse[grid] != -1) {
+          valid = false;
+          continue;
+        }
+        inverse[grid] = node;
+        ++seen;
+      }
+    }
+    if (valid && seen == inverse.size()) {
+      pbvh.grid_to_node_ = std::move(inverse);
+    }
+  }
+
   const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
   if (!grid_hidden.is_empty()) {
     threading::parallel_for(nodes.index_range(), 8, [&](const IndexRange range) {

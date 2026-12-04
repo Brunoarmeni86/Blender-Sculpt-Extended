@@ -329,6 +329,12 @@ bool displacement_matches_native_publication(const Displacement *displacement,
                                               const Mesh &mesh,
                                               const MultiresModifierData &mmd);
 void displacement_free_prepared(Displacement *displacement);
+/** Read-only Shape Key fast-path check. Caller owns the current Subdiv and
+ * mesh/modifier lifetime and has already verified topology compatibility. */
+bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
+                                            const Mesh &mesh,
+                                            const MultiresModifierData &mmd,
+                                            const float4x4 &texture_matrix);
 
 /** \} */
 

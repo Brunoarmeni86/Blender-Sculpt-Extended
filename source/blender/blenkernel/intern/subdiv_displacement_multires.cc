@@ -580,6 +580,76 @@ bool displacement_matches_native_publication(const Displacement *displacement,
          data.faces.size() == mesh.faces_num;
 }
 
+bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
+                                            const Mesh &mesh,
+                                            const MultiresModifierData &mmd,
+                                            const float4x4 &texture_matrix)
+{
+  const Displacement *displacement = subdiv.displacement_evaluator;
+  if (!displacement || displacement->eval_displacement != eval_displacement ||
+      !displacement->user_data || mmd.totlvl <= 0 || mmd.totlvl > 13 ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS))
+  {
+    return false;
+  }
+  const auto &data = *static_cast<const MultiresDisplacementData *>(displacement->user_data);
+  const OffsetIndices faces = mesh.faces();
+  const Span<int> offsets = subdiv.cache_.face_ptex_offset;
+  if (!data.is_initialized || data.borrowed_native_shadow || data.subdiv != &subdiv ||
+      data.mesh != &mesh || data.mmd != &mmd ||
+      data.grid_size != grid_size_from_level(mmd.totlvl) ||
+      !data.mdisps || data.mdisps != CustomData_get_layer(&mesh.corner_data, CD_MDISPS) ||
+      data.masks != CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) ||
+      data.faces.data().data() != faces.data().data() ||
+      data.faces.size() != faces.size() || offsets.size() != faces.size() + 1 ||
+      data.face_ptex_offset.data() != offsets.data() ||
+      data.face_ptex_offset.size() != offsets.size())
+  {
+    return false;
+  }
+  for (int col = 0; col < 4; ++col) {
+    for (int row = 0; row < 4; ++row) {
+      if (data.texture_matrix[col][row] != texture_matrix[col][row]) {
+        return false;
+      }
+    }
+  }
+  /* Compare owned PTEX mapping to current layout; do not dereference an old
+   * layer pointer or a borrowed face/offset array to validate its lifetime. */
+  int cursor = 0;
+  for (int face : faces.index_range()) {
+    if (offsets[face] != cursor) {
+      return false;
+    }
+    const int count = faces[face].size() == 4 ? 1 : faces[face].size();
+    for (int corner = 0; corner < count; ++corner) {
+      if (cursor >= data.ptex_face_corner.size() ||
+          data.ptex_face_corner[cursor].face_index != face ||
+          data.ptex_face_corner[cursor].corner != corner)
+      {
+        return false;
+      }
+      ++cursor;
+    }
+  }
+  if (cursor != data.ptex_face_corner.size() || offsets.last() != cursor) {
+    return false;
+  }
+  int sampled = 0;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if ((layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) == 0 || !std::isfinite(layer.strength) ||
+        std::abs(layer.strength) < 1e-6f || layer.disps == nullptr || layer.level <= 0)
+    {
+      continue;
+    }
+    if (sampled >= data.sampled_layers.size() || data.sampled_layers[sampled] != &layer) {
+      return false;
+    }
+    ++sampled;
+  }
+  return sampled == data.sampled_layers.size();
+}
+
 void displacement_free_prepared(Displacement *displacement)
 {
   if (displacement) {

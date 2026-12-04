@@ -249,6 +249,9 @@ class Tree {
 
   /** Memory backing for #Node::prim_indices. Without an inline buffer to make #Tree movable. */
   Array<int, 0> prim_indices_;
+  /** Optional inverse index built with the Grids tree's primitive partition.
+   * Contains no borrowed pointers; valid only for this exact partition. */
+  Array<int> grid_to_node_;
 
   /**
    * If true, the bounds for the corresponding node index is out of date.
@@ -314,6 +317,7 @@ class Tree {
   template<typename NodeT> MutableSpan<NodeT> nodes();
 
   Type type() const;
+  Span<int> grid_to_node_index() const { return grid_to_node_; }
 
   /**
    * Mark data based on positions for specific BVH nodes dirty. In particular: bounds, normals,

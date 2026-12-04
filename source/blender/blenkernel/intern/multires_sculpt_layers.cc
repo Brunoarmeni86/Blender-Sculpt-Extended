@@ -5287,18 +5287,51 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   const Span<bke::pbvh::GridsNode> nodes = pbvh->nodes<bke::pbvh::GridsNode>();
   IndexMaskMemory node_memory;
-  const IndexMask changed_nodes = IndexMask::from_predicate(
-      nodes.index_range(),
-      node_memory,
-      [&](const int node_i) {
-        for (const int grid : nodes[node_i].grids()) {
-          if (dirty_grids.contains(grid)) {
-            return true;
+  Vector<int> indexed_nodes;
+  const Span<int> inverse = pbvh->grid_to_node_index();
+  bool use_index = !inverse.is_empty() && inverse.size() == ccg->grids_num;
+  if (use_index) {
+    for (int grid : dirty_grids) {
+      if (grid < 0 || grid >= inverse.size() || inverse[grid] < 0 ||
+          inverse[grid] >= nodes.size())
+      {
+        use_index = false;
+        break;
+      }
+      indexed_nodes.append(inverse[grid]);
+    }
+    std::sort(indexed_nodes.begin(), indexed_nodes.end());
+    indexed_nodes.resize(std::unique(indexed_nodes.begin(), indexed_nodes.end()) -
+                         indexed_nodes.begin());
+  }
+  const auto scan_nodes = [&]() {
+    return IndexMask::from_predicate(
+        nodes.index_range(),
+        node_memory,
+        [&](const int node_i) {
+          for (const int grid : nodes[node_i].grids()) {
+            if (dirty_grids.contains(grid)) {
+              return true;
+            }
           }
-        }
+          return false;
+        },
+        exec_mode::grain_size(1));
+  };
+  const IndexMask changed_nodes = use_index ?
+      IndexMask::from_indices(indexed_nodes.as_span(), node_memory) : scan_nodes();
+  const char *verify_index = BLI_getenv("BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY");
+  if (use_index && verify_index && verify_index[0] == '1') {
+    const IndexMask scanned = scan_nodes();
+    if (scanned.size() != changed_nodes.size()) {
+      return false;
+    }
+    for (const int64_t i : scanned.index_range()) {
+      if (scanned[i] != changed_nodes[i]) {
         return false;
-      },
-      exec_mode::grain_size(1));
+      }
+    }
+  }
   if (changed_nodes.is_empty()) {
     return false;
   }
@@ -5416,14 +5449,23 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 #endif
   });
   const double attach_start = BLI_time_now_seconds();
-  subdiv->displacement_evaluator = nullptr;
-  displacement_replaced = true;
-  bke::subdiv::displacement_attach_from_multires(
-      subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, object));
-  if (!subdiv->displacement_evaluator) {
-    return false;
+  const float4x4 texture_matrix = multires_texture_mapping_matrix(*mmd, object);
+  const char *binding_env = BLI_getenv("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT");
+  const bool reuse_binding = binding_env && binding_env[0] == '1' &&
+                             bke::subdiv::displacement_matches_shape_key_binding(
+                                 *subdiv, *mesh, *mmd, texture_matrix);
+  if (!reuse_binding) {
+    subdiv->displacement_evaluator = nullptr;
+    displacement_replaced = true;
+    bke::subdiv::displacement_attach_from_multires(subdiv, mesh, mmd, texture_matrix);
+    if (!subdiv->displacement_evaluator) {
+      return false;
+    }
+    bke::subdiv::eval_init_displacement(subdiv);
   }
-  bke::subdiv::eval_init_displacement(subdiv);
+  if (shape_key_local_trace_enabled()) {
+    std::printf("[SHAPEKEY_DISPLACEMENT] mode=%s\n", reuse_binding ? "REUSE" : "PREPARE");
+  }
   const double attach_ms = (BLI_time_now_seconds() - attach_start) * 1000.0;
 
   /* Prepare independent numeric buffers, reusing the inactive evaluator

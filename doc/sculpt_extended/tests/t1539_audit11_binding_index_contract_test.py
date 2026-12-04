@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Source integration gates for experimental binding and inverse index."""
+from pathlib import Path
+import unittest
+ROOT = Path("source/blender/blenkernel")
+def read(p): return (ROOT / p).read_text()
+class Contract(unittest.TestCase):
+    def test_binding_guard(self):
+        src = read("intern/subdiv_displacement_multires.cc").split("bool displacement_matches_shape_key_binding(", 1)[1].split("void displacement_free_prepared(", 1)[0]
+        for marker in ("data.is_initialized", "data.borrowed_native_shadow", "data.subdiv != &subdiv",
+                       "data.mesh != &mesh", "data.mmd != &mmd", "data.mdisps !=",
+                       "data.masks !=", "data.faces.data().data()", "data.face_ptex_offset.data()",
+                       "data.texture_matrix[col][row]", "offsets[face] != cursor",
+                       "data.ptex_face_corner[cursor].face_index != face",
+                       "data.sampled_layers[sampled] != &layer", "sampled == data.sampled_layers.size()"):
+            self.assertIn(marker, src)
+        self.assertNotIn("data.sampled_layers[sampled]->", src)
+        shape = read("intern/multires_sculpt_layers.cc").split("bool shape_key_fast_update(", 1)[1]
+        self.assertLess(shape.index("displacement_matches_shape_key_binding("), shape.index("if (!reuse_binding)"))
+        self.assertLess(shape.index("if (!reuse_binding)"), shape.index("displacement_replaced = true;"))
+    def test_tree_index(self):
+        build = read("intern/pbvh.cc").split("Tree Tree::from_grids(", 1)[1].split("Tree::Tree(", 1)[0]
+        for marker in ("inverse[grid] != -1", "valid && seen == inverse.size()", "pbvh.grid_to_node_ ="):
+            self.assertIn(marker, build)
+        shape = read("intern/multires_sculpt_layers.cc").split("bool shape_key_fast_update(", 1)[1]
+        for marker in ("grid_to_node_index()", "IndexMask::from_indices(indexed_nodes.as_span()", "scan_nodes()", 
+                       "scanned[i] != changed_nodes[i]", "if (!covered_grids[grid])"):
+            self.assertIn(marker, shape)
+        self.assertLess(shape.index("if (!covered_grids[grid])"), shape.index("const double cage_start"))
+if __name__ == "__main__": unittest.main()
