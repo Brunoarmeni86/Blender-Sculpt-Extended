@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <cstdint>
+#include <limits>
 #include <memory>
 
 namespace blender::bke::multires_journal {
@@ -24,17 +26,36 @@ inline bool native_lifetime_probe_enabled()
   return enabled;
 }
 
+/* Runtime instance identities: no wrap, reuse or pointer-derived identity.
+ * Separate from the original-owner ledger. Zero means unavailable/exhausted. */
+inline uint64_t allocate_lifetime_generation(std::atomic<uint64_t> &next)
+{
+  uint64_t n = next.load(std::memory_order_relaxed);
+  while (n && n != std::numeric_limits<uint64_t>::max()) {
+    if (next.compare_exchange_weak(n, n + 1, std::memory_order_relaxed)) {
+      return n;
+    }
+  }
+  return 0;
+}
+inline std::atomic<uint64_t> next_lifetime_generation{1};
+
 class LifetimeWitness {
  public:
   struct State {
+    const uint64_t generation;
     std::atomic<bool> alive{true};
+    explicit State(uint64_t id) : generation(id) {}
   };
 
  private:
   const std::shared_ptr<State> state_;
 
  public:
-  explicit LifetimeWitness(bool enabled) : state_(enabled ? std::make_shared<State>() : nullptr)
+  explicit LifetimeWitness(bool enabled)
+      : state_(enabled ? std::make_shared<State>(
+                             allocate_lifetime_generation(next_lifetime_generation)) :
+                         nullptr)
   {}
   LifetimeWitness(const LifetimeWitness &) = delete;
   LifetimeWitness &operator=(const LifetimeWitness &) = delete;
@@ -71,7 +92,14 @@ class BorrowedLifetime {
       return false;
     }
     const auto state = state_.lock();
-    return state && state->alive.load(std::memory_order_acquire);
+    return state && state->generation && state->alive.load(std::memory_order_acquire);
+  }
+
+  /* An observation, not a lease on the underlying CCG allocation. */
+  uint64_t generation() const
+  {
+    const auto state = state_.lock();
+    return state && state->alive.load(std::memory_order_acquire) ? state->generation : 0;
   }
 
   bool same_instance(const void *address, const LifetimeWitness &witness) const

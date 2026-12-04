@@ -636,6 +636,10 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
   }
   const Mesh &mesh = *id_cast<const Mesh *>(object->data);
   const SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
+  if (ss && ccg && !ss->multires_ccg_view_valid()) {
+    BKE_report(op->reports, RPT_ERROR, "Multires fingerprint refused: stale CCG instance");
+    return OPERATOR_CANCELLED;
+  }
   char recovered_path[1024], reference_path[1024], candidate_path[1024];
   RNA_string_get(op->ptr, "recovery_evaluator_input", recovered_path);
   RNA_string_get(op->ptr, "recovery_evaluator_reference", reference_path);
@@ -867,6 +871,16 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
                                       mask_live.invalid + visibility_base.invalid +
                                       visibility_master.invalid + layer_invalid),
       (BLI_time_now_seconds() - start) * 1000.0);
+  if (ss && bke::multires_journal::native_lifetime_probe_enabled()) {
+    std::printf("[T1539_VIEW_GENERATIONS] {\"label\":");
+    multires_audit_json_string(label);
+    std::printf(",\"owner_epoch\":%llu,\"view_epoch\":%llu,\"ccg_instance\":%llu,"
+                "\"pbvh_ccg_instance\":%llu,\"authority\":0}\n",
+                static_cast<unsigned long long>(ss->multires_owner.epoch()),
+                static_cast<unsigned long long>(ss->multires_owner.view()),
+                static_cast<unsigned long long>(ss->multires_ccg_lifetime.generation()),
+                static_cast<unsigned long long>(ss->multires_pbvh_ccg_lifetime.generation()));
+  }
   std::fflush(stdout);
   BKE_report(op->reports, RPT_INFO, "Read-only Multires fingerprints written to the launch log");
   return OPERATOR_FINISHED;
