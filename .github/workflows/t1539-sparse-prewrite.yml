@@ -5,6 +5,7 @@ on:
       - audit/t1539-sparse-prewrite
       - audit/t1539-d3-fix01-smooth
       - audit/t1539-d4-batch
+      - audit/t1539-recovery-screening
   workflow_dispatch:
 permissions:
   contents: read

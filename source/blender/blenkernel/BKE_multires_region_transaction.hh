@@ -164,12 +164,26 @@ class RegionTransaction {
     const auto &ids = payload_.grids();
     const size_t area = bytes_ / sizeof(GridTriple);
     for (size_t i = 0; i < ids.size(); ++i) {
-      GridTriple *dst = destination(ids[i]);
-      if (!dst || dst != expected_[i] ||
-          std::memcmp(dst, old_.get() + i * area, bytes_) != 0) {
+      GridTriple *dst = nullptr;
+      try {
+        dst = destination(ids[i]);
+      }
+      catch (...) {
+        /* No transaction stores have happened yet. */
+        return RegionCommitResult::Refused;
+      }
+      if (!dst || dst != expected_[i]) {
         return RegionCommitResult::Refused;
       }
       destinations_[i] = dst;
+    }
+    /* Resolve all destinations before comparing original bytes. A later
+     * lookup must not silently invalidate an earlier byte comparison.
+     * Caller still guarantees storage lifetime and quiescence. */
+    for (size_t i = 0; i < ids.size(); ++i) {
+      if (std::memcmp(destinations_[i], old_.get() + i * area, bytes_) != 0) {
+        return RegionCommitResult::Refused;
+      }
     }
     size_t written = 0;
     bool ok = true;
@@ -192,7 +206,13 @@ class RegionTransaction {
     bool external_started = false;
     const auto same_destinations = [&]() {
       for (size_t i = 0; i < ids.size(); ++i) {
-        if (destination(ids[i]) != destinations_[i]) {
+        try {
+          if (destination(ids[i]) != destinations_[i]) {
+            return false;
+          }
+        }
+        catch (...) {
+          /* Called only after byte publication; unknown binding is fatal. */
           return false;
         }
       }
@@ -201,7 +221,15 @@ class RegionTransaction {
     if constexpr (External) {
       if (ok) {
         external_started = true;
-        ok = publish();
+        try {
+          ok = publish();
+        }
+        catch (...) {
+          /* Callback contract was violated after the first native store.
+           * Do not assume it is safe to restore or fall back. Retain the
+           * originals/candidate and let the caller quarantine the owner. */
+          return fatal();
+        }
         /* Re-resolve before dereferencing any saved pointer: a callback
          * violating the pinned-storage contract is a fatal refusal, never
          * a rollback through a stale address. */
@@ -226,7 +254,13 @@ class RegionTransaction {
     }
     if constexpr (External) {
       if (external_started) {
-        const bool restored = restore();
+        bool restored = false;
+        try {
+          restored = restore();
+        }
+        catch (...) {
+          return fatal();
+        }
         if (!same_destinations() || !restored) {
           return fatal();
         }

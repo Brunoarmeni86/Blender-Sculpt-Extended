@@ -3603,8 +3603,9 @@ struct T1533CStorageAudit {
   void capture(const Mesh &mesh, const SubdivCCG &ccg, bool has_stage)
   {
     const char *sharing_env = BLI_getenv("BLENDER_MULTIRES_REGION_SHARING_T1533C");
-    const char *numeric_env = BLI_getenv("BLENDER_MULTIRES_REGION_NUMERIC_T1533C");
+    /* BLI_getenv reuses a static buffer on MSVC. Consume before the next read. */
     const bool sharing = sharing_env && std::strcmp(sharing_env, "1") == 0;
+    const char *numeric_env = BLI_getenv("BLENDER_MULTIRES_REGION_NUMERIC_T1533C");
     const bool numeric = numeric_env && (std::strcmp(numeric_env, "1") == 0 ||
                                          std::strcmp(numeric_env, "2") == 0);
     if (!sharing && !numeric) {

@@ -237,5 +237,46 @@ int main()
     selection=select_recovery_fault(read,true);
     check(!selection.requested && !selection.fatal && !selection.rebind);
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=19");
+  {
+    Fixture f;
+    // A later destination lookup modifies a previously checked original.
+    // Refuse rather than overwrite it with an obsolete candidate.
+    const auto result=f.tx.commit([&](int g) {
+      if (g==0) f.grids[2][0][0]=42;
+      return f.destination(g);
+    });
+    check(result==RegionCommitResult::Refused);
+    check(f.grids[2][0][0]==42 && f.grids[0][0][0]==1);
+    check(!f.tx.take_fatal_evidence().valid());
+  }
+  {
+    Fixture f;
+    check(f.tx.commit([&](int g)->GridTriple* {
+      if (g==0) throw 1;
+      return f.destination(g);
+    })==RegionCommitResult::Refused);
+    check(f.unchanged());
+  }
+  {
+    Fixture f;
+    check(f.commit([&]()->bool { f.install(true); throw 1; },
+                   [&]{return f.restore(true);})==RegionCommitResult::Fatal);
+    check(f.restores==0 && f.tx.take_fatal_evidence().valid());
+  }
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},
+                   [&]()->bool { f.restore(true); throw 1; })==RegionCommitResult::Fatal);
+    check(f.unchanged() && f.tx.take_fatal_evidence().valid());
+  }
+  {
+    Fixture f;
+    check(f.tx.commit_with_publication([&](int g)->GridTriple* {
+      if (f.publishes) throw 1;
+      return f.destination(g);
+    },[&]{return f.install(true);},[&]{return f.restore(true);})==
+          RegionCommitResult::Fatal);
+    check(f.restores==0 && f.tx.take_fatal_evidence().valid());
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=24");
 }
