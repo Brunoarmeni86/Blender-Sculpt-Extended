@@ -891,74 +891,74 @@ def main():
                         raise RuntimeError(label + ": intended channel did not change")
                     history.append(after)
                 if audit09_case == "layer_refusal":
-                     if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
-                         raise RuntimeError("E2 refusal fixture requires owner/category oracles")
-                     if audit03 != "coverage":
-                         raise RuntimeError("E2 refusal fixture requires isolated coverage mode")
-                     obj = bpy.context.active_object
-                     mod = next(m for m in obj.modifiers if m.type == "MULTIRES")
-                     if len(mod.sculpt_layers):
-                         raise RuntimeError("E2 requires original layer-free disposable fixture")
-                     finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "E2 layer add")
-                     bpy.context.view_layer.update()
-                     mod.sculpt_layer_recording = True
-                     if not mod.sculpt_layer_recording or len(mod.sculpt_layers) != 1:
-                         raise RuntimeError("E2 could not establish recording layer")
-                     layer = mod.sculpt_layers[mod.active_sculpt_layer_index]
-                     if not layer.visible or not layer.strength:
-                         raise RuntimeError("E2 active layer not recordable")
-                     clean = snapshot("E2_CLEAN")
-                     fingerprint("e2_clean")
-                     timed("e2_dirty_stroke", lambda: shared_stroke(55, trace_label="E2_REFUSAL"))
-                     dirty = snapshot("E2_DIRTY")
-                     if dirty["positions_hash"] == clean["positions_hash"]:
-                         raise RuntimeError("E2 stroke did not change surface")
-                     fingerprint("e2_dirty")
-                     metadata = lambda: (bool(mod.sculpt_layer_recording), int(mod.sculpt_levels),
-                                         float(layer.strength), bool(layer.visible),
-                                         int(mod.active_sculpt_layer_index), len(mod.sculpt_layers))
-                     old = metadata()
-                     if not old[0] or old[1] != 7:
-                         raise RuntimeError("E2 recording/level changed before refusal")
-                     fault = "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04"
-                     if os.environ.get(fault) not in (None, "", "0"):
-                         raise RuntimeError("Unexpected prearmed refusal")
-                     for label, change in (
-                             ("weight", lambda: setattr(layer, "strength", old[2]*0.5)),
-                             ("visibility", lambda: setattr(layer, "visible", not old[3])),
-                             ("level", lambda: setattr(mod, "sculpt_levels", 0))):
-                         print("AUDIT09_E2_BEGIN", label, flush=True)
-                         os.environ[fault] = "1"
-                         try:
-                             change()
-                             # Exercise actual scheduled update, not merely setter readback.
-                             bpy.context.view_layer.update()
-                             if metadata() != old:
-                                 raise RuntimeError(label + ": refused metadata changed")
-                             after = snapshot("E2_REFUSED_" + label.upper())
-                             equal(dirty, after, keys + ("shared_owner_epoch", "shared_view_epoch"))
-                             fingerprint("e2_refused_" + label)
-                         finally:
-                             os.environ.pop(fault, None)
-                         print("AUDIT09_E2_END", label, flush=True)
-                     finished(bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"),
-                              "E2 retry native publication")
-                     fingerprint("e2_retry")
-                     after = snapshot("E2_RETRY")
-                     equal(dirty, after, tuple(k for k in keys if k != "layer_hash"))
-                     if after["layer_hash"] == clean["layer_hash"]:
-                         raise RuntimeError("E2 retry did not record layer payload")
-                     # No save/reopen here: the separately validated native logs
-                     # require pending=1 before/after each refusal and zero after retry.
-                     (out/"audit09_e2.json").write_text(json.dumps({
-                         "result": "CAPTURED", "build_hash": bpy.app.build_hash.decode("ascii"),
-                         "cases": ["weight", "visibility", "level"],
-                         "metadata_unchanged": True, "view_unchanged": True,
-                         "retry_surface_unchanged": True, "production_authority": False
-                     }, indent=2), encoding="utf-8")
-                     print("AUDIT09_E2_CAPTURE_COMPLETE", flush=True)
-                     return
-                 check_step("shared_geometry", lambda: shared_stroke(55, trace_label=(
+                    if not oracle or os.environ.get("BLENDER_MULTIRES_SHARED_AUDIT") != "1":
+                        raise RuntimeError("E2 refusal fixture requires owner/category oracles")
+                    if audit03 != "coverage":
+                        raise RuntimeError("E2 refusal fixture requires isolated coverage mode")
+                    obj = bpy.context.active_object
+                    mod = next(m for m in obj.modifiers if m.type == "MULTIRES")
+                    if len(mod.sculpt_layers):
+                        raise RuntimeError("E2 requires original layer-free disposable fixture")
+                    finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "E2 layer add")
+                    bpy.context.view_layer.update()
+                    mod.sculpt_layer_recording = True
+                    if not mod.sculpt_layer_recording or len(mod.sculpt_layers) != 1:
+                        raise RuntimeError("E2 could not establish recording layer")
+                    layer = mod.sculpt_layers[mod.active_sculpt_layer_index]
+                    if not layer.visible or not layer.strength:
+                        raise RuntimeError("E2 active layer not recordable")
+                    clean = snapshot("E2_CLEAN")
+                    fingerprint("e2_clean")
+                    timed("e2_dirty_stroke", lambda: shared_stroke(55, trace_label="E2_REFUSAL"))
+                    dirty = snapshot("E2_DIRTY")
+                    if dirty["positions_hash"] == clean["positions_hash"]:
+                        raise RuntimeError("E2 stroke did not change surface")
+                    fingerprint("e2_dirty")
+                    metadata = lambda: (bool(mod.sculpt_layer_recording), int(mod.sculpt_levels),
+                                        float(layer.strength), bool(layer.visible),
+                                        int(mod.active_sculpt_layer_index), len(mod.sculpt_layers))
+                    old = metadata()
+                    if not old[0] or old[1] != 7:
+                        raise RuntimeError("E2 recording/level changed before refusal")
+                    fault = "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04"
+                    if os.environ.get(fault) not in (None, "", "0"):
+                        raise RuntimeError("Unexpected prearmed refusal")
+                    for label, change in (
+                            ("weight", lambda: setattr(layer, "strength", old[2]*0.5)),
+                            ("visibility", lambda: setattr(layer, "visible", not old[3])),
+                            ("level", lambda: setattr(mod, "sculpt_levels", 0))):
+                        print("AUDIT09_E2_BEGIN", label, flush=True)
+                        os.environ[fault] = "1"
+                        try:
+                            change()
+                            # Exercise actual scheduled update, not merely setter readback.
+                            bpy.context.view_layer.update()
+                            if metadata() != old:
+                                raise RuntimeError(label + ": refused metadata changed")
+                            after = snapshot("E2_REFUSED_" + label.upper())
+                            equal(dirty, after, keys + ("shared_owner_epoch", "shared_view_epoch"))
+                            fingerprint("e2_refused_" + label)
+                        finally:
+                            os.environ.pop(fault, None)
+                        print("AUDIT09_E2_END", label, flush=True)
+                    finished(bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"),
+                             "E2 retry native publication")
+                    fingerprint("e2_retry")
+                    after = snapshot("E2_RETRY")
+                    equal(dirty, after, tuple(k for k in keys if k != "layer_hash"))
+                    if after["layer_hash"] == clean["layer_hash"]:
+                        raise RuntimeError("E2 retry did not record layer payload")
+                    # No save/reopen here: the separately validated native logs
+                    # require pending=1 before/after each refusal and zero after retry.
+                    (out/"audit09_e2.json").write_text(json.dumps({
+                        "result": "CAPTURED", "build_hash": bpy.app.build_hash.decode("ascii"),
+                        "cases": ["weight", "visibility", "level"],
+                        "metadata_unchanged": True, "view_unchanged": True,
+                        "retry_surface_unchanged": True, "production_authority": False
+                    }, indent=2), encoding="utf-8")
+                    print("AUDIT09_E2_CAPTURE_COMPLETE", flush=True)
+                    return
+                check_step("shared_geometry", lambda: shared_stroke(55, trace_label=(
                            "AUDIT03_SHARED_GEOMETRY" if audit03 else None)),
                            ("positions_hash",), ("positions_hash", "layer_hash"))
                 if audit03 == "undofault":
