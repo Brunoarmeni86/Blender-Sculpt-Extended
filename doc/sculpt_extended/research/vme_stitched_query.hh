@@ -4,6 +4,7 @@
  * CCG initialization sequence. No persistent writes or native leases.
  * Topology and raw evaluator must be immutable for the entire request. */
 #include "vme_raw_query.hh"
+#include <memory_resource>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -51,8 +52,37 @@ class StitchTopology {
 };
 struct Surface { Vec3 position,normal; float mask; };
 static_assert(sizeof(Surface)==28,"expected seven floats");
-struct StitchBudget { U64 max_raw_calls,max_cache_entries,max_output_bytes; };
-struct StitchResult { Status status; U64 raw_calls,cache_entries; std::vector<Surface> values; };
+struct StitchBudget {
+  U64 max_raw_calls,max_cache_entries,max_output_bytes;
+  U64 max_scratch_bytes=8*1024*1024;
+};
+struct StitchResult {
+  Status status; U64 raw_calls,cache_entries; std::vector<Surface> values;
+  U64 scratch_peak_bytes=0;
+};
+class ScratchLimit final : public std::bad_alloc {};
+// Charge all bytes requested by PMR map nodes AND bucket arrays, including
+// transient overlap during rehash. Does not charge upstream allocator padding,
+// object stack, output vector, native callback or topology descriptors.
+class ScratchResource final : public std::pmr::memory_resource {
+  U64 limit_,live_=0,peak_=0;
+  void *do_allocate(std::size_t bytes,std::size_t alignment) override {
+    if(bytes>limit_-live_)throw ScratchLimit{};
+    void *p=std::pmr::new_delete_resource()->allocate(bytes,alignment);
+    live_+=bytes;peak_=std::max(peak_,live_);return p;
+  }
+  void do_deallocate(void *p,std::size_t bytes,std::size_t alignment) override {
+    std::pmr::new_delete_resource()->deallocate(p,bytes,alignment);
+    live_-=bytes;
+  }
+  bool do_is_equal(const std::pmr::memory_resource &other)const noexcept override {
+    return this==&other;
+  }
+ public:
+  explicit ScratchResource(U64 limit):limit_(limit){}
+  U64 peak()const{return peak_;}
+  U64 live()const{return live_;}
+};
 
 inline bool finite(const Vec3 &v) {
   return std::all_of(v.begin(),v.end(),[](float f){return std::isfinite(f);});
@@ -87,9 +117,10 @@ class StitchRequest {
   Source &source_;
   QuadNormal &normal_;
   Cancel &cancel_;
-  std::unordered_map<U64,Raw> raw_;
-  std::unordered_map<U64,Vec3> cells_;
-  std::unordered_map<U64,Surface> base_;
+  ScratchResource scratch_; // must outlive all three maps
+  std::pmr::unordered_map<U64,Raw> raw_;
+  std::pmr::unordered_map<U64,Vec3> cells_;
+  std::pmr::unordered_map<U64,Surface> base_;
   U64 calls_=0;
   void live() {
     if (cancel_()) throw Status::cancelled;
@@ -185,8 +216,10 @@ class StitchRequest {
  public:
   StitchRequest(const Layout &l,const FaceMap &m,const StitchTopology &t,
                 Binding binding,StitchBudget budget,Source &source,QuadNormal &normal,Cancel &cancel)
-      :l_(l),m_(m),t_(t),binding_(binding),budget_(budget),source_(source),normal_(normal),cancel_(cancel) {}
+      :l_(l),m_(m),t_(t),binding_(binding),budget_(budget),source_(source),normal_(normal),cancel_(cancel),
+       scratch_(budget.max_scratch_bytes),raw_(&scratch_),cells_(&scratch_),base_(&scratch_) {}
   U64 calls() const {return calls_;}
+  U64 scratch_peak()const{return scratch_.peak();}
   U64 entries() const {return U64(raw_.size())+cells_.size()+base_.size();}
   Surface sample(Sample s) {
     live();index(s);
@@ -233,18 +266,25 @@ StitchResult query_stitched_tile(const Layout &l,const FaceMap &map,const Stitch
   U64 count,bytes;
   if (!mul(r->x1-r->x0+1,r->y1-r->y0+1,count) || !mul(count,sizeof(Surface),bytes) ||
       bytes>budget.max_output_bytes || count>std::vector<Surface>().max_size() ||
-      !budget.max_raw_calls || !budget.max_cache_entries) return {Status::budget,0,0,{}};
-  StitchRequest<Source,QuadNormal,Cancel> req(l,map,topo,expected,budget,source,normal,cancelled);
+      !budget.max_raw_calls || !budget.max_cache_entries || !budget.max_scratch_bytes)
+    return {Status::budget,0,0,{}};
   try {
-    req.finish();
-    std::vector<Surface> staged;staged.reserve(std::size_t(count));
-    for(unsigned y=r->y0;y<=r->y1;++y)
-      for(unsigned x=r->x0;x<=r->x1;++x) staged.push_back(req.sample({tile.grid,x,y}));
-    req.finish();
-    return {Status::ok,req.calls(),req.entries(),std::move(staged)};
+    StitchRequest<Source,QuadNormal,Cancel> req(l,map,topo,expected,budget,source,normal,cancelled);
+    try {
+      req.finish();
+      std::vector<Surface> staged;staged.reserve(std::size_t(count));
+      for(unsigned y=r->y0;y<=r->y1;++y)
+        for(unsigned x=r->x0;x<=r->x1;++x) staged.push_back(req.sample({tile.grid,x,y}));
+      req.finish();
+      return {Status::ok,req.calls(),req.entries(),std::move(staged),req.scratch_peak()};
+    }
+    catch(Status s) {return {s,req.calls(),req.entries(),{},req.scratch_peak()};}
+    catch(const ScratchLimit &) {return {Status::budget,req.calls(),req.entries(),{},req.scratch_peak()};}
+    catch(const std::bad_alloc &) {return {Status::allocation_failed,req.calls(),req.entries(),{},req.scratch_peak()};}
+    catch(const std::length_error &) {return {Status::allocation_failed,req.calls(),req.entries(),{},req.scratch_peak()};}
   }
-  catch(Status s) {return {s,req.calls(),req.entries(),{}};}
-  catch(const std::bad_alloc &) {return {Status::allocation_failed,req.calls(),req.entries(),{}};}
-  catch(const std::length_error &) {return {Status::allocation_failed,req.calls(),req.entries(),{}};}
+  catch(const ScratchLimit &) {return {Status::budget,0,0,{}};}
+  catch(const std::bad_alloc &) {return {Status::allocation_failed,0,0,{}};}
+  catch(const std::length_error &) {return {Status::allocation_failed,0,0,{}};}
 }
 } // namespace vme

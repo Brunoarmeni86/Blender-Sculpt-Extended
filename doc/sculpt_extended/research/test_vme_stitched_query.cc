@@ -162,8 +162,20 @@ int main(){
   auto r=query_stitched_tile(l,m,t,tile,s.id,{2000,5000,1089*28},s,quad_normal,never);
   assert(r.status==Status::ok && r.values.size()==1089 && r.raw_calls==1225);
   assert(r.cache_entries<=5000 && l.count()==405805056);
+  assert(r.scratch_peak_bytes>0 && r.scratch_peak_bytes<=8*1024*1024);
+  auto exact=query_stitched_tile(l,m,t,tile,s.id,{2000,5000,1089*28,r.scratch_peak_bytes},s,quad_normal,never);
+  assert(exact.status==Status::ok && exact.scratch_peak_bytes==r.scratch_peak_bytes);
+  for(std::size_t i=0;i<r.values.size();++i){auto a=pack(r.values[i]),b=pack(exact.values[i]);assert(std::memcmp(a.data(),b.data(),sizeof(a))==0);}
+  auto limited=query_stitched_tile(l,m,t,tile,s.id,{2000,5000,1089*28,r.scratch_peak_bytes-1},s,quad_normal,never);
+  assert(limited.status==Status::budget && limited.values.empty() && limited.scratch_peak_bytes<r.scratch_peak_bytes);
+  ScratchResource resource(256);
+  {std::pmr::vector<unsigned char> data(&resource);data.resize(128);assert(resource.live()>=128 && resource.peak()<=256);}
+  assert(resource.live()==0);
+  bool refused=false;try{(void)resource.allocate(257);}catch(const ScratchLimit &){refused=true;}
+  assert(refused && resource.live()==0);
   std::cout<<"VME_STITCH_L9_LOGICAL output="<<r.values.size()<<" raw="<<r.raw_calls
-           <<" cache_entries="<<r.cache_entries<<" bytes="<<r.values.size()*sizeof(Surface)<<" native=0\n";
+           <<" cache_entries="<<r.cache_entries<<" bytes="<<r.values.size()*sizeof(Surface)
+           <<" scratch_peak="<<r.scratch_peak_bytes<<" native=0\n";
   auto b=query_stitched_tile(l,m,t,tile,s.id,{10,5000,1089*28},s,quad_normal,never);
   assert(b.status==Status::budget && b.values.empty() && b.raw_calls==10);
   b=query_stitched_tile(l,m,t,tile,s.id,{2000,10,1089*28},s,quad_normal,never);
