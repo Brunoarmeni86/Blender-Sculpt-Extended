@@ -48,3 +48,32 @@ Source `4c95f39cb84aae86bc7fcaf3ad2d7aefb4e0674e` fixes the precommit refusal br
 Revalidated the local 170132 CSVs with the D4 lifetime validator, 320 dabs on each side. Both traces have SHA-256 `577EF8AEF97DC564A2635BEAB7C3840A7E2A9DFA213B488E280D02F4A185207B`. Re-ran the CCG log validator successfully on control, early and late. Source-contract and fixture checks do not certify mandatory eviction, resource pinning or native writer admission.
 
 For the Layer Weight runtime change use a new incremental build at the source above. In the previous PowerShell block set the pin to that source and replace the final launcher arguments `-RecoveryRetest -ReuseBinaryFromCampaign $old` with `-Audit08`. That existing campaign still needs a separate E2 Layer Weight refusal fixture to reproduce pending edits and compare REC, weight, view and persistent hashes before and after the refused operation.
+
+## Ripresa della build AUDIT09
+
+Il commit da compilare è 4c95f39cb84aae86bc7fcaf3ad2d7aefb4e0674e. Actions 47377695401 è PASS. L'ultima campagna osservata sul PC è 170132, precedente alla correzione Layer Weight. Compilazione e verifiche native del nuovo commit restano da eseguire.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$root = 'C:\BlenderDev'
+$src = Join-Path $root 'blender-t15-20261202_215757'
+$build = Join-Path $root 'build-t15-20261202_215951'
+$fixture = Join-Path $root 'PP08_L7_FIXTURE.blend'
+$commit = '4c95f39cb84aae86bc7fcaf3ad2d7aefb4e0674e'
+$baseline = Join-Path $root 'install-t153-audit04-20261204_153240\blender.exe'
+$expectedHash = '020DFA9DCEACFF6BD59251CE546EC63E220991E6705CE4EC729F2636E7C9C3E3'
+if ((Get-FileHash -LiteralPath $baseline).Hash -ne $expectedHash) { throw 'Baseline hash mismatch' }
+$tracked = @(git -C $src status --porcelain --untracked-files=no)
+if ($LASTEXITCODE -ne 0 -or $tracked.Count) { throw 'Checkout unavailable or tracked changes present' }
+git -C $src fetch origin refs/heads/audit/t1539-recovery-screening
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+git -C $src switch --detach --no-overwrite-ignore $commit
+if ($LASTEXITCODE -ne 0) { throw 'Cannot switch safely' }
+try {
+    & (Join-Path $src 'doc\sculpt_extended\tests\run_t153_audit04.ps1') -Root $root -SourceDirectory $src -BuildDirectory $build -Fixture $fixture -ExpectedCommit $commit -Audit08
+} finally {
+    if ((Get-FileHash -LiteralPath $baseline).Hash -ne $expectedHash) { throw 'Validated baseline binary changed' }
+}
+~~~
+
+Per proseguire in un'altra chat, apri questo rapporto e allega i log della nuova campagna anche in caso di errore. Verifica prima identity.json, phase_status.json e AUDIT04_VALIDATION.json. Conserva i RAW. La prova mirata del rifiuto Layer Weight richiede ancora la fixture E2 dedicata. Mantieni R4 automatico ed E3 bloccati.
