@@ -17,6 +17,8 @@ struct bContext;
 
 #define BKE_UNDO_STR_MAX 64
 
+/* Returns nullptr on serialization failure; callers must not publish an
+ * empty or incomplete undo step. */
 MemFileUndoData *BKE_memfile_undo_encode(Main *bmain, MemFileUndoData *mfu_prev);
 bool BKE_memfile_undo_decode(MemFileUndoData *mfu,
                              eUndoStepDir undo_direction,

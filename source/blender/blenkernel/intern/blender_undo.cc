@@ -32,6 +32,7 @@
 #include "BKE_context.hh"
 #include "BKE_global.hh"
 #include "BKE_main.hh"
+#include "BKE_multires.hh"
 #include "BKE_undo_system.hh"
 
 #include "BLO_readfile.hh"
@@ -100,6 +101,9 @@ bool BKE_memfile_undo_decode(MemFileUndoData *mfu,
 
 MemFileUndoData *BKE_memfile_undo_encode(Main *bmain, MemFileUndoData *mfu_prev)
 {
+  if (multires_publication_serialization_blocked()) {
+    return nullptr;
+  }
   MemFileUndoData *mfu = MEM_new_zeroed<MemFileUndoData>(__func__);
 
   /* This flag used to be set because the undo step was written as #BLENDER_QUIT_FILE. It's not
@@ -121,8 +125,10 @@ MemFileUndoData *BKE_memfile_undo_encode(Main *bmain, MemFileUndoData *mfu_prev)
     BLI_path_join(filepath, sizeof(filepath), BKE_tempdir_session(), numstr);
 
     const BlendFileWriteParams blend_file_write_params{};
-    /* success = */ /* UNUSED */ BLO_write_file(
-        bmain, filepath, fileflags, &blend_file_write_params, nullptr);
+    if (!BLO_write_file(bmain, filepath, fileflags, &blend_file_write_params, nullptr)) {
+      BKE_memfile_undo_free(mfu);
+      return nullptr;
+    }
 
     STRNCPY(mfu->filepath, filepath);
   }
@@ -131,7 +137,10 @@ MemFileUndoData *BKE_memfile_undo_encode(Main *bmain, MemFileUndoData *mfu_prev)
     if (prevfile) {
       BLO_memfile_clear_future(prevfile);
     }
-    /* success = */ /* UNUSED */ BLO_write_file_mem(bmain, prevfile, &mfu->memfile, fileflags);
+    if (!BLO_write_file_mem(bmain, prevfile, &mfu->memfile, fileflags)) {
+      BKE_memfile_undo_free(mfu);
+      return nullptr;
+    }
     mfu->undo_size = mfu->memfile.size;
   }
 

@@ -220,6 +220,9 @@ bool multiresModifier_reshapeFromDeformModifier(Depsgraph *depsgraph,
 
 bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg)
 {
+  if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
+    return false;
+  }
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.reshape_from_ccg", coarse_mesh);
   MultiresReshapeContext reshape_context;
   if (!multires_reshape_context_create_from_ccg(

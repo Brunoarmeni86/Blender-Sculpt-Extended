@@ -110,6 +110,10 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
   MemFileUndoStep *us_prev = reinterpret_cast<MemFileUndoStep *>(
       BKE_undosys_step_find_by_type(ustack, BKE_UNDOSYS_TYPE_MEMFILE));
   us->data = BKE_memfile_undo_encode(bmain, us_prev ? us_prev->data : nullptr);
+  if (!us->data) {
+    bmain->is_memfile_undo_flush_needed = true;
+    return false;
+  }
   us->step.data_size = us->data->undo_size;
 
   /* Store the fact that we should not re-use old data with that undo step, and reset the Main

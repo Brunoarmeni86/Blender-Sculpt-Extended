@@ -4444,8 +4444,11 @@ bool multires_publication_recovery_required(const Object &object)
   if (ss && ss->multires_publication_recovery.required()) {
     return true;
   }
+  if (object.type != OB_MESH || !object.data) {
+    return false;
+  }
   const Mesh *mesh = id_cast<const Mesh *>(object.data);
-  return mesh && multires_publication_recovery_required(*mesh);
+  return multires_publication_recovery_required(*mesh);
 }
 
 bool multires_publication_serialization_blocked()
