@@ -293,7 +293,11 @@ try {
             try {
                 Set-Flags @{'T1539_AUDIT08_CCG_FIXTURE'='1';'BLENDER_T1539_CCG_BUILD_FAULT'=$case} {
                     $args = @('--factory-startup','--python-exit-code','1','--python',('"' + $ccgProbe + '"'))
-                    $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                    $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                    if (!$p.WaitForExit(120000)) {
+                        $p.Kill()
+                        throw 'CCG fixture exceeded 120 seconds'
+                    }
                     if ($p.ExitCode -ne 0) { throw "CCG fixture native exit $($p.ExitCode)" }
                 }
                 $out = Get-Content -LiteralPath $stdout -Raw
@@ -413,7 +417,10 @@ try {
                 $result.build_hash -notmatch '^[0-9a-f]{7,40}$' -or
                 !$ExpectedCommit.StartsWith($result.build_hash) -or
                 $result.template_sha256 -ne $templateHash -or
-                !$result.metrics.exact_geometry -or !$result.metrics.exact_protection -or
+                $result.metrics.exact_geometry -isnot [bool] -or !$result.metrics.exact_geometry -or
+                $result.metrics.exact_protection -isnot [bool] -or !$result.metrics.exact_protection -or
+                $result.production_authority -isnot [bool] -or $result.production_authority -or
+                $result.native_owner_replaced -isnot [bool] -or $result.native_owner_replaced -or
                 $result.channels.geometry -ne 'PASS_EXACT' -or
                 $result.channels.mask -ne 'PASS_EXACT_COMPARISON' -or
                 $result.channels.visibility -ne 'NOT_TESTED' -or
