@@ -25,6 +25,7 @@
 #include "BKE_colortools.hh"
 #include "BKE_customdata.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_polypaint_prepared.hh"
 #include <unordered_set>
@@ -635,6 +636,7 @@ static void do_paint_brush_grids_cpu_prepared_v02(const Depsgraph &depsgraph,
   double gather_ms = 0.0, factors_ms = 0.0, write_ms = 0.0, prepare_ms = 0.0;
   const double setup_end = trace ? BLI_time_now_seconds() : 0.0;
 
+  base_mesh.runtime->multires_master_writes.before_color_write();
   /* The grid sampler and delta writer share the same master storage. Serial
    * execution prevents overlapping coarse-support writes across PBVH nodes. */
   node_mask.foreach_index([&](const int node_index) {
@@ -831,6 +833,7 @@ static void do_paint_brush_grids_cpu(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalWork> work;
   std::vector<unsigned char> node_changed(nodes.size(), 0);
   const double setup_end = trace ? BLI_time_now_seconds() : 0.0;
+  base_mesh.runtime->multires_master_writes.before_color_write();
   auto paint_node = [&](const int node_index) {
     LocalWork &tls = work.local();
     auto &positions = tls.positions;

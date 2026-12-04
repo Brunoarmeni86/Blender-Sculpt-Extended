@@ -885,12 +885,16 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
     std::printf("[T1539_MASTER_WRITE_GENERATIONS] {\"label\":");
     multires_audit_json_string(label);
     std::printf(",\"grid_mask\":%llu,\"base_mask\":%llu,\"layout\":%llu,"
-                "\"displacement\":%llu,\"layer_payload\":%llu,\"authority\":0}\n",
+                "\"displacement\":%llu,\"layer_payload\":%llu,\"colors\":%llu,"
+                "\"face_sets\":%llu,\"visibility\":%llu,\"authority\":0}\n",
                 static_cast<unsigned long long>(writes.grid_mask.read()),
                 static_cast<unsigned long long>(writes.base_mask.read()),
                 static_cast<unsigned long long>(writes.layout.read()),
                 static_cast<unsigned long long>(writes.displacement.read()),
-                static_cast<unsigned long long>(writes.layer_payload.read()));
+                static_cast<unsigned long long>(writes.layer_payload.read()),
+                static_cast<unsigned long long>(writes.colors.read()),
+                static_cast<unsigned long long>(writes.face_sets.read()),
+                static_cast<unsigned long long>(writes.visibility.read()));
   }
   if (ss && bke::multires_journal::native_lifetime_probe_enabled()) {
     std::printf("[T1539_VIEW_GENERATIONS] {\"label\":");

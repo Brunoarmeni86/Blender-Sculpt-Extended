@@ -44,5 +44,14 @@ int main()
   check(a.displacement.read()>d_before && a.layer_payload.read()==l_before);
   a.before_layer_payload_write();
   check(a.layer_payload.read()>l_before && a.grid_mask.read()==mask_before);
+  const auto layer_epoch=a.layer_payload.read();
+  const auto color_epoch=a.colors.read(), face_epoch=a.face_sets.read(), vis_epoch=a.visibility.read();
+  a.before_color_write();
+  check(a.colors.read()>color_epoch && a.face_sets.read()==face_epoch && a.visibility.read()==vis_epoch);
+  a.before_face_set_write();
+  check(a.face_sets.read()>face_epoch && a.visibility.read()==vis_epoch);
+  a.before_visibility_write();
+  check(a.visibility.read()>vis_epoch && a.layer_payload.read()==layer_epoch);
+  check(!b.colors.read() && !b.face_sets.read() && !b.visibility.read());
   std::puts("T1539_MASTER_WRITE_OBSERVATIONS_PASS");
 }

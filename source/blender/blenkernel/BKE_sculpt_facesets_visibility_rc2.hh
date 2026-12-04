@@ -11,6 +11,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_attribute.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_domain.hh"
@@ -103,6 +104,7 @@ inline bool retained_grid_protected(const MDisps &disps,
 inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
 {
   if (!layout(mesh,mmd)) { return false; }
+  mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   const auto hidden=*mesh.attributes().lookup_or_default<bool>(".hide_poly",AttrDomain::Face,false);
   const auto faces=mesh.faces();
@@ -185,6 +187,7 @@ inline bool change(Mesh &mesh,const MultiresModifierData &mmd,const int mode,
     return false;
   }
   if (!ensure(mesh,mmd)) { return false; }
+  mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   for (int c=0;c<mesh.corners_num;c++) {
     const auto &ids=mmd.sculpt_face_set_grids[c];
@@ -230,6 +233,7 @@ inline bool project_faces(Mesh &mesh,const MultiresModifierData &mmd)
   if (!layout(mesh,mmd)) { return false; }
   const auto *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
 
+  mesh.runtime->multires_master_writes.before_visibility_write();
   auto hidden=mesh.attributes_for_write().lookup_or_add_for_write_span<bool>(".hide_poly",AttrDomain::Face);
   for (const int f:mesh.faces().index_range()) {
     const auto *bitmap=grids[mesh.faces()[f].start()].hidden;
@@ -251,6 +255,7 @@ inline bool import_legacy_exact(Mesh &mesh,const MultiresModifierData &mmd,const
        (ccg.grid_hidden.size()!=ccg.grids_num || ccg.grid_hidden.group_size()!=ccg.grid_area))) {
     return false;
   }
+  mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(
       &mesh.corner_data,CD_MDISPS,mesh.corners_num));
   if (!grids) { return false; }
@@ -289,6 +294,7 @@ inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const Subdi
                           const int mode)
 {
   if (!ensure(mesh,mmd)) { return false; }
+  mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
   if (mode!=0) {
     for (int c=0;c<mesh.corners_num;c++) {
@@ -397,6 +403,7 @@ struct Snapshot {
   bool exchange(Mesh &mesh,const MultiresModifierData &mmd)
   {
     if (!valid(mesh,mmd)) { return false; }
+    mesh.runtime->multires_master_writes.before_visibility_write();
     auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
     for (size_t i=0;i<saved.size();i++) {
       const int c=sparse ? corners[i] : int(i);

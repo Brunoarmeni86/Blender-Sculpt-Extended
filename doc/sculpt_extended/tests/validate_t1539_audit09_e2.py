@@ -58,11 +58,14 @@ def validate(log, capture, expected_build):
             label = row.get("label")
             require(isinstance(label,str) and label in records and label not in epochs,
                     "Orphan or duplicate master generation")
-            require(set(row) == {"label","grid_mask","base_mask","layout","displacement","layer_payload","authority"}
+            require(set(row) == {"label","grid_mask","base_mask","layout","displacement","layer_payload",
+                                     "colors","face_sets","visibility","authority"}
                     and all(type(row[k]) is int and 0 <= row[k] < 2**64-1
-                            for k in ("grid_mask","base_mask","layout","displacement","layer_payload","authority"))
+                            for k in ("grid_mask","base_mask","layout","displacement","layer_payload",
+                                      "colors","face_sets","visibility","authority"))
                     and row["authority"] == 0, "Invalid generation record")
-            epochs[label] = tuple(row[k] for k in ("grid_mask","base_mask","layout","displacement","layer_payload"))
+            epochs[label] = tuple(row[k] for k in ("grid_mask","base_mask","layout","displacement","layer_payload",
+                                                  "colors","face_sets","visibility"))
     require(current is None, "Incomplete final record")
     for label in MASK_LABELS + LABELS:
         require(label in epochs and label in records, "Missing generation evidence: "+label)
@@ -114,7 +117,8 @@ def validate(log, capture, expected_build):
             layers["e2_retry"][0]["grids_hash"]!=layers["e2_dirty"][0]["grids_hash"],
             "Retry did not preserve surface and publish layer data")
     require(epochs["e2_retry"][:4]==epochs["e2_dirty"][:4] and
-            epochs["e2_retry"][4]>epochs["e2_dirty"][4],
+            epochs["e2_retry"][4]>epochs["e2_dirty"][4] and
+            epochs["e2_retry"][5:]==epochs["e2_dirty"][5:],
             "Layer retry did not isolate and advance layer payload epoch")
     require(log.count("AUDIT09_E2_CAPTURE_COMPLETE")==1,"Missing completion")
     return {"result":"PASS_E2_REFUSAL_DIAGNOSTIC","cases":list(CASES),
@@ -152,7 +156,8 @@ class Tests(unittest.TestCase):
                     "[T1539_MASTER_WRITE_GENERATIONS] "+json.dumps(dict(
                         label=label,grid_mask=1 if label=="e2_mask_before" else 2,
                         base_mask=0,layout=0,displacement=0,
-                        layer_payload=3 if label=="e2_retry" else 0,authority=0))]
+                        layer_payload=3 if label=="e2_retry" else 0,
+                        colors=0,face_sets=0,visibility=0,authority=0))]
             if case:lines+=["AUDIT09_E2_END "+case]
         lines+=["AUDIT09_E2_CAPTURE_COMPLETE"]
         return "\n".join(lines),cap

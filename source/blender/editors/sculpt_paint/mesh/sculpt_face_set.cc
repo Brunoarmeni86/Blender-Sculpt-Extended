@@ -56,6 +56,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_layer.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_modifier.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
 #include "BKE_sculpt_facesets_quad_domain_v18.hh"
@@ -565,6 +566,7 @@ static wmOperatorStatus hr_create_region(bContext *C, wmOperator *op, const Crea
   }
   undo::push_begin(*CTX_data_scene(C), object, op);
   undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
   threading::EnumerableThreadSpecific<Vector<float>> scratch;
   affected.foreach_index([&](const int node) {
     Vector<float> &factors = scratch.local();
@@ -1044,6 +1046,7 @@ static wmOperatorStatus hr_init_v17(bContext *C, wmOperator *op, const InitMode 
   }
   undo::push_begin(*CTX_data_scene(C), object, op);
   undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
+  id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
   threading::EnumerableThreadSpecific<Vector<float>> scratch;
   affected.foreach_index([&](const int node) {
     Vector<float> &factors = scratch.local();
@@ -4143,6 +4146,7 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
     const IndexMask affected = IndexMask::from_indices(selected.as_span(), batch_memory);
     undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);
     captured_nodes += affected.size();
+    id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
     batch.foreach_index([&](const int node, const int64_t pos) {
       if (staged[pos].is_empty()) {
         return;

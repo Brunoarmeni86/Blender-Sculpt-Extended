@@ -53,6 +53,7 @@ class ObservedWriteEpoch {
 
 struct MasterWriteObservations {
   ObservedWriteEpoch grid_mask, base_mask, layout, displacement, layer_payload;
+  ObservedWriteEpoch colors, face_sets, visibility;
 
   void before_grid_mask_write()
   {
@@ -72,6 +73,18 @@ struct MasterWriteObservations {
   {
     if (master_generation_probe_enabled()) { layer_payload.advance(); }
   }
+  void before_color_write()
+  {
+    if (master_generation_probe_enabled()) { colors.advance(); }
+  }
+  void before_face_set_write()
+  {
+    if (master_generation_probe_enabled()) { face_sets.advance(); }
+  }
+  void before_visibility_write()
+  {
+    if (master_generation_probe_enabled()) { visibility.advance(); }
+  }
   void before_layout_change()
   {
     if (master_generation_probe_enabled()) {
@@ -80,6 +93,9 @@ struct MasterWriteObservations {
       base_mask.advance();
       displacement.advance();
       layer_payload.advance();
+      colors.advance();
+      face_sets.advance();
+      visibility.advance();
     }
   }
 };

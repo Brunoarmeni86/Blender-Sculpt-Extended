@@ -76,6 +76,7 @@
 #include "BKE_layer.hh"
 #include "BKE_main.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_multires.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
@@ -1155,6 +1156,7 @@ static void restore_color_grids(Object &object, StepData &step_data)
     }
   }
   const Mesh &mesh = *id_cast<Mesh *>(object.data);
+  mesh.runtime->multires_master_writes.before_color_write();
   if (mmd->sculpt_color_attribute[0] && mesh.active_color_attribute &&
       !STREQ(mmd->sculpt_color_attribute, mesh.active_color_attribute) &&
       !bke::multires_layers::polypaint_attribute_activate(*mmd, mesh.active_color_attribute)) {
@@ -1278,6 +1280,7 @@ static void restore_mask_master(Object &object, Node &unode)
   for (const int grid : grids) {
     if (grid < 0 || grid >= mesh.corners_num) { return; }
   }
+  mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *stored = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   if (!stored) {
@@ -1486,6 +1489,7 @@ static bool restore_face_sets_grids(Object &object, Node &unode)
   MultiresModifierData *mmd = ss.multires_modifier;
   if (unode.grid_face_set_side <= 0) { return false; }
   BLI_assert(validate_face_sets_grids_undo(ss, unode));
+  id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
   const int area = unode.grid_face_set_side * unode.grid_face_set_side;
   if (unode.grid_face_sets_v17) {
     auto &saved = unode.grid_face_sets_v17->grids;
