@@ -70,3 +70,11 @@ try {
 Updated diagnostic build source 641c1f7cf5804f3b5b1f752ef63c22346fd8a334. The kernel resolves the candidate with the same path rules as the reader and checks that the CustomData directory opens, contains the required external displacement entries and allows seeking to them before retiring resident grids. The operation retains the old path and resident storage on preflight refusal. This check reads metadata only; payload compatibility, truncation past the offset and replacement between preflight and reload remain native concerns.
 
 [Actions 47349892712](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/actions/runs/47349892712) passed, including the new source regression for a bypassed preflight. Use the updated source pin in the PowerShell block. Native build and run still pending. For a disposable external fixture, verify missing path / invalid directory / missing displacement entry refusals and a valid control, comparing pathname and resident native fingerprint before and after each refusal. Retain the existing baseline and keep R4 automatic and E3 blocked.
+
+## Continuazione in un'altra chat
+
+> Riprendi Blender Sculpt Extended dal branch `audit/t1539-recovery-screening` di `Brunoarmeni86/Blender-Sculpt-Extended`. Leggi per intero questo rapporto AUDIT08 FINAL, incluso il follow-up sul reload esterno. Il commit sorgente da compilare è `641c1f7cf5804f3b5b1f752ef63c22346fd8a334`. Usa il blocco PowerShell del rapporto con `-Audit08`, il build VS2022 esistente e una nuova installazione diagnostica.
+>
+> Se allego una campagna, verifica commit, identità del binario, esiti dei moduli, i tre casi CCG, MemFile e R3. In caso di errore individua la prima fase fallita. Anche con la campagna verde, restano aperti l'eviction obbligatoria di Depsgraph dopo un rifiuto, i casi E2, la validazione nativa del reload esterno e i canali R3 marcati NOT_TESTED. Mantieni R4 automatico ed E3 bloccati, la baseline globale e il binario nativo già validato.
+
+Allega la cartella dei rapporti della nuova campagna, anche se interrotta. Includi il manifest, `phase_status.json`, `AUDIT04_VALIDATION.json`, i CSV D4 e i log disponibili. Conserva i RAW sul PC.
