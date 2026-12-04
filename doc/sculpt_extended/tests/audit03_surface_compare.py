@@ -393,13 +393,27 @@ def audit04_gate(raw,reports):
                         "control changed non-displacement fingerprint")
                 # Require the selected case, not an earlier warmup, to use
                 # the actual regional writer and evaluator publication.
-                start=next(i for i,l in enumerate(control)
-                           if "T15_FOLLOWUP_CASE_BEGIN "+case in l)
-                selected=control[start:]
+                starts=[i for i,l in enumerate(control)
+                        if l.strip()=="T15_FOLLOWUP_CASE_BEGIN "+case]
+                require(len(starts)==1,"missing/duplicate selected recovery case")
+                selected=control[starts[0]:]
                 require(any("[T1534_ROUTE] result=REGIONAL" in l for l in selected)
                         and any("[T1538_PUBLICATION] result=1 rebound=1" in l for l in selected)
                         and not any("[T1534_ROUTE] result=GLOBAL" in l for l in selected),
                         "paired regional publication not proven")
+                surface=compare(raw/"RECOVERY_FATAL/RECOVERY_FATAL_SURFACE.mrgeo",
+                                raw/"RECOVERY_CONTROL/RECOVERY_CONTROL_SURFACE.mrgeo")
+                exact(surface)
+                # Compare independently emitted category and color summaries,
+                # not process-local owner/view numbers. Hashes are diagnostics;
+                # no claim of byte-level master equality for these domains.
+                fatal_hr=json.loads((root/"RECOVERY_AFTER_FATAL_HR.json").read_text(encoding="utf-8"))
+                control_hr=json.loads((reports/"RECOVERY_CONTROL"/(case+"_PUBLISHED_HR.json")).read_text(encoding="utf-8"))
+                for key in ("colors_hash","base_color_hash","layer_hash","face_sets_hash",
+                            "base_face_sets_hash","retained_face_sets_hash",
+                            "retained_face_sets_grid_hashes","retained_face_sets_present",
+                            "mask_hash","protection_hash","hidden_samples"):
+                    require(fatal_hr[key]==control_hr[key],"recovery control channel mismatch "+key)
                 from replay_t1539_recovery import replay
                 detached=replay(root/"recovery-evidence/evidence.bser",
                     raw/"RECOVERY_FATAL"/(case+"_MASTER_BEFORE.mdm"),
@@ -409,7 +423,8 @@ def audit04_gate(raw,reports):
                     raw/"RECOVERY_FATAL/detached-replay")
                 report["phases"]["RECOVERY_FATAL"]={"result":"PASS_DIAGNOSTIC",
                     "evidence":evidence,"fingerprint":baseline,
-                    "detached_replay":detached,"recovery_authorized":False}
+                    "detached_replay":detached,"exact_surface_control":surface,
+                    "protected_channel_fingerprints_match":True,"recovery_authorized":False}
             elif module=="undofault":
                 report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
             elif module=="repeat":

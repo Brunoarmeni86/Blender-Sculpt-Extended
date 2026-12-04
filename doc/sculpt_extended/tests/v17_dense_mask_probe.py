@@ -1093,6 +1093,7 @@ def main():
                             raise RuntimeError("Refusal without completed BSER evidence")
                         fingerprint("recovery_after_fatal")
                         recovery_master("MASTER_AFTER_FATAL")
+                        audit03_dump("RECOVERY_FATAL_SURFACE")
                         equal(edited, snapshot("RECOVERY_AFTER_FATAL"), keys)
                         os.environ["BLENDER_MULTIRES_REGION_WRITER_T1534"] = "OFF"
                         try:
@@ -1208,6 +1209,7 @@ def main():
                             raise RuntimeError(label + ": attempted publication changed live domains")
                         if recovery_control and label == recovery_case:
                             recovery_master("MASTER_CONTROL_AFTER")
+                            audit03_dump("RECOVERY_CONTROL_SURFACE")
                             print("RECOVERY_CONTROL_COMPLETE", label, flush=True)
                             sys.stderr.flush()
                             sys.stdout.flush()
