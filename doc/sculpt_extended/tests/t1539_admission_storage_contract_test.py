@@ -290,8 +290,9 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
     require_order(cleanup, "if (published)", "displacement_free_prepared(previous_displacement)",
                   "displacement_free_prepared(subdiv->displacement_evaluator)",
                   "subdiv->displacement_evaluator = previous_displacement;",
-                  "if (published)", "delete previous_evaluator;",
-                  "delete subdiv->evaluator;", "subdiv->evaluator = previous_evaluator;")
+                  "if (published)", "subdiv->shape_key_spare_evaluator = previous_evaluator;",
+                  "delete previous_evaluator;", "delete subdiv->evaluator;",
+                  "subdiv->evaluator = previous_evaluator;")
     region = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1]
     require_order(region, "BKE_subdiv_ccg_can_evaluate_faces_existing(",
                   "BKE_subdiv_ccg_invalidate_sculpt_publication(")

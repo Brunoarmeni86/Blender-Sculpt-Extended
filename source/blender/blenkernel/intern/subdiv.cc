@@ -7,6 +7,7 @@
  */
 
 #include "BKE_subdiv.hh"
+#include "BLI_assert.h"
 
 #include "DNA_mesh_types.h"
 #include "DNA_modifier_types.h"
@@ -209,6 +210,12 @@ Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *m
 void free(Subdiv *subdiv)
 {
 #ifdef WITH_OPENSUBDIV
+  /* The spare is CPU-only and must be released while its topology is alive,
+   * including when the published GPU evaluator is deferred to the draw code. */
+  BLI_assert(!subdiv->shape_key_spare_evaluator ||
+             subdiv->shape_key_spare_evaluator != subdiv->evaluator);
+  delete subdiv->shape_key_spare_evaluator;
+  subdiv->shape_key_spare_evaluator = nullptr;
   if (subdiv->evaluator != nullptr) {
     const eOpenSubdivEvaluator evaluator_type = subdiv->evaluator->type;
     if (evaluator_type != OPENSUBDIV_EVALUATOR_CPU) {

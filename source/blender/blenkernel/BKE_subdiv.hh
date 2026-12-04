@@ -212,6 +212,11 @@ struct Subdiv {
      */
     Array<int> face_ptex_offset;
   } cache_;
+
+  /** One inactive CPU numeric evaluator, owned by this exact topology descriptor.
+   * Shape Key preparation overwrites all coarse inputs before using it.
+   * Never aliases the published evaluator and never owns the topology refiner. */
+  OpenSubdiv_Evaluator *shape_key_spare_evaluator = nullptr;
 };
 
 /* -------------------------------------------------------------------- */

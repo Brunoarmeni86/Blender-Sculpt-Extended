@@ -5437,6 +5437,23 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
    * independent numeric evaluator buffers with borrowed live topology. */
   auto *previous_displacement = subdiv->displacement_evaluator;
   auto *previous_evaluator = subdiv->evaluator;
+#ifdef WITH_OPENSUBDIV
+  /* The spare is tied to Subdiv ownership, never to a process-global cache or
+   * an address-only witness. The existing topology check ran before this. */
+  if ((previous_evaluator && previous_evaluator->type != OPENSUBDIV_EVALUATOR_CPU) ||
+      (subdiv->shape_key_spare_evaluator &&
+       (subdiv->shape_key_spare_evaluator == previous_evaluator ||
+        subdiv->shape_key_spare_evaluator->type != OPENSUBDIV_EVALUATOR_CPU)))
+  {
+    return false;
+  }
+  const char *reuse_env = BLI_getenv("BLENDER_SHAPEKEY_REUSE_PREPARED");
+  const bool reuse_prepared = !reuse_env || reuse_env[0] != '0';
+  if (!reuse_prepared) {
+    delete subdiv->shape_key_spare_evaluator;
+    subdiv->shape_key_spare_evaluator = nullptr;
+  }
+#endif
   bool displacement_replaced = false;
   bool evaluator_replaced = false;
   bool published = false;
@@ -5453,7 +5470,13 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 #ifdef WITH_OPENSUBDIV
     if (evaluator_replaced) {
       if (published) {
-        delete previous_evaluator;
+        if (reuse_prepared) {
+          BLI_assert(subdiv->shape_key_spare_evaluator == nullptr);
+          subdiv->shape_key_spare_evaluator = previous_evaluator;
+        }
+        else {
+          delete previous_evaluator;
+        }
       }
       else {
         delete subdiv->evaluator;
@@ -5473,15 +5496,18 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   bke::subdiv::eval_init_displacement(subdiv);
   const double attach_ms = (BLI_time_now_seconds() - attach_start) * 1000.0;
 
-  /* Prepare independent coarse numeric buffers. Uploading controls to the
-   * live evaluator cannot be undone reliably: there is no verified readback
-   * or continuity witness for its current control mapping. Keep regional CCG
-   * evaluation but avoid changing the previous evaluator on refusal. */
+  /* Prepare independent numeric buffers, reusing the inactive evaluator
+   * associated with this exact live topology. All coarse positions, UVs and
+   * vertex data are uploaded again; no numeric continuity is assumed. The
+   * published evaluator remains untouched until successful publication. */
   const double evaluator_start = BLI_time_now_seconds();
 #ifdef WITH_OPENSUBDIV
   bke::subdiv::Subdiv candidate{};
   candidate.settings = subdiv->settings;
   candidate.topology_refiner = subdiv->topology_refiner;
+  candidate.evaluator = subdiv->shape_key_spare_evaluator;
+  subdiv->shape_key_spare_evaluator = nullptr;
+  const bool reused_evaluator = candidate.evaluator != nullptr;
   if (!bke::subdiv::eval_begin_from_mesh(
           &candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
   {
@@ -5489,6 +5515,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     return false;
   }
   subdiv->evaluator = candidate.evaluator;
+  candidate.evaluator = nullptr;
   evaluator_replaced = true;
 #else
   return false;
@@ -5497,7 +5524,10 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   const double subdiv_ms = attach_ms + evaluator_ms;
 
   if (shape_key_local_trace_enabled()) {
-    std::printf("[SHAPEKEY_OSD] mode=FULL full=%.3fms\n", evaluator_ms);
+#ifdef WITH_OPENSUBDIV
+    std::printf("[SHAPEKEY_OSD] mode=%s full=%.3fms\n",
+                reused_evaluator ? "PREPARED_REUSE" : "PREPARED_BUILD", evaluator_ms);
+#endif
   }
 
   const double ccg_start = BLI_time_now_seconds();
