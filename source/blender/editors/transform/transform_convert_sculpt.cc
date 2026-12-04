@@ -15,6 +15,7 @@
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
 #include "BKE_lib_id.hh"
+#include "BKE_multires.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_report.hh"
@@ -42,8 +43,31 @@ static void createTransSculpt(bContext *C, TransInfo *t)
   }
 
   BKE_view_layer_synced_ensure(*t->bmain, t->scene, t->view_layer);
-  Object &ob = *BKE_view_layer_active_object_get(t->view_layer);
+  Object *active = BKE_view_layer_active_object_get(t->view_layer);
+  if (!active || !active->runtime->sculpt_session) {
+    return;
+  }
+  Object &ob = *active;
   SculptSession &ss = *ob.runtime->sculpt_session;
+
+  /* Refuse before allocating TransData or exposing the pivot fields.
+   * initTransform treats zero data as a failed initialization and
+   * special_aftertrans_update skips zero data. Never early-return from
+   * the already-active cancel path: it must restore the undo state. */
+  if (multires_publication_recovery_required(ob)) {
+    BKE_report(t->reports, RPT_ERROR, "Multires recovery required after failed rollback");
+    return;
+  }
+  if (!ss.multires_ccg_view_valid()) {
+    BKE_report(t->reports, RPT_ERROR, "Multires evaluated view is no longer valid");
+    return;
+  }
+  if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg &&
+      ss.multires_mutation_probe.batch_active())
+  {
+    BKE_report(t->reports, RPT_ERROR, "Multires mutation batch is active");
+    return;
+  }
 
   /* Avoid editing locked shapes. */
   if (t->mode != TFM_DUMMY && !sculpt_paint::shape_key_check(ob, t->reports)) {
