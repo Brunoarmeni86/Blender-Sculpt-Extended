@@ -398,6 +398,11 @@ static void memfile_undosys_step_free(UndoStep *us_p)
   /* To avoid unnecessary slow down, free backwards
    * (so we don't need to merge when clearing all). */
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
+  /* A refused encoder may leave no payload. Never merge/free it as a
+   * successfully encoded snapshot. */
+  if (!us->data) {
+    return;
+  }
   if (us_p->next != nullptr) {
     UndoStep *us_next_p = BKE_undosys_step_same_type_next(us_p);
     if (us_next_p != nullptr) {
