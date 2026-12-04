@@ -1,0 +1,19 @@
+# AUDIT09-H2 — Alternative writer coverage (partial)
+Base H1 1e8beef1966bbcf97dba68b17f960bf1e17773b1; standalone CI 47402503979 PASS.
+
+## Implemented observations
+- H2A f1ec2ca4ddd1: V04/PP10 Paint, Blur and Smear common publication path. L0: after capture of affected base nodes and retained regions, before writable base attribute acquisition. HR: before nonempty staged publication, including full-grid ownership transfer. Mutually exclusive hooks; one color attempt epoch per publication batch, including L0 combined base/master updates. Source contract 33747f5c0c1a, CI 47421968106 PASS.
+- H2B a1e64a5fb232: HR boundary edit V17, RC10 L0 and HR Grow/Shrink, L0 V17 boundary edit. Four outer write boundaries after existing Undo preparation, before base attribute acquisition or replacement of retained ID arrays. No-op/refusal paths remain before those hooks. Source contract 22270d9e5e83, CI 47422098869 PASS.
+- H2C 2e3ff760d484: Face Set brush Mesh and Grids routes, before writable base acquisition or retained worker batch, after existing Undo and lower-level protection preflight. Source contract 40c6ddc55a18, CI 47422204320 pending at report creation.
+- Twelve negative source variants across the three contracts: five color, four retained face-set, three brush. These checks constrain placement, not C++ execution or synchronization. No new per-sample atomic operations.
+
+## Residual census and boundaries
+V18 draw brush still explicitly uses the V17 point master. This patch is NOT a native quad-domain migration. Audit actual Quad Face Set integration separately, including projection, display and shared selection. The RC1 initialization/ensure route can acquire writable base attributes and allocate the retained master before the later brush hooks; do not claim complete Face Set writer coverage. Generic L0 attribute writers, alternate color fill/import/attribute replacement, remaining Undo/MemFile, descriptor storage identity and external changes remain open. The eight mesh-scoped epochs are conservative write attempts, not complete content revisions or per-layer identities. Equal epochs cannot establish cache validity.
+
+## H2/I next transaction review
+In rna_MultiresSculptLayer_strength_set (rna_modifier.cc), the interactive path admits and commits pending edits, clears REC, mutates strength, then calls the local evaluator; on refusal it calls multires_force_sculpt_rebuild and tags geometry. The already-admitted precommit refusal is a different case. Audit post-change fallback and guarantee a consistent accepted result or recovery quarantine; distinguish scalar composition metadata from actual layer-grid payload. The evaluated/animation scalar-only path is not a native persistent payload write by default. Audit original-owner animation writes separately. Shape Key regional publication and Layer Delete need independent affected/unaffected fixtures; do not infer safety from a successful geometry comparison alone.
+
+## Native campaign acceptance
+Pin exact source and independently hash binary; preserve dense baseline and prior RAW. Exercise L0 and HR V04 paint/blur/smear with nonempty changes and no-op/refused paths; verify Color slot advances only for admitted writable attempts and unrelated slots remain stable for isolated operations. Exercise L0/HR retained boundary editing and brush across seams with masked and hidden samples, Undo/Redo, coarse/retained levels. Compare affected and unaffected masters against independent fixtures; ensure no missing or duplicate batch observations. Test descriptor replacement explicitly, without using epoch equality as a lifetime proof. No native build or run is claimed for H2A-C.
+
+H2 remains partial. I, J/R3 multichannel and K native lifetime remain gated. R4 and E3 stay disabled. Global independent baseline remains mandatory.
