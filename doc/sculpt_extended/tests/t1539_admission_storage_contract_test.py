@@ -100,6 +100,41 @@ def check_layer_weight_refusal(rna):
     require_order(property_def, "PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE",
                   '"rna_MultiresSculptLayer_strength_animation_update"')
 
+def check_visibility_and_level(rna, multi, layers, paint):
+    visible = rna.split("static void rna_MultiresSculptLayer_visible_set(", 1)[1].split(
+        "/* LAYER_SELECT_METADATA_V01", 1)[0]
+    refusal = visible.split("if (!bke::multires_layers::commit(*ob))", 1)[1].split(
+        "bke::multires_layers::set_visible", 1)[0]
+    require_order(refusal, "BKE_modifier_set_error", "return;")
+    assert "multires_force_sculpt_rebuild(" not in refusal
+    assert "DEG_id_tag_update(" not in refusal
+    vis_prop = rna.split('"rna_MultiresSculptLayer_visible_set");', 1)[1].split(
+        'prop = RNA_def_property(srna, "group_id"', 1)[0]
+    require_order(vis_prop, "PROP_NO_DEG_UPDATE", '"rna_MultiresSculptLayer_visible_update"')
+    level = rna.split("static void rna_MultiresModifier_sculpt_levels_set(", 1)[1].split(
+        "static void rna_MultiresModifier_level_range", 1)[0]
+    require_order(level, "new_level == mmd->sculptlvl", "return;",
+                  "if (!multires_try_set_sculpt_level(", "return;", "DEG_id_tag_update(")
+    level_prop = rna.split('"rna_MultiresModifier_sculpt_levels_set",', 1)[1].split(
+        'prop = RNA_def_property(srna, "render_levels"', 1)[0]
+    require_order(level_prop, "PROP_NO_DEG_UPDATE", '"rna_MultiresModifier_recording_update"')
+    assert '"rna_Modifier_update"' not in level_prop
+    kernel = multi.split("bool multires_try_set_sculpt_level(", 1)[1].split(
+        "bool multires_force_external_reload(", 1)[0]
+    require_order(kernel, "BLI_thread_is_main()", "member = true", "multires_publication_recovery_admitted",
+                  "ss->expand_cache", "ID_REAL_USERS", "UnboundNativeBoundary boundary",
+                  "if (!multires_force_sculpt_rebuild_impl(", "return false;",
+                  "multires_mask_sync_to_base", "multires_mask_sync_from_base",
+                  "if (!mask_ok)", "return false;", "mmd.sculptlvl = level;")
+    assert kernel.index("multires_mask_sync_to_base") > kernel.index("if (!multires_force_sculpt_rebuild_impl(")
+    assert kernel.index("multires_mask_sync_from_base") > kernel.index("if (!multires_force_sculpt_rebuild_impl(")
+    commit = layers.split("bool commit(Object &object", 1)[1].split("bool compatible(", 1)[0]
+    require_order(commit, "ss->expand_cache", "return false;", "multires_flush_sculpt_updates(")
+    mesh_fixture = paint.split("class MeshPaintBVHTest", 1)[1].split("class GridsBVHTest", 1)[0]
+    grid_fixture = paint.split("class GridsBVHTest", 1)[1].split("class BMeshPaintBVHTest", 1)[0]
+    assert "subdiv_ccg.reset()" not in mesh_fixture
+    require_order(grid_fixture, "subdiv::Settings settings{}", "void TearDown()", "subdiv_ccg.reset()",
+                  "BKE_id_free(nullptr, cube_mesh)")
 
 
 class Contract(unittest.TestCase):
@@ -111,12 +146,34 @@ class Contract(unittest.TestCase):
         self.extract = (ROOT / "editors/sculpt_paint/mesh/sculpt_mask_extract.cc").read_text()
         self.multi = (ROOT / "blenkernel/intern/multires.cc").read_text()
         self.disp = (ROOT / "blenkernel/intern/subdiv_displacement_multires.cc").read_text()
+        self.layers = (ROOT / "blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        self.paint = (ROOT / "editors/sculpt_paint/mesh/paint_test.cc").read_text()
 
     def test_source(self):
         check_remove(self.ed)
         check_cache(self.obj)
         check_optional_eviction(self.obj)
         check_borrows(self.multi, self.disp)
+
+    def test_visibility_level_and_fixture(self):
+        check_visibility_and_level(self.rna, self.multi, self.layers, self.paint)
+
+    def test_visibility_refusal_cannot_tag(self):
+        rna = self.rna.replace("/* Refusal leaves the old composition", 
+                               "DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY); /* Refusal leaves the old composition")
+        with self.assertRaises(AssertionError):
+            check_visibility_and_level(rna, self.multi, self.layers, self.paint)
+
+    def test_level_refuses_before_mask_write(self):
+        multi = self.multi.replace("if (!multires_force_sculpt_rebuild_impl(&object))",
+            "multires_mask_sync_to_base(*mesh); if (!multires_force_sculpt_rebuild_impl(&object))")
+        # Reject an added early write even if the later ordered sequence remains.
+        body = multi.split("bool multires_try_set_sculpt_level(", 1)[1].split(
+            "bool multires_force_external_reload(", 1)[0]
+        self.assertLess(body.index("multires_mask_sync_to_base"),
+                        body.index("if (!multires_force_sculpt_rebuild_impl("))
+        with self.assertRaises(AssertionError):
+            check_visibility_and_level(self.rna, multi, self.layers, self.paint)
 
     def test_layer_weight_refusal(self):
         check_layer_weight_refusal(self.rna)

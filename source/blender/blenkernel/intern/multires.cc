@@ -5696,6 +5696,61 @@ bool multires_force_sculpt_rebuild(Object *object)
   return multires_force_sculpt_rebuild_impl(object);
 }
 
+bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, const int level)
+{
+  if (!BLI_thread_is_main() || DEG_is_evaluated_id(&object.id) || level < 0 ||
+      level > mmd.totlvl || !object.runtime)
+  {
+    return false;
+  }
+  bool member = false;
+  for (ModifierData &md : object.modifiers) {
+    if (&md == &mmd.modifier && md.type == eModifierType_Multires) {
+      member = true;
+      break;
+    }
+  }
+  Mesh *mesh = BKE_mesh_from_object(&object);
+  if (!member || !mesh || !multires_publication_recovery_admitted(&object)) {
+    return false;
+  }
+  if (level == mmd.sculptlvl) {
+    return true;
+  }
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (ss && (ss->cache || ss->filter_cache || ss->expand_cache)) {
+    return false;
+  }
+  const bool to_base = mmd.sculptlvl > 0 && level == 0;
+  const bool from_base = mmd.sculptlvl == 0 && level > 0;
+  /* L0 transitions can write the shared persistent mask. Until a
+   * shared-owner storage protocol exists, refuse that case. */
+  if ((to_base || from_base) && ID_REAL_USERS(&mesh->id) > 1) {
+    return false;
+  }
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) {
+    native_batch_record("REBUILD_BUSY", true);
+    return false;
+  }
+  /* Commit old-level pending edits and retire the PBVH before any mask
+   * synchronization. Keep the same diagnostic boundary through the
+   * transition rather than reacquiring it after the first write. */
+  if (!multires_force_sculpt_rebuild_impl(&object)) {
+    return false;
+  }
+  const bool mask_ok = to_base ? multires_mask_sync_to_base(*mesh) :
+                       from_base ? multires_mask_sync_from_base(*mesh, mmd.totlvl) : true;
+  if (!mask_ok) {
+    /* The old level stays selected. A clean retired view may be rebuilt
+     * later. Allocation-level rollback is a separate native test gate. */
+    return false;
+  }
+  mmd.sculptlvl = level;
+  return true;
+}
+
 bool multires_force_external_reload(Object *object, const char *filepath)
 {
   if (!BLI_thread_is_main() || !object || !filepath || DEG_is_evaluated_id(&object->id)) {

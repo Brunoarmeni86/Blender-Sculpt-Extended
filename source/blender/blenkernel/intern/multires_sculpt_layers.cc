@@ -2200,7 +2200,7 @@ bool commit(Object &object, bool *r_local_surface_preserved)
     *r_local_surface_preserved = false;
   }
   const SculptSession *ss = object.runtime->sculpt_session;
-  if (ss && (ss->cache || ss->filter_cache)) {
+  if (ss && (ss->cache || ss->filter_cache || ss->expand_cache)) {
     return false;
   }
   return multires_flush_sculpt_updates(&object, r_local_surface_preserved);

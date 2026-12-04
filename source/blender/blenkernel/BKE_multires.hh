@@ -64,6 +64,8 @@ bool multires_mask_fill_base(Object &object, float value, bool invert = false);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
+/** Admit a level transition before mask synchronization; no geometry tag on refusal. */
+bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, int level);
 
 /** Runtime quarantine after an unverified regional rollback. Mesh identity
  * is original session UID; serialization is conservatively process-wide.

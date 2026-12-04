@@ -2022,8 +2022,16 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
   /* Flush using the old composition, then publish exactly the changed weight.
    * A repeated Show/Hide assignment must neither alter the surface nor REC. */
   if (!bke::multires_layers::commit(*ob)) {
-    multires_force_sculpt_rebuild(ob);
-    DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
+    /* Refusal leaves the old composition and the pending live view intact. */
+    for (ModifierData &md : ob->modifiers) {
+      if (md.type == eModifierType_Multires) {
+        auto *mmd = reinterpret_cast<MultiresModifierData *>(&md);
+        if (BLI_findindex(&mmd->sculpt_layers, layer) >= 0) {
+          BKE_modifier_set_error(ob, &md, "Cannot change Sculpt Layer visibility: commit was refused");
+          break;
+        }
+      }
+    }
     return;
   }
   for (ModifierData &md : ob->modifiers) {
@@ -2160,22 +2168,19 @@ static void rna_MultiresModifier_sculpt_levels_set(PointerRNA *ptr, int value)
   auto *mmd = static_cast<MultiresModifierData *>(ptr->data);
   Object *ob = id_cast<Object *>(ptr->owner_id);
   const int new_level = std::clamp(value, 0, int(mmd->totlvl));
-  if (ob) {
-    if (!bke::multires_layers::commit(*ob)) {
-      BKE_modifier_set_error(ob, &mmd->modifier, "Commit sculpt edits before changing Sculpt Levels");
-      return;
-    }
-    Mesh &mesh = *id_cast<Mesh *>(ob->data);
-    const bool mask_ok = mmd->sculptlvl > 0 && new_level == 0 ?
-                             multires_mask_sync_to_base(mesh) :
-                         mmd->sculptlvl == 0 && new_level > 0 ?
-                             multires_mask_sync_from_base(mesh, mmd->totlvl) : true;
-    if (!mask_ok || !multires_force_sculpt_rebuild(ob)) {
-      BKE_modifier_set_error(ob, &mmd->modifier, "Cannot synchronize mask while changing Sculpt Levels");
-      return;
-    }
+  if (new_level == mmd->sculptlvl) {
+    return;
   }
-  mmd->sculptlvl = new_level;
+  if (!ob || DEG_is_evaluated_id(ptr->owner_id)) {
+    /* Evaluated copies must not publish the original mesh's mask. */
+    mmd->sculptlvl = new_level;
+    return;
+  }
+  if (!multires_try_set_sculpt_level(*ob, *mmd, new_level)) {
+    BKE_modifier_set_error(ob, &mmd->modifier, "Cannot safely change Sculpt Levels");
+    return;
+  }
+  DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
 }
 
 static void rna_MultiresModifier_level_range(
@@ -3903,6 +3908,7 @@ static void rna_def_modifier_multires_sculpt_layer(BlenderRNA *brna)
   prop = RNA_def_property(srna, "visible", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", MULTIRES_SCULPT_LAYER_VISIBLE);
   RNA_def_property_boolean_funcs(prop, nullptr, "rna_MultiresSculptLayer_visible_set");
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
   RNA_def_property_ui_text(prop, "Visible", "Include this layer in the evaluated surface");
   RNA_def_property_update(prop, 0, "rna_MultiresSculptLayer_visible_update");
 
@@ -4184,7 +4190,9 @@ static void rna_def_modifier_multires(BlenderRNA *brna)
                              nullptr,
                              "rna_MultiresModifier_sculpt_levels_set",
                              "rna_MultiresModifier_level_range");
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  /* Only an admitted setter schedules geometry. The callback is UI-only. */
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
+  RNA_def_property_update(prop, 0, "rna_MultiresModifier_recording_update");
 
   prop = RNA_def_property(srna, "render_levels", PROP_INT, PROP_UNSIGNED);
   RNA_def_property_int_sdna(prop, nullptr, "renderlvl");
