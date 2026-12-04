@@ -16,6 +16,8 @@ jobs:
           python-version: '3.12'
       - name: Capacity model
         run: python doc/sculpt_extended/research/vme_budget_model.py --self-test
+      - name: VRC01 and ICR01 reference policy
+        run: python doc/sculpt_extended/research/test_vme_resource_policy.py -v
       - name: Addressing, aliases, Ptex and halo
         run: python doc/sculpt_extended/research/test_vme_addressing.py -v
       - name: Ordered regional stitching versus dense synthetic oracle

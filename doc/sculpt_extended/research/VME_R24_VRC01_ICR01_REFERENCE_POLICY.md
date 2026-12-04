@@ -1,0 +1,9 @@
+# VME-R24 — VRC01 / ICR01 reference implementation
+
+Base 756631cd2b217280f3d339d258da1a79a7d9eb5b. Independent research branch; no native authority, no R4/E3 authorization.
+The Python policy is an executable reference for later native port, not a Blender allocation controller.
+- Incremental host physical/commit, GPU and disk headroom with explicit reserves and pending scene allocations. Overflow checked at u64 boundaries, no signed 32-bit assumptions. Caller supplies complete incremental peak per candidate including overlap; no implied memory reclamation.
+- Native/hybrid/virtual preference by density; preview and persistent paging independently described. Unsupported candidates excluded, Off/Force cannot authorize unsafe path. All changes proposed only at quiescent boundaries; caller must revalidate and reserve atomically. Busy pressure refuses new work, signals disposable preview shedding; does not change mode. Optional transitions require 80% peak/headroom ratio, 2s dwell, 500ms sustained observations, <=1s sample gap; provisional policy, not tuned.
+- Uniform ICR color level uses actual CCG grid sample counts. 100M cap per authoritative domain; L7 selected for reference L9 geometry, existing L8 retained. Mixed group accounting only; no seam/adaptive storage or native color sampling yet. Never automatically reduce existing level.
+- Tests cover threshold boundaries, all budget dimensions, outstanding reservations, stale/invalid telemetry, preference/refusal, busy, hysteresis, paging and overflow, color limits and grandfathering.
+- No native allocations, telemetry adapter, atomic reservations, actual backend support or performance measured. Next: review policy against independent traces and port checked arithmetic / decisions to C++ with adapter, plus ICR02 oracle and VME02 native parity. No production mode activated.
