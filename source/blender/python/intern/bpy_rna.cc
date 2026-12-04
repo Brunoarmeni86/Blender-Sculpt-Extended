@@ -1768,7 +1768,11 @@ static int pyrna_py_to_prop(PointerRNA *ptr,
           *(static_cast<float *>(data)) = param;
         }
         else {
-          RNA_property_float_set(ptr, prop, param);
+          bContext *C = BPY_context_get();
+          if (!RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr, ptr, prop, param)) {
+            PyErr_SetString(PyExc_RuntimeError, "Multires Shape Key change was refused");
+            return -1;
+          }
         }
 
         break;

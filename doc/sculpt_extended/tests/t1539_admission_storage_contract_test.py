@@ -296,11 +296,14 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
     region = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1]
     require_order(region, "BKE_subdiv_ccg_can_evaluate_faces_existing(",
                   "BKE_subdiv_ccg_invalidate_sculpt_publication(")
-    key_update = rna_key.split("static void rna_ShapeKey_value_update(", 1)[1].split(
-        "static void rna_ShapeKey_update_minmax(", 1)[0]
-    require_order(key_update, "Object *single_user = nullptr;", "if (single_user != nullptr)",
-                  "rna_Key_update_data(", "return;", "single_user = ob;",
-                  "shape_key_fast_update(*single_user")
+    key_update = rna_key.split("bool rna_shape_key_control_transaction(", 1)[1].split(
+        "static void rna_ShapeKey_value_update(", 1)[0]
+    require_order(key_update, "Object *single_user = nullptr;", "single_user = &ob;",
+                  "if (sculpt_owner != nullptr || !ob.runtime)", "return false;", "sculpt_owner = &ob;",
+                  "bke::shape_key_value_transaction::apply(", "bke::multires_layers::commit(*sculpt_owner)",
+                  "shape_key_fast_update(*sculpt_owner", "multires_force_sculpt_rebuild(sculpt_owner)",
+                  "if (outcome == Outcome::Refused)", "return false;", "key_block->slidermin = minimum;",
+                  "rna_Key_update_data(")
 
 
 def check_layer_sampling_membership(rna):
@@ -449,7 +452,7 @@ class Contract(unittest.TestCase):
             (self.layers.replace("bke::subdiv::Subdiv candidate{};",
                                  "setCoarsePositions(); bke::subdiv::Subdiv candidate{};"), ccg, key),
             (self.layers, ccg.replace("if (!BKE_subdiv_ccg_can_evaluate_faces_existing(", "if (!unchecked("), key),
-            (self.layers, ccg, key.replace("if (single_user != nullptr)", "if (false)")),
+            (self.layers, ccg, key.replace("if (sculpt_owner != nullptr || !ob.runtime)", "if (false)")),
         ]
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):

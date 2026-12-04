@@ -35,6 +35,14 @@ const EnumPropertyItem rna_enum_keyblock_type_items[] = {
 #ifdef RNA_RUNTIME
 
 #  include "BKE_multires_sculpt_layers.hh"
+#  include "BKE_multires.hh"
+#  include "BKE_animsys.h"
+#  include "BKE_customdata.hh"
+#  include "BLI_listbase.h"
+#  include "BLI_threads.h"
+#  include "DEG_depsgraph_query.hh"
+#  include "BKE_shape_key_value_transaction.hh"
+#  include <cmath>
 
 #  include <algorithm>
 #  include <cstddef>
@@ -95,8 +103,30 @@ static float rna_ShapeKey_frame_get(PointerRNA *ptr)
   return kb->pos * 100.0f; /* Because pos is ctime/100... */
 }
 
+/* Context-free original Multires writes cannot establish Object admission. */
+static Mesh *rna_shape_key_protected_mesh(PointerRNA *ptr)
+{
+  Key *key = ptr->owner_id ? rna_ShapeKey_find_key(ptr->owner_id) : nullptr;
+  Mesh *mesh = key && key->from && GS(key->from->name) == ID_ME ?
+                   id_cast<Mesh *>(key->from) : nullptr;
+  if (!mesh || mesh->key != key) {
+    return nullptr;
+  }
+  return (CustomData_has_layer(&mesh->corner_data, CD_MDISPS) ||
+          multires_publication_recovery_required(*mesh)) ? mesh : nullptr;
+}
+
+bool rna_shape_key_controls_require_transaction(PointerRNA *ptr)
+{
+  return ptr->owner_id && !DEG_is_evaluated_id(ptr->owner_id) &&
+         !BKE_animsys_is_copying_to_original() && rna_shape_key_protected_mesh(ptr);
+}
+
 static void rna_ShapeKey_value_set(PointerRNA *ptr, float value)
 {
+  if (rna_shape_key_controls_require_transaction(ptr) || !std::isfinite(value)) {
+    return;
+  }
   KeyBlock *data = static_cast<KeyBlock *>(ptr->data);
   CLAMP(value, data->slidermin, data->slidermax);
   data->curval = value;
@@ -125,6 +155,9 @@ static void rna_ShapeKey_slider_min_range(
 
 static void rna_ShapeKey_slider_min_set(PointerRNA *ptr, float value)
 {
+  if (rna_shape_key_controls_require_transaction(ptr) || !std::isfinite(value)) {
+    return;
+  }
   KeyBlock *data = static_cast<KeyBlock *>(ptr->data);
   float min, max, softmin, softmax;
 
@@ -144,6 +177,9 @@ static void rna_ShapeKey_slider_max_range(
 
 static void rna_ShapeKey_slider_max_set(PointerRNA *ptr, float value)
 {
+  if (rna_shape_key_controls_require_transaction(ptr) || !std::isfinite(value)) {
+    return;
+  }
   KeyBlock *data = static_cast<KeyBlock *>(ptr->data);
   float min, max, softmin, softmax;
 
@@ -740,55 +776,135 @@ static void rna_Key_update_data(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
   }
 }
 
-static void rna_ShapeKey_value_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+static void rna_shape_key_tag_metadata(PointerRNA *ptr)
 {
-  Key *key = reinterpret_cast<Key *>(ptr->owner_id);
+  if (ptr->owner_id) {
+    DEG_id_tag_update(ptr->owner_id, ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
+  }
+}
+
+/* Resolve all owners before writing any control. No global Main or pending
+ * pointer crosses the deferred RNA update boundary. */
+bool rna_shape_key_control_transaction(Main *bmain,
+                                       PointerRNA *ptr,
+                                       const char *identifier,
+                                       float value)
+{
+  if (!bmain || !BLI_thread_is_main() || !std::isfinite(value)) {
+    return false;
+  }
+  Key *key = ptr->owner_id && GS(ptr->owner_id->name) == ID_KE ?
+                 id_cast<Key *>(ptr->owner_id) : nullptr;
+  Mesh *mesh = rna_shape_key_protected_mesh(ptr);
   KeyBlock *key_block = static_cast<KeyBlock *>(ptr->data);
-  if (key == nullptr || key_block == nullptr) {
-    rna_Key_update_data(bmain, scene, ptr);
-    return;
+  if (!key || !mesh || !key_block || key->id.lib || mesh->id.lib ||
+      BLI_findindex(&bmain->shapekeys, key) < 0 ||
+      BLI_findindex(&bmain->meshes, mesh) < 0 ||
+      BLI_findindex(&key->block, key_block) < 0 ||
+      multires_publication_recovery_required(*mesh))
+  {
+    return false;
+  }
+  float minimum = key_block->slidermin;
+  float maximum = key_block->slidermax;
+  float target = key_block->curval;
+  if (!std::isfinite(minimum) || !std::isfinite(maximum) || minimum > maximum) {
+    return false;
+  }
+  if (STREQ(identifier, "value")) {
+    target = value;
+  }
+  else if (STREQ(identifier, "slider_min")) {
+    CLAMP(value, -10.0f, maximum - SHAPEKEY_SLIDER_TOL);
+    minimum = value;
+  }
+  else if (STREQ(identifier, "slider_max")) {
+    CLAMP(value, minimum + SHAPEKEY_SLIDER_TOL, 10.0f);
+    maximum = value;
+  }
+  else {
+    return false;
+  }
+  if (minimum > maximum) {
+    return false;
+  }
+  CLAMP(target, minimum, maximum);
+  if (!std::isfinite(target) || !std::isfinite(key_block->curval)) {
+    return false;
   }
 
-  /* Do not partially publish a shared Key's local update to one owner before
-   * discovering that another owner requires global evaluation. */
   Object *single_user = nullptr;
-  for (Object *ob = static_cast<Object *>(bmain->objects.first); ob != nullptr;
-       ob = reinterpret_cast<Object *>(ob->id.next))
-  {
-    if (BKE_key_from_object(ob) != key) {
+  Object *sculpt_owner = nullptr;
+  int users = 0;
+  for (Object &ob : bmain->objects) {
+    if (BKE_key_from_object(&ob) != key) {
       continue;
     }
-    if (single_user != nullptr) {
-      rna_Key_update_data(bmain, scene, ptr);
-      return;
+    if (ob.data != mesh) {
+      return false;
     }
-    single_user = ob;
-  }
-  if (!single_user ||
-      !blender::bke::multires_layers::shape_key_fast_update(*single_user, *key, *key_block))
-  {
-    rna_Key_update_data(bmain, scene, ptr);
-    return;
+    ++users;
+    single_user = &ob;
+    if ((ob.mode & OB_MODE_SCULPT) != 0) {
+      if (sculpt_owner != nullptr || !ob.runtime) {
+        return false;
+      }
+      sculpt_owner = &ob;
+    }
   }
 
-  /* Live Multires CCG was updated in-place: deliberately avoid ID_RECALC_GEOMETRY. */
-  for (Object *ob = static_cast<Object *>(bmain->objects.first); ob != nullptr;
-       ob = reinterpret_cast<Object *>(ob->id.next))
-  {
-    if (BKE_key_from_object(ob) == key) {
-      WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ob);
-    }
+  using bke::shape_key_value_transaction::Outcome;
+  const bool changed = target != key_block->curval;
+  const auto outcome = bke::shape_key_value_transaction::apply(
+      key_block->curval,
+      target,
+      sculpt_owner != nullptr,
+      [&]() { return bke::multires_layers::commit(*sculpt_owner); },
+      [&]() {
+        const char *force_global = std::getenv("BLENDER_SHAPEKEY_FORCE_GLOBAL");
+        return users == 1 && single_user == sculpt_owner && key->adt == nullptr &&
+               !(force_global && force_global[0] == '1') &&
+               bke::multires_layers::shape_key_fast_update(*sculpt_owner, *key, *key_block);
+      },
+      [&]() { return multires_force_sculpt_rebuild(sculpt_owner); });
+  if (outcome == Outcome::Refused) {
+    return false;
   }
+  const bool range_changed = minimum != key_block->slidermin || maximum != key_block->slidermax;
+  key_block->slidermin = minimum;
+  key_block->slidermax = maximum;
+  if (changed || range_changed) {
+    if (outcome == Outcome::Global) {
+      rna_Key_update_data(bmain, nullptr, ptr);
+    }
+    else if (outcome == Outcome::Local) {
+      WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, sculpt_owner);
+    }
+    rna_shape_key_tag_metadata(ptr);
+  }
+  return true;
+}
+
+static void rna_ShapeKey_value_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+{
+  if (rna_shape_key_controls_require_transaction(ptr)) {
+    return; /* Already handled synchronously, or refused before a write. */
+  }
+  rna_Key_update_data(bmain, scene, ptr);
+  rna_shape_key_tag_metadata(ptr);
 }
 
 static void rna_ShapeKey_update_minmax(Main *bmain, Scene *scene, PointerRNA *ptr)
 {
-  KeyBlock *data = static_cast<KeyBlock *>(ptr->data);
-  if (IN_RANGE_INCL(data->curval, data->slidermin, data->slidermax)) {
+  if (rna_shape_key_controls_require_transaction(ptr)) {
     return;
   }
-  CLAMP(data->curval, data->slidermin, data->slidermax);
-  rna_Key_update_data(bmain, scene, ptr);
+  KeyBlock *data = static_cast<KeyBlock *>(ptr->data);
+  if (!IN_RANGE_INCL(data->curval, data->slidermin, data->slidermax)) {
+    CLAMP(data->curval, data->slidermin, data->slidermax);
+    rna_Key_update_data(bmain, scene, ptr);
+  }
+  rna_shape_key_tag_metadata(ptr);
 }
 
 static KeyBlock *rna_ShapeKeyData_find_keyblock(Key *key, const float *point)
@@ -1022,6 +1138,7 @@ static void rna_def_keyblock(BlenderRNA *brna)
   /* for now, this is editable directly, as users can set this even if they're not animating them
    * (to test results) */
   prop = RNA_def_property(srna, "value", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
   RNA_def_property_float_sdna(prop, nullptr, "curval");
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
   RNA_def_property_float_default(prop, 0.0f);
@@ -1065,6 +1182,7 @@ static void rna_def_keyblock(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_Key_update_data");
 
   prop = RNA_def_property(srna, "slider_min", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
   RNA_def_property_float_sdna(prop, nullptr, "slidermin");
   RNA_def_property_range(prop, -10.0f, 10.0f);
   RNA_def_property_float_funcs(
@@ -1073,6 +1191,7 @@ static void rna_def_keyblock(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_ShapeKey_update_minmax");
 
   prop = RNA_def_property(srna, "slider_max", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
   RNA_def_property_float_sdna(prop, nullptr, "slidermax");
   RNA_def_property_range(prop, -10.0f, 10.0f);
   RNA_def_property_float_default(prop, 1.0f);

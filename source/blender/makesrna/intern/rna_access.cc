@@ -3585,6 +3585,20 @@ float RNA_property_float_get(PointerRNA *ptr, PropertyRNA *prop)
   return value;
 }
 
+bool RNA_property_float_set_with_main(Main *bmain, PointerRNA *ptr, PropertyRNA *prop, float value)
+{
+  if (ptr->type && STREQ(RNA_struct_identifier(ptr->type), "ShapeKey") &&
+      prop->magic == RNA_MAGIC &&
+      (STREQ(prop->identifier, "value") || STREQ(prop->identifier, "slider_min") ||
+       STREQ(prop->identifier, "slider_max")) &&
+      rna_shape_key_controls_require_transaction(ptr))
+  {
+    return rna_shape_key_control_transaction(bmain, ptr, prop->identifier, value);
+  }
+  RNA_property_float_set(ptr, prop, value);
+  return true;
+}
+
 void RNA_property_float_set(PointerRNA *ptr, PropertyRNA *prop, float value)
 {
   BLI_assert(RNA_property_type(prop) == PROP_FLOAT);
@@ -5520,6 +5534,16 @@ static int rna_raw_access(ReportList *reports,
   in.stride = 0;
 
   ptype = RNA_property_pointer_type(ptr, prop);
+
+  /* No Main or atomic all-values transaction is available for this bulk path. */
+  if (set && ptype && STREQ(RNA_struct_identifier(ptype), "ShapeKey") &&
+      (STREQ(propname, "value") || STREQ(propname, "slider_min") ||
+       STREQ(propname, "slider_max")) &&
+      (!ptr->owner_id || rna_shape_key_controls_require_transaction(ptr)))
+  {
+    BKE_report(reports, RPT_ERROR, "Multires Shape Key controls require individual transactional writes");
+    return 0;
+  }
 
   /* try to get item property pointer */
   PointerRNA itemptr_base = RNA_pointer_create_discrete(nullptr, ptype, nullptr);
@@ -7981,7 +8005,7 @@ bool RNA_property_reset(Main *bmain, PointerRNA *ptr, PropertyRNA *prop, int ind
       }
       else {
         float value = RNA_property_float_get_default(ptr, prop);
-        RNA_property_float_set(ptr, prop, value);
+        return RNA_property_float_set_with_main(bmain, ptr, prop, value);
       }
       return true;
     case PROP_ENUM: {

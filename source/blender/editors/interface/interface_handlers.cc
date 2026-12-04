@@ -1305,7 +1305,7 @@ static void apply_but_BUTM(bContext *C, Button *but, HandleButtonData *data)
 static void apply_but_BLOCK(bContext *C, Button *but, HandleButtonData *data)
 {
   if (but->type == ButtonType::Menu) {
-    button_value_set(but, data->value);
+    button_value_set(but, data->value, C);
   }
 
   button_update_edited(but);
@@ -1454,7 +1454,7 @@ static void apply_but_NUM(bContext *C, Button *but, HandleButtonData *data)
     }
   }
   else {
-    button_value_set(but, data->value);
+    button_value_set(but, data->value, C);
   }
 
   button_update_edited(but);
@@ -1540,7 +1540,7 @@ static void multibut_restore(bContext *C, HandleButtonData *data, Block *block)
     if (but.flag & BUT_DRAG_MULTI) {
       ButtonMultiState *mbut_state = multibut_lookup(data, &but);
       if (mbut_state) {
-        button_value_set(&but, mbut_state->origvalue);
+        button_value_set(&but, mbut_state->origvalue, C);
 
 #  ifdef USE_ALLSELECT
         if (!mbut_state->select_others.elems.is_empty()) {
@@ -2161,7 +2161,9 @@ static void selectcontext_apply(bContext *C,
           RNA_property_float_set_index(&lptr, lprop, index, other_value);
         }
         else {
-          RNA_property_float_set(&lptr, lprop, other_value);
+          if (!RNA_property_float_set_with_main(CTX_data_main(C), &lptr, lprop, other_value)) {
+             continue;
+           }
         }
       }
       else if (rna_type == PROP_INT) {
@@ -10720,7 +10722,7 @@ static int handle_button_event(bContext *C, const wmEvent *event, Button *but)
           double default_value;
 
           if (button_value_default(but_iter, &default_value)) {
-            button_value_set(but_iter, default_value);
+            button_value_set(but_iter, default_value, C);
           }
         }
       }

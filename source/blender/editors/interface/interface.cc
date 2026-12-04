@@ -2837,7 +2837,7 @@ double button_value_get(Button *but)
   return value;
 }
 
-void button_value_set(Button *but, double value)
+void button_value_set(Button *but, double value, bContext *C)
 {
   /* Value is a HSV value: convert to RGB. */
   if (but->rnaprop) {
@@ -2866,7 +2866,11 @@ void button_value_set(Button *but, double value)
             RNA_property_float_set_index(&but->rnapoin, prop, but->rnaindex, value);
           }
           else {
-            RNA_property_float_set(&but->rnapoin, prop, value);
+            if (!RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr,
+                                                   &but->rnapoin, prop, value) && C)
+            {
+              WM_global_report(RPT_WARNING, "Multires Shape Key change was refused");
+            }
           }
           break;
         case PROP_ENUM:
@@ -3544,7 +3548,7 @@ bool button_string_set(bContext *C, Button *but, const char *str)
       value = but->hardmax;
     }
 
-    button_value_set(but, value);
+    button_value_set(but, value, C);
     return true;
   }
 

@@ -863,7 +863,7 @@ void block_add_dynamic_listener(Block *block,
                                 void (*listener_func)(const wmRegionListenerParams *params));
 
 double button_value_get(Button *but);
-void button_value_set(Button *but, double value);
+void button_value_set(Button *but, double value, bContext *C = nullptr);
 /**
  * For picker, while editing HSV.
  */
