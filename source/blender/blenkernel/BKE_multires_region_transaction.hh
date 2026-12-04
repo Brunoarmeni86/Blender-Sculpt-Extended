@@ -41,10 +41,29 @@ class RegionTransaction {
     }
     expected_.resize(selected_count);
     destinations_.resize(selected_count);
+    if (!payload_.descriptors_match(descriptor)) {
+      return false;
+    }
     for (size_t i = 0; i < selected_count; ++i) {
       const auto d = descriptor(selected[i]);
+      if (!d.data || d.data != payload_.observed_data(selected[i]) ||
+          d.level != level || d.area != area) {
+        return false;
+      }
+      /* Validate original bytes again: the earlier stage was only a
+       * candidate, not an immutable snapshot of the native source. */
+      for (int k = 0; k < area; ++k) {
+        for (int axis = 0; axis < 3; ++axis) {
+          if (!std::isfinite(d.data[k][axis])) {
+            return false;
+          }
+        }
+      }
       expected_[i] = d.data;
       std::memcpy(old_.get() + i * area, d.data, bytes_);
+    }
+    if (!payload_.descriptors_match(descriptor)) {
+      return false;
     }
     ready_ = true;
     return true;

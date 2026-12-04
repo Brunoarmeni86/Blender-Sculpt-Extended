@@ -25,6 +25,7 @@ struct GridPayloadView {
 class PreparedRegionPayload {
   std::unique_ptr<GridTriple[]> values_;
   std::vector<int> grids_;
+  std::vector<GridPayloadView> descriptors_;
   int area_ = 0;
   const char *reason_ = "unprepared";
 
@@ -35,6 +36,29 @@ class PreparedRegionPayload {
   const std::vector<int> &grids() const { return grids_; }
   uint64_t samples() const { return uint64_t(grids_.size()) * area_; }
 
+  /* Observation only: the caller must keep storage alive and quiescent.
+   * Check all descriptors, including excluded grids, before reuse. */
+  template<typename ReadDescriptor>
+  bool descriptors_match(const ReadDescriptor &descriptor) const
+  {
+    if (!valid()) {
+      return false;
+    }
+    for (size_t g = 0; g < descriptors_.size(); ++g) {
+      const auto d = descriptor(int(g));
+      const auto &expected = descriptors_[g];
+      if (d.data != expected.data || d.level != expected.level || d.area != expected.area) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const GridTriple *observed_data(int grid) const
+  {
+    return valid() && grid >= 0 && size_t(grid) < descriptors_.size() ?
+               descriptors_[grid].data : nullptr;
+  }
+
   template<typename ReadDescriptor, typename ReadValue>
   bool prepare(int grids_num, int level, int area,
                const int *selected, uint64_t selected_count, uint64_t staged_count,
@@ -42,6 +66,7 @@ class PreparedRegionPayload {
   {
     values_.reset();
     grids_.clear();
+    descriptors_.clear();
     area_ = 0;
     reason_ = "layout";
     if (grids_num <= 0 || grids_num > 262144 || level < 1 || level > 13 || area <= 0 ||
@@ -59,6 +84,8 @@ class PreparedRegionPayload {
     struct Range { uintptr_t start, end; };
     std::vector<Range> ranges;
     ranges.reserve(grids_num);
+    std::vector<GridPayloadView> descriptors;
+    descriptors.reserve(grids_num);
     for (int g = 0; g < grids_num; ++g) {
       const GridPayloadView d = descriptor(g);
       const uintptr_t start = reinterpret_cast<uintptr_t>(d.data);
@@ -68,6 +95,7 @@ class PreparedRegionPayload {
         return false;
       }
       ranges.push_back({start, start + uintptr_t(grid_bytes)});
+      descriptors.push_back(d);
     }
     std::sort(ranges.begin(), ranges.end(), [](const Range &a, const Range &b) {
       return a.start < b.start;
@@ -94,6 +122,11 @@ class PreparedRegionPayload {
     }
     for (uint64_t i = 0; i < selected_count; ++i) {
       const auto d = descriptor(selected[i]);
+      const auto &expected = descriptors[selected[i]];
+      if (d.data != expected.data || d.level != expected.level || d.area != expected.area) {
+        reason_ = "descriptor_changed";
+        return false;
+      }
       for (int k = 0; k < area; ++k) {
         for (int axis = 0; axis < 3; ++axis) {
           const float v = value(i * area + k, axis);
@@ -105,7 +138,18 @@ class PreparedRegionPayload {
         }
       }
     }
+    /* A callback may have changed another descriptor after its initial
+     * validation. Recheck excluded grids too before publishing the stage. */
+    for (int g = 0; g < grids_num; ++g) {
+      const auto d = descriptor(g);
+      const auto &expected = descriptors[g];
+      if (d.data != expected.data || d.level != expected.level || d.area != expected.area) {
+        reason_ = "descriptor_changed";
+        return false;
+      }
+    }
     grids_.assign(selected, selected + selected_count);
+    descriptors_ = std::move(descriptors);
     area_ = area;
     values_ = std::move(staged);
     reason_ = "prepared";

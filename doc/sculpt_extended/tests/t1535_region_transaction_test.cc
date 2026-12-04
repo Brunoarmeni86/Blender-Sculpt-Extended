@@ -54,5 +54,56 @@ int main()
     for (int i = 0; i < 2; ++i) for (int k = 0; k < 2; ++k)
       for (int a = 0; a < 3; ++a) check(grids[selected[i]][k][a] == value(i*2+k,a));
   }
-  std::puts("T1535_TRANSACTION_STANDALONE_PASS cases=5");
+  // Descriptor changes between validation and acquisition must refuse
+  // before dereferencing a null/changed payload or permitting commit.
+  for (int fault=0; fault<4; ++fault) {
+    RegionTransaction tx;
+    int calls[3]{};
+    auto unstable = [&](int g) {
+      auto d=descriptor(g);
+      ++calls[g];
+      if (g==2 && calls[g]==2) {
+        if (fault==0) d.data=nullptr;
+        if (fault==1) d.data=grids[0];
+        if (fault==2) d.area=1;
+        if (fault==3) d.level=2;
+      }
+      return d;
+    };
+    check(!tx.prepare(3,1,2,selected,2,4,unstable,value));
+    check(tx.commit(dest)==RegionCommitResult::Refused);
+  }
+  {
+    RegionTransaction tx;
+    int calls[3]{};
+    // Excluded grid changes after stage validation, before original copy.
+    check(!tx.prepare(3,1,2,selected,2,4,[&](int g) {
+      ++calls[g];
+      return descriptor(g==1 && calls[g]>=3 ? 0 : g);
+    },value));
+    check(tx.commit(dest)==RegionCommitResult::Refused);
+  }
+  {
+    RegionTransaction tx;
+    int calls[3]{};
+    check(!tx.prepare(3,1,2,selected,2,4,[&](int g) {
+      ++calls[g];
+      auto d=descriptor(g);
+      if (g==2 && calls[g]==5) d.data=nullptr;
+      return d;
+    },value));
+    check(tx.commit(dest)==RegionCommitResult::Refused);
+  }
+  {
+    RegionTransaction tx;
+    int calls[3]{};
+    check(!tx.prepare(3,1,2,selected,2,4,[&](int g) {
+      ++calls[g];
+      auto d=descriptor(g);
+      if (g==2 && calls[g]==5) grids[g][0][0]=std::numeric_limits<float>::quiet_NaN();
+      return d;
+    },value));
+    check(tx.commit(dest)==RegionCommitResult::Refused);
+  }
+  std::puts("T1535_TRANSACTION_STANDALONE_PASS cases=12");
 }
