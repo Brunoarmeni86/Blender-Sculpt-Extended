@@ -177,6 +177,28 @@ int main()
     };
     check(!rejected_flush() && bool(g.try_begin_unbound_probe()));
   }
+  {
+    Gate g;
+    auto batch = g.try_begin_unbound_probe();
+    int edits=0;
+    const auto structural = [&](bool flush_ok, bool valid) {
+      UnboundNativeBoundary boundary(&g);
+      if (!boundary || !flush_ok || !valid) {
+        return false;
+      }
+      // Model retire -> layer mutation -> storage mutation without re-entry.
+      for (int i=0; i<3; ++i) {
+        check(!g.try_begin_unbound_probe());
+        ++edits;
+      }
+      return true;
+    };
+    check(!structural(true,true) && edits==0);
+    batch={};
+    check(!structural(false,true) && edits==0);
+    check(!structural(true,false) && edits==0);
+    check(structural(true,true) && edits==3 && bool(g.try_begin_unbound_probe()));
+  }
   if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
     for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {
       native_batch_record("FLUSH_BUSY", true);
@@ -184,5 +206,5 @@ int main()
       native_batch_record(stage, true);
     }
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=15");
+  std::puts("T1539_MUTATION_BATCH_PASS cases=16");
 }

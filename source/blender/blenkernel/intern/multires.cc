@@ -5483,6 +5483,47 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
 
   return true;
 }
+/* Caller has successfully published pending edits under the same outer
+ * reservation. Retire evaluated proof before persistent storage changes;
+ * PBVH retirement alone is not destruction of the MeshRuntime-owned CCG.
+ * Keep the existing dirty journal; only a verified flush consumes it. */
+static void multires_retire_sculpt_view_after_flush(Object *object)
+{
+  if (!object || !object->runtime->sculpt_session) {
+    return;
+  }
+  SculptSession &ss = *object->runtime->sculpt_session;
+  if (SubdivCCG *ccg = ss.subdiv_ccg) {
+    {
+      std::lock_guard lock(ccg->sculpt_region_index_mutex);
+      ccg->sculpt_region_index.reset();
+    }
+    {
+      std::lock_guard lock(ccg->sculpt_dirty_position_grids_mutex);
+      ccg->sculpt_journal_baseline.retire();
+      ccg->sculpt_region_publication.reset();
+      ccg->sculpt_region_covered_window = 0;
+      ccg->sculpt_region_changed_samples = 0;
+      ccg->sculpt_region_verified_owner = 0;
+      ccg->sculpt_region_verified_view = 0;
+      if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+        ccg->sculpt_sparse_prewrite.unknown_before_write();
+      }
+    }
+  }
+  BKE_sculptsession_free_pbvh(*object);
+}
+
+static bool multires_force_sculpt_rebuild_impl(Object *object)
+{
+  if (!multires_native_ccg_witness_valid(object) ||
+      !multires_flush_sculpt_updates_impl(object, nullptr)) {
+    return false;
+  }
+  multires_retire_sculpt_view_after_flush(object);
+  return true;
+}
+
 bool multires_force_sculpt_rebuild(Object *object)
 {
   using namespace bke::multires_journal;
@@ -5491,22 +5532,22 @@ bool multires_force_sculpt_rebuild(Object *object)
     native_batch_record("REBUILD_BUSY", true);
     return false;
   }
-  /* Do not release exclusion between successful flush and PBVH retirement.
-   * Reuse the inner flush; calling the public wrapper here would recurse
-   * into the same exclusive gate. Other free/rebuild routes remain open. */
-  if (!multires_native_ccg_witness_valid(object) ||
-      !multires_flush_sculpt_updates_impl(object, nullptr)) {
-    return false;
-  }
-  if (object && object->runtime->sculpt_session) {
-    BKE_sculptsession_free_pbvh(*object);
-  }
-  return true;
+  return multires_force_sculpt_rebuild_impl(object);
 }
 
 void multires_force_external_reload(Object *object)
 {
-  if (!multires_flush_sculpt_updates(object)) {
+  if (!object) {
+    return;
+  }
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(object));
+  if (!boundary) {
+    native_batch_record("EXTERNAL_RELOAD_BUSY", true);
+    return;
+  }
+  if (!multires_native_ccg_witness_valid(object) ||
+      !multires_flush_sculpt_updates_impl(object, nullptr)) {
     return;
   }
   for (ModifierData &md : object->modifiers) {
@@ -5518,9 +5559,15 @@ void multires_force_external_reload(Object *object)
   }
 
   Mesh *mesh = BKE_mesh_from_object(object);
+  if (!mesh) {
+    return;
+  }
 
+  /* External reload frees resident payloads. Do not attempt another
+   * fallible flush after the release or drop the reservation between
+   * preflight and mutation. The caller still schedules evaluation. */
+  multires_retire_sculpt_view_after_flush(object);
   CustomData_external_reload(&mesh->corner_data, &mesh->id, CD_MASK_MDISPS, mesh->corners_num);
-  multires_force_sculpt_rebuild(object);
 }
 
 /* reset the multires levels to match the number of mdisps */
@@ -5641,15 +5688,10 @@ static void multires_grid_paint_mask_downsample(GridPaintMask *gpm, const int le
   }
 }
 
-static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int lvl)
+/* Caller has flushed and retired the sculpt view under its outer
+ * reservation. No second fallible publication after layer truncation. */
+static void multires_del_higher_impl(MultiresModifierData *mmd, Object *ob, const int lvl)
 {
-  /* Also called by level synchronization, not only the checked Delete
-   * Higher operator. Flush before acquiring writable CustomData pointers. */
-  if (!multires_force_sculpt_rebuild(ob)) {
-    BKE_modifier_set_error(ob, &mmd->modifier,
-                           "Cannot truncate Multires levels while sculpt publication failed");
-    return;
-  }
   Mesh *mesh = id_cast<Mesh *>(ob->data);
   const OffsetIndices faces = mesh->faces();
   const int levels = mmd->totlvl - lvl;
@@ -5704,6 +5746,25 @@ static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int
   }
 
   multires_set_tot_level(ob, mmd, lvl);
+}
+
+/* Level synchronization has its own entry point, so keep its existing
+ * preflight while holding the reservation across native grid truncation. */
+static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int lvl)
+{
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(ob));
+  if (!boundary) {
+    native_batch_record("DELETE_HIGHER_BUSY", true);
+    BKE_modifier_set_error(ob, &mmd->modifier, "Multires mutation batch is active");
+    return;
+  }
+  if (!multires_force_sculpt_rebuild_impl(ob)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Cannot truncate Multires levels while sculpt publication failed");
+    return;
+  }
+  multires_del_higher_impl(mmd, ob, lvl);
 }
 
 /* Validate every descriptor and every surviving sample before freeing any grid.
@@ -5861,7 +5922,15 @@ void multiresModifier_del_levels(MultiresModifierData *mmd,
                            "Deleting higher levels requires a single Multires modifier");
     return;
   }
-  if (!multires_flush_sculpt_updates(ob)) {
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(ob));
+  if (!boundary) {
+    native_batch_record("DELETE_HIGHER_BUSY", true);
+    BKE_modifier_set_error(ob, &mmd->modifier, "Multires mutation batch is active");
+    return;
+  }
+  if (!multires_native_ccg_witness_valid(ob) ||
+      !multires_flush_sculpt_updates_impl(ob, nullptr)) {
     BKE_modifier_set_error(ob, &mmd->modifier,
                            "Cannot delete higher levels while sculpt edits cannot be committed");
     return;
@@ -5881,15 +5950,11 @@ void multiresModifier_del_levels(MultiresModifierData *mmd,
                            "Invalid Multires or Sculpt Layer grids; higher levels retained");
     return;
   }
-  if (!multires_force_sculpt_rebuild(ob)) {
-    BKE_modifier_set_error(ob, &mmd->modifier,
-                           "Cannot rebuild sculpt data; higher levels retained");
-    return;
-  }
-  /* Validation is complete and the live PBVH no longer references the payloads.
-   * Publish one smaller grid at a time to bound temporary allocation. */
+  /* Publication and validation succeeded while the outer gate was held.
+   * Retire the view before the first layer/master storage mutation. */
+  multires_retire_sculpt_view_after_flush(ob);
   multires_sculpt_layers_delete_higher(*mmd, lvl);
-  multires_del_higher(mmd, ob, lvl);
+  multires_del_higher_impl(mmd, ob, lvl);
   /* The native helper leaves viewport level unchanged in Sculpt Mode. It must
    * not refer to a deleted level when the object returns to Object Mode. */
   mmd->lvl = std::min<int>(mmd->lvl, lvl);
