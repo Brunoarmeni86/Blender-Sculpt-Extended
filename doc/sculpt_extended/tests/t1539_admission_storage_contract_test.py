@@ -151,6 +151,30 @@ def check_v04_color_publication(src):
     assert body.index(hook) > body.index('color_v04_abort("grid_undo_capture");return;')
 
 
+def check_retained_faceset_publication(src):
+    hook = "mesh.runtime->multires_master_writes.before_face_set_write();"
+    hr = src.split("static wmOperatorStatus hr_boundary_edit_v17(", 1)[1].split(
+        "static wmOperatorStatus rc10_grow_shrink(", 1)[0]
+    assert hr.count(hook) == 1
+    require_order(hr, "undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);",
+                  hook, "for (auto &stage : staged)", "MEM_SAFE_DELETE(stored.ids)")
+    rc10 = src.split("static wmOperatorStatus rc10_grow_shrink(", 1)[1].split(
+        "static void edit_grow_shrink(", 1)[0]
+    assert rc10.count(hook) == 2
+    require_order(rc10, "undo::capture_facesets_l0_master(", "return OPERATOR_CANCELLED;",
+                  "undo::push_nodes(depsgraph,object,nodes,undo::Type::FaceSet);",
+                  hook, "auto base=ensure_face_sets_mesh(mesh);", "base.span[f]=after[f];",
+                  "if (staged.empty()) { return OPERATOR_FINISHED; }",
+                  "undo::push_nodes(depsgraph,object,nodes,undo::Type::FaceSet);",
+                  hook, "for (auto &stage:staged)", "MEM_SAFE_DELETE(grid.ids)")
+    l0 = src.split("static wmOperatorStatus l0_boundary_edit_v17(", 1)[1].split(
+        "static wmOperatorStatus edit_op_exec(", 1)[0]
+    assert l0.count(hook) == 1
+    require_order(l0, "undo::capture_facesets_l0_master(", "return OPERATOR_CANCELLED;",
+                  "undo::push_nodes(depsgraph, object, affected, undo::Type::FaceSet);",
+                  hook, "auto base = ensure_face_sets_mesh(mesh);", "base.span[face] = current[face];")
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -180,6 +204,20 @@ class Contract(unittest.TestCase):
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
                 check_v04_color_publication(case)
+
+    def test_retained_faceset_batch_epochs(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/sculpt_face_set.cc").read_text()
+        check_retained_faceset_publication(src)
+
+    def test_retained_faceset_rejects_missing_epoch(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/sculpt_face_set.cc").read_text()
+        hook = "mesh.runtime->multires_master_writes.before_face_set_write();"
+        parts = src.split(hook)
+        self.assertEqual(len(parts), 5)
+        for index in range(1, len(parts)):
+            case = hook.join(parts[:index]) + hook.join(parts[index:])
+            with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
+                check_retained_faceset_publication(case)
 
     def test_source(self):
         check_remove(self.ed)
