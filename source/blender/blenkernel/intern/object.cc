@@ -1678,6 +1678,9 @@ void BKE_object_link_modifiers(Object *ob_dst, const Object *ob_src)
  */
 static void copy_ccg_data(Mesh *mesh_dst, Mesh *mesh_src, const eCustomDataType layer_type)
 {
+  if (mesh_dst == mesh_src) {
+    return;
+  }
   BLI_assert(mesh_dst->corners_num == mesh_src->corners_num);
   CustomData *data_dst = &mesh_dst->corner_data;
   CustomData *data_src = &mesh_src->corner_data;
@@ -1789,15 +1792,43 @@ static void object_update_from_subsurf_ccg(Object *object)
       return;
     }
   }
+  /* Check the sync destination before touching the original payload.
+   * The enclosing cache-free API remains void: refusal here does not pin
+   * the old CCG. A status-bearing eviction API is still required. */
+  const auto report_refusal = [&](const char *message) {
+    for (ModifierData &md : object_orig->modifiers) {
+      if (md.type == eModifierType_Multires) {
+        BKE_modifier_set_error(object_orig, &md, message);
+      }
+    }
+    if (bke::multires_journal::native_lifetime_probe_enabled()) {
+      bke::multires_journal::native_batch_record("CACHE_PUBLICATION_REFUSED", false);
+    }
+  };
+  ID *data_orig = object->runtime->data_orig;
+  if (!mesh_orig || !data_orig || GS(data_orig->name) != ID_ME) {
+    report_refusal("Multires cache publication refused: missing mesh owner");
+    return;
+  }
+  Mesh *mesh_cow = id_cast<Mesh *>(data_orig);
+  if (mesh_cow->corners_num != mesh_orig->corners_num) {
+    report_refusal("Multires cache publication refused: incompatible mesh layout");
+    return;
+  }
   if (subdiv_ccg->dirty.masks && !subdiv_ccg->dirty.coords && !subdiv_ccg->dirty.hidden) {
     if (multires_flush_mask_updates(*subdiv_ccg, *mesh_orig, tot_level)) {
-      Mesh *mesh_cow = id_cast<Mesh *>(object->runtime->data_orig);
       copy_ccg_data(mesh_cow, mesh_orig, CD_GRID_PAINT_MASK);
       subdiv_ccg->dirty.masks = false;
     }
+    else {
+      report_refusal("Multires cache mask publication failed");
+    }
     return;
   }
-  multiresModifier_reshapeFromCCG(tot_level, mesh_orig, subdiv_ccg);
+  if (!multiresModifier_reshapeFromCCG(tot_level, mesh_orig, subdiv_ccg)) {
+    report_refusal("Multires cache reshape failed");
+    return;
+  }
   /* NOTE: we need to reshape into an original mesh from main database,
    * allowing:
    *
@@ -1831,7 +1862,6 @@ static void object_update_from_subsurf_ccg(Object *object)
    *
    * mesh_cow is a copy-on-written version of `object_orig->data`.
    */
-  Mesh *mesh_cow = id_cast<Mesh *>(object->runtime->data_orig);
   copy_ccg_data(mesh_cow, mesh_orig, CD_MDISPS);
   copy_ccg_data(mesh_cow, mesh_orig, CD_GRID_PAINT_MASK);
   /* Everything is now up-to-date. */

@@ -383,6 +383,13 @@ static void initialize(Displacement *displacement)
       displacement->user_data);
   if (!data.borrowed_native_shadow) {
     multiresModifier_ensure_external_read(const_cast<Mesh *>(data.mesh), data.mmd);
+    /* External loading may replace the layer storage after attachment.
+     * Refresh the borrowed descriptor addresses before any sample read.
+     * Native shadow grids belong to the caller and must never be rebound. */
+    data.mdisps = static_cast<const MDisps *>(
+        CustomData_get_layer(&data.mesh->corner_data, CD_MDISPS));
+    data.masks = static_cast<const GridPaintMask *>(
+        CustomData_get_layer(&data.mesh->corner_data, CD_GRID_PAINT_MASK));
   }
   data.is_initialized = true;
 }

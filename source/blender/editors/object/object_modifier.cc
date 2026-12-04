@@ -376,8 +376,42 @@ static bool object_modifier_remove(
   return true;
 }
 
+/* Main-thread editor admission, not a Depsgraph reservation. Check every
+ * original object sharing the mesh; the selected object need not be the
+ * one whose SculptSession currently borrows the payload. */
+static bool multires_modifier_removal_admitted(Main *bmain, Object *ob)
+{
+  if (ob->type != OB_MESH || !ob->data) {
+    return true;
+  }
+  if (multires_publication_recovery_required(*ob)) {
+    return false;
+  }
+  for (Object *owner = static_cast<Object *>(bmain->objects.first); owner;
+       owner = reinterpret_cast<Object *>(owner->id.next))
+  {
+    if (owner->data != ob->data ||
+        !object_has_modifier(owner, nullptr, eModifierType_Multires))
+    {
+      continue;
+    }
+    const SculptSession *ss = owner->runtime->sculpt_session;
+    if (ss && (ss->cache || ss->filter_cache || ss->expand_cache ||
+               (bke::multires_journal::native_batch_probe_enabled() &&
+                ss->multires_mutation_probe.batch_active())))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool modifier_remove(ReportList *reports, Main *bmain, Scene *scene, Object *ob, ModifierData *md)
 {
+  if (!multires_modifier_removal_admitted(bmain, ob)) {
+    BKE_report(reports, RPT_ERROR, "Modifier removal blocked by active Multires operation or recovery");
+    return false;
+  }
   bool sort_depsgraph = false;
 
   bool ok = object_modifier_remove(bmain, scene, ob, md, &sort_depsgraph);
@@ -393,25 +427,33 @@ bool modifier_remove(ReportList *reports, Main *bmain, Scene *scene, Object *ob,
   return true;
 }
 
-void modifiers_clear(Main *bmain, Scene *scene, Object *ob)
+static bool modifiers_clear_impl(Main *bmain, Scene *scene, Object *ob)
 {
   ModifierData *md = static_cast<ModifierData *>(ob->modifiers.first);
   bool sort_depsgraph = false;
 
-  if (!md) {
-    return;
+  /* Refuse the entire stack before the first deletion. */
+  if (!md || !multires_modifier_removal_admitted(bmain, ob)) {
+    return false;
   }
 
+  bool changed = false;
   while (md) {
     ModifierData *next_md = md->next;
-
-    object_modifier_remove(bmain, scene, ob, md, &sort_depsgraph);
-
+    changed |= object_modifier_remove(bmain, scene, ob, md, &sort_depsgraph);
     md = next_md;
   }
 
-  DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
-  DEG_relations_tag_update(bmain);
+  if (changed) {
+    DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
+    DEG_relations_tag_update(bmain);
+  }
+  return changed;
+}
+
+void modifiers_clear(Main *bmain, Scene *scene, Object *ob)
+{
+  modifiers_clear_impl(bmain, scene, ob);
 }
 
 static bool object_modifier_check_move_before(ReportList *reports,
@@ -1763,18 +1805,25 @@ void OBJECT_OT_modifier_remove(wmOperatorType *ot)
   modifier_register_use_selected_objects_prop(ot);
 }
 
-static wmOperatorStatus modifiers_clear_exec(bContext *C, wmOperator * /*op*/)
+static wmOperatorStatus modifiers_clear_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
   Scene *scene = CTX_data_scene(C);
 
+  bool changed = false;
   CTX_DATA_BEGIN (C, Object *, object, selected_editable_objects) {
-    modifiers_clear(bmain, scene, object);
-    WM_main_add_notifier(NC_OBJECT | ND_MODIFIER | NA_REMOVED, object);
+    if (!multires_modifier_removal_admitted(bmain, object)) {
+      BKE_report(op->reports, RPT_ERROR, "Clear modifiers blocked by active Multires operation or recovery");
+      continue;
+    }
+    if (modifiers_clear_impl(bmain, scene, object)) {
+      changed = true;
+      WM_main_add_notifier(NC_OBJECT | ND_MODIFIER | NA_REMOVED, object);
+    }
   }
   CTX_DATA_END;
 
-  return OPERATOR_FINISHED;
+  return changed ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
 }
 
 static bool modifiers_clear_poll(bContext *C)

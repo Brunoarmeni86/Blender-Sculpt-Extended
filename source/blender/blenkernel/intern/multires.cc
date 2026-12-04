@@ -4640,7 +4640,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   /* Resolve the modifier which produced this session, not another Multires entry. */
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object->modifiers) {
-    if (&md == &ss.multires_modifier->modifier && md.type == eModifierType_Multires) {
+    if (md.type == eModifierType_Multires &&
+        reinterpret_cast<MultiresModifierData *>(&md) == ss.multires_modifier)
+    {
       mmd = reinterpret_cast<MultiresModifierData *>(&md);
       break;
     }
@@ -5374,7 +5376,9 @@ static bool multires_flush_visibility_for_extract_impl(Object &object)
       pbvh->type() != bke::pbvh::Type::Grids) { return false; }
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object.modifiers) {
-    if (&md == &ss->multires_modifier->modifier && md.type == eModifierType_Multires) {
+    if (md.type == eModifierType_Multires &&
+        reinterpret_cast<MultiresModifierData *>(&md) == ss->multires_modifier)
+    {
       mmd = reinterpret_cast<MultiresModifierData *>(&md);
       break;
     }
