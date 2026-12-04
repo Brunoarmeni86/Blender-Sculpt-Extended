@@ -175,6 +175,20 @@ class Contract(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check_visibility_and_level(self.rna, multi, self.layers, self.paint)
 
+    def test_clean_layer_operations_require_admission(self):
+        helper = self.sculpt.split("static bool sculpt_multires_layer_commit_if_pending(", 1)[1].split(
+            "struct SculptLayerVisibilityState", 1)[0]
+        require_order(helper, "return sculpt_multires_layer_commit(ob, op)")
+        assert "return true;" not in helper and "ccg->dirty" not in helper
+        setter = self.rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
+            "/* LAYER_VISIBLE_INCREMENTAL_V1", 1)[0]
+        require_order(setter, "const bool prepared = bke::multires_layers::commit(*ob)",
+                      "if (!prepared)", "layer->strength=value;")
+        delete = self.sculpt.split("static wmOperatorStatus sculpt_multires_layer_delete_exec(", 1)[1].split(
+            "static void SCULPT_OT_multires_layer_delete(", 1)[0]
+        require_order(delete, "if (mode == DeleteMode::FullRebuild && !multires_force_sculpt_rebuild(ob))",
+                      "return OPERATOR_CANCELLED;", "bke::multires_layers::remove(*mmd, *layer)")
+
     def test_layer_weight_refusal(self):
         check_layer_weight_refusal(self.rna)
 

@@ -137,7 +137,15 @@ namespace blender::ed::sculpt_paint {
 static MultiresModifierData *sculpt_multires_layer_modifier(Object &ob)
 {
   if (ob.runtime->sculpt_session && ob.runtime->sculpt_session->multires_modifier) {
-    return ob.runtime->sculpt_session->multires_modifier;
+    /* Resolve cached original membership without dereferencing a stale pointer. */
+    for (ModifierData &md : ob.modifiers) {
+      if (md.type == eModifierType_Multires &&
+          reinterpret_cast<MultiresModifierData *>(&md) ==
+              ob.runtime->sculpt_session->multires_modifier) {
+        return reinterpret_cast<MultiresModifierData *>(&md);
+      }
+    }
+    return nullptr;
   }
   return reinterpret_cast<MultiresModifierData *>(BKE_modifiers_findby_type(
       &ob, eModifierType_Multires));
@@ -1898,18 +1906,9 @@ static bool sculpt_multires_layer_commit(Object &ob,
 
 static bool sculpt_multires_layer_commit_if_pending(Object &ob, wmOperator &op)
 {
-  const SculptSession *ss = ob.runtime ? ob.runtime->sculpt_session : nullptr;
-  const SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
-  const bool pending_sculpt_data = ccg &&
-                                   (ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden);
-  if (!pending_sculpt_data) {
-    const char *trace = BLI_getenv("BLENDER_LAYER_RESP_TRACE");
-    if (trace && trace[0] && trace[0] != '0') {
-      std::printf("[LAYER_COMMIT_SKIP] op=%s reason=NO_PENDING_SCULPT_DATA\n",
-                  op.type->idname);
-    }
-    return true;
-  }
+  /* Clean/no-view paths still require recovery, active-tool and witness
+   * admission. The kernel flush has a cheap no-dirty-data path; do not
+   * inspect a potentially stale CCG or skip admission in the editor. */
   return sculpt_multires_layer_commit(ob, op);
 }
 
@@ -2622,6 +2621,12 @@ static wmOperatorStatus sculpt_multires_layer_delete_exec(bContext *C, wmOperato
   const double classify_ms = trace ? (BLI_time_now_seconds() - t) * 1000.0 : 0.0;
 
   t = trace ? BLI_time_now_seconds() : 0.0;
+  /* Admit the known full-rebuild route before destroying the layer.
+   * Partial reevaluation still needs its own independent transaction. */
+  if (mode == DeleteMode::FullRebuild && !multires_force_sculpt_rebuild(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Cannot safely retire the Sculpt Layer view");
+    return OPERATOR_CANCELLED;
+  }
   bke::multires_layers::remove(*mmd, *layer);
   const double remove_ms = trace ? (BLI_time_now_seconds() - t) * 1000.0 : 0.0;
 

@@ -1,0 +1,2 @@
+# AUDIT09-D — Clean layer admission
+Clean layer editor operations now call the existing commit admission instead of dereferencing dirty flags; Weight also publishes pending mask/hidden before modifying composition, potentially extra work in those cases. Cached layer modifier membership validated against original stack. Known full-rebuild Delete route requires checked retirement before removal, partial failure path still unresolved. Native compilation and R3/E2 tests required. No R4/E3 authorization.

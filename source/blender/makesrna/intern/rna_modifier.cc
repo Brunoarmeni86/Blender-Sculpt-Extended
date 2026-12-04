@@ -1524,16 +1524,9 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   const float old_value=layer->strength;
   if (old_value==value) return;
 
-  const SculptSession *ss = ob->runtime ? ob->runtime->sculpt_session : nullptr;
-  const bool pending_positions = ss && ss->subdiv_ccg && ss->subdiv_ccg->dirty.coords;
-  /* Strength changes layer composition, but only pending coordinates need to be
-   * recorded against the old strength first. Avoid entering the commit engine
-   * for the common already-published case. Mask/hidden state is independent of
-   * the layer recording destination and remains owned by the live CCG. */
-  const bool prepared = !pending_positions || bke::multires_layers::commit(*ob);
-  if (!pending_positions && rna_multires_visible_trace_enabled()) {
-    std::printf("[LAYER_COMMIT_SKIP] op=STRENGTH reason=NO_PENDING_COORDS\n");
-  }
+  /* Even clean positions require recovery and active-tool admission.
+   * Publish pending Mask/Hide as well before a possible global fallback. */
+  const bool prepared = bke::multires_layers::commit(*ob);
   if (!prepared) {
     /* The pending edits still belong to the old composition. Requesting
      * geometry evaluation here could evict the cache that owns them. */
