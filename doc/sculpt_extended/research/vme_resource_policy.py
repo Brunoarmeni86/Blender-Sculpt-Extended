@@ -151,13 +151,18 @@ def decide(quads, preference, telemetry, candidates, state, now_ms, busy=False,
     # Optional changes require 20% headroom plus sustained fresh observations.
     if not fits(target.peak, headroom, 80):
         return Decision("KEEP", current.name, "HEADROOM_HYSTERESIS", reset())
-    continued = (state.pending == target.name and state.last_ms < now_ms and
-                 now_ms - state.last_ms <= max_gap_ms)
-    first = state.first_ms if continued else now_ms
+    # Fresh calls are not necessarily fresh telemetry. Count distinct samples,
+    # and reject backwards or repeated timestamps as evidence of sustained change.
+    stamp = telemetry.stamp_ms
+    if state.pending == target.name and stamp == state.last_ms:
+        return Decision("KEEP", current.name, "REPEATED_SAMPLE", state)
+    continued = (state.pending == target.name and state.last_ms < stamp and
+                 stamp - state.last_ms <= max_gap_ms)
+    first = state.first_ms if continued else stamp
     observations = add(state.observations, 1) if continued else 1
-    pending = State(state.current, state.switched_ms, target.name, first, now_ms, observations)
+    pending = State(state.current, state.switched_ms, target.name, first, stamp, observations)
     if (now_ms - state.switched_ms >= min_dwell_ms and
-            now_ms - first >= sustain_ms and observations >= 2):
+            stamp - first >= sustain_ms and observations >= 2):
         return Decision("PROPOSE", target.name, "SUSTAINED", reset())
     return Decision("KEEP", current.name, "DWELL", pending)
 

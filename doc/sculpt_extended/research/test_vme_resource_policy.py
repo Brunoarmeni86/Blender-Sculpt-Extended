@@ -58,6 +58,8 @@ class Policy(unittest.TestCase):
         self.assertEqual(r.action, "KEEP")
         duplicate = self.d(state=r.state, now=3000)
         self.assertEqual(duplicate.state.observations, 1)
+        reused = self.d(state=r.state, now=3500, stamp=3000)
+        self.assertEqual((reused.action, reused.state.observations), ("KEEP", 1))
         self.assertEqual(self.d(state=r.state, now=3500).action, "PROPOSE")
         self.assertEqual(self.d(state=r.state, now=4500).action, "KEEP")
         self.assertEqual(self.d(state=r.state, now=3500, available=Bytes(90, 90, 90)).reason,
