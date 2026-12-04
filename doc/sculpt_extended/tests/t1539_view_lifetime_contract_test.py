@@ -35,17 +35,32 @@ def check_retire(mesh, obj):
     flush = obj.split("static void object_update_from_subsurf_ccg(Object *object)", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
     require_order(flush, "multires_publication_recovery_required(*object_orig)", "ss->subdiv_ccg == subdiv_ccg", "multires_flush_sculpt_updates(object_orig)")
 
+def check_pre_eviction(update):
+    body = update.split("void mesh_data_update(Depsgraph &depsgraph,", 1)[1]
+    require_order(body, "const bool active_depsgraph = DEG_is_active(&depsgraph)",
+                  "native_lifetime_probe_enabled()", "DEG_get_original(&ob)",
+                  "ss->multires_mutation_probe.batch_active()",
+                  'native_batch_record("EVICT_DURING_BATCH", false)',
+                  "BKE_object_free_derived_caches(&ob)",
+                  "BKE_sculpt_update_object_before_eval(&ob)")
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.p = (ROOT / "paint.cc").read_text()
         self.c = (ROOT / "subdiv_ccg.cc").read_text()
         self.m = (ROOT / "mesh.cc").read_text()
         self.o = (ROOT / "object.cc").read_text()
+        self.u = (ROOT / "mesh_data_update.cc").read_text()
 
     def test_source(self):
         check_pbvh(self.p)
         check_index(self.c)
         check_retire(self.m, self.o)
+        check_pre_eviction(self.u)
+
+    def test_missing_pre_eviction_probe(self):
+        with self.assertRaises(AssertionError):
+            check_pre_eviction(self.u.replace('native_batch_record("EVICT_DURING_BATCH", false)', ""))
 
     def test_missing_tree_witness(self):
         with self.assertRaises(AssertionError):

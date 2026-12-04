@@ -1151,8 +1151,20 @@ void mesh_data_update(Depsgraph &depsgraph,
    * they aren't cleaned up properly on mode switch, causing crashes, e.g #58150. */
   BLI_assert(ob.id.tag & ID_TAG_COPIED_ON_EVAL);
 
+  const bool active_depsgraph = DEG_is_active(&depsgraph);
+  /* The legacy before_eval callback runs AFTER cache eviction. Observe an
+   * active mutation batch before the old CCG can be destroyed. This is a
+   * diagnostic conflict, not a reservation or permission to evict. */
+  if (active_depsgraph && multires_journal::native_lifetime_probe_enabled()) {
+    Object *original = DEG_get_original(&ob);
+    SculptSession *ss = original && original->runtime ? original->runtime->sculpt_session :
+                                                        nullptr;
+    if (ss && ss->multires_mutation_probe.batch_active()) {
+      multires_journal::native_batch_record("EVICT_DURING_BATCH", false);
+    }
+  }
   BKE_object_free_derived_caches(&ob);
-  if (DEG_is_active(&depsgraph)) {
+  if (active_depsgraph) {
     BKE_sculpt_update_object_before_eval(&ob);
   }
 

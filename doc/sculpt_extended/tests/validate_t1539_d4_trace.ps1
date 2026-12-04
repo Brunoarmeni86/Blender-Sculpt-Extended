@@ -64,7 +64,9 @@ if ($SelfTest) {
     if ((Get-D4Dabs $life $true) -ne 1) { throw 'Valid lifetime trace failed' }
     foreach ($candidate in @($trace, $life.Replace('CCG_WITNESS_VALID','CCG_WITNESS_INVALID'),
           $life.Replace('CCG_WITNESS_VALID,0,0','EVAL_DURING_BATCH,0,0'),
-          $life.Replace('CCG_WITNESS_VALID,0,0','CCG_BIND_DURING_BATCH,0,0'))) {
+          $life.Replace('CCG_WITNESS_VALID,0,0','CCG_BIND_DURING_BATCH,0,0'),
+          $life.Replace('CCG_WITNESS_VALID,0,0','PBVH_CCG_BINDING_MISMATCH,0,0'),
+          $life.Replace('CCG_WITNESS_VALID,0,0','EVICT_DURING_BATCH,0,0'))) {
         $accepted = $true
         try { $null = Get-D4Dabs $candidate $true } catch { $accepted = $false }
         if ($accepted) { throw 'Invalid lifetime trace accepted' }
@@ -72,7 +74,7 @@ if ($SelfTest) {
     $accepted = $true
     try { $null = Get-D4Dabs $life } catch { $accepted = $false }
     if ($accepted) { throw 'Lifetime trace accepted by legacy gate' }
-    Write-Host 'D4_TRACE_SELF_TEST_PASS cases=17'
+    Write-Host 'D4_TRACE_SELF_TEST_PASS cases=19'
     return
 }
 
