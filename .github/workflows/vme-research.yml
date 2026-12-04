@@ -1,0 +1,22 @@
+name: VME research contracts
+on:
+  push:
+    branches:
+      - research/vme-l9
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Capacity model
+        run: python doc/sculpt_extended/research/vme_budget_model.py --self-test
+      - name: Addressing, aliases, Ptex and halo
+        run: python doc/sculpt_extended/research/test_vme_addressing.py -v
+      - name: L9 capacity example
+        run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
