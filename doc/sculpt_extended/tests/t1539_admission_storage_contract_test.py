@@ -266,6 +266,38 @@ def check_regional_publication_coverage(layers, rna):
                   "weight_direct_delta(", "BKE_subdiv_ccg_evaluate_faces_existing(")
 
 
+def check_shape_evaluator_preparation(layers, ccg, rna_key):
+    shape = layers.split("bool shape_key_fast_update(", 1)[1]
+    require_order(shape, "multires_publication_recovery_required(object)",
+                  "ss.expand_cache != nullptr", "ID_REAL_USERS(&mesh->id) != 1",
+                  "ss.multires_modifier != mmd",
+                  "BKE_subdiv_ccg_can_evaluate_faces_existing(",
+                  "previous_displacement = subdiv->displacement_evaluator",
+                  "previous_evaluator = subdiv->evaluator",
+                  "subdiv->displacement_evaluator = nullptr;",
+                  "displacement_attach_from_multires(", "eval_init_displacement(subdiv)",
+                  "setCoarsePositions(", "bke::subdiv::Subdiv candidate{};",
+                  "candidate.topology_refiner = subdiv->topology_refiner;",
+                  "eval_begin_from_mesh(", "&candidate, cage,",
+                  "subdiv->evaluator = candidate.evaluator;",
+                  "BKE_subdiv_ccg_evaluate_faces_existing(", "if (!eval_ok)",
+                  "return false;", "published = true;")
+    cleanup = shape.split("bool published = false;", 1)[1].split("const double attach_start", 1)[0]
+    require_order(cleanup, "if (published)", "displacement_free_prepared(previous_displacement)",
+                  "displacement_free_prepared(subdiv->displacement_evaluator)",
+                  "subdiv->displacement_evaluator = previous_displacement;",
+                  "if (published)", "delete previous_evaluator;",
+                  "delete subdiv->evaluator;", "subdiv->evaluator = previous_evaluator;")
+    region = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1]
+    require_order(region, "BKE_subdiv_ccg_can_evaluate_faces_existing(",
+                  "invalidate_sculpt_publication_before_reevaluation(")
+    key_update = rna_key.split("static void rna_ShapeKey_value_update(", 1)[1].split(
+        "static void rna_ShapeKey_update_minmax(", 1)[0]
+    require_order(key_update, "Object *single_user = nullptr;", "if (single_user != nullptr)",
+                  "rna_Key_update_data(", "return;", "single_user = ob;",
+                  "shape_key_fast_update(*single_user")
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -367,6 +399,25 @@ class Contract(unittest.TestCase):
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
                 check_regional_publication_coverage(*case)
+
+    def test_shape_evaluator_preparation(self):
+        ccg = (ROOT / "blenkernel/intern/subdiv_ccg.cc").read_text()
+        key = (ROOT / "makesrna/intern/rna_key.cc").read_text()
+        check_shape_evaluator_preparation(self.layers, ccg, key)
+
+    def test_shape_evaluator_preparation_negative_cases(self):
+        ccg = (ROOT / "blenkernel/intern/subdiv_ccg.cc").read_text()
+        key = (ROOT / "makesrna/intern/rna_key.cc").read_text()
+        cases = [
+            (self.layers.replace("BKE_subdiv_ccg_can_evaluate_faces_existing(", "unchecked("), ccg, key),
+            (self.layers.replace("subdiv->evaluator = previous_evaluator;", ""), ccg, key),
+            (self.layers.replace("&candidate, cage,", "subdiv, cage,"), ccg, key),
+            (self.layers, ccg.replace("if (!BKE_subdiv_ccg_can_evaluate_faces_existing(", "if (!unchecked("), key),
+            (self.layers, ccg, key.replace("if (single_user != nullptr)", "if (false)")),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
+                check_shape_evaluator_preparation(*case)
 
     def test_source(self):
         check_remove(self.ed)

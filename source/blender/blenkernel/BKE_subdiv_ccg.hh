@@ -376,6 +376,13 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       blender::bke::subdiv::Subdiv &subdiv,
                                       SubdivCCGMaskEvaluator *mask_evaluator = nullptr);
 
+/** Validate the regional CCG evaluation footprint before mutating evaluator controls.
+ * Requires the caller's existing serialized access; not a lifetime reservation. */
+bool BKE_subdiv_ccg_can_evaluate_faces_existing(
+    const SubdivCCG &subdiv_ccg,
+    blender::bke::subdiv::Subdiv &subdiv,
+    const IndexMask &face_mask);
+
 /** Re-evaluate only selected coarse faces of an existing CCG.
  * The caller must have refreshed the Subdiv evaluator control mesh first. */
 bool BKE_subdiv_ccg_evaluate_faces_existing(

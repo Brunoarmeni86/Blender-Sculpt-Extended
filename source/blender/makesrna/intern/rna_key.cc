@@ -750,23 +750,24 @@ static void rna_ShapeKey_value_update(Main *bmain, Scene *scene, PointerRNA *ptr
     return;
   }
 
-  bool found_user = false;
-  bool all_fast = true;
-
+  /* Do not partially publish a shared Key's local update to one owner before
+   * discovering that another owner requires global evaluation. */
+  Object *single_user = nullptr;
   for (Object *ob = static_cast<Object *>(bmain->objects.first); ob != nullptr;
        ob = reinterpret_cast<Object *>(ob->id.next))
   {
     if (BKE_key_from_object(ob) != key) {
       continue;
     }
-    found_user = true;
-    if (!blender::bke::multires_layers::shape_key_fast_update(*ob, *key, *key_block)) {
-      all_fast = false;
-      break;
+    if (single_user != nullptr) {
+      rna_Key_update_data(bmain, scene, ptr);
+      return;
     }
+    single_user = ob;
   }
-
-  if (!found_user || !all_fast) {
+  if (!single_user ||
+      !blender::bke::multires_layers::shape_key_fast_update(*single_user, *key, *key_block))
+  {
     rna_Key_update_data(bmain, scene, ptr);
     return;
   }

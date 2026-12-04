@@ -5069,7 +5069,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   if ((object.mode & OB_MODE_SCULPT) == 0 || object.type != OB_MESH ||
       object.runtime == nullptr || object.runtime->sculpt_session == nullptr ||
-      key.type != KEY_RELATIVE || key.refkey == &key_block)
+      key.type != KEY_RELATIVE || key.refkey == &key_block ||
+      multires_publication_recovery_required(object))
   {
     return false;
   }
@@ -5083,7 +5084,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(object);
   if (ccg == nullptr || ccg->subdiv == nullptr || pbvh == nullptr ||
       pbvh->type() != bke::pbvh::Type::Grids || ss.cache != nullptr ||
-      ss.filter_cache != nullptr)
+      ss.filter_cache != nullptr || ss.expand_cache != nullptr)
   {
     return false;
   }
@@ -5094,7 +5095,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   Mesh *mesh = id_cast<Mesh *>(object.data);
   if (mesh == nullptr || mesh->verts_num <= 0 || mesh->faces_num <= 0 ||
-      ccg->grids_num != mesh->corners_num)
+      ccg->grids_num != mesh->corners_num || ID_REAL_USERS(&mesh->id) != 1 ||
+      mesh->id.lib || CustomData_external_test(&mesh->corner_data, CD_MDISPS))
   {
     return false;
   }
@@ -5110,7 +5112,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     }
     return false;
   }
-  if (mmd == nullptr || mmd->totlvl <= 0 || mmd->sculpt_shrinkwrap_enabled) {
+  if (mmd == nullptr || ss.multires_modifier != mmd || mmd->totlvl <= 0 ||
+      ccg->level != mmd->sculptlvl || mmd->sculpt_shrinkwrap_enabled) {
     return false;
   }
 
@@ -5507,10 +5510,50 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   const double cage_ms = (BLI_time_now_seconds() - cage_start) * 1000.0;
 
   bke::subdiv::Subdiv *subdiv = ccg->subdiv;
+  IndexMaskMemory face_memory;
+  const IndexMask face_mask = IndexMask::from_indices(support->dirty_faces.as_span(), face_memory);
+  if (!BKE_subdiv_ccg_can_evaluate_faces_existing(*ccg, *subdiv, face_mask)) {
+    return false;
+  }
 
+  /* Keep the old bindings until publication succeeds. The full path prepares
+   * independent numeric evaluator buffers with borrowed live topology. */
+  auto *previous_displacement = subdiv->displacement_evaluator;
+  auto *previous_evaluator = subdiv->evaluator;
+  bool displacement_replaced = false;
+  bool evaluator_replaced = false;
+  bool published = false;
+  BLI_SCOPED_DEFER([&]() {
+    if (displacement_replaced) {
+      if (published) {
+        bke::subdiv::displacement_free_prepared(previous_displacement);
+      }
+      else {
+        bke::subdiv::displacement_free_prepared(subdiv->displacement_evaluator);
+        subdiv->displacement_evaluator = previous_displacement;
+      }
+    }
+#ifdef WITH_OPENSUBDIV
+    if (evaluator_replaced) {
+      if (published) {
+        delete previous_evaluator;
+      }
+      else {
+        delete subdiv->evaluator;
+        subdiv->evaluator = previous_evaluator;
+      }
+    }
+#endif
+  });
   const double attach_start = BLI_time_now_seconds();
+  subdiv->displacement_evaluator = nullptr;
+  displacement_replaced = true;
   bke::subdiv::displacement_attach_from_multires(
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, object));
+  if (!subdiv->displacement_evaluator) {
+    return false;
+  }
+  bke::subdiv::eval_init_displacement(subdiv);
   const double attach_ms = (BLI_time_now_seconds() - attach_start) * 1000.0;
 
   /* SHAPEKEY_V282_CURRENT_EVALUATOR
@@ -5615,11 +5658,21 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   if (!used_incremental_control) {
     const double evaluator_start = BLI_time_now_seconds();
+#ifdef WITH_OPENSUBDIV
+    bke::subdiv::Subdiv candidate{};
+    candidate.settings = subdiv->settings;
+    candidate.topology_refiner = subdiv->topology_refiner;
     if (!bke::subdiv::eval_begin_from_mesh(
-            subdiv, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+            &candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
     {
+      delete candidate.evaluator;
       return false;
     }
+    subdiv->evaluator = candidate.evaluator;
+    evaluator_replaced = true;
+#else
+    return false;
+#endif
     full_evaluator_ms = (BLI_time_now_seconds() - evaluator_start) * 1000.0;
   }
 
@@ -5643,8 +5696,6 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   }
 
   const double ccg_start = BLI_time_now_seconds();
-  IndexMaskMemory face_memory;
-  const IndexMask face_mask = IndexMask::from_indices(support->dirty_faces.as_span(), face_memory);
 
   SubdivCCGMaskEvaluator mask_evaluator{};
   const bool has_mask = !ccg->masks.is_empty() &&
@@ -5657,6 +5708,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   if (!eval_ok) {
     return false;
   }
+  published = true;
   const double ccg_ms = (BLI_time_now_seconds() - ccg_start) * 1000.0;
 
   const double pbvh_start = BLI_time_now_seconds();

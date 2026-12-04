@@ -725,6 +725,39 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
 #endif
 #endif
 
+bool BKE_subdiv_ccg_can_evaluate_faces_existing(const SubdivCCG &subdiv_ccg,
+                                                Subdiv &subdiv,
+                                                const IndexMask &face_mask)
+{
+#ifdef WITH_OPENSUBDIV
+  if (face_mask.is_empty()) {
+    return true;
+  }
+  const opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv.topology_refiner;
+  if (topology_refiner == nullptr) {
+    return false;
+  }
+  const int num_faces = topology_refiner->base_level().GetNumFaces();
+  if (num_faces != subdiv_ccg.faces.size()) {
+    return false;
+  }
+  const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
+  if (face_ptex_offset.size() != subdiv_ccg.faces.size() + 1) {
+    return false;
+  }
+  bool valid = true;
+  face_mask.foreach_index([&](const int face_index) {
+    if (face_index < 0 || face_index >= num_faces) {
+      valid = false;
+    }
+  });
+  return valid;
+#else
+  UNUSED_VARS(subdiv_ccg, subdiv, face_mask);
+  return false;
+#endif
+}
+
 bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCG &subdiv_ccg,
     Subdiv &subdiv,
@@ -743,29 +776,10 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     return true;
   }
 
-  const opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv.topology_refiner;
-  if (topology_refiner == nullptr) {
+  if (!BKE_subdiv_ccg_can_evaluate_faces_existing(subdiv_ccg, subdiv, face_mask)) {
     return false;
   }
-  const int num_faces = topology_refiner->base_level().GetNumFaces();
-  if (num_faces != subdiv_ccg.faces.size()) {
-    return false;
-  }
-
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
-  if (face_ptex_offset.size() != subdiv_ccg.faces.size() + 1) {
-    return false;
-  }
-
-  bool valid = true;
-  face_mask.foreach_index([&](const int face_index) {
-    if (face_index < 0 || face_index >= num_faces) {
-      valid = false;
-    }
-  });
-  if (!valid) {
-    return false;
-  }
 
   invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);
 
