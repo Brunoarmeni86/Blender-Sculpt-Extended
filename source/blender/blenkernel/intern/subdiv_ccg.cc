@@ -725,6 +725,106 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
 #endif
 #endif
 
+bool BKE_subdiv_ccg_region_grid_footprint(const SubdivCCG &ccg,
+                                           const IndexMask &face_mask,
+                                           Set<int> &r_grids)
+{
+#ifdef WITH_OPENSUBDIV
+  if (!ccg.subdiv || !ccg.subdiv->topology_refiner || ccg.grid_size < 2 || ccg.grids_num <= 0 ||
+      int64_t(ccg.grid_area) != int64_t(ccg.grid_size) * ccg.grid_size ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      (!ccg.normals.is_empty() && ccg.normals.size() != ccg.positions.size()) ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != ccg.positions.size()))
+  {
+    return false;
+  }
+  const auto &level = ccg.subdiv->topology_refiner->base_level();
+  if (ccg.faces.size() != level.GetNumFaces() ||
+      ccg.adjacent_edges.size() != level.GetNumEdges() ||
+      ccg.adjacent_verts.size() != level.GetNumVertices()) {
+    return false;
+  }
+
+  Set<int> grids, edges, verts;
+  bool valid = true;
+  face_mask.foreach_index([&](const int face) {
+    if (!ccg.faces.index_range().contains(face)) {
+      valid = false;
+      return;
+    }
+    const IndexRange face_grids = ccg.faces[face];
+    if (face_grids.is_empty() || face_grids.start() < 0 ||
+        face_grids.one_after_last() > ccg.grids_num)
+    {
+      valid = false;
+      return;
+    }
+    for (const int grid : face_grids) {
+      grids.add(grid);
+    }
+    const auto face_edges = level.GetFaceEdges(face);
+    const auto face_verts = level.GetFaceVertices(face);
+    edges.add_multiple({face_edges.begin(), face_edges.size()});
+    verts.add_multiple({face_verts.begin(), face_verts.size()});
+  });
+  const auto include_coord = [&](const SubdivCCGCoord &coord) {
+    if (!IndexRange(ccg.grids_num).contains(coord.grid_index) ||
+        !IndexRange(ccg.grid_size).contains(coord.x) ||
+        !IndexRange(ccg.grid_size).contains(coord.y))
+    {
+      valid = false;
+      return;
+    }
+    grids.add(coord.grid_index);
+  };
+  if (!valid) {
+    return false;
+  }
+  for (const int edge : edges) {
+    if (!ccg.adjacent_edges.index_range().contains(edge)) {
+      return false;
+    }
+    const auto &boundary = ccg.adjacent_edges[edge].boundary_coords;
+    if (boundary.is_empty()) {
+      return false;
+    }
+    if (boundary.size() == 1) {
+      continue;
+    }
+    for (const auto &row : boundary) {
+      if (row.size() != int64_t(ccg.grid_size) * 2) {
+        return false;
+      }
+      for (const int i : IndexRange(1, row.size() - 2)) {
+        include_coord(row[i]);
+      }
+    }
+  }
+  for (const int vert : verts) {
+    if (!ccg.adjacent_verts.index_range().contains(vert)) {
+      return false;
+    }
+    const auto &corners = ccg.adjacent_verts[vert].corner_coords;
+    if (corners.is_empty()) {
+      return false;
+    }
+    if (corners.size() > 1) {
+      for (const SubdivCCGCoord &coord : corners) {
+        include_coord(coord);
+      }
+    }
+  }
+  if (!valid) {
+    return false;
+  }
+  r_grids = std::move(grids);
+  return true;
+#else
+  UNUSED_VARS(ccg, face_mask, r_grids);
+  return false;
+#endif
+}
+
 bool BKE_subdiv_ccg_can_evaluate_faces_existing(const SubdivCCG &subdiv_ccg,
                                                 Subdiv &subdiv,
                                                 const IndexMask &face_mask)

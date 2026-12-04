@@ -380,6 +380,12 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
  * Requires the caller's existing serialized access. Preserves pending dirty footprints. */
 void BKE_subdiv_ccg_invalidate_sculpt_publication(SubdivCCG &subdiv_ccg);
 
+/** Collect evaluation and seam destinations at grid granularity. Includes possible
+ * coordinate, normal and mask writes. Caller owns serialized access. */
+bool BKE_subdiv_ccg_region_grid_footprint(const SubdivCCG &ccg,
+                                         const IndexMask &face_mask,
+                                         Set<int> &r_grids);
+
 /** Validate the regional CCG evaluation footprint before mutating evaluator controls.
  * Requires the caller's existing serialized access; not a lifetime reservation. */
 bool BKE_subdiv_ccg_can_evaluate_faces_existing(

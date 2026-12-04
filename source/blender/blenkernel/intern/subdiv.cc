@@ -176,6 +176,25 @@ Subdiv *update_from_converter(Subdiv *subdiv,
 #endif
 }
 
+bool topology_matches_mesh(const Subdiv &subdiv, const Settings &settings, const Mesh &mesh)
+{
+#ifdef WITH_OPENSUBDIV
+  if (subdiv.topology_refiner == nullptr || mesh.verts_num == 0 ||
+      !settings_equal(&subdiv.settings, &settings))
+  {
+    return false;
+  }
+  OpenSubdiv_Converter converter;
+  converter_init_for_mesh(&converter, &settings, &mesh);
+  const bool matches = subdiv.topology_refiner->isEqualToConverter(&converter);
+  converter_free(&converter);
+  return matches;
+#else
+  UNUSED_VARS(subdiv, settings, mesh);
+  return false;
+#endif
+}
+
 Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *mesh)
 {
   OpenSubdiv_Converter converter;

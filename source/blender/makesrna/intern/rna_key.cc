@@ -727,7 +727,6 @@ static std::optional<std::string> rna_ShapeKey_path(const PointerRNA *ptr)
 
 static void rna_Key_update_data(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
 {
-  blender::bke::multires_layers::shape_key_fast_cache_invalidate();
   Key *key = id_cast<Key *>(ptr->owner_id);
   Object *ob;
 

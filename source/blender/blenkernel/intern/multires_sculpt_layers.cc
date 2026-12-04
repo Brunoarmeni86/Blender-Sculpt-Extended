@@ -74,6 +74,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_math_base.hh"
 #include "BLI_map.hh"
+#include "BLI_set.hh"
 #include "BLI_math_vector.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_matrix.hh"
@@ -4991,71 +4992,13 @@ bool sample_tangent(const MultiresSculptLayer &layer,
 
 
 
-/* SHAPEKEY_SUPPORT_CACHE_V2_1B
- *
- * Cache only the stable support region (coarse faces/grids). PBVH node indices
- * are intentionally rebuilt every update because the Sculpt PBVH may be rebuilt
- * or repartitioned while the object remains alive.
- */
-struct ShapeKeySupportCache {
-  const Object *object = nullptr;
-  const Key *key = nullptr;
-  const KeyBlock *key_block = nullptr;
-  const KeyBlock *relative = nullptr;
-  const void *key_data = nullptr;
-  const void *relative_data = nullptr;
-  const Mesh *mesh = nullptr;
-  const int *corner_verts_data = nullptr;
-  int verts_num = 0;
-  int faces_num = 0;
-  int corners_num = 0;
+/* Support is rebuilt from current coarse inputs. Address/count equality
+ * cannot certify in-place key/topology edits or a replaced resource. */
+struct ShapeKeySupport {
   int affected_vert_count = 0;
   Vector<int> dirty_faces;
   Vector<int> dirty_grids;
-
-  /* SHAPEKEY_DUAL_PATH_V28
-   * Cached mapping from changed Mesh vertices to OpenSubdiv coarse-control indices.
-   * Runtime evaluator identity is intentionally not part of support-cache validity. */
-  Vector<int> control_verts;
-  Vector<int> evaluator_indices;
 };
-
-static Vector<ShapeKeySupportCache> &shape_key_support_caches()
-{
-  static Vector<ShapeKeySupportCache> caches;
-  return caches;
-}
-
-void shape_key_fast_cache_invalidate()
-{
-  shape_key_support_caches().clear();
-}
-
-static ShapeKeySupportCache *shape_key_support_cache_find(const Object &object,
-                                                          const KeyBlock &key_block)
-{
-  for (ShapeKeySupportCache &cache : shape_key_support_caches()) {
-    if (cache.object == &object && cache.key_block == &key_block) {
-      return &cache;
-    }
-  }
-  return nullptr;
-}
-
-static bool shape_key_support_cache_valid(const ShapeKeySupportCache &cache,
-                                          const Object &object,
-                                          const Key &key,
-                                          const KeyBlock &key_block,
-                                          const KeyBlock &relative,
-                                          const Mesh &mesh)
-{
-  return cache.object == &object && cache.key == &key && cache.key_block == &key_block &&
-         cache.relative == &relative && cache.key_data == key_block.data &&
-         cache.relative_data == relative.data && cache.mesh == &mesh &&
-         cache.corner_verts_data == mesh.corner_verts().data() &&
-         cache.verts_num == mesh.verts_num && cache.faces_num == mesh.faces_num &&
-         cache.corners_num == mesh.corners_num;
-}
 
 static bool shape_key_local_trace_enabled()
 {
@@ -5117,6 +5060,12 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     return false;
   }
 
+  bke::subdiv::Settings settings{};
+  BKE_multires_subdiv_settings_init(&settings, mmd);
+  if (!bke::subdiv::topology_matches_mesh(*ccg->subdiv, settings, *mesh)) {
+    return false;
+  }
+
   KeyBlock *relative = BKE_keyblock_find_by_index(&key, key_block.relative);
   if (relative == nullptr || key_block.data == nullptr || relative->data == nullptr ||
       key_block.totelem != mesh->verts_num || relative->totelem != mesh->verts_num)
@@ -5125,71 +5074,35 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   }
 
   const double support_start = BLI_time_now_seconds();
-  ShapeKeySupportCache *support = shape_key_support_cache_find(object, key_block);
-  bool cache_hit = support != nullptr &&
-                   shape_key_support_cache_valid(
-                       *support, object, key, key_block, *relative, *mesh);
-
-  if (!cache_hit) {
-    ShapeKeySupportCache rebuilt;
-    rebuilt.object = &object;
-    rebuilt.key = &key;
-    rebuilt.key_block = &key_block;
-    rebuilt.relative = relative;
-    rebuilt.key_data = key_block.data;
-    rebuilt.relative_data = relative->data;
-    rebuilt.mesh = mesh;
-    rebuilt.corner_verts_data = mesh->corner_verts().data();
-    rebuilt.verts_num = mesh->verts_num;
-    rebuilt.faces_num = mesh->faces_num;
-    rebuilt.corners_num = mesh->corners_num;
-
+  ShapeKeySupport support;
+  {
     const Span<float3> key_data(static_cast<const float3 *>(key_block.data), key_block.totelem);
     const Span<float3> relative_data(static_cast<const float3 *>(relative->data), relative->totelem);
 
     BitVector<> affected_verts(mesh->verts_num, false);
-    constexpr float support_epsilon_sq = 1.0e-16f;
     for (const int vert : IndexRange(mesh->verts_num)) {
-      const float3 delta = key_data[vert] - relative_data[vert];
-      if (math::length_squared(delta) > support_epsilon_sq) {
+      bool changed = false;
+      for (const int axis : IndexRange(3)) {
+        const float value = key_data[vert][axis];
+        const float reference = relative_data[vert][axis];
+        if (!std::isfinite(value) || !std::isfinite(reference)) {
+          return false;
+        }
+        changed |= value != reference;
+      }
+      if (changed) {
         affected_verts[vert].set();
-        rebuilt.affected_vert_count++;
+        support.affected_vert_count++;
       }
     }
 
-    if (rebuilt.affected_vert_count == 0) {
-      if (support != nullptr) {
-        *support = std::move(rebuilt);
-      }
-      else {
-        shape_key_support_caches().append(std::move(rebuilt));
-      }
+    if (support.affected_vert_count == 0) {
       return true;
     }
 
     const OffsetIndices faces = mesh->faces();
     const Span<int> corner_verts = mesh->corner_verts();
     const GroupedSpan<int> vert_to_face = mesh->vert_to_face_map();
-
-    /* OpenSubdiv coarse controls contain only vertices referenced by faces,
-     * compacted in original Mesh vertex order. Cache the mapping once. */
-    BitVector<> used_control_verts(mesh->verts_num, false);
-    for (const int vert : corner_verts) {
-      if (vert >= 0 && vert < mesh->verts_num) {
-        used_control_verts[vert].set();
-      }
-    }
-    int evaluator_index = 0;
-    for (const int vert : IndexRange(mesh->verts_num)) {
-      if (!used_control_verts[vert]) {
-        continue;
-      }
-      if (affected_verts[vert]) {
-        rebuilt.control_verts.append(vert);
-        rebuilt.evaluator_indices.append(evaluator_index);
-      }
-      evaluator_index++;
-    }
 
     /* SHAPEKEY_DIRTY_SUPPORT_V27
      *
@@ -5322,14 +5235,14 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
           std::max(0, legacy_count - final_count));
     }
 
-    rebuilt.dirty_faces.reserve(mesh->faces_num / 4);
+    support.dirty_faces.reserve(mesh->faces_num / 4);
     for (const int face : IndexRange(mesh->faces_num)) {
       if (dirty_faces[face]) {
-        rebuilt.dirty_faces.append(face);
+        support.dirty_faces.append(face);
       }
     }
 
-    if (rebuilt.dirty_faces.is_empty()) {
+    if (support.dirty_faces.is_empty()) {
       return false;
     }
 
@@ -5373,18 +5286,18 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     }
 
     const int64_t support_percent_num =
-        int64_t(rebuilt.dirty_faces.size()) * int64_t(100);
+        int64_t(support.dirty_faces.size()) * int64_t(100);
     const int64_t support_percent_den = int64_t(mesh->faces_num);
     const bool broad_fallback =
         support_percent_num > support_percent_den * int64_t(max_local_percent);
 
     if (shape_key_local_trace_enabled()) {
       const double ratio = mesh->faces_num > 0 ?
-          (100.0 * double(rebuilt.dirty_faces.size()) / double(mesh->faces_num)) :
+          (100.0 * double(support.dirty_faces.size()) / double(mesh->faces_num)) :
           100.0;
       std::printf(
           "[SHAPEKEY_SUPPORT_LIMIT] faces=%d/%d ratio=%.2f%% max=%d%% action=%s\n",
-          int(rebuilt.dirty_faces.size()),
+          int(support.dirty_faces.size()),
           mesh->faces_num,
           ratio,
           max_local_percent,
@@ -5395,23 +5308,12 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
       return false;
     }
 
-    for (const int face : rebuilt.dirty_faces) {
+    for (const int face : support.dirty_faces) {
       for (const int grid : faces[face]) {
-        rebuilt.dirty_grids.append(grid);
+        support.dirty_grids.append(grid);
       }
     }
 
-    if (support != nullptr) {
-      *support = std::move(rebuilt);
-    }
-    else {
-      shape_key_support_caches().append(std::move(rebuilt));
-      support = &shape_key_support_caches()[shape_key_support_caches().size() - 1];
-    }
-  }
-
-  if (support == nullptr || support->affected_vert_count == 0) {
-    return support != nullptr;
   }
 
   const double support_ms = (BLI_time_now_seconds() - support_start) * 1000.0;
@@ -5420,26 +5322,31 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
    * any evaluator or CCG writes. A nonempty node set alone is not coverage. */
   const double coverage_start = BLI_time_now_seconds();
   const OffsetIndices publication_faces = mesh->faces();
-  BitVector<> dirty_grids(ccg->grids_num, false);
   int previous_face = -1;
   int64_t grid_cursor = 0;
-  for (const int face : support->dirty_faces) {
+  for (const int face : support.dirty_faces) {
     if (face <= previous_face || face >= publication_faces.size()) {
       return false;
     }
     previous_face = face;
     for (const int grid : publication_faces[face]) {
       if (grid < 0 || grid >= ccg->grids_num ||
-          grid_cursor >= support->dirty_grids.size() ||
-          support->dirty_grids[grid_cursor] != grid)
+          grid_cursor >= support.dirty_grids.size() ||
+          support.dirty_grids[grid_cursor] != grid)
       {
         return false;
       }
       ++grid_cursor;
-      dirty_grids[grid].set();
     }
   }
-  if (grid_cursor == 0 || grid_cursor != support->dirty_grids.size()) {
+  if (grid_cursor == 0 || grid_cursor != support.dirty_grids.size()) {
+    return false;
+  }
+
+  IndexMaskMemory face_memory;
+  const IndexMask face_mask = IndexMask::from_indices(support.dirty_faces.as_span(), face_memory);
+  Set<int> dirty_grids;
+  if (!BKE_subdiv_ccg_region_grid_footprint(*ccg, face_mask, dirty_grids)) {
     return false;
   }
 
@@ -5450,7 +5357,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
       node_memory,
       [&](const int node_i) {
         for (const int grid : nodes[node_i].grids()) {
-          if (grid >= 0 && grid < dirty_grids.size() && dirty_grids[grid]) {
+          if (dirty_grids.contains(grid)) {
             return true;
           }
         }
@@ -5469,13 +5376,18 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
         valid_nodes = false;
         continue;
       }
-      covered_grids[grid].set();
+      if (dirty_grids.contains(grid)) {
+        if (covered_grids[grid]) {
+          valid_nodes = false;
+        }
+        covered_grids[grid].set();
+      }
     }
   });
   if (!valid_nodes) {
     return false;
   }
-  for (const int grid : support->dirty_grids) {
+  for (const int grid : dirty_grids) {
     if (!covered_grids[grid]) {
       return false;
     }
@@ -5506,12 +5418,17 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   if (!base_deltas_apply(*mmd, cage->vert_positions_for_write())) {
     return false;
   }
+  for (const float3 &control : cage->vert_positions()) {
+    for (const int axis : IndexRange(3)) {
+      if (!std::isfinite(control[axis])) {
+        return false;
+      }
+    }
+  }
   cage->tag_positions_changed();
   const double cage_ms = (BLI_time_now_seconds() - cage_start) * 1000.0;
 
   bke::subdiv::Subdiv *subdiv = ccg->subdiv;
-  IndexMaskMemory face_memory;
-  const IndexMask face_mask = IndexMask::from_indices(support->dirty_faces.as_span(), face_memory);
   if (!BKE_subdiv_ccg_can_evaluate_faces_existing(*ccg, *subdiv, face_mask)) {
     return false;
   }
@@ -5556,143 +5473,31 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   bke::subdiv::eval_init_displacement(subdiv);
   const double attach_ms = (BLI_time_now_seconds() - attach_start) * 1000.0;
 
-  /* SHAPEKEY_V282_CURRENT_EVALUATOR
-   * V2.8.2 local path: update only changed coarse controls on cache hits.
-   *
-   * SculptSession's live CCG may replace its Subdiv runtime between slider
-   * updates. Pointer identity is therefore not a valid continuity test.
-   * The current ccg->subdiv already owns an initialized evaluator for the
-   * currently visible CCG state, so a cache hit can update the changed coarse
-   * controls on that current evaluator and refine it in-place.
-   *
-   * Cache MISS still uses eval_begin_from_mesh() to establish a full baseline. */
-  bool incremental_control_enabled = true;
-  if (const char *value = BLI_getenv("BLENDER_SHAPEKEY_INCREMENTAL_CONTROL")) {
-    incremental_control_enabled = value[0] != '\0' && value[0] != '0';
-  }
-
-  int incremental_max_percent = 20;
-  if (const char *value = BLI_getenv("BLENDER_SHAPEKEY_INCREMENTAL_CONTROL_MAX_PERCENT")) {
-    int parsed = 0;
-    bool valid = value[0] != '\0';
-    for (int i = 0; value[i] != '\0'; i++) {
-      if (value[i] < '0' || value[i] > '9') {
-        valid = false;
-        break;
-      }
-      parsed = parsed * 10 + int(value[i] - '0');
-      if (parsed > 1000) {
-        valid = false;
-        break;
-      }
-    }
-    if (valid) {
-      incremental_max_percent = std::clamp(parsed, 1, 100);
-    }
-  }
-
-  const int64_t support_percent_num =
-      int64_t(support->dirty_faces.size()) * int64_t(100);
-  const int64_t support_percent_den = int64_t(mesh->faces_num);
-  const bool support_is_local =
-      support_percent_num <= support_percent_den * int64_t(incremental_max_percent);
-
-  double control_upload_ms = 0.0;
-  double control_refine_ms = 0.0;
-  double full_evaluator_ms = 0.0;
-  int control_runs = 0;
-  bool used_incremental_control = false;
-
+  /* Prepare independent coarse numeric buffers. Uploading controls to the
+   * live evaluator cannot be undone reliably: there is no verified readback
+   * or continuity witness for its current control mapping. Keep regional CCG
+   * evaluation but avoid changing the previous evaluator on refusal. */
+  const double evaluator_start = BLI_time_now_seconds();
 #ifdef WITH_OPENSUBDIV
-  /* SHAPEKEY_V282_STABLE
-   * Stable local-control path. Runtime Subdiv pointer identity is deliberately
-   * not a guard: Sculpt CCG may replace the Subdiv while the current evaluator
-   * remains fully initialized and valid for incremental coarse-control updates. */
-  const bool incremental_controls_match =
-      support->control_verts.size() == support->evaluator_indices.size();
-  const bool incremental_controls_nonempty = !support->control_verts.is_empty();
-  const bool incremental_has_evaluator = subdiv->evaluator != nullptr;
-  const bool incremental_has_eval_output =
-      incremental_has_evaluator && subdiv->evaluator->eval_output != nullptr;
-
-  if (incremental_control_enabled && cache_hit && support_is_local &&
-      incremental_controls_match && incremental_controls_nonempty &&
-      incremental_has_evaluator && incremental_has_eval_output)
+  bke::subdiv::Subdiv candidate{};
+  candidate.settings = subdiv->settings;
+  candidate.topology_refiner = subdiv->topology_refiner;
+  if (!bke::subdiv::eval_begin_from_mesh(
+          &candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
   {
-    const Span<float3> cage_positions_current = cage->vert_positions();
-    Array<float3> packed_positions(support->control_verts.size());
-    for (const int i : packed_positions.index_range()) {
-      const int vert = support->control_verts[i];
-      if (vert < 0 || vert >= cage_positions_current.size()) {
-        return false;
-      }
-      packed_positions[i] = cage_positions_current[vert];
-    }
-
-    const double upload_start = BLI_time_now_seconds();
-    int run_start = 0;
-    while (run_start < support->evaluator_indices.size()) {
-      int run_end = run_start + 1;
-      while (run_end < support->evaluator_indices.size() &&
-             support->evaluator_indices[run_end] ==
-                 support->evaluator_indices[run_end - 1] + 1)
-      {
-        run_end++;
-      }
-
-      subdiv->evaluator->eval_output->setCoarsePositions(
-          reinterpret_cast<const float *>(packed_positions.data() + run_start),
-          support->evaluator_indices[run_start],
-          run_end - run_start);
-      control_runs++;
-      run_start = run_end;
-    }
-    control_upload_ms = (BLI_time_now_seconds() - upload_start) * 1000.0;
-
-    const double refine_start = BLI_time_now_seconds();
-    subdiv->evaluator->eval_output->refine();
-    control_refine_ms = (BLI_time_now_seconds() - refine_start) * 1000.0;
-    used_incremental_control = true;
-  }
-#endif
-
-  if (!used_incremental_control) {
-    const double evaluator_start = BLI_time_now_seconds();
-#ifdef WITH_OPENSUBDIV
-    bke::subdiv::Subdiv candidate{};
-    candidate.settings = subdiv->settings;
-    candidate.topology_refiner = subdiv->topology_refiner;
-    if (!bke::subdiv::eval_begin_from_mesh(
-            &candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
-    {
-      delete candidate.evaluator;
-      return false;
-    }
-    subdiv->evaluator = candidate.evaluator;
-    evaluator_replaced = true;
-#else
+    delete candidate.evaluator;
     return false;
-#endif
-    full_evaluator_ms = (BLI_time_now_seconds() - evaluator_start) * 1000.0;
   }
-
-  const double evaluator_ms = used_incremental_control ?
-                                  control_upload_ms + control_refine_ms :
-                                  full_evaluator_ms;
+  subdiv->evaluator = candidate.evaluator;
+  evaluator_replaced = true;
+#else
+  return false;
+#endif
+  const double evaluator_ms = (BLI_time_now_seconds() - evaluator_start) * 1000.0;
   const double subdiv_ms = attach_ms + evaluator_ms;
 
   if (shape_key_local_trace_enabled()) {
-    std::printf(
-        "[SHAPEKEY_OSD] mode=%s controls=%d runs=%d max_local=%d%% "
-        "upload=%.3fms refine=%.3fms full=%.3fms total=%.3fms\n",
-        used_incremental_control ? "INCREMENTAL" : "FULL",
-        int(support->control_verts.size()),
-        control_runs,
-        incremental_max_percent,
-        control_upload_ms,
-        control_refine_ms,
-        full_evaluator_ms,
-        evaluator_ms);
+    std::printf("[SHAPEKEY_OSD] mode=FULL full=%.3fms\n", evaluator_ms);
   }
 
   const double ccg_start = BLI_time_now_seconds();
@@ -5725,14 +5530,13 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   if (shape_key_local_trace_enabled()) {
     std::printf(
-        "[SHAPEKEY_LOCAL] key='%s' cache=%s verts=%d/%d faces=%d/%d nodes=%d/%d "
+        "[SHAPEKEY_LOCAL] key='%s' cache=REBUILT verts=%d/%d faces=%d/%d nodes=%d/%d "
         "support=%.3fms cage=%.3fms attach=%.3fms evaluator=%.3fms "
         "subdiv=%.3fms ccg=%.3fms pbvh=%.3fms total=%.3fms\n",
         key_block.name,
-        cache_hit ? "HIT" : "MISS",
-        support->affected_vert_count,
+        support.affected_vert_count,
         mesh->verts_num,
-        int(support->dirty_faces.size()),
+        int(support.dirty_faces.size()),
         mesh->faces_num,
         int(changed_nodes.size()),
         int(nodes.size()),

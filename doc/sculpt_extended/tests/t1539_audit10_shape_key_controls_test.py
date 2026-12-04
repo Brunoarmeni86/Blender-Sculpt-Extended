@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Source contract for AUDIT10-C; native parity is a separate gate."""
+import unittest
+from pathlib import Path
+
+
+SOURCE = "source/blender/blenkernel/intern/multires_sculpt_layers.cc"
+
+
+def require_prepared_shape_key(source):
+    start = source.index("bool shape_key_fast_update(")
+    end = source.index("[SHAPEKEY_LOCAL]", start)
+    body = source[start:end]
+    if "ShapeKeySupport support;" not in body or "std::isfinite(control[axis])" not in body:
+        raise AssertionError("current support and controls must be validated")
+    if "setCoarsePositions(" in body or "shape_key_support_cache_find" in body:
+        raise AssertionError("unverified live evaluator or support reuse")
+    stages = [
+        "bke::subdiv::topology_matches_mesh(",
+        "BKE_subdiv_ccg_region_grid_footprint(",
+        "BKE_subdiv_ccg_can_evaluate_faces_existing(",
+        "auto *previous_evaluator = subdiv->evaluator;",
+        "subdiv->evaluator = previous_evaluator;",
+        "bke::subdiv::Subdiv candidate{};",
+        "&candidate, cage, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU",
+        "subdiv->evaluator = candidate.evaluator;",
+        "BKE_subdiv_ccg_evaluate_faces_existing(",
+        "if (!eval_ok)",
+        "published = true;",
+    ]
+    cursor = 0
+    for stage in stages:
+        offset = body.find(stage, cursor)
+        if offset < 0:
+            raise AssertionError(f"missing or out-of-order stage: {stage}")
+        cursor = offset + len(stage)
+
+
+class ShapeKeyControlContractTests(unittest.TestCase):
+    def setUp(self):
+        self.source = Path(SOURCE).read_text(encoding="utf-8")
+
+    def test_prepared_evaluator(self):
+        require_prepared_shape_key(self.source)
+
+    def test_rejects_live_control_upload(self):
+        modified = self.source.replace("ShapeKeySupport support;", "ShapeKeySupport support; setCoarsePositions();")
+        with self.assertRaises(AssertionError):
+            require_prepared_shape_key(modified)
+
+    def test_requires_old_binding_restoration(self):
+        modified = self.source.replace("subdiv->evaluator = previous_evaluator;", "")
+        with self.assertRaises(AssertionError):
+            require_prepared_shape_key(modified)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -247,12 +247,13 @@ def check_composition_fallback(rna, multi, ccg):
 def check_regional_publication_coverage(layers, rna):
     shape = layers.split("bool shape_key_fast_update(", 1)[1]
     require_order(shape, "const OffsetIndices publication_faces",
-                  "face <= previous_face", "support->dirty_grids[grid_cursor] != grid",
-                  "grid_cursor != support->dirty_grids.size()",
+                  "face <= previous_face", "support.dirty_grids[grid_cursor] != grid",
+                  "grid_cursor != support.dirty_grids.size()",
+                  "BKE_subdiv_ccg_region_grid_footprint(",
                   "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
                   "BitVector<> covered_grids", "if (!valid_nodes)",
                   "if (!covered_grids[grid])", "const double cage_start",
-                  "displacement_attach_from_multires(", "setCoarsePositions(",
+                  "displacement_attach_from_multires(", "bke::subdiv::Subdiv candidate{};",
                   "BKE_subdiv_ccg_evaluate_faces_existing(", "if (!eval_ok)",
                   "return false;", "pbvh->tag_positions_changed(changed_nodes)")
     assert "return false;" not in shape.split("const double ccg_ms =", 1)[1].split(
@@ -270,18 +271,19 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
     shape = layers.split("bool shape_key_fast_update(", 1)[1]
     require_order(shape, "multires_publication_recovery_required(object)",
                   "ss.expand_cache != nullptr", "ID_REAL_USERS(&mesh->id) != 1",
-                  "ss.multires_modifier != mmd",
-                  "BKE_subdiv_ccg_can_evaluate_faces_existing(",
+                  "ss.multires_modifier != mmd", "bke::subdiv::topology_matches_mesh(",
+                  "std::isfinite(control[axis])", "BKE_subdiv_ccg_can_evaluate_faces_existing(",
                   "previous_displacement = subdiv->displacement_evaluator",
                   "previous_evaluator = subdiv->evaluator",
                   "subdiv->displacement_evaluator = nullptr;",
                   "displacement_attach_from_multires(", "eval_init_displacement(subdiv)",
-                  "setCoarsePositions(", "bke::subdiv::Subdiv candidate{};",
+                  "bke::subdiv::Subdiv candidate{};",
                   "candidate.topology_refiner = subdiv->topology_refiner;",
                   "eval_begin_from_mesh(", "&candidate, cage,",
                   "subdiv->evaluator = candidate.evaluator;",
                   "BKE_subdiv_ccg_evaluate_faces_existing(", "if (!eval_ok)",
                   "return false;", "published = true;")
+    assert "setCoarsePositions(" not in shape.split("[SHAPEKEY_LOCAL]", 1)[0]
     cleanup = shape.split("bool published = false;", 1)[1].split("const double attach_start", 1)[0]
     require_order(cleanup, "if (published)", "displacement_free_prepared(previous_displacement)",
                   "displacement_free_prepared(subdiv->displacement_evaluator)",
@@ -414,7 +416,7 @@ class Contract(unittest.TestCase):
 
     def test_regional_publication_rejects_missing_coverage(self):
         cases = [
-            (self.layers.replace("support->dirty_grids[grid_cursor] != grid", "false"), self.rna),
+            (self.layers.replace("support.dirty_grids[grid_cursor] != grid", "false"), self.rna),
             (self.layers.replace("if (!covered_grids[grid])", "if (false)"), self.rna),
             (self.layers.replace("const double ccg_ms =", "if (true) { return false; }\n  const double ccg_ms =").replace(
                 "const double pbvh_start = BLI_time_now_seconds();",
@@ -438,6 +440,9 @@ class Contract(unittest.TestCase):
             (self.layers.replace("BKE_subdiv_ccg_can_evaluate_faces_existing(", "unchecked("), ccg, key),
             (self.layers.replace("subdiv->evaluator = previous_evaluator;", ""), ccg, key),
             (self.layers.replace("&candidate, cage,", "subdiv, cage,"), ccg, key),
+            (self.layers.replace("bke::subdiv::topology_matches_mesh(", "unchecked("), ccg, key),
+            (self.layers.replace("bke::subdiv::Subdiv candidate{};",
+                                 "setCoarsePositions(); bke::subdiv::Subdiv candidate{};"), ccg, key),
             (self.layers, ccg.replace("if (!BKE_subdiv_ccg_can_evaluate_faces_existing(", "if (!unchecked("), key),
             (self.layers, ccg, key.replace("if (single_user != nullptr)", "if (false)")),
         ]

@@ -90,8 +90,6 @@ bool commit(Object &object, bool *r_local_surface_preserved = nullptr);
  * Returns false when the caller must fall back to normal dependency-graph evaluation. */
 bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block);
 
-/** Clear cached Shape Key support regions after structural Key edits. */
-void shape_key_fast_cache_invalidate();
 /** Validate every grid before modifying any displacement storage. */
 bool compatible(const MultiresModifierData &mmd, const Mesh &mesh);
 /** Resample all layer grids to a higher multires level without changing their values. */

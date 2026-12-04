@@ -1010,7 +1010,6 @@ static wmOperatorStatus apply_objects_internal(bContext *C,
             BLI_assert(ok);
             (void)ok;
             bke::multires_layers::weight_hot_delta_cache_invalidate();
-            bke::multires_layers::shape_key_fast_cache_invalidate();
           }
         }
       }

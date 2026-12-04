@@ -283,6 +283,9 @@ Subdiv *new_from_mesh(const Settings *settings, const Mesh *mesh);
 Subdiv *update_from_converter(Subdiv *subdiv,
                               const Settings *settings,
                               OpenSubdiv_Converter *converter);
+/** Verify an existing refiner against a current mesh without changing either. */
+bool topology_matches_mesh(const Subdiv &subdiv, const Settings &settings, const Mesh &mesh);
+
 Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *mesh);
 
 void free(Subdiv *subdiv);
