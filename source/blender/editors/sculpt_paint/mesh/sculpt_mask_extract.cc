@@ -16,6 +16,7 @@
 #include "BKE_editmesh.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh.hh"
+#include "BKE_report.hh"
 #include "BKE_modifier.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -99,7 +100,10 @@ static wmOperatorStatus geometry_extract_apply(bContext *C,
   Scene *scene = CTX_data_scene(C);
   Depsgraph &depsgraph = *CTX_data_depsgraph_on_load(C);
 
-  ed::sculpt_paint::object_sculpt_mode_exit(C, depsgraph);
+  if (!ed::sculpt_paint::object_sculpt_mode_exit(C, depsgraph)) {
+    BKE_report(op->reports, RPT_ERROR, "Cannot extract geometry while Sculpt Mode exit is refused");
+    return OPERATOR_CANCELLED;
+  }
 
   /* Ensures that deformation from sculpt mode is taken into account before duplicating the mesh to
    * extract the geometry. */

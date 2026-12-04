@@ -66,6 +66,12 @@ def check_mode_exit(sculpt):
                   "ss->expand_cache", "return false;", "multires_flush_sculpt_updates(&ob)",
                   "BKE_sculptsession_free(&ob)")
 
+def check_extract_exit(extract):
+    body = extract.split("static wmOperatorStatus geometry_extract_apply(", 1)[1]
+    require_order(body, "if (!ed::sculpt_paint::object_sculpt_mode_exit(C, depsgraph))",
+                  "return OPERATOR_CANCELLED;", "CTX_data_ensure_evaluated_depsgraph(C)",
+                  "BKE_id_copy(")
+
 def check_borrows(multi, disp):
     if "== &ss.multires_modifier->modifier" in multi or "== &ss->multires_modifier->modifier" in multi:
         raise AssertionError("Dereference of cached modifier before stack membership")
@@ -80,6 +86,7 @@ class Contract(unittest.TestCase):
         self.obj = (ROOT / "blenkernel/intern/object.cc").read_text()
         self.rna = (ROOT / "makesrna/intern/rna_modifier.cc").read_text()
         self.sculpt = (ROOT / "editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        self.extract = (ROOT / "editors/sculpt_paint/mesh/sculpt_mask_extract.cc").read_text()
         self.multi = (ROOT / "blenkernel/intern/multires.cc").read_text()
         self.disp = (ROOT / "blenkernel/intern/subdiv_displacement_multires.cc").read_text()
 
@@ -107,6 +114,15 @@ class Contract(unittest.TestCase):
 
     def test_mode_exit(self):
         check_mode_exit(self.sculpt)
+
+    def test_extract_exit(self):
+        check_extract_exit(self.extract)
+
+    def test_extract_rejects_ignored_mode_exit(self):
+        with self.assertRaises(AssertionError):
+            check_extract_exit(self.extract.replace(
+                "if (!ed::sculpt_paint::object_sculpt_mode_exit(C, depsgraph))",
+                "ed::sculpt_paint::object_sculpt_mode_exit(C, depsgraph);"))
 
     def test_mode_exit_rejects_missing_filter_guard(self):
         with self.assertRaises(AssertionError):
