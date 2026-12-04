@@ -5,6 +5,7 @@
  * No native storage replacement, writer or persistence authority. */
 #include "vme_raw_query.hh"
 #include <cstring>
+#include <memory>
 
 namespace vme {
 enum class MasterKind {displacement,layer,mask};
@@ -37,7 +38,7 @@ class MasterReader {
   const Binding expected_;
   Backend &backend_;
   Cancel cancel_;
-  std::vector<std::uint32_t> page_;
+  std::unique_ptr<std::uint32_t[]> page_;
   U64 page_words_,max_loads_,max_words_;
   MasterStats stats_;
   std::optional<MasterPage> cached_;
@@ -57,11 +58,11 @@ class MasterReader {
       if(stats_.loads>=max_loads_ || count>max_words_-stats_.words_read)return Status::budget;
       MasterPage request{expected_,channel,first,count};
       ++stats_.loads;stats_.words_read+=count;
-      auto result=backend_.read(request,page_.data());
+      auto result=backend_.read(request,page_.get());
       if(auto s=live();s!=Status::ok)return s;
       if(result==PageRead::explicit_zero){
         if(channel.kind!=MasterKind::layer)return Status::invalid;
-        std::fill_n(page_.data(),std::size_t(count),std::uint32_t(0));
+        std::fill_n(page_.get(),std::size_t(count),std::uint32_t(0));
       }else if(result!=PageRead::complete)return Status::evaluator_refused;
       cached_=request;
     }
@@ -79,13 +80,13 @@ class MasterReader {
     U64 bytes;
     if(!expected.valid() || expected.level!=layout.level() || !page_words ||
        !mul(page_words,sizeof(std::uint32_t),bytes) || bytes>byte_budget ||
-       page_words>page_.max_size())throw Status::budget;
-    page_.resize(std::size_t(page_words));
+       page_words>std::numeric_limits<std::size_t>::max()/sizeof(std::uint32_t))throw Status::budget;
+    page_.reset(new std::uint32_t[std::size_t(page_words)]);
   }
   MasterReader(const MasterReader &)=delete;
   MasterReader &operator=(const MasterReader &)=delete;
   MasterStats stats()const{return stats_;}
-  U64 resident_bytes()const{return U64(page_.capacity())*sizeof(std::uint32_t);}
+  U64 resident_bytes()const{return page_words_*sizeof(std::uint32_t);}
   Binding binding()const{return backend_.binding();}
   // No output change on partial read, cancellation, stale binding or budget.
   Status read_words(MasterChannel channel,Sample sample,std::array<std::uint32_t,3> &out){

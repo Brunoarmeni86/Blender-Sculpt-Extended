@@ -84,5 +84,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_reader.cc -o /tmp/vme_master_clang
           /tmp/vme_master_clang
+      - name: Virtual master checked binary stream (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_stream.cc -o /tmp/vme_stream_gcc
+          /tmp/vme_stream_gcc
+      - name: Virtual master checked binary stream (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_stream.cc -o /tmp/vme_stream_clang
+          /tmp/vme_stream_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
