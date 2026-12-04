@@ -7,7 +7,12 @@
 #ifndef OPENSUBDIV_EVAL_OUTPUT_H_
 #define OPENSUBDIV_EVAL_OUTPUT_H_
 
+#include <cstdlib>
+#include <type_traits>
 #include <opensubdiv/osd/cpuPatchTable.h>
+#include <opensubdiv/osd/cpuVertexBuffer.h>
+
+#include "exact_cpu_controls.hh"
 #include <opensubdiv/osd/mesh.h>
 #include <opensubdiv/osd/types.h>
 
@@ -221,11 +226,25 @@ class FaceVaryingVolatileEval {
 
   void updateData(const float *src, int start_vertex, int num_vertices)
   {
+    if constexpr (std::is_same_v<EVAL_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer>) {
+      if (exact_cpu_enabled_) {
+        exact_controls_.update(src, start_vertex, num_vertices, num_coarse_face_varying_vertices_,
+                               src_face_varying_desc_.length,
+                               [&]() { return src_face_varying_data_->BindCpuBuffer(); },
+                               [&](const float *values, int start, int count) {
+                                 src_face_varying_data_->UpdateData(values, start, count, device_context_);
+                               });
+        return;
+      }
+    }
     src_face_varying_data_->UpdateData(src, start_vertex, num_vertices, device_context_);
   }
 
   void refine()
   {
+    if (exact_cpu_enabled_ && exact_controls_.can_skip_refine()) {
+      return;
+    }
     BufferDescriptor dst_face_varying_desc = src_face_varying_desc_;
     dst_face_varying_desc.offset += num_coarse_face_varying_vertices_ *
                                     src_face_varying_desc_.stride;
@@ -233,13 +252,14 @@ class FaceVaryingVolatileEval {
         evaluator_cache_, src_face_varying_desc_, dst_face_varying_desc, device_context_);
     // in and out points to same buffer so output is put directly after coarse vertices, needed in
     // adaptive mode
-    EVALUATOR::EvalStencils(src_face_varying_data_,
+    const bool refined = EVALUATOR::EvalStencils(src_face_varying_data_,
                             src_face_varying_desc_,
                             src_face_varying_data_,
                             dst_face_varying_desc,
                             face_varying_stencils_,
                             eval_instance,
                             device_context_);
+    exact_controls_.mark_refined(refined);
   }
 
   // NOTE: face_varying must point to a memory of at least float[2]*num_patch_coords.
@@ -267,6 +287,7 @@ class FaceVaryingVolatileEval {
 
   EVAL_VERTEX_BUFFER *getSrcBuffer() const
   {
+    exact_controls_.invalidate();
     return src_face_varying_data_;
   }
 
@@ -299,6 +320,10 @@ class FaceVaryingVolatileEval {
   }
 
  protected:
+  const bool exact_cpu_enabled_ =
+      std::is_same_v<EVAL_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer> &&
+      exact_cpu_controls_enabled();
+  mutable ExactCpuControls exact_controls_;
   int face_varying_channel_;
 
   BufferDescriptor src_face_varying_desc_;
@@ -394,6 +419,7 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
   {
     // Optionally allocate additional data to be subdivided like vertex coordinates.
     if (settings->num_vertex_data != src_vertex_data_desc_.length) {
+      exact_vertex_data_.invalidate();
       delete src_vertex_data_;
       if (settings->num_vertex_data > 0) {
         src_vertex_data_ = SRC_VERTEX_BUFFER::Create(
@@ -411,6 +437,16 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
 
   void updateData(const float *src, int start_vertex, int num_vertices) override
   {
+    if constexpr (std::is_same_v<SRC_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer>) {
+      if (exact_cpu_enabled_) {
+        exact_positions_.update(src, start_vertex, num_vertices, num_coarse_vertices_, 3,
+                                [&]() { return src_data_->BindCpuBuffer(); },
+                                [&](const float *values, int start, int count) {
+                                  src_data_->UpdateData(values, start, count, device_context_);
+                                });
+        return;
+      }
+    }
     src_data_->UpdateData(src, start_vertex, num_vertices, device_context_);
   }
 
@@ -421,6 +457,17 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
 
   void updateVertexData(const float *src, int start_vertex, int num_vertices) override
   {
+    if constexpr (std::is_same_v<SRC_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer>) {
+      if (exact_cpu_enabled_) {
+        exact_vertex_data_.update(src, start_vertex, num_vertices, num_coarse_vertices_,
+                                 src_vertex_data_desc_.length,
+                                 [&]() { return src_vertex_data_->BindCpuBuffer(); },
+                                 [&](const float *values, int start, int count) {
+                                   src_vertex_data_->UpdateData(values, start, count, device_context_);
+                                 });
+        return;
+      }
+    }
     src_vertex_data_->UpdateData(src, start_vertex, num_vertices, device_context_);
   }
 
@@ -458,27 +505,31 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
     dst_desc.offset += num_coarse_vertices_ * src_desc_.stride;
     EVALUATOR *eval_instance = OpenSubdiv::Osd::GetEvaluator<EVALUATOR>(
         evaluator_cache_, src_desc_, dst_desc, device_context_);
-    EVALUATOR::EvalStencils(src_data_,
+    if (!exact_cpu_enabled_ || !exact_positions_.can_skip_refine()) {
+      const bool refined = EVALUATOR::EvalStencils(src_data_,
                             src_desc_,
                             src_data_,
                             dst_desc,
                             vertex_stencils_,
                             eval_instance,
                             device_context_);
+      exact_positions_.mark_refined(refined);
+    }
 
     // Evaluate smoothly interpolated vertex data.
-    if (src_vertex_data_) {
+    if (src_vertex_data_ && (!exact_cpu_enabled_ || !exact_vertex_data_.can_skip_refine())) {
       BufferDescriptor dst_vertex_data_desc = src_vertex_data_desc_;
       dst_vertex_data_desc.offset += num_coarse_vertices_ * src_vertex_data_desc_.stride;
       EVALUATOR *eval_instance = OpenSubdiv::Osd::GetEvaluator<EVALUATOR>(
           evaluator_cache_, src_vertex_data_desc_, dst_vertex_data_desc, device_context_);
-      EVALUATOR::EvalStencils(src_vertex_data_,
+      const bool refined = EVALUATOR::EvalStencils(src_vertex_data_,
                               src_vertex_data_desc_,
                               src_vertex_data_,
                               dst_vertex_data_desc,
                               vertex_stencils_,
                               eval_instance,
                               device_context_);
+      exact_vertex_data_.mark_refined(refined);
     }
 
     // Evaluate varying data.
@@ -610,11 +661,13 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
 
   SRC_VERTEX_BUFFER *getSrcBuffer() const
   {
+    exact_positions_.invalidate();
     return src_data_;
   }
 
   SRC_VERTEX_BUFFER *getSrcVertexDataBuffer() const
   {
+    exact_vertex_data_.invalidate();
     return src_vertex_data_;
   }
 
@@ -639,6 +692,11 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
   }
 
  private:
+  const bool exact_cpu_enabled_ =
+      std::is_same_v<SRC_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer> &&
+      exact_cpu_controls_enabled();
+  mutable ExactCpuControls exact_positions_;
+  mutable ExactCpuControls exact_vertex_data_;
   SRC_VERTEX_BUFFER *src_data_;
   SRC_VERTEX_BUFFER *src_varying_data_;
   SRC_VERTEX_BUFFER *src_vertex_data_;

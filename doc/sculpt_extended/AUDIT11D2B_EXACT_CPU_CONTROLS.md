@@ -1,0 +1,3 @@
+# AUDIT11-D2B — Exact CPU evaluator controls
+
+Opt-in BLENDER_OSD_INCREMENTAL_CPU=1. CPU buffers own coarse bytes and the independent initialization/refinement witnesses; no additional mesh snapshot. Exact unchanged input skips upload; sparse changed runs upload in place to the prepared evaluator, fragmented updates use full upload. Refine positions, vertex data and face-varying channels only when their input changed or successful refinement is not witnessed. Raw buffer exposure and vertex-data reallocation invalidate witnesses. GPU paths retain previous semantics. UV packing and full changed-position stencil refinement remain. No claims of native speed or parity until full build and A/B testing. R4/E3 remain disabled; baseline is default.

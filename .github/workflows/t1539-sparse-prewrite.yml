@@ -54,6 +54,10 @@ jobs:
           /tmp/equal
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1535_region_transaction_test.cc -o /tmp/transaction
           /tmp/transaction
+      - name: Exact evaluator-owned CPU controls and refinement witness
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I intern/opensubdiv/internal/evaluator doc/sculpt_extended/tests/t1539_exact_cpu_controls_test.cc -o /tmp/exact_controls
+          /tmp/exact_controls
       - name: Shape Key sparse support exact legacy parity
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel/intern doc/sculpt_extended/tests/t1539_shape_key_sparse_support_test.cc -o /tmp/shape_support
