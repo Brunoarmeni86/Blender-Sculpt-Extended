@@ -53,3 +53,13 @@ if ($identity.source_head -ne $commit -or $gate.result -ne 'PASS_SELECTED_DIAGNO
 }
 $campaign.FullName
 ```
+
+## Continuazione nella chat normale di ChatGPT
+
+Incolla il prompt qui sotto nella nuova chat. Se hai già eseguito il blocco PowerShell, allega un archivio della nuova cartella `T153_AUDIT04_CAMPAIGN_*` con i JSON e i log, anche in caso di errore. Conserva la corrispondente cartella RAW sul PC per eventuali confronti mirati.
+
+> Riprendi Blender Sculpt Extended dal repository `Brunoarmeni86/Blender-Sculpt-Extended`, branch `audit/t1539-d4-batch`. Leggi per intero questo rapporto AUDIT05J e il task `doc/sculpt_extended/TASK_CODEX_T1539_D4_E2_NATIVE_GATE_20261204.md`. Il commit sorgente da compilare e verificare è `3d23b501d8733d9aa6408ae616fc955de2f00f0f`.
+>
+> Se ho allegato i rapporti della campagna, verifica anzitutto il commit in `identity.json`, poi il risultato di `AUDIT04_VALIDATION.json` e i log delle due esecuzioni. Cerca attivazione Jacobi senza fallback, rifiuti D4 attesi e parità esatta della coppia. Se la campagna si è interrotta, individua il primo errore dai log di compilazione o di esecuzione. Se la campagna manca, recupera il blocco PowerShell già riportato qui per eseguirla sul PC.
+>
+> Anche se la coppia passa, considera ancora aperta la prova nativa mirata di E2-02 su cancellazione layer, Shape Key locale e fallback regionale del peso layer. Usa il risultato per decidere il prossimo passo tra quella prova, la correzione di eventuali regressioni e l'estensione prudente a D4.2B. Mantieni la baseline globale come riferimento indipendente, E3 non autorizzato e lo stato di release in attesa di evidenza nativa.
