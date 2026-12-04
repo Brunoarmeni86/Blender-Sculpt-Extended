@@ -20,5 +20,13 @@ jobs:
         run: python doc/sculpt_extended/research/test_vme_addressing.py -v
       - name: Ordered regional stitching versus dense synthetic oracle
         run: python doc/sculpt_extended/research/test_vme_stitch_oracle.py -v
+      - name: C++ raw tile query (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_raw_query.cc -o /tmp/vme_raw_gcc
+          /tmp/vme_raw_gcc
+      - name: C++ raw tile query (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_raw_query.cc -o /tmp/vme_raw_clang
+          /tmp/vme_raw_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
