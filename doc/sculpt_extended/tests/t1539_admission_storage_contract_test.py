@@ -47,6 +47,7 @@ def check_external_path(multi, rna):
     require_order(reload, "BLI_thread_is_main()", "ID_REAL_USERS(&mesh->id) > 1",
                   "ss->subdiv_ccg", "UnboundNativeBoundary boundary", "sculpt_layers.is_empty()",
                   "multires_flush_sculpt_updates_impl(object, nullptr)",
+                  "if (!CustomData_external_path_has_layers(", "return false;",
                   "multires_retire_sculpt_view_after_flush(object)",
                   "STRNCPY(mesh->corner_data.external->filepath, filepath)",
                   "CustomData_external_reload(", "return true;")
@@ -104,6 +105,12 @@ class Contract(unittest.TestCase):
             check_external_path(self.multi, self.rna.replace(
                 "/* The setter tags geometry only after the external path change is admitted. */",
                 'RNA_def_property_update(prop, 0, "rna_Modifier_update");'))
+
+    def test_external_rejects_unchecked_replacement_file(self):
+        with self.assertRaises(AssertionError):
+            check_external_path(self.multi.replace(
+                "if (!CustomData_external_path_has_layers(", "if (CustomData_external_path_has_layers("),
+                self.rna)
 
     def test_external_rejects_early_path_mutation(self):
         write = "STRNCPY(mesh->corner_data.external->filepath, filepath);"

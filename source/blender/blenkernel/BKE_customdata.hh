@@ -611,6 +611,11 @@ void CustomData_external_write(
     CustomData *data, StringRefNull basepath, ID *id, eCustomDataMask mask, int totelem, int free);
 void CustomData_external_read(
     CustomData *data, StringRefNull basepath, ID *id, eCustomDataMask mask, int totelem);
+/** Read only the replacement file's directory. Does not publish or read layer payloads. */
+bool CustomData_external_path_has_layers(const CustomData &data,
+                                        ID &id,
+                                        const char *path,
+                                        eCustomDataMask mask);
 void CustomData_external_reload(CustomData *data, ID *id, eCustomDataMask mask, int totelem);
 
 /* Mesh-to-mesh transfer data. */

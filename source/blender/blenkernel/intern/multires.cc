@@ -5730,6 +5730,10 @@ bool multires_force_external_reload(Object *object, const char *filepath)
     return false;
   }
 
+  if (!CustomData_external_path_has_layers(mesh->corner_data, mesh->id, filepath, CD_MASK_MDISPS)) {
+    return false;
+  }
+
   /* Keep the old path through publication and all refusal paths. */
   multires_retire_sculpt_view_after_flush(object);
   STRNCPY(mesh->corner_data.external->filepath, filepath);

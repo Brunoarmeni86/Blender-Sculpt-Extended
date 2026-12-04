@@ -4260,6 +4260,37 @@ static void customdata_external_filename(char filepath[FILE_MAX],
   }
 }
 
+bool CustomData_external_path_has_layers(const CustomData &data,
+                                        ID &id,
+                                        const char *path,
+                                        const eCustomDataMask mask)
+{
+  CustomDataExternal candidate{};
+  STRNCPY(candidate.filepath, path);
+  char filepath[FILE_MAX];
+  customdata_external_filename(filepath, "", &id, &candidate);
+
+  CDataFile *cdf = cdf_create(CDF_TYPE_MESH);
+  bool found = false;
+  bool valid = cdf_read_open(cdf, filepath);
+  if (valid) {
+    for (int i = 0; i < data.totlayer; i++) {
+      const CustomDataLayer &layer = data.layers[i];
+      if (!(layer.flag & CD_FLAG_EXTERNAL) || !(mask & CD_TYPE_AS_MASK(layer.type))) {
+        continue;
+      }
+      const CDataFileLayer *entry = cdf_layer_find(cdf, layer.type, layer.name);
+      if (!entry || !cdf_read_layer(cdf, entry)) {
+        valid = false;
+        break;
+      }
+      found = true;
+    }
+  }
+  cdf_free(cdf);
+  return valid && found;
+}
+
 void CustomData_external_reload(CustomData *data, ID * /*id*/, eCustomDataMask mask, int totelem)
 {
   for (int i = 0; i < data->totlayer; i++) {
