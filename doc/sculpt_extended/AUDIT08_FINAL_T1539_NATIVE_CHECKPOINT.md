@@ -35,7 +35,7 @@ $build = Join-Path $root 'build-t15-20261202_215951'
 $fixture = Join-Path $root 'PP08_L7_FIXTURE.blend'
 $baseline = Join-Path $root 'install-t153-audit04-20261204_122958\blender.exe'
 $baselineHash = 'D81646A117E8017E41168F302D54D150A7867ACFDA8961F76D4AAE97ECFFA5FC'
-$commit = '641c1f7cf5804f3b5b1f752ef63c22346fd8a334'
+$commit = '052e99f2c352f6e581af5b643986a90b3340104d'
 
 if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne $baselineHash) {
     throw 'Validated baseline binary does not match the recorded hash'
@@ -73,8 +73,12 @@ Updated diagnostic build source 641c1f7cf5804f3b5b1f752ef63c22346fd8a334. The ke
 
 ## Continuazione in un'altra chat
 
-> Riprendi Blender Sculpt Extended dal branch `audit/t1539-recovery-screening` di `Brunoarmeni86/Blender-Sculpt-Extended`. Leggi per intero questo rapporto AUDIT08 FINAL, incluso il follow-up sul reload esterno. Il commit sorgente da compilare è `641c1f7cf5804f3b5b1f752ef63c22346fd8a334`. Usa il blocco PowerShell del rapporto con `-Audit08`, il build VS2022 esistente e una nuova installazione diagnostica.
+> Riprendi Blender Sculpt Extended dal branch `audit/t1539-recovery-screening` di `Brunoarmeni86/Blender-Sculpt-Extended`. Leggi per intero questo rapporto AUDIT08 FINAL, incluso il follow-up sul reload esterno. Il commit sorgente da compilare è `052e99f2c352f6e581af5b643986a90b3340104d`. Usa il blocco PowerShell del rapporto con `-Audit08`, il build VS2022 esistente e una nuova installazione diagnostica.
 >
 > Se allego una campagna, verifica commit, identità del binario, esiti dei moduli, i tre casi CCG, MemFile e R3. In caso di errore individua la prima fase fallita. Anche con la campagna verde, restano aperti l'eviction obbligatoria di Depsgraph dopo un rifiuto, i casi E2, la validazione nativa del reload esterno e i canali R3 marcati NOT_TESTED. Mantieni R4 automatico ed E3 bloccati, la baseline globale e il binario nativo già validato.
 
 Allega la cartella dei rapporti della nuova campagna, anche se interrotta. Includi il manifest, `phase_status.json`, `AUDIT04_VALIDATION.json`, i CSV D4 e i log disponibili. Conserva i RAW sul PC.
+
+## Windows compile fix
+
+Campaign 20261204_150615 built 6724b038 and stopped at MSVC C3861 in multires.cc because STRNCPY lacked its declaring header. No native test phase started. Source 052e99f2c352f6e581af5b643986a90b3340104d explicitly includes BLI_string.h and includes the later external directory preflight. Reuse the incremental build with the above pin.
