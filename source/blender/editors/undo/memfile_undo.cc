@@ -16,6 +16,9 @@
 #include "BLI_time.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 
 #include "DNA_ID.h"
 #include "DNA_collection_types.h"
@@ -416,6 +419,84 @@ static void memfile_undosys_step_free(UndoStep *us_p)
   }
 
   BKE_memfile_undo_free(us->data);
+}
+
+/* Explicit fixture-only negative control for an uninitialized MemFile
+ * push with a live Redo tail. Compare existing chunks and exact bytes.
+ * Small ordinary scene only. */
+bool ED_memfile_late_failure_probe(bContext *C)
+{
+  const char *enabled = std::getenv("BLENDER_T1539_MEMFILE_LATE_FIXTURE");
+  UndoStack *stack = ED_undo_stack_get();
+  if (!enabled || std::strcmp(enabled, "1") != 0 || !stack ||
+      !stack->step_active || !stack->step_active->next || stack->step_init ||
+      stack->group_level != 0 || stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE) {
+    return false;
+  }
+
+  struct Snapshot {
+    std::vector<uint64_t> fields;
+    std::vector<unsigned char> bytes;
+  };
+  const auto capture = [&](Snapshot &out) {
+    constexpr size_t budget = size_t(32) * 1024 * 1024;
+    const auto ptr = [&](const void *p) { out.fields.push_back(uint64_t(uintptr_t(p))); };
+    ptr(stack->step_active);
+    ptr(stack->step_active_memfile);
+    ptr(stack->step_init);
+    for (const UndoStep &step : stack->steps) {
+      if (step.type != BKE_UNDOSYS_TYPE_MEMFILE) {
+        return false;
+      }
+      ptr(&step);
+      ptr(step.next);
+      ptr(step.prev);
+      out.fields.insert(out.fields.end(), {uint64_t(step.skip), uint64_t(step.is_applied),
+          uint64_t(step.use_memfile_step), uint64_t(step.use_old_bmain_data),
+          uint64_t(step.data_size)});
+      const auto &us = reinterpret_cast<const MemFileUndoStep &>(step);
+      if (!us.data) {
+        return false;
+      }
+      ptr(us.data);
+      const MemFile &mf = us.data->memfile;
+      ptr(mf.shared_storage);
+      out.fields.push_back(mf.size);
+      out.fields.push_back(us.data->undo_size);
+      for (const MemFileChunk &chunk : mf.chunks) {
+        if (!chunk.buf || chunk.size > budget - out.bytes.size() ||
+            out.fields.size() > 1024 * 1024) {
+          return false;
+        }
+        ptr(&chunk);
+        ptr(chunk.buf);
+        out.fields.insert(out.fields.end(), {uint64_t(chunk.size), uint64_t(chunk.id_session_uid),
+            uint64_t(chunk.is_identical), uint64_t(chunk.is_identical_future)});
+        const auto *bytes = reinterpret_cast<const unsigned char *>(chunk.buf);
+        out.bytes.insert(out.bytes.end(), bytes, bytes + chunk.size);
+      }
+    }
+    return true;
+  };
+
+  Snapshot before, after;
+  if (!capture(before) || before.bytes.empty()) {
+    return false;
+  }
+  BLO_memfile_late_failure_probe_begin();
+  struct Disarm {
+    ~Disarm() { BLO_memfile_late_failure_probe_end(); }
+  } disarm;
+  const eUndoPushReturn result = BKE_undosys_step_push_with_type(
+      stack, C, "T1539 rejected late MemFile", BKE_UNDOSYS_TYPE_MEMFILE);
+  const size_t matches = BLO_memfile_late_failure_probe_end();
+  const bool same = capture(after) && before.fields == after.fields &&
+                    before.bytes == after.bytes;
+  const bool pass = !(result & UNDO_PUSH_RET_SUCCESS) && matches > 0 && same;
+  std::printf("[T1539_MEMFILE_LATE] result=%s matches=%zu history_exact=%d bytes=%zu authority=0\n",
+              pass ? "PASS" : "FAIL", matches, int(same), before.bytes.size());
+  std::fflush(stdout);
+  return pass;
 }
 
 void ED_memfile_undosys_type(UndoType *ut)

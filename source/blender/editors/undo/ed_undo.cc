@@ -63,6 +63,7 @@
 #include "RNA_access.hh"
 #include "RNA_define.hh"
 #include "RNA_enum_types.hh"
+#include "undo_intern.hh"
 
 namespace blender {
 
@@ -788,6 +789,12 @@ static wmOperatorStatus ed_undo_push_exec(bContext *C, wmOperator *op)
   }
   char str[BKE_UNDO_STR_MAX];
   RNA_string_get(op->ptr, "message", str);
+  if (std::strcmp(str, "T1539_LATE_MEMFILE_REFUSAL_PROBE") == 0) {
+    const char *enabled = std::getenv("BLENDER_T1539_MEMFILE_LATE_FIXTURE");
+    if (enabled && std::strcmp(enabled, "1") == 0) {
+      return ED_memfile_late_failure_probe(C) ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+    }
+  }
   ED_undo_push(C, str);
   return OPERATOR_FINISHED;
 }

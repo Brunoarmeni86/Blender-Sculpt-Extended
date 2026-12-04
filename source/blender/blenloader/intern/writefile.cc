@@ -577,6 +577,23 @@ static WriteData *mywrite_begin(WriteWrap *ww, MemFile *compare, MemFile *curren
  * \return unknown global variable otherwise
  * \warning Talks to other functions with global parameters
  */
+static thread_local bool memfile_late_failure_probe = false;
+static thread_local size_t memfile_late_failure_matches = 0;
+
+void BLO_memfile_late_failure_probe_begin()
+{
+  memfile_late_failure_matches = 0;
+  memfile_late_failure_probe = true;
+}
+
+size_t BLO_memfile_late_failure_probe_end()
+{
+  memfile_late_failure_probe = false;
+  const size_t matches = memfile_late_failure_matches;
+  memfile_late_failure_matches = 0;
+  return matches;
+}
+
 static bool mywrite_end(WriteData *wd)
 {
   if (wd->buffer.used_len != 0) {
@@ -585,6 +602,14 @@ static bool mywrite_end(WriteData *wd)
   }
 
   if (wd->use_memfile) {
+    if (memfile_late_failure_probe && !wd->validation_data.critical_error &&
+        wd->mem.future_stage.match_count() > 0) {
+      memfile_late_failure_matches = wd->mem.future_stage.match_count();
+      memfile_late_failure_probe = false;
+      /* Actual encoding and chunk matching have completed. Reject before
+       * finalizing predecessor metadata or publishing the Undo step. */
+      wd->validation_data.critical_error = true;
+    }
     BLO_memfile_write_finalize(wd, &wd->mem, !wd->validation_data.critical_error);
     if (!wd->validation_data.critical_error) {
       CLOG_INFO(&LOG_UNDO,

@@ -96,6 +96,11 @@ void BLO_memfile_write_finalize(WriteData *wd, MemFileWriteData *mem_data, bool 
 
 void BLO_memfile_chunk_add(MemFileWriteData *mem_data, const char *buf, size_t size);
 
+/* Fixture-only late encode fault, armed synchronously by the editor probe.
+ * End disarms and returns the number of matches at the injected failure. */
+void BLO_memfile_late_failure_probe_begin();
+size_t BLO_memfile_late_failure_probe_end();
+
 /* exports */
 
 /**

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <cstddef>
 #include <vector>
 
 namespace blender::blo {
@@ -15,6 +16,7 @@ template<typename Chunk> class MemFileFutureStage {
 
  public:
   void match(Chunk &chunk) { matches_.push_back(&chunk); }
+  std::size_t match_count() const { return matches_.size(); }
 
   template<typename Range> void finalize(Range &previous, bool success)
   {
