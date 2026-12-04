@@ -727,11 +727,16 @@ bool BKE_undosys_sculpt_step_pair_memfile(UndoStack *ustack, bContext *C)
   return paired;
 }
 
+const UndoType *BKE_undosys_step_push_type(UndoStack *ustack, bContext *C)
+{
+  UNDO_NESTED_ASSERT(false);
+  return ustack->step_init ? ustack->step_init->type : BKE_undosys_type_from_context(C);
+}
+
 eUndoPushReturn BKE_undosys_step_push(UndoStack *ustack, bContext *C, const char *name)
 {
   UNDO_NESTED_ASSERT(false);
-  const UndoType *ut = ustack->step_init ? ustack->step_init->type :
-                                           BKE_undosys_type_from_context(C);
+  const UndoType *ut = BKE_undosys_step_push_type(ustack, C);
   if (ut == nullptr) {
     return UNDO_PUSH_RET_FAILURE;
   }

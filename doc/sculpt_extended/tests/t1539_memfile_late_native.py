@@ -56,6 +56,33 @@ def run():
         finished(bpy.ops.ed.redo())
         if value() != 4.0:
             raise RuntimeError("New branch redo mismatch")
+        # At tail, old pre-limit would remove history even if encoding fails.
+        # Keep at least four entries so the old limit would actually trim.
+        push(5.0, "T1539 E")
+        push(6.0, "T1539 F")
+        bpy.context.preferences.edit.undo_steps = 2
+        bpy.context.preferences.edit.undo_memory_limit = 1
+        finished(bpy.ops.ed.undo_push(message="T1539_LATE_MEMFILE_LIMIT_PROBE"))
+        if value() != 6.0:
+            raise RuntimeError("Late limit refusal changed scene")
+        # Successful publication may now prune history. Disable byte cap
+        # for deterministic step-count testing, retain the two-step cap.
+        bpy.context.preferences.edit.undo_memory_limit = 0
+        push(7.0, "T1539 G")
+        finished(bpy.ops.ed.undo())
+        if value() != 6.0:
+            raise RuntimeError("Post-limit undo F mismatch")
+        finished(bpy.ops.ed.undo())
+        if value() != 5.0:
+            raise RuntimeError("Post-limit undo E mismatch")
+        if bpy.ops.ed.undo.poll():
+            raise RuntimeError("Step limit did not prune earlier history")
+        finished(bpy.ops.ed.redo())
+        if value() != 6.0:
+            raise RuntimeError("Post-limit redo F mismatch")
+        finished(bpy.ops.ed.redo())
+        if value() != 7.0:
+            raise RuntimeError("Post-limit redo G mismatch")
         print("T1539_MEMFILE_LATE_NATIVE_COMPLETE", flush=True)
         sys.stdout.flush()
         sys.stderr.flush()

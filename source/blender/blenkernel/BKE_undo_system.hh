@@ -257,6 +257,9 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
                                                 bContext *C,
                                                 const char *name,
                                                 const UndoType *ut);
+/** Resolve the pending initialized step or context-selected type once,
+ * before editor-level history maintenance. Does not mutate the stack. */
+const UndoType *BKE_undosys_step_push_type(UndoStack *ustack, bContext *C);
 eUndoPushReturn BKE_undosys_step_push(UndoStack *ustack, bContext *C, const char *name);
 
 /* SCULPT_LAYER_UNDO_CONTROLS_V36: preserve redo while pairing the last Sculpt state. */

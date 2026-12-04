@@ -424,13 +424,21 @@ static void memfile_undosys_step_free(UndoStep *us_p)
 /* Explicit fixture-only negative control for an uninitialized MemFile
  * push with a live Redo tail. Compare existing chunks and exact bytes.
  * Small ordinary scene only. */
-bool ED_memfile_late_failure_probe(bContext *C)
+bool ED_memfile_late_failure_probe(bContext *C, bool test_editor_limits)
 {
   const char *enabled = std::getenv("BLENDER_T1539_MEMFILE_LATE_FIXTURE");
   UndoStack *stack = ED_undo_stack_get();
   if (!enabled || std::strcmp(enabled, "1") != 0 || !stack ||
-      !stack->step_active || !stack->step_active->next || stack->step_init ||
-      stack->group_level != 0 || stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE) {
+      !stack->step_active || stack->step_init || stack->group_level != 0 ||
+      stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE ||
+      (test_editor_limits ? stack->step_active->next != nullptr :
+                            stack->step_active->next == nullptr)) {
+    return false;
+  }
+  if (test_editor_limits &&
+      (U.undosteps != 2 || U.undomemory != 1 ||
+       BKE_undosys_step_push_type(stack, C) != BKE_UNDOSYS_TYPE_MEMFILE ||
+       BLI_listbase_count(&stack->steps) < 4)) {
     return false;
   }
 
@@ -487,14 +495,24 @@ bool ED_memfile_late_failure_probe(bContext *C)
   struct Disarm {
     ~Disarm() { BLO_memfile_late_failure_probe_end(); }
   } disarm;
-  const eUndoPushReturn result = BKE_undosys_step_push_with_type(
-      stack, C, "T1539 rejected late MemFile", BKE_UNDOSYS_TYPE_MEMFILE);
+  eUndoPushReturn result = UNDO_PUSH_RET_FAILURE;
+  if (test_editor_limits) {
+    /* Real ED wrapper, including both limit decisions. It is void: the
+     * positive injected-failure marker and exact stack equality are required. */
+    ED_undo_push(C, "T1539 rejected late MemFile with limits");
+  }
+  else {
+    result = BKE_undosys_step_push_with_type(
+        stack, C, "T1539 rejected late MemFile", BKE_UNDOSYS_TYPE_MEMFILE);
+  }
   const size_t matches = BLO_memfile_late_failure_probe_end();
   const bool same = capture(after) && before.fields == after.fields &&
                     before.bytes == after.bytes;
   const bool pass = !(result & UNDO_PUSH_RET_SUCCESS) && matches > 0 && same;
-  std::printf("[T1539_MEMFILE_LATE] result=%s matches=%zu history_exact=%d bytes=%zu authority=0\n",
-              pass ? "PASS" : "FAIL", matches, int(same), before.bytes.size());
+  std::printf("[T1539_MEMFILE_LATE] result=%s matches=%zu history_exact=%d bytes=%zu "
+              "editor_limits=%d authority=0\n",
+              pass ? "PASS" : "FAIL", matches, int(same), before.bytes.size(),
+              int(test_editor_limits));
   std::fflush(stdout);
   return pass;
 }

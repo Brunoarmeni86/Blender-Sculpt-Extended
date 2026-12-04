@@ -204,20 +204,34 @@ void ED_undo_push(bContext *C, const char *str)
     }
   };
 
-  /* Only apply limit if this is the last undo step. */
-  if (wm->runtime->undo_stack->step_active &&
-      (wm->runtime->undo_stack->step_active->next == nullptr))
-  {
-    BKE_undosys_stack_limit_steps_and_memory(wm->runtime->undo_stack, steps - 1, 0);
+  UndoStack *ustack = wm->runtime->undo_stack;
+  const UndoType *ut = BKE_undosys_step_push_type(ustack, C);
+  if (!ut) {
+    return;
+  }
+  const bool defer_limits = !ustack->step_init && ustack->group_level == 0 &&
+                            ut == BKE_UNDOSYS_TYPE_MEMFILE;
+  /* Retain legacy ordering for initialized and grouped/non-MemFile steps.
+   * For standalone MemFile, keep the old history intact during encoding,
+   * even when a preference was just lowered or the stack is at capacity. */
+  if (!defer_limits && ustack->step_active && !ustack->step_active->next) {
+    BKE_undosys_stack_limit_steps_and_memory(ustack, steps - 1, 0);
   }
   trace_phase("pre_limit");
 
-  push_retval = BKE_undosys_step_push(wm->runtime->undo_stack, C, str);
+  push_retval = BKE_undosys_step_push_with_type(ustack, C, str, ut);
   trace_phase("encode");
 
-  if (U.undomemory != 0) {
+  const bool encoded = (push_retval & UNDO_PUSH_RET_SUCCESS) != 0;
+  if (defer_limits && encoded) {
+    /* New step is linked and now owns/references its chunks. The existing
+     * oldest-first limiter transfers shared-buffer ownership as usual.
+     * Count includes the newly committed step, hence steps, not steps-1. */
+    BKE_undosys_stack_limit_steps_and_memory(ustack, steps, 0);
+  }
+  if ((!defer_limits || encoded) && U.undomemory != 0) {
     const size_t memory_limit = size_t(U.undomemory) * 1024 * 1024;
-    BKE_undosys_stack_limit_steps_and_memory(wm->runtime->undo_stack, -1, memory_limit);
+    BKE_undosys_stack_limit_steps_and_memory(ustack, -1, memory_limit);
   }
   trace_phase("memory_limit");
 
@@ -789,10 +803,12 @@ static wmOperatorStatus ed_undo_push_exec(bContext *C, wmOperator *op)
   }
   char str[BKE_UNDO_STR_MAX];
   RNA_string_get(op->ptr, "message", str);
-  if (std::strcmp(str, "T1539_LATE_MEMFILE_REFUSAL_PROBE") == 0) {
+  const bool limit_probe = std::strcmp(str, "T1539_LATE_MEMFILE_LIMIT_PROBE") == 0;
+  if (limit_probe || std::strcmp(str, "T1539_LATE_MEMFILE_REFUSAL_PROBE") == 0) {
     const char *enabled = std::getenv("BLENDER_T1539_MEMFILE_LATE_FIXTURE");
     if (enabled && std::strcmp(enabled, "1") == 0) {
-      return ED_memfile_late_failure_probe(C) ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+      return ED_memfile_late_failure_probe(C, limit_probe) ? OPERATOR_FINISHED :
+                                                           OPERATOR_CANCELLED;
     }
   }
   ED_undo_push(C, str);
