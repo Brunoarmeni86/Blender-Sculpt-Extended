@@ -137,6 +137,20 @@ def check_visibility_and_level(rna, multi, layers, paint):
                   "BKE_id_free(nullptr, cube_mesh)")
 
 
+def check_v04_color_publication(src):
+    # Source contract only: no claims about native execution or lifetime.
+    body = src.split("static void do_polypaint_all_v04(", 1)[1]
+    hook = "mesh.runtime->multires_master_writes.before_color_write();"
+    assert body.count(hook) == 2, "Expected exactly two mutually exclusive batch hooks"
+    require_order(body, 'color_v04_abort("L0_undo_capture");return;',
+                  hook, "auto attribute=active_color_attribute_for_write(mesh)",
+                  "attribute.finish();", "const double publish_start=",
+                  "if(!cage&&!staged.empty())" + hook,
+                  "for(auto &entry:staged)", "MEM_SAFE_DELETE(live.colors)",
+                  "std::memcpy(live.colors")
+    assert body.index(hook) > body.index('color_v04_abort("grid_undo_capture");return;')
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -148,6 +162,24 @@ class Contract(unittest.TestCase):
         self.disp = (ROOT / "blenkernel/intern/subdiv_displacement_multires.cc").read_text()
         self.layers = (ROOT / "blenkernel/intern/multires_sculpt_layers.cc").read_text()
         self.paint = (ROOT / "editors/sculpt_paint/mesh/paint_test.cc").read_text()
+
+    def test_v04_color_batch_epochs(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/sculpt_polypaint_v04.hh").read_text()
+        check_v04_color_publication(src)
+
+    def test_v04_color_rejects_missing_or_early_epoch(self):
+        src = (ROOT / "editors/sculpt_paint/mesh/sculpt_polypaint_v04.hh").read_text()
+        hook = "mesh.runtime->multires_master_writes.before_color_write();"
+        cases = [
+            src.replace(hook, "", 1),
+            src.replace("if(!cage&&!staged.empty())" + hook, ""),
+            src.replace("if(!cage&&!staged.empty())" + hook, hook),
+            src.replace(hook, "", 1).replace("const double undo_start=", hook + "\n  const double undo_start=", 1),
+            src.replace("for(auto &entry:staged){", "for(auto &entry:staged){" + hook, 1),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
+                check_v04_color_publication(case)
 
     def test_source(self):
         check_remove(self.ed)
