@@ -2183,19 +2183,30 @@ void BKE_sculptsession_free(Object *ob)
 
 void SculptSession::multires_bind_ccg_view(SubdivCCG *next)
 {
-  if (bke::multires_journal::native_lifetime_probe_enabled()) {
-    /* Detect a distinct instance even if the allocator reused its address.
-     * Retire only the observed owner view; this is not structural exclusion.
-     * Existing legacy assignment is preserved with the probe disabled. */
-    if (next != this->subdiv_ccg ||
-        (next && !this->multires_ccg_lifetime.same_instance(
-                     next, next->sculpt_lifetime_witness)))
-    {
-      this->multires_owner.retire();
+  using namespace bke::multires_journal;
+  const bool probe = native_lifetime_probe_enabled();
+  const bool changed = next != this->subdiv_ccg ||
+                       (probe && next && !this->multires_ccg_lifetime.same_instance(
+                                            next, next->sculpt_lifetime_witness));
+  if (changed) {
+    /* Single retirement path for both modifier and evaluated mesh assignment. */
+    this->multires_owner.retire();
+    if (probe && this->multires_mutation_probe.batch_active()) {
+      /* Report a lifecycle conflict; do not silently skip required evaluation
+       * or wait for the worker on the current thread. */
+      native_batch_record("CCG_BIND_DURING_BATCH", true);
     }
+  }
+  if (probe) {
     this->multires_ccg_lifetime.bind(next, next ? &next->sculpt_lifetime_witness : nullptr);
   }
   this->subdiv_ccg = next;
+}
+
+bool SculptSession::multires_ccg_view_valid() const
+{
+  return !bke::multires_journal::native_lifetime_probe_enabled() ||
+         !this->subdiv_ccg || this->multires_ccg_lifetime.matches(this->subdiv_ccg);
 }
 
 SculptSession::SculptSession() = default;
@@ -2458,11 +2469,6 @@ static void sculpt_update_object(Depsgraph *depsgraph,
   ss.multires_modifier = mmd;
 
   SubdivCCG *next_ccg = mesh_eval->runtime->subdiv_ccg.get();
-  if (ss.subdiv_ccg != next_ccg) {
-    /* Evaluated view replacement is not a new persistent owner, but it
-     * invalidates all observed dependencies even if PBVH was retained. */
-    ss.multires_owner.retire();
-  }
   ss.multires_bind_ccg_view(next_ccg);
 
   pbvh::Tree &pbvh = object::pbvh_ensure(*depsgraph, *ob);
@@ -2564,6 +2570,13 @@ void BKE_sculpt_update_object_before_eval(Object *ob_eval)
   SculptSession *ss = ob_orig->runtime->sculpt_session;
   if (!ss) {
     return;
+  }
+  if (bke::multires_journal::native_lifetime_probe_enabled() &&
+      ss->multires_mutation_probe.batch_active())
+  {
+    /* Diagnostic conflict only. The void Depsgraph callback cannot safely
+     * veto the caller's evaluation or block waiting for the active batch. */
+    bke::multires_journal::native_batch_record("EVAL_DURING_BATCH", true);
   }
 
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob_orig);

@@ -442,6 +442,7 @@ struct SculptSession : NonCopyable, NonMovable {
   SubdivCCG *subdiv_ccg = nullptr;
   bke::multires_journal::BorrowedLifetime multires_ccg_lifetime;
   void multires_bind_ccg_view(SubdivCCG *next);
+  bool multires_ccg_view_valid() const;
 
   /* BVH tree acceleration structure */
   std::unique_ptr<bke::pbvh::Tree> pbvh;

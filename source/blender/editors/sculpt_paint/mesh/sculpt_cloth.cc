@@ -2400,6 +2400,10 @@ static bool cloth_filter_try_batch(SculptSession &ss,
     native_batch_record("CLOTH_BEGIN", true);
     return false;
   }
+  if (!ss.multires_ccg_view_valid()) {
+    native_batch_record("CCG_WITNESS_INVALID", true);
+    return false;
+  }
   return true;
 }
 

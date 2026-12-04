@@ -8341,6 +8341,10 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
       bke::multires_journal::native_batch_record("BEGIN", true);
       return;
     }
+    if (!ss.multires_ccg_view_valid()) {
+      bke::multires_journal::native_batch_record("CCG_WITNESS_INVALID", true);
+      return;
+    }
   }
   const auto inject_busy_flush = [&](const char *phase) {
     if (mutation_batch && bke::multires_journal::native_batch_injection_enabled()) {

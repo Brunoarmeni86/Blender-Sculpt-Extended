@@ -203,6 +203,13 @@ class MutationBatchGate {
   MutationBatchGate(const MutationBatchGate &) = delete;
   MutationBatchGate &operator=(const MutationBatchGate &) = delete;
 
+  /* Diagnostic observation, not an admission reservation. */
+  bool batch_active() const
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Batch;
+  }
+
   Batch try_begin(const MutationBinding &expected)
   {
     std::lock_guard<std::mutex> lock(state_->mutex);

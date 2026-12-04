@@ -9,9 +9,11 @@ param(
     [ValidateSet('repeat','repro','save','coverage','shadow','fault','rollback','savefault','undofault','parallel','sparsecoverage')]
     [string[]]$Modules = @('coverage','shadow','fault','rollback','save'),
     [switch]$SmoothJacobi,
-    [switch]$D4Batch
+    [switch]$D4Batch,
+    [switch]$D4Lifetime
 )
 $ErrorActionPreference = 'Stop'
+if ($D4Lifetime -and !$D4Batch) { throw 'D4Lifetime requires D4Batch' }
 if ($D4Batch -and !$SmoothJacobi) { throw 'D4Batch requires focused SmoothJacobi pair' }
 if ($SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
     throw 'SmoothJacobi is a focused parallel-only diagnostic'
@@ -92,6 +94,9 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_SMOOTH_JACOBI_T1539'] = $(if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539'] = $(if ($D4Batch -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_MUTATION_BATCH_INJECT_T1539'] = $f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539']
+    $f['BLENDER_MULTIRES_FILTER_BATCH_PROBE_T1539'] = '0'
+    $f['BLENDER_MULTIRES_CLOTH_BATCH_PROBE_T1539'] = '0'
+    $f['BLENDER_MULTIRES_LIFETIME_PROBE_T1539'] = $(if ($D4Lifetime -and $f['BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539'] -eq '1') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04'] = '0'
     $f['BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04'] = '0'
     $f['T153_AUDIT04_SAVEFAULT_CONTROL'] = $(if ($Name -eq 'SAVEFAULT_CONTROL') {'1'} else {'0'})
@@ -164,7 +169,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
                 throw 'Native D4 sidecar write failed'
             }
             $trace = Join-Path $dir 'd4-batch.csv'
-            $d4Dabs = & (Join-Path $tests 'validate_t1539_d4_trace.ps1') -Path $trace
+            $d4Dabs = & (Join-Path $tests 'validate_t1539_d4_trace.ps1') -Path $trace -Lifetime:$D4Lifetime
             Write-Host "D4 validated dabs: $d4Dabs"
         }
         $status[$Name] = @{status='COMPLETED';threads=$Threads;ordered=$Ordered;native_ray=$NativeRay;input_sha256=$inputHash}

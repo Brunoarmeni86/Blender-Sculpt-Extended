@@ -4434,11 +4434,16 @@ static bool multires_native_ccg_witness_valid(Object *object)
     return true;
   }
   const SculptSession *ss = object->runtime->sculpt_session;
-  if (!ss || !ss->subdiv_ccg || ss->multires_ccg_lifetime.matches(ss->subdiv_ccg)) {
+  if (!ss || !ss->subdiv_ccg) {
     return true;
   }
-  bke::multires_journal::native_batch_record("CCG_WITNESS_INVALID", true);
-  return false;
+  if (!ss->multires_ccg_view_valid()) {
+    bke::multires_journal::native_batch_record("CCG_WITNESS_INVALID", true);
+    return false;
+  }
+  /* Positive observation in the structured stream; not a lifetime pin. */
+  bke::multires_journal::native_batch_record("CCG_WITNESS_VALID", false);
+  return true;
 }
 
 static bool multires_flush_visibility_for_extract_impl(Object &object);
@@ -5493,7 +5498,10 @@ static void multires_retire_sculpt_view_after_flush(Object *object)
     return;
   }
   SculptSession &ss = *object->runtime->sculpt_session;
-  if (SubdivCCG *ccg = ss.subdiv_ccg) {
+  /* Do not introduce a new CCG dereference on a session whose PBVH has
+   * already been retired. The old view's proof cannot be reused without
+   * a new owner/view binding. */
+  if (SubdivCCG *ccg = ss.pbvh ? ss.subdiv_ccg : nullptr) {
     {
       std::lock_guard lock(ccg->sculpt_region_index_mutex);
       ccg->sculpt_region_index.reset();
