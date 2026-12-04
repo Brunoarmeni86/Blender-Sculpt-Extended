@@ -1046,11 +1046,25 @@ def main():
                             raise RuntimeError("X symmetry readback failed")
 
                     recovery_campaign = os.environ.get("T1539_RECOVERY_CAMPAIGN") == "1"
+                    recovery_control = os.environ.get("T1539_RECOVERY_CAMPAIGN") == "control"
+                    recovery_case = os.environ.get("T1539_RECOVERY_CONTROL_CASE", "")
+                    if recovery_control and recovery_case not in ("J01B", "J01C"):
+                        raise RuntimeError("Missing selected recovery control case")
                     if recovery_campaign and (
                             not native_publish or followup != "pilot" or fix02 != "transaction" or
                             os.environ.get("BLENDER_MULTIRES_REGION_WRITER_T1534") != "VERIFY" or
                             os.environ.get("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539") != "1"):
                         raise RuntimeError("Invalid isolated recovery fixture configuration")
+
+                    def recovery_master(label):
+                        root = Path(os.environ["T153_AUDIT03_RAW_DIR"])
+                        root.mkdir(parents=True, exist_ok=True)
+                        target = root/(label+".mdm")
+                        finished(bpy.ops.sculpt.multires_base_fingerprint(
+                            label=label, include_layer_payloads=True, include_surface=True,
+                            recovery_master_path=str(target)), label)
+                        if target.stat().st_size != 32+6144*65*65*12:
+                            raise RuntimeError("Incomplete native master capture")
 
                     def recovery_publish(label, edited):
                         if not recovery_campaign or label not in ("J01B", "J01C"):
@@ -1058,6 +1072,7 @@ def main():
                         # First normal window establishes independent baseline.
                         # Only arm the injected postcondition for this explicit
                         # native publication, not for warmup or brush dabs.
+                        recovery_master(label+"_MASTER_BEFORE")
                         key = "BLENDER_MULTIRES_PUBLICATION_FAULT_T1538"
                         os.environ[key] = "after_restore_verify"
                         try:
@@ -1077,6 +1092,7 @@ def main():
                         if not evidence.is_file():
                             raise RuntimeError("Refusal without completed BSER evidence")
                         fingerprint("recovery_after_fatal")
+                        recovery_master("MASTER_AFTER_FATAL")
                         equal(edited, snapshot("RECOVERY_AFTER_FATAL"), keys)
                         os.environ["BLENDER_MULTIRES_REGION_WRITER_T1534"] = "OFF"
                         try:
@@ -1136,6 +1152,8 @@ def main():
 
                     def publish(label, before, edited, dx, dy, attempts=None):
                         fingerprint(label + "_before_publish")
+                        if recovery_control and label == recovery_case:
+                            recovery_master(label+"_MASTER_BEFORE")
                         recovery_already_published = recovery_publish(label, edited) is False
                         if native_publish:
                             # No extra stroke, mask writer or Undo transaction.
@@ -1188,6 +1206,12 @@ def main():
                             raise RuntimeError(label + ": geometry edit changed other domains")
                         if changed:
                             raise RuntimeError(label + ": attempted publication changed live domains")
+                        if recovery_control and label == recovery_case:
+                            recovery_master("MASTER_CONTROL_AFTER")
+                            print("RECOVERY_CONTROL_COMPLETE", label, flush=True)
+                            sys.stderr.flush()
+                            sys.stdout.flush()
+                            os._exit(0)
                         return after
 
                     dab_records = []
@@ -1307,8 +1331,8 @@ def main():
                     geometry_case("J01A", size=35, length=50)
                     geometry_case("J01B", size=35, length=50)
                     geometry_case("J01C", size=35, length=50)
-                    if recovery_campaign:
-                        raise RuntimeError("No eligible native fatal injection route")
+                    if recovery_campaign or recovery_control:
+                        raise RuntimeError("No eligible native recovery route")
                     if followup in ("full", "clay"):
                         geometry_case("J02", size=20, dx=-25, length=30)
                         geometry_case("J03", size=150, length=100)

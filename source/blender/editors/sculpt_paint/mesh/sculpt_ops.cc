@@ -436,6 +436,50 @@ static bool audit03_surface_dump(const SubdivCCG &ccg, const char *path)
   return ok && closed == 0;
 }
 
+/* Recovery fixture only: exact original MDisps bytes, separate from the
+ * evaluated CCG surface. Uniform fully allocated master, bounded export.
+ * No writable CustomData acquisition, no evaluation and no native restore. */
+static bool recovery_master_dump(const Mesh &mesh,
+                                 const MultiresModifierData &mmd,
+                                 const char *path)
+{
+  const uint32_t endian = 1;
+  if (*reinterpret_cast<const unsigned char *>(&endian) != 1 ||
+      mmd.totlvl < 1 || mmd.totlvl > 13 || mesh.corners_num <= 0 ||
+      !mmd.sculpt_layers.is_empty() || BLI_exists(path)) {
+    return false;
+  }
+  const int side = bke::subdiv::grid_size_from_level(mmd.totlvl);
+  const int area = side * side;
+  const int64_t count = int64_t(mesh.corners_num) * area;
+  if (count > int64_t(512) * 1024 * 1024 / 12) {
+    return false;
+  }
+  const auto *disps = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!disps) {
+    return false;
+  }
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    if (!disps[g].disps || disps[g].level != mmd.totlvl || disps[g].totdisp != area) {
+      return false;
+    }
+  }
+  FILE *file = BLI_fopen(path, "wb");
+  if (!file) {
+    return false;
+  }
+  const char magic[8] = {'M','D','M','S','T','R','0','1'};
+  const uint64_t header[3] = {uint64_t(mmd.totlvl), uint64_t(mesh.corners_num), uint64_t(area)};
+  bool ok = std::fwrite(magic, 1, 8, file) == 8 &&
+            std::fwrite(header, sizeof(uint64_t), 3, file) == 3;
+  for (int g = 0; ok && g < mesh.corners_num; ++g) {
+    ok = std::fwrite(disps[g].disps, sizeof(float) * 3, size_t(area), file) == size_t(area);
+  }
+  const int closed = std::fclose(file);
+  return ok && closed == 0;
+}
+
 static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOperator *op)
 {
   Object *object = CTX_data_active_object(C);
@@ -460,6 +504,18 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
     if (!enabled || std::strcmp(enabled, "1") != 0 || !ss || !ccg || ss->expand_cache ||
         !audit03_surface_dump(*ccg, dump_path)) {
       BKE_report(op->reports, RPT_ERROR, "AUDIT03 capture refused or failed");
+      return OPERATOR_CANCELLED;
+    }
+  }
+  char master_path[1024];
+  RNA_string_get(op->ptr, "recovery_master_path", master_path);
+  if (master_path[0]) {
+    const char *audit = std::getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
+    const char *fixture = std::getenv("T1539_RECOVERY_CAMPAIGN");
+    if (!audit || std::strcmp(audit, "1") != 0 || !fixture ||
+        (std::strcmp(fixture, "1") != 0 && std::strcmp(fixture, "control") != 0) ||
+        !ss || !ccg || ss->expand_cache || !recovery_master_dump(mesh, *mmd, master_path)) {
+      BKE_report(op->reports, RPT_ERROR, "Recovery fixture master capture refused");
       return OPERATOR_CANCELLED;
     }
   }
@@ -676,6 +732,8 @@ static void SCULPT_OT_multires_base_fingerprint(wmOperatorType *ot)
   RNA_def_boolean(ot->srna, "include_surface", true, "Read Live Surface", "Read live CCG coordinates without evaluating the object");
   RNA_def_string(ot->srna, "audit03_dump_path", nullptr, 1024, "Audit03 Dump Path",
                  "Opt-in test-only read-only binary capture; refuses existing files");
+  RNA_def_string(ot->srna, "recovery_master_path", nullptr, 1024, "Recovery Master Path",
+                 "Disposable fixture only; exact original displacement capture");
 }
 
 

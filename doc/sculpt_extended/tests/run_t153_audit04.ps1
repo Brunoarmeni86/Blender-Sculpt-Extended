@@ -89,8 +89,14 @@ function New-Flags([string]$Name,[string]$Mode,[string]$Writer,[bool]$Ordered,
     $f['BLENDER_MULTIRES_COVERAGE_AUDIT_T1539'] = $(if ($Mode -eq 'coverage') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_T1538'] = $(if ($Writer -ne 'OFF' -and $Name -ne 'COVERAGE') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_PUBLICATION_FAULT_T1538'] = $(if ($Name -eq 'FAULT') {'after_install'} else {''})
-    $f['T1539_RECOVERY_CAMPAIGN'] = $(if ($Name -eq 'RECOVERY_FATAL') {'1'} else {'0'})
-    $f['BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539'] = $f['T1539_RECOVERY_CAMPAIGN']
+    $f['T1539_RECOVERY_CAMPAIGN'] = $(if ($Name -eq 'RECOVERY_FATAL') {'1'} elseif ($Name -eq 'RECOVERY_CONTROL') {'control'} else {'0'})
+    $f['T1539_RECOVERY_CONTROL_CASE'] = ''
+    if ($Name -eq 'RECOVERY_CONTROL') {
+        $case = (Get-Content -LiteralPath (Join-Path $reports 'RECOVERY_FATAL\recovery_fixture.json') -Raw | ConvertFrom-Json).case
+        if ($case -notin @('J01B','J01C')) { throw 'Invalid recovery control case' }
+        $f['T1539_RECOVERY_CONTROL_CASE'] = $case
+    }
+    $f['BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539'] = $(if ($Name -eq 'RECOVERY_FATAL') {'1'} else {'0'})
     $f['BLENDER_MULTIRES_RECOVERY_DIR_T1539'] = $(if ($Name -eq 'RECOVERY_FATAL') {Join-Path $dir 'recovery-evidence'} else {''})
     $f['BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539'] = $(if ($Name -in @('SHADOW','SHADOW_CONTROL','SHADOW_PARALLEL','SPARSE_COVERAGE')) {'1'} else {'0'})
     $f['BLENDER_MULTIRES_SPARSE_PARALLEL_SHADOW_T1539'] = $(if ($Name -eq 'SHADOW_PARALLEL') {'1'} else {'0'})
@@ -161,6 +167,7 @@ function Invoke-Phase([string]$Name,[string]$Mode,[string]$Writer,[int]$Threads,
             default {'T15_FOLLOWUP_COMPLETE'}
         }
         if ($Name -eq 'RECOVERY_FATAL') { $marker = 'RECOVERY_FATAL_COMPLETE' }
+        if ($Name -eq 'RECOVERY_CONTROL') { $marker = 'RECOVERY_CONTROL_COMPLETE' }
         if (!$log -or !$log.Contains($marker)) { throw "Missing $marker" }
         if ($SmoothJacobi -and $Name -in @('SHADOW_CONTROL','SHADOW_PARALLEL')) {
             $smooth = [regex]::Match($log, '(?s)T15_FOLLOWUP_CASE_BEGIN J07A\b.*?T15_FOLLOWUP_CASE_END J07A\b')
@@ -278,6 +285,9 @@ try {
     }
     if ($RecoveryFatal) {
         Invoke-Phase 'RECOVERY_FATAL' 'coverage' 'VERIFY' 0 $true $true 'pilot' 'transaction'
+        if ($status['RECOVERY_FATAL'].status -eq 'COMPLETED') {
+            Invoke-Phase 'RECOVERY_CONTROL' 'coverage' 'VERIFY' 0 $true $true 'pilot' 'transaction'
+        }
     }
     Invoke-Comparator 'numeric_compare' @('--raw',('"' + $raw + '"'),
         '--reports',('"' + $reports + '"'),'--output',

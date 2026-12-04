@@ -377,9 +377,39 @@ def audit04_gate(raw,reports):
                             b"T1539 disposable existing recovery target" and
                         not list(root.glob("recovery_*.blend[0-9]*")),
                         "recovery save target modified")
+                control=lines("RECOVERY_CONTROL")
+                case=fixture["case"]
+                require(any("RECOVERY_CONTROL_COMPLETE "+case in l for l in control),
+                        "missing paired control completion")
+                require(not any("[T1539_RECOVERY_FIXTURE]" in l for l in control),
+                        "fault leaked into recovery control")
+                require(baseline==audit04_fingerprint(control,case+"_before_publish",
+                            pending=1,include_surface=True),"recovery/control initial mismatch")
+                expected=audit04_fingerprint(control,case+"_after_publish",
+                                             pending=0,include_surface=True)
+                require(expected["native_hash"]!=baseline["native_hash"],
+                        "control did not change master")
+                require(all(expected[k]==baseline[k] for k in baseline if k!="native_hash"),
+                        "control changed non-displacement fingerprint")
+                # Require the selected case, not an earlier warmup, to use
+                # the actual regional writer and evaluator publication.
+                start=next(i for i,l in enumerate(control)
+                           if "T15_FOLLOWUP_CASE_BEGIN "+case in l)
+                selected=control[start:]
+                require(any("[T1534_ROUTE] result=REGIONAL" in l for l in selected)
+                        and any("[T1538_PUBLICATION] result=1 rebound=1" in l for l in selected)
+                        and not any("[T1534_ROUTE] result=GLOBAL" in l for l in selected),
+                        "paired regional publication not proven")
+                from replay_t1539_recovery import replay
+                detached=replay(root/"recovery-evidence/evidence.bser",
+                    raw/"RECOVERY_FATAL"/(case+"_MASTER_BEFORE.mdm"),
+                    raw/"RECOVERY_FATAL/MASTER_AFTER_FATAL.mdm",
+                    raw/"RECOVERY_CONTROL"/(case+"_MASTER_BEFORE.mdm"),
+                    raw/"RECOVERY_CONTROL/MASTER_CONTROL_AFTER.mdm",
+                    raw/"RECOVERY_FATAL/detached-replay")
                 report["phases"]["RECOVERY_FATAL"]={"result":"PASS_DIAGNOSTIC",
                     "evidence":evidence,"fingerprint":baseline,
-                    "recovery_authorized":False}
+                    "detached_replay":detached,"recovery_authorized":False}
             elif module=="undofault":
                 report["phases"]["UNDOFAULT"]=audit04_check_undofault(lines("UNDOFAULT"))
             elif module=="repeat":
