@@ -201,5 +201,41 @@ int main()
           RegionCommitResult::Refused);
     check(!f.tx.take_fatal_evidence().valid());
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=18");
+  {
+    // Emulate BLI_getenv on MSVC: every successful read overwrites the
+    // same buffer. Keep this regression on Linux CI as well.
+    char buffer[128]{};
+    const char *fault = "after_restore_verify";
+    const char *audit = "1";
+    const char *fixture = "1";
+    const auto read = [&](const char *name) -> const char * {
+      const char *value = nullptr;
+      if (std::strcmp(name,"BLENDER_MULTIRES_PUBLICATION_FAULT_T1538")==0) value=fault;
+      if (std::strcmp(name,"BLENDER_MULTIRES_SURFACE_AUDIT03")==0) value=audit;
+      if (std::strcmp(name,"BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539")==0) value=fixture;
+      if (std::strcmp(name,"BLENDER_MULTIRES_RECOVERY_DIR_T1539")==0) value="fixture/evidence";
+      if (!value) return nullptr;
+      std::strcpy(buffer,value);
+      return buffer;
+    };
+    auto selection=select_recovery_fault(read,true);
+    check(selection.requested && selection.fatal && selection.rebind);
+    const auto path=recovery_directory(read);
+    read("BLENDER_MULTIRES_SURFACE_AUDIT03");
+    check(path=="fixture/evidence");
+    fixture="0";
+    selection=select_recovery_fault(read,true);
+    check(selection.requested && !selection.fatal && !selection.rebind);
+    fixture="1";audit="0";
+    check(!select_recovery_fault(read,true).fatal);
+    audit="1";
+    check(!select_recovery_fault(read,false).fatal);
+    fault="after_install";
+    selection=select_recovery_fault(read,true);
+    check(!selection.requested && !selection.fatal && selection.rebind);
+    fault=nullptr;
+    selection=select_recovery_fault(read,true);
+    check(!selection.requested && !selection.fatal && !selection.rebind);
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=19");
 }

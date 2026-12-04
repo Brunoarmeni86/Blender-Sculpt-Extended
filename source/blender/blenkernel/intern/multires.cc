@@ -4381,15 +4381,16 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
     }
     return dst[g].level == ccg.level && dst[g].totdisp == ccg.grid_area ? dst[g].disps : nullptr;
   };
-  const char *fault_env = BLI_getenv("BLENDER_MULTIRES_PUBLICATION_FAULT_T1538");
-  const char *surface_audit = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
-  const char *fatal_fixture = BLI_getenv("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539");
-  const bool inject_fatal = extended && mode == T1534Mode::Verify &&
-                            surface_audit && std::strcmp(surface_audit, "1") == 0 &&
-                            fatal_fixture && std::strcmp(fatal_fixture, "1") == 0 &&
-                            fault_env && std::strcmp(fault_env, "after_restore_verify") == 0;
-  const bool inject_rebind = extended && mode == T1534Mode::Verify && fault_env &&
-                            (std::strcmp(fault_env, "after_install") == 0 || inject_fatal);
+  const auto read_env = [](const char *name) { return BLI_getenv(name); };
+  const RecoveryFaultSelection fault = select_recovery_fault(
+      read_env, extended && mode == T1534Mode::Verify);
+  const bool inject_fatal = fault.fatal;
+  const bool inject_rebind = fault.rebind;
+  if (fault.requested) {
+    std::printf("[T1539_RECOVERY_ARM] requested=1 fatal=%d rebind=%d authority=0\n",
+                int(inject_fatal), int(inject_rebind));
+    std::fflush(stdout);
+  }
   bool installed = false;
   const auto binding_valid = [&]() {
     return ss.subdiv_ccg == &ccg && ccg.subdiv == subdiv &&
@@ -4402,8 +4403,8 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   RecoveryEvidenceIdentity recovery_identity{
       object.id.session_uid, mesh.id.session_uid, owner, view, p->window,
       mmd.modifier.persistent_uid, layer.version, writable.version};
-  const char *recovery_dir = BLI_getenv("BLENDER_MULTIRES_RECOVERY_DIR_T1539");
-  if (recovery_dir && recovery_dir[0]) {
+  const std::string recovery_dir = recovery_directory(read_env);
+  if (!recovery_dir.empty()) {
     multires_recovery_provenance(*p, mmd, recovery_identity);
   }
   const auto result = extended ?
@@ -4469,7 +4470,7 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
                 int(retained), static_cast<unsigned long long>(count),
                 static_cast<unsigned long long>(bytes));
     std::fflush(stdout);
-    if (retained && recovery_dir && recovery_dir[0]) {
+    if (retained && !recovery_dir.empty()) {
       bool exported = false;
       try {
         multires_recovery_evidence.inspect([&](const auto &identity, const auto &snapshot) {

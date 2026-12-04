@@ -5,9 +5,43 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <cstring>
+#include <string>
 #include "BKE_multires_region_transaction.hh"
 
 namespace blender::bke::multires_journal {
+
+/* Some native environment readers reuse a single static return buffer
+ * (BLI_getenv on Windows/MSVC). Consume every scalar immediately and copy
+ * any string whose lifetime extends beyond the read. This handles sequential
+ * reads, not concurrent access to that legacy buffer. */
+struct RecoveryFaultSelection {
+  bool requested = false;
+  bool fatal = false;
+  bool rebind = false;
+};
+
+template<typename Read> RecoveryFaultSelection select_recovery_fault(
+    const Read &read, bool extended_verify)
+{
+  const auto is = [&](const char *name, const char *expected) {
+    const char *v = read(name);
+    return v && std::strcmp(v, expected) == 0;
+  };
+  const char *fault = read("BLENDER_MULTIRES_PUBLICATION_FAULT_T1538");
+  const bool after_install = fault && std::strcmp(fault, "after_install") == 0;
+  const bool after_restore = fault && std::strcmp(fault, "after_restore_verify") == 0;
+  const bool audit = is("BLENDER_MULTIRES_SURFACE_AUDIT03", "1");
+  const bool fixture = is("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539", "1");
+  const bool fatal = extended_verify && after_restore && audit && fixture;
+  return {after_restore, fatal, extended_verify && (after_install || fatal)};
+}
+
+template<typename Read> std::string recovery_directory(const Read &read)
+{
+  const char *path = read("BLENDER_MULTIRES_RECOVERY_DIR_T1539");
+  return path ? std::string(path) : std::string();
+}
 
 /* D4.4B1: monotonic quarantine within one live SculptSession. This state
  * must not be cleared by a view rebind, PBVH rebuild, successful unrelated
