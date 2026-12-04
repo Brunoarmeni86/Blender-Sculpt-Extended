@@ -1020,6 +1020,8 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
     color_v04_abort("L0_undo_capture");return;
    }
   }
+  /* L0: observe the combined base/master color write before writable attribute acquisition. */
+  mesh.runtime->multires_master_writes.before_color_write();
   auto attribute=active_color_attribute_for_write(mesh);if(!attribute)return;
   if(paint)for(const auto &entry:paint_result.writes){const auto &v=entry.second.after;color_vert_set(faces,corner_verts,vert_faces,attribute.domain,entry.first,float4(v[0],v[1],v[2],v[3]),attribute.span);}
   else for(const auto &entry:result.writes){const auto &v=entry.second;color_vert_set(faces,corner_verts,vert_faces,attribute.domain,entry.first,float4(v[0],v[1],v[2],v[3]),attribute.span);}
@@ -1027,6 +1029,9 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
   tree.tag_colors_changed(support_nodes,name);
  }
  const double publish_start=diagnostics?BLI_time_now_seconds():0.0;
+ /* HR: one observation for the entire publication, including descriptor replacement.
+  * The L0 path has already observed this batch above. */
+ if(!cage&&!staged.empty())mesh.runtime->multires_master_writes.before_color_write();
  for(auto &entry:staged){
   auto &live=mmd->sculpt_color_grids[entry.first];auto &stage=*entry.second;
   if(stage.full_grid){MEM_SAFE_DELETE(live.colors);live.colors=stage.colors;stage.colors=nullptr;live.level=master_level;live.totcolor=high_area;}
