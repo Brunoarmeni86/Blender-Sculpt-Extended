@@ -298,6 +298,26 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
                   "shape_key_fast_update(*single_user")
 
 
+def check_layer_sampling_membership(rna):
+    strength = rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
+        "/* LAYER_VISIBLE_INCREMENTAL_V1", 1)[0]
+    require_order(strength, "std::abs(old_value) >= 1e-6f", "std::abs(value) >= 1e-6f",
+                  "(new_sampled ? value : 0.0f)", "(old_sampled ? old_value : 0.0f)",
+                  "effective_delta,old_sampled != new_sampled")
+    refresh = rna.split("static bool rna_multires_visible_fast_refresh(Object &ob,", 2)[2].split(
+        "static void rna_MultiresSculptLayer_strength_animation_update", 1)[0]
+    require_order(refresh, "direct_weight_delta == 0.0f && !force_evaluator_rebind",
+                  "return !force_evaluator_rebind;", "const bool direct_ok = !force_evaluator_rebind &&",
+                  "weight_direct_delta(", "displacement_attach_from_multires(",
+                  "eval_init_displacement(subdiv);", "BKE_subdiv_ccg_evaluate_faces_existing(")
+    assert refresh.count("return !force_evaluator_rebind;") == 3
+    visible = rna.split("static bool rna_MultiresSculptLayer_visible_refresh(", 1)[1].split(
+        "/* Property updates also run", 1)[0]
+    require_order(visible, "std::abs(layer->strength) >= 1e-6f",
+                  "sampled ? (value ? layer->strength : -layer->strength) : 0.0f;",
+                  "sampled && old_value != value")
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -418,6 +438,22 @@ class Contract(unittest.TestCase):
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
                 check_shape_evaluator_preparation(*case)
+
+    def test_layer_sampling_membership(self):
+        check_layer_sampling_membership(self.rna)
+
+    def test_layer_sampling_membership_negative_cases(self):
+        cases = [
+            self.rna.replace("effective_delta,old_sampled != new_sampled", "value-old_value,false"),
+            self.rna.replace("const bool direct_ok = !force_evaluator_rebind &&",
+                             "const bool direct_ok ="),
+            self.rna.replace("bke::subdiv::eval_init_displacement(subdiv);", ""),
+            self.rna.replace("sampled && old_value != value", "false"),
+            self.rna.replace("return !force_evaluator_rebind;", "return true;", 1),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
+                check_layer_sampling_membership(case)
 
     def test_source(self):
         check_remove(self.ed)

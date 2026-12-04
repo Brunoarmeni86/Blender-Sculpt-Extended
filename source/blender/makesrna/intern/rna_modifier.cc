@@ -843,6 +843,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #ifdef RNA_RUNTIME
 #  include "BKE_subdiv_ccg.hh"
 #  include "BKE_subdiv.hh"
+#  include "BKE_subdiv_eval.hh"
 #  include "BKE_paint_bvh.hh"
 #  include "BKE_paint.hh"
 #  include "BKE_mesh.hh"
@@ -1495,6 +1496,7 @@ static void rna_MultiresSculptLayer_name_update(
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                float direct_weight_delta,
+                                               bool force_evaluator_rebind,
                                                int &r_support_faces,
                                                int &r_updated_faces,
                                                int &r_changed_nodes,
@@ -1583,8 +1585,15 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   double eval_ms=0.0,bounds_ms=0.0;
   const char *reason="NO_OBJECT";
   const double start=BLI_time_now_seconds();
+  /* Match the displacement sampler's effective-weight threshold, not raw
+   * slider subtraction. Crossing membership requires a fresh layer binding. */
+  const bool old_sampled = std::isfinite(old_value) && std::abs(old_value) >= 1e-6f;
+  const bool new_sampled = std::abs(value) >= 1e-6f;
+  const float effective_delta = (new_sampled ? value : 0.0f) -
+                                (old_sampled ? old_value : 0.0f);
   const bool local_ok=rna_multires_visible_fast_refresh(
-      *ob,*layer,value-old_value,support_faces,updated_faces,changed_nodes,
+      *ob,*layer,effective_delta,old_sampled != new_sampled,
+      support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
 
   if (local_ok) {
@@ -1650,6 +1659,7 @@ static bool rna_multires_visible_base_contribution(const MultiresSculptLayer &la
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                const float direct_weight_delta,
+                                               const bool force_evaluator_rebind,
                                                int &r_support_faces,
                                                int &r_updated_faces,
                                                int &r_changed_nodes,
@@ -1675,7 +1685,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   bke::pbvh::Tree *pbvh = bke::object::pbvh_get(ob);
   if (ccg == nullptr || ccg->subdiv == nullptr || pbvh == nullptr ||
       pbvh->type() != bke::pbvh::Type::Grids || ss.cache != nullptr ||
-      ss.filter_cache != nullptr || ccg->dirty.coords || ccg->dirty.hidden ||
+      ss.filter_cache != nullptr || ss.expand_cache != nullptr || ccg->dirty.coords || ccg->dirty.hidden ||
       ccg->dirty.masks)
   {
     r_reason = "RUNTIME_UNSAFE";
@@ -1684,7 +1694,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
 
   Mesh *mesh = id_cast<Mesh *>(ob.data);
   if (mesh == nullptr || mesh->faces_num <= 0 ||
-      ccg->grids_num != mesh->corners_num || ccg->level <= 0)
+      ccg->grids_num != mesh->corners_num || ccg->level <= 0 ||
+      CustomData_external_test(&mesh->corner_data, CD_MDISPS))
   {
     r_reason = "LAYOUT";
     return false;
@@ -1718,7 +1729,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     }
     mmd = candidate;
   }
-  if (mmd == nullptr || ss.multires_modifier == nullptr ||
+  if (mmd == nullptr || ss.multires_modifier != mmd ||
       mmd->totlvl <= 0 || ccg->level != mmd->sculptlvl ||
       mmd->sculpt_shrinkwrap_enabled)
   {
@@ -1741,7 +1752,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   /* LAYER_STRENGTH_ZERO_FIX_V01: zero final strength removes the previous
    * contribution. Only a zero transaction delta can skip geometry updates,
    * independently of the optional modifier-stack experiment. */
-  const bool metadata_only = direct_weight_delta == 0.0f;
+  const bool metadata_only = direct_weight_delta == 0.0f && !force_evaluator_rebind;
   if (metadata_only) {
     r_reason = "METADATA_ONLY";
     return true;
@@ -1754,8 +1765,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     return false;
   }
   if (layer.disps == nullptr || layer.grids_num == 0) {
-    r_reason = "METADATA_ONLY";
-    return true;
+    r_reason = force_evaluator_rebind ? "REBIND_REQUIRED" : "METADATA_ONLY";
+    return !force_evaluator_rebind;
   }
 
   /* Build the same one-vertex-adjacent face ring without scanning every
@@ -1773,8 +1784,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     return false;
   }
   if (payload_grids.is_empty()) {
-    r_reason = "METADATA_ONLY";
-    return true;
+    r_reason = force_evaluator_rebind ? "REBIND_REQUIRED" : "METADATA_ONLY";
+    return !force_evaluator_rebind;
   }
   /* Dense support retains the linear legacy walk instead of paying to sort
    * most of the cage. Payload count is a conservative upper bound on support. */
@@ -1818,8 +1829,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     }
   }
   if (r_support_faces == 0) {
-    r_reason = "METADATA_ONLY";
-    return true;
+    r_reason = force_evaluator_rebind ? "REBIND_REQUIRED" : "METADATA_ONLY";
+    return !force_evaluator_rebind;
   }
 
   /* First validate PBVH coverage; after evaluation no failure should leave
@@ -1921,7 +1932,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const double direct_start = BLI_time_now_seconds();
   bool hot_delta_hit = false;
   const Span<int> validated_payload_grids = payload_grids.as_span();
-  const bool direct_ok = bke::multires_layers::weight_direct_delta(
+  const bool direct_ok = !force_evaluator_rebind && bke::multires_layers::weight_direct_delta(
       ob, *mmd, layer, direct_weight_delta, nullptr, &hot_delta_hit, &validated_payload_grids,
       true /* no writable master acquisition on a composition-only transaction */);
   const double direct_ms = (BLI_time_now_seconds() - direct_start) * 1000.0;
@@ -1983,6 +1994,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       r_reason = "CCG_EVALUATOR_ATTACH_FAILED";
       return false;
     }
+    bke::subdiv::eval_init_displacement(subdiv);
     SubdivCCGMaskEvaluator mask_evaluator{};
     const bool has_mask=!ccg->masks.is_empty() &&
         BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator,mesh);
@@ -2039,7 +2051,8 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
   Object *ob = id_cast<Object *>(ptr->owner_id);
   auto *layer = static_cast<MultiresSculptLayer *>(ptr->data);
   if (!ob || !layer) { return false; }
-  const float weight_delta = value ? layer->strength : -layer->strength;
+  const bool sampled = std::isfinite(layer->strength) && std::abs(layer->strength) >= 1e-6f;
+  const float weight_delta = sampled ? (value ? layer->strength : -layer->strength) : 0.0f;
   int support_faces = 0, updated_faces = 0, changed_nodes = 0;
   double eval_ms = 0.0, bounds_ms = 0.0;
   const char *reason = "NO_OBJECT";
@@ -2048,6 +2061,7 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
       rna_multires_visible_fast_refresh(*ob,
                                         *layer,
                                         weight_delta,
+                                        sampled && old_value != value,
                                         support_faces,
                                         updated_faces,
                                         changed_nodes,
