@@ -26,6 +26,7 @@
 #include "BKE_ccg.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -360,6 +361,8 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
       }
   }
   undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
+  /* Observe writable acquisition once, before the base/retained worker batch. */
+  id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
 
   bke::SpanAttributeWriter<int> face_sets = face_set::ensure_face_sets_mesh(
       *id_cast<Mesh *>(object.data));
@@ -571,6 +574,8 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
   }
   /* No snapshot allocation when lower-level preflight refuses the dab. */
   undo::push_nodes(depsgraph, object, node_mask, undo::Type::FaceSet);
+  /* One conservative observation covers both base and retained HR routes. */
+  id_cast<Mesh *>(object.data)->runtime->multires_master_writes.before_face_set_write();
   Array<bool> changed(pbvh.nodes_num(), false);
   const auto paint_nodes = [&](const MutableSpan<int> base_face_sets) {
     threading::EnumerableThreadSpecific<GridLocalData> all_tls;
