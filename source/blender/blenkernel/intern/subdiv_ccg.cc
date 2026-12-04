@@ -1134,9 +1134,11 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   subdiv_ccg->level = bitscan_forward_i(settings.resolution - 1);
   subdiv_ccg->grid_size = grid_size_from_level(subdiv_ccg->level);
   subdiv_ccg->grid_area = subdiv_ccg->grid_size * subdiv_ccg->grid_size;
-  subdiv_ccg->faces = coarse_mesh.faces();
+  subdiv_ccg->coarse_face_offsets_storage = Array<int>(coarse_mesh.faces().data());
+  subdiv_ccg->coarse_grid_to_face_storage = Array<int>(coarse_mesh.corner_to_face_map());
+  subdiv_ccg->faces = OffsetIndices<int>(subdiv_ccg->coarse_face_offsets_storage.as_span());
   subdiv_ccg->grids_num = subdiv_ccg->faces.total_size();
-  subdiv_ccg->grid_to_face_map = coarse_mesh.corner_to_face_map();
+  subdiv_ccg->grid_to_face_map = subdiv_ccg->coarse_grid_to_face_storage.as_span();
   if (coarse_mesh.corners_num) {
     BLI_assert(subdiv.topology_refiner);
     const double alloc_start = layer_trace ? BLI_time_now_seconds() : 0.0;

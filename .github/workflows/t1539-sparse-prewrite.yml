@@ -69,6 +69,7 @@ jobs:
         run: |
           python -m pip install numpy==2.2.6
           python doc/sculpt_extended/tests/t1539_ccg_ownership_contract_test.py
+          python doc/sculpt_extended/tests/t1539_view_lifetime_contract_test.py
           python doc/sculpt_extended/tests/audit03_surface_compare.py --self-test
           python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py --self-test
           python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py /tmp/t1539-recovery-test/evidence.bser

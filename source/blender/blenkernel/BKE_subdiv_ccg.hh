@@ -282,9 +282,11 @@ struct SubdivCCG : NonCopyable {
   /** Optional mask values with the same indexing as #positions. */
   Array<float> masks;
 
-  /** Faces from which grids are emitted. Owned by base mesh. */
+  /** Immutable coarse indexing snapshot. O(coarse faces + corners), never
+   * O(dense samples). Keep the views stable across mesh cache invalidation. */
+  Array<int> coarse_face_offsets_storage;
+  Array<int> coarse_grid_to_face_storage;
   OffsetIndices<int> faces;
-  /** The face in #faces for each grid. Owned by base mesh (See #Mesh::corner_to_face_map()). */
   Span<int> grid_to_face_map;
 
   /**

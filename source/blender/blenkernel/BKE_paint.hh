@@ -442,6 +442,10 @@ struct SculptSession : NonCopyable, NonMovable {
   /* Limit surface/grids. */
   SubdivCCG *subdiv_ccg = nullptr;
   bke::multires_journal::BorrowedLifetime multires_ccg_lifetime;
+  /* Independent witness of the CCG used to construct the current grid PBVH.
+   * Rebinding the session must not silently update this witness. Diagnostic
+   * only: does not pin the CCG or grant concurrent access. */
+  bke::multires_journal::BorrowedLifetime multires_pbvh_ccg_lifetime;
   void multires_bind_ccg_view(SubdivCCG *next);
   bool multires_ccg_view_valid() const;
 

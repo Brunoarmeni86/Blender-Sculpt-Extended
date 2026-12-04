@@ -62,6 +62,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_legacy_convert.hh"
 #include "BKE_mesh_runtime.hh"
+#include "BKE_subdiv_ccg.hh"
 #include "BKE_mesh_wrapper.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
@@ -252,6 +253,10 @@ static void mesh_copy_data(Main *bmain,
 static void mesh_free_data(ID *id)
 {
   Mesh *mesh = reinterpret_cast<Mesh *>(id);
+
+  /* Retire the evaluated CCG before freeing the Mesh payload and caches.
+   * This is destructor ordering, not a worker synchronization boundary. */
+  mesh->runtime->subdiv_ccg.reset();
 
   CustomData_free(&mesh->vert_data);
   CustomData_free(&mesh->edge_data);

@@ -2125,6 +2125,7 @@ void BKE_sculptsession_free_pbvh(Object &object)
   }
   ss->multires_owner.retire();
   ss->pbvh.reset();
+  ss->multires_pbvh_ccg_lifetime.bind(nullptr, nullptr);
   ss->edge_to_face_offsets = {};
   ss->edge_to_face_indices = {};
   ss->edge_to_face_map = {};
@@ -3014,7 +3015,18 @@ pbvh::Tree &pbvh_ensure(Depsgraph &depsgraph, Object &object)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("paint.pbvh_ensure", &object);
   if (pbvh::Tree *pbvh = pbvh_get(object)) {
-    observe_multires_owner(object, *object.runtime->sculpt_session, *pbvh);
+    SculptSession &ss = *object.runtime->sculpt_session;
+    /* A session binding can be refreshed independently of the PBVH. Check
+     * the tree's own construction witness without dereferencing a stale CCG.
+     * Emit only on conflict: existing strict D4 traces remain unchanged on
+     * success. Do not destroy a tree used by an active sculpt operation. */
+    if (bke::multires_journal::native_lifetime_probe_enabled() &&
+        pbvh->type() == pbvh::Type::Grids &&
+        !ss.multires_pbvh_ccg_lifetime.matches(ss.subdiv_ccg))
+    {
+      bke::multires_journal::native_batch_record("PBVH_CCG_BINDING_MISMATCH", false);
+    }
+    observe_multires_owner(object, ss, *pbvh);
     blender::bke::sculpt_cold_v01::event("PBVH", "object=%p mode=HIT pbvh=%p", static_cast<void *>(&object), static_cast<void *>(pbvh));
     return *pbvh;
   }
@@ -3029,7 +3041,11 @@ pbvh::Tree &pbvh_ensure(Depsgraph &depsgraph, Object &object)
     Object *object_eval = DEG_get_evaluated(&depsgraph, &object);
     Mesh *mesh_eval = id_cast<Mesh *>(object_eval->data);
     if (mesh_eval->runtime->subdiv_ccg != nullptr) {
-      ss.pbvh = build_pbvh_from_ccg(&object, *mesh_eval->runtime->subdiv_ccg);
+      SubdivCCG &ccg = *mesh_eval->runtime->subdiv_ccg;
+      ss.pbvh = build_pbvh_from_ccg(&object, ccg);
+      if (bke::multires_journal::native_lifetime_probe_enabled()) {
+        ss.multires_pbvh_ccg_lifetime.bind(&ccg, &ccg.sculpt_lifetime_witness);
+      }
     }
     else {
       const Mesh *me_eval_deform = BKE_object_get_mesh_deform_eval(object_eval);
