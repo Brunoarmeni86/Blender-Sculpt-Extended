@@ -89,6 +89,11 @@ class Contract(unittest.TestCase):
         self.assertLess(reset.index("RNA_property_shape_key_secondary_write_allowed("),
                         reset.index("RNA_property_boolean_set("))
 
+    def test_object_data_compares_canonical_id(self):
+        key = read("makesrna/intern/rna_key.cc")
+        self.assertNotRegex(key, r"ob\.data\s*!=\s*mesh\b")
+        self.assertEqual(key.count("ob.data != &mesh->id"), 2)
+
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(

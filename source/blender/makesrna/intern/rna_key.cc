@@ -149,7 +149,7 @@ bool rna_shape_key_secondary_write_allowed(Main *bmain, PointerRNA *ptr)
   }
   for (Object &ob : bmain->objects) {
     if (BKE_key_from_object(&ob) == key &&
-        (ob.data != mesh || (ob.mode & OB_MODE_SCULPT) != 0))
+        (ob.data != &mesh->id || (ob.mode & OB_MODE_SCULPT) != 0))
     {
       return false;
     }
@@ -882,7 +882,7 @@ bool rna_shape_key_control_transaction(Main *bmain,
     if (BKE_key_from_object(&ob) != key) {
       continue;
     }
-    if (ob.data != mesh) {
+    if (ob.data != &mesh->id) {
       return false;
     }
     ++users;

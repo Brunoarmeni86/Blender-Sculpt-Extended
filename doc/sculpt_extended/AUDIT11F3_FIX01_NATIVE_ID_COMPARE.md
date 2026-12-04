@@ -1,0 +1,3 @@
+# AUDIT11-F3-FIX01 — native RNA ID pointer comparison
+
+Windows MSVC build at 2d7fe67bd0951a9fef501495051f787b86092810 failed with C2446 in rna_key.cc lines 152 and 885 (T12_Build_20261204_232833_642). CMake configure/generate succeeded; OptiX disabled due to missing headers, unrelated to failure. Object::data is ID*, while protected mesh is Mesh*. Compare with &mesh->id in both scalar and secondary admission. Preserve exact owner identity and refusal conditions; do not cast unrelated types or weaken checks. Add source regression contract. Standalone CI does not substitute for native compilation. Reuse existing configured build tree with a fresh install directory. Native campaign was not reached. VME branch unaffected; regional R4/E3 remain unauthorized.
