@@ -75,6 +75,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_math_base.hh"
 #include "BLI_map.hh"
+#include "BLI_memory_utils.hh"
 #include "BLI_set.hh"
 #include "BLI_math_vector.h"
 #include "BLI_math_matrix.h"
@@ -5320,10 +5321,12 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   };
   const IndexMask changed_nodes = use_index ?
       IndexMask::from_indices(indexed_nodes.as_span(), node_memory) : scan_nodes();
-  const char *verify_index = BLI_getenv("BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY");
+  const char *verify_index_env = BLI_getenv("BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY");
+  /* Consume immediately: BLI_getenv reuses a static buffer on MSVC. */
+  const bool verify_index = !verify_index_env || verify_index_env[0] != '0';
   /* Until the native partition-writer census is closed, cross-check by
    * default. Explicit zero is benchmark-only and is not an admission proof. */
-  if (use_index && (!verify_index || verify_index[0] != '0')) {
+  if (use_index && verify_index) {
     const IndexMask scanned = scan_nodes();
     if (scanned.size() != changed_nodes.size()) {
       return false;
@@ -5340,7 +5343,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   if (shape_key_local_trace_enabled()) {
     std::printf("[SHAPEKEY_PBVH_INDEX] mode=%s nodes=%d\n",
-                use_index ? ((!verify_index || verify_index[0] != '0') ? "VERIFY" : "FAST") :
+                use_index ? (verify_index ? "VERIFY" : "FAST") :
                             "SCAN",
                 int(changed_nodes.size()));
   }
@@ -5428,7 +5431,10 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   bool displacement_replaced = false;
   bool evaluator_replaced = false;
   bool published = false;
-  BLI_SCOPED_DEFER([&]() {
+  /* Keep preprocessor directives outside macro arguments: the legacy MSVC
+   * preprocessor does not reliably handle conditional directives inside
+   * a function-like macro invocation. Define the lambda independently. */
+  const auto restore_or_retire_evaluators = [&]() {
     if (displacement_replaced) {
       if (published) {
         bke::subdiv::displacement_free_prepared(previous_displacement);
@@ -5455,7 +5461,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
       }
     }
 #endif
-  });
+  };
+  BLI_SCOPED_DEFER(restore_or_retire_evaluators);
   const double attach_start = BLI_time_now_seconds();
   const float4x4 texture_matrix = multires_texture_mapping_matrix(*mmd, object);
   const char *binding_env = BLI_getenv("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT");

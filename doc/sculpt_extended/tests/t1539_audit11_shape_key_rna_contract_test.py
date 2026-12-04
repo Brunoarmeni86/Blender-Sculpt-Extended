@@ -94,6 +94,21 @@ class Contract(unittest.TestCase):
         self.assertNotRegex(key, r"ob\.data\s*!=\s*mesh\b")
         self.assertEqual(key.count("ob.data != &mesh->id"), 2)
 
+    def test_native_evaluator_cleanup_preprocessor_boundary(self):
+        src = read("blenkernel/intern/multires_sculpt_layers.cc")
+        self.assertIn('#include "BLI_memory_utils.hh"', src)
+        body = src.split("bool shape_key_fast_update(", 1)[1]
+        cleanup = body.split("const auto restore_or_retire_evaluators = [&]() {", 1)[1].split(
+            "BLI_SCOPED_DEFER(restore_or_retire_evaluators);", 1)[0]
+        self.assertIn("#ifdef WITH_OPENSUBDIV", cleanup)
+        self.assertIn("#endif\n  };", cleanup)
+        self.assertIn("subdiv->evaluator = previous_evaluator;", cleanup)
+        self.assertIn("subdiv->displacement_evaluator = previous_displacement;", cleanup)
+        self.assertIn("subdiv->shape_key_spare_evaluator = previous_evaluator;", cleanup)
+        self.assertNotIn("BLI_SCOPED_DEFER([&]", body)
+        self.assertIn("const bool verify_index = !verify_index_env || verify_index_env[0] != '0';", body)
+        self.assertIn('use_index ? (verify_index ? "VERIFY" : "FAST")', body)
+
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(
