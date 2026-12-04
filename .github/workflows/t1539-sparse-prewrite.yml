@@ -74,6 +74,7 @@ jobs:
           python -m pip install numpy==2.2.6
           python doc/sculpt_extended/tests/t1539_ccg_ownership_contract_test.py
           python doc/sculpt_extended/tests/t1539_view_lifetime_contract_test.py
+          python doc/sculpt_extended/tests/t1539_composition_evidence_contract_test.py
           python doc/sculpt_extended/tests/t1539_admission_storage_contract_test.py
           python doc/sculpt_extended/tests/validate_t1539_audit09_e2.py --self-test
           python doc/sculpt_extended/tests/audit03_surface_compare.py --self-test
