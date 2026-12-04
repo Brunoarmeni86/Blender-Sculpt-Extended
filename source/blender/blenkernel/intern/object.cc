@@ -9,6 +9,7 @@
 /* Allow using deprecated functionality for .blend file I/O. */
 #define DNA_DEPRECATED_ALLOW
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1696,32 +1697,32 @@ static void copy_ccg_data(Mesh *mesh_dst, Mesh *mesh_src, const eCustomDataType 
   CustomData_copy_layer_type_data(data_src, data_dst, layer_type, 0, 0, num_elements);
 }
 
-static void object_update_from_subsurf_ccg(Object *object)
+static bool object_update_from_subsurf_ccg(Object *object)
 {
   /* Currently CCG is only created for Mesh objects. */
   if (object->type != OB_MESH) {
-    return;
+    return true;
   }
   /* If object does not own evaluated mesh we can not access it since it might be freed already
    * (happens on dependency graph free where order of evaluated IDs free is undefined).
    *
    * Good news is: such mesh does not have modifiers applied, so no need to worry about CCG. */
   if (!object->runtime->is_data_eval_owned) {
-    return;
+    return true;
   }
   /* Object was never evaluated, so can not have CCG subdivision surface. If it were evaluated, do
    * not try to compute OpenSubDiv on the CPU as it is not needed here. */
   Mesh *mesh_eval = BKE_object_get_evaluated_mesh_no_subsurf_unchecked(object);
   if (mesh_eval == nullptr) {
-    return;
+    return true;
   }
   SubdivCCG *subdiv_ccg = mesh_eval->runtime->subdiv_ccg.get();
   if (subdiv_ccg == nullptr) {
-    return;
+    return true;
   }
   /* Check whether there is anything to be reshaped. */
   if (!subdiv_ccg->dirty.coords && !subdiv_ccg->dirty.hidden && !subdiv_ccg->dirty.masks) {
-    return;
+    return true;
   }
   const int tot_level = mesh_eval->runtime->subdiv_ccg_tot_level;
   /* LAYER_CCG_UNDO_CACHE_GUARD_V1: discard writes from the old evaluated
@@ -1737,7 +1738,7 @@ static void object_update_from_subsurf_ccg(Object *object)
                     subdiv_ccg->level, tot_level, int(subdiv_ccg->dirty.coords),
                     int(subdiv_ccg->dirty.hidden), int(subdiv_ccg->dirty.masks));
         std::fflush(stdout);
-        return;
+        return true;
       }
     }
   }
@@ -1755,12 +1756,13 @@ static void object_update_from_subsurf_ccg(Object *object)
     }
     std::printf("[T1539_RECOVERY] result=REFUSED reason=cache_eviction authority=0\n");
     std::fflush(stdout);
-    return;
+    return false;
   }
   /* Never reshape a native Multires base from a CCG that already contains
    * additive Sculpt Layers. Cache eviction is not an explicit layer operator,
    * so publish the pending transaction through the layer-aware path here. */
   if (subdiv_ccg->dirty.coords || subdiv_ccg->dirty.hidden) {
+    bool has_layers = false;
     for (ModifierData &md : object_orig->modifiers) {
       if (md.type != eModifierType_Multires) {
         continue;
@@ -1770,7 +1772,14 @@ static void object_update_from_subsurf_ccg(Object *object)
         continue;
       }
       SculptSession *ss = object_orig->runtime ? object_orig->runtime->sculpt_session : nullptr;
-      if (ss && ss->subdiv_ccg == subdiv_ccg && multires_flush_sculpt_updates(object_orig)) {
+      has_layers = true;
+      /* Only publish through the modifier paired with this live CCG. */
+      if (!ss || ss->subdiv_ccg != subdiv_ccg ||
+          static_cast<const void *>(ss->multires_modifier) != static_cast<const void *>(&mmd))
+      {
+        continue;
+      }
+      if (multires_flush_sculpt_updates(object_orig)) {
         /* This evaluated object was copied before publication. Refresh only
          * the owned Sculpt Layer payload so the imminent Multires evaluation
          * sees the committed transaction. Scalar modifier settings already
@@ -1780,16 +1789,27 @@ static void object_update_from_subsurf_ccg(Object *object)
             continue;
           }
           auto &mmd_eval = reinterpret_cast<MultiresModifierData &>(md_eval);
-          bke::multires_layers::clear(mmd_eval);
-          bke::multires_layers::copy(mmd_eval, mmd);
+          if (&mmd_eval != &mmd) {
+            bke::multires_layers::clear(mmd_eval);
+            bke::multires_layers::copy(mmd_eval, mmd);
+          }
           break;
         }
-        return;
+        return true;
       }
       BKE_modifier_set_error(object_orig,
                              &md,
                              "Sculpt Layer commit failed while releasing evaluated Multires cache");
-      return;
+      if (bke::multires_journal::native_lifetime_probe_enabled()) {
+        bke::multires_journal::native_batch_record("CACHE_PUBLICATION_REFUSED", false);
+      }
+      return false;
+    }
+    if (has_layers) {
+      if (bke::multires_journal::native_lifetime_probe_enabled()) {
+        bke::multires_journal::native_batch_record("CACHE_PUBLICATION_REFUSED", false);
+      }
+      return false;
     }
   }
   /* Check the sync destination before touching the original payload.
@@ -1808,26 +1828,35 @@ static void object_update_from_subsurf_ccg(Object *object)
   ID *data_orig = object->runtime->data_orig;
   if (!mesh_orig || !data_orig || GS(data_orig->name) != ID_ME) {
     report_refusal("Multires cache publication refused: missing mesh owner");
-    return;
+    return false;
   }
   Mesh *mesh_cow = id_cast<Mesh *>(data_orig);
-  if (mesh_cow->corners_num != mesh_orig->corners_num) {
+  if (mesh_cow != mesh_orig &&
+      (mesh_cow->verts_num != mesh_orig->verts_num ||
+       mesh_cow->corners_num != mesh_orig->corners_num ||
+       mesh_cow->faces_num != mesh_orig->faces_num ||
+       !std::equal(mesh_cow->faces().data().begin(),
+                   mesh_cow->faces().data().end(),
+                   mesh_orig->faces().data().begin()) ||
+       !std::equal(mesh_cow->corner_verts().begin(),
+                   mesh_cow->corner_verts().end(),
+                   mesh_orig->corner_verts().begin())))
+  {
     report_refusal("Multires cache publication refused: incompatible mesh layout");
-    return;
+    return false;
   }
   if (subdiv_ccg->dirty.masks && !subdiv_ccg->dirty.coords && !subdiv_ccg->dirty.hidden) {
     if (multires_flush_mask_updates(*subdiv_ccg, *mesh_orig, tot_level)) {
       copy_ccg_data(mesh_cow, mesh_orig, CD_GRID_PAINT_MASK);
       subdiv_ccg->dirty.masks = false;
+      return true;
     }
-    else {
-      report_refusal("Multires cache mask publication failed");
-    }
-    return;
+    report_refusal("Multires cache mask publication failed");
+    return false;
   }
   if (!multiresModifier_reshapeFromCCG(tot_level, mesh_orig, subdiv_ccg)) {
     report_refusal("Multires cache reshape failed");
-    return;
+    return false;
   }
   /* NOTE: we need to reshape into an original mesh from main database,
    * allowing:
@@ -1868,6 +1897,7 @@ static void object_update_from_subsurf_ccg(Object *object)
   subdiv_ccg->dirty.coords = false;
   subdiv_ccg->dirty.hidden = false;
   subdiv_ccg->dirty.masks = false;
+  return true;
 }
 
 void BKE_object_eval_assign_data(Object *object_eval, ID *data_eval, bool is_owned)
@@ -1899,11 +1929,9 @@ void BKE_object_eval_assign_data(Object *object_eval, ID *data_eval, bool is_own
   object_eval->runtime->geometry_set_eval = nullptr;
 }
 
-void BKE_object_free_derived_caches(Object *ob)
+static void object_discard_derived_caches(Object *ob)
 {
   ob->runtime->bounds_eval.reset();
-
-  object_update_from_subsurf_ccg(ob);
 
   if (ob->runtime->editmesh_eval_cage &&
       ob->runtime->editmesh_eval_cage != reinterpret_cast<Mesh *>(ob->runtime->data_eval))
@@ -1952,6 +1980,31 @@ void BKE_object_free_derived_caches(Object *ob)
   }
 }
 
+void BKE_object_free_derived_caches(Object *ob)
+{
+  /* Mandatory teardown and legacy evaluation callers cannot propagate refusal. */
+  object_update_from_subsurf_ccg(ob);
+  object_discard_derived_caches(ob);
+}
+
+bool BKE_object_try_free_derived_caches(Object *ob)
+{
+  if (ob->type == OB_MESH) {
+    const Object *original = DEG_get_original(ob);
+    const SculptSession *ss = original->runtime->sculpt_session;
+    /* Optional eviction cannot retire views borrowed by a live session. It
+     * is a main-thread preflight, not a reservation against Depsgraph. */
+    if (ss && (ss->subdiv_ccg || ss->cache || ss->filter_cache || ss->expand_cache)) {
+      return false;
+    }
+  }
+  if (!object_update_from_subsurf_ccg(ob)) {
+    return false;
+  }
+  object_discard_derived_caches(ob);
+  return true;
+}
+
 void BKE_object_free_caches(Object *object)
 {
   short update_flag = 0;
@@ -1985,8 +2038,9 @@ void BKE_object_free_caches(Object *object)
    * object created by dependency graph, which shares pointers with original
    * object. In this case we can not free anything.
    */
-  if ((object->base_flag & BASE_FROM_DUPLI) == 0) {
-    BKE_object_free_derived_caches(object);
+  if ((object->base_flag & BASE_FROM_DUPLI) == 0 &&
+      BKE_object_try_free_derived_caches(object))
+  {
     update_flag |= ID_RECALC_GEOMETRY;
   }
 

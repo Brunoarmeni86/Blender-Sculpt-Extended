@@ -341,7 +341,7 @@ struct SubdivCCG : NonCopyable {
  * faces information's for the high-poly surface.
  *
  * \note Subdiv is expected to be refined and ready for evaluation.
- * \note CCG becomes an owner of subdiv.
+ * \note Takes ownership of subdiv on entry, including failures and unsupported builds.
  *
  * TODO(sergey): Allow some user-counter or more explicit control over who owns
  * the Subdiv. The goal should be to allow viewport GL Mesh and CCG to share

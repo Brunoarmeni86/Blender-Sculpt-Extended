@@ -77,6 +77,8 @@ void BKE_object_free_curve_cache(Object *ob);
  * Free data derived from mesh, called when mesh changes or is freed.
  */
 void BKE_object_free_derived_caches(Object *ob);
+/** Optional main-thread eviction. Refusal preserves the derived caches. */
+bool BKE_object_try_free_derived_caches(Object *ob);
 void BKE_object_free_caches(Object *object);
 
 void BKE_object_modifier_hook_reset(Object *ob, HookModifierData *hmd);

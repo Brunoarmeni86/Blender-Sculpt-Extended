@@ -1121,6 +1121,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                                              const Mesh &coarse_mesh,
                                              SubdivCCGMaskEvaluator *mask_evaluator)
 {
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
 #ifdef WITH_OPENSUBDIV
   blender::bke::sculpt_cold_v01::Scope memory_trace("subdiv.ccg_storage", &coarse_mesh);
   /* LAYER_VISIBLE_CCG_BUILD_TRACE_V2 */
@@ -1130,7 +1131,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   double layer_alloc_ms = 0.0, layer_neighbors_ms = 0.0;
   stats_begin(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
   std::unique_ptr<SubdivCCG> subdiv_ccg = std::make_unique<SubdivCCG>();
-  subdiv_ccg->subdiv = &subdiv;
+  subdiv_ccg->subdiv = owned_subdiv.release();
   subdiv_ccg->level = bitscan_forward_i(settings.resolution - 1);
   subdiv_ccg->grid_size = grid_size_from_level(subdiv_ccg->level);
   subdiv_ccg->grid_area = subdiv_ccg->grid_size * subdiv_ccg->grid_size;
@@ -1165,7 +1166,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   }
   return subdiv_ccg;
 #else
-  UNUSED_VARS(subdiv, settings, coarse_mesh, mask_evaluator);
+  UNUSED_VARS(settings, coarse_mesh, mask_evaluator);
   return {};
 #endif
 }
@@ -1178,6 +1179,11 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
   /* The caller transfers ownership even if evaluator initialization fails.
    * BKE_subdiv_to_ccg takes it at the next boundary. */
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
+  const char *fault = std::getenv("BLENDER_T1539_CCG_BUILD_FAULT");
+  if (fault && std::strcmp(fault, "early") == 0) {
+    std::fputs("[AUDIT08_CCG_BUILD] fault=early\n", stderr);
+    return nullptr;
+  }
   stats_begin(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
   const bool evaluator_ready = eval_begin_from_mesh(&subdiv, &coarse_mesh, SUBDIV_EVALUATOR_TYPE_CPU);
   stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
@@ -1193,6 +1199,10 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
     mask_evaluator.free(&mask_evaluator);
   }
   if (!subdiv_ccg) {
+    return nullptr;
+  }
+  if (fault && std::strcmp(fault, "late") == 0) {
+    std::fputs("[AUDIT08_CCG_BUILD] fault=late\n", stderr);
     return nullptr;
   }
   cold_trace.mark("evaluate_ccg");

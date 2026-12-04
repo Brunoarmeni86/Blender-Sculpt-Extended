@@ -27,6 +27,13 @@ def check(ccg, mod):
                   "if (!result->runtime->subdiv_ccg)", "return result;",
                   "result->runtime->subdiv_ccg_tot_level", "multires_bind_ccg_view(")
 
+def check_descriptor_entry(ccg):
+    entry = ccg.split("std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(", 1)[1].split(
+        "Mesh *BKE_subdiv_to_ccg_mesh(", 1)[0]
+    require_order(entry, "owned_subdiv(&subdiv, bke::subdiv::free)", "#ifdef WITH_OPENSUBDIV",
+                  "std::make_unique<SubdivCCG>()", "subdiv_ccg->subdiv = owned_subdiv.release()",
+                  "#else", "return {};")
+
 def check_l0_cage(ccg, mod):
     destructor = ccg.split("SubdivCCG::~SubdivCCG()", 1)[1].split("CCGKey BKE_subdiv_ccg_key", 1)[0]
     require_order(destructor, "sculpt_lifetime_witness.retire()", "free(this->subdiv)",
@@ -44,6 +51,16 @@ class Contract(unittest.TestCase):
 
     def test_checked_out_sources(self):
         check(self.ccg, self.mod)
+
+    def test_descriptor_entry(self):
+        check_descriptor_entry(self.ccg)
+
+    def test_reject_unguarded_no_opensubdiv(self):
+        bad = self.ccg.replace(
+            "owned_subdiv(&subdiv, bke::subdiv::free);\n#ifdef WITH_OPENSUBDIV",
+            "owned_subdiv(&subdiv, bke::subdiv::free);")
+        with self.assertRaises(AssertionError):
+            check_descriptor_entry(bad)
 
     def test_l0_cage_boundary(self):
         check_l0_cage(self.ccg, self.mod)

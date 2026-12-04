@@ -31,9 +31,13 @@ def check_retire(mesh, obj):
     require_order(free, "mesh->runtime->subdiv_ccg.reset()", "CustomData_free(&mesh->vert_data)",
                   "CustomData_free(&mesh->corner_data)", "delete mesh->runtime")
     eviction = obj.split("void BKE_object_free_derived_caches(Object *ob)", 1)[1].split("void BKE_object_free_caches", 1)[0]
-    require_order(eviction, "object_update_from_subsurf_ccg(ob)", "BKE_id_free(nullptr, id_cast<Mesh *>(data_eval))")
-    flush = obj.split("static void object_update_from_subsurf_ccg(Object *object)", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
-    require_order(flush, "multires_publication_recovery_required(*object_orig)", "ss->subdiv_ccg == subdiv_ccg", "multires_flush_sculpt_updates(object_orig)")
+    require_order(eviction, "object_update_from_subsurf_ccg(ob)", "object_discard_derived_caches(ob)")
+    discard = obj.split("static void object_discard_derived_caches(Object *ob)", 1)[1].split(
+        "void BKE_object_free_derived_caches", 1)[0]
+    require_order(discard, "BKE_id_free(nullptr, id_cast<Mesh *>(data_eval))")
+    flush = obj.split("static bool object_update_from_subsurf_ccg(Object *object)", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
+    require_order(flush, "multires_publication_recovery_required(*object_orig)",
+                  "ss->subdiv_ccg != subdiv_ccg", "multires_flush_sculpt_updates(object_orig)")
 
 def check_pre_eviction(update):
     body = update.split("void mesh_data_update(Depsgraph &depsgraph,", 1)[1]

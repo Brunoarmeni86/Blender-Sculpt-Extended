@@ -35,6 +35,7 @@ class MeshPaintBVHTest : public BlenderGTestBase {
 
   void TearDown() override
   {
+    subdiv_ccg.reset();
     BKE_id_free(nullptr, cube_mesh);
   }
 };

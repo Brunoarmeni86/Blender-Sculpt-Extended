@@ -12,14 +12,24 @@ param(
     [switch]$D4Batch,
     [switch]$D4Lifetime,
     [switch]$RecoveryFatal,
-    [switch]$RecoveryEvaluator
+    [switch]$RecoveryEvaluator,
+    [switch]$Audit08
 )
 $ErrorActionPreference = 'Stop'
+
+if ($Audit08) {
+    $Modules = @('parallel','coverage','shadow','sparsecoverage','fault','rollback','save','savefault','undofault')
+    $SmoothJacobi = $true
+    $D4Batch = $true
+    $D4Lifetime = $true
+    $RecoveryFatal = $true
+    $RecoveryEvaluator = $true
+}
 if ($RecoveryEvaluator -and !$RecoveryFatal) { throw 'RecoveryEvaluator requires RecoveryFatal' }
 if ($RecoveryFatal -and !$D4Lifetime) { throw 'RecoveryFatal requires focused D4Lifetime pair' }
 if ($D4Lifetime -and !$D4Batch) { throw 'D4Lifetime requires D4Batch' }
 if ($D4Batch -and !$SmoothJacobi) { throw 'D4Batch requires focused SmoothJacobi pair' }
-if ($SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
+if (!$Audit08 -and $SmoothJacobi -and ($Modules.Count -ne 1 -or $Modules[0] -ne 'parallel')) {
     throw 'SmoothJacobi is a focused parallel-only diagnostic'
 }
 if ($env:T13_PERSISTENCE_PHASE) { throw 'T13 must remain inactive' }
@@ -238,6 +248,37 @@ try {
     Invoke-Comparator 'preflight' @('--expected-native-hash',$nativeSource,'--self-test') 'AUDIT03_COMPARATOR_SELFTEST_PASS'
     $status['PREFLIGHT'] = @{status='COMPLETED';native_source=$nativeSource}
     $status | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $reports 'phase_status.json')
+    if ($Audit08) {
+        $dir = Join-Path $reports 'MEMFILE_LATE'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $undoProbe = Join-Path $tests 't1539_memfile_late_native.py'
+        $undoLog = Join-Path $dir 'dense.stdout.log'
+        $undoErr = Join-Path $dir 'dense.stderr.log'
+        $status['MEMFILE_LATE'] = @{status='STARTED';driver_sha256=(Get-FileHash -LiteralPath $undoProbe -Algorithm SHA256).Hash}
+        try {
+            Set-Flags @{'BLENDER_T1539_MEMFILE_LATE_FIXTURE'='1'} {
+                $args = @('--factory-startup','--python-exit-code','1','--python',('"' + $undoProbe + '"'))
+                $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -Wait -RedirectStandardOutput $undoLog -RedirectStandardError $undoErr
+                if ($p.ExitCode -ne 0) { throw "MemFile native exit $($p.ExitCode)" }
+            }
+            $log = Get-Content -LiteralPath $undoLog -Raw
+            if (!$log -or !$log.Contains('T1539_MEMFILE_LATE_NATIVE_COMPLETE')) {
+                throw 'Missing native MemFile completion'
+            }
+            foreach ($mode in @(0,1)) {
+                $pattern = '(?m)^\[T1539_MEMFILE_LATE\] result=PASS (?=[^\r\n]*\bmatches=[1-9]\d*\b)(?=[^\r\n]*\bhistory_exact=1\b)[^\r\n]*\beditor_limits=' + $mode + '\b'
+                if ([regex]::Matches($log, $pattern).Count -ne 1) {
+                    throw "Missing or duplicate native MemFile PASS for editor_limits=$mode"
+                }
+            }
+            $status['MEMFILE_LATE'].status = 'COMPLETED'
+        } catch {
+            $status['MEMFILE_LATE'].status = 'FAILED_OR_PARTIAL'
+            $status['MEMFILE_LATE'].error = $_.ToString()
+            Write-Warning $_.ToString()
+        }
+        Assert-Identity
+    }
     foreach ($module in ($Modules | Select-Object -Unique)) {
         switch ($module) {
             'repeat' {
@@ -356,6 +397,16 @@ try {
             }
         }
         Assert-Identity
+    }
+    if ($Audit08) {
+        $gate = Get-Content -LiteralPath (Join-Path $reports 'AUDIT04_VALIDATION.json') -Raw | ConvertFrom-Json
+        if ($gate.result -ne 'PASS_SELECTED_DIAGNOSTICS' -or
+            $gate.production_authority -ne $false -or
+            $status['MEMFILE_LATE'].status -ne 'COMPLETED' -or
+            $status['RECOVERY_EVALUATOR'].status -ne 'COMPLETED') {
+            throw 'AUDIT08 automated diagnostics failed or incomplete'
+        }
+        Write-Host 'AUDIT08_AUTOMATED_DIAGNOSTICS_PASS'
     }
 } catch {
     ($_ | Format-List * -Force | Out-String) + "`nException:`n" +
