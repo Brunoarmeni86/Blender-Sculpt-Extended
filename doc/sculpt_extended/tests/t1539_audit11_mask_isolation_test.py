@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Composition mask-channel contracts; actual byte parity is a native gate."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path("source/blender")
+
+
+def body(source, name):
+    match = re.search(r"^ *(?:static )?(?:void|bool) " + name + r"\([^;{}]*?\)\s*\{", source, re.M)
+    assert match, name
+    return source[match.end():source.index("\n}", match.end())]
+
+
+def check(ccg, rna, layers):
+    assert re.search(r"if \(update_masks\) \{\s*subdiv_ccg_eval_grid_element_mask\(", body(ccg, "subdiv_ccg_eval_grid_element"))
+    batch = body(ccg, "subdiv_ccg_eval_displaced_faces_batch")
+    assert re.search(r"if \(update_masks\) \{\s*const double profile_mask_start", batch)
+    assert re.search(r"if \(update_masks && !subdiv_ccg.masks.is_empty\(\)\) \{\s*float mask =", body(ccg, "average_grid_element"))
+    assert re.search(r"if \(update_masks && !subdiv_ccg.masks.is_empty\(\)\) \{\s*subdiv_ccg.masks\[destination\] =", body(ccg, "element_accumulator_copy"))
+    edges = {"subdiv_ccg_recalc_inner_grid_normals": [["subdiv_ccg_average_inner_face_grids",1]],"BKE_subdiv_ccg_update_normals": [["subdiv_ccg_recalc_inner_grid_normals",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"subdiv_ccg_average_inner_face_grids": [["average_grid_element",1],["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_boundary": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_corners": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_boundaries": [["subdiv_ccg_average_grids_boundary",1]],"subdiv_ccg_average_corners": [["subdiv_ccg_average_grids_corners",1]],"subdiv_ccg_average_faces_boundaries_and_corners": [["subdiv_ccg_average_boundaries",1],["subdiv_ccg_average_corners",1]],"BKE_subdiv_ccg_average_stitch_faces": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"shape_key_ccg_stitch_update_normals": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_boundaries",2],["subdiv_ccg_average_corners",2],["subdiv_ccg_recalc_inner_grid_normals",1]],"BKE_subdiv_ccg_stitch_update_normals_reuse": [["shape_key_ccg_stitch_update_normals",1]]}
+    edges["BKE_subdiv_ccg_evaluate_faces_existing"] = [
+        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_regular_grid", 1],
+        ["subdiv_ccg_eval_special_grid", 1], ["shape_key_ccg_stitch_update_normals", 1],
+        ["BKE_subdiv_ccg_average_stitch_faces", 1], ["BKE_subdiv_ccg_update_normals", 1]]
+    for caller, targets in edges.items():
+        text = body(ccg, caller)
+        for callee, count in targets:
+            matches = re.findall(r"\b" + callee + r"\([\s\S]*?,\s*update_masks\);", text)
+            assert len(matches) == count, (caller, callee)
+    assert "BKE_subdiv_ccg_update_normals(*ccg, face_mask, nullptr, false);" in rna
+    assert "*ccg, face_mask, stitch_ms, normals_ms, false);" in rna
+    assert "*ccg,*subdiv,face_mask,nullptr,false);" in rna
+    assert "*ccg, *subdiv, face_mask, nullptr, false);" in layers
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.ccg = (ROOT / "blenkernel/intern/subdiv_ccg.cc").read_text()
+        self.rna = (ROOT / "makesrna/intern/rna_modifier.cc").read_text()
+        self.layers = (ROOT / "blenkernel/intern/multires_sculpt_layers.cc").read_text()
+
+    def test_isolation(self):
+        check(self.ccg, self.rna, self.layers)
+
+    def test_reject_mask_writes(self):
+        for text in [
+            self.ccg.replace("if (update_masks && !subdiv_ccg.masks.is_empty())", "if (!subdiv_ccg.masks.is_empty())"),
+            self.ccg.replace("subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, update_masks);",
+                             "subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, true);"),
+            self.ccg.replace("if (update_masks) {", "if (true) {"),
+        ]:
+            with self.assertRaises(AssertionError):
+                check(text, self.rna, self.layers)
+
+
+if __name__ == "__main__":
+    unittest.main()

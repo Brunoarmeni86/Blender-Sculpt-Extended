@@ -394,19 +394,22 @@ bool BKE_subdiv_ccg_can_evaluate_faces_existing(
     const IndexMask &face_mask);
 
 /** Re-evaluate only selected coarse faces of an existing CCG.
- * The caller must have refreshed the Subdiv evaluator control mesh first. */
+ * The caller must have refreshed the Subdiv evaluator control mesh first.
+ * update_masks=false leaves every CCG mask sample untouched, including seams. */
 bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCG &subdiv_ccg,
     blender::bke::subdiv::Subdiv &subdiv,
     const IndexMask &face_mask,
-    SubdivCCGMaskEvaluator *mask_evaluator = nullptr);
+    SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
+    bool update_masks = true);
 
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg);
 
 /** Update normals of affected faces. */
 void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
                                    const IndexMask &face_mask,
-                                   bke::multires_journal::SeamWrites *writes = nullptr);
+                                   bke::multires_journal::SeamWrites *writes = nullptr,
+    bool update_masks = true);
 
 /** Average grid coordinates and normals along the grid boundaries. */
 void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg);
@@ -414,13 +417,15 @@ void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg);
 /** Similar to above, but only updates given faces. */
 void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
                                          const IndexMask &face_mask,
-                                         bke::multires_journal::SeamWrites *writes = nullptr);
+                                         bke::multires_journal::SeamWrites *writes = nullptr,
+    bool update_masks = true);
 
 /** Stitch positions and update normals while reusing one coarse adjacency build. */
 void BKE_subdiv_ccg_stitch_update_normals_reuse(SubdivCCG &subdiv_ccg,
                                                 const IndexMask &face_mask,
                                                 double &r_stitch_ms,
-                                                double &r_normals_ms);
+                                                double &r_normals_ms,
+    bool update_masks = true);
 
 /** Get geometry counters at the current subdivision level. */
 void BKE_subdiv_ccg_topology_counters(const SubdivCCG &subdiv_ccg,

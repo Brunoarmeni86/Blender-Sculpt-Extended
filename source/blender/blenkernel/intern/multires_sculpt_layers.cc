@@ -5502,14 +5502,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
 
   const double ccg_start = BLI_time_now_seconds();
 
-  SubdivCCGMaskEvaluator mask_evaluator{};
-  const bool has_mask = !ccg->masks.is_empty() &&
-      BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator, mesh);
   const bool eval_ok = BKE_subdiv_ccg_evaluate_faces_existing(
-      *ccg, *subdiv, face_mask, has_mask ? &mask_evaluator : nullptr);
-  if (has_mask) {
-    mask_evaluator.free(&mask_evaluator);
-  }
+      *ccg, *subdiv, face_mask, nullptr, false);
   if (!eval_ok) {
     return false;
   }

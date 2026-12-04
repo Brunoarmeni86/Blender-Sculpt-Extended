@@ -76,6 +76,7 @@ jobs:
           python doc/sculpt_extended/tests/t1539_view_lifetime_contract_test.py
           python doc/sculpt_extended/tests/t1539_composition_evidence_contract_test.py
           python doc/sculpt_extended/tests/t1539_audit10_shape_key_controls_test.py
+          python doc/sculpt_extended/tests/t1539_audit11_mask_isolation_test.py
           python doc/sculpt_extended/tests/t1539_audit10_master_writer_contract_test.py
           python doc/sculpt_extended/tests/t1539_admission_storage_contract_test.py
           python doc/sculpt_extended/tests/validate_t1539_audit09_e2.py --self-test

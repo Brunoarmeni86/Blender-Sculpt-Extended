@@ -1944,12 +1944,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     double normals_ms = 0.0;
     if (hot_skip_stitch) {
       const double normals_start = BLI_time_now_seconds();
-      BKE_subdiv_ccg_update_normals(*ccg, face_mask);
+      BKE_subdiv_ccg_update_normals(*ccg, face_mask, nullptr, false);
       normals_ms = (BLI_time_now_seconds() - normals_start) * 1000.0;
     }
     else {
       BKE_subdiv_ccg_stitch_update_normals_reuse(
-          *ccg, face_mask, stitch_ms, normals_ms);
+          *ccg, face_mask, stitch_ms, normals_ms, false);
     }
     const double surface_ms = (BLI_time_now_seconds() - surface_start) * 1000.0;
     if (rna_multires_visible_trace_enabled()) {
@@ -1977,12 +1977,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       return false;
     }
     bke::subdiv::eval_init_displacement(subdiv);
-    SubdivCCGMaskEvaluator mask_evaluator{};
-    const bool has_mask=!ccg->masks.is_empty() &&
-        BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator,mesh);
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
-        *ccg,*subdiv,face_mask,has_mask ? &mask_evaluator : nullptr);
-    if (has_mask) mask_evaluator.free(&mask_evaluator);
+        *ccg,*subdiv,face_mask,nullptr,false);
     r_eval_ms=(BLI_time_now_seconds()-eval_start)*1000.0;
     if (!evaluated) {
       bke::subdiv::displacement_free_prepared(subdiv->displacement_evaluator);

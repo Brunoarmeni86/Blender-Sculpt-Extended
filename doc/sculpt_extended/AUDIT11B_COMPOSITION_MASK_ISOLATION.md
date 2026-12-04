@@ -1,0 +1,2 @@
+# AUDIT11-B — Selective mask-free composition
+Layer Weight, Visibility and Shape Key now explicitly pass update_masks=false for scalar/batched evaluation and both seam/normal paths. Existing other callers retain update_masks=true. No mask backup, copy or reallocation, no per-sample atomic. Mask values remain available to displacement sampling; geometry and normal math retain their existing path. Test contract guards mask writes and propagation, native partial/full masks and numeric parity remain unverified. R4/E3 disabled.
