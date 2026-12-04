@@ -14,7 +14,8 @@
 #include "MEM_guardedalloc.h"
 #include "GEO_mesh_primitive_cuboid.hh"
 #include "testing/testing.h"
-#include "vme_raw_query.hh"
+#include "BLI_math_geom.h"
+#include "vme_stitched_query.hh"
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -398,6 +399,112 @@ TEST_F(VmeRawNativeTest, detached_vector_displacement_and_mask)
     }
   }
   ASSERT_GT(changed_boundary, 0u);
+
+  /* Build only coarse topology, not high-resolution boundary arrays.
+   * The independent dense CCG uses OpenSubdiv's native incidence ordering.
+   * If mesh versus refiner ordering changes, exact comparison must fail;
+   * do not sort away a difference in accumulation order. */
+  std::vector<std::vector<vme::Corner>> coarse_faces;
+  std::unordered_map<vme::U64,std::array<vme::U64,2>> coarse_edges;
+  for (int e = 0; e < mesh->edges_num; ++e) {
+    const int2 vertices = mesh->edges()[e];
+    ASSERT_GE(vertices[0],0);
+    ASSERT_GE(vertices[1],0);
+    coarse_edges.emplace(vme::U64(e),
+                         std::array<vme::U64,2>{vme::U64(vertices[0]),vme::U64(vertices[1])});
+  }
+  for (const int face : mesh->faces().index_range()) {
+    std::vector<vme::Corner> row;
+    for (const int corner : mesh->faces()[face]) {
+      const int vert = mesh->corner_verts()[corner];
+      const int edge = mesh->corner_edges()[corner];
+      ASSERT_GE(vert,0);
+      ASSERT_GE(edge,0);
+      row.push_back({vme::U64(vert),vme::U64(edge)});
+    }
+    coarse_faces.push_back(std::move(row));
+  }
+  const auto topology = vme::StitchTopology::make(coarse_faces,coarse_edges);
+  ASSERT_TRUE(topology.has_value());
+  ASSERT_EQ(topology->grids(),low->grids());
+  const auto native_normal = [](const vme::Vec3 &a,const vme::Vec3 &b,
+                               const vme::Vec3 &c,const vme::Vec3 &d) {
+    vme::Vec3 out{};
+    normal_quad_v3(out.data(),a.data(),b.data(),c.data(),d.data());
+    return out;
+  };
+
+  /* Compare full displaced initial-build stage, including stitched
+   * position, normal, mask and all seams. Separate raw descriptor. */
+  source.id.level = 5;
+  vme::U64 stitched_compared = 0;
+  for (vme::U64 g = 0; g < low->grids(); ++g) {
+    for (unsigned ty = 0; ty < low->axis(); ++ty) {
+      for (unsigned tx = 0; tx < low->axis(); ++tx) {
+        const vme::Tile tile{g,tx,ty};
+        const auto result = vme::query_stitched_tile(
+            *low,*map,*topology,tile,source.id,{4096,12000,81*sizeof(vme::Surface)},
+            source,native_normal,never_cancel);
+        ASSERT_EQ(result.status,vme::Status::ok);
+        const auto r = *low->rect(tile);
+        std::size_t k = 0;
+        for (unsigned y = r.y0; y <= r.y1; ++y) {
+          for (unsigned x = r.x0; x <= r.x1; ++x,++k) {
+            ASSERT_LT(k,result.values.size());
+            const int64_t i = int64_t(*low->index({g,x,y}));
+            for (int c = 0; c < 3; ++c) {
+              ASSERT_TRUE(same_bits(full_reference->positions[i][c],result.values[k].position[c]))
+                  << "position grid=" << g << " x=" << x << " y=" << y << " axis=" << c;
+              ASSERT_TRUE(same_bits(full_reference->normals[i][c],result.values[k].normal[c]))
+                  << "normal grid=" << g << " x=" << x << " y=" << y << " axis=" << c;
+            }
+            ASSERT_TRUE(same_bits(full_reference->masks[i],result.values[k].mask))
+                << "mask grid=" << g << " x=" << x << " y=" << y;
+            ++stitched_compared;
+          }
+        }
+        ASSERT_EQ(k,result.values.size());
+      }
+    }
+  }
+  ASSERT_GT(stitched_compared,0u);
+  /* L9 normals are level-dependent: do NOT compare to L5 normals.
+   * Exercise interior + center + coarse vertex at L9 under fixed local
+   * budgets, verify repeat requests exact and one-sample raw parity
+   * where no stitching applies. A full dense L9 oracle is not allocated. */
+  source.id.level = 9;
+  for (const vme::Tile tile : {vme::Tile{0,3,4},vme::Tile{0,0,0},vme::Tile{0,7,7}}) {
+    const vme::StitchBudget budget{8192,24000,1089*sizeof(vme::Surface)};
+    const auto a = vme::query_stitched_tile(
+        *high,*map,*topology,tile,source.id,budget,source,native_normal,never_cancel);
+    const auto b = vme::query_stitched_tile(
+        *high,*map,*topology,tile,source.id,budget,source,native_normal,never_cancel);
+    ASSERT_EQ(a.status,vme::Status::ok);
+    ASSERT_EQ(b.status,vme::Status::ok);
+    ASSERT_EQ(a.values.size(),1089u);
+    ASSERT_EQ(a.values.size(),b.values.size());
+    ASSERT_EQ(a.raw_calls,b.raw_calls);
+    ASSERT_EQ(a.cache_entries,b.cache_entries);
+    for (std::size_t k = 0; k < a.values.size(); ++k) {
+      for (int c = 0; c < 3; ++c) {
+        ASSERT_TRUE(same_bits(a.values[k].position[c],b.values[k].position[c]));
+        ASSERT_TRUE(same_bits(a.values[k].normal[c],b.values[k].normal[c]));
+      }
+      ASSERT_TRUE(same_bits(a.values[k].mask,b.values[k].mask));
+    }
+    if (tile.x == 3 && tile.y == 4) {
+      ASSERT_EQ(a.raw_calls,1225u);
+      const auto raw = vme::query_raw_tile(
+          *high,*map,tile,source.id,{1089,1089*sizeof(vme::Raw)},source,never_cancel);
+      ASSERT_EQ(raw.status,vme::Status::ok);
+      for (std::size_t k = 0; k < a.values.size(); ++k) {
+        for (int c = 0; c < 3; ++c) {
+          ASSERT_TRUE(same_bits(a.values[k].position[c],raw.values[k].position[c]));
+        }
+        ASSERT_TRUE(same_bits(a.values[k].mask,raw.values[k].mask));
+      }
+    }
+  }
   /* Verify every persistent master sample, not just touched tiles. */
   ASSERT_EQ(CustomData_get_layer(&mesh->corner_data,CD_MDISPS), disps);
   ASSERT_EQ(CustomData_get_layer(&mesh->corner_data,CD_GRID_PAINT_MASK), masks);
