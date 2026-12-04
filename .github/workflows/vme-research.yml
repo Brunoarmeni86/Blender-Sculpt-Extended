@@ -108,5 +108,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_cache.cc -o /tmp/vme_master_cache_clang
           /tmp/vme_master_cache_clang
+      - name: Conservative virtual tile hierarchy (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_spatial.cc -o /tmp/vme_spatial_gcc
+          /tmp/vme_spatial_gcc
+      - name: Conservative virtual tile hierarchy (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -pthread -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_spatial.cc -o /tmp/vme_spatial_clang
+          /tmp/vme_spatial_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
