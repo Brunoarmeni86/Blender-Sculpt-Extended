@@ -18,5 +18,7 @@ jobs:
         run: python doc/sculpt_extended/research/vme_budget_model.py --self-test
       - name: Addressing, aliases, Ptex and halo
         run: python doc/sculpt_extended/research/test_vme_addressing.py -v
+      - name: Ordered regional stitching versus dense synthetic oracle
+        run: python doc/sculpt_extended/research/test_vme_stitch_oracle.py -v
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
