@@ -1504,6 +1504,31 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
 
 static bool rna_multires_visible_trace_enabled();
 
+/* A refused fallback must leave REC and the old composition intact. */
+static void rna_multires_layer_recording_finish(Object &ob)
+{
+  for (ModifierData &md : ob.modifiers) {
+    if (md.type == eModifierType_Multires) {
+      reinterpret_cast<MultiresModifierData *>(&md)->sculpt_layer_recording = 0;
+    }
+  }
+}
+
+static void rna_multires_layer_report_fallback_refusal(Object &ob,
+                                                        const MultiresSculptLayer &layer)
+{
+  for (ModifierData &md : ob.modifiers) {
+    if (md.type == eModifierType_Multires &&
+        BLI_findindex(&reinterpret_cast<MultiresModifierData *>(&md)->sculpt_layers, &layer) >= 0)
+    {
+      BKE_modifier_set_error(&ob, &md, "Cannot change Sculpt Layer composition: rebuild was refused");
+      break;
+    }
+  }
+  std::printf("[LAYER_COMPOSITION_TRANSACTION] result=REFUSED phase=GLOBAL_REBUILD\n");
+  std::fflush(stdout);
+}
+
 static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
 {
   Object *ob=id_cast<Object *>(ptr->owner_id);
@@ -1542,15 +1567,10 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     }
     return;
   }
-  for (ModifierData &md : ob->modifiers) {
-    if (md.type==eModifierType_Multires) {
-      reinterpret_cast<MultiresModifierData *>(&md)->sculpt_layer_recording=0;
-    }
-  }
-
   layer->strength=value;
   const bool visible=(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE)!=0;
   if (!visible) {
+    rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
     if (rna_multires_visible_trace_enabled()) {
       std::printf("[LAYER_STRENGTH_LOCAL] mode=METADATA old=%.6f new=%.6f delta=%.6f total=0\n",
@@ -1568,10 +1588,19 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
       eval_ms,bounds_ms,reason);
 
   if (local_ok) {
+    rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
   else {
-    multires_force_sculpt_rebuild(ob);
+    /* The local refusal has not published coordinates. Retire the old view
+     * under its original composition; do not flush with the prospective weight. */
+    layer->strength = old_value;
+    if (!multires_force_sculpt_rebuild(ob)) {
+      rna_multires_layer_report_fallback_refusal(*ob, *layer);
+      return;
+    }
+    layer->strength = value;
+    rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
 
@@ -1852,7 +1881,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   bool hot_delta_hit = false;
   const Span<int> validated_payload_grids = payload_grids.as_span();
   const bool direct_ok = bke::multires_layers::weight_direct_delta(
-      ob, *mmd, layer, direct_weight_delta, nullptr, &hot_delta_hit, &validated_payload_grids);
+      ob, *mmd, layer, direct_weight_delta, nullptr, &hot_delta_hit, &validated_payload_grids,
+      true /* no writable master acquisition on a composition-only transaction */);
   const double direct_ms = (BLI_time_now_seconds() - direct_start) * 1000.0;
 
   if (rna_multires_visible_trace_enabled()) {
@@ -1901,8 +1931,17 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   }
   else {
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
+    /* Retain the previous evaluator until regional evaluation has succeeded.
+     * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
+    bke::subdiv::Displacement *previous = subdiv->displacement_evaluator;
+    subdiv->displacement_evaluator = nullptr;
     bke::subdiv::displacement_attach_from_multires(
         subdiv,mesh,mmd,multires_texture_mapping_matrix(*mmd,ob));
+    if (!subdiv->displacement_evaluator) {
+      subdiv->displacement_evaluator = previous;
+      r_reason = "CCG_EVALUATOR_ATTACH_FAILED";
+      return false;
+    }
     SubdivCCGMaskEvaluator mask_evaluator{};
     const bool has_mask=!ccg->masks.is_empty() &&
         BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator,mesh);
@@ -1911,9 +1950,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     if (has_mask) mask_evaluator.free(&mask_evaluator);
     r_eval_ms=(BLI_time_now_seconds()-eval_start)*1000.0;
     if (!evaluated) {
+      bke::subdiv::displacement_free_prepared(subdiv->displacement_evaluator);
+      subdiv->displacement_evaluator = previous;
       r_reason="CCG_EVAL_FAILED";
       return false;
     }
+    bke::subdiv::displacement_free_prepared(previous);
     r_reason="V1_FALLBACK";
   }
 
@@ -1949,10 +1991,14 @@ static void rna_MultiresSculptLayer_strength_update(
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ptr->owner_id);
 }
 
-static void rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr, const float weight_delta)
+static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
+                                                  const bool old_value,
+                                                  const bool value)
 {
   Object *ob = id_cast<Object *>(ptr->owner_id);
-  const auto *layer = static_cast<const MultiresSculptLayer *>(ptr->data);
+  auto *layer = static_cast<MultiresSculptLayer *>(ptr->data);
+  if (!ob || !layer) { return false; }
+  const float weight_delta = value ? layer->strength : -layer->strength;
   int support_faces = 0, updated_faces = 0, changed_nodes = 0;
   double eval_ms = 0.0, bounds_ms = 0.0;
   const char *reason = "NO_OBJECT";
@@ -1969,13 +2015,17 @@ static void rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr, const float
                                         reason);
   if (local_ok) {
     /* Sync the property to evaluated state without a geometry rebuild. */
+    rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(&ob->id, ID_RECALC_SYNC_TO_EVAL);
   }
   else {
-    /* The original path, including PBVH release, remains the safety fallback. */
-    if (ob != nullptr) {
-      multires_force_sculpt_rebuild(ob);
+    bke::multires_layers::set_visible(*layer, old_value);
+    if (!multires_force_sculpt_rebuild(ob)) {
+      rna_multires_layer_report_fallback_refusal(*ob, *layer);
+      return false;
     }
+    bke::multires_layers::set_visible(*layer, value);
+    rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
   }
   if (rna_multires_visible_trace_enabled()) {
@@ -1991,6 +2041,7 @@ static void rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr, const float
         bounds_ms,
         (BLI_time_now_seconds() - start) * 1000.0);
   }
+  return true;
 }
 
 /* Property updates also run for assigning the current value. Geometry is
@@ -2027,13 +2078,10 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     }
     return;
   }
-  for (ModifierData &md : ob->modifiers) {
-    if (md.type == eModifierType_Multires) {
-      reinterpret_cast<MultiresModifierData *>(&md)->sculpt_layer_recording = 0;
-    }
-  }
   bke::multires_layers::set_visible(*layer, value);
-  rna_MultiresSculptLayer_visible_refresh(ptr, value ? layer->strength : -layer->strength);
+  if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value)) {
+    return;
+  }
   if (rna_multires_visible_trace_enabled()) {
     std::printf("[LAYER_VISIBLE] requested=%d applied=1 update=TRANSACTION\n", int(value));
   }

@@ -194,6 +194,56 @@ def check_faceset_brush_publication(src):
                   "face_set::ensure_face_sets_mesh(", "paint_nodes(face_sets.span);")
 
 
+def check_composition_fallback(rna, multi, ccg):
+    strength = rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
+        "/* LAYER_VISIBLE_INCREMENTAL_V1", 1)[0]
+    fallback = strength.split("if (local_ok)", 1)[1].split(
+        'if (rna_multires_visible_trace_enabled())', 1)[0]
+    require_order(fallback, "layer->strength = old_value;",
+                  "if (!multires_force_sculpt_rebuild(ob))",
+                  "rna_multires_layer_report_fallback_refusal(*ob, *layer);",
+                  "return;", "layer->strength = value;",
+                  "rna_multires_layer_recording_finish(*ob);", "ID_RECALC_GEOMETRY")
+    refusal = fallback.split("if (!multires_force_sculpt_rebuild(ob))", 1)[1].split(
+        "layer->strength = value;", 1)[0]
+    assert "DEG_id_tag_update" not in refusal
+    assert "rna_multires_layer_recording_finish" not in refusal
+    visible = rna.split("static bool rna_MultiresSculptLayer_visible_refresh(", 1)[1].split(
+        "/* Property updates also run", 1)[0]
+    require_order(visible, "set_visible(*layer, old_value);",
+                  "if (!multires_force_sculpt_rebuild(ob))",
+                  "rna_multires_layer_report_fallback_refusal(*ob, *layer);",
+                  "return false;", "set_visible(*layer, value);",
+                  "rna_multires_layer_recording_finish(*ob);", "ID_RECALC_GEOMETRY")
+    refused = visible.split("if (!multires_force_sculpt_rebuild(ob))", 1)[1].split(
+        "set_visible(*layer, value);", 1)[0]
+    assert "DEG_id_tag_update" not in refused
+    assert "rna_multires_layer_recording_finish" not in refused
+    refresh = rna.split("static bool rna_multires_visible_fast_refresh(Object &ob,", 2)[2].split(
+        "static void rna_MultiresSculptLayer_strength_animation_update", 1)[0]
+    require_order(refresh, "&validated_payload_grids,", "true /* no writable master acquisition",
+                  "Displacement *previous = subdiv->displacement_evaluator;",
+                  "subdiv->displacement_evaluator = nullptr;",
+                  "displacement_attach_from_multires(",
+                  "if (!subdiv->displacement_evaluator)",
+                  "subdiv->displacement_evaluator = previous;", "return false;",
+                  "BKE_subdiv_ccg_evaluate_faces_existing(",
+                  "if (!evaluated)", "displacement_free_prepared(subdiv->displacement_evaluator);",
+                  "subdiv->displacement_evaluator = previous;", "return false;",
+                  "displacement_free_prepared(previous);", "pbvh->tag_positions_changed(")
+    direct = multi.split("bool bke::multires_layers::weight_direct_delta(", 1)[1].split(
+        "bool bke::multires_layers::visible_direct_delta(", 1)[0]
+    require_order(direct, "const bool require_readonly_context", "readonly_weight = require_readonly_context ||",
+                  "readonly_weight ?", "multires_reshape_context_create_from_ccg_evaluation(",
+                  "multires_reshape_context_create_from_subdiv(")
+    assert "return false;" not in direct.split("pos[i]+=", 1)[1]
+    evaluate = ccg.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1].split(
+        "\n}", 1)[0]
+    published = evaluate.split("invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);", 1)[1].split(
+        "#else", 1)[0]
+    assert "return false;" not in published, "Local CCG refusal must precede publication"
+
+
 class Contract(unittest.TestCase):
     def setUp(self):
         self.ed = (ROOT / "editors/object/object_modifier.cc").read_text()
@@ -256,6 +306,28 @@ class Contract(unittest.TestCase):
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, ValueError)):
                 check_faceset_brush_publication(case)
+
+    def test_composition_fallback(self):
+        ccg = (ROOT / "blenkernel/intern/subdiv_ccg.cc").read_text()
+        check_composition_fallback(self.rna, self.multi, ccg)
+
+    def test_composition_fallback_negative_cases(self):
+        ccg = (ROOT / "blenkernel/intern/subdiv_ccg.cc").read_text()
+        cases = [
+            (self.rna.replace("layer->strength = old_value;", "", 1), self.multi, ccg),
+            (self.rna.replace("if (!multires_force_sculpt_rebuild(ob)) {",
+                              "if (multires_force_sculpt_rebuild(ob)) {", 1), self.multi, ccg),
+            (self.rna.replace("bke::multires_layers::set_visible(*layer, old_value);", ""), self.multi, ccg),
+            (self.rna.replace("displacement_free_prepared(subdiv->displacement_evaluator);", ""), self.multi, ccg),
+            (self.rna, self.multi.replace("readonly_weight = require_readonly_context ||",
+                                        "readonly_weight ="), ccg),
+            (self.rna, self.multi, ccg.replace(
+                "invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);",
+                "invalidate_sculpt_publication_before_reevaluation(subdiv_ccg); return false;")),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):
+                check_composition_fallback(*case)
 
     def test_source(self):
         check_remove(self.ed)

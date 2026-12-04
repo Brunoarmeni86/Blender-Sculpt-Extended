@@ -356,7 +356,8 @@ bool weight_direct_delta(Object &object,
                          float weight_delta,
                          blender::BitVector<> *r_affected_faces,
                          bool *r_hot_cache_hit = nullptr,
-                         const blender::Span<int> *validated_payload_grids = nullptr);
+                         const blender::Span<int> *validated_payload_grids = nullptr,
+                         bool require_readonly_context = false);
 
 bool visible_direct_delta(Object &object,
                           MultiresModifierData &mmd,

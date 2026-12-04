@@ -1892,7 +1892,8 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
                                                const float weight_delta,
                                                BitVector<> *r_affected_faces,
                                                bool *r_hot_cache_hit,
-                                               const Span<int> *validated_payload_grids)
+                                               const Span<int> *validated_payload_grids,
+                                               const bool require_readonly_context)
 {
   if (r_hot_cache_hit != nullptr) {
     *r_hot_cache_hit = false;
@@ -1938,7 +1939,8 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
 
   MultiresReshapeContext context{};
   const char *readonly_env = BLI_getenv("BLENDER_SCULPT_LAYER_READONLY_WEIGHT");
-  const bool readonly_weight = readonly_env && readonly_env[0] == '1' && readonly_env[1] == '\0';
+  const bool readonly_weight = require_readonly_context ||
+      (readonly_env && readonly_env[0] == '1' && readonly_env[1] == '\0');
   const double context_start = BLI_time_now_seconds();
   /* Weight updates evaluate tangents and read topology, never write native
    * displacement/mask storage. Reuse the read-only CCG initializer already
