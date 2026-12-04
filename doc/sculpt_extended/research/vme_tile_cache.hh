@@ -128,22 +128,26 @@ class TileCache {
   // Ticket is single-use; old completion cannot overwrite a newer load.
   // Caller must still hold the immutable native snapshot. observed is the
   // producer's current binding, not a native lease.
-  Acquire publish(const Reservation &r,Binding observed,std::vector<Surface> &&values){
+  Acquire publish(const Reservation &r,Binding observed,std::vector<Surface> values){
     std::lock_guard<std::mutex> lock(mutex_);
     auto i=map_.find(r.key);
     if(!matches(i,r))return {CacheStatus::stale,{},{}};
     auto &e=i->second;
-    if(e.retired || !active_valid_ || !(active_==r.key.binding) || !(observed==r.key.binding)){erase(i);return {CacheStatus::stale,{},{}};}
+    auto reject=[&](CacheStatus status){
+      // Destroy the moved-in payload before releasing its reservation.
+      std::vector<Surface>().swap(values);erase(i);return Acquire{status,{},{}};
+    };
+    if(e.retired || !active_valid_ || !(active_==r.key.binding) || !(observed==r.key.binding))return reject(CacheStatus::stale);
     if(values.size()!=r.count || values.capacity()!=r.count){
-      erase(i);return {CacheStatus::invalid,{},{}};
+      return reject(CacheStatus::invalid);
     }
     for(const auto &v:values)if(!finite(v.position)||!finite(v.normal)||!std::isfinite(v.mask)){
-      erase(i);return {CacheStatus::invalid,{},{}};
+      return reject(CacheStatus::invalid);
     }
     try{
       // Move only; no second payload copy. Caller must not retain mutable aliases.
       e.lease=std::make_shared<const std::vector<Surface>>(std::move(values));
-    }catch(const std::bad_alloc &){erase(i);return {CacheStatus::allocation_failed,{},{}};}
+    }catch(const std::bad_alloc &){return reject(CacheStatus::allocation_failed);}
     e.loading=false;reserved_-=e.bytes;bytes_+=e.bytes;
     lru_.splice(lru_.begin(),lru_,e.lru);
     return {CacheStatus::published,e.lease,{}};

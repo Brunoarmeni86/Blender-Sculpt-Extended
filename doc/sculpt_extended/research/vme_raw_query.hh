@@ -55,6 +55,7 @@ class Layout {
   unsigned cells() const { return cells_; }
   unsigned side() const { return cells_+1; }
   unsigned axis() const { return axis_; }
+  unsigned tile_cells() const { return tile_; }
   bool valid(Sample s) const { return s.grid < grids_ && s.x <= cells_ && s.y <= cells_; }
   std::optional<U64> index(Sample s) const
   {
