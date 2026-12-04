@@ -41,6 +41,7 @@
 #include <limits>
 #include "BKE_modifier.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_object_types.hh"
 #include "DEG_depsgraph_query.hh"
 #include "BKE_paint.hh"
@@ -2449,6 +2450,7 @@ const char *merge_visible_to_base(MultiresModifierData &mmd, Mesh &mesh,
   }
 
   /* Shared by both Bake entry points; invalidate once after numerical preflight. */
+  mesh.runtime->multires_master_writes.before_displacement_write();
   weight_hot_delta_cache_invalidate();
   MDisps *destination = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
@@ -2474,6 +2476,7 @@ const char *merge_visible_to_base(MultiresModifierData &mmd, Mesh &mesh,
   const bool keep_selected = selected &&
       (!(selected->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
        (selected->group_flag & MULTIRES_SCULPT_LAYER_GROUP_HIDDEN));
+  mesh.runtime->multires_master_writes.before_layer_payload_write();
   for (MultiresSculptLayer *layer : visible) {
     if (remove_layers) {
       remove(mmd, *layer);
@@ -2534,6 +2537,7 @@ bool bake_visible_to_base(MultiresModifierData &mmd, Mesh &mesh)
   weight_hot_delta_cache_invalidate();
   mesh.vert_positions_for_write().copy_from(baked_positions);
   mesh.tag_positions_changed();
+  mesh.runtime->multires_master_writes.before_layer_payload_write();
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (!(layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
         (layer.group_flag & MULTIRES_SCULPT_LAYER_GROUP_HIDDEN))

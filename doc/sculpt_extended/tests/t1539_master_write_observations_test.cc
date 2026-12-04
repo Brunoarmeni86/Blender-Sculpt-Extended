@@ -36,5 +36,13 @@ int main()
   for (auto &thread : threads) { thread.join(); }
   check(a.grid_mask.read() >= before+2048);
   check(b.base_mask.read()==0 && b.layout.read()==0);
+  check(a.displacement.read() && a.layer_payload.read() > a.displacement.read());
+  check(!b.displacement.read() && !b.layer_payload.read());
+  const auto mask_before=a.grid_mask.read();
+  const auto d_before=a.displacement.read(), l_before=a.layer_payload.read();
+  a.before_displacement_write();
+  check(a.displacement.read()>d_before && a.layer_payload.read()==l_before);
+  a.before_layer_payload_write();
+  check(a.layer_payload.read()>l_before && a.grid_mask.read()==mask_before);
   std::puts("T1539_MASTER_WRITE_OBSERVATIONS_PASS");
 }

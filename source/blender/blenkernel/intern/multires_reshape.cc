@@ -44,6 +44,7 @@
 #include "multires_subdivide_work_v01.hh"
 #include "multires_subdivide_scratch_v04.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_object_types.hh"
 #include "DNA_object_types.h"
 
@@ -223,6 +224,9 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
     return false;
   }
+  /* Context creation can acquire writable CustomData before later checks.
+   * Conservative attempt epochs are not successful publication counters. */
+  coarse_mesh->runtime->multires_master_writes.before_displacement_write();
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.reshape_from_ccg", coarse_mesh);
   MultiresReshapeContext reshape_context;
   if (!multires_reshape_context_create_from_ccg(
@@ -1051,6 +1055,7 @@ static bool multires_subdivide_compact_layers(Object *object,
   }
   if (valid) {
     MultiresSubdivisionPhaseTimer timer("publish_facesets", "all", top_level, mesh->corners_num);
+    mesh->runtime->multires_master_writes.before_layout_change();
     for (MultiresSculptLayer *layer : empty) {
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       for (int corner = 0; corner < layer->grids_num; corner++) {
@@ -1744,6 +1749,8 @@ const char *multiresModifier_conform_layers(Object *object,
   /* LAYER_CCG_UNDO_CACHE_GUARD_V1: invalidate derived layer payload caches
    * before publishing the rebased buffers. Never flush an old Sculpt CCG here. */
   bke::multires_layers::weight_hot_delta_cache_invalidate();
+  mesh->runtime->multires_master_writes.before_displacement_write();
+  mesh->runtime->multires_master_writes.before_layer_payload_write();
   MDisps *destination = static_cast<MDisps *>(CustomData_get_layer_for_write(
       &mesh->corner_data, CD_MDISPS, mesh->corners_num));
   mesh->vert_positions_for_write().copy_from(work->vert_positions());

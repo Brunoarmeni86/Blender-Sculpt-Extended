@@ -52,7 +52,7 @@ class ObservedWriteEpoch {
 };
 
 struct MasterWriteObservations {
-  ObservedWriteEpoch grid_mask, base_mask, layout;
+  ObservedWriteEpoch grid_mask, base_mask, layout, displacement, layer_payload;
 
   void before_grid_mask_write()
   {
@@ -62,12 +62,24 @@ struct MasterWriteObservations {
   {
     if (master_generation_probe_enabled()) { base_mask.advance(); }
   }
+  void before_displacement_write()
+  {
+    if (master_generation_probe_enabled()) { displacement.advance(); }
+  }
+  /* Conservative mesh-scoped observation of attached modifier-layer writes.
+   * Not a per-modifier or per-layer persistent identity. */
+  void before_layer_payload_write()
+  {
+    if (master_generation_probe_enabled()) { layer_payload.advance(); }
+  }
   void before_layout_change()
   {
     if (master_generation_probe_enabled()) {
       layout.advance();
       grid_mask.advance();
       base_mask.advance();
+      displacement.advance();
+      layer_payload.advance();
     }
   }
 };

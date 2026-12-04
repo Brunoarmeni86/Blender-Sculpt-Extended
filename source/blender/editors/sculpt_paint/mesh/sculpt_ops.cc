@@ -884,10 +884,13 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
     const auto &writes = mesh.runtime->multires_master_writes;
     std::printf("[T1539_MASTER_WRITE_GENERATIONS] {\"label\":");
     multires_audit_json_string(label);
-    std::printf(",\"grid_mask\":%llu,\"base_mask\":%llu,\"layout\":%llu,\"authority\":0}\n",
+    std::printf(",\"grid_mask\":%llu,\"base_mask\":%llu,\"layout\":%llu,"
+                "\"displacement\":%llu,\"layer_payload\":%llu,\"authority\":0}\n",
                 static_cast<unsigned long long>(writes.grid_mask.read()),
                 static_cast<unsigned long long>(writes.base_mask.read()),
-                static_cast<unsigned long long>(writes.layout.read()));
+                static_cast<unsigned long long>(writes.layout.read()),
+                static_cast<unsigned long long>(writes.displacement.read()),
+                static_cast<unsigned long long>(writes.layer_payload.read()));
   }
   if (ss && bke::multires_journal::native_lifetime_probe_enabled()) {
     std::printf("[T1539_VIEW_GENERATIONS] {\"label\":");
@@ -2637,6 +2640,7 @@ static wmOperatorStatus sculpt_multires_layer_delete_exec(bContext *C, wmOperato
     BKE_report(op->reports, RPT_ERROR, "Cannot safely retire the Sculpt Layer view");
     return OPERATOR_CANCELLED;
   }
+  mesh->runtime->multires_master_writes.before_layer_payload_write();
   bke::multires_layers::remove(*mmd, *layer);
   const double remove_ms = trace ? (BLI_time_now_seconds() - t) * 1000.0 : 0.0;
 

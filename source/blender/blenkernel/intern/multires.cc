@@ -2880,6 +2880,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
    * Keep a serial fallback for A/B testing and tiny commits. */
   const double commit_publish_start = commit_trace ? BLI_time_now_seconds() : 0.0;
   Array<int> publish_ok(grids.size(), 0);
+  mesh.runtime->multires_master_writes.before_layer_payload_write();
 
   const auto publish_range = [&](const IndexRange range) {
     for (const int dirty_i : range) {
@@ -4374,6 +4375,7 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
    * A COW or unexpected descriptor/revision is not eligible. No original
    * displacement bytes have been written yet in that case. */
   const double start = BLI_time_now_seconds();
+  mesh.runtime->multires_master_writes.before_displacement_write();
   MDisps *dst = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
   const auto writable = T1533CStorageAudit::state(mesh);
@@ -5304,6 +5306,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     }
     trace_phase("validate_masks");
     /* No fallible conversion remains beyond this point. */
+    mesh->runtime->multires_master_writes.before_layer_payload_write();
     for (int corner = 0; corner < mesh->corners_num; corner++) {
       /* Both buffers are exclusively owned and have identical dimensions.
        * Transfer the validated result; scratch destruction releases the old
@@ -5864,6 +5867,7 @@ void multiresModifier_set_levels_from_disps(MultiresModifierData *mmd, Object *o
 
 static void multires_set_tot_mdisps(Mesh *mesh, const int lvl)
 {
+  mesh->runtime->multires_master_writes.before_layout_change();
   MDisps *mdisps = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
 
@@ -6313,6 +6317,7 @@ static void multires_sync_levels(Scene *scene, Object *ob_src, Object *ob_dst)
 static void multires_apply_uniform_scale(Object *object, const float scale)
 {
   Mesh *mesh = id_cast<Mesh *>(object->data);
+  mesh->runtime->multires_master_writes.before_displacement_write();
   MDisps *mdisps = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
   for (int i = 0; i < mesh->corners_num; i++) {
@@ -6391,6 +6396,7 @@ void multiresModifier_prepare_join(Depsgraph *depsgraph, Scene *scene, Object *o
 
 void multires_topology_changed(Mesh *mesh)
 {
+  mesh->runtime->multires_master_writes.before_layout_change();
   CustomData_external_read(&mesh->corner_data, "", &mesh->id, CD_MASK_MDISPS, mesh->corners_num);
   MDisps *mdisp = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
