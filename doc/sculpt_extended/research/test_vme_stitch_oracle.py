@@ -30,16 +30,23 @@ def dense_reference(t,l,raw,mode):
         start=t.starts[fi]
         for i,v in enumerate(face):
             g,nxt=start+i,start+(i+1)%len(face)
-            for k in range(1,n+1):
-                a,b=Sample(g,k,0),Sample(nxt,0,k)
-                result=tuple(fl(fl(x+y)*0.5) for x,y in zip(d[a],d[b]))
-                d[a]=d[b]=result
             vertices.setdefault(v,[]).append(Sample(g,n,n))
             row=[Sample(g,n,k) for k in range(n,-1,-1)]+[Sample(nxt,k,n) for k in range(n+1)]
             if v>face[(i+1)%len(face)]: row.reverse()
             rows.setdefault(t.face_edges[fi][i],[]).append(row)
-        avg([Sample(start+i,0,0) for i in range(len(face))])
-    for _ in range(2 if mode=="average_grids" else 1):
+    # Full displaced normal recomputation does an extra inner-face
+    # pass before average_grids. Positions and masks are affected too.
+    for _ in range(2 if mode=="full_displaced" else 1):
+        for fi,face in enumerate(t.faces):
+            start=t.starts[fi]
+            for i in range(len(face)):
+                g,nxt=start+i,start+(i+1)%len(face)
+                for k in range(1,n+1):
+                    a,b=Sample(g,k,0),Sample(nxt,0,k)
+                    result=tuple(fl(fl(x+y)*0.5) for x,y in zip(d[a],d[b]))
+                    d[a]=d[b]=result
+            avg([Sample(start+i,0,0) for i in range(len(face))])
+    for _ in range(2 if mode in ("average_grids","full_displaced") else 1):
         for edge_rows in rows.values():
             for j in range(1,2*(n+1)-1):
                 avg([r[j] for r in edge_rows])
@@ -58,7 +65,7 @@ class StitchTests(unittest.TestCase):
                 values=[tuple(fl(rng.uniform(-100,100)) for _ in range(3))+(fl(rng.random()),)
                         for _ in range(l.count)]
                 raw=lambda s:values[l.index(s)]
-                for mode in ("stitch_faces_all","average_grids"):
+                for mode in ("stitch_faces_all","average_grids","full_displaced"):
                     reference=dense_reference(t,l,raw,mode)
                     engine=RegionalStitch(t,l,raw,mode)
                     for g in range(l.grids):
@@ -67,6 +74,22 @@ class StitchTests(unittest.TestCase):
                                 tile=Tile(g,x,y)
                                 self.assertEqual([bits(v) for v in engine.tile(tile)],
                                                  [bits(reference[s]) for s in l.tile_samples(tile)])
+
+    def test_extra_inner_pass_can_drift(self):
+        t=topology([(0,1,2,3,4)])
+        l=Layout(5,3)
+        s=Sample(0,0,0)
+        rng=random.Random(741)
+        for _ in range(1000):
+            vals={a:fl(rng.uniform(-10,10)) for a in t.aliases(s,l)}
+            raw=lambda a:(vals.get(a,0.0),0.0,0.0,0.0)
+            a=RegionalStitch(t,l,raw,"average_grids").sample(s)
+            b=RegionalStitch(t,l,raw,"full_displaced").sample(s)
+            if bits(a)!=bits(b):
+                self.assertEqual(bits(b),bits(dense_reference(t,l,raw,"full_displaced")[s]))
+                break
+        else:
+            self.fail("expected finite repeated-center rounding counterexample")
 
     def test_local_l9_without_dense_allocation(self):
         # Many independent coarse quads; logical fixture matches the

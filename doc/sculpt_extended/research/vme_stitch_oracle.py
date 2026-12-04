@@ -33,12 +33,13 @@ class RegionalStitch:
     including seam duplicates. Only finite binary32 values supported.
     'stitch_faces_all' = inner, edge, vertex.
     'average_grids' = inner, edge, vertex, edge, vertex.
+    'full_displaced' = inner, inner, edge, vertex, edge, vertex.
     Partial native face-mask stitching and normal evaluation are distinct.
     """
     def __init__(self, topology, layout, raw, mode="average_grids", max_raw_samples=100000):
         if layout.grids != len(topology.grid_face):
             raise ValueError("layout/topology mismatch")
-        if mode not in ("stitch_faces_all","average_grids"):
+        if mode not in ("stitch_faces_all","average_grids","full_displaced"):
             raise ValueError("unsupported stitch mode")
         if type(max_raw_samples) is not int or max_raw_samples <= 0:
             raise ValueError("invalid raw sample budget")
@@ -46,6 +47,14 @@ class RegionalStitch:
         self.mode,self.max_raw_samples=mode,max_raw_samples
         self.raw_cache={}
         self.result_cache={}
+
+    def _inner_pair(self,a,b):
+        value=pair(a,b)
+        return pair(value,value) if self.mode=="full_displaced" else value
+
+    def _inner_center(self,values):
+        value=accumulate(values)
+        return accumulate([value]*len(values)) if self.mode=="full_displaced" else value
 
     def _raw(self,s):
         if s not in self.raw_cache:
@@ -66,11 +75,11 @@ class RegionalStitch:
         if kind=="radial":
             _,face,i,k=key
             start=t.starts[face]
-            return pair(self._raw(Sample(start+i,k,0)),
+            return self._inner_pair(self._raw(Sample(start+i,k,0)),
                         self._raw(Sample(start+(i+1)%len(t.faces[face]),0,k)))
         if kind=="center":
             fi=key[1]
-            return accumulate([self._raw(Sample(t.starts[fi]+i,0,0))
+            return self._inner_center([self._raw(Sample(t.starts[fi]+i,0,0))
                                for i in range(len(t.faces[fi]))])
         if kind=="vertex":
             values=[self._raw(Sample(g,n,n)) for g in t.vertex_grids[key[1]]]
@@ -83,7 +92,7 @@ class RegionalStitch:
                 local=u if forward else 2*n-u
                 if local==n:
                     # Inner radial averaging precedes edge averaging.
-                    values.append(pair(self._raw(Sample(g,n,0)),
+                    values.append(self._inner_pair(self._raw(Sample(g,n,0)),
                                        self._raw(Sample(nxt,0,n))))
                 elif local<n:
                     values.append(self._raw(Sample(g,n,n-local)))
@@ -92,7 +101,7 @@ class RegionalStitch:
             if len(values)==1:
                 return values[0]
         value=accumulate(values)
-        if self.mode=="average_grids":
+        if self.mode in ("average_grids","full_displaced"):
             # The full native wrapper invokes edge/corner averaging again.
             # Do not simplify repeated float32 sums to an identity.
             value=accumulate([value]*len(values))
