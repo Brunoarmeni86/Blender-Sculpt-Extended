@@ -33,6 +33,24 @@ class Contract(unittest.TestCase):
                       read("editors/interface/interface_handlers.cc"))
         self.assertIn("RNA_property_float_set_with_main(C ? CTX_data_main(C) : nullptr",
                       read("python/intern/bpy_rna.cc"))
+    def test_canonical_owner_resolution(self):
+        key = read("makesrna/intern/rna_key.cc")
+        resolve = key.split("static Key *rna_ShapeKey_find_key(", 1)[1].split("\n}", 1)[0]
+        for kind in ("ID_KE", "ID_ME", "ID_OB"):
+            self.assertIn(kind, resolve)
+        guard = key.split("bool rna_shape_key_controls_require_transaction(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("rna_ShapeKey_find_key(ptr->owner_id)", guard)
+        self.assertIn("DEG_is_evaluated_id(&key->id)", guard)
+        transaction = key.split("bool rna_shape_key_control_transaction(", 1)[1].split(
+            "static void rna_ShapeKey_value_update(", 1)[0]
+        self.assertIn("rna_ShapeKey_find_key(ptr->owner_id)", transaction)
+        self.assertIn("DEG_is_evaluated_id(&key->id)", transaction)
+        self.assertIn("BLI_findindex(&bmain->shapekeys, key)", transaction)
+        self.assertIn("DEG_id_tag_update(&key->id,", transaction)
+        update = key.split("static void rna_Key_update_data(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("rna_ShapeKey_find_key(ptr->owner_id)", update)
+        self.assertIn("if (!bmain || !key)", update)
+
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(

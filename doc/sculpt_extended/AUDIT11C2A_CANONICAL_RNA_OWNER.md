@@ -1,0 +1,5 @@
+# AUDIT11-C2A — canonical RNA owner resolution
+
+ShapeKey PointerRNA can be rooted in Key, Mesh or Object. The existing resolver already supports all three, and rna_object_shapekey_index_get constructs a discrete pointer using the caller ID. The C1 protected setter guard used that resolver but the transaction itself accepted only ID_KE. Canonicalize both admission and normal update through rna_ShapeKey_find_key. Check evaluated status of the canonical Key as well as root ID; retain Main, Mesh and KeyBlock membership and quarantine validation. Tag the actual Key after accepted protected transactions. Missing Main/Key in the ordinary geometry update returns safely.
+
+Source regression checks canonical resolution and tag ownership. No native build or behavior PASS is claimed. Remaining C2: actual Python/UI cancellation and autokey behavior on refusal; relative/mute/vertex-group/reference changes, direct DNA writers, animation copy-back and undo restore. These are not silently authorized by C1. R4/E3 remain disabled; global rebuild baseline retained.

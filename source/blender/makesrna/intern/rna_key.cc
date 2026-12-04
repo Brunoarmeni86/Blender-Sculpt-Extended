@@ -43,6 +43,7 @@ const EnumPropertyItem rna_enum_keyblock_type_items[] = {
 #  include "DEG_depsgraph_query.hh"
 #  include "BKE_shape_key_value_transaction.hh"
 #  include <cmath>
+#  include <cstdlib>
 
 #  include <algorithm>
 #  include <cstddef>
@@ -118,8 +119,13 @@ static Mesh *rna_shape_key_protected_mesh(PointerRNA *ptr)
 
 bool rna_shape_key_controls_require_transaction(PointerRNA *ptr)
 {
-  return ptr->owner_id && !DEG_is_evaluated_id(ptr->owner_id) &&
-         !BKE_animsys_is_copying_to_original() && rna_shape_key_protected_mesh(ptr);
+  if (!ptr->owner_id || DEG_is_evaluated_id(ptr->owner_id) ||
+      BKE_animsys_is_copying_to_original())
+  {
+    return false;
+  }
+  const Key *key = rna_ShapeKey_find_key(ptr->owner_id);
+  return key && !DEG_is_evaluated_id(&key->id) && rna_shape_key_protected_mesh(ptr);
 }
 
 static void rna_ShapeKey_value_set(PointerRNA *ptr, float value)
@@ -763,7 +769,10 @@ static std::optional<std::string> rna_ShapeKey_path(const PointerRNA *ptr)
 
 static void rna_Key_update_data(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
 {
-  Key *key = id_cast<Key *>(ptr->owner_id);
+  Key *key = ptr->owner_id ? rna_ShapeKey_find_key(ptr->owner_id) : nullptr;
+  if (!bmain || !key) {
+    return;
+  }
   Object *ob;
 
   for (ob = static_cast<Object *>(bmain->objects.first); ob;
@@ -793,11 +802,14 @@ bool rna_shape_key_control_transaction(Main *bmain,
   if (!bmain || !BLI_thread_is_main() || !std::isfinite(value)) {
     return false;
   }
-  Key *key = ptr->owner_id && GS(ptr->owner_id->name) == ID_KE ?
-                 id_cast<Key *>(ptr->owner_id) : nullptr;
+  /* PointerRNA can be rooted in Key, Mesh or Object (see
+   * rna_object_shapekey_index_get). Canonicalize through the same resolver
+   * as the setter guard, then verify the original Key in this Main. */
+  Key *key = ptr->owner_id ? rna_ShapeKey_find_key(ptr->owner_id) : nullptr;
   Mesh *mesh = rna_shape_key_protected_mesh(ptr);
   KeyBlock *key_block = static_cast<KeyBlock *>(ptr->data);
-  if (!key || !mesh || !key_block || key->id.lib || mesh->id.lib ||
+  if (!key || !mesh || !key_block || DEG_is_evaluated_id(ptr->owner_id) ||
+      DEG_is_evaluated_id(&key->id) || key->id.lib || mesh->id.lib ||
       BLI_findindex(&bmain->shapekeys, key) < 0 ||
       BLI_findindex(&bmain->meshes, mesh) < 0 ||
       BLI_findindex(&key->block, key_block) < 0 ||
@@ -879,7 +891,9 @@ bool rna_shape_key_control_transaction(Main *bmain,
     else if (outcome == Outcome::Local) {
       WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, sculpt_owner);
     }
-    rna_shape_key_tag_metadata(ptr);
+    /* The canonical Key owns these values, including object-rooted RNA
+     * pointers. Do not tag an unrelated Object as a metadata writer. */
+    DEG_id_tag_update(&key->id, ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
   }
   return true;
 }
