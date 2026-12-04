@@ -92,5 +92,13 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_master_stream.cc -o /tmp/vme_stream_clang
           /tmp/vme_stream_clang
+      - name: Sparse master extent admission (GCC ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_sparse_master.cc -o /tmp/vme_sparse_gcc
+          /tmp/vme_sparse_gcc
+      - name: Sparse master extent admission (Clang ASan/UBSan)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie doc/sculpt_extended/research/test_vme_sparse_master.cc -o /tmp/vme_sparse_clang
+          /tmp/vme_sparse_clang
       - name: L9 capacity example
         run: python doc/sculpt_extended/research/vme_budget_model.py --level 9 --tile-cells 32 --halo 1 --resident-percent 2
