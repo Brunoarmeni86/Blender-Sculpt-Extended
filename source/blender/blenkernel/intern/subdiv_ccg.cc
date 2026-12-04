@@ -243,13 +243,11 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Span<int> face_ptex_offset,
                                           SubdivCCGMaskEvaluator *mask_evaluator);
 
-bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
-                                      Subdiv &subdiv,
-                                      SubdivCCGMaskEvaluator *mask_evaluator)
+static void invalidate_sculpt_publication_before_reevaluation(SubdivCCG &subdiv_ccg)
 {
-  /* A complete reevaluation replaces the coordinate baseline even if the
-   * allocation and owner/view IDs are retained. Never carry publication
-   * evidence or incidence-cache validation through it. Locks are separate. */
+  /* Evaluator writes change the coordinate frame even if the CCG allocation
+   * is retained. Discard its publication evidence, not the dirty footprint.
+   * The two locks are intentionally held separately. */
   {
     std::lock_guard lock(subdiv_ccg.sculpt_region_index_mutex);
     subdiv_ccg.sculpt_region_index.reset();
@@ -266,6 +264,13 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
     subdiv_ccg.sculpt_region_verified_owner = 0;
     subdiv_ccg.sculpt_region_verified_view = 0;
   }
+}
+
+bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
+                                      Subdiv &subdiv,
+                                      SubdivCCGMaskEvaluator *mask_evaluator)
+{
+  invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool layer_trace = layer_trace_env && layer_trace_env[0] && layer_trace_env[0] != '0';
@@ -760,6 +765,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   if (!valid) {
     return false;
   }
+
+  invalidate_sculpt_publication_before_reevaluation(subdiv_ccg);
 
   /* SHAPEKEY_LOCAL_CCG_V261
    * Hardened automatic OpenSubdiv batch tuning. One candidate is measured per
