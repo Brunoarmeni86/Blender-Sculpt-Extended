@@ -136,6 +136,47 @@ int main()
     exclusive = {};
     check(!g.try_begin_unbound_probe() && bool(g.try_begin(initial)));
   }
+  {
+    UnboundNativeBoundary disabled(nullptr);
+    check(bool(disabled));
+  }
+  {
+    Gate g;
+    auto batch = g.try_begin_unbound_probe();
+    UnboundNativeBoundary denied(&g);
+    check(!denied && bool(batch));
+    batch = {};
+    UnboundNativeBoundary admitted(&g);
+    check(bool(admitted));
+  }
+  {
+    Gate g;
+    bool published = false, retired = false;
+    {
+      UnboundNativeBoundary outer(&g);
+      check(bool(outer));
+      // Model inner flush and a later retirement under the SAME boundary.
+      const auto inner = [&] {
+        check(!g.try_begin_unbound_probe());
+        published = true;
+      };
+      inner();
+      check(published && !retired && !g.try_begin_unbound_probe());
+      UnboundNativeBoundary recursive(&g);
+      check(!recursive);
+      retired = true;
+    }
+    check(published && retired && bool(g.try_begin_unbound_probe()));
+  }
+  {
+    Gate g;
+    const auto rejected_flush = [&] {
+      UnboundNativeBoundary boundary(&g);
+      check(bool(boundary));
+      return false;
+    };
+    check(!rejected_flush() && bool(g.try_begin_unbound_probe()));
+  }
   if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
     for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {
       native_batch_record("FLUSH_BUSY", true);
@@ -143,5 +184,5 @@ int main()
       native_batch_record(stage, true);
     }
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=11");
+  std::puts("T1539_MUTATION_BATCH_PASS cases=15");
 }

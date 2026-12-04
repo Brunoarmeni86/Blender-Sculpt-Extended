@@ -4413,7 +4413,22 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   return out;
 }
 
-bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
+/* D4.3A: use the same unbound session gate across an entire native
+ * boundary. Session lookup still depends on Blender's existing lifetime
+ * contract; this is NOT a lifetime pin on the evaluated CCG or PBVH. */
+static bke::multires_journal::MutationBatchGate *multires_native_boundary_gate(Object *object)
+{
+  if (!bke::multires_journal::native_batch_probe_enabled() || !object) {
+    return nullptr;
+  }
+  SculptSession *ss = object->runtime->sculpt_session;
+  return ss ? &ss->multires_mutation_probe : nullptr;
+}
+
+static bool multires_flush_visibility_for_extract_impl(Object &object);
+
+/* Caller holds the outer boundary if the native probe is enabled. */
+static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_surface_preserved)
 {
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.flush_sculpt_updates", object);
   const auto region_mode = t1534_mode();
@@ -4432,17 +4447,6 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
     return true;
   }
   SculptSession &ss = *object->runtime->sculpt_session;
-  /* D4.2A: exclude the instrumented outer stroke before reading dirty
-   * flags, including the initially clean case. Diagnostic only: this
-   * does not yet exclude structural replacement or other writer families. */
-  bke::multires_journal::MutationBatchGate::Exclusive mutation_exclusive;
-  if (bke::multires_journal::native_batch_probe_enabled() && ss.subdiv_ccg) {
-    mutation_exclusive = ss.multires_mutation_probe.try_exclusive({});
-    if (!mutation_exclusive) {
-      bke::multires_journal::native_batch_record("FLUSH_BUSY", true);
-      return false;
-    }
-  }
   SubdivCCG *ccg = ss.subdiv_ccg;
   if (ccg == nullptr || (!ccg->dirty.coords && !ccg->dirty.hidden && !ccg->dirty.masks)) {
     return true;
@@ -4512,7 +4516,7 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   if (legacy_visibility && std::strcmp(legacy_visibility, "1") == 0 &&
       !bke::facesets_visibility_rc2::enabled() && ccg->dirty.hidden &&
       !ccg->dirty.coords && ccg->level == mmd->totlvl) {
-    if (!multires_flush_visibility_for_extract(*object)) {
+    if (!multires_flush_visibility_for_extract_impl(*object)) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "HR visibility publication failed; pending data retained");
       return false;
@@ -5171,7 +5175,21 @@ bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserv
   return true;
 }
 
-bool multires_flush_visibility_for_extract(Object &object)
+bool multires_flush_sculpt_updates(Object *object, bool *r_local_surface_preserved)
+{
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(object));
+  if (!boundary) {
+    if (r_local_surface_preserved) {
+      *r_local_surface_preserved = false;
+    }
+    native_batch_record("FLUSH_BUSY", true);
+    return false;
+  }
+  return multires_flush_sculpt_updates_impl(object, r_local_surface_preserved);
+}
+
+static bool multires_flush_visibility_for_extract_impl(Object &object)
 {
   SculptSession *ss = object.runtime->sculpt_session;
   if (!ss || !ss->subdiv_ccg) { return false; }
@@ -5220,10 +5238,27 @@ bool multires_flush_visibility_for_extract(Object &object)
   return true;
 }
 
+bool multires_flush_visibility_for_extract(Object &object)
+{
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) {
+    native_batch_record("VISIBILITY_BUSY", true);
+    return false;
+  }
+  return multires_flush_visibility_for_extract_impl(object);
+}
+
 /* Mask brushes publish their own domain before a later level/geometry change.
  * Native fill/invert tools keep the absolute replacement path. */
 bool multires_flush_mask_brush_updates(Object &object)
 {
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) {
+    native_batch_record("MASK_BUSY", true);
+    return false;
+  }
   SculptSession *ss = object.runtime->sculpt_session;
   if (!ss) { return true; }
   if (!ss->subdiv_ccg) {
@@ -5359,6 +5394,12 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
     return false;
   }
 
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(object));
+  if (!boundary) {
+    native_batch_record("REFRESH_BUSY", true);
+    return false;
+  }
   SculptSession &ss = *object->runtime->sculpt_session;
   SubdivCCG *ccg = ss.subdiv_ccg;
 
@@ -5415,7 +5456,16 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
 }
 bool multires_force_sculpt_rebuild(Object *object)
 {
-  if (!multires_flush_sculpt_updates(object)) {
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(object));
+  if (!boundary) {
+    native_batch_record("REBUILD_BUSY", true);
+    return false;
+  }
+  /* Do not release exclusion between successful flush and PBVH retirement.
+   * Reuse the inner flush; calling the public wrapper here would recurse
+   * into the same exclusive gate. Other free/rebuild routes remain open. */
+  if (!multires_flush_sculpt_updates_impl(object, nullptr)) {
     return false;
   }
   if (object && object->runtime->sculpt_session) {

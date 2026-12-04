@@ -247,4 +247,23 @@ class MutationBatchGate {
   }
 };
 
+/* D4.3A: one exclusive diagnostic reservation per outer boundary. A null
+ * gate is the disabled/no-session path. Inner implementation functions
+ * must inherit the outer reservation, not reacquire it. This does not pin
+ * the native session or evaluated mesh, nor authorize sparse publication.
+ */
+class UnboundNativeBoundary {
+  MutationBatchGate::Exclusive exclusive_;
+  const bool admitted_;
+
+ public:
+  explicit UnboundNativeBoundary(MutationBatchGate *gate)
+      : exclusive_(gate ? gate->try_exclusive({}) : MutationBatchGate::Exclusive{}),
+        admitted_(!gate || bool(exclusive_))
+  {}
+  UnboundNativeBoundary(const UnboundNativeBoundary &) = delete;
+  UnboundNativeBoundary &operator=(const UnboundNativeBoundary &) = delete;
+  explicit operator bool() const { return admitted_; }
+};
+
 }  // namespace blender::bke::multires_journal
