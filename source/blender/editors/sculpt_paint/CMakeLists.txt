@@ -215,6 +215,12 @@ if(WITH_GTESTS)
   )
   set(TEST_INC
   )
+  # Opt-in research diagnostic, compiled only with native tests and OpenSubdiv.
+  option(WITH_VME_NATIVE_RESEARCH_TESTS "Build detached VME native research test" OFF)
+  if(WITH_VME_NATIVE_RESEARCH_TESTS AND WITH_OPENSUBDIV)
+    list(APPEND TEST_SRC mesh/vme_raw_native_test.cc)
+    list(APPEND TEST_INC "${CMAKE_SOURCE_DIR}/doc/sculpt_extended/research")
+  endif()
   set(TEST_LIB
     ${LIB}
     bf_rna  # RNA_prototypes.hh

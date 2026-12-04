@@ -35,7 +35,6 @@ class MeshPaintBVHTest : public BlenderGTestBase {
 
   void TearDown() override
   {
-    subdiv_ccg.reset();
     BKE_id_free(nullptr, cube_mesh);
   }
 };
@@ -55,7 +54,7 @@ class GridsBVHTest : public BlenderGTestBase {
   void SetUp() override
   {
     cube_mesh = geometry::create_cuboid_mesh(float3(1.0, 1.0, 1.0), 10, 10, 10);
-    subdiv::Settings settings;
+    subdiv::Settings settings{};
     settings.is_adaptive = true;
     settings.level = 4;
     settings.use_creases = true;
@@ -74,6 +73,7 @@ class GridsBVHTest : public BlenderGTestBase {
 
   void TearDown() override
   {
+    subdiv_ccg.reset();
     BKE_id_free(nullptr, cube_mesh);
   }
 };
