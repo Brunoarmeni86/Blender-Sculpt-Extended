@@ -260,10 +260,12 @@ def check_regional_publication_coverage(layers, rna):
         "return true;", 1)[0], "No recoverable refusal after regional coordinates publish"
     refresh = rna.split("static bool rna_multires_visible_fast_refresh(Object &ob,", 2)[2].split(
         "static void rna_MultiresSculptLayer_strength_animation_update", 1)[0]
-    require_order(refresh, "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
-                  "BitVector<> covered_grids", "if (!valid_nodes)",
-                  "if (!covered_grids[grid])", "if (sparse_region)",
-                  "if (!cover_face(face))", "if (affected[face] && !cover_face(face))",
+    require_order(refresh, "const IndexMask face_mask", "BKE_subdiv_ccg_region_grid_footprint(",
+                  "for (const int grid : payload_grids)", "if (!write_grids.contains(grid))",
+                  "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
+                  "BitVector<> covered_grids", "if (write_grids.contains(grid))",
+                  "if (covered_grids[grid])", "if (!valid_nodes)",
+                  "for (const int grid : write_grids)", "if (!covered_grids[grid])",
                   "weight_direct_delta(", "BKE_subdiv_ccg_evaluate_faces_existing(")
 
 
@@ -421,8 +423,10 @@ class Contract(unittest.TestCase):
             (self.layers.replace("const double ccg_ms =", "if (true) { return false; }\n  const double ccg_ms =").replace(
                 "const double pbvh_start = BLI_time_now_seconds();",
                 "const double pbvh_start = BLI_time_now_seconds();\n  return false;"), self.rna),
-            (self.layers, self.rna.replace("if (!cover_face(face))", "if (false)")),
-            (self.layers, self.rna.replace("if (affected[face] && !cover_face(face))", "if (false)")),
+            (self.layers, self.rna.replace("BKE_subdiv_ccg_region_grid_footprint(", "unchecked(")),
+            (self.layers, self.rna.replace("if (!write_grids.contains(grid))", "if (false)")),
+            (self.layers, self.rna.replace("if (covered_grids[grid])", "if (false)")),
+            (self.layers, self.rna.replace("for (const int grid : write_grids)", "for (const int grid : payload_grids)")),
         ]
         for index, case in enumerate(cases):
             with self.subTest(case=index), self.assertRaises((AssertionError, IndexError)):

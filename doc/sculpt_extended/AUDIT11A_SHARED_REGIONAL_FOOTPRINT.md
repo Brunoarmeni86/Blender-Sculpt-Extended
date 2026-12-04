@@ -1,0 +1,2 @@
+# AUDIT11-A — Shared regional publication footprint
+Use the actual CCG seam destination helper in Weight/Visibility as already used by Shape Key. Keep sparse/dense evaluation selection, without expanding evaluated faces or allocating a second CCG. Validate direct payload inclusion, duplicate/missing PBVH coverage before publication. Source contracts reject missing helper, omitted payload check, duplicate coverage and restricted verification. Mask-channel isolation, lifetime, native parity and performance are still open. R4/E3 remain disabled; baseline preserved.

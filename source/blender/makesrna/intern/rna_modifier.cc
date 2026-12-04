@@ -841,6 +841,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 }  // namespace blender
 
 #ifdef RNA_RUNTIME
+#  include "BLI_set.hh"
 #  include "BKE_subdiv_ccg.hh"
 #  include "BKE_subdiv.hh"
 #  include "BKE_subdiv_eval.hh"
@@ -1833,25 +1834,29 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     return !force_evaluator_rebind;
   }
 
-  /* First validate PBVH coverage; after evaluation no failure should leave
-   * an untracked region without forcing the global fallback. */
-  BitVector<> affected_grids(ccg->grids_num, false);
-  if (sparse_region) {
-    for (const int face : affected_face_indices) {
-      for (const int grid : faces[face]) {
-        affected_grids[grid].set();
-      }
+  /* Reuse the actual CCG adjacency footprint, including seam destinations
+   * outside the evaluation faces. Do not expand the evaluated surface. */
+  IndexMaskMemory face_memory;
+  const IndexMask face_mask = sparse_region ?
+      IndexMask::from_indices(affected_face_indices.as_span(), face_memory) :
+      IndexMask::from_predicate(
+          IndexRange(mesh->faces_num),
+          face_memory,
+          [&](const int face) { return affected[face]; },
+          exec_mode::grain_size(64));
+  Set<int> write_grids;
+  if (!BKE_subdiv_ccg_region_grid_footprint(*ccg, face_mask, write_grids)) {
+    r_reason = "INVALID_WRITE_FOOTPRINT";
+    return false;
+  }
+  /* Direct delta writes the layer payload support before stitching. */
+  for (const int grid : payload_grids) {
+    if (!write_grids.contains(grid)) {
+      r_reason = "PAYLOAD_OUTSIDE_FOOTPRINT";
+      return false;
     }
   }
-  else {
-    for (const int face : faces.index_range()) {
-      if (affected[face]) {
-        for (const int grid : faces[face]) {
-          affected_grids[grid].set();
-        }
-      }
-    }
-  }
+
   const Span<bke::pbvh::GridsNode> nodes = pbvh->nodes<bke::pbvh::GridsNode>();
   IndexMaskMemory node_memory;
   const IndexMask changed_nodes = IndexMask::from_predicate(
@@ -1859,7 +1864,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       node_memory,
       [&](const int node_i) {
         for (const int grid : nodes[node_i].grids()) {
-          if (grid >= 0 && grid < affected_grids.size() && affected_grids[grid]) {
+          if (write_grids.contains(grid)) {
             return true;
           }
         }
@@ -1870,8 +1875,6 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason = "NO_PBVH_NODES";
     return false;
   }
-  /* Cover every grid in the region, including the seam/normal support ring,
-   * before either direct delta or a fresh regional evaluation can write. */
   BitVector<> covered_grids(ccg->grids_num, false);
   bool valid_nodes = true;
   changed_nodes.foreach_index([&](const int node_i) {
@@ -1880,47 +1883,26 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         valid_nodes = false;
         continue;
       }
-      covered_grids[grid].set();
+      if (write_grids.contains(grid)) {
+        if (covered_grids[grid]) {
+          valid_nodes = false;
+        }
+        covered_grids[grid].set();
+      }
     }
   });
   if (!valid_nodes) {
     r_reason = "INVALID_PBVH_GRID";
     return false;
   }
-  const auto cover_face = [&](const int face) {
-    for (const int grid : faces[face]) {
-      if (!covered_grids[grid]) {
-        return false;
-      }
-    }
-    return true;
-  };
-  if (sparse_region) {
-    for (const int face : affected_face_indices) {
-      if (!cover_face(face)) {
-        r_reason = "INCOMPLETE_PBVH_COVERAGE";
-        return false;
-      }
-    }
-  }
-  else {
-    for (const int face : faces.index_range()) {
-      if (affected[face] && !cover_face(face)) {
-        r_reason = "INCOMPLETE_PBVH_COVERAGE";
-        return false;
-      }
+  for (const int grid : write_grids) {
+    if (!covered_grids[grid]) {
+      r_reason = "INCOMPLETE_PBVH_COVERAGE";
+      return false;
     }
   }
   r_changed_nodes = int(changed_nodes.size());
 
-  IndexMaskMemory face_memory;
-  const IndexMask face_mask = sparse_region ?
-      IndexMask::from_indices(affected_face_indices.as_span(), face_memory) :
-      IndexMask::from_predicate(
-          IndexRange(mesh->faces_num),
-          face_memory,
-          [&](const int face) { return affected[face]; },
-          exec_mode::grain_size(64));
   if (rna_multires_visible_trace_enabled()) {
     std::printf("[LAYER_REGION_V01] mode=%s faces=%d support=%d affected=%d nodes=%d prep_ms=%.3f\n",
                 sparse_region ? "SPARSE" : "LEGACY", mesh->faces_num,
