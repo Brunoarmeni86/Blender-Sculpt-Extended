@@ -927,10 +927,21 @@ def main():
                     fault = "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04"
                     if os.environ.get(fault) not in (None, "", "0"):
                         raise RuntimeError("Unexpected prearmed refusal")
+                    def refuse_layer_delete():
+                        try:
+                            result = bpy.ops.sculpt.multires_layer_delete("EXEC_DEFAULT")
+                        except RuntimeError as exc:
+                            if "pending sculpt data retained" not in str(exc):
+                                raise
+                        else:
+                            if result != {"CANCELLED"}:
+                                raise RuntimeError("E2 Layer Delete was not refused")
+
                     for label, change in (
                             ("weight", lambda: setattr(layer, "strength", old[2]*0.5)),
                             ("visibility", lambda: setattr(layer, "visible", not old[3])),
-                            ("level", lambda: setattr(mod, "sculpt_levels", 0))):
+                            ("level", lambda: setattr(mod, "sculpt_levels", 0)),
+                            ("delete", refuse_layer_delete)):
                         print("AUDIT09_E2_BEGIN", label, flush=True)
                         os.environ[fault] = "1"
                         try:
@@ -958,7 +969,7 @@ def main():
                     # require pending=1 before/after each refusal and zero after retry.
                     (out/"audit09_e2.json").write_text(json.dumps({
                         "result": "CAPTURED", "build_hash": bpy.app.build_hash.decode("ascii"),
-                        "cases": ["weight", "visibility", "level"],
+                        "cases": ["weight", "visibility", "level", "delete"],
                         "metadata_unchanged": True, "view_unchanged": True,
                         "retry_surface_unchanged": True, "production_authority": False
                     }, indent=2), encoding="utf-8")

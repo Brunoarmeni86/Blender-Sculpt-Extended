@@ -11,7 +11,7 @@ import re
 import sys
 import unittest
 
-CASES = ("weight", "visibility", "level")
+CASES = ("weight", "visibility", "level", "delete")
 MASK_LABELS = ("e2_mask_before", "e2_mask_after")
 LABELS = ("e2_clean", "e2_dirty") + tuple("e2_refused_"+s for s in CASES) + ("e2_retry",)
 FIELDS = ("object", "modifier", "sculpt", "top", "verts", "corners", "native_available",
@@ -169,6 +169,7 @@ class Tests(unittest.TestCase):
     def test_missing_duplicate_and_unexercised(self):
         log,cap=self.fixture()
         for bad in (log.replace("AUDIT09_E2_END weight",""),
+                    log.replace("AUDIT09_E2_END delete",""),
                     log.replace("pending_retained=1","pending_retained=0"),
                     log+"\nAUDIT09_E2_CAPTURE_COMPLETE",
                     log.replace('"pending_coords": 1','"pending_coords": 0'),
