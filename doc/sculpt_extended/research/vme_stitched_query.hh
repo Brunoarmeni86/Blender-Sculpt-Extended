@@ -5,6 +5,8 @@
  * Topology and raw evaluator must be immutable for the entire request. */
 #include "vme_raw_query.hh"
 #include <memory_resource>
+#include <atomic>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -52,9 +54,34 @@ class StitchTopology {
 };
 struct Surface { Vec3 position,normal; float mask; };
 static_assert(sizeof(Surface)==28,"expected seven floats");
+/* One quota shared by all concurrent request-local PMR resources.
+ * Actual requested allocation bytes are charged, including rehash overlap.
+ * Shared ownership keeps the counter alive until the last resource dies. */
+class ScratchQuota {
+  const U64 limit_;
+  std::atomic<U64> live_{0},peak_{0};
+ public:
+  explicit ScratchQuota(U64 limit):limit_(limit){}
+  ScratchQuota(const ScratchQuota &)=delete;
+  ScratchQuota &operator=(const ScratchQuota &)=delete;
+  bool charge(U64 bytes){
+    U64 old=live_.load(std::memory_order_relaxed);
+    do {
+      if(bytes>limit_-old)return false;
+    }while(!live_.compare_exchange_weak(old,old+bytes,std::memory_order_relaxed));
+    U64 next=old+bytes,high=peak_.load(std::memory_order_relaxed);
+    while(high<next && !peak_.compare_exchange_weak(high,next,std::memory_order_relaxed)){}
+    return true;
+  }
+  void release(U64 bytes) noexcept {live_.fetch_sub(bytes,std::memory_order_relaxed);}
+  U64 live()const{return live_.load(std::memory_order_relaxed);}
+  U64 peak()const{return peak_.load(std::memory_order_relaxed);}
+  U64 limit()const{return limit_;}
+};
 struct StitchBudget {
   U64 max_raw_calls,max_cache_entries,max_output_bytes;
   U64 max_scratch_bytes=8*1024*1024;
+  std::shared_ptr<ScratchQuota> shared_scratch{};
 };
 struct StitchResult {
   Status status; U64 raw_calls,cache_entries; std::vector<Surface> values;
@@ -66,20 +93,25 @@ class ScratchLimit final : public std::bad_alloc {};
 // object stack, output vector, native callback or topology descriptors.
 class ScratchResource final : public std::pmr::memory_resource {
   U64 limit_,live_=0,peak_=0;
+  std::shared_ptr<ScratchQuota> shared_;
   void *do_allocate(std::size_t bytes,std::size_t alignment) override {
-    if(bytes>limit_-live_)throw ScratchLimit{};
-    void *p=std::pmr::new_delete_resource()->allocate(bytes,alignment);
+    if(bytes>limit_-live_ || (shared_ && !shared_->charge(bytes)))throw ScratchLimit{};
+    void *p;
+    try {p=std::pmr::new_delete_resource()->allocate(bytes,alignment);}
+    catch(...){if(shared_)shared_->release(bytes);throw;}
     live_+=bytes;peak_=std::max(peak_,live_);return p;
   }
   void do_deallocate(void *p,std::size_t bytes,std::size_t alignment) override {
     std::pmr::new_delete_resource()->deallocate(p,bytes,alignment);
     live_-=bytes;
+    if(shared_)shared_->release(bytes);
   }
   bool do_is_equal(const std::pmr::memory_resource &other)const noexcept override {
     return this==&other;
   }
  public:
-  explicit ScratchResource(U64 limit):limit_(limit){}
+  explicit ScratchResource(U64 limit,std::shared_ptr<ScratchQuota> shared={})
+      :limit_(limit),shared_(std::move(shared)){}
   U64 peak()const{return peak_;}
   U64 live()const{return live_;}
 };
@@ -217,7 +249,7 @@ class StitchRequest {
   StitchRequest(const Layout &l,const FaceMap &m,const StitchTopology &t,
                 Binding binding,StitchBudget budget,Source &source,QuadNormal &normal,Cancel &cancel)
       :l_(l),m_(m),t_(t),binding_(binding),budget_(budget),source_(source),normal_(normal),cancel_(cancel),
-       scratch_(budget.max_scratch_bytes),raw_(&scratch_),cells_(&scratch_),base_(&scratch_) {}
+       scratch_(budget.max_scratch_bytes,budget.shared_scratch),raw_(&scratch_),cells_(&scratch_),base_(&scratch_) {}
   U64 calls() const {return calls_;}
   U64 scratch_peak()const{return scratch_.peak();}
   U64 entries() const {return U64(raw_.size())+cells_.size()+base_.size();}
