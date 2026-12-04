@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Disposable UI-native Shape Key experiment. Never save the input."""
 import bpy
+from mathutils import Vector
 import hashlib
 import json
 import os
@@ -57,7 +58,7 @@ def extended(out):
     reject("vertex_group",lambda:setattr(key(),"vertex_group","AUDIT11_UNKNOWN"),lambda:key().vertex_group)
     reject("relative_mode",lambda:setattr(ob().data.shape_keys,"use_relative",False),
            lambda:ob().data.shape_keys.use_relative)
-    reject("point",lambda:setattr(key().data[0],"co",key().data[0].co+(1.0,0.0,0.0)),
+    reject("point",lambda:setattr(key().data[0],"co",key().data[0].co+Vector((1.0,0.0,0.0))),
            lambda:tuple(key().data[0].co))
     require(snap("ext_refused")==original,"Secondary refusal changed channels")
     # Use native Sculpt Undo nodes; require a nontrivial mask edit and roundtrip.
@@ -261,10 +262,16 @@ def run():
             window=bpy.context.window
             area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
             region=next(r for r in area.regions if r.type=="WINDOW")
-            with bpy.context.temp_override(window=window,area=area,region=region):
-                extension=extended(out)
-            (out/"extended.json").write_text(json.dumps(extension,indent=2,allow_nan=False),encoding="utf-8")
-            print("AUDIT11_EXTENDED_COMPLETE",flush=True)
+            try:
+                with bpy.context.temp_override(window=window,area=area,region=region):
+                    extension=extended(out)
+                (out/"extended.json").write_text(json.dumps(extension,indent=2,allow_nan=False),encoding="utf-8")
+                print("AUDIT11_EXTENDED_COMPLETE",flush=True)
+            except Exception:
+                # A failed extension must not erase a completed scalar matrix.
+                failure=dict(result="FAIL_EXTENDED",error=traceback.format_exc())
+                (out/"extended.json").write_text(json.dumps(failure,indent=2),encoding="utf-8")
+                traceback.print_exc()
         bpy.ops.wm.quit_blender()
     except Exception:
         traceback.print_exc()

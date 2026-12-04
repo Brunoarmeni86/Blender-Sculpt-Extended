@@ -2197,6 +2197,9 @@ void SculptSession::multires_bind_ccg_view(SubdivCCG *next)
        * or wait for the worker on the current thread. */
       native_batch_record("CCG_BIND_DURING_BATCH", false);
     }
+    else if (probe && this->multires_mutation_probe.exclusive_active()) {
+      native_batch_record("CCG_BIND_DURING_EXCLUSIVE", false);
+    }
   }
   if (probe) {
     this->multires_ccg_lifetime.bind(next, next ? &next->sculpt_lifetime_witness : nullptr);

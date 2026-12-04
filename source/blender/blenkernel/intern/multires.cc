@@ -5774,7 +5774,9 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
         return multires_shape_key_view_witness_valid(object) &&
                multires_force_sculpt_rebuild_impl(&object);
       });
-  native_batch_record("SHAPEKEY_TRANSACTION", outcome == Outcome::Refused);
+  if (native_batch_probe_enabled()) {
+    native_batch_record("SHAPEKEY_TRANSACTION", outcome == Outcome::Refused);
+  }
   return outcome;
 }
 

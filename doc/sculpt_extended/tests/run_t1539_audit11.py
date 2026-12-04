@@ -82,6 +82,22 @@ def evidence(case,log):
     missing=[k for k in wanted if not tokens[k]]
     if case=="GLOBAL" and local: missing.append("unexpected local route")
     return dict(counts=tokens,missing=missing)
+def check_lifetime_trace(path):
+    lines=path.read_text(encoding="utf-8").splitlines()
+    require(bool(lines) and lines[-1].startswith("END,"),"missing native lifetime footer")
+    require(lines[-1]=="END,"+str(len(lines)-1),"lifetime count mismatch")
+    phases=[]
+    for i,line in enumerate(lines[:-1],1):
+        fields=line.split(",")
+        require(len(fields)==5 and fields[0]=="D4" and fields[1]==str(i)
+                and fields[3] in ("0","1") and fields[4]=="0","invalid native lifetime record")
+        phases.append(fields[2])
+    require(not any(p in phases for p in ("CCG_BIND_DURING_BATCH","EVICT_DURING_BATCH",
+        "CCG_BIND_DURING_EXCLUSIVE","EVICT_DURING_EXCLUSIVE","PBVH_CCG_BINDING_MISMATCH",
+        "SHAPEKEY_PBVH_WITNESS_INVALID")),"native lifetime conflict")
+    require("SHAPEKEY_TRANSACTION" in phases,"no Shape Key transaction evidence")
+    return len(phases)
+
 def validate_extended(root,statuses):
     result={}
     baseline=None
@@ -118,6 +134,7 @@ def validate(root):
             require(statuses.get(case)==0,"native process did not exit successfully")
             native=json.loads((d/"native.json").read_text(encoding="utf-8"))
             log=(d/"stdout.log").read_text(encoding="utf-8",errors="strict")
+            lifetime_records=check_lifetime_trace(d/"native_batch.jsonl")
             require(native["result"]=="COMPLETE_NATIVE" and native["refusal"] and
                     log.count("AUDIT11_NATIVE_COMPLETE")==1,"incomplete native run")
             f=fingerprints(log)
@@ -142,6 +159,7 @@ def validate(root):
             steady=[s for s in steps if s["label"] in ("s3","s4","s5","s6")]
             results[case]=dict(result="PASS_DIAGNOSTIC" if not diff and not coverage["missing"] else
                 "MISMATCH" if diff else "NOT_EXERCISED",diff=diff,coverage=coverage,
+                lifetime_records=lifetime_records,
                 median_setter_ms=statistics.median(s["setter_ms"] for s in steady),
                 median_total_ms=statistics.median(s["total_ms"] for s in steady))
         except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -205,7 +223,9 @@ def run(args):
             statuses[case]="TIMEOUT"
         except OSError as exc:
             statuses[case]="LAUNCH_ERROR: "+str(exc)
-        if case in ("GLOBAL","ALL_VERIFY") and statuses[case]==0 and (d/"extended.blend").is_file():
+        if (case in ("GLOBAL","ALL_VERIFY") and statuses[case]==0 and
+                (d/"extended.blend").is_file() and (d/"extended.json").is_file() and
+                json.loads((d/"extended.json").read_text(encoding="utf-8")).get("result")=="PASS_EXTENDED_LIVE"):
             check()
             reopen_env=dict(env,T1539_AUDIT11_REOPEN="1")
             reopen_env["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"reopen_native_batch.jsonl")
@@ -228,6 +248,17 @@ def run(args):
     print(report["result"])
     return 0 if report["result"]=="PASS_DIAGNOSTIC_MATRIX" else 1
 class Tests(unittest.TestCase):
+    def test_lifetime_trace(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"trace"
+            path.write_text("D4,1,SHAPEKEY_TRANSACTION,0,0\nEND,1\n",encoding="utf-8")
+            self.assertEqual(check_lifetime_trace(path),1)
+            for bad in ("D4,1,SHAPEKEY_TRANSACTION,0,0\n",
+                        "D4,1,EVICT_DURING_EXCLUSIVE,0,0\nEND,1\n",
+                        "D4,2,SHAPEKEY_TRANSACTION,0,0\nEND,1\n"):
+                path.write_text(bad,encoding="utf-8")
+                with self.assertRaises(ValueError): check_lifetime_trace(path)
     def test_routes(self):
         self.assertTrue(evidence("ALL","")["missing"])
         self.assertEqual(evidence("GLOBAL","[SHAPEKEY_LOCAL]")["missing"],["unexpected local route"])

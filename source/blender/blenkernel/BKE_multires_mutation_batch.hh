@@ -210,6 +210,14 @@ class MutationBatchGate {
     return state_->mode == Mode::Batch;
   }
 
+  /* Diagnostic only: a separate observation of exclusive writer activity.
+   * Keep batch_active() semantics unchanged for the existing brush traces. */
+  bool exclusive_active() const
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Exclusive;
+  }
+
   Batch try_begin(const MutationBinding &expected)
   {
     std::lock_guard<std::mutex> lock(state_->mutex);

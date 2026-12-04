@@ -1162,6 +1162,9 @@ void mesh_data_update(Depsgraph &depsgraph,
     if (ss && ss->multires_mutation_probe.batch_active()) {
       multires_journal::native_batch_record("EVICT_DURING_BATCH", false);
     }
+    else if (ss && ss->multires_mutation_probe.exclusive_active()) {
+      multires_journal::native_batch_record("EVICT_DURING_EXCLUSIVE", false);
+    }
   }
   BKE_object_free_derived_caches(&ob);
   if (active_depsgraph) {

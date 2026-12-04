@@ -210,7 +210,7 @@ int main()
     worker = {};
     check(!g.batch_active());
     UnboundNativeBoundary boundary(&g);
-    check(bool(boundary) && !g.batch_active());
+    check(bool(boundary) && !g.batch_active() && g.exclusive_active());
   }
   if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
     for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {

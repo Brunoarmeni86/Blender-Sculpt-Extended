@@ -114,6 +114,9 @@ jobs:
           $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t153_audit04.ps1').Path
           $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; exit 1 }
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t1539_audit11_full.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; exit 1 }
           & 'doc/sculpt_extended/tests/validate_t1539_audit08.ps1' -SelfTest
           Write-Host 'AUDIT04_POWERSHELL_PARSE_PASS'
       - name: Inventory actual checked-out writer and boundary candidates
