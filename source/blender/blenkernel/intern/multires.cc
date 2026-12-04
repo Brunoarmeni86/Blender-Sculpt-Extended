@@ -76,6 +76,7 @@
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
+#include "BKE_multires_recovery_sidecar.hh"
 #include "BKE_multires_sparse_coverage.hh"
 #include "BLI_implicit_sharing.hh"
 #include <array>
@@ -4215,6 +4216,45 @@ static bool t1534_verify_reference(Mesh &mesh, MultiresModifierData &mmd,
 /* Recovery evidence is separate from view/session lifetime. First fatal
  * record retains at most two bounded regional arrays until process exit. */
 static bke::multires_journal::PublicationRecoveryEvidenceStore multires_recovery_evidence;
+static bke::multires_journal::PublicationRecoveryRegistry multires_recovery_registry;
+
+/* Partial provenance, captured before the first displacement store.
+ * Coarse geometry and a subset of evaluator settings only; no protected
+ * domain proof and no complete evaluator recipe. */
+static void multires_recovery_provenance(
+    const SubdivCCG::SculptRegionPublication &p,
+    const MultiresModifierData &mmd,
+    bke::multires_journal::RecoveryEvidenceIdentity &id)
+{
+  using bke::multires_journal::RecoveryDigest;
+  RecoveryDigest coarse, settings;
+  coarse.u64(p.coarse_positions.size());
+  for (const float3 &v : p.coarse_positions) {
+    for (int a = 0; a < 3; ++a) coarse.f32(v[a]);
+  }
+  coarse.u64(p.coarse_edges.size());
+  for (const int2 &e : p.coarse_edges) {
+    coarse.u64(uint64_t(e[0]));
+    coarse.u64(uint64_t(e[1]));
+  }
+  for (const auto *array : {&p.corner_edges, &p.corner_verts, &p.face_offsets}) {
+    coarse.u64(array->size());
+    for (const int v : *array) coarse.u64(uint64_t(v));
+  }
+  for (const int v : {int(mmd.lvl), int(mmd.sculptlvl), int(mmd.renderlvl), int(mmd.totlvl),
+                      int(mmd.flags), int(mmd.quality), int(mmd.uv_smooth), int(mmd.boundary_smooth),
+                      mmd.sculpt_displacement_enabled, mmd.sculpt_displacement_mapping,
+                      mmd.sculpt_shrinkwrap_enabled, mmd.sculpt_layer_recording}) {
+    settings.u64(uint64_t(v));
+  }
+  settings.f32(mmd.sculpt_displacement_strength);
+  settings.f32(mmd.sculpt_displacement_midlevel);
+  settings.f32(mmd.sculpt_shrinkwrap_strength);
+  settings.f32(mmd.sculpt_shrinkwrap_offset);
+  id.coarse_digest = coarse.value();
+  id.settings_digest = settings.value();
+  id.proof_flags = 3; /* coarse hash and partial settings hash; NOT exact proof. */
+}
 
 struct T1534Decision {
   bool committed = false, fatal = false, oracle = false, evaluator_rebound = false;
@@ -4342,8 +4382,14 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
     return dst[g].level == ccg.level && dst[g].totdisp == ccg.grid_area ? dst[g].disps : nullptr;
   };
   const char *fault_env = BLI_getenv("BLENDER_MULTIRES_PUBLICATION_FAULT_T1538");
+  const char *surface_audit = BLI_getenv("BLENDER_MULTIRES_SURFACE_AUDIT03");
+  const char *fatal_fixture = BLI_getenv("BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539");
+  const bool inject_fatal = extended && mode == T1534Mode::Verify &&
+                            surface_audit && std::strcmp(surface_audit, "1") == 0 &&
+                            fatal_fixture && std::strcmp(fatal_fixture, "1") == 0 &&
+                            fault_env && std::strcmp(fault_env, "after_restore_verify") == 0;
   const bool inject_rebind = extended && mode == T1534Mode::Verify && fault_env &&
-                            std::strcmp(fault_env, "after_install") == 0;
+                            (std::strcmp(fault_env, "after_install") == 0 || inject_fatal);
   bool installed = false;
   const auto binding_valid = [&]() {
     return ss.subdiv_ccg == &ccg && ccg.subdiv == subdiv &&
@@ -4353,9 +4399,13 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   };
   /* Capture scalar provenance before publication: never consult an old
    * publication record merely to build recovery evidence after failure. */
-  const RecoveryEvidenceIdentity recovery_identity{
+  RecoveryEvidenceIdentity recovery_identity{
       object.id.session_uid, mesh.id.session_uid, owner, view, p->window,
       mmd.modifier.persistent_uid, layer.version, writable.version};
+  const char *recovery_dir = BLI_getenv("BLENDER_MULTIRES_RECOVERY_DIR_T1539");
+  if (recovery_dir && recovery_dir[0]) {
+    multires_recovery_provenance(*p, mmd, recovery_identity);
+  }
   const auto result = extended ?
       tx.commit_with_publication(
           resolve,
@@ -4375,7 +4425,16 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
               subdiv->displacement_evaluator = previous_evaluator;
               installed = false;
             }
-            return subdiv->displacement_evaluator == previous_evaluator && binding_valid();
+            const bool restored = subdiv->displacement_evaluator == previous_evaluator &&
+                                  binding_valid();
+            /* Fixture only: synthesize an unverified postcondition AFTER
+             * byte restoration and actual evaluator restoration. */
+            if (inject_fatal && restored) {
+              std::printf("[T1539_RECOVERY_FIXTURE] postcondition_refused=1 authority=0\n");
+              std::fflush(stdout);
+              return false;
+            }
+            return restored;
           },
           mode == T1534Mode::Rollback) :
       tx.commit(resolve, mode == T1534Mode::Rollback);
@@ -4399,6 +4458,9 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
   }
   out.copy_ms = (BLI_time_now_seconds() - start) * 1000.0;
   if (result == RegionCommitResult::Fatal) {
+    /* Quarantine BEFORE evidence I/O; no serialization retry in between. */
+    multires_recovery_registry.require_recovery(recovery_identity.mesh_uid);
+    ss.multires_publication_recovery.require_recovery();
     auto evidence = tx.take_fatal_evidence();
     const uint64_t bytes = evidence.payload_bytes();
     const size_t count = evidence.grids.size();
@@ -4407,6 +4469,19 @@ static T1534Decision t1534_publish(Mesh &mesh, Object &object, MultiresModifierD
                 int(retained), static_cast<unsigned long long>(count),
                 static_cast<unsigned long long>(bytes));
     std::fflush(stdout);
+    if (retained && recovery_dir && recovery_dir[0]) {
+      bool exported = false;
+      try {
+        multires_recovery_evidence.inspect([&](const auto &identity, const auto &snapshot) {
+          exported = write_recovery_sidecar(std::filesystem::u8path(recovery_dir), identity, snapshot);
+        });
+      }
+      catch (...) {
+        /* Evidence failure must not clear quarantine or enable fallback. */
+      }
+      std::printf("[T1539_RECOVERY_SIDECAR] exported=%d authority=0\n", int(exported));
+      std::fflush(stdout);
+    }
     out.fatal = true;
     out.reason = "rollback_failed";
     return out;
@@ -4446,10 +4521,7 @@ static bke::multires_journal::MutationBatchGate *multires_native_boundary_gate(O
 /* This is a stale-borrow diagnostic, not a check/use lifetime guarantee.
  * Never dereference the borrowed pointer just to validate the witness.
  * The session itself still has to be alive under native caller ownership. */
-/* Process-owned registry survives SculptSession/CCG/PBVH replacement.
- * No allocation or ID pointer is stored on the fatal path. */
-static bke::multires_journal::PublicationRecoveryRegistry multires_recovery_registry;
-
+/* Process-owned registry survives SculptSession/CCG/PBVH replacement. */
 bool multires_publication_recovery_required(const Mesh &mesh)
 {
   return multires_recovery_registry.required(mesh.id.session_uid);
@@ -4807,8 +4879,6 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       /* Never authorize a later full fallback merely because the regional
        * route/diagnostics were disabled or the evaluated view was replaced.
        * Keep pending footprint and diagnostic evidence untouched. */
-      multires_recovery_registry.require_recovery(mesh->id.session_uid);
-      ss.multires_publication_recovery.require_recovery();
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Multires rollback failed; recovery required, do not overwrite saved file");
       std::printf("[T1534_ROUTE] result=FATAL reason=%s\n", decision.reason);

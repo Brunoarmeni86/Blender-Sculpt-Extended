@@ -90,6 +90,7 @@ struct RecoveryEvidenceIdentity {
   uint64_t object_uid = 0, mesh_uid = 0, owner_epoch = 0, view_epoch = 0, window = 0;
   int modifier_uid = 0;
   int64_t storage_revision_before = 0, storage_revision_acquired = 0;
+  uint64_t coarse_digest = 0, settings_digest = 0, proof_flags = 0;
 };
 
 class PublicationRecoveryEvidenceStore {

@@ -53,6 +53,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
           /tmp/publication
+      - name: Recovery evidence sidecar writer
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_recovery_sidecar_test.cc -o /tmp/recovery_sidecar
+          /tmp/recovery_sidecar /tmp/t1539-recovery-test
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -60,6 +64,8 @@ jobs:
         run: |
           python -m pip install numpy==2.2.6
           python doc/sculpt_extended/tests/audit03_surface_compare.py --self-test
+          python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py --self-test
+          python doc/sculpt_extended/tests/validate_t1539_recovery_sidecar.py /tmp/t1539-recovery-test/evidence.bser
           python doc/sculpt_extended/tests/validate_t1539_d4_filter_trace.py --self-test
           python doc/sculpt_extended/tests/validate_t1534_t1537_campaign.py --self-test
           python doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py --self-test
