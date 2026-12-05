@@ -128,4 +128,18 @@ class Contract(unittest.TestCase):
         self.assertIn("if (new_grid.disps) {\n            for (int axis",src)
         self.assertIn("BLI_BITMAP_SET(new_grid.hidden",src)
         self.assertLess(src.index("grid.totdisp != old_side * old_side"),src.index("MDisps new_grid{}"))
+    def test_subdivision_color_preflight_and_no_downsample(self):
+        src=read("intern/multires_sculpt_layers.cc")
+        body=src.split("bool resample_all(",1)[1].split("\n}\n",1)[0]
+        self.assertLess(body.index("!polypaint_resample_validate(mmd, grids_num)"),
+                        body.index("MDisps new_grid{}"))
+        self.assertIn("mmd.sculpt_color_level < new_level",body)
+        self.assertIn("polypaint_resample_prevalidated(mmd, new_level)",body)
+        self.assertNotIn("polypaint_resample(mmd, new_level)",body)
+        validate=src.split("static bool polypaint_resample_validate(",1)[1].split(
+            "static void polypaint_resample_prevalidated(",1)[0]
+        self.assertIn("MEM_allocN_len(grid.colors)",validate)
+        apply=src.split("static void polypaint_resample_prevalidated(",1)[1].split(
+            "bool polypaint_resample(",1)[0]
+        self.assertNotIn("return false",apply)
 if __name__ == "__main__": unittest.main()

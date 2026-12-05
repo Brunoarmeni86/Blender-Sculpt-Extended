@@ -108,4 +108,41 @@ TEST_F(MultiresCustomDataTest, sparse_layer_resample_preserves_independent_paylo
   }
   multires_layers::clear(mmd);
 }
+TEST_F(MultiresCustomDataTest, layer_color_resample_has_no_late_descriptor_refusal)
+{
+  MultiresModifierData mmd{};
+  auto *layer=MEM_new<MultiresSculptLayer>("test layer color transaction");
+  BLI_addtail(&mmd.sculpt_layers,layer);
+  layer->level=2;
+  layer->grids_num=2;
+  layer->disps=MEM_new_array_zeroed<MDisps>(2,"test layer directory");
+  for(int i=0;i<2;++i) {
+    layer->disps[i].level=2;
+    layer->disps[i].totdisp=9;
+  }
+  layer->disps[0].disps=MEM_new_array_zeroed<float[3]>(9,"test layer samples");
+  layer->disps[0].disps[4][1]=.375f;
+  auto *old=layer->disps[0].disps;
+  ASSERT_TRUE(multires_layers::polypaint_ensure(mmd,4,2));
+  auto &color=mmd.sculpt_color_grids[1];
+  color.colors=MEM_new_array_zeroed<float[4]>(81,"test finer color samples");
+  color.level=4;
+  color.totcolor=80;  // malformed final color grid
+  color.colors[40][2]=.625f;
+  auto *old_color=color.colors;
+  EXPECT_FALSE(multires_layers::resample_all(mmd,3,2));
+  EXPECT_EQ(layer->level,2);
+  EXPECT_EQ(layer->disps[0].disps,old);
+  EXPECT_EQ(layer->disps[0].disps[4][1],.375f);
+  EXPECT_EQ(mmd.sculpt_color_level,4);
+  EXPECT_EQ(color.colors,old_color);
+  color.totcolor=81;
+  EXPECT_TRUE(multires_layers::resample_all(mmd,3,2));
+  EXPECT_EQ(layer->level,3);
+  EXPECT_EQ(mmd.sculpt_color_level,4);
+  EXPECT_EQ(color.colors,old_color);
+  EXPECT_EQ(color.totcolor,81);
+  EXPECT_EQ(color.colors[40][2],.625f);
+  multires_layers::clear(mmd);
+}
 }  // namespace blender::bke::tests

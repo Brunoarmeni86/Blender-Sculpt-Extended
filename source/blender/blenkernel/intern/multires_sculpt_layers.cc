@@ -1480,28 +1480,39 @@ bool polypaint_grid_discard(MultiresModifierData &mmd, const int corner)
   return true;
 }
 
-bool polypaint_resample(MultiresModifierData &mmd, const int new_level)
+static bool polypaint_resample_validate(const MultiresModifierData &mmd, const int grids_num)
 {
-  if (!mmd.sculpt_color_grids || new_level < 1 || new_level > 13 ||
-      mmd.sculpt_color_level < 1 || mmd.sculpt_color_level > 13)
+  if (!mmd.sculpt_color_grids || grids_num <= 0 ||
+      mmd.sculpt_color_grids_num != grids_num ||
+      mmd.sculpt_color_level < 1 || mmd.sculpt_color_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_color_grids) < size_t(grids_num) * sizeof(MultiresColorGrid))
   {
     return false;
   }
-  if (new_level == mmd.sculpt_color_level) {
-    return true;
-  }
   const int old_side = subdiv::grid_size_from_level(mmd.sculpt_color_level);
-  const int new_side = subdiv::grid_size_from_level(new_level);
   /* Preflight all grids before changing any: invalid metadata would otherwise
    * read past the source and partially corrupt the persistent color master. */
   for (int corner = 0; corner < mmd.sculpt_color_grids_num; corner++) {
     const MultiresColorGrid &grid = mmd.sculpt_color_grids[corner];
     if (grid.colors && (grid.level != mmd.sculpt_color_level ||
-                        grid.totcolor != old_side * old_side))
+                        grid.totcolor != old_side * old_side ||
+                        MEM_allocN_len(grid.colors) < size_t(old_side) * old_side * sizeof(float[4])))
     {
       return false;
     }
   }
+  return true;
+}
+
+/* Requires a validated master and valid target level at a synchronous
+ * mutation boundary. No recoverable failure after the first write. */
+static void polypaint_resample_prevalidated(MultiresModifierData &mmd, const int new_level)
+{
+  if (new_level == mmd.sculpt_color_level) {
+    return;
+  }
+  const int old_side = subdiv::grid_size_from_level(mmd.sculpt_color_level);
+  const int new_side = subdiv::grid_size_from_level(new_level);
   for (int corner = 0; corner < mmd.sculpt_color_grids_num; corner++) {
     MultiresColorGrid &grid = mmd.sculpt_color_grids[corner];
     if (!grid.colors) {
@@ -1532,6 +1543,15 @@ bool polypaint_resample(MultiresModifierData &mmd, const int new_level)
     grid.level = new_level;
   }
   mmd.sculpt_color_level = new_level;
+}
+
+bool polypaint_resample(MultiresModifierData &mmd, const int new_level)
+{
+  if (new_level < 1 || new_level > 13 ||
+      !polypaint_resample_validate(mmd, mmd.sculpt_color_grids_num)) {
+    return false;
+  }
+  polypaint_resample_prevalidated(mmd, new_level);
   return true;
 }
 
@@ -2263,17 +2283,28 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
   if (new_level <= 0 || new_level > 13 || grids_num <= 0) {
     return false;
   }
+  /* Color resolution is independent: never downsample a retained finer
+   * master as a side effect of geometric subdivision. Decide the route once
+   * and validate every participating domain before touching any payload. */
+  if (mmd.sculpt_color_grids &&
+      !polypaint_resample_validate(mmd, grids_num)) {
+    return false;
+  }
+  const bool promote_color = !polypaint_lazy_master_enabled() &&
+                             mmd.sculpt_color_grids && mmd.sculpt_color_level < new_level;
   const int new_side = subdiv::grid_size_from_level(new_level);
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (layer.level <= 0 || layer.level >= new_level || layer.grids_num != grids_num ||
-        !layer.disps)
+        !layer.disps || MEM_allocN_len(layer.disps) < size_t(grids_num) * sizeof(MDisps))
     {
       return false;
     }
     const int old_side = subdiv::grid_size_from_level(layer.level);
     for (int corner = 0; corner < grids_num; corner++) {
       const MDisps &grid = layer.disps[corner];
-      if (grid.level != layer.level || grid.totdisp != old_side * old_side) {
+      if (grid.level != layer.level || grid.totdisp != old_side * old_side ||
+          (grid.disps && MEM_allocN_len(grid.disps) < size_t(grid.totdisp) * sizeof(float[3])) ||
+          (grid.hidden && MEM_allocN_len(grid.hidden) < size_t((grid.totdisp + 31) / 32) * sizeof(BLI_bitmap))) {
         return false;
       }
       /* A null layer payload is an exact implicit zero grid. The bitmap,
@@ -2372,8 +2403,10 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
     layer.grids_num = grids_num;
   }
   const double layer_end = profile ? BLI_time_now_seconds() : 0.0;
-  const bool result = polypaint_lazy_master_enabled() || !mmd.sculpt_color_grids ||
-                      polypaint_resample(mmd, new_level);
+  if (promote_color) {
+    polypaint_resample_prevalidated(mmd, new_level);
+  }
+  const bool result = true;
   if (profile) {
     const double end = BLI_time_now_seconds();
     if (FILE *log = std::fopen(profile_path, "a")) {
