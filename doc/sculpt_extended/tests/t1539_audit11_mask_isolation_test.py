@@ -117,6 +117,22 @@ class Contract(unittest.TestCase):
                        "ALL_WITHOUT_INDEX","ALL_WITHOUT_INDEX_VERIFY","mask_input_timeline.txt"):
             self.assertIn(marker,runner)
 
+    def test_a10_publication_tag_probe_is_scoped(self):
+        undo=(ROOT / "editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        probe=undo.split("/* AUDIT17-A10:",1)[1].split(
+            'if (const char *audit = std::getenv("BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS");',1)[0]
+        self.assertIn('std::getenv("T1539_AUDIT11_FIXTURE")',probe)
+        self.assertIn('fixture && STREQ(fixture, "1") && sync_probe',probe)
+        self.assertIn('DEG_id_tag_update(&master.id, ID_RECALC_SYNC_TO_EVAL);',probe)
+        self.assertIn('DEG_id_tag_update(&master.id, ID_RECALC_GEOMETRY);',probe)
+        self.assertNotIn("DEG_evaluate",probe)
+        self.assertNotIn("BKE_sculpt_update_object",probe)
+        runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
+        self.assertIn('"ALL_WITHOUT_INDEX":(4,5)',runner)
+        self.assertIn('routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes)',runner)
+        self.assertIn('"mask_publish_sync_validation.json"',runner)
+        self.assertIn('result="REVIEW_REQUIRED",routes=checks,production_authority=False',runner)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
