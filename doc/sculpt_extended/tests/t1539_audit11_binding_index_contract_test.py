@@ -243,4 +243,20 @@ class Contract(unittest.TestCase):
         self.assertLess(body.index("apply_fine_mask_delta("),
                         body.index("if (!mask.data || mask.level != level)"))
         self.assertNotIn("const bool apply_delta",body)
+    def test_clean_mask_no_reshape_cow_or_promotion(self):
+        util=read("intern/multires_reshape_util.cc")
+        ccg=util.split("bool multires_reshape_context_create_from_ccg(",1)[1].split(
+            "bool multires_reshape_context_create_from_ccg_evaluation(",1)[0]
+        self.assertLess(ccg.index("preserve_paint_mask = !subdiv_ccg->dirty.masks"),
+                        ccg.index("context_init_common("))
+        pointers=util.split("static void context_init_grid_pointers(",1)[1].split(
+            "static void context_init_common(",1)[0]
+        self.assertLess(pointers.index("if (!reshape_context->preserve_paint_mask)"),
+                        pointers.index("CD_GRID_PAINT_MASK"))
+        reshape=read("intern/multires_reshape.cc").split(
+            "bool multiresModifier_reshapeFromCCG(",1)[1].split(
+            "void multiresModifier_subdivide(",1)[0]
+        self.assertNotIn("preserve_paint_mask = false",reshape)
+        self.assertNotIn("preserve_paint_mask =",reshape)
+        self.assertIn("reshape_context.top.level, reshape_context.preserve_paint_mask",reshape)
 if __name__ == "__main__": unittest.main()

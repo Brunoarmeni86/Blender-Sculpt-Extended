@@ -340,19 +340,8 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   multires_ensure_external_read(coarse_mesh, reshape_context.top.level);
   t15_trace.mark("external_read");
 
-  /* Fine masks are independent of coordinate detail transport. Avoid a full
-   * top-level interpolation buffer when no mask writer has pending changes. */
-  reshape_context.preserve_paint_mask = subdiv_ccg->dirty.coords &&
-                                        !subdiv_ccg->dirty.masks;
-  if (reshape_context.preserve_paint_mask && reshape_context.grid_paint_masks) {
-    for (int grid = 0; grid < reshape_context.num_grids; ++grid) {
-      if (reshape_context.grid_paint_masks[grid].level < reshape_context.top.level) {
-        reshape_context.preserve_paint_mask = false;
-        break;
-      }
-    }
-  }
-
+  /* The CCG context fixes Mask participation before obtaining writable
+   * CustomData. A clean mask never needs promotion on a geometry commit. */
   t15_trace.mark("mask_preservation_check");
   MultiresFineMaskUpdate fine_masks;
   if (!fine_masks.prepare(reshape_context,*subdiv_ccg)) {

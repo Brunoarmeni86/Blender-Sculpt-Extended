@@ -116,8 +116,10 @@ static void context_init_grid_pointers(MultiresReshapeContext *reshape_context)
   Mesh *base_mesh = reshape_context->base_mesh;
   reshape_context->mdisps = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&base_mesh->corner_data, CD_MDISPS, base_mesh->corners_num));
-  reshape_context->grid_paint_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-      &base_mesh->corner_data, CD_GRID_PAINT_MASK, base_mesh->corners_num));
+  if (!reshape_context->preserve_paint_mask) {
+    reshape_context->grid_paint_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+        &base_mesh->corner_data, CD_GRID_PAINT_MASK, base_mesh->corners_num));
+  }
 }
 
 static void context_init_common(MultiresReshapeContext *reshape_context)
@@ -266,6 +268,9 @@ bool multires_reshape_context_create_from_ccg(MultiresReshapeContext *reshape_co
   reshape_context->top.level = top_level;
   reshape_context->top.grid_size = bke::subdiv::grid_size_from_level(reshape_context->top.level);
 
+  /* Mask authority is independent of geometry and is never writable merely
+   * because its stored level differs from the current geometric top level. */
+  reshape_context->preserve_paint_mask = !subdiv_ccg->dirty.masks;
   context_init_common(reshape_context);
 
   return context_verify_or_free(reshape_context);
