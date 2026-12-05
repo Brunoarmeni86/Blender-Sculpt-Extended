@@ -31,7 +31,8 @@ def check_retire(mesh, obj):
     require_order(free, "mesh->runtime->subdiv_ccg.reset()", "CustomData_free(&mesh->vert_data)",
                   "CustomData_free(&mesh->corner_data)", "delete mesh->runtime")
     eviction = obj.split("void BKE_object_free_derived_caches(Object *ob)", 1)[1].split("bool BKE_object_try_free_derived_caches", 1)[0]
-    require_order(eviction, "object_update_from_subsurf_ccg(ob)", "object_discard_derived_caches(ob)")
+    require_order(eviction, "if (!object_update_from_subsurf_ccg(ob))",
+                  "REFUSED_MANDATORY_DISCARD", "object_discard_derived_caches(ob)")
     discard = obj.split("static void object_discard_derived_caches(Object *ob)", 1)[1].split(
         "void BKE_object_free_derived_caches", 1)[0]
     require_order(discard, "BKE_id_free(nullptr, id_cast<Mesh *>(data_eval))")
@@ -80,7 +81,11 @@ class Contract(unittest.TestCase):
 
     def test_lost_flush(self):
         with self.assertRaises(AssertionError):
-            check_retire(self.m, self.o.replace("object_update_from_subsurf_ccg(ob);", ""))
+            check_retire(self.m, self.o.replace("if (!object_update_from_subsurf_ccg(ob))", "if (false)"))
+
+    def test_silent_refusal_discard(self):
+        with self.assertRaises(AssertionError):
+            check_retire(self.m, self.o.replace("REFUSED_MANDATORY_DISCARD", "UNREPORTED"))
 
 if __name__ == "__main__":
     unittest.main()
