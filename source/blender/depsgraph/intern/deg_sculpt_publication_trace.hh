@@ -8,11 +8,17 @@ namespace blender::deg {
  * to skip evaluation. Count entry attempts before Set deduplication.
  * A publication token represents one synchronous root tag call, not a
  * particular ID pointer or guessed future global evaluation count. */
+struct SculptPublicationRoot {
+  uint64_t serial=0;
+  uint32_t owner=0,source=0,member=0,target_bits=0;
+  bool valid() const { return serial && owner && source && member; }
+};
 class SculptPublicationTrace {
   using Witness=bke::multires_journal::LifetimeWitness;
   const bool enabled_;
   Witness witness_;
-  uint64_t relations_=0, serial_=0, group_=0, entries_=0;
+  uint64_t relations_=0, group_=0, entries_=0;
+  SculptPublicationRoot root_{};
   bool external_=false, mixed_=false;
   uint64_t new_token() const {
     return enabled_ ? bke::multires_journal::allocate_lifetime_generation(
@@ -20,10 +26,11 @@ class SculptPublicationTrace {
   }
  public:
   struct Observation {
-    uint64_t graph=0, relations=0, batch=0, publication=0, entry_attempts=0;
+    uint64_t graph=0, relations=0, batch=0, entry_attempts=0;
+    SculptPublicationRoot root{};
     bool mixed=false, external=false, complete_group=false;
     bool single_root() const {
-      return graph && relations && batch && publication && entry_attempts &&
+      return graph && relations && batch && root.valid() && entry_attempts &&
              complete_group && !mixed && !external;
     }
   };
@@ -40,13 +47,13 @@ class SculptPublicationTrace {
   void external_tag() {
     if (enabled_) external_=true;
   }
-  bool begin_root(uint64_t serial,bool already_tagged) {
-    if (!enabled_ || !serial) return false;
+  bool begin_root(const SculptPublicationRoot &root,bool already_tagged) {
+    if (!enabled_ || !root.valid()) return false;
     if (group_) { mixed_=true; return false; }
-    if (serial_) mixed_=true;  // even a second write to the same Key
+    if (root_.serial) mixed_=true;  // even a second write to the same Key
     if (already_tagged) external_=true;
-    serial_=serial;
-    group_=serial;
+    root_=root;
+    group_=root.serial;
     return true;
   }
   void end_root(uint64_t serial) {
@@ -63,13 +70,14 @@ class SculptPublicationTrace {
   Observation observe(uint64_t actual_batch) const {
     const auto state=witness_.observe().lock();
     return {state && state->alive.load(std::memory_order_acquire)?state->generation:0,
-            relations_,actual_batch,serial_,entries_,mixed_,external_,group_==0};
+            relations_,actual_batch,entries_,root_,mixed_,external_,group_==0};
   }
   void finish_evaluation() {
     if (!enabled_) return;
     /* A group spanning evaluation is never reusable in the following batch. */
     const bool unfinished=group_!=0;
-    serial_=group_=entries_=0;
+    root_={};
+    group_=entries_=0;
     mixed_=external_=unfinished;
   }
 };

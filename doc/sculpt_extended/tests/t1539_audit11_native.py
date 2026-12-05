@@ -2,6 +2,7 @@
 """Disposable UI-native Shape Key experiment. Never save the input."""
 import bpy
 from mathutils import Vector
+from array import array
 import hashlib
 import json
 import os
@@ -20,6 +21,30 @@ def sha(path):
         for chunk in iter(lambda: f.read(1024*1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+def coarse_output():
+    # Capture raw RNA mesh words without converting the CCG to a dense mesh.
+    # This read is outside the setter/update timing. Never call to_mesh().
+    ob=bpy.context.object
+    evaluated=ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    require(evaluated.is_evaluated and evaluated.type=="MESH","Missing evaluated mesh")
+    mesh=evaluated.data
+    sizes=(len(mesh.vertices),len(mesh.edges),len(mesh.polygons),len(mesh.loops))
+    require(sizes[0]==len(ob.data.vertices) and sizes[3]==len(ob.data.loops),
+            "Expected coarse CCG carrier, not dense evaluated mesh")
+    coordinates=array("f",[0])* (sizes[0]*3)
+    corners=array("i",[0])*sizes[3]
+    edges=array("i",[0])*(sizes[1]*2)
+    face_starts=array("i",[0])*sizes[2]
+    face_sizes=array("i",[0])*sizes[2]
+    mesh.vertices.foreach_get("co",coordinates)
+    mesh.loops.foreach_get("vertex_index",corners)
+    mesh.edges.foreach_get("vertices",edges)
+    mesh.polygons.foreach_get("loop_start",face_starts)
+    mesh.polygons.foreach_get("loop_total",face_sizes)
+    return dict(sizes=list(sizes),positions=coordinates.tobytes().hex(),
+                corners=corners.tobytes().hex(),edges=edges.tobytes().hex(),
+                face_starts=face_starts.tobytes().hex(),face_sizes=face_sizes.tobytes().hex())
 
 def finished(result, label):
     require(result == {"FINISHED"}, label + ": " + str(result))
@@ -262,10 +287,14 @@ def run():
         area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
         region=next(r for r in area.regions if r.type=="WINDOW")
         steps=[]
+        coarse={}
         with bpy.context.temp_override(window=window,area=area,region=region):
             finished(bpy.ops.object.mode_set(mode="SCULPT"),"enter sculpt")
             bpy.context.view_layer.update()
             def fingerprint(label):
+                # The carrier must also agree with the independent GLOBAL
+                # path; exact bytes, not just high-resolution surface hashes.
+                coarse[label]=coarse_output()
                 finished(bpy.ops.sculpt.multires_base_fingerprint(
                     label=label,include_layer_payloads=True,include_surface=True),label)
             def value(label,target,root="KEY"):
@@ -337,7 +366,8 @@ def run():
                     binary_sha256=os.environ["T1539_AUDIT11_BINARY_SHA"].lower(),
                     fixture_sha256=os.environ.get("T1539_AUDIT11_INPUT_SHA",""),
                     level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False,
-                    evaluated_key_schema=1,driver_probe=bool(consumer_name))
+                    evaluated_key_schema=1,driver_probe=bool(consumer_name),
+                    coarse_output_schema=1,coarse_outputs=coarse)
         (out/"native.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("AUDIT11_NATIVE_COMPLETE",flush=True)
         if os.environ.get("T1539_AUDIT11_EXTENDED")=="1":

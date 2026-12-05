@@ -661,19 +661,19 @@ NodeType geometry_tag_to_component(const ID *id)
 }
 
 void id_tag_update(Main *bmain, ID *id, uint flags, eUpdateSource update_source,
-                   uint64_t sculpt_publication_serial)
+                   const SculptPublicationRoot *sculpt_root)
 {
   graph_id_tag_update(bmain, nullptr, id, flags, update_source);
   for (deg::Depsgraph *depsgraph : deg::get_all_registered_graphs(bmain)) {
     auto &trace = depsgraph->sculpt_publication_trace;
-    const bool root = trace.begin_root(sculpt_publication_serial,
+    const bool root = sculpt_root && trace.begin_root(*sculpt_root,
                                       !depsgraph->entry_tags.is_empty());
     if (!root) {
       trace.external_tag();
     }
     graph_id_tag_update(bmain, depsgraph, id, flags, update_source);
     if (root) {
-      trace.end_root(sculpt_publication_serial);
+      trace.end_root(sculpt_root->serial);
     }
   }
 
@@ -864,7 +864,8 @@ void DEG_id_tag_update_ex(Main *bmain, ID *id, uint flags)
   deg::id_tag_update(bmain, id, flags, deg::DEG_UPDATE_SOURCE_USER_EDIT);
 }
 
-void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, ID *id, uint flags)
+void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, Object *owner, ID *id,
+                                                uint member, float target, uint flags)
 {
   if (!id) {
     return;
@@ -872,9 +873,14 @@ void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, ID *id, uint flags)
   const uint64_t serial = bke::multires_journal::native_lifetime_probe_enabled() ?
       bke::multires_journal::allocate_lifetime_generation(
           bke::multires_journal::next_lifetime_generation) : 0;
+  uint32_t bits=0;
+  static_assert(sizeof(bits)==sizeof(target));
+  std::memcpy(&bits,&target,sizeof(bits));
+  const deg::SculptPublicationRoot root{serial,owner ? owner->id.session_uid : 0,
+                                       id->session_uid,member,bits};
   /* Same canonical tagging path, including every registered graph, undo
    * recalc bookkeeping and override notifications. No tag suppression. */
-  deg::id_tag_update(bmain, id, flags, deg::DEG_UPDATE_SOURCE_USER_EDIT, serial);
+  deg::id_tag_update(bmain, id, flags, deg::DEG_UPDATE_SOURCE_USER_EDIT, &root);
 }
 
 void DEG_id_tag_update_for_side_effect_request(Depsgraph *depsgraph, ID *id, uint flags)

@@ -165,7 +165,29 @@ def tag_lifetime(log):
                 sites[key]=sites.get(key,0)+1
     return rows
 
-def validate_tag_routes(root,statuses,baseline):
+def coarse_outputs(native):
+    if native.get("coarse_output_schema")!=1:
+        return None
+    rows=native["coarse_outputs"]
+    require(set(rows)==set(LABELS),"missing exact coarse output")
+    for row in rows.values():
+        sizes=row["sizes"]
+        require(len(sizes)==4 and all(isinstance(v,int) and v>=0 for v in sizes),
+                "invalid coarse sizes")
+        v,e,f,c=sizes
+        for key,count in (("positions",v*3),("corners",c),("edges",e*2),
+                          ("face_starts",f),("face_sizes",f)):
+            require(len(bytes.fromhex(row[key]))==count*4,"invalid coarse byte length")
+    return rows
+
+def compare_coarse(native,baseline):
+    now=coarse_outputs(native)
+    if now is None or baseline is None:
+        return None
+    return {label:[key for key in now[label] if now[label][key]!=baseline[label][key]]
+            for label in LABELS if now[label]!=baseline[label]}
+
+def validate_tag_routes(root,statuses,baseline,baseline_coarse):
     results={}
     for case,route in TAG_CASES.items():
         d=root/case
@@ -199,6 +221,7 @@ def validate_tag_routes(root,statuses,baseline):
             driver_parity=all(s.get("consumer_value")==s["target"] for s in native["steps"])
             results[case]=dict(result="OBSERVED_NOT_AUTHORIZED",fingerprint_diff=diff,
                 evaluated_key_parity=parity,driver_parity=driver_parity,
+                coarse_diff=compare_coarse(native,baseline_coarse),
                 driver_values={s["label"]:s.get("consumer_value") for s in native["steps"]},
                 lifetime=lifetime,production_authority=False)
         except (OSError,ValueError,TypeError,KeyError) as exc:
@@ -208,6 +231,7 @@ def validate_tag_routes(root,statuses,baseline):
 def validate(root):
     results={}
     baseline=None
+    baseline_coarse=None
     identity_record=json.loads((root/"identity.json").read_text(encoding="utf-8"))
     statuses=json.loads((root/"process_status.json").read_text(encoding="utf-8"))
     for case in CASES:
@@ -226,7 +250,9 @@ def validate(root):
             identity={k:native[k] for k in ("source_head","binary_sha256","fixture_sha256","level","vertex")}
             require(all(identity[k]==identity_record[k] for k in ("source_head","binary_sha256","fixture_sha256","level")),
                     "campaign identity mismatch")
-            if case=="GLOBAL": baseline=(identity,f)
+            if case=="GLOBAL":
+                baseline=(identity,f)
+                baseline_coarse=coarse_outputs(native)
             require(baseline is not None and identity==baseline[0],"baseline identity mismatch")
             # A completed scalar reference survives a later extended crash.
             # Do not mark the crashed process PASS or fabricate a lifetime footer.
@@ -240,15 +266,17 @@ def validate(root):
             diff={label:[k for k in FIELDS if f[label][k]!=baseline[1][label][k]] for label in LABELS}
             diff={k:v for k,v in diff.items() if v}
             coverage=evidence(case,log)
+            coarse_diff=compare_coarse(native,baseline_coarse)
             steps=native["steps"]
             require([s["label"] for s in steps]==["s1","s2","s3","s4","s5","s6","repeat","reenter"],
                     "missing or reordered timing steps")
             require(all(s["target"]==s["actual"] and all(math.isfinite(s[k]) and s[k]>=0
                         for k in ("setter_ms","total_ms")) for s in steps),"invalid timings")
             steady=[s for s in steps if s["label"] in ("s3","s4","s5","s6")]
-            results[case]=dict(result="PASS_DIAGNOSTIC" if not diff and not coverage["missing"] else
-                "BASELINE_MISMATCH" if "initial" in diff else
-                "MISMATCH" if diff else "NOT_EXERCISED",diff=diff,coverage=coverage,
+            results[case]=dict(result="PASS_DIAGNOSTIC" if not diff and not coarse_diff and not coverage["missing"] else
+                "BASELINE_MISMATCH" if "initial" in diff or (coarse_diff and "initial" in coarse_diff) else
+                "MISMATCH" if diff or coarse_diff else "NOT_EXERCISED",diff=diff,
+                coarse_diff=coarse_diff,coverage=coverage,
                 lifetime_records=lifetime_records,
                 evaluated_key_parity=evaluated_key_parity(native),lifetime=tag_lifetime(log),
                 median_setter_ms=statistics.median(s["setter_ms"] for s in steady),
@@ -260,7 +288,7 @@ def validate(root):
             for v in results.values()) and all(v["result"]=="PASS_EXTENDED_DIAGNOSTIC"
             for v in extended.values()) else "REVIEW_REQUIRED",production_authority=False,
             cases=results,extended=extended,
-            tag_diagnostics=validate_tag_routes(root,statuses,baseline),
+            tag_diagnostics=validate_tag_routes(root,statuses,baseline,baseline_coarse),
             limitations=["Exact fingerprint comparison, not direct raw sample comparison",
                          "Mask Undo/Redo and clean animation only; no full writer exclusion or GUI autokey proof",
                          "Polypaint and Face Sets preservation only, not active editing coverage",
@@ -398,6 +426,17 @@ class Tests(unittest.TestCase):
         self.assertTrue(evaluated_key_parity(n))
         n["steps"][0]["evaluated_value"]=.25
         self.assertFalse(evaluated_key_parity(n))
+    def test_coarse_exact_bytes(self):
+        row=dict(sizes=[1,0,0,0],positions="00"*12,corners="",edges="",
+                 face_starts="",face_sizes="")
+        n=dict(coarse_output_schema=1,coarse_outputs={label:dict(row) for label in LABELS})
+        reference=coarse_outputs(n)
+        import copy
+        changed=copy.deepcopy(n)
+        changed["coarse_outputs"]["s2"]["positions"]="01"+"00"*11
+        self.assertEqual(compare_coarse(changed,reference),{"s2":["positions"]})
+        changed["coarse_outputs"]["s2"]["positions"]="00"
+        with self.assertRaises(ValueError): coarse_outputs(changed)
     def test_routes(self):
         self.assertTrue(evidence("ALL","")["missing"])
         self.assertIn("unexpected indexed route", evidence("LOCAL_BASE",

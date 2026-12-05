@@ -15,6 +15,7 @@
 #include <cstdio>
 
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_graph_output_probe.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include <unordered_map>
@@ -5530,6 +5531,13 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   }
   published = true;
   const double ccg_ms = (BLI_time_now_seconds() - ccg_start) * 1000.0;
+  if (bke::multires_journal::native_lifetime_probe_enabled()) {
+    std::printf("[AUDIT12_LOCAL_COARSE] owner=%u verts=%lld hash=%llu authority=0\n",
+                unsigned(object.id.session_uid),static_cast<long long>(cage_positions.size()),
+                static_cast<unsigned long long>(
+                    bke::multires_journal::graph_coarse_position_hash(cage_positions)));
+    std::fflush(stdout);
+  }
 
   const double pbvh_start = BLI_time_now_seconds();
 

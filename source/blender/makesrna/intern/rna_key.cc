@@ -948,7 +948,9 @@ bool rna_shape_key_control_transaction(Main *bmain,
     }
     if (outcome == Outcome::Local && changed && !range_changed &&
         STREQ(identifier, "value") && fixture && STREQ(fixture, "1")) {
-      DEG_id_tag_update_sculpt_publication_probe(bmain, &key->id, tag);
+      DEG_id_tag_update_sculpt_publication_probe(
+          bmain, sculpt_owner, &key->id,
+          unsigned(BLI_findindex(&key->block, key_block) + 1), target, tag);
     }
     else {
       DEG_id_tag_update(&key->id, tag);

@@ -38,6 +38,7 @@
 #include "BKE_mesh_wrapper.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_graph_output_probe.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
@@ -1008,6 +1009,24 @@ static void mesh_build_data(Depsgraph &depsgraph,
    * different topology than the evaluated mesh. */
   BLI_assert(mesh->key == nullptr || DEG_is_evaluated(mesh->key));
   mesh_eval->key = mesh->key;
+
+  if ((ob.mode & OB_MODE_SCULPT) && mesh_eval->runtime->subdiv_ccg &&
+      multires_journal::native_lifetime_probe_enabled()) {
+    const Object *original=DEG_get_original(&ob);
+    std::printf("[AUDIT12_GRAPH_OUTPUT] owner=%u batch=%llu verts=%d hash=%llu "
+                "deform_verts=%d deform_hash=%llu geometry_mesh=%d active=%d authority=0\n",
+                unsigned(original->id.session_uid),
+                static_cast<unsigned long long>(DEG_get_update_count(&depsgraph)),
+                mesh_eval->verts_num,
+                static_cast<unsigned long long>(
+                    multires_journal::graph_coarse_position_hash(mesh_eval->vert_positions())),
+                mesh_deform_eval ? mesh_deform_eval->verts_num : 0,
+                static_cast<unsigned long long>(mesh_deform_eval ?
+                    multires_journal::graph_coarse_position_hash(mesh_deform_eval->vert_positions()) : 0),
+                int(geometry_set_eval->get_mesh()==mesh_eval),
+                int(DEG_is_active(&depsgraph)));
+    std::fflush(stdout);
+  }
 
   if ((ob.mode & OB_MODE_ALL_SCULPT) && ob.runtime->sculpt_session) {
     if (DEG_is_active(&depsgraph)) {

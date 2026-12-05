@@ -40,6 +40,7 @@ struct Depsgraph;
 /* ------------------------------------------------ */
 
 struct Main;
+struct Object;
 struct Scene;
 struct ViewLayer;
 
@@ -124,7 +125,9 @@ void DEG_id_tag_update(ID *id, unsigned int flags);
 void DEG_id_tag_update_ex(Main *bmain, ID *id, unsigned int flags);
 /** Diagnostic provenance for an already completed local sculpt publication.
  * Tags all registered graphs normally; does not authorize cache retention. */
-void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, ID *id, unsigned int flags);
+void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, Object *owner, ID *id,
+                                                unsigned int member, float target,
+                                                unsigned int flags);
 
 void DEG_graph_id_tag_update(Main *bmain, Depsgraph *depsgraph, ID *id, unsigned int flags);
 

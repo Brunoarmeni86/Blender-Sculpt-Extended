@@ -18,13 +18,14 @@ struct Main;
 namespace deg {
 
 struct Depsgraph;
+struct SculptPublicationRoot;
 
 /* Get type of a node which corresponds to a ID_RECALC_GEOMETRY tag. */
 NodeType geometry_tag_to_component(const ID *id);
 
 /* Tag given ID for an update in all registered dependency graphs. */
 void id_tag_update(Main *bmain, ID *id, unsigned int flags, eUpdateSource update_source,
-                   uint64_t sculpt_publication_serial = 0);
+                   const SculptPublicationRoot *sculpt_root = nullptr);
 
 /* Tag given ID for an update with in a given dependency graph. */
 void graph_id_tag_update(

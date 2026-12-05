@@ -436,14 +436,17 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
   static std::atomic<uint64_t> global_update_count = 0;
   graph->update_count = global_update_count.fetch_add(1) + 1;
   const auto provenance = graph->sculpt_publication_trace.observe(graph->update_count);
-  if (provenance.publication) {
+  if (provenance.root.serial) {
     std::printf("[AUDIT12_GRAPH_PUBLICATION] graph=%llu relations=%llu batch=%llu "
-                "serial=%llu attempts=%llu mixed=%d external=%d single_root=%d "
+                "serial=%llu owner=%u source=%u member=%u target_bits=%u "
+                "attempts=%llu mixed=%d external=%d single_root=%d "
                 "active=%d viewport=%d authority=0\n",
                 static_cast<unsigned long long>(provenance.graph),
                 static_cast<unsigned long long>(provenance.relations),
                 static_cast<unsigned long long>(provenance.batch),
-                static_cast<unsigned long long>(provenance.publication),
+                static_cast<unsigned long long>(provenance.root.serial),
+                unsigned(provenance.root.owner),unsigned(provenance.root.source),
+                unsigned(provenance.root.member),unsigned(provenance.root.target_bits),
                 static_cast<unsigned long long>(provenance.entry_attempts),
                 int(provenance.mixed), int(provenance.external), int(provenance.single_root()),
                 int(graph->is_active), int(graph->mode == DAG_EVAL_VIEWPORT));
