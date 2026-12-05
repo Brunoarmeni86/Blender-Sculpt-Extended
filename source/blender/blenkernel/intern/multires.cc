@@ -5345,6 +5345,31 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     };
     int64_t skipped_reference_samples = 0;
 
+    /* Validate an independently retained Mask directory before the scratch
+     * copy/reshape can acquire writable CustomData. No additional checks for
+     * geometry-only edits. */
+    if (ccg->dirty.masks) {
+      const auto *old = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
+      if (!old || MEM_allocN_len(old) < size_t(mesh->corners_num) * sizeof(GridPaintMask) ||
+          ccg->masks.is_empty() || ccg->masks.size() != ccg->positions.size()) {
+        return fail();
+      }
+      for (int corner = 0; corner < mesh->corners_num; ++corner) {
+        const GridPaintMask &grid = old[corner];
+        if (!grid.data) {
+          continue;
+        }
+        if (grid.level < 1 || grid.level > 13) {
+          return fail();
+        }
+        const int side = bke::subdiv::grid_size_from_level(grid.level);
+        if (MEM_allocN_len(grid.data) < size_t(side) * side * sizeof(float)) {
+          return fail();
+        }
+      }
+    }
+
     /* Reshape writes displacement AND masks. Isolate both on a temporary mesh;
      * never use the live base as conversion scratch storage. The CCG being
      * reshaped already contains the visible layer stack, so make that same
@@ -5352,6 +5377,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
      * makes the detail-preserving reshape reinterpret layer edits against the
      * wrong reference surface and can introduce grid-like artifacts. */
     Mesh *scratch = BKE_mesh_copy_for_eval(*mesh);
+    if (!scratch) {
+      return fail();
+    }
     BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, scratch); });
     trace_phase("scratch_copy");
     Vector<const MultiresSculptLayer *> effective_layers;
@@ -5840,9 +5868,9 @@ bool multires_flush_mask_brush_updates(Object &object)
   /* A10 storage lineage: successful master publication, not a proof of
    * evaluated-copy synchronization. No additional payload read or write. */
   const char *mask_fixture = BLI_getenv("T1539_AUDIT11_FIXTURE");
+  const bool fixture_enabled = mask_fixture && std::strcmp(mask_fixture, "1") == 0;
   const char *mask_trace = BLI_getenv("BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17");
-  if (mask_fixture && std::strcmp(mask_fixture, "1") == 0 &&
-      mask_trace && std::strcmp(mask_trace, "1") == 0)
+  if (fixture_enabled && mask_trace && std::strcmp(mask_trace, "1") == 0)
   {
     std::printf("[AUDIT17_MASK_MASTER] mesh=%p storage=%p corners=%d level=%d authority=0\n",
                 static_cast<const void *>(&mesh),
