@@ -5759,6 +5759,22 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
    * the non-reentrant gate from commit() or force_sculpt_rebuild(). */
   /* Revalidate both witnesses after flush; the existing fallback must also
    * refuse if an intervening operation invalidated the borrowed view. */
+  /* Observational only: reacquire the live session on each call, and do
+   * not hold a borrowed native view across the transaction. */
+  const auto trace_shape_lifetime = [&](const char *phase, const char *route) {
+    if (!native_lifetime_probe_enabled()) {
+      return;
+    }
+    const SculptSession *live = object.runtime ? object.runtime->sculpt_session : nullptr;
+    const auto witness = live && live->subdiv_ccg ?
+                             live->subdiv_ccg->sculpt_lifetime_witness.observe().lock() :
+                             nullptr;
+    std::printf("[AUDIT12_SHAPE_LIFETIME] phase=%s route=%s generation=%llu\n",
+                phase, route,
+                static_cast<unsigned long long>(witness ? witness->generation : 0));
+    std::fflush(stdout);
+  };
+  trace_shape_lifetime("BEFORE", "PENDING");
   const auto outcome = bke::shape_key_value_transaction::apply(
       key_block.curval,
       target,
@@ -5774,6 +5790,9 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
         return multires_shape_key_view_witness_valid(object) &&
                multires_force_sculpt_rebuild_impl(&object);
       });
+  trace_shape_lifetime("AFTER", outcome == Outcome::Local ? "LOCAL" :
+                                outcome == Outcome::Global ? "GLOBAL" :
+                                outcome == Outcome::Refused ? "REFUSED" : "UNCHANGED");
   if (native_batch_probe_enabled()) {
     native_batch_record("SHAPEKEY_TRANSACTION", outcome == Outcome::Refused);
   }

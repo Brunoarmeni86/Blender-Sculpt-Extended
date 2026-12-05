@@ -235,14 +235,22 @@ def run():
                 active=bpy.context.object
                 block=active.active_shape_key if root=="OBJECT" else active.data.shape_keys.key_blocks["AUDIT11_LOCAL"]
                 require(block and block.name=="AUDIT11_LOCAL","Active key changed")
+                print("AUDIT12_PHASE",label,"SETTER_BEGIN",flush=True)
                 before=time.perf_counter()
                 block.value=target
-                setter_ms=(time.perf_counter()-before)*1000
+                setter_end=time.perf_counter()
+                setter_ms=(setter_end-before)*1000
+                print("AUDIT12_PHASE",label,"SETTER_END",flush=True)
+                update_begin=time.perf_counter()
                 bpy.context.view_layer.update()
-                total_ms=(time.perf_counter()-before)*1000
+                update_end=time.perf_counter()
+                total_ms=setter_ms+(update_end-update_begin)*1000
+                print("AUDIT12_PHASE",label,"UPDATE_END",flush=True)
                 actual=bpy.context.object.data.shape_keys.key_blocks["AUDIT11_LOCAL"].value
                 require(actual==target,"Requested value refused: "+label)
+                print("AUDIT12_PHASE",label,"FINGERPRINT_BEGIN",flush=True)
                 fingerprint(label)
+                print("AUDIT12_PHASE",label,"FINGERPRINT_END",flush=True)
                 steps.append(dict(label=label,target=target,actual=actual,
                                   setter_ms=setter_ms,total_ms=total_ms))
             fingerprint("initial")

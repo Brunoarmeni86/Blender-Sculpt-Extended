@@ -1290,6 +1290,13 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                 subdiv_ccg->grids_num, layer_alloc_ms, layer_neighbors_ms,
                 (BLI_time_now_seconds() - layer_build_start) * 1000.0);
   }
+  if (bke::multires_journal::native_lifetime_probe_enabled()) {
+    const auto witness = subdiv_ccg->sculpt_lifetime_witness.observe().lock();
+    std::printf("[AUDIT12_CCG_LIFETIME] phase=READY generation=%llu level=%d grids=%d\n",
+                static_cast<unsigned long long>(witness ? witness->generation : 0),
+                subdiv_ccg->level, subdiv_ccg->grids_num);
+    std::fflush(stdout);
+  }
   return subdiv_ccg;
 #else
   UNUSED_VARS(settings, coarse_mesh, mask_evaluator);
@@ -1340,6 +1347,12 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
 
 SubdivCCG::~SubdivCCG()
 {
+  if (bke::multires_journal::native_lifetime_probe_enabled()) {
+    const auto witness = sculpt_lifetime_witness.observe().lock();
+    std::printf("[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=%llu\n",
+                static_cast<unsigned long long>(witness ? witness->generation : 0));
+    std::fflush(stdout);
+  }
   /* Mark dead before evaluator/cache destruction, not at member teardown. */
   sculpt_lifetime_witness.retire();
   ccg_trace_lifecycle_t11("DESTROY_BEGIN", *this);
