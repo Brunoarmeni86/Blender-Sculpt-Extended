@@ -75,6 +75,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_recovery_observation_bridge_test.cc -o /tmp/recovery_epochs
           BLENDER_MULTIRES_MASTER_GENERATIONS_T1539=1 /tmp/recovery_epochs
+      - name: R4 categorical storage representation and ownership exchange
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_categorical_recovery_image_test.cc -o /tmp/categorical_recovery
+          /tmp/categorical_recovery
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
