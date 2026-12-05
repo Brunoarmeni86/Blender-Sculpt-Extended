@@ -2273,8 +2273,13 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
     const int old_side = subdiv::grid_size_from_level(layer.level);
     for (int corner = 0; corner < grids_num; corner++) {
       const MDisps &grid = layer.disps[corner];
-      if (!grid.disps || grid.level != layer.level || grid.totdisp != old_side * old_side) {
+      if (grid.level != layer.level || grid.totdisp != old_side * old_side) {
         return false;
+      }
+      /* A null layer payload is an exact implicit zero grid. The bitmap,
+       * if present, still has the old grid's logical extent. */
+      if (!grid.disps) {
+        continue;
       }
       for (int i = 0; i < grid.totdisp; i++) {
         for (int axis = 0; axis < 3; axis++) {
@@ -2309,8 +2314,6 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
     if (profile) {
       coordinate_ms += (BLI_time_now_seconds() - coordinate_start) * 1000.0;
       layers_processed++;
-      output_mib += double(grids_num) * double(new_side) * double(new_side) *
-                    sizeof(float[3]) / (1024.0 * 1024.0);
     }
     /* Input validation above covers every layer before any mutation. Process
      * one grid at a time so old and new full-layer buffers never coexist.
@@ -2320,11 +2323,21 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
       MDisps new_grid{};
       new_grid.level = new_level;
       new_grid.totdisp = new_side * new_side;
-      /* Every component is assigned below before the buffer is published. */
-      new_grid.disps = MEM_new_array_uninitialized<float[3]>(
-          new_grid.totdisp, "resampled sculpt layer displacement");
+      /* Preserve absent payloads, including grids with a separate bitmap.
+       * Every materialized component is assigned before publication. */
+      if (old_grid.disps) {
+        new_grid.disps = MEM_new_array_uninitialized<float[3]>(
+            new_grid.totdisp, "resampled sculpt layer displacement");
+        if (profile) {
+          output_mib += double(new_grid.totdisp) * sizeof(float[3]) / (1024.0 * 1024.0);
+        }
+      }
       if (old_grid.hidden) {
         new_grid.hidden = BLI_BITMAP_NEW(new_grid.totdisp, "resampled sculpt layer hidden");
+      }
+      if (!new_grid.disps && !new_grid.hidden) {
+        old_grid = new_grid;
+        continue;
       }
       for (int y = 0; y < new_side; y++) {
         const int y0 = coord_lower[y], y1 = coord_upper[y];
@@ -2335,12 +2348,14 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
           const int dst = y * new_side + x;
           const int i00 = y0 * old_side + x0, i10 = y0 * old_side + x1;
           const int i01 = y1 * old_side + x0, i11 = y1 * old_side + x1;
-          for (int axis = 0; axis < 3; axis++) {
-            const float a = old_grid.disps[i00][axis] * (1.0f - fx) +
-                            old_grid.disps[i10][axis] * fx;
-            const float b = old_grid.disps[i01][axis] * (1.0f - fx) +
-                            old_grid.disps[i11][axis] * fx;
-            new_grid.disps[dst][axis] = a * (1.0f - fy) + b * fy;
+          if (new_grid.disps) {
+            for (int axis = 0; axis < 3; axis++) {
+              const float a = old_grid.disps[i00][axis] * (1.0f - fx) +
+                              old_grid.disps[i10][axis] * fx;
+              const float b = old_grid.disps[i01][axis] * (1.0f - fx) +
+                              old_grid.disps[i11][axis] * fx;
+              new_grid.disps[dst][axis] = a * (1.0f - fy) + b * fy;
+            }
           }
           if (old_grid.hidden) {
             const int sx = coord_nearest[x], sy = coord_nearest[y];

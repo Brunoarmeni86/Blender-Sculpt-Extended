@@ -118,4 +118,14 @@ class Contract(unittest.TestCase):
         self.assertIn("live_texture, *ccg->subdiv, ptex.ptex_face_index",src)
         self.assertNotIn("mesh, *ccg.subdiv, mmd, ptex.ptex_face_index",src)
         self.assertNotIn("*mesh, *ccg->subdiv, *mmd, ptex.ptex_face_index",src)
+    def test_sparse_layer_resampling(self):
+        src=read("intern/multires_sculpt_layers.cc").split("bool resample_all(",1)[1]
+        src=src.split("\n}\n",1)[0]
+        self.assertIn("if (!grid.disps) {\n        continue;",src)
+        self.assertNotIn("if (!grid.disps || grid.level",src)
+        self.assertIn("if (old_grid.disps) {\n        new_grid.disps",src)
+        self.assertIn("if (!new_grid.disps && !new_grid.hidden)",src)
+        self.assertIn("if (new_grid.disps) {\n            for (int axis",src)
+        self.assertIn("BLI_BITMAP_SET(new_grid.hidden",src)
+        self.assertLess(src.index("grid.totdisp != old_side * old_side"),src.index("MDisps new_grid{}"))
 if __name__ == "__main__": unittest.main()
