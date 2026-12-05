@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 
@@ -1675,6 +1676,33 @@ void BKE_object_link_modifiers(Object *ob_dst, const Object *ob_src)
   BKE_object_modifier_stack_copy(ob_dst, ob_src, false, 0);
 }
 
+/* A10.11: validate the recipient before any write to the original master.
+ * Existing caller serialization is still required; layout is not identity. */
+static bool ccg_copy_layout_matches(const Mesh &dst, const Mesh &src)
+{
+  return &dst == &src ||
+         (dst.verts_num == src.verts_num && dst.edges_num == src.edges_num &&
+          dst.corners_num == src.corners_num && dst.faces_num == src.faces_num &&
+          std::equal(dst.faces().data().begin(), dst.faces().data().end(),
+                     src.faces().data().begin()) &&
+          std::equal(dst.corner_verts().begin(), dst.corner_verts().end(),
+                     src.corner_verts().begin()) &&
+          std::equal(dst.corner_edges().begin(), dst.corner_edges().end(),
+                     src.corner_edges().begin()) &&
+          std::equal(dst.edges().begin(), dst.edges().end(), src.edges().begin()));
+}
+
+static bool ccg_cache_sync_probe_enabled()
+{
+  static const bool enabled = [] {
+    const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    const bool disposable = fixture && std::strcmp(fixture, "1") == 0;
+    const char *probe = std::getenv("BLENDER_MULTIRES_LAYER_CACHE_MESH_SYNC_AUDIT17");
+    return disposable && probe && std::strcmp(probe, "1") == 0;
+  }();
+  return enabled;
+}
+
 /**
  * Copy CCG related data. Used to sync copy of mesh with reshaped original mesh.
  */
@@ -1744,6 +1772,10 @@ static bool object_update_from_subsurf_ccg(Object *object)
     }
   }
   Object *object_orig = DEG_get_original(object);
+  if (!object_orig || !object_orig->runtime || object_orig->type != OB_MESH ||
+      !object_orig->data || GS(object_orig->data->name) != ID_ME) {
+    return false;
+  }
   Mesh *mesh_orig = id_cast<Mesh *>(object_orig->data);
   /* Cache eviction must not bypass quarantine via the native reshape or
    * mask-only route. The enclosing legacy void free path may still retire
@@ -1786,17 +1818,48 @@ static bool object_update_from_subsurf_ccg(Object *object)
           if (md_eval.type == eModifierType_Multires &&
               md_eval.persistent_uid == md.persistent_uid)
           {
+            if (mmd_eval) {
+              /* A duplicate UID cannot identify an exclusive evaluated recipient. */
+              mmd_eval = nullptr;
+              break;
+            }
             mmd_eval = reinterpret_cast<MultiresModifierData *>(&md_eval);
-            break;
           }
         }
       }
       /* Validate the evaluated recipient before touching persistent data.
-       * The modifier's name may change across evaluation. */
-      if (mmd_eval && multires_flush_sculpt_updates(object_orig)) {
+       * The modifier's name may change across evaluation. The original owner
+       * and evaluated Mesh are distinct from the modifier-owned layer list. */
+      const bool sync_mesh = ccg_cache_sync_probe_enabled() && object != object_orig;
+      Mesh *mesh_cow = nullptr;
+      if (sync_mesh && object->runtime->data_orig &&
+          GS(object->runtime->data_orig->name) == ID_ME) {
+        mesh_cow = id_cast<Mesh *>(object->runtime->data_orig);
+      }
+      const bool mesh_admitted = !sync_mesh ||
+          (mesh_cow && ccg_copy_layout_matches(*mesh_cow, *mesh_orig));
+      const bool coords_pending = subdiv_ccg->dirty.coords;
+      const bool hidden_pending = subdiv_ccg->dirty.hidden;
+      const bool mask_pending = subdiv_ccg->dirty.masks;
+      if (mmd_eval && mesh_admitted && multires_flush_sculpt_updates(object_orig)) {
         if (mmd_eval != &mmd) {
           bke::multires_layers::clear(*mmd_eval);
           bke::multires_layers::copy(*mmd_eval, mmd);
+        }
+        /* A10.13 fixture: the layer-aware route used to refresh only the
+         * modifier-owned payloads, although the existing flush may also
+         * publish Mesh-owned Mask/Visibility/native displacement. No new
+         * original-Mesh writer or graph tag is introduced here. */
+        if (sync_mesh) {
+          if (coords_pending || hidden_pending) {
+            copy_ccg_data(mesh_cow, mesh_orig, CD_MDISPS);
+          }
+          if (mask_pending) {
+            copy_ccg_data(mesh_cow, mesh_orig, CD_GRID_PAINT_MASK);
+          }
+          std::printf("[AUDIT17_LAYER_CACHE_SYNC] coords=%d hidden=%d mask=%d authority=0\n",
+                      int(coords_pending), int(hidden_pending), int(mask_pending));
+          std::fflush(stdout);
         }
         return true;
       }
@@ -1834,17 +1897,7 @@ static bool object_update_from_subsurf_ccg(Object *object)
     return false;
   }
   Mesh *mesh_cow = id_cast<Mesh *>(data_orig);
-  if (mesh_cow != mesh_orig &&
-      (mesh_cow->verts_num != mesh_orig->verts_num ||
-       mesh_cow->corners_num != mesh_orig->corners_num ||
-       mesh_cow->faces_num != mesh_orig->faces_num ||
-       !std::equal(mesh_cow->faces().data().begin(),
-                   mesh_cow->faces().data().end(),
-                   mesh_orig->faces().data().begin()) ||
-       !std::equal(mesh_cow->corner_verts().begin(),
-                   mesh_cow->corner_verts().end(),
-                   mesh_orig->corner_verts().begin())))
-  {
+  if (!ccg_copy_layout_matches(*mesh_cow, *mesh_orig)) {
     report_refusal("Multires cache publication refused: incompatible mesh layout");
     return false;
   }
@@ -1985,18 +2038,30 @@ static void object_discard_derived_caches(Object *ob)
 
 void BKE_object_free_derived_caches(Object *ob)
 {
-  /* Mandatory teardown and legacy evaluation callers cannot propagate refusal. */
-  object_update_from_subsurf_ccg(ob);
+  /* Mandatory teardown and legacy evaluation callers cannot propagate refusal.
+   * Do not pretend this path preserved pending edits. A complete fix needs a
+   * status-bearing graph/lifecycle transaction, not a dangling borrowed view. */
+  if (!object_update_from_subsurf_ccg(ob)) {
+    std::fprintf(stderr,
+                 "[AUDIT17_CACHE_RETIRE] result=REFUSED_MANDATORY_DISCARD authority=0\n");
+    std::fflush(stderr);
+    if (bke::multires_journal::native_lifetime_probe_enabled()) {
+      bke::multires_journal::native_batch_record("CACHE_RETIRE_AFTER_REFUSAL", false);
+    }
+  }
   object_discard_derived_caches(ob);
 }
 
 bool BKE_object_try_free_derived_caches(Object *ob)
 {
-  if (!BLI_thread_is_main()) {
+  if (!ob || !ob->runtime || !BLI_thread_is_main()) {
     return false;
   }
   if (ob->type == OB_MESH) {
     const Object *original = DEG_get_original(ob);
+    if (!original || !original->runtime) {
+      return false;
+    }
     const SculptSession *ss = original->runtime->sculpt_session;
     /* Optional eviction cannot retire views borrowed by a live session. It
      * is a main-thread preflight, not a reservation against Depsgraph. */
