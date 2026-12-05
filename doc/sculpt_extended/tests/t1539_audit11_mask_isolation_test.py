@@ -238,6 +238,36 @@ class Contract(unittest.TestCase):
         self.assertLess(native.index("publication_input_valid"),native.index("ensure(mesh,mmd)"))
         self.assertIn("if (!grids) { return false; }",native)
 
+    def test_a10_cache_retirement_and_layer_copy_probe_contract(self):
+        obj=(ROOT / "blenkernel/intern/object.cc").read_text()
+        mandatory=body(obj,"BKE_object_free_derived_caches")
+        self.assertIn("REFUSED_MANDATORY_DISCARD",mandatory)
+        self.assertLess(mandatory.index("if (!object_update_from_subsurf_ccg(ob))"),
+                        mandatory.index("object_discard_derived_caches(ob)"))
+        optional=body(obj,"BKE_object_try_free_derived_caches")
+        self.assertIn("!ob || !ob->runtime || !BLI_thread_is_main()",optional)
+        self.assertLess(optional.index("if (!object_update_from_subsurf_ccg(ob))"),
+                        optional.index("object_discard_derived_caches(ob)"))
+        self.assertIn("return false;",optional.split("if (!object_update_from_subsurf_ccg(ob))",1)[1].split(
+            "object_discard_derived_caches",1)[0])
+        probe=body(obj,"ccg_cache_sync_probe_enabled")
+        self.assertIn('std::getenv("T1539_AUDIT11_FIXTURE")',probe)
+        self.assertIn("return disposable && probe",probe)
+        layout=body(obj,"ccg_copy_layout_matches")
+        for field in ("edges_num","corner_edges()","edges()","corner_verts()","faces()"):
+            self.assertIn(field,layout)
+        eviction=body(obj,"object_update_from_subsurf_ccg")
+        layer=eviction.split("const bool sync_mesh =",1)[1].split("Sculpt Layer commit failed",1)[0]
+        self.assertLess(layer.index("ccg_copy_layout_matches"),layer.index("multires_flush_sculpt_updates"))
+        self.assertIn("if (sync_mesh)",layer)
+        self.assertIn("if (coords_pending || hidden_pending)",layer)
+        self.assertIn("if (mask_pending)",layer)
+        self.assertNotIn("DEG_id_tag_update",layer)
+        copied=body(self.layers,"copy")
+        self.assertIn("BLENDER_MULTIRES_LAYER_COPY_TRACE_AUDIT17",copied)
+        self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr)",copied)
+        self.assertIn("AUDIT17_LAYER_COPY",copied)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
