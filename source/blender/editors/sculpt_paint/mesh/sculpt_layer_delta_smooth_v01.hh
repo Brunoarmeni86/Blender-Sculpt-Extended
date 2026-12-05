@@ -72,14 +72,7 @@ class SampleStore {
     }
     return sparse_.lookup_ptr(index);
   }
-  /* Read only after the caller has completed every sample of this grid. */
-  const float3 *prepared_grid_data(const int grid) const
-  {
-    if (compact_) {
-      if (const int64_t *offset = grids_.lookup_ptr(grid)) { return values_.data() + *offset; }
-    }
-    return nullptr;
-  }
+  /* A prepared directory alone is not proof of initialized samples. */
   /* A formerly halo-only grid can retain sparse entries after promotion.
    * Only expose a direct span when every dense sample is actually initialized. */
   const float3 *complete_grid_data(const int grid) const
@@ -93,6 +86,10 @@ class SampleStore {
       }
     }
     return nullptr;
+  }
+  const float3 *prepared_grid_data(const int grid) const
+  {
+    return complete_grid_data(grid);
   }
   bool contains(const int index) const { return lookup_ptr(index) != nullptr; }
   const float3 &lookup(const int index) const

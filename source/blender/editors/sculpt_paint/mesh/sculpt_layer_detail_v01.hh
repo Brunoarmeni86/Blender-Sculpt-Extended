@@ -156,7 +156,17 @@ inline bool capture(const int index)
   for (int alias : aliases) {
     float3x3 tangent;
     bool tangent_ready = false;
+    const int alias_grid = alias / key.grid_area;
     for (auto &other : s.others) {
+      /* A null displacement is an implicit zero, including on a neighboring
+       * alias. The protected cage sum is evaluated separately below.
+       * Keep the original addition order, but do not evaluate or cache zero. */
+      const MDisps &grid = other.layer->disps[alias_grid];
+      if (!grid.disps && grid.level == other.layer->level &&
+          grid.totdisp == other.stored_grid_size * other.stored_grid_size) {
+        sum += float3(0.0f);
+        continue;
+      }
       float3 offset;
       if (!layer_delta_smooth_v01::raw_offset(other, alias, offset, &tangent, &tangent_ready)) {
         return false;
@@ -255,7 +265,11 @@ inline bool prepare(Object &object,const IndexMask &mask)
       if (s.reuse_prepared && s.prepared_grids.contains(grid)) { continue; }
       if (s.compact) {
         if (!s.anchored) { s.compact_offsets.prepare_grid(grid); }
-        for (auto &other : s.others) { other.raw_offsets.prepare_grid(grid); }
+        for (auto &other : s.others) {
+          if (other.layer->disps[grid].disps) {
+            other.raw_offsets.prepare_grid(grid);
+          }
+        }
       }
       for (int j = 0; j < key.grid_area; j++) {
         if (!capture(grid * key.grid_area + j)) { ok = false; return; }
@@ -438,13 +452,16 @@ inline void adjust(const SubdivCCG &ccg,Span<int> grids,MutableSpan<float3> posi
   const State &s=state(); if(!s.active || s.ccg!=&ccg) { return; }
   for (const int i : grids.index_range()) {
     const float3 *dense = s.compact && !s.anchored ?
-                             s.compact_offsets.prepared_grid_data(grids[i]) : nullptr;
+                             s.compact_offsets.complete_grid_data(grids[i]) : nullptr;
     if (dense) {
       for (int j = 0; j < ccg.grid_area; j++) { positions[i * ccg.grid_area + j] -= dense[j]; }
     }
     else {
       for (int j = 0; j < ccg.grid_area; j++) {
-        const auto *offset = s.offsets.lookup_ptr(grids[i] * ccg.grid_area + j);
+        const int index = grids[i] * ccg.grid_area + j;
+        const auto *offset = s.compact && !s.anchored ?
+                                 s.compact_offsets.lookup_ptr(index) :
+                                 s.offsets.lookup_ptr(index);
         if (offset) { positions[i * ccg.grid_area + j] -= *offset; }
       }
     }

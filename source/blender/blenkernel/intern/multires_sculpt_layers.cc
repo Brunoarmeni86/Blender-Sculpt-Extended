@@ -299,7 +299,8 @@ int64_t compact_legacy_zero_grid(MultiresSculptLayer &layer, const int grid_inde
   const char *env = BLI_getenv("BLENDER_SCULPT_LAYER_LEGACY_COMPACT");
   if (env == nullptr || env[0] != '1' || env[1] != '\0' || layer.disps == nullptr ||
       grid_index < 0 || grid_index >= layer.grids_num ||
-      layer.level <= 0 || layer.level > 13)
+      layer.level <= 0 || layer.level > 13 ||
+      MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps))
   {
     return 0;
   }
@@ -322,7 +323,8 @@ int64_t compact_legacy_zero_grid(MultiresSculptLayer &layer, const int grid_inde
   scan.checked[grid_index] = 1;
 
   MDisps &grid = layer.disps[grid_index];
-  if (grid.disps == nullptr || grid.level != layer.level || grid.totdisp != area) {
+  if (grid.disps == nullptr || grid.level != layer.level || grid.totdisp != area ||
+      MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3])) {
     return 0;
   }
   for (int i = 0; i < area; i++) {
@@ -347,7 +349,8 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
 
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (layer.disps == nullptr || layer.grids_num <= 0 || layer.level <= 0 ||
-        layer.level > 13)
+        layer.level > 13 ||
+        MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps))
     {
       continue;
     }
@@ -357,7 +360,8 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
     threading::parallel_for(IndexRange(layer.grids_num), 64, [&](const IndexRange range) {
       for (const int grid_index : range) {
         const MDisps &grid = layer.disps[grid_index];
-        if (grid.disps == nullptr || grid.level != layer.level || grid.totdisp != area) {
+        if (grid.disps == nullptr || grid.level != layer.level || grid.totdisp != area ||
+            MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3])) {
           continue;
         }
         bool is_zero = true;

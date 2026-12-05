@@ -401,4 +401,30 @@ class Contract(unittest.TestCase):
         self.assertEqual(tx.count("plan.exchange()"),2)
         self.assertLess(tx.index("if (!prepare_binding())"),tx.index("ids.span[v] = v + 1"))
         self.assertIn("remove(vertex_id_attribute)",tx)
+    def test_preserve_other_layers_requires_complete_dense_offsets(self):
+        from pathlib import Path
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        detail=(root/"sculpt_layer_detail_v01.hh").read_text()
+        store=(root/"sculpt_layer_delta_smooth_v01.hh").read_text()
+        adjust=detail.split("inline void adjust(",1)[1].split("inline void suspend",1)[0]
+        self.assertIn("compact_offsets.complete_grid_data",adjust)
+        self.assertIn("compact_offsets.lookup_ptr(index)",adjust)
+        self.assertIn("s.offsets.lookup_ptr(index)",adjust)
+        self.assertNotIn("compact_offsets.prepared_grid_data",adjust)
+        self.assertIn("!bits::any_bit_unset(valid.slice",store)
+        self.assertIn("return complete_grid_data(grid);",store)
+        capture=detail.split("inline bool capture(",1)[1].split("inline bool prepare(",1)[0]
+        self.assertIn("!grid.disps && grid.level == other.layer->level",capture)
+        self.assertIn("sum += float3(0.0f);",capture)
+        self.assertLess(capture.index("!grid.disps"),capture.index("raw_offset(other"))
+        self.assertIn("if (other.layer->disps[grid].disps)",detail)
+
+    def test_legacy_compaction_validates_allocated_extent(self):
+        src=read("intern/multires_sculpt_layers.cc")
+        for name,end in (("int64_t compact_legacy_zero_grid(", "int64_t compact_legacy_zero_payloads("),
+                         ("int64_t compact_legacy_zero_payloads(", "bool payload_grids(")):
+            section=src.split(name,1)[1].split(end,1)[0]
+            self.assertIn("MEM_allocN_len(layer.disps)",section)
+            self.assertIn("MEM_allocN_len(grid.disps)",section)
+            self.assertLess(section.index("MEM_allocN_len(grid.disps)"),section.index("grid.disps[i]"))
 if __name__ == "__main__": unittest.main()
