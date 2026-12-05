@@ -540,14 +540,15 @@ static wmOperatorStatus ed_undo_step_direction(bContext *C,
   const SculptLayerBoundaryState layer_boundary = sculpt_layer_boundary_capture(C);
   ed_undo_step_pre(C, wm, step, reports);
 
-  if (step == STEP_UNDO) {
-    BKE_undosys_step_undo(wm->runtime->undo_stack, C);
-  }
-  else {
-    BKE_undosys_step_redo(wm->runtime->undo_stack, C);
-  }
+  const bool loaded = step == STEP_UNDO ?
+                          BKE_undosys_step_undo(wm->runtime->undo_stack, C) :
+                          BKE_undosys_step_redo(wm->runtime->undo_stack, C);
 
   ed_undo_step_post(C, wm, step, reports);
+  if (!loaded) {
+    BKE_report(reports, RPT_WARNING, "Undo/Redo could not complete the requested step");
+    return OPERATOR_CANCELLED;
+  }
   sculpt_layer_boundary_restore(C, layer_boundary);
 
   return OPERATOR_FINISHED;
@@ -591,9 +592,14 @@ static int ed_undo_step_by_name(bContext *C, const char *undo_name, ReportList *
   const SculptLayerBoundaryState layer_boundary = sculpt_layer_boundary_capture(C);
   ed_undo_step_pre(C, wm, undo_dir, reports);
 
-  BKE_undosys_step_load_data_ex(wm->runtime->undo_stack, C, undo_step_target, nullptr, true);
+  const bool loaded = BKE_undosys_step_load_data_ex(
+      wm->runtime->undo_stack, C, undo_step_target, nullptr, true);
 
   ed_undo_step_post(C, wm, undo_dir, reports);
+  if (!loaded) {
+    BKE_report(reports, RPT_WARNING, "Undo could not complete the requested history step");
+    return OPERATOR_CANCELLED;
+  }
   sculpt_layer_boundary_restore(C, layer_boundary);
 
   return OPERATOR_FINISHED;
@@ -624,9 +630,15 @@ static int ed_undo_step_by_index(bContext *C, const int undo_index, ReportList *
   const SculptLayerBoundaryState layer_boundary = sculpt_layer_boundary_capture(C);
   ed_undo_step_pre(C, wm, undo_dir, reports);
 
-  BKE_undosys_step_load_from_index(wm->runtime->undo_stack, C, undo_index);
+  UndoStack *stack = wm->runtime->undo_stack;
+  UndoStep *target = static_cast<UndoStep *>(BLI_findlink(&stack->steps, undo_index));
+  const bool loaded = target && !target->skip && BKE_undosys_step_load_data(stack, C, target);
 
   ed_undo_step_post(C, wm, undo_dir, reports);
+  if (!loaded) {
+    BKE_report(reports, RPT_WARNING, "Undo/Redo could not reach the requested history step");
+    return OPERATOR_CANCELLED;
+  }
   sculpt_layer_boundary_restore(C, layer_boundary);
 
   return OPERATOR_FINISHED;

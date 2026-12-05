@@ -192,6 +192,26 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_refresh_rollback_and_decode_refusal(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
+            "static bool sculpt_layer_undo_persistent_frame_matches(",1)[0]
+        self.assertIn("BLENDER_SCULPT_UNDO_REJECT_LAYER_REFRESH",layer)
+        rollback=layer.split("No new allocation, decode, or recompression",1)[1]
+        self.assertNotIn("filter_compress",rollback)
+        self.assertNotIn("MEM_new_array",rollback)
+        self.assertIn("std::swap(live.disps, stage.missing[j])",rollback)
+        self.assertIn("std::swap(undo_data.compressed_layer_disps[node_i], stage.compressed_redo)",rollback)
+        self.assertIn("live.disps != stage.published[j]",layer)
+        self.assertEqual(undo.count("us->step.decode_rejected_at = &us_iter->step"),2)
+        core=read("intern/undo_system.cc")
+        load=core.split("bool BKE_undosys_step_load_data_ex(",1)[1]
+        self.assertLess(load.index("if (UndoStep *rejected = us_iter->decode_rejected_at)"),
+                        load.index("ustack->step_active = us_iter"))
+        self.assertIn("undo_dir == STEP_UNDO ? rejected : rejected->prev",load)
+        editor=Path("source/blender/editors/undo/ed_undo.cc").read_text()
+        self.assertIn("Undo/Redo could not complete the requested step",editor)
+
     def test_audit16_paired_payload_preparation(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
@@ -206,7 +226,7 @@ class Contract(unittest.TestCase):
         self.assertLess(body.index("IndexMask changed_nodes"),body.index("*recorded_layer, storage, &grid"))
         self.assertIn("mode=CCG_SWAP_CLEAN persistent_synced=1",body)
         self.assertIn("return SculptLayerPersistentRestoreResult::Refreshed",body)
-        self.assertIn('return reject(reversed ? "DISPLAY_REFRESH_FAILED" : "LAYER_RECOVERY_FAILED")',undo)
+        self.assertIn('return reject(recovery_failed ? "LAYER_RECOVERY_FAILED" : "LAYER_STAGE_OR_REFRESH_REJECTED")',undo)
 
     def test_audit16_position_exchange_stage_and_reversal(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()

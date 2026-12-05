@@ -90,6 +90,9 @@ struct UndoStep {
   bool use_old_bmain_data;
   /** For use by undo systems that accumulate changes (mesh-sculpt & image-painting). */
   bool is_applied;
+  /** Transient decode refusal, set by a cumulative decoder to the actual
+   * refused step. The loader consumes and clears this after the callback. */
+  UndoStep *decode_rejected_at;
   /* Over alloc 'type->struct_size'. */
 };
 

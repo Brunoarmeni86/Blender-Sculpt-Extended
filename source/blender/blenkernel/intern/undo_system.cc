@@ -229,6 +229,7 @@ static void undosys_step_decode(bContext *C,
     us->type->step_foreach_ID_ref(us, undosys_id_ref_resolve, bmain);
   }
 
+  us->decode_rejected_at = nullptr;
   UNDO_NESTED_CHECK_BEGIN;
   us->type->step_decode(C, bmain, us, dir, is_final);
   UNDO_NESTED_CHECK_END;
@@ -926,6 +927,17 @@ bool BKE_undosys_step_load_data_ex(UndoStack *ustack,
     }
 
     undosys_step_decode(C, G_MAIN, ustack, us_iter, undo_dir, is_final);
+    if (UndoStep *rejected = us_iter->decode_rejected_at) {
+      us_iter->decode_rejected_at = nullptr;
+      /* An accumulating decoder may have completed earlier steps in this
+       * callback. Stop at the last applied boundary rather than at target. */
+      UndoStep *last_applied = undo_dir == STEP_UNDO ? rejected : rejected->prev;
+      if (last_applied && BLI_findindex(&ustack->steps, last_applied) >= 0) {
+        ustack->step_active = last_applied;
+      }
+      CLOG_WARN(&LOG, "Undo decode refused; stopped before target '%s'", us_target->name);
+      return false;
+    }
     ustack->step_active = us_iter;
 
     if (us_iter == us_target) {

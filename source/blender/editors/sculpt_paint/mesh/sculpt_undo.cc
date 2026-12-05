@@ -2356,9 +2356,13 @@ static bool sculpt_layer_undo_persistent_payload_swap(
     PositionUndoStorage &undo_data,
     GridPositionExchange *paired_grid = nullptr,
     MutableSpan<float3> paired_positions = {},
-    MutableSpan<bool> paired_modified = {})
+    MutableSpan<bool> paired_modified = {},
+    Object *refresh_object = nullptr,
+    MultiresModifierData *refresh_modifier = nullptr,
+    bool *recovery_failed = nullptr)
 try
 {
+  if (recovery_failed) { *recovery_failed = false; }
   undo_data.ensure_compression_complete();
   if (!undo_data.sculpt_layer_undo || undo_data.sculpt_layer_grid_area <= 0 ||
       undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size() ||
@@ -2367,6 +2371,8 @@ try
     return false;
   }
   const int area = undo_data.sculpt_layer_grid_area;
+  MDisps *const bound_directory = layer.disps;
+  const int bound_level = layer.level, bound_grids = layer.grids_num;
   const int side = bke::subdiv::grid_size_from_level(layer.level);
   if (side < 2 || side * side != area) { return false; }
 
@@ -2376,6 +2382,8 @@ try
     Array<float3> raw_redo;
     Array<std::byte> compressed_redo;
     Array<float (*)[3]> missing;
+    Array<float (*)[3]> published;
+    BitVector<> originally_sparse;
   };
   Array<StagedNode> staged(undo_data.compressed_indices.size());
   BLI_SCOPED_DEFER([&]() {
@@ -2400,6 +2408,10 @@ try
     stage.grids = grids.as_span();
     stage.incoming = deltas.as_span();
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
+    if (refresh_object) {
+      stage.published = Array<float (*)[3]>(grids.size(), nullptr);
+      stage.originally_sparse = BitVector<>(grids.size(), false);
+    }
     outgoing.resize(deltas.size());
     for (const int grid_i : grids.index_range()) {
       const int g = grids[grid_i];
@@ -2421,6 +2433,7 @@ try
       if (!live.disps) {
         stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
         if (!stage.missing[grid_i]) { return false; }
+        if (refresh_object) { stage.originally_sparse[grid_i].set(true); }
       }
     }
     if (undo_data.raw_node(node_i)) {
@@ -2452,8 +2465,102 @@ try
         live.disps = stage.missing[grid_i];
         stage.missing[grid_i] = nullptr;
       }
-      std::memcpy(live.disps, stage.incoming.data() + int64_t(grid_i) * area,
-                  size_t(area) * sizeof(float[3]));
+      const int64_t offset = int64_t(grid_i) * area;
+      if (refresh_object) { stage.published[grid_i] = live.disps; }
+      if (refresh_object && !stage.originally_sparse[grid_i].test()) {
+        /* Retain the exact pre-exchange live values in the existing stage. */
+        for (int j = 0; j < area; ++j) {
+          for (int axis = 0; axis < 3; ++axis) {
+            std::swap(live.disps[j][axis], stage.incoming[offset + j][axis]);
+          }
+        }
+      }
+      else {
+        std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
+      }
+    }
+    if (Node *raw = undo_data.raw_node(node_i)) {
+      if (refresh_object) {
+        for (const int j : stage.raw_redo.index_range()) {
+          std::swap(raw->sculpt_layer_disps[j], stage.raw_redo[j]);
+        }
+      }
+      else {
+        std::memcpy(raw->sculpt_layer_disps.data(), stage.raw_redo.data(),
+                    stage.raw_redo.as_span().size_in_bytes());
+      }
+    }
+    else {
+      const size_t old_size = undo_data.compressed_layer_disps[node_i].as_span().size_in_bytes();
+      const size_t new_size = stage.compressed_redo.as_span().size_in_bytes();
+      std::swap(undo_data.compressed_layer_disps[node_i], stage.compressed_redo);
+      undo_data.account_recompressed_size(old_size, new_size);
+    }
+  }
+  if (!refresh_object) {
+    bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
+    return true;
+  }
+  /* Refresh must use the newly exchanged persistent payload. Keep both
+   * original samples and original encoded Undo bytes until it succeeds. */
+  bool refreshed = false;
+  try {
+    bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
+    const char *fault = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_REFRESH");
+    const bool reject_refresh = fault && fault[0] == '1' && fault[1] == '\0';
+    refreshed = !reject_refresh && multires_refresh_sculpt_ccg(refresh_object, refresh_modifier);
+  }
+  catch (const std::bad_alloc &) {
+  }
+  catch (const std::length_error &) {
+  }
+  if (refreshed) { return true; }
+
+  /* Resolve membership without dereferencing a stale modifier or layer.
+   * The original payload may only be restored to the same live owner. */
+  bool binding_valid = false;
+  for (ModifierData &md : refresh_object->modifiers) {
+    if (&md != reinterpret_cast<ModifierData *>(refresh_modifier) ||
+        md.type != eModifierType_Multires) { continue; }
+    for (MultiresSculptLayer &candidate : reinterpret_cast<MultiresModifierData &>(md).sculpt_layers) {
+      if (&candidate == &layer && candidate.disps == bound_directory &&
+          candidate.level == bound_level && candidate.grids_num == bound_grids) {
+        binding_valid = true;
+        break;
+      }
+    }
+    break;
+  }
+  if (binding_valid) {
+    for (const StagedNode &stage : staged) {
+      for (const int j : stage.grids.index_range()) {
+        const MDisps &live = bound_directory[stage.grids[j]];
+        if (live.disps != stage.published[j] || live.level != bound_level ||
+            live.totdisp != area) {
+          binding_valid = false;
+        }
+      }
+    }
+  }
+  if (!binding_valid) {
+    if (recovery_failed) { *recovery_failed = true; }
+    std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] binding_changed=1\n");
+    DEG_id_tag_update(&refresh_object->id, ID_RECALC_GEOMETRY);
+    return false;
+  }
+  /* No new allocation, decode, or recompression in the payload rollback.
+   * Restore absent sparse grids as absent, not as materialized zeros. */
+  for (const int node_i : staged.index_range()) {
+    StagedNode &stage = staged[node_i];
+    for (const int j : stage.grids.index_range()) {
+      MDisps &live = bound_directory[stage.grids[j]];
+      if (stage.originally_sparse[j].test()) {
+        std::swap(live.disps, stage.missing[j]);
+      }
+      else {
+        const int64_t offset = int64_t(j) * area;
+        std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
+      }
     }
     if (Node *raw = undo_data.raw_node(node_i)) {
       std::memcpy(raw->sculpt_layer_disps.data(), stage.raw_redo.data(),
@@ -2462,12 +2569,16 @@ try
     else {
       const size_t old_size = undo_data.compressed_layer_disps[node_i].as_span().size_in_bytes();
       const size_t new_size = stage.compressed_redo.as_span().size_in_bytes();
-      undo_data.compressed_layer_disps[node_i] = std::move(stage.compressed_redo);
+      std::swap(undo_data.compressed_layer_disps[node_i], stage.compressed_redo);
       undo_data.account_recompressed_size(old_size, new_size);
     }
   }
   bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
-  return true;
+  /* The failed in-place evaluation may have changed the display or attached
+   * evaluator. Request reevaluation, do not claim the CCG was rolled back. */
+  DEG_id_tag_update(&refresh_object->id, ID_RECALC_GEOMETRY);
+  std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] payload_restored=1 display_rebuild_required=1\n");
+  return false;
 }
 catch (const std::bad_alloc &)
 {
@@ -2682,22 +2793,12 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return SculptLayerPersistentRestoreResult::Refreshed;
   }
 
+  /* Changed frame: retain the transaction through the display refresh. */
+  bool recovery_failed = false;
   if (!sculpt_layer_undo_persistent_payload_swap(
-          *recorded_layer, *step_data.position_step_storage))
-  {
-    return reject("PAYLOAD_SWAP_FAILED");
-  }
-  bke::multires_layers::weight_hot_delta_cache_invalidate(recorded_layer);
-
-  /* Strength/visibility/current Sculpt Level may have changed since the stroke. PositionUndoStorage
-   * contains the old composed surface and is therefore the wrong display representation. Recompose
-   * from the now-restored persistent payload using the CURRENT frame, leaving user metadata intact. */
-  if (!multires_refresh_sculpt_ccg(&object, mmd)) {
-    /* Restore the persistent payload to its pre-call state so the legacy path can still run. */
-    const bool reversed = sculpt_layer_undo_persistent_payload_swap(
-        *recorded_layer, *step_data.position_step_storage);
-    bke::multires_layers::weight_hot_delta_cache_invalidate(recorded_layer);
-    return reject(reversed ? "DISPLAY_REFRESH_FAILED" : "LAYER_RECOVERY_FAILED");
+          *recorded_layer, *step_data.position_step_storage, nullptr, {}, {},
+          &object, mmd, &recovery_failed)) {
+    return reject(recovery_failed ? "LAYER_RECOVERY_FAILED" : "LAYER_STAGE_OR_REFRESH_REJECTED");
   }
 
   SculptSession &ss = *object.runtime->sculpt_session;
@@ -2737,7 +2838,8 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
   {
     return false;
   }
-  const auto reject = [](const char *reason) {
+  const auto reject = [&](const char *reason) {
+    step_data.position_restore_rejected = true;
     std::printf("[LAYER_UNDO_FRAME] mode=SKIP reason=%s\n", reason);
     return true; /* Do not fall through to coordinate undo in an incompatible frame. */
   };
@@ -3020,10 +3122,13 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
     return reject_runtime("COMMIT_FAILED_ROLLED_BACK");
   }
   if (!refreshed) {
-    return reject_runtime("DISPLAY_REFRESH_FAILED");
+    std::fprintf(stderr, "[LAYER_UNDO_FRAME] committed=1 display_refresh_failed=1\n");
+    if (cross_level) { restore_display_level(); }
+    return true;
   }
   if (!restore_display_level()) {
-    return reject("DISPLAY_LEVEL_RESTORE_FAILED");
+    std::fprintf(stderr, "[LAYER_UNDO_FRAME] committed=1 display_level_restore_failed=1\n");
+    return true;
   }
   ss = object.runtime->sculpt_session;
   ss->pivot_pos = step_data.pivot_pos;
@@ -5611,7 +5716,10 @@ static void step_decode_undo(bContext *C,
 
     set_active_layer(C, &us_iter->active_color_start);
     step_decode_undo_impl(C, depsgraph, us_iter);
-    if (us_iter->data.position_restore_rejected) { return; }
+    if (us_iter->data.position_restore_rejected) {
+      us->step.decode_rejected_at = &us_iter->step;
+      return;
+    }
 
     if (us_iter == us) {
       if (us_iter->step.prev && us_iter->step.prev->type == BKE_UNDOSYS_TYPE_SCULPT) {
@@ -5642,7 +5750,10 @@ static void step_decode_redo(bContext *C, Depsgraph *depsgraph, SculptUndoStep *
   while (us_iter && (us_iter->step.is_applied == false)) {
     set_active_layer(C, &us_iter->active_color_end);
     step_decode_redo_impl(C, depsgraph, us_iter);
-    if (us_iter->data.position_restore_rejected) { return; }
+    if (us_iter->data.position_restore_rejected) {
+      us->step.decode_rejected_at = &us_iter->step;
+      return;
+    }
 
     if (us_iter == us) {
       if (us_iter->step.prev && us_iter->step.prev->type == BKE_UNDOSYS_TYPE_SCULPT) {
