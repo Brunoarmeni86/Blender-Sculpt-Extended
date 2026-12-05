@@ -15,19 +15,20 @@ namespace blender::bke::multires_journal {
  */
 struct SparseCoverageCandidate {
   CoverageResult assumed;
-  uint64_t captured_grids = 0;
+  uint64_t captured_grids = 0, visited_grids = 0;
   bool valid = false;
 };
 
 template<typename ReadGrid, typename GridJournal, typename Pbvh, typename SampleJournal>
-SparseCoverageCandidate compare_sparse_candidate(const SparsePrewrite &storage,
+SparseCoverageCandidate compare_sparse_candidate_impl(const SparsePrewrite &storage,
                                                  const Scope &scope,
                                                  uint64_t live_count,
                                                  const ReadGrid &read,
                                                  const GridJournal &journal,
                                                  const Pbvh &pbvh,
                                                  const SampleJournal &sample,
-                                                 bool sample_available)
+                                                 bool sample_available,
+                                                 const std::vector<int> *visit)
 {
   SparseCoverageCandidate out;
   auto &r = out.assumed;
@@ -47,7 +48,10 @@ SparseCoverageCandidate compare_sparse_candidate(const SparsePrewrite &storage,
   double sum = 0.0, maximum = 0.0;
   /* Iterate grid IDs, not capture order, to preserve the reference
    * floating-point reduction order irrespective of worker scheduling. */
-  for (int g = 0; g < scope.grids; ++g) {
+  const size_t n = visit ? visit->size() : size_t(scope.grids);
+  for (size_t i = 0; i < n; ++i) {
+    const int g = visit ? (*visit)[i] : int(i);
+    ++out.visited_grids;
     const bool j = journal(g), p = pbvh(g);
     r.journal_outside_pbvh += j && !p;
     const auto *old = storage.original(g);
@@ -110,6 +114,88 @@ SparseCoverageCandidate compare_sparse_candidate(const SparsePrewrite &storage,
               r.journal_outside_pbvh) ? CompareStatus::Mismatch : CompareStatus::Covered;
   out.valid = true;
   return out;
+}
+
+/* Existing full-grid predicate path remains the independent candidate control. */
+template<typename ReadGrid, typename GridJournal, typename Pbvh, typename SampleJournal>
+SparseCoverageCandidate compare_sparse_candidate(const SparsePrewrite &storage,
+                                                 const Scope &scope,
+                                                 uint64_t live_count,
+                                                 const ReadGrid &read,
+                                                 const GridJournal &journal,
+                                                 const Pbvh &pbvh,
+                                                 const SampleJournal &sample,
+                                                 bool sample_available)
+{
+  return compare_sparse_candidate_impl(storage,scope,live_count,read,journal,pbvh,
+                                       sample,sample_available,nullptr);
+}
+
+/* Indexed diagnostic candidate: visit exactly union(captured, journal).
+ * PBVH membership alone contributes no metric for an unchanged, unjournaled
+ * grid. Caller must supply the COMPLETE observed journal list, not a narrowed
+ * dirty set. Membership validation of that list is not proof of completeness.
+ * Keep independent comparison and original-byte checks. Ascending IDs preserve
+ * reduction order. No traversal of the full logical grid count. */
+template<typename ReadGrid, typename Pbvh, typename SampleJournal>
+SparseCoverageCandidate compare_sparse_candidate_indexed(
+    const SparsePrewrite &storage,
+    const Scope &scope,
+    uint64_t live_count,
+    const ReadGrid &read,
+    const std::vector<int> &journal_ids,
+    const Pbvh &pbvh,
+    const SampleJournal &sample,
+    bool sample_available)
+{
+  SparseCoverageCandidate refused;
+  if (storage.state()!=PrewriteState::Armed || !scope.valid() ||
+      !(scope==storage.scope())) {
+    refused.assumed.reason=CompareReason::Scope;
+    return refused;
+  }
+  if (live_count!=uint64_t(scope.grids)*uint64_t(scope.area) ||
+      journal_ids.size()>size_t(scope.grids)) {
+    refused.assumed.reason=CompareReason::Layout;
+    return refused;
+  }
+  /* Bound temporary integer metadata, including both journal copy and union. */
+  constexpr size_t limit = SparsePrewrite::metadata_budget / sizeof(int);
+  if (journal_ids.size()>limit/2 ||
+      storage.captured_count()>limit-2*journal_ids.size()) {
+    refused.assumed.reason=CompareReason::Budget;
+    return refused;
+  }
+  try {
+    std::vector<int> journal=journal_ids;
+    std::sort(journal.begin(),journal.end());
+    if ((!journal.empty() && (journal.front()<0 || journal.back()>=scope.grids)) ||
+        std::adjacent_find(journal.begin(),journal.end())!=journal.end()) {
+      refused.assumed.reason=CompareReason::Layout;
+      return refused;
+    }
+    std::vector<int> visit;
+    visit.reserve(journal.size()+storage.captured_count());
+    visit.insert(visit.end(),journal.begin(),journal.end());
+    for (uint64_t i=0;i<storage.captured_count();++i) {
+      const int g=storage.captured_grid(i);
+      if (g<0 || g>=scope.grids || !storage.original(g)) {
+        refused.assumed.reason=CompareReason::Layout;
+        return refused;
+      }
+      visit.push_back(g);
+    }
+    std::sort(visit.begin(),visit.end());
+    visit.erase(std::unique(visit.begin(),visit.end()),visit.end());
+    return compare_sparse_candidate_impl(
+        storage,scope,live_count,read,
+        [&](int g){return std::binary_search(journal.begin(),journal.end(),g);},
+        pbvh,sample,sample_available,&visit);
+  }
+  catch (...) {
+    refused.assumed.reason=CompareReason::Budget;
+    return refused;
+  }
 }
 
 /* Compare every semantic field, excluding the optimization-only skipped
