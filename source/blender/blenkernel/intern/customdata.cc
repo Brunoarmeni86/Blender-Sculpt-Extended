@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 
 #include "MEM_guardedalloc.h"
 
@@ -39,6 +40,7 @@
 #include "BLI_string_ref.hh"
 #include "BLI_string_utf8.h"
 #include "BLI_string_utils.hh"
+#include "BLI_time.h"
 #include "BLI_utildefines.h"
 
 #include "PRF_profile.hh"
@@ -61,6 +63,7 @@
 #include "BKE_main.hh"
 #include "BKE_mesh_remap.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_lifetime_witness.hh"
 
 #include "BLO_read_write.hh"
 
@@ -620,10 +623,23 @@ static void layerSwap_mdisps(void *data, const int *ci)
   }
 }
 
+/* Actual nested allocation lengths, not outer shared directory or RSS.
+ * Timing excludes the allocation census. */
+static void trace_multires_customdata_copy(const char *domain, int count,
+                                           uint64_t payload, uint64_t hidden, double elapsed)
+{
+  std::printf("[AUDIT14_CUSTOMDATA_COPY] domain=%s grids=%d payload=%llu hidden=%llu ms=%.6f authority=0\n",
+              domain,count,static_cast<unsigned long long>(payload),
+              static_cast<unsigned long long>(hidden),elapsed);
+  std::fflush(stdout);
+}
+
 static void layerCopy_mdisps(const void *source, void *dest, const int count)
 {
   const MDisps *s = static_cast<const MDisps *>(source);
   MDisps *d = static_cast<MDisps *>(dest);
+  const bool trace=bke::multires_journal::native_lifetime_probe_enabled();
+  const double start=trace?BLI_time_now_seconds():0.0;
 
   for (int i = 0; i < count; i++) {
     /* Visibility is a separate payload. A grid can retain an explicit
@@ -634,6 +650,15 @@ static void layerCopy_mdisps(const void *source, void *dest, const int count)
     /* still copy even if not in memory, displacement can be external */
     d[i].totdisp = s[i].totdisp;
     d[i].level = s[i].level;
+  }
+  if (trace) {
+    const double elapsed=(BLI_time_now_seconds()-start)*1000.0;
+    uint64_t payload=0,hidden=0;
+    for (int i=0;i<count;++i) {
+      if (d[i].disps) payload+=MEM_allocN_len(d[i].disps);
+      if (d[i].hidden) hidden+=MEM_allocN_len(d[i].hidden);
+    }
+    trace_multires_customdata_copy("MDISPS",count,payload,hidden,elapsed);
   }
 }
 
@@ -740,6 +765,8 @@ static void layerCopy_grid_paint_mask(const void *source, void *dest, const int 
 {
   const GridPaintMask *s = static_cast<const GridPaintMask *>(source);
   GridPaintMask *d = static_cast<GridPaintMask *>(dest);
+  const bool trace=bke::multires_journal::native_lifetime_probe_enabled();
+  const double start=trace?BLI_time_now_seconds():0.0;
 
   for (int i = 0; i < count; i++) {
     if (s[i].data) {
@@ -750,6 +777,14 @@ static void layerCopy_grid_paint_mask(const void *source, void *dest, const int 
       d[i].data = nullptr;
       d[i].level = 0;
     }
+  }
+  if (trace) {
+    const double elapsed=(BLI_time_now_seconds()-start)*1000.0;
+    uint64_t payload=0;
+    for (int i=0;i<count;++i) {
+      if (d[i].data) payload+=MEM_allocN_len(d[i].data);
+    }
+    trace_multires_customdata_copy("GRID_MASK",count,payload,0,elapsed);
   }
 }
 

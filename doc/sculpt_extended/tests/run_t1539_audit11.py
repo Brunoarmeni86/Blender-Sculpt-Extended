@@ -147,6 +147,7 @@ def tag_lifetime(log):
     sites={}
     publications=[]
     modifier_copies=[]
+    customdata_copies=[]
     rows={}
     for line in log.splitlines():
         if line.startswith("AUDIT12_PHASE "):
@@ -157,9 +158,11 @@ def tag_lifetime(log):
                 sites={}
                 publications=[]
                 modifier_copies=[]
+                customdata_copies=[]
             elif phase=="UPDATE_END" and current==label:
                 rows[label]=dict(retired=retired,ready=ready,retirement_requests=sites,
-                                 publications=publications,modifier_copies=modifier_copies)
+                                 publications=publications,modifier_copies=modifier_copies,
+                                 customdata_copies=customdata_copies)
                 current=None
         elif current is not None:
             if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=RETIRE ",line): retired+=1
@@ -199,6 +202,20 @@ def tag_lifetime(log):
                         "invalid modifier copy measurements")
                 record["total_payload_allocation_bytes"]=sum(record[k] for k in domains)
                 modifier_copies.append(record)
+            if line.startswith("[AUDIT14_CUSTOMDATA_COPY] "):
+                import math
+                fields=dict(part.split("=",1) for part in line.split()[1:])
+                require(set(fields)=={"domain","grids","payload","hidden","ms","authority"},
+                        "invalid CustomData copy fields")
+                record={k:int(fields[k]) for k in ("grids","payload","hidden","authority")}
+                record["domain"]=fields["domain"]
+                record["ms"]=float(fields["ms"])
+                require(record["authority"]==0 and record["domain"] in ("MDISPS","GRID_MASK")
+                        and all(record[k]>=0 for k in ("grids","payload","hidden"))
+                        and math.isfinite(record["ms"]) and record["ms"]>=0
+                        and (record["domain"]!="GRID_MASK" or record["hidden"]==0),
+                        "invalid CustomData copy measurements")
+                customdata_copies.append(record)
     return rows
 
 def coarse_outputs(native):
@@ -479,7 +496,7 @@ class Tests(unittest.TestCase):
             "[AUDIT12_CCG_LIFETIME] phase=READY generation=4"))
         self.assertEqual(tag_lifetime(log),{"s1":{"retired":1,"ready":1,
             "retirement_requests":{"COPY_BACKUP":1,"MESH_DATA_UPDATE":1,"SCULPT_BEFORE_EVAL":1},
-            "publications":[],"modifier_copies":[]}})
+            "publications":[],"modifier_copies":[],"customdata_copies":[]}})
         self.assertIsNone(evaluated_key_parity({}))
         n=dict(evaluated_key_schema=1,steps=[dict(target=.5,evaluated_valid=True,evaluated_value=.5)])
         self.assertTrue(evaluated_key_parity(n))
@@ -495,6 +512,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(parse(line)["ms"],.25)
         with self.assertRaises(ValueError): parse(line.replace("ms=0.25","ms=nan"))
         with self.assertRaises(ValueError): parse(line.replace("color=64","color=-1"))
+    def test_customdata_copy_fields(self):
+        line=("[AUDIT14_CUSTOMDATA_COPY] domain=MDISPS grids=3 payload=108 "
+              "hidden=8 ms=0.25 authority=0")
+        def parse(line):
+            return tag_lifetime("AUDIT12_PHASE s1 SETTER_END\n"+line+
+                                "\nAUDIT12_PHASE s1 UPDATE_END")["s1"]["customdata_copies"][0]
+        self.assertEqual(parse(line)["hidden"],8)
+        self.assertEqual(parse(line)["payload"],108)
+        with self.assertRaises(ValueError): parse(line.replace("MDISPS","GRID_MASK"))
+        with self.assertRaises(ValueError): parse(line.replace("payload=108","payload=-1"))
     def test_graph_provenance_fields(self):
         line=("[AUDIT12_GRAPH_PUBLICATION] graph=1 relations=2 batch=3 serial=4 "
               "owner=5 source=6 member=7 target_bits=1056964608 attempts=4 mixed=1 "
