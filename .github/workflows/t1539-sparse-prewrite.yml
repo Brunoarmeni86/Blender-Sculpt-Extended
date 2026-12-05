@@ -71,6 +71,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_multichannel_recovery_stage_test.cc -o /tmp/multichannel
           /tmp/multichannel
+      - name: R4 recovery observation bridge and scoped dependencies
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_recovery_observation_bridge_test.cc -o /tmp/recovery_epochs
+          BLENDER_MULTIRES_MASTER_GENERATIONS_T1539=1 /tmp/recovery_epochs
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication

@@ -17,7 +17,7 @@ namespace blender::bke::multires_journal {
  * prove the independent closure and enforce native format/ownership.
  * No native ID, allocator, epoch publication or quarantine authority. */
 enum class RecoveryDomain : uint8_t {
-  Displacement, SculptLayer, Color, Mask, FaceSet, Visibility
+  Displacement, SculptLayer, Color, Mask, FaceSet, Visibility, BaseMask
 };
 struct RecoveryPageKey {
   RecoveryDomain domain{};
@@ -62,7 +62,7 @@ class MultiChannelRecoveryStage {
     return p.generation && p.data && p.bytes &&
            p.bytes <= std::numeric_limits<uintptr_t>::max() -
                           reinterpret_cast<uintptr_t>(p.data) &&
-           static_cast<unsigned>(p.key.domain) <= static_cast<unsigned>(RecoveryDomain::Visibility);
+           static_cast<unsigned>(p.key.domain) <= static_cast<unsigned>(RecoveryDomain::BaseMask);
   }
   static bool disjoint(const std::vector<RecoveryPageView> &views) {
     std::vector<std::pair<uintptr_t,uintptr_t>> ranges;
