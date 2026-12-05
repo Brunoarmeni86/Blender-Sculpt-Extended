@@ -75,6 +75,43 @@ struct EvaluatedPayloadProof {
   }
 };
 
+/* A10.12 shadow copy plan: unknown or mismatched layout always needs the
+ * ordinary full copy. Native adapters must independently establish the
+ * scope and exclusive ownership; this is not a permission to skip a copy.
+ * MDisps owns both displacement and native visibility, so the two domains
+ * are coupled at the current storage granularity. */
+inline constexpr uint32_t payload_bit(ProtectedPayload p)
+{
+  return uint32_t(1) << size_t(p);
+}
+inline uint32_t selective_copy_shadow(const EvaluatedPayloadProof &proof, bool scope_verified)
+{
+  if (!scope_verified || proof.writer_coverage != all_protected_payloads ||
+      proof.input_coverage != all_protected_payloads) {
+    return all_protected_payloads;
+  }
+  uint32_t changed = 0;
+  for (size_t i = 0; i < protected_payload_count; ++i) {
+    const auto a = proof.committed[i], b = proof.consumed[i];
+    if (!a || !b || a == std::numeric_limits<uint64_t>::max() ||
+        b == std::numeric_limits<uint64_t>::max()) {
+      return all_protected_payloads;
+    }
+    if (a != b) {
+      changed |= uint32_t(1) << i;
+    }
+  }
+  if (changed & payload_bit(ProtectedPayload::Layout)) {
+    return all_protected_payloads;
+  }
+  constexpr uint32_t native_mdisps = payload_bit(ProtectedPayload::Displacement) |
+                                     payload_bit(ProtectedPayload::Visibility);
+  if (changed & native_mdisps) {
+    changed |= native_mdisps;
+  }
+  return changed;
+}
+
 struct LocalPublicationSnapshot {
   LocalPublicationScope scope{};
   /* graph, evaluated mesh, CCG, PBVH. A native mesh/graph witness must
