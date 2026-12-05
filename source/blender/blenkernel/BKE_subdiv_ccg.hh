@@ -378,10 +378,13 @@ CCGKey BKE_subdiv_ccg_key_top_level(const SubdivCCG &subdiv_ccg);
 /**
  * Re-evaluate coordinates of an existing CCG using the current Subdiv
  * displacement evaluator, without reallocating the CCG.
+ * update_masks=false preserves all existing mask samples, including seams.
+ * New CCG construction retains update_masks=true to initialize mask storage.
  */
 bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       blender::bke::subdiv::Subdiv &subdiv,
-                                      SubdivCCGMaskEvaluator *mask_evaluator = nullptr);
+                                      SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
+                                      bool update_masks = true);
 
 /** Retire evidence tied to the old coordinate frame before a derived write.
  * Requires the caller's existing serialized access. Preserves pending dirty footprints. */

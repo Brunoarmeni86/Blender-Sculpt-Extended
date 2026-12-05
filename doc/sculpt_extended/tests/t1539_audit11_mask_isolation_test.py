@@ -24,6 +24,11 @@ def check(ccg, rna, layers):
         ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_regular_grid", 1],
         ["subdiv_ccg_eval_special_grid", 1], ["shape_key_ccg_stitch_update_normals", 1],
         ["BKE_subdiv_ccg_average_stitch_faces", 1], ["BKE_subdiv_ccg_update_normals", 1]]
+    edges["BKE_subdiv_ccg_evaluate_existing"] = [
+        ["subdiv_ccg_eval_full_batch_v01", 1], ["subdiv_ccg_eval_regular_grid", 1],
+        ["subdiv_ccg_eval_special_grid", 1], ["BKE_subdiv_ccg_recalc_normals", 1]]
+    edges["subdiv_ccg_eval_full_batch_v01"] = [
+        ["subdiv_ccg_eval_displaced_faces_batch", 1]]
     edges["BKE_subdiv_ccg_recalc_normals"] = [
         ["subdiv_ccg_recalc_inner_grid_normals", 1], ["BKE_subdiv_ccg_average_grids", 1]]
     edges["BKE_subdiv_ccg_average_grids"] = [
@@ -48,6 +53,14 @@ class Contract(unittest.TestCase):
 
     def test_isolation(self):
         check(self.ccg, self.rna, self.layers)
+
+    def test_full_geometry_refresh_preserves_mask(self):
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        refresh=body(multires, "multires_refresh_sculpt_ccg")
+        self.assertIn("BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr, false)",refresh)
+        self.assertNotIn("BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr)",refresh)
+        self.assertIn("BKE_subdiv_ccg_evaluate_existing(*subdiv_ccg, subdiv, mask_evaluator)",
+                      self.ccg)
 
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()

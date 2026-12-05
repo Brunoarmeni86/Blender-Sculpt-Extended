@@ -273,11 +273,13 @@ static void subdiv_ccg_eval_special_grid(Subdiv &subdiv,
 static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Subdiv &subdiv,
                                           Span<int> face_ptex_offset,
-                                          SubdivCCGMaskEvaluator *mask_evaluator);
+                                          SubdivCCGMaskEvaluator *mask_evaluator,
+                                          bool update_masks);
 
 bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
-                                      SubdivCCGMaskEvaluator *mask_evaluator)
+                                      SubdivCCGMaskEvaluator *mask_evaluator,
+                                      const bool update_masks)
 {
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
@@ -290,7 +292,7 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   BLI_assert(face_ptex_offset.size() == subdiv_ccg.faces.size() + 1);
   ccg_trace_lifecycle_t11("EVAL_BEGIN", subdiv_ccg);
   const bool full_batch = subdiv_ccg_eval_full_batch_v01(
-      subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator);
+      subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator, update_masks);
   bke::sculpt_cold_v01::event(
       "CCG_EVAL_ROUTE_T11", "route=%s faces=%d grids=%d area=%d",
       full_batch ? "FULL_BATCH" : "SCALAR", num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area);
@@ -309,11 +311,11 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
       for (const int face_index : range) {
         if (subdiv_ccg.faces[face_index].size() == 4) {
           subdiv_ccg_eval_regular_grid(
-              subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index);
+              subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index, update_masks);
         }
         else {
           subdiv_ccg_eval_special_grid(
-              subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index);
+              subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index, update_masks);
         }
       }
     });
@@ -323,7 +325,7 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   /* If displacement is used, need to calculate normals after all final
    * coordinates are known. */
   if (subdiv.displacement_evaluator != nullptr) {
-    BKE_subdiv_ccg_recalc_normals(subdiv_ccg);
+    BKE_subdiv_ccg_recalc_normals(subdiv_ccg, update_masks);
   }
   ccg_trace_lifecycle_t11("EVAL_END", subdiv_ccg);
   if (layer_trace) {
@@ -662,7 +664,8 @@ static void subdiv_ccg_eval_displaced_faces_batch(
 static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Subdiv &subdiv,
                                           const Span<int> face_ptex_offset,
-                                          SubdivCCGMaskEvaluator *mask_evaluator)
+                                          SubdivCCGMaskEvaluator *mask_evaluator,
+                                          const bool update_masks)
 {
   const char *env = std::getenv("BLENDER_MULTIRES_CCG_FULL_BATCH");
   if (!env || env[0] != '1' || env[1] != '\0') {
@@ -724,7 +727,8 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                            Span<int>(indices, count),
                                            local,
                                            nullptr,
-                                           true);
+                                           true,
+                                           update_masks);
     }
   });
   std::printf("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH faces=%d batch_faces=%d "

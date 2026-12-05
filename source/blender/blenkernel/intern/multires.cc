@@ -5815,9 +5815,10 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
     ccg->sculpt_journal_baseline.retire();
   }
 
-  /* Refresh the existing CCG in-place. Do not allocate another CCG and do
-   * not destroy the Sculpt PBVH. */
-  if (!BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr)) {
+  /* Geometry-only refresh of an existing CCG. A null Mask evaluator
+   * with default mask updates would zero live samples and stitch zeros.
+   * Keep the independent Mask channel intact, including on Layer Undo. */
+  if (!BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr, false)) {
     t15_trace.mark("evaluate_failed");
     return false;
   }
