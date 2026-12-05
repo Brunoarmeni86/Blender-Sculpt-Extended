@@ -28,6 +28,8 @@
 #include <string>
 #include <new>
 #include <stdexcept>
+#include <limits>
+#include <cerrno>
 #include <unordered_map>
 #include <cstring>
 #include <algorithm>
@@ -45,6 +47,7 @@
 #include "multires_conform_rebase.hh"
 #include "BLI_memory_utils.hh"
 #include "BLI_task.hh"
+#include "BLI_system.h"
 #include <atomic>
 #include <cstdlib>
 #include "multires_subdivide_work_v01.hh"
@@ -1688,6 +1691,79 @@ struct MultiresL0SubdivisionLayers {
   }
 };
 
+/* Admission is intentionally a lower bound, not a promise of peak memory.
+ * A detached dense base output must coexist with the old master. CCG sample
+ * indices and foreach topology counters are signed int in the current API. */
+static const char *multires_subdivide_admission_v01(const Mesh &mesh,
+                                                   const MultiresModifierData &mmd,
+                                                   const int target)
+{
+  if (target < 1 || target > 13 || mmd.totlvl < 0 || mesh.corners_num <= 0 ||
+      mesh.verts_num < 0 || mesh.edges_num < 0) {
+    return "Invalid Multires subdivision dimensions";
+  }
+  const uint64_t side = bke::subdiv::grid_size_from_level(target);
+  const uint64_t corners = uint64_t(mesh.corners_num);
+  const uint64_t samples = corners * side * side;
+  const uint64_t int_limit = uint64_t(std::numeric_limits<int>::max());
+  if (samples > int_limit) {
+    return "Subdivision exceeds the current signed CCG sample index range";
+  }
+  /* At reshape level L, each base corner accounts for 4^(L-1) quads.
+   * foreach_subdiv_geometry stores their four loops in an int. For direct
+   * L0 initialization no intermediate above L1 is needed. For a direct
+   * L0 jump in Linear/Simple the temporary positive reshape is L1. */
+  const int reshape_level = std::max(1, int(mmd.totlvl));
+  const uint64_t segments = uint64_t(1) << reshape_level;
+  const uint64_t reshape_loops = corners * segments * segments;
+  const uint64_t edge_vertices = uint64_t(mesh.edges_num) * (segments - 1);
+  if (reshape_loops > int_limit ||
+      uint64_t(mesh.verts_num) + edge_vertices > int_limit) {
+    return "Subdivision exceeds signed intermediate topology index range";
+  }
+  const uint64_t minimum_bytes = samples * sizeof(float[3]);
+  uint64_t available_commit = 0;
+  const bool commit_known = BLI_system_memory_commit_available_bytes(&available_commit);
+  uint64_t budget = 0;
+  bool budget_known = false;
+  if (const char *setting = BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_MEMORY_BUDGET_MB")) {
+    if (*setting >= '0' && *setting <= '9') {
+      char *end = nullptr;
+      errno = 0;
+      const unsigned long long mb = std::strtoull(setting, &end, 10);
+      if (errno == 0 && end != setting && *end == '\0' &&
+          mb <= std::numeric_limits<uint64_t>::max() / (1024 * 1024)) {
+        budget = uint64_t(mb) * 1024 * 1024;
+        budget_known = true;
+      }
+    }
+  }
+  const bool refuse_commit = commit_known && minimum_bytes > available_commit;
+  const bool refuse_budget = budget_known && minimum_bytes > budget;
+  if (refuse_commit || refuse_budget || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    std::fprintf(stderr,
+                 "[SUBDIVIDE_ADMISSION_V01] old=%d target=%d corners=%d samples=%llu "
+                 "reshape_loops=%llu base_output_min_bytes=%llu commit_known=%d "
+                 "commit_available=%llu physical_available=%llu budget_known=%d budget=%llu "
+                 "accepted=%d\n",
+                 int(mmd.totlvl), target, mesh.corners_num,
+                 static_cast<unsigned long long>(samples),
+                 static_cast<unsigned long long>(reshape_loops),
+                 static_cast<unsigned long long>(minimum_bytes), int(commit_known),
+                 static_cast<unsigned long long>(available_commit),
+                 static_cast<unsigned long long>(BLI_system_memory_physical_available_bytes()),
+                 int(budget_known), static_cast<unsigned long long>(budget),
+                 int(!refuse_commit && !refuse_budget));
+  }
+  if (refuse_commit) {
+    return "Insufficient current system commit headroom for even the new base displacement";
+  }
+  if (refuse_budget) {
+    return "Subdivision exceeds configured minimum allocation budget";
+  }
+  return nullptr;
+}
+
 void multiresModifier_subdivide_to_level(Object *object,
                                          MultiresModifierData *mmd,
                                          const int top_level,
@@ -1698,6 +1774,10 @@ void multiresModifier_subdivide_to_level(Object *object,
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
+  if (const char *reason = multires_subdivide_admission_v01(*mesh, *mmd, top_level)) {
+    BKE_modifier_set_error(object, &mmd->modifier, "%s", reason);
+    return;
+  }
 
   /* Publish before initializing HR companion masters or remapping/allocating
    * layer storage. Never try to flush an old CCG against a new level. */

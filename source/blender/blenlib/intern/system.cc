@@ -276,6 +276,24 @@ uint64_t BLI_system_memory_physical_available_bytes()
 #endif
 }
 
+bool BLI_system_memory_commit_available_bytes(uint64_t *r_bytes)
+{
+  *r_bytes = 0;
+#if defined(WIN32)
+  MEMORYSTATUSEX status{};
+  status.dwLength = sizeof(status);
+  if (!GlobalMemoryStatusEx(&status)) {
+    return false;
+  }
+  /* Available commit for this process, not free physical memory. */
+  *r_bytes = uint64_t(status.ullAvailPageFile);
+  return true;
+#else
+  /* Do not mistake physical availability for commit headroom on overcommit OSes. */
+  return false;
+#endif
+}
+
 void BLI_system_max_open_files_ensure()
 {
   /* The Windows maximum is documented as 8192. */

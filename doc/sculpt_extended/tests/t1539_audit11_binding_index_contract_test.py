@@ -201,6 +201,27 @@ class Contract(unittest.TestCase):
         self.assertLess(optimized.index("!finite(state.mapped_deltas[i])"),optimized.index("if (!effective_delta(delta))"))
         self.assertLess(optimized.index("!finite(sample.position + delta)"),optimized.index("apply_translations("))
 
+    def test_subdivision_memory_admission_precedes_flush_and_publication(self):
+        src=read("intern/multires_reshape.cc")
+        helper=src.split("static const char *multires_subdivide_admission_v01(",1)[1].split(
+            "void multiresModifier_subdivide_to_level(",1)[0]
+        for marker in ("uint64_t samples = corners * side * side",
+                       "samples > int_limit", "reshape_loops > int_limit",
+                       "BLI_system_memory_commit_available_bytes",
+                       "minimum_bytes > available_commit",
+                       "BLENDER_SCULPT_SUBDIVIDE_MEMORY_BUDGET_MB"):
+            self.assertIn(marker,helper)
+        body=src.split("void multiresModifier_subdivide_to_level(",1)[1]
+        self.assertLess(body.index("multires_subdivide_admission_v01("),
+                        body.index("multires_flush_sculpt_updates("))
+        system=Path("source/blender/blenlib/intern/system.cc").read_text()
+        commit=system.split("bool BLI_system_memory_commit_available_bytes(",1)[1].split(
+            "void BLI_system_max_open_files_ensure(",1)[0]
+        self.assertIn("status.ullAvailPageFile",commit)
+        self.assertNotIn("status.ullAvailPhys",commit)
+        editor=Path("source/blender/editors/object/object_multires_modifier.cc").read_text()
+        self.assertIn("mmd->modifier.error ? mmd->modifier.error",editor)
+
     def test_detached_subdivision_evaluator_failure_unwinds_before_publication(self):
         src=read("intern/multires_reshape.cc")
         body=src.split("static Mesh *multires_subdivide_layer_surface(",1)[1]

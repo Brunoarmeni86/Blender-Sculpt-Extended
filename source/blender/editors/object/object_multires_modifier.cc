@@ -155,7 +155,9 @@ static wmOperatorStatus multires_subdivide_exec(bContext *C, wmOperator *op)
   }
   multiresModifier_subdivide(object, mmd, subdivide_mode);
   if (mmd->totlvl == old_level) {
-    BKE_report(op->reports, RPT_ERROR, "Subdivision failed; check Multires grids and pending sculpt edits");
+    BKE_report(op->reports, RPT_ERROR,
+               mmd->modifier.error ? mmd->modifier.error :
+                                     "Subdivision failed; check Multires grids and pending sculpt edits");
     return OPERATOR_CANCELLED;
   }
 

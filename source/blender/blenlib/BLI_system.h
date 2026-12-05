@@ -44,6 +44,9 @@ int BLI_system_memory_max_in_megabytes_int();
 uint64_t BLI_system_memory_physical_total_bytes();
 /** Physical memory currently available to applications, or zero when unknown. */
 uint64_t BLI_system_memory_physical_available_bytes();
+/** Current OS commit headroom where available, including page-file backing.
+ * False means unsupported or query failed; true with zero is a valid result. */
+bool BLI_system_memory_commit_available_bytes(uint64_t *r_bytes);
 
 /**
  * Ensure the process can open many files simultaneously.
