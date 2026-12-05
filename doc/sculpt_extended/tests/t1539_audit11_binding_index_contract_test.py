@@ -192,6 +192,27 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_position_exchange_stage_and_reversal(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        grid=undo.split("struct GridPositionExchange {",1)[1].split(
+            "static bool restore_position_grids(",1)[0]
+        self.assertLess(grid.index("stage.alternate = scratch.as_span()"),
+                        grid.index("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE"))
+        exchange=grid.split("bool exchange(",1)[1]
+        self.assertNotIn("filter_compress",exchange)
+        self.assertNotIn("filter_decompress",exchange)
+        self.assertIn("std::swap(live[k], saved[k])",exchange)
+        self.assertIn("positions.data() != bound_positions",exchange)
+        self.assertIn("seen[g].test()",grid)
+        mesh=undo.split("static bool restore_position_mesh(",1)[1].split("struct GridPositionExchange",1)[0]
+        self.assertLess(mesh.index("stage.compressed_redo = scratch.as_span()"),
+                        mesh.index("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE"))
+        self.assertLess(mesh.index("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE"),
+                        mesh.index("apply_translations(stage.translations"))
+        self.assertIn("seen[v].test()",mesh)
+        self.assertIn("if (!us->data.position_restore_rejected) { us->step.is_applied = false; }",undo)
+        self.assertIn("COMMIT_FAILED_ROLLBACK_BINDING_CHANGED",undo)
+
     def test_audit16_undo_native_fallback_and_layer_stage(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         storage=undo.split("struct PositionUndoStorage : NonMovable",1)[1].split("struct SculptUndoStep",1)[0]
@@ -201,8 +222,9 @@ class Contract(unittest.TestCase):
         self.assertIn("if (nodes[i])",storage)
         self.assertIn("data->retained_memory_size()",storage)
         self.assertNotIn("nodes_to_compress.clear_and_shrink()",storage)
-        self.assertEqual(undo.count("undo_data.read_positions(i, tls.compress_buffer, tls.positions)"),2)
-        self.assertIn("undo_data.replace_positions(i, node_positions",undo)
+        self.assertEqual(undo.count("undo_data.read_positions(i, scratch, incoming)"),2)
+        self.assertIn("undo_data.raw_node(i)",undo)
+        self.assertIn("std::swap(undo_data.compressed_positions[i], stage.alternate)",undo)
         layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
             "static bool sculpt_layer_undo_persistent_frame_matches(",1)[0]
         self.assertLess(layer.index("stage.compressed_redo = scratch.as_span()"),

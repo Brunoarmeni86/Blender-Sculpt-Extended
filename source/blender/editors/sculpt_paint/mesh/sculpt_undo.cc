@@ -363,6 +363,8 @@ struct StepData {
    * first undo node is pushed.
    */
   Type type = Type::None;
+  /* Transient decode outcome for the staged Position writers. */
+  bool position_restore_rejected = false;
   std::unique_ptr<ColorMasterSnapshotV04> color_master_v04;
   std::unique_ptr<FaceSetsL0MasterSnapshot> facesets_l0_master;
   std::unique_ptr<bke::facesets_visibility_rc2::Snapshot> facesets_visibility;
@@ -1071,117 +1073,252 @@ static void swap_indexed_data(MutableSpan<T> full, const Span<int> indices, Muta
   }
 }
 
-static void restore_position_mesh(Object &object,
+static bool restore_position_mesh(Object &object,
                                   PositionUndoStorage &undo_data,
                                   const MutableSpan<bool> modified_verts)
+try
 {
   PRF_scope(ProfileCategory::Editor);
-  SculptSession &ss = *object.runtime->sculpt_session;
   Mesh &mesh = *id_cast<Mesh *>(object.data);
   MutableSpan<float3> positions = mesh.vert_positions_for_write();
   std::optional<ShapeKeyData> shape_key_data = ShapeKeyData::from_object(object);
-
-  undo_data.ensure_compression_complete();
-
-  const int nodes_num = undo_data.unique_verts_nums.size();
-
-  struct LocalData {
-    Vector<std::byte> compress_buffer;
-    Vector<std::byte> filter_buffer;
-    Vector<int> indices;
-    Vector<float3> positions;
-  };
-  threading::EnumerableThreadSpecific<LocalData> all_tls;
-  threading::parallel_for(IndexRange(nodes_num), 1, [&](const IndexRange range) {
-    LocalData &tls = all_tls.local();
-    for (const int i : range) {
-      undo_data.read_indices(i, tls.compress_buffer, tls.indices);
-      const int unique_verts_num = undo_data.unique_verts_nums[i];
-      const Span<int> verts = tls.indices.as_span().take_front(unique_verts_num);
-
-      undo_data.read_positions(i, tls.compress_buffer, tls.positions);
-      MutableSpan undo_positions = tls.positions.as_mutable_span();
-
-      if (!ss.deform_modifiers_active && !shape_key_data) {
-        /* When original positions aren't written separately in the undo step, there are no
-         * deform modifiers. Therefore the original and evaluated deform positions will be the
-         * same, and modifying the positions from the original mesh is enough. */
-        swap_indexed_data(undo_positions.take_front(unique_verts_num), verts, positions);
-      }
-      else {
-        /* When original positions are stored in the undo step, undo/redo will cause a reevaluation
-         * of the object. The evaluation will recompute the evaluated positions, so dealing with
-         * them here is unnecessary. */
-        if (shape_key_data) {
-          MutableSpan<float3> active_data = shape_key_data->active_key_data;
-
-          if (!shape_key_data->dependent_keys.is_empty()) {
-            Array<float3, 1024> translations(verts.size());
-            translations_from_new_positions(
-                undo_positions.take_front(unique_verts_num), verts, active_data, translations);
-            for (MutableSpan<float3> data : shape_key_data->dependent_keys) {
-              apply_translations(translations, verts, data);
-            }
-          }
-
-          if (shape_key_data->basis_key_active) {
-            /* The basis key positions and the mesh positions are always kept in sync. */
-            scatter_data_mesh(undo_positions.as_span(), verts, positions);
-          }
-          swap_indexed_data(undo_positions.take_front(unique_verts_num), verts, active_data);
-        }
-        else {
-          /* There is a deform modifier, but no shape keys. */
-          swap_indexed_data(undo_positions.take_front(unique_verts_num), verts, positions);
-        }
-      }
-
-      modified_verts.fill_indices(verts, true);
-
-      undo_data.replace_positions(i, undo_positions, tls.filter_buffer, tls.compress_buffer);
+  MutableSpan<float3> active = shape_key_data ? shape_key_data->active_key_data : positions;
+  if (active.size() != positions.size() || modified_verts.size() != positions.size()) {
+    return false;
+  }
+  if (shape_key_data) {
+    for (MutableSpan<float3> data : shape_key_data->dependent_keys) {
+      if (data.size() != active.size()) { return false; }
     }
-  });
+  }
+  undo_data.ensure_compression_complete();
+  const int nodes_num = undo_data.unique_verts_nums.size();
+  if (undo_data.compressed_indices.size() != nodes_num ||
+      undo_data.compressed_positions.size() != nodes_num ||
+      undo_data.nodes_to_compress.size() != nodes_num) { return false; }
+
+  struct StagedNode {
+    Array<int> verts;
+    Array<float3> incoming;
+    Array<float3> translations;
+    Array<float3> raw_redo;
+    Array<std::byte> compressed_redo;
+  };
+  Array<StagedNode> staged(nodes_num);
+  BitVector<> seen(positions.size(), false);
+  Vector<std::byte> scratch, filter;
+  Vector<int> indices;
+  Vector<float3> incoming, outgoing;
+  for (const int i : staged.index_range()) {
+    undo_data.read_indices(i, scratch, indices);
+    undo_data.read_positions(i, scratch, incoming);
+    const int count = undo_data.unique_verts_nums[i];
+    if (count < 0 || count > indices.size() || count > incoming.size()) { return false; }
+    StagedNode &stage = staged[i];
+    stage.verts = indices.as_span().take_front(count);
+    stage.incoming = incoming.as_span().take_front(count);
+    PositionUndoStorage::copy_raw<float3>(incoming.as_span(), outgoing);
+    for (const int j : stage.verts.index_range()) {
+      const int v = stage.verts[j];
+      if (v < 0 || v >= active.size() || seen[v].test()) { return false; }
+      seen[v].set(true);
+      const float3 p = stage.incoming[j];
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { return false; }
+      outgoing[j] = active[v];
+    }
+    if (shape_key_data && !shape_key_data->dependent_keys.is_empty()) {
+      stage.translations.reinitialize(count);
+      translations_from_new_positions(stage.incoming.as_span(), stage.verts.as_span(),
+                                      active, stage.translations);
+      for (const float3 delta : stage.translations) {
+        if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) {
+          return false;
+        }
+      }
+      for (MutableSpan<float3> dependent : shape_key_data->dependent_keys) {
+        for (const int j : stage.verts.index_range()) {
+          const float3 p = dependent[stage.verts[j]] + stage.translations[j];
+          if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { return false; }
+        }
+      }
+    }
+    if (undo_data.raw_node(i)) {
+      stage.raw_redo = outgoing.as_span();
+    }
+    else {
+      compression::filter_compress<float3>(outgoing.as_span(), filter, scratch);
+      if (scratch.is_empty()) { return false; }
+      stage.compressed_redo = scratch.as_span();
+    }
+  }
+  const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE");
+  if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
+
+  for (const int i : staged.index_range()) {
+    StagedNode &stage = staged[i];
+    if (shape_key_data && !shape_key_data->dependent_keys.is_empty()) {
+      for (MutableSpan<float3> data : shape_key_data->dependent_keys) {
+        apply_translations(stage.translations.as_span(), stage.verts.as_span(), data);
+      }
+    }
+    if (shape_key_data && shape_key_data->basis_key_active) {
+      scatter_data_mesh(stage.incoming.as_span(), stage.verts.as_span(), positions);
+    }
+    scatter_data_mesh(stage.incoming.as_span(), stage.verts.as_span(), active);
+    modified_verts.fill_indices(stage.verts.as_span(), true);
+    if (Node *raw = undo_data.raw_node(i)) {
+      auto &target = raw->orig_position.is_empty() ? raw->position : raw->orig_position;
+      BLI_assert(target.size() == stage.raw_redo.size());
+      if (!target.is_empty()) {
+        std::memcpy(target.data(), stage.raw_redo.data(), stage.raw_redo.as_span().size_in_bytes());
+      }
+    }
+    else {
+      const size_t old_size = undo_data.compressed_positions[i].as_span().size_in_bytes();
+      const size_t new_size = stage.compressed_redo.as_span().size_in_bytes();
+      undo_data.compressed_positions[i] = std::move(stage.compressed_redo);
+      undo_data.account_recompressed_size(old_size, new_size);
+    }
+  }
+  return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
 }
 
-static void restore_position_grids(const MutableSpan<float3> positions,
+/* Prepare a complete coordinate exchange before any CCG write. The
+ * incoming array and alternate compressed representation remain owned by
+ * the transaction until its caller decides whether Commit succeeded. */
+struct GridPositionExchange {
+  struct StagedNode {
+    Array<int> grids;
+    Array<float3> incoming;
+    Array<std::byte> alternate;
+  };
+  Array<StagedNode> staged;
+  float3 *bound_positions = nullptr;
+  int64_t bound_count = 0;
+  int area = 0;
+  int grids_num = 0;
+
+  bool prepare(const Span<float3> positions,
+               const CCGKey &key,
+               PositionUndoStorage &undo_data,
+               const int grid_count)
+  try
+  {
+    undo_data.ensure_compression_complete();
+    if (key.grid_area <= 0 || grid_count <= 0 ||
+        positions.size() != int64_t(grid_count) * key.grid_area ||
+        undo_data.compressed_positions.size() != undo_data.compressed_indices.size() ||
+        undo_data.nodes_to_compress.size() != undo_data.compressed_indices.size()) {
+      return false;
+    }
+    area = key.grid_area;
+    grids_num = grid_count;
+    bound_count = positions.size();
+    staged.reinitialize(undo_data.compressed_indices.size());
+    BitVector<> seen(grid_count, false);
+    Vector<std::byte> scratch, filter;
+    Vector<int> grids;
+    Vector<float3> incoming, outgoing;
+    for (const int i : staged.index_range()) {
+      undo_data.read_indices(i, scratch, grids);
+      undo_data.read_positions(i, scratch, incoming);
+      if (grids.is_empty() || incoming.size() != int64_t(grids.size()) * area) {
+        return false;
+      }
+      StagedNode &stage = staged[i];
+      stage.grids = grids.as_span();
+      stage.incoming = incoming.as_span();
+      if (!undo_data.raw_node(i)) { outgoing.resize(incoming.size()); }
+      for (const int j : grids.index_range()) {
+        const int g = grids[j];
+        if (g < 0 || g >= grid_count || seen[g].test()) { return false; }
+        seen[g].set(true);
+        const int64_t offset = int64_t(j) * area;
+        const Span<float3> live = positions.slice(int64_t(g) * area, area);
+        for (const int k : live.index_range()) {
+          const float3 value = incoming[offset + k];
+          if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
+            return false;
+          }
+        }
+        if (!undo_data.raw_node(i)) {
+          std::memcpy(outgoing.data() + offset, live.data(), live.size_in_bytes());
+        }
+      }
+      if (!undo_data.raw_node(i)) {
+        compression::filter_compress<float3>(outgoing.as_span(), filter, scratch);
+        if (scratch.is_empty()) { return false; }
+        stage.alternate = scratch.as_span();
+      }
+    }
+    const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE");
+    if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
+    bound_positions = const_cast<float3 *>(positions.data());
+    return true;
+  }
+  catch (const std::bad_alloc &)
+  {
+    return false;
+  }
+  catch (const std::length_error &)
+  {
+    return false;
+  }
+
+  /* Same operation in either direction. No decoding, recompression or
+   * allocation is needed to roll back a completed coordinate swap. */
+  bool exchange(const MutableSpan<float3> positions,
+                PositionUndoStorage &undo_data,
+                const MutableSpan<bool> modified_grids)
+  {
+    if (!bound_positions || positions.data() != bound_positions ||
+        positions.size() != bound_count || modified_grids.size() != grids_num) {
+      return false;
+    }
+    for (const int i : staged.index_range()) {
+      StagedNode &stage = staged[i];
+      for (const int j : stage.grids.index_range()) {
+        const int g = stage.grids[j];
+        MutableSpan<float3> live = positions.slice(int64_t(g) * area, area);
+        MutableSpan<float3> saved = stage.incoming.as_mutable_span().slice(int64_t(j) * area, area);
+        for (const int k : live.index_range()) {
+          std::swap(live[k], saved[k]);
+        }
+        modified_grids[g] = true;
+      }
+      if (Node *raw = undo_data.raw_node(i)) {
+        auto &target = raw->orig_position.is_empty() ? raw->position : raw->orig_position;
+        BLI_assert(target.size() == stage.incoming.size());
+        std::memcpy(target.data(), stage.incoming.data(), stage.incoming.as_span().size_in_bytes());
+      }
+      else {
+        const size_t old_size = undo_data.compressed_positions[i].as_span().size_in_bytes();
+        const size_t new_size = stage.alternate.as_span().size_in_bytes();
+        std::swap(undo_data.compressed_positions[i], stage.alternate);
+        undo_data.account_recompressed_size(old_size, new_size);
+      }
+    }
+    return true;
+  }
+};
+
+static bool restore_position_grids(const MutableSpan<float3> positions,
                                    const CCGKey &key,
                                    PositionUndoStorage &undo_data,
                                    const MutableSpan<bool> modified_grids)
 {
   PRF_scope(ProfileCategory::Editor);
-  /* Compression publishes indices and positions asynchronously. Wait before reading either
-   * array, including its size, just as restore_position_mesh does. */
-  undo_data.ensure_compression_complete();
-  const int nodes_num = undo_data.compressed_indices.size();
-
-  struct LocalData {
-    Vector<std::byte> compress_buffer;
-    Vector<std::byte> filter_buffer;
-    Vector<int> indices;
-    Vector<float3> positions;
-  };
-  threading::EnumerableThreadSpecific<LocalData> all_tls;
-  threading::parallel_for(IndexRange(nodes_num), 1, [&](const IndexRange range) {
-    LocalData &tls = all_tls.local();
-    for (const int i : range) {
-      undo_data.read_indices(i, tls.compress_buffer, tls.indices);
-      const Span<int> grids = tls.indices.as_span();
-
-      undo_data.read_positions(i, tls.compress_buffer, tls.positions);
-      MutableSpan node_positions = tls.positions.as_mutable_span();
-
-      for (const int i : grids.index_range()) {
-        MutableSpan data = positions.slice(bke::ccg::grid_range(key, grids[i]));
-        MutableSpan undo_data = node_positions.slice(bke::ccg::grid_range(key, i));
-        for (const int offset : data.index_range()) {
-          std::swap(data[offset], undo_data[offset]);
-        }
-      }
-
-      modified_grids.fill_indices(grids, true);
-      undo_data.replace_positions(i, node_positions, tls.filter_buffer, tls.compress_buffer);
-    }
-  });
+  GridPositionExchange transaction;
+  return transaction.prepare(positions, key, undo_data, modified_grids.size()) &&
+         transaction.exchange(positions, undo_data, modified_grids);
 }
 
 static void restore_vert_visibility_mesh(Object &object,
@@ -2792,7 +2929,13 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
   SubdivCCG &ccg = *object.runtime->sculpt_session->subdiv_ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   Array<bool> modified_grids(ccg.grids_num, false);
-  restore_position_grids(ccg.positions, key, *step_data.position_step_storage, modified_grids);
+  GridPositionExchange transaction;
+  if (!transaction.prepare(ccg.positions, key, *step_data.position_step_storage, ccg.grids_num) ||
+      !transaction.exchange(ccg.positions, *step_data.position_step_storage, modified_grids)) {
+    step_data.position_restore_rejected = true;
+    finish();
+    return reject_runtime("POSITION_STAGE_REJECTED");
+  }
   IndexMaskMemory memory;
   const IndexMask all_nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -2806,10 +2949,19 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
   if (!committed) {
     /* Commit retains pending coordinates on failure. Undo our coordinate swap
      * before refreshing, preserving both the payload and the redo storage. */
-    restore_position_grids(ccg.positions, key, *step_data.position_step_storage, modified_grids);
+    SculptSession *live = object.runtime->sculpt_session;
+    if (!live || live->subdiv_ccg != &ccg ||
+        !transaction.exchange(live->subdiv_ccg->positions,
+                              *step_data.position_step_storage, modified_grids)) {
+      /* Do not attempt a second allocating Undo or claim rollback. */
+      std::fprintf(stderr, "[UNDO_POSITION_RECOVERY] CCG binding changed during failed Commit\n");
+      step_data.position_restore_rejected = true;
+      return reject_runtime("COMMIT_FAILED_ROLLBACK_BINDING_CHANGED");
+    }
   }
   const bool refreshed = finish();
   if (!committed) {
+    step_data.position_restore_rejected = true;
     return reject_runtime("COMMIT_FAILED_ROLLED_BACK");
   }
   if (!refreshed) {
@@ -3162,8 +3314,13 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
             subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
           }
         }
-        restore_position_grids(
-            subdiv_ccg.positions, key, *step_data.position_step_storage, modified_grids);
+        if (!restore_position_grids(
+                subdiv_ccg.positions, key, *step_data.position_step_storage, modified_grids)) {
+          step_data.position_restore_rejected = true;
+          std::fprintf(stderr, "[UNDO_POSITION_REJECTED] grids persistent_already_swapped=%d\n",
+                       int(persistent_position_swap));
+          return;
+        }
 
         const IndexMask changed_nodes = IndexMask::from_predicate(
             node_mask,
@@ -3188,7 +3345,11 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         }
         const Mesh &mesh = *id_cast<const Mesh *>(object.data);
         Array<bool> modified_verts(mesh.verts_num, false);
-        restore_position_mesh(object, *step_data.position_step_storage, modified_verts);
+        if (!restore_position_mesh(object, *step_data.position_step_storage, modified_verts)) {
+          step_data.position_restore_rejected = true;
+          std::fprintf(stderr, "[UNDO_POSITION_REJECTED] mesh\n");
+          return;
+        }
 
         const IndexMask changed_nodes = IndexMask::from_predicate(
             node_mask,
@@ -5213,20 +5374,22 @@ static void step_decode_undo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoS
 {
   BLI_assert(us->step.is_applied == true);
 
+  us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "UNDO_BEFORE");
   restore_list(C, depsgraph, us->data);
   sculpt_layer_undo_trace_state(C, *us, "UNDO_AFTER");
-  us->step.is_applied = false;
+  if (!us->data.position_restore_rejected) { us->step.is_applied = false; }
 }
 
 static void step_decode_redo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoStep *us)
 {
   BLI_assert(us->step.is_applied == false);
 
+  us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "REDO_BEFORE");
   restore_list(C, depsgraph, us->data);
   sculpt_layer_undo_trace_state(C, *us, "REDO_AFTER");
-  us->step.is_applied = true;
+  if (!us->data.position_restore_rejected) { us->step.is_applied = true; }
 }
 
 /* SCULPT_LAYER_UNDO_BOUNDARY_V31
@@ -5393,6 +5556,7 @@ static void step_decode_undo(bContext *C,
 
     set_active_layer(C, &us_iter->active_color_start);
     step_decode_undo_impl(C, depsgraph, us_iter);
+    if (us_iter->data.position_restore_rejected) { return; }
 
     if (us_iter == us) {
       if (us_iter->step.prev && us_iter->step.prev->type == BKE_UNDOSYS_TYPE_SCULPT) {
@@ -5423,6 +5587,7 @@ static void step_decode_redo(bContext *C, Depsgraph *depsgraph, SculptUndoStep *
   while (us_iter && (us_iter->step.is_applied == false)) {
     set_active_layer(C, &us_iter->active_color_end);
     step_decode_redo_impl(C, depsgraph, us_iter);
+    if (us_iter->data.position_restore_rejected) { return; }
 
     if (us_iter == us) {
       if (us_iter->step.prev && us_iter->step.prev->type == BKE_UNDOSYS_TYPE_SCULPT) {
