@@ -422,15 +422,18 @@ def main():
         routes=routes+tuple(ablations)
     publish_routes={"ALL_VERIFY_PUBLISH_SYNC":"SYNC",
                     "ALL_VERIFY_PUBLISH_GEOMETRY":"GEOMETRY"}
+    deferred_routes={"ALL_VERIFY_DEFERRED_SYNC":"SYNC",
+                     "ALL_VERIFY_DEFERRED_GEOMETRY":"GEOMETRY"}
     if args.mask_publish_sync:
         # Keep the original assertion sequence and avoid extra graph reads/tags.
-        routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes)
+        routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes,*deferred_routes)
     for route in routes:
         if sha(target)!=fixture_sha:
             raise RuntimeError("Factory fixture changed")
         d=out/route
         base_case="ALL_VERIFY" if (route=="ALL_VERIFY_CONTROL" or route in graph_routes or
-                                   route in ablations or route in publish_routes) else route
+                                   route in ablations or route in publish_routes or
+                                   route in deferred_routes) else route
         values=list(run11.CASES[base_case])
         for index in ablations.get(route,()):
             values[index]="0"
@@ -445,12 +448,15 @@ def main():
                 "ALL_VERIFY_OBJECT_TAG":"OBJECT_TAG","ALL_VERIFY_GRAPH_CONTROL":"CONTROL"}[route]
         if route in publish_routes:
             flags["BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17"]=publish_routes[route]
+        if route in deferred_routes:
+            flags["BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17"]=deferred_routes[route]
         invoke(route,flags,"scalar_markers.py" if args.mask_publish_sync else
                ("original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py"),target)
         # Keep the original raw trace as evidence, including failed processes.
-        log=(d/"stdout.log").read_text(encoding="utf-8",errors="replace")
+        log_path=d/"stdout.log"
+        log=log_path.read_text(encoding="utf-8",errors="replace") if log_path.is_file() else ""
         markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY",
-                 "AUDIT17_MASK_PUBLISH_SYNC","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
+                 "AUDIT17_MASK_PUBLISH_SYNC","AUDIT17_MASK_TICKET","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
         trace=[line for line in log.splitlines() if any(token in line for token in markers)]
@@ -464,8 +470,31 @@ def main():
             expected=publish_routes.get(route)
             observed=bool(rows) and all("mode="+str(expected)+" " in line for line in rows)
             evidence=(observed if expected else not rows)
+            tickets=[line for line in trace if "[AUDIT17_MASK_TICKET]" in line]
+            commits=[line for line in tickets if "event=COMMIT " in line and "accepted=1 " in line]
+            queues=[line for line in tickets if "event=QUEUE " in line]
+            deferred=deferred_routes.get(route)
+            # Ticket identity must originate in a preceding successful publication;
+            # repeated queued tickets are invalid evidence, even on a passing route.
+            seen=set()
+            queued=set()
+            valid_queues=bool(queues)
+            for line in tickets:
+                fields=dict(word.split("=",1) for word in line.split() if "=" in word)
+                if fields.get("event")=="COMMIT" and fields.get("accepted")=="1":
+                    seen.add(fields.get("observed"))
+                elif fields.get("event")=="QUEUE":
+                    ticket=fields.get("ticket")
+                    valid_queues &= (bool(ticket) and ticket in seen and ticket not in queued
+                                     and fields.get("mode")==deferred)
+                    queued.add(ticket)
+            if deferred:
+                evidence=evidence and bool(commits) and valid_queues
+            else:
+                evidence=evidence and not tickets
             results[route]["publication_probe"]={
-                "expected":expected,"rows":len(rows),"evidence":evidence}
+                "expected":expected or deferred,"rows":len(rows),"evidence":evidence,
+                "ticket_commits":len(commits),"ticket_queues":len(queues)}
         dump(out/"results.json",results)
     if args.mask_publish_sync:
         # A PASS without the intended native route is not valid evidence.
