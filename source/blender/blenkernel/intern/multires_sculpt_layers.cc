@@ -1817,7 +1817,8 @@ bool faceset_master_valid(const MultiresModifierData &mmd, const int grids_num)
 {
   if (!mmd.sculpt_face_set_grids || grids_num <= 0 ||
       mmd.sculpt_face_set_grids_num != grids_num || mmd.sculpt_face_set_level < 1 ||
-      mmd.sculpt_face_set_level > 13)
+      mmd.sculpt_face_set_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_face_set_grids) < size_t(grids_num) * sizeof(MultiresFaceSetGrid))
   {
     return false;
   }
@@ -1825,7 +1826,9 @@ bool faceset_master_valid(const MultiresModifierData &mmd, const int grids_num)
   for (int corner = 0; corner < grids_num; corner++) {
     const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
     if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
-        (grid.ids ? grid.totid != side * side : grid.totid != 0))
+        (grid.ids ? (grid.totid != side * side ||
+                     MEM_allocN_len(grid.ids) < size_t(side) * side * sizeof(int)) :
+                    grid.totid != 0))
     {
       return false;
     }
@@ -2157,11 +2160,16 @@ bool faceset_resample_up(MultiresModifierData &mmd, const int new_level)
   if (!faceset_master_valid(mmd, mmd.sculpt_face_set_grids_num)) {
     return false;
   }
+  faceset_resample_up_prevalidated(mmd, new_level);
+  return true;
+}
+
+void faceset_resample_up_prevalidated(MultiresModifierData &mmd, const int new_level)
+{
   if (new_level <= mmd.sculpt_face_set_level) {
     /* Keep the validated master; never destructively downsample it. */
-    return true;
+    return;
   }
-
   const int old_side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
   const int new_side = subdiv::grid_size_from_level(new_level);
   for (int corner = 0; corner < mmd.sculpt_face_set_grids_num; corner++) {
@@ -2170,10 +2178,6 @@ bool faceset_resample_up(MultiresModifierData &mmd, const int new_level)
       grid.level = new_level;
       continue;
     }
-    if (grid.totid != old_side * old_side || grid.level != mmd.sculpt_face_set_level) {
-      return false;
-    }
-
     int *ids = MEM_new_array_uninitialized<int>(new_side * new_side,
                                                 "resampled multires face sets");
     for (int y = 0; y < new_side; y++) {
@@ -2189,7 +2193,6 @@ bool faceset_resample_up(MultiresModifierData &mmd, const int new_level)
     grid.level = new_level;
   }
   mmd.sculpt_face_set_level = new_level;
-  return true;
 }
 
 int faceset_sample(const MultiresModifierData &mmd,

@@ -145,4 +145,38 @@ TEST_F(MultiresCustomDataTest, layer_color_resample_has_no_late_descriptor_refus
   EXPECT_EQ(color.colors[40][2],.625f);
   multires_layers::clear(mmd);
 }
+TEST_F(MultiresCustomDataTest, face_set_promotion_preflight_and_uniform_storage)
+{
+  MultiresModifierData mmd{};
+  mmd.sculpt_face_set_level=2;
+  mmd.sculpt_face_set_grids_num=2;
+  mmd.sculpt_face_set_grids=MEM_new_array<MultiresFaceSetGrid>(2,"test face set directory");
+  auto &uniform=mmd.sculpt_face_set_grids[0];
+  auto &dense=mmd.sculpt_face_set_grids[1];
+  uniform.level=dense.level=2;
+  uniform.uniform_id=17;
+  dense.totid=9;
+  dense.ids=MEM_new_array<int>(9,"test dense face sets");
+  for(int i=0;i<9;++i) dense.ids[i]=20+i;
+  dense.totid=8;
+  auto *original=dense.ids;
+  EXPECT_FALSE(multires_layers::faceset_resample_up(mmd,3));
+  EXPECT_EQ(uniform.level,2);
+  EXPECT_EQ(dense.ids,original);
+  EXPECT_EQ(mmd.sculpt_face_set_level,2);
+  dense.totid=9;
+  ASSERT_TRUE(multires_layers::faceset_master_valid(mmd,2));
+  multires_layers::faceset_resample_up_prevalidated(mmd,3);
+  EXPECT_EQ(uniform.ids,nullptr);
+  EXPECT_EQ(uniform.uniform_id,17);
+  EXPECT_EQ(uniform.level,3);
+  EXPECT_EQ(dense.totid,25);
+  EXPECT_EQ(dense.ids[12],24);
+  EXPECT_EQ(dense.ids[24],28);
+  auto *promoted=dense.ids;
+  EXPECT_TRUE(multires_layers::faceset_resample_up(mmd,2));
+  EXPECT_EQ(dense.ids,promoted);
+  EXPECT_EQ(mmd.sculpt_face_set_level,3);
+  multires_layers::clear(mmd);
+}
 }  // namespace blender::bke::tests

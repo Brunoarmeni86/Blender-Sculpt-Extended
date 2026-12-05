@@ -142,4 +142,19 @@ class Contract(unittest.TestCase):
         apply=src.split("static void polypaint_resample_prevalidated(",1)[1].split(
             "bool polypaint_resample(",1)[0]
         self.assertNotIn("return false",apply)
+    def test_subdivision_faceset_preflight(self):
+        src=read("intern/multires_reshape.cc")
+        stage=src.split("struct MultiresSubdivisionFaceSets {",1)[1].split(
+            "void multiresModifier_subdivide_to_level(",1)[0]
+        self.assertIn("faceset_master_valid(mmd, mesh.corners_num)",stage)
+        self.assertIn("faceset_ensure_from_mesh(staged, mesh, target)",stage)
+        self.assertNotIn("faceset_ensure_from_mesh(mmd,",stage)
+        self.assertIn("faceset_resample_up_prevalidated(mmd, target)",stage)
+        body=src.split("void multiresModifier_subdivide_to_level(",1)[1].split(
+            "/** \\} */",1)[0]
+        self.assertEqual(body.count("if (!prepare_face_sets())"),3)
+        self.assertEqual(body.count("face_sets.publish(*mmd, *mesh, top_level)"),4)
+        self.assertNotIn("faceset_resample_up(*mmd",body)
+        self.assertLess(body.rindex("if (!prepare_face_sets())"),
+                        body.index("multires_subdivide_compact_layers(object"))
 if __name__ == "__main__": unittest.main()

@@ -1084,9 +1084,6 @@ static bool multires_subdivide_compact_layers(Object *object,
       }
     }
     multires_set_tot_level(object, mmd, top_level);
-    if (mmd->sculpt_face_set_grids) {
-      bke::multires_layers::faceset_resample_up(*mmd, top_level);
-    }
     mmd->sculpt_layer_recording = 0;
   }
   if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
@@ -1097,12 +1094,65 @@ static bool multires_subdivide_compact_layers(Object *object,
   return valid;
 }
 
+/* Stage only newly initialized uniform Face Sets. Existing dense masters
+ * are validated once and promoted grid-by-grid at successful publication,
+ * avoiding an extra complete high-resolution copy. All callers execute on
+ * the existing synchronous subdivision boundary. */
+struct MultiresSubdivisionFaceSets {
+  MultiresModifierData staged{};
+  int previous_level = 0;
+  bool coarse_attribute = false;
+
+  ~MultiresSubdivisionFaceSets()
+  {
+    bke::multires_layers::faceset_clear(staged);
+  }
+  bool prepare(const MultiresModifierData &mmd, const Mesh &mesh, const int target)
+  {
+    previous_level = mmd.totlvl;
+    coarse_attribute = mesh.attributes().contains(".sculpt_face_set");
+    if (target < 1 || target > 13 || mesh.corners_num <= 0) {
+      return false;
+    }
+    if (mmd.sculpt_face_set_grids) {
+      return bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num);
+    }
+    if (mmd.sculpt_face_set_grids_num != 0 || mmd.sculpt_face_set_level != 0) {
+      return false;
+    }
+    if (previous_level > 0 && coarse_attribute) {
+      /* Uniform initialization directly at target is exactly equivalent to
+       * initializing at the previous level and promoting a uniform grid. */
+      return bke::multires_layers::faceset_ensure_from_mesh(staged, mesh, target);
+    }
+    return true;
+  }
+  void publish(MultiresModifierData &mmd, Mesh &mesh, const int target)
+  {
+    if (staged.sculpt_face_set_grids) {
+      mesh.runtime->multires_master_writes.before_face_set_write();
+      std::swap(mmd.sculpt_face_set_grids, staged.sculpt_face_set_grids);
+      std::swap(mmd.sculpt_face_set_grids_num, staged.sculpt_face_set_grids_num);
+      std::swap(mmd.sculpt_face_set_level, staged.sculpt_face_set_level);
+    }
+    else if (mmd.sculpt_face_set_grids && mmd.sculpt_face_set_level < target) {
+      mesh.runtime->multires_master_writes.before_face_set_write();
+      /* Preserve the legacy two-step nearest-neighbor mapping when a lower
+       * master was formerly promoted by the coarse-attribute capture. */
+      if (coarse_attribute && previous_level > mmd.sculpt_face_set_level) {
+        bke::multires_layers::faceset_resample_up_prevalidated(mmd, previous_level);
+      }
+      bke::multires_layers::faceset_resample_up_prevalidated(mmd, target);
+    }
+  }
+};
+
 void multiresModifier_subdivide_to_level(Object *object,
                                          MultiresModifierData *mmd,
                                          const int top_level,
                                          const MultiresSubdivideModeType mode)
 {
-  if (top_level <= mmd->totlvl) {
+  if (top_level <= mmd->totlvl || top_level > 13) {
     return;
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
@@ -1116,15 +1166,15 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
-  /* Capture Face Sets before subdivision. From this point onward the CCG-grid
-   * master survives independently of the coarse face-domain attribute. */
-  if (mmd->totlvl > 0 && mesh->attributes().contains(".sculpt_face_set")) {
-    if (!bke::multires_layers::faceset_ensure_from_mesh(*mmd, *mesh, mmd->totlvl)) {
+  MultiresSubdivisionFaceSets face_sets;
+  const auto prepare_face_sets = [&]() {
+    if (!face_sets.prepare(*mmd, *mesh, top_level)) {
       BKE_modifier_set_error(object, &mmd->modifier,
-                             "Cannot initialize high-resolution Multires Face Sets");
-      return;
+                             "Cannot subdivide: invalid high-resolution Face Set master");
+      return false;
     }
-  }
+    return true;
+  };
 
   if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty()) {
     if (!bke::multires_layers::base_remap_after_topology_edit(*mmd, *mesh) ||
@@ -1132,8 +1182,12 @@ void multiresModifier_subdivide_to_level(Object *object,
       BKE_modifier_set_error(object, &mmd->modifier, "Cannot preserve L0 layers during subdivision");
       return;
     }
+    if (!prepare_face_sets()) {
+      return;
+    }
     multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode);
     if (mmd->totlvl == top_level) {
+      face_sets.publish(*mmd, *mesh, top_level);
       bke::multires_layers::initialize_layer_grids(*mmd, top_level, mesh->corners_num);
       bke::multires_layers::ensure_corner_ids(*mmd, *mesh);
       if (!bke::multires_layers::bind_initialized_corner_grids(*mmd, *mesh)) {
@@ -1144,9 +1198,12 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
   if (mmd->sculpt_layers.is_empty()) {
+    if (!prepare_face_sets()) {
+      return;
+    }
     multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode);
-    if (mmd->sculpt_face_set_grids && mmd->totlvl >= top_level) {
-      bke::multires_layers::faceset_resample_up(*mmd, top_level);
+    if (mmd->totlvl == top_level) {
+      face_sets.publish(*mmd, *mesh, top_level);
     }
     return;
   }
@@ -1164,11 +1221,18 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
+  if (!prepare_face_sets()) {
+    return;
+  }
+
   const char *compact_env = BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_COMPACT");
   if (compact_env && compact_env[0] == '1' && compact_env[1] == '\0') {
     if (!multires_subdivide_compact_layers(object, mmd, top_level, mode)) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Compact Sculpt Layer subdivision failed; original grids retained");
+    }
+    else {
+      face_sets.publish(*mmd, *mesh, top_level);
     }
     return;
   }
@@ -1262,9 +1326,7 @@ void multiresModifier_subdivide_to_level(Object *object,
       }
     }
     multires_set_tot_level(object, mmd, top_level);
-    if (mmd->sculpt_face_set_grids) {
-      bke::multires_layers::faceset_resample_up(*mmd, top_level);
-    }
+    face_sets.publish(*mmd, *mesh, top_level);
     mmd->sculpt_layer_recording = 0;
   }
   else {

@@ -298,6 +298,10 @@ bool polypaint_write_coarse_sample(MultiresModifierData &mmd,
 void faceset_clear(MultiresModifierData &mmd);
 bool faceset_ensure_from_mesh(MultiresModifierData &mmd, const Mesh &mesh, int level);
 bool faceset_resample_up(MultiresModifierData &mmd, int new_level);
+/** Apply an already validated promotion. Caller guarantees unchanged valid
+ * directory and exclusive synchronous mutation since faceset_master_valid;
+ * target in [1,13]. No recoverable failure after geometry publication. */
+void faceset_resample_up_prevalidated(MultiresModifierData &mmd, int new_level);
 int *faceset_grid_ensure_dense(MultiresModifierData &mmd, int corner);
 const int *faceset_grid(const MultiresModifierData &mmd, int corner);
 int faceset_sample(const MultiresModifierData &mmd,
