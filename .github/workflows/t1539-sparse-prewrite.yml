@@ -79,6 +79,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_categorical_recovery_image_test.cc -o /tmp/categorical_recovery
           /tmp/categorical_recovery
+      - name: Mask Undo preserves current samples on descriptor promotion
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_mask_undo_resample_test.cc -o /tmp/mask_undo_resample
+          /tmp/mask_undo_resample
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication

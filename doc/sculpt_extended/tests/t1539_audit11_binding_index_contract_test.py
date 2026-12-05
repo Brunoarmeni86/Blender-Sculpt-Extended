@@ -59,4 +59,13 @@ class Contract(unittest.TestCase):
         self.assertNotIn("multires_layers::commit(object)",mask)
         self.assertLess(mask.index("mask_pbvh ="),mask.index("restore_mask_grids"))
         self.assertIn("mask_ss.subdiv_ccg->dirty.masks = true",mask)
+    def test_mask_master_promotion_preserves_redo(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        prepare=src.split("static bool prepare_mask_restore_view(",1)[1].split(
+            "static bool restore_mask_master_step(",1)[0]
+        self.assertIn("!master_seen.add(grid)",prepare)
+        self.assertIn("if (!had_storage) {\n      BKE_sculpt_mask_layers_ensure",prepare)
+        body=src.split("static void restore_mask_master(",1)[1].split("static void restore_mask_mesh(",1)[0]
+        self.assertLess(body.index("resample_mask_undo_original("),body.index("MEM_SAFE_DELETE(grid.data)"))
+        self.assertLess(body.index("grid.data = promoted"),body.index("std::swap(grid.data[j]"))
 if __name__ == "__main__": unittest.main()

@@ -78,6 +78,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_types.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_mask_undo_resample.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_object.hh"
@@ -1275,11 +1276,19 @@ static void restore_mask_master(Object &object, Node &unode)
   const Span<int> grids = unode.mask_master_grids.is_empty() ?
                              unode.grids.as_span() : unode.mask_master_grids.as_span();
   if (grids.is_empty()) { return; }
+  if (unode.mask_master_level < 1 || unode.mask_master_level > 13 ||
+      unode.mask_master_side != bke::subdiv::grid_size_from_level(unode.mask_master_level)) {
+    return;
+  }
   const int area = unode.mask_master_side * unode.mask_master_side;
   if (unode.mask_master.size() != int64_t(grids.size()) * area) { return; }
+  const auto *old_grids = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
   /* Validate the complete sparse index set before acquiring or changing any grid. */
   for (const int grid : grids) {
-    if (grid < 0 || grid >= mesh.corners_num) { return; }
+    if (grid < 0 || grid >= mesh.corners_num ||
+        (old_grids && old_grids[grid].data &&
+         (old_grids[grid].level < 1 || old_grids[grid].level > 13))) { return; }
   }
   mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *stored = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
@@ -1292,8 +1301,16 @@ static void restore_mask_master(Object &object, Node &unode)
   for (const int i : grids.index_range()) {
     auto &grid = stored[grids[i]];
     if (!grid.data || grid.level != unode.mask_master_level) {
+      /* Undo is a reversible exchange: the current retained values must
+       * become the Redo payload, even when the descriptor is promoted. */
+      float *promoted = MEM_new_array_zeroed<float>(area, "Multires mask Undo master");
+      if (grid.data) {
+        const int old_side = bke::subdiv::grid_size_from_level(grid.level);
+        bke::multires_journal::resample_mask_undo_original(
+            grid.data, old_side, promoted, unode.mask_master_side);
+      }
       MEM_SAFE_DELETE(grid.data);
-      grid.data = MEM_new_array_zeroed<float>(area, "Multires mask Undo master");
+      grid.data = promoted;
       grid.level = unode.mask_master_level;
     }
     for (int j = 0; j < area; j++) {
@@ -2651,6 +2668,38 @@ static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
     return false;
   }
   BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+  /* Independently validate all retained snapshots before any swap, also
+   * for an L0 mask step. The legacy restore helper cannot report failure
+   * after a preceding node has already exchanged its values. */
+  const Mesh &master_mesh = *id_cast<const Mesh *>(object.data);
+  const auto *master_grids = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&master_mesh.corner_data, CD_GRID_PAINT_MASK));
+  const auto *master_mmd = reinterpret_cast<const MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  Set<int> master_seen;
+  for (const auto &node : step.nodes) {
+    if (node->mask_master_side == 0) {
+      continue;
+    }
+    if (!master_mmd || node->mask_master_level != master_mmd->totlvl ||
+        node->mask_master_level < 1 || node->mask_master_level > 13 ||
+        node->mask_master_side != bke::subdiv::grid_size_from_level(node->mask_master_level)) {
+      return false;
+    }
+    const Span<int> grids = node->mask_master_grids.is_empty() ?
+                                node->grids.as_span() : node->mask_master_grids.as_span();
+    if (node->mask_master.size() != int64_t(grids.size()) * node->mask_master_side *
+                                         node->mask_master_side) {
+      return false;
+    }
+    for (const int grid : grids) {
+      if (grid < 0 || grid >= master_mesh.corners_num || !master_seen.add(grid) ||
+          (master_grids && master_grids[grid].data &&
+           (master_grids[grid].level < 1 || master_grids[grid].level > 13))) {
+        return false;
+      }
+    }
+  }
   if (!step.grids.grids_num) {
     return object.runtime->sculpt_session != nullptr;
   }
@@ -2666,10 +2715,12 @@ static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
     }
     const Mesh &mesh = *id_cast<const Mesh *>(object.data);
     const bool had_storage = CustomData_has_layer(&mesh.corner_data, CD_GRID_PAINT_MASK);
-    BKE_sculpt_mask_layers_ensure(depsgraph, CTX_data_main(C), &object, mmd);
-    if (had_storage) {
-      /* Storage ensure is a no-op for an already existing grid mask layer;
-       * if its evaluated array was missing, ask the normal evaluator again. */
+    if (!had_storage) {
+      BKE_sculpt_mask_layers_ensure(depsgraph, CTX_data_main(C), &object, mmd);
+    }
+    else {
+      /* The ensure function falls through to adding a base .sculpt_mask
+       * when the grid layer already exists. Only refresh the missing view. */
       DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
     }
     BKE_scene_graph_evaluated_ensure(depsgraph, CTX_data_main(C));
