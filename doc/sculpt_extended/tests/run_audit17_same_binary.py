@@ -87,6 +87,25 @@ def mask_probe(original):
         print("AUDIT17_SCALAR_UPDATE_END",i,flush=True)
 ''')
 
+def mask_refusal_probe(original):
+    # This route intentionally stops at a refused Mask Undo. It must not be
+    # interpreted as completion of the normal extended campaign.
+    return replace_once(original, '''    finished(bpy.ops.ed.undo("EXEC_DEFAULT",True),"mask undo")
+''', '''    refusals=[]
+    for attempt in range(2):
+        try:
+            status=bpy.ops.ed.undo("EXEC_DEFAULT",True)
+        except RuntimeError as exc:
+            status={"CANCELLED"}
+            print("AUDIT17_MASK_REFUSAL_REPORT",str(exc),flush=True)
+        require(status=={"CANCELLED"},"Mask Undo refusal did not cancel")
+        require(snap("ext_mask_refusal_"+str(attempt))==after,
+                "Refused Undo changed channels or the applied Mask")
+        refusals.append(sorted(status))
+    return dict(result="MASK_REFUSAL_OBSERVED",attempts=refusals,channels=after,
+                production_authority=False)
+''')
+
 def undo_probe(original):
     # The pinned fixture omitted the Python undo argument: retain that
     # behavior as control, compare explicit operator-owned Undo recording.
@@ -110,12 +129,14 @@ def undo_probe(original):
                         if os.environ.get("AUDIT17_UNDO_POST_PUSH")=="1":
                             finished(bpy.ops.ed.undo_push(message="Audit17 L3 checkpoint"),"L3 checkpoint")
                         state("before_undo")
-                        result=bpy.ops.ed.undo()
+                        result=bpy.ops.ed.undo("EXEC_DEFAULT",True) if os.environ.get(
+                            "AUDIT17_UNDO_OPERATOR_PUSH")=="1" else bpy.ops.ed.undo()
                         state("after_undo")
                         finished(result,"undo subdivision")
 ''')
     return replace_once(original, '''                        finished(bpy.ops.ed.redo(),"redo subdivision")
-''', '''                        result=bpy.ops.ed.redo()
+''', '''                        result=bpy.ops.ed.redo("EXEC_DEFAULT",True) if os.environ.get(
+                            "AUDIT17_UNDO_OPERATOR_PUSH")=="1" else bpy.ops.ed.redo()
                         state("after_redo")
                         finished(result,"redo subdivision")
 ''')
@@ -129,14 +150,14 @@ def analyze_masks(folder):
     if not a:
         return {"result":"NO_MASK_SAMPLES"}
     comparisons={}
-    for target in sorted(folder.glob("ext_shape_*_export.json")):
+    targets=list(folder.glob("ext_shape_*_export.json"))+list(folder.glob("ext_graph_*_export.json"))
+    for target in sorted(targets):
         b=json.loads(target.read_text(encoding="utf-8"))
         values=b.get("mask",[])
         if len(values)!=len(a):
             comparisons[target.stem]={"result":"LENGTH_MISMATCH","before":len(a),"after":len(values)}
             continue
         level=int(before.get("level",0))
-        side=(1<<level)+1 if level>0 else 0
         # Blender CCG side is 2^(level-1)+1; use only if layout agrees.
         side=(1<<(level-1))+1 if level>=1 else 0
         area=side*side
@@ -174,6 +195,8 @@ def main():
     mode=p.add_mutually_exclusive_group()
     mode.add_argument("--graph-only",action="store_true",help="Only graph A/B and plain ALL_VERIFY control")
     mode.add_argument("--compact-only",action="store_true",help="Repeat Legacy and Compact in fresh processes")
+    mode.add_argument("--mask-refusal",action="store_true",
+                      help="Observe two pre-swap Mask Undo refusals on an A7-or-later binary")
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
@@ -183,6 +206,10 @@ def main():
     if len(binary_commit)!=40 or any(ch not in "0123456789abcdef" for ch in binary_commit):
         p.error("binary commit must be a full Git SHA")
     subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
+    if args.mask_refusal:
+        gate="386699c555728b97ec499ef3a4bfa2932dc8d490"
+        if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
+            p.error("Mask refusal route requires A7 or a descendant")
     binary=sha(exe)
     out=args.root.resolve()/("AUDIT17_SAME_BINARY_"+time.strftime("%Y%m%d_%H%M%S"))
     out.mkdir(parents=True,exist_ok=False)
@@ -191,6 +218,7 @@ def main():
     original=load_pinned(source,"t1539_audit11_native.py")
     f2g=load_pinned(source,"t1539_audit14_f2g_native.py")
     for name,code in (("original.py",original),("mask.py",mask_probe(original)),
+                      ("mask_refusal.py",mask_refusal_probe(original)),
                       ("undo.py",undo_probe(f2g)),("compact.py",f2g),
                       ("run11.py",load_pinned(source,"run_t1539_audit11.py")),
                       ("runf2g.py",load_pinned(source,"run_t1539_audit14_f2g.py"))):
@@ -298,6 +326,28 @@ def main():
     fixture_sha=sha(target)
     identity["fixture_sha256"]=fixture_sha
     dump(out/"identity.json",identity)
+    if args.mask_refusal:
+        name="MASK_REFUSAL"
+        d=out/name
+        flags=dict(fixed,**dict(zip(run11.NAMES,run11.CASES["GLOBAL"])))
+        flags.update(T1539_AUDIT11_INPUT=str(target),T1539_AUDIT11_INPUT_SHA=fixture_sha,
+                     T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
+                     BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"),
+                     BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17="1")
+        result=invoke(name,flags,"mask_refusal.py",target)
+        log=(d/"stderr.log").read_text(encoding="utf-8",errors="replace")
+        count=log.count("[AUDIT12_MASK_RESTORE] refused invalid view or payload before swap")
+        passed=(result.get("exit")==0 and count==2 and
+                result.get("native",{}).get("result")=="COMPLETE_NATIVE" and
+                result.get("extended",{}).get("result")=="MASK_REFUSAL_OBSERVED" and
+                sha(target)==fixture_sha and sha(exe)==binary)
+        dump(out/"mask_refusal_validation.json",dict(result="PASS_DIAGNOSTIC" if passed else
+            "REVIEW_REQUIRED",native_refusal_count=count,production_authority=False))
+        print("AUDIT17 MASK REFUSAL REPORT:",out,flush=True)
+        if not passed:
+            raise RuntimeError("Mask refusal diagnostic failed")
+        return
+
     # Plain ALL_VERIFY control detects any effect of the additional read probes.
     graph_routes=("ALL_VERIFY_GRAPH_CONTROL","ALL_VERIFY_MESH_TAG")
     routes=("ALL_VERIFY_CONTROL",)+(() if args.graph_only else ROUTES)+graph_routes

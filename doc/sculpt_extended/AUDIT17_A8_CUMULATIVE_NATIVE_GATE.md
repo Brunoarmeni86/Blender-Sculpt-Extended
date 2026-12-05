@@ -1,0 +1,13 @@
+# AUDIT17 A8 — cumulative native build gate
+
+A7 source-contract CI 47575567789 PASS. The reviewed diff from FIX01 contains seven C++ implementation files and one header plus diagnostics and documentation. A2-A7 remain uncompiled on native MSVC.
+
+## Consolidation
+Reuse existing descriptor validation to detect whether any selected Mask payload requires materialization or promotion. Skip A6's second descriptor scan entirely when all selected payloads are already allocated at the target or retained finer lattice. No extra sample pass, no change to mask arithmetic, staging or publication ordering. Promotion still retains all replacement buffers until publication and may transiently use more memory. The ordinary route does not allocate the replacement directory.
+
+The same-binary diagnostic runner now compares graph checkpoint exports as well as scalar exports, explicitly requests Undo/Redo operator behavior for the operator-owned F2G variant, and has an independent --mask-refusal mode (A7 or descendant required). It requires two CANCELLED observations with exact unchanged channel fingerprints and two native pre-swap refusal markers, after an otherwise completed scalar diagnostic. Exceptions reported by Python are not accepted without the native markers. This checks repeated refusal behavior, not direct cursor identity or successful retry after disabling the fault. The normal extended and Compact tests remain unchanged. Added Python compile checks of both generated Mask probes to existing source-contract suite.
+
+## Native gates
+Keep FIX01 executable and active incremental build. Compile this A8 checkpoint after source-contract CI passes using the existing run_t1539_audit11_full.ps1 and exact ExpectedCommit. Do not mix binaries or fixtures; preserve old install. Run F2G and AUDIT11 L4/L7, then same-binary --graph-only, --compact-only and --mask-refusal against the new executable using --binary-commit equal to its actual build pin. A failing diagnostic is not release authorization. No automatic release or disk cleanup.
+
+Open issues: evaluated Mask ALL_VERIFY causal mechanism not established; Compact still opt-in; actual Undo Subdivide operator recording, Mask master promotion and L0 post-write failure, stale evaluated input and cross-CCG reuse remain native gates. Preserve Other Layers and Draw Transport need interactive old-file and HR regression tests; no new performance claim. The scope of A8 is consolidation, not a feature expansion.

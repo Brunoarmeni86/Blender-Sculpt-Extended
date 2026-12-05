@@ -99,6 +99,16 @@ class Contract(unittest.TestCase):
                         ref.index("entry.snapshot_valid = true;"))
         self.assertIn("delete entry.values.evaluator;",ref)
 
+    def test_audit17_generated_mask_probes_compile(self):
+        from run_audit17_same_binary import mask_probe, mask_refusal_probe
+        source=Path("doc/sculpt_extended/tests/t1539_audit11_native.py").read_text()
+        compile(mask_probe(source),"mask_probe.py","exec")
+        refusal=mask_refusal_probe(source)
+        compile(refusal,"mask_refusal.py","exec")
+        self.assertIn("for attempt in range(2):",refusal)
+        self.assertIn('status=={"CANCELLED"}',refusal)
+        self.assertIn('snap("ext_mask_refusal_"+str(attempt))==after',refusal)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(

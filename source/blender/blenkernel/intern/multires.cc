@@ -460,11 +460,16 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     return false;
   }
   bool needs_delta = false;
+  bool needs_replacements = old == nullptr;
   for (int grid = 0; old && grid < ccg.grids_num; ++grid) {
-    if ((dirty_grids && !(*dirty_grids)[grid]) || !old[grid].data) {
+    if (dirty_grids && !(*dirty_grids)[grid]) {
       continue;
     }
     const GridPaintMask &mask = old[grid];
+    if (!mask.data) {
+      needs_replacements = true;
+      continue;
+    }
     if (mask.level < 1 || mask.level > 13) {
       return false;
     }
@@ -472,6 +477,9 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     if (MEM_allocN_len(mask.data) < size_t(old_side) * old_side * sizeof(float)) {
       return false;
     }
+    /* Finer descriptors are retained; only lower-level or absent
+     * payloads need a replacement under ccg.level <= level. */
+    needs_replacements |= mask.level < level;
     const bool retain_detail = (mask.level >= level && mask.level > ccg.level) ||
                                (preserve_detail && ccg.level < level);
     if (!retain_detail) {
@@ -516,7 +524,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     }
   };
   BLI_SCOPED_DEFER(free_replacements);
-  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+  for (int grid = 0; needs_replacements && grid < ccg.grids_num; ++grid) {
     if (dirty_grids && !(*dirty_grids)[grid]) {
       continue;
     }
