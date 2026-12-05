@@ -259,4 +259,23 @@ class Contract(unittest.TestCase):
         self.assertNotIn("preserve_paint_mask = false",reshape)
         self.assertNotIn("preserve_paint_mask =",reshape)
         self.assertIn("reshape_context.top.level, reshape_context.preserve_paint_mask",reshape)
+    def test_existing_base_subdivision_uses_detached_stage(self):
+        src=read("intern/multires_reshape.cc")
+        base=src.split("static void multiresModifier_subdivide_to_level_base(",1)[1].split(
+            "/* Apply the same object-space subdivision",1)[0]
+        self.assertIn("multires_subdivide_base_staged(object, mmd, top_level, mode)",base)
+        self.assertNotIn("multires_reshape_assign_final_elements_from_orig_mdisps",base)
+        stage=src.split("/* Existing positive-level base-only subdivision",1)[1].split(
+            "/* Stage only newly initialized uniform Face Sets",1)[0]
+        self.assertLess(stage.index("multires_force_sculpt_rebuild"),
+                        stage.index("multires_subdivide_layer_surface("))
+        self.assertLess(stage.index("multires_subdivide_mask_storage_valid(mesh)"),
+                        stage.index("multires_subdivide_layer_surface("))
+        self.assertLess(stage.index("multires_subdivide_source_storage_valid(staged_mmd, *work)"),
+                        stage.index("before_layout_change()"))
+        self.assertLess(stage.index("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED"),
+                        stage.index("CustomData_get_layer_for_write"))
+        self.assertLess(stage.index("std::swap(destination[corner], new_base[corner])"),
+                        stage.index("multires_set_tot_level"))
+        self.assertIn("result_masks[corner].level < old_masks[corner].level",stage)
 if __name__ == "__main__": unittest.main()

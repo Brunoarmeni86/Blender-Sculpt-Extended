@@ -401,6 +401,11 @@ void multiresModifier_subdivide(Object *object,
   multiresModifier_subdivide_to_level(object, mmd, top_level, mode);
 }
 
+static bool multires_subdivide_base_staged(Object *object,
+                                           MultiresModifierData *mmd,
+                                           int top_level,
+                                           MultiresSubdivideModeType mode);
+
 static void multiresModifier_subdivide_to_level_base(Object *object,
                                                      MultiresModifierData *mmd,
                                                      const int top_level,
@@ -421,7 +426,6 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
   if (!multires_flush_sculpt_updates(object)) {
     return;
   }
-  MultiresReshapeContext reshape_context;
 
   /* There was no multires at all, all displacement is at 0. Can simply make sure all mdisps grids
    * are allocated at a proper level and return. */
@@ -450,30 +454,10 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
     return;
   }
 
-  if (!multires_reshape_context_create_from_modifier(&reshape_context, object, mmd, top_level)) {
-    return;
+  if (!multires_subdivide_base_staged(object, mmd, top_level, mode)) {
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Base Multires subdivision failed; original grids retained");
   }
-
-  multires_reshape_store_original_grids(&reshape_context);
-  multires_reshape_ensure_grids(coarse_mesh, reshape_context.top.level);
-  multires_reshape_assign_final_elements_from_orig_mdisps(&reshape_context);
-
-  /* Free original grids which makes it so smoothing with details thinks all the details were
-   * added against base mesh's limit surface. This is similar behavior to as if we've done all
-   * displacement in sculpt mode at the old top level and then propagated to the new top level. */
-  multires_reshape_free_original_grids(&reshape_context);
-
-  if (ELEM(mode, MultiresSubdivideModeType::Linear, MultiresSubdivideModeType::Simple)) {
-    multires_reshape_smooth_object_grids(&reshape_context, mode);
-  }
-  else {
-    multires_reshape_smooth_object_grids_with_details(&reshape_context);
-  }
-
-  multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
-  multires_reshape_context_free(&reshape_context);
-
-  multires_set_tot_level(object, mmd, top_level);
 }
 
 /* Apply the same object-space subdivision to the base and to base + each unit
@@ -1242,6 +1226,115 @@ static bool multires_subdivide_source_storage_valid(const MultiresModifierData &
       }
     }
   }
+  return true;
+}
+
+/* Validate actual mask storage before copying it into the detached evaluator.
+ * The mask lattice is independent of the geometric level. */
+static bool multires_subdivide_mask_storage_valid(const Mesh &mesh)
+{
+  const auto *masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!masks) {
+    return true;
+  }
+  if (MEM_allocN_len(masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask)) {
+    return false;
+  }
+  for (int corner = 0; corner < mesh.corners_num; ++corner) {
+    const GridPaintMask &mask = masks[corner];
+    if (!mask.data) {
+      continue;
+    }
+    if (mask.level < 1 || mask.level > 13) {
+      return false;
+    }
+    const int side = bke::subdiv::grid_size_from_level(mask.level);
+    if (MEM_allocN_len(mask.data) < size_t(side) * side * sizeof(float)) {
+      return false;
+    }
+    for (int i = 0; i < side * side; ++i) {
+      if (!std::isfinite(mask.data[i]) || mask.data[i] < 0.0f || mask.data[i] > 1.0f) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* Existing positive-level base-only subdivision now uses the same detached
+ * native surface evaluator as the layered route, including hidden resampling.
+ * No live payload write occurs before the complete output has been validated.
+ * Caller still owns synchronous operator serialization; Face Sets/L0 and
+ * allocation admission are separate follow-up transaction work. */
+static bool multires_subdivide_base_staged(Object *object,
+                                           MultiresModifierData *mmd,
+                                           const int top_level,
+                                           const MultiresSubdivideModeType mode)
+{
+  Mesh &mesh = *id_cast<Mesh *>(object->data);
+  if (!multires_force_sculpt_rebuild(object) ||
+      !multires_subdivide_source_storage_valid(*mmd, mesh) ||
+      !multires_subdivide_mask_storage_valid(mesh)) {
+    return false;
+  }
+  Mesh *work = multires_subdivide_layer_surface(object, *mmd, nullptr, top_level, mode);
+  if (!work) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, work); });
+  MultiresModifierData staged_mmd = dna::shallow_copy(*mmd);
+  staged_mmd.totlvl = top_level;
+  if (!multires_subdivide_source_storage_valid(staged_mmd, *work) ||
+      !multires_subdivide_mask_storage_valid(*work)) {
+    return false;
+  }
+  const auto *result = static_cast<const MDisps *>(
+      CustomData_get_layer(&work->corner_data, CD_MDISPS));
+  const auto *old_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  const auto *result_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&work->corner_data, CD_GRID_PAINT_MASK));
+  if (bool(old_masks) != bool(result_masks)) {
+    return false;
+  }
+  for (int corner = 0; corner < mesh.corners_num; ++corner) {
+    const MDisps &grid = result[corner];
+    for (int i = 0; i < grid.totdisp; ++i) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(grid.disps[i][axis])) {
+          return false;
+        }
+      }
+    }
+    if (old_masks && old_masks[corner].data &&
+        (!result_masks[corner].data || result_masks[corner].level < old_masks[corner].level)) {
+      return false;
+    }
+  }
+  /* Opt-in native fault injection after complete staging, before publication. */
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED")) {
+    return false;
+  }
+  mesh.runtime->multires_master_writes.before_layout_change();
+  auto *destination = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+  auto *new_base = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&work->corner_data, CD_MDISPS, work->corners_num));
+  auto *masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+      &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
+  auto *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+      &work->corner_data, CD_GRID_PAINT_MASK, work->corners_num));
+  if (!destination || !new_base || bool(masks) != bool(new_masks)) {
+    return false;
+  }
+  for (int corner = 0; corner < mesh.corners_num; ++corner) {
+    std::swap(destination[corner], new_base[corner]);
+    if (masks) {
+      std::swap(masks[corner], new_masks[corner]);
+    }
+  }
+  multires_set_tot_level(object, mmd, top_level);
   return true;
 }
 
