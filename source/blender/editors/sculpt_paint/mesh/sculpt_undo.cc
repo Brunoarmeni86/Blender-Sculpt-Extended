@@ -488,6 +488,20 @@ struct StepData {
 
 namespace compression {
 
+/* In-process Undo storage only. This prefix cannot be a ZSTD frame magic.
+ * Retain exact unfiltered bytes if the encoder returns an error. */
+static constexpr char raw_undo_magic[] = {'B', 'S', 'E', '0'};
+
+template<typename T>
+static void store_raw_undo(const Span<T> src, Vector<std::byte> &buffer)
+{
+  buffer.resize(sizeof(raw_undo_magic) + src.size_in_bytes());
+  std::memcpy(buffer.data(), raw_undo_magic, sizeof(raw_undo_magic));
+  if (!src.is_empty()) {
+    std::memcpy(buffer.data() + sizeof(raw_undo_magic), src.data(), src.size_in_bytes());
+  }
+}
+
 /**
  * Compress a span, using a prefiltering step that can improve compression speed and ratios for
  * certain float data types.
@@ -498,6 +512,11 @@ void filter_compress(const Span<T> src,
                      Vector<std::byte> &compress_buffer)
 {
   PRF_scope(ProfileCategory::Editor);
+  const char *force_raw = std::getenv("BLENDER_SCULPT_UNDO_FORCE_RAW_V01");
+  if (force_raw && force_raw[0] == '1' && force_raw[1] == '\0') {
+    store_raw_undo(src, compress_buffer);
+    return;
+  }
   filter_buffer.resize(src.size_in_bytes());
   filter_transpose_delta(reinterpret_cast<const uint8_t *>(src.data()),
                          reinterpret_cast<uint8_t *>(filter_buffer.data()),
@@ -514,7 +533,7 @@ void filter_compress(const Span<T> src,
                                         filter_buffer.size(),
                                         zstd_level);
   if (ZSTD_isError(dst_size)) {
-    compress_buffer.clear();
+    store_raw_undo(src, compress_buffer);
     return;
   }
 
@@ -525,15 +544,27 @@ template<typename T>
 void filter_decompress(const Span<std::byte> src, Vector<std::byte> &buffer, Vector<T> &dst)
 {
   PRF_scope(ProfileCategory::Editor);
+  if (src.size() >= sizeof(raw_undo_magic) &&
+      std::memcmp(src.data(), raw_undo_magic, sizeof(raw_undo_magic)) == 0) {
+    const int64_t bytes = src.size() - sizeof(raw_undo_magic);
+    if (bytes % sizeof(T) != 0) { dst.clear(); return; }
+    dst.resize(bytes / sizeof(T));
+    if (bytes) {
+      std::memcpy(dst.data(), src.data() + sizeof(raw_undo_magic), bytes);
+    }
+    return;
+  }
   const unsigned long long dst_size_in_bytes = ZSTD_getFrameContentSize(src.data(), src.size());
-  if (ELEM(dst_size_in_bytes, ZSTD_CONTENTSIZE_ERROR, ZSTD_CONTENTSIZE_UNKNOWN)) {
+  if (ELEM(dst_size_in_bytes, ZSTD_CONTENTSIZE_ERROR, ZSTD_CONTENTSIZE_UNKNOWN) ||
+      dst_size_in_bytes > uint64_t(std::numeric_limits<int64_t>::max()) ||
+      dst_size_in_bytes % sizeof(T) != 0) {
     dst.clear();
     return;
   }
 
   buffer.resize(dst_size_in_bytes);
   const size_t result = ZSTD_decompress(buffer.data(), buffer.size(), src.data(), src.size());
-  if (ZSTD_isError(result)) {
+  if (ZSTD_isError(result) || result != dst_size_in_bytes) {
     dst.clear();
     return;
   }

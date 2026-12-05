@@ -6,6 +6,8 @@
  * \ingroup bke
  */
 
+#include <memory>
+
 #include "BKE_subdiv.hh"
 #include "BLI_assert.h"
 
@@ -105,10 +107,10 @@ Subdiv *new_from_converter(const Settings *settings, OpenSubdiv_Converter *conve
   OpenSubdiv_TopologyRefinerSettings topology_refiner_settings;
   topology_refiner_settings.level = settings->level;
   topology_refiner_settings.is_adaptive = settings->is_adaptive;
-  opensubdiv::TopologyRefinerImpl *osd_topology_refiner = nullptr;
+  std::unique_ptr<opensubdiv::TopologyRefinerImpl> osd_topology_refiner;
   if (converter->getNumVertices(converter) != 0) {
-    osd_topology_refiner = opensubdiv::TopologyRefinerImpl::createFromConverter(
-        converter, topology_refiner_settings);
+    osd_topology_refiner.reset(opensubdiv::TopologyRefinerImpl::createFromConverter(
+        converter, topology_refiner_settings));
   }
   else {
     /* TODO(sergey): Check whether original geometry had any vertices.
@@ -117,7 +119,7 @@ Subdiv *new_from_converter(const Settings *settings, OpenSubdiv_Converter *conve
   }
   Subdiv *subdiv = MEM_new<Subdiv>(__func__);
   subdiv->settings = *settings;
-  subdiv->topology_refiner = osd_topology_refiner;
+  subdiv->topology_refiner = osd_topology_refiner.release();
   subdiv->evaluator = nullptr;
   subdiv->displacement_evaluator = nullptr;
   stats_end(&stats, SUBDIV_STATS_TOPOLOGY_REFINER_CREATION_TIME);
@@ -136,7 +138,14 @@ Subdiv *new_from_mesh(const Settings *settings, const Mesh *mesh)
   }
   OpenSubdiv_Converter converter;
   converter_init_for_mesh(&converter, settings, mesh);
-  Subdiv *subdiv = new_from_converter(settings, &converter);
+  Subdiv *subdiv = nullptr;
+  try {
+    subdiv = new_from_converter(settings, &converter);
+  }
+  catch (...) {
+    converter_free(&converter);
+    throw;
+  }
   converter_free(&converter);
   return subdiv;
 }

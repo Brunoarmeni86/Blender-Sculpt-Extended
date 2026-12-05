@@ -192,6 +192,27 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_refiner_buffer_and_undo_error_guards(self):
+        backend=Path("intern/opensubdiv/internal/evaluator/eval_output.h").read_text()
+        self.assertIn("std::numeric_limits<int>::max() / 3",backend)
+        self.assertIn("std::numeric_limits<int>::max() / 2",backend)
+        self.assertIn("std::numeric_limits<int>::max() / settings->num_vertex_data",backend)
+        subdiv=read("intern/subdiv.cc")
+        self.assertIn("std::unique_ptr<opensubdiv::TopologyRefinerImpl>",subdiv)
+        self.assertIn("subdiv->topology_refiner = osd_topology_refiner.release()",subdiv)
+        source=read("intern/multires_reshape.cc")
+        detached=source.split("static bool multires_reshape_ccg_detached(",1)[1].split(
+            "bool multiresModifier_reshapeFromCCG(",1)[0]
+        self.assertIn("count > uint64_t(std::numeric_limits<int>::max())",detached)
+        self.assertIn("grid.hidden && (grid.level != top",detached)
+        self.assertIn("MEM_allocN_len(dest_masks)",detached)
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        compress=undo.split("void filter_compress(",1)[1].split("void filter_decompress(",1)[0]
+        self.assertIn("store_raw_undo(src, compress_buffer)",compress.split("if (ZSTD_isError(dst_size))",1)[1])
+        self.assertIn("BLENDER_SCULPT_UNDO_FORCE_RAW_V01",compress)
+        self.assertIn("result != dst_size_in_bytes",undo)
+        self.assertIn("std::memcmp(src.data(), raw_undo_magic",undo)
+
     def test_detached_ccg_commit_and_partition_generation(self):
         src=read("intern/multires_reshape.cc")
         stage=src.split("static bool multires_reshape_ccg_detached(",1)[1].split(

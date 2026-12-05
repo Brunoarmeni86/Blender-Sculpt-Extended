@@ -426,17 +426,27 @@ try
   const int side = bke::subdiv::grid_size_from_level(top);
   const size_t area = size_t(side) * side;
   const uint64_t count = uint64_t(mesh.corners_num) * area;
+  if (count > uint64_t(std::numeric_limits<int>::max())) {
+    return false;
+  }
   const auto *old = static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
   const auto *old_masks = static_cast<const GridPaintMask *>(
       CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
   const bool write_mask = ccg.dirty.masks && old_masks;
   if (!old || MEM_allocN_len(old) < size_t(mesh.corners_num) * sizeof(MDisps) ||
-      (write_mask && MEM_allocN_len(old_masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask))) {
+      (write_mask && (ccg.masks.is_empty() ||
+       MEM_allocN_len(old_masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask)))) {
     return false;
   }
   uint64_t old_bytes = 0, mask_bytes = 0;
   for (int g = 0; g < mesh.corners_num; ++g) {
     const MDisps &grid = old[g];
+    /* The detached publication leaves the hidden bitmap with the original
+     * master. It is only valid if its existing lattice matches the target. */
+    if (grid.hidden && (grid.level != top || grid.totdisp != int(area) ||
+        MEM_allocN_len(grid.hidden) < ((area + 31) / 32) * sizeof(BLI_bitmap))) {
+      return false;
+    }
     if (grid.disps) {
       if (grid.level < 1 || grid.level > top) { return false; }
       const int stored = bke::subdiv::grid_size_from_level(grid.level);
@@ -506,7 +516,11 @@ try
       &mesh.corner_data, CD_MDISPS, mesh.corners_num));
   auto *dest_masks = write_mask ? static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num)) : nullptr;
-  if (!dest || (write_mask && !dest_masks)) { return false; }
+  if (!dest || MEM_allocN_len(dest) < size_t(mesh.corners_num) * sizeof(MDisps) ||
+      (write_mask && (!dest_masks ||
+       MEM_allocN_len(dest_masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask)))) {
+    return false;
+  }
   /* No allocation in this publication loop. Hidden bitmaps stay with the
    * live owner; clean masks never obtain writable access. */
   for (int g = 0; g < mesh.corners_num; ++g) {
@@ -1913,6 +1927,9 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
    * loose-edge boundary vertices and non-quad Ptex faces. */
   uint64_t reshape_vertices = uint64_t(mesh.verts_num) + edge_vertices;
   uint64_t reshape_edges = uint64_t(mesh.edges_num) * segments;
+  if (reshape_edges > int_limit) {
+    return "Subdivision exceeds signed intermediate edge index range";
+  }
   const uint64_t p = segments / 2;
   const uint64_t inner = p >= 2 ? (p - 2) * p + (p - 1) * (p - 1) : 0;
   for (const int face : mesh.faces().index_range()) {

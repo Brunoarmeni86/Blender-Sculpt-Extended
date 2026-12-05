@@ -8,6 +8,7 @@
 #define OPENSUBDIV_EVAL_OUTPUT_H_
 
 #include <cstdlib>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <limits>
@@ -216,8 +217,8 @@ class FaceVaryingVolatileEval {
     num_coarse_face_varying_vertices_ = face_varying_stencils->GetNumControlVertices();
     const int64_t total = int64_t(num_coarse_face_varying_vertices_) +
                           face_varying_stencils->GetNumStencils();
-    if (total < 0 || total > std::numeric_limits<int>::max()) {
-      throw std::length_error("OpenSubdiv face-varying vertex count");
+    if (total < 0 || total > std::numeric_limits<int>::max() / 2) {
+      throw std::length_error("OpenSubdiv face-varying buffer component count");
     }
     std::unique_ptr<EVAL_VERTEX_BUFFER> data(EVAL_VERTEX_BUFFER::Create(
         2, int(total), device_context));
@@ -390,8 +391,8 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
     // Total number of vertices = coarse points + refined points + local points.
     num_coarse_vertices_ = vertex_stencils->GetNumControlVertices();
     const int64_t total = int64_t(num_coarse_vertices_) + vertex_stencils->GetNumStencils();
-    if (total < 0 || total > std::numeric_limits<int>::max()) {
-      throw std::length_error("OpenSubdiv evaluator vertex count");
+    if (total < 0 || total > std::numeric_limits<int>::max() / 3) {
+      throw std::length_error("OpenSubdiv evaluator buffer component count");
     }
     using OpenSubdiv::Osd::convertToCompatibleStencilTable;
     /* A throwing constructor does not run this class's destructor. Keep
@@ -449,6 +450,11 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
     if (settings->num_vertex_data != src_vertex_data_desc_.length) {
       exact_vertex_data_.invalidate();
       std::unique_ptr<SRC_VERTEX_BUFFER> replacement;
+      if (settings->num_vertex_data < 0 ||
+          (settings->num_vertex_data > 0 &&
+           src_data_->GetNumVertices() > std::numeric_limits<int>::max() / settings->num_vertex_data)) {
+        throw std::length_error("OpenSubdiv extra vertex buffer component count");
+      }
       if (settings->num_vertex_data > 0) {
         replacement.reset(SRC_VERTEX_BUFFER::Create(
             settings->num_vertex_data, src_data_->GetNumVertices(), device_context_));

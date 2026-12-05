@@ -641,9 +641,6 @@ static bool foreach_topology_info(const bke::subdiv::ForeachContext *foreach_con
   reshape_smooth_context->geometry.max_edges = max_edges;
   reshape_smooth_context->geometry.edges.reinitialize(max_edges);
 
-  if (num_faces < 0 || num_loops < 0 || int64_t(num_faces) * 4 != num_loops) {
-    return false;
-  }
   reshape_smooth_context->geometry.corner_vertices.reinitialize(num_loops);
   reshape_smooth_context->geometry.face_grid_indices.reinitialize(num_faces);
 
