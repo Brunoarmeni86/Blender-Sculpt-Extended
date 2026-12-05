@@ -23,7 +23,8 @@ CASES={
     "ALL":          ("0","1","1","1","1","0"),
     "ALL_VERIFY":   ("0","1","1","1","1","1"),
 }
-TAG_CASES={"TAG_SYNC_ONLY":"SYNC_ONLY","TAG_PARAMETERS_ONLY":"PARAMETERS_ONLY"}
+TAG_CASES={"TAG_BOTH_DRIVER":"BOTH","TAG_SYNC_ONLY":"SYNC_ONLY",
+           "TAG_PARAMETERS_ONLY":"PARAMETERS_ONLY"}
 NAMES=("BLENDER_SHAPEKEY_FORCE_GLOBAL","BLENDER_SHAPEKEY_REUSE_PREPARED",
        "BLENDER_OSD_INCREMENTAL_CPU","BLENDER_SHAPEKEY_REUSE_DISPLACEMENT",
        "BLENDER_SHAPEKEY_PBVH_INDEX","BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY")
@@ -175,17 +176,25 @@ def validate_tag_routes(root,statuses,baseline):
             f=fingerprints(log)
             diff={label:[k for k in FIELDS if f[label][k]!=baseline[1][label][k]] for label in LABELS}
             diff={k:v for k,v in diff.items() if v}
-            expected="sync=1 parameters=0" if route=="SYNC_ONLY" else "sync=0 parameters=1"
+            expected={"BOTH":"sync=1 parameters=1","SYNC_ONLY":"sync=1 parameters=0",
+                      "PARAMETERS_ONLY":"sync=0 parameters=1"}[route]
             require(log.count("[AUDIT12_KEY_TAG] "+expected+" authority=0")>=6,
                     "tag intervention not exercised")
             require(check_lifetime_trace(d/"native_batch.jsonl")>0,"missing lifetime evidence")
             lifetime=tag_lifetime(log)
             require(all(label in lifetime for label in ("s1","s2","s3","s4","s5","s6")),
                     "missing update windows")
+            require([s["label"] for s in native["steps"]]==
+                    ["s1","s2","s3","s4","s5","s6","repeat","reenter"],
+                    "missing driver probe steps")
             parity=evaluated_key_parity(native)
             require(parity is not None,"missing evaluated Key evidence")
+            require(native.get("driver_probe") is True,"missing external driver fixture")
+            driver_parity=all(s.get("consumer_value")==s["target"] for s in native["steps"])
             results[case]=dict(result="OBSERVED_NOT_AUTHORIZED",fingerprint_diff=diff,
-                evaluated_key_parity=parity,lifetime=lifetime,production_authority=False)
+                evaluated_key_parity=parity,driver_parity=driver_parity,
+                driver_values={s["label"]:s.get("consumer_value") for s in native["steps"]},
+                lifetime=lifetime,production_authority=False)
         except (OSError,ValueError,TypeError,KeyError) as exc:
             results[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc),production_authority=False)
     return results
@@ -309,6 +318,7 @@ def run(args):
         flags=dict(fixed,**dict(zip(NAMES,values)))
         if case in TAG_CASES:
             flags["BLENDER_SHAPEKEY_TAG_AB_AUDIT12"]=TAG_CASES[case]
+            flags["T1539_AUDIT12_DRIVER_PROBE"]="1"
         flags["T1539_AUDIT11_OUT"]=str(d)
         flags["T1539_AUDIT11_EXTENDED"]="1" if case in ("GLOBAL","ALL_VERIFY") else "0"
         flags["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"native_batch.jsonl")

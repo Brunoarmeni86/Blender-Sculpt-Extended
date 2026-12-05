@@ -229,7 +229,35 @@ def run():
         k.slider_max=1.0
         k.value=0.0
         ob.active_shape_key_index=key.key_blocks.find("AUDIT11_LOCAL")
+        # External consumer, only in the disposable tag A/B submatrix.
+        # It reads this Key's scalar from the dependency graph; no driver
+        # on the edited Key itself, which would disable the local route.
+        consumer_name=None
+        if os.environ.get("T1539_AUDIT12_DRIVER_PROBE")=="1":
+            require(os.environ.get("T1539_AUDIT11_EXTENDED")!="1",
+                    "Do not save an experimental driver probe")
+            consumer=bpy.data.objects.new("AUDIT12_DRIVER_CONSUMER",None)
+            bpy.context.scene.collection.objects.link(consumer)
+            consumer_name=consumer.name
+            fcurve=consumer.driver_add("location",0)
+            driver=fcurve.driver
+            driver.type="SCRIPTED"
+            variable=driver.variables.new()
+            variable.name="shape_value"
+            variable.type="SINGLE_PROP"
+            variable.targets[0].id_type="KEY"
+            variable.targets[0].id=key
+            variable.targets[0].data_path='key_blocks["AUDIT11_LOCAL"].value'
+            driver.expression="shape_value"
+            # Drop transient RNA references before evaluation.
+            del fcurve,driver,variable,consumer
         bpy.context.view_layer.update()
+        if consumer_name:
+            dg=bpy.context.evaluated_depsgraph_get()
+            initial=bpy.data.objects[consumer_name].evaluated_get(dg)
+            require(initial.is_evaluated and initial.location.x==0.0,
+                    "Driver fixture not initialized")
+            del initial,dg
         window=bpy.context.window
         area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
         region=next(r for r in area.regions if r.type=="WINDOW")
@@ -267,11 +295,20 @@ def run():
                 evaluated_valid=bool(evaluated_key.is_evaluated and evaluated_block)
                 evaluated_value=evaluated_block.value if evaluated_valid else None
                 print("AUDIT12_EVALUATED_KEY",label,evaluated_valid,evaluated_value,flush=True)
+                consumer_value=None
+                if consumer_name:
+                    consumer=bpy.data.objects[consumer_name].evaluated_get(
+                        bpy.context.evaluated_depsgraph_get())
+                    require(consumer.is_evaluated,"Missing evaluated driver consumer")
+                    consumer_value=float(consumer.location.x)
+                    print("AUDIT12_DRIVER_CONSUMER",label,consumer_value,flush=True)
+                    del consumer
                 print("AUDIT12_PHASE",label,"FINGERPRINT_BEGIN",flush=True)
                 fingerprint(label)
                 print("AUDIT12_PHASE",label,"FINGERPRINT_END",flush=True)
                 steps.append(dict(label=label,target=target,actual=actual,
                                   evaluated_valid=evaluated_valid,evaluated_value=evaluated_value,
+                                  consumer_value=consumer_value,
                                   setter_ms=setter_ms,total_ms=total_ms))
             fingerprint("initial")
             for label,target in (("s1",0.25),("s2",0.5),("s3",0.75),("s4",0.25),
@@ -300,7 +337,7 @@ def run():
                     binary_sha256=os.environ["T1539_AUDIT11_BINARY_SHA"].lower(),
                     fixture_sha256=os.environ.get("T1539_AUDIT11_INPUT_SHA",""),
                     level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False,
-                    evaluated_key_schema=1)
+                    evaluated_key_schema=1,driver_probe=bool(consumer_name))
         (out/"native.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("AUDIT11_NATIVE_COMPLETE",flush=True)
         if os.environ.get("T1539_AUDIT11_EXTENDED")=="1":
