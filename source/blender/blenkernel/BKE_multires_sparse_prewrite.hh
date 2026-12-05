@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <vector>
 #include <cmath>
 #include <cstdlib>
 #include <cstddef>
@@ -60,8 +62,41 @@ class SparsePrewrite {
   Scope scope_{};
   PrewriteState state_ = PrewriteState::Idle;
   PrewriteFailure failure_ = PrewriteFailure::None;
-  std::unique_ptr<std::unique_ptr<PrewritePosition[]>[]> originals_;
-  std::unique_ptr<int[]> captured_;
+  /* Lazily allocated blocks: no table proportional to total grid count.
+   * Directory is sorted by block ID; capture order stays independent. All
+   * accesses retain the existing caller metadata serialization contract. */
+  static constexpr int block_size = 64;
+  using Slots = std::array<std::unique_ptr<PrewritePosition[]>, block_size>;
+  struct Block {
+    int id;
+    std::unique_ptr<Slots> slots;
+  };
+  std::vector<Block> blocks_;
+  std::vector<int> captured_;
+
+  auto find_block(int id)
+  {
+    return std::lower_bound(blocks_.begin(),blocks_.end(),id,
+                            [](const Block &b,int i){return b.id<i;});
+  }
+  auto find_block(int id) const
+  {
+    return std::lower_bound(blocks_.begin(),blocks_.end(),id,
+                            [](const Block &b,int i){return b.id<i;});
+  }
+
+  /* Requested vector capacity growth plus old allocation is included in
+   * admission. Allocator bookkeeping/rounding is not logical metadata. */
+  template<typename T> bool ensure_capacity(std::vector<T> &v)
+  {
+    if (v.size()<v.capacity()) return true;
+    const size_t limit=metadata_budget/sizeof(T);
+    if (v.capacity()>=limit) return false;
+    const size_t next=std::min(limit,std::max(size_t(1),v.capacity()*2));
+    if (next*sizeof(T)>metadata_budget-metadata_bytes()) return false;
+    v.reserve(next);
+    return metadata_bytes()<=metadata_budget;
+  }
   uint64_t count_ = 0, bytes_ = 0, budget_ = 0;
 
   void invalidate(PrewriteFailure why)
@@ -80,10 +115,19 @@ class SparsePrewrite {
   PrewriteFailure failure() const { return failure_; }
   uint64_t captured_count() const { return count_; }
   uint64_t payload_bytes() const { return bytes_; }
+  uint64_t metadata_bytes() const
+  {
+    return uint64_t(blocks_.capacity())*sizeof(Block) +
+           uint64_t(blocks_.size())*sizeof(Slots) +
+           uint64_t(captured_.capacity())*sizeof(int);
+  }
   int captured_grid(uint64_t i) const { return i < count_ ? captured_[i] : -1; }
   const PrewritePosition *original(int grid) const
   {
-    return originals_ && grid >= 0 && grid < scope_.grids ? originals_[grid].get() : nullptr;
+    if (grid<0 || grid>=scope_.grids) return nullptr;
+    const auto it=find_block(grid/block_size);
+    return it!=blocks_.end() && it->id==grid/block_size ?
+               (*it->slots)[grid%block_size].get() : nullptr;
   }
 
   /* Only call after a successful publication or independent clean binding.
@@ -97,18 +141,8 @@ class SparsePrewrite {
       return false;
     }
     if (!budget || budget > default_budget ||
-        uint64_t(scope.grids) > metadata_budget /
-            (sizeof(std::unique_ptr<PrewritePosition[]>) + sizeof(int)) ||
         uint64_t(scope.area) > std::numeric_limits<size_t>::max() / sizeof(PrewritePosition)) {
       invalidate(PrewriteFailure::Budget);
-      return false;
-    }
-    originals_.reset(new (std::nothrow) std::unique_ptr<PrewritePosition[]>[scope.grids]);
-    captured_.reset(new (std::nothrow) int[scope.grids]);
-    if (!originals_ || !captured_) {
-      originals_.reset();
-      captured_.reset();
-      invalidate(PrewriteFailure::Allocation);
       return false;
     }
     scope_ = scope;
@@ -139,7 +173,7 @@ class SparsePrewrite {
       invalidate(PrewriteFailure::Layout);
       return PrewriteResult::Refused;
     }
-    if (originals_[grid]) {
+    if (original(grid)) {
       return PrewriteResult::AlreadyCaptured;
     }
     const uint64_t bytes = samples * sizeof(PrewritePosition);
@@ -166,8 +200,30 @@ class SparsePrewrite {
         std::memcpy(&p[i][a], &component, sizeof(float));
       }
     }
-    originals_[grid] = std::move(p);
-    captured_[count_++] = grid;
+    try {
+      if (!ensure_capacity(captured_)) {
+        invalidate(PrewriteFailure::Budget);
+        return PrewriteResult::Refused;
+      }
+      const int id=grid/block_size;
+      auto it=find_block(id);
+      if (it==blocks_.end() || it->id!=id) {
+        if (!ensure_capacity(blocks_) ||
+            metadata_bytes()>metadata_budget-sizeof(Slots)) {
+          invalidate(PrewriteFailure::Budget);
+          return PrewriteResult::Refused;
+        }
+        auto slots=std::make_unique<Slots>();
+        it=blocks_.insert(find_block(id),Block{id,std::move(slots)});
+      }
+      (*it->slots)[grid%block_size]=std::move(p);
+      captured_.push_back(grid);
+    }
+    catch (...) {
+      invalidate(PrewriteFailure::Allocation);
+      return PrewriteResult::Refused;
+    }
+    ++count_;
     bytes_ += bytes;
     return PrewriteResult::Captured;
   }
@@ -191,7 +247,7 @@ class SparsePrewrite {
     for (uint64_t j = 0; j < count_; ++j) {
       const int g = captured_[j];
       const auto *now = read(g);
-      const auto *before = originals_[g].get();
+      const auto *before = original(g);
       if (!now) {
         invalidate(PrewriteFailure::Layout);
         return out;
@@ -229,8 +285,8 @@ class SparsePrewrite {
    * inferred from compare_captured(). A failed publish must not call it. */
   void retire_after_verified_boundary()
   {
-    originals_.reset();
-    captured_.reset();
+    std::vector<Block>().swap(blocks_);
+    std::vector<int>().swap(captured_);
     count_ = bytes_ = budget_ = 0;
     state_ = PrewriteState::Idle;
     failure_ = PrewriteFailure::None;

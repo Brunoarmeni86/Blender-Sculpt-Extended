@@ -177,5 +177,26 @@ int main()
           full.missing_samples==1);
     check(layer_local_route(true,false,false)==LayerLocalRoute::Full);
   }
-  std::puts("T1539_SPARSE_PREWRITE_PASS cases=16");
+  {
+    /* Logical layout much larger than old dense metadata budget. Only
+     * touched blocks allocate, even when grid IDs are far apart. */
+    constexpr Scope huge{1,2,3,7,1000000000,2};
+    SparsePrewrite storage;
+    check(storage.arm_clean(huge));
+    check(storage.metadata_bytes()==0);
+    P grid[2]={{{1,2,3}},{{4,5,6}}};
+    for (int id : {999999999,0,65,64,1}) {
+      check(storage.capture_before(huge,id,grid,2)==PrewriteResult::Captured);
+      check(storage.original(id)[0][0]==1);
+    }
+    check(storage.captured_count()==5 && storage.captured_grid(0)==999999999);
+    check(storage.captured_grid(3)==64 && storage.original(63)==nullptr);
+    check(storage.capture_before(huge,65,grid,2)==PrewriteResult::AlreadyCaptured);
+    check(storage.metadata_bytes()<4096 && storage.payload_bytes()==120);
+    const auto d=storage.compare_captured(huge,[&](int){return grid;},[](int,int){});
+    check(d.valid && d.changed_samples==0);
+    storage.retire_after_verified_boundary();
+    check(storage.metadata_bytes()==0 && storage.payload_bytes()==0);
+  }
+  std::puts("T1539_SPARSE_PREWRITE_PASS lazy_metadata=1");
 }
