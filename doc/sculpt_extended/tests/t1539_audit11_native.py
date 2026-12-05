@@ -26,7 +26,7 @@ def finished(result, label):
 
 CHANNEL_FIELDS=("positions_hash","colors_hash","base_color_hash","layer_hash",
                 "mask_hash","protection_hash","face_sets_hash","hidden_samples",
-                "sample_count","level","master_level")
+                "multires_hidden_logical_bytes","sample_count","level","master_level")
 def channel_snapshot(out,label):
     path=out/(label+"_channels.json")
     require(not path.exists(),"Duplicate channel snapshot")
@@ -64,9 +64,15 @@ def extended(out):
     # Use native Sculpt Undo nodes; require a nontrivial mask edit and roundtrip.
     bpy.context.preferences.edit.use_global_undo=True
     finished(bpy.ops.paint.hide_show_all("EXEC_DEFAULT",True,action="SHOW"),"show all")
+    shown=snap("ext_show_all")
+    if original["hidden_samples"]==0 and original["level"]==original["master_level"]:
+        require(shown==original,"All-visible Show All changed exact channels/storage")
     finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT",True,mode="VALUE",value=0.0),"clear mask")
     before=snap("ext_mask_before")
+    require(before["multires_hidden_logical_bytes"]==shown["multires_hidden_logical_bytes"],
+            "Mask clear changed visibility storage")
     finished(bpy.ops.ed.undo_push(message="Audit11 mask baseline"),"undo baseline")
+    require(snap("ext_mask_checkpoint")==before,"Undo checkpoint changed exact channels/storage")
     finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT",True,mode="VALUE",value=0.5),"fill mask")
     after=snap("ext_mask_after")
     require(before["mask_hash"]!=after["mask_hash"],"Mask operation did not change data")

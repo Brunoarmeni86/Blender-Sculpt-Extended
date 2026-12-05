@@ -32,4 +32,16 @@ class Contract(unittest.TestCase):
         self.assertIn("const bool index_enabled = !index_env || index_env[0] != '0';", shape)
         self.assertIn("bool use_index = index_enabled && !inverse.is_empty()", shape)
         self.assertLess(shape.index("const bool index_enabled"), shape.index("const char *verify_index_env"))
+    def test_exact_show_noop(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/paint_hide.cc").read_text()
+        guard=src.split("static bool exact_show_all_is_noop(",1)[1].split(
+            "static wmOperatorStatus hide_show_all_exec(",1)[0]
+        for marker in ("rc4_supported(object)", "ccg.dirty.hidden", "ccg.level != mmd.totlvl",
+                       "facesets_visibility_rc2::layout", "bits::any_bit_set",
+                       "facesets_visibility_rc2::any_hidden", '".hide_poly"', '".hide_vert"', '".hide_edge"'):
+            self.assertIn(marker,guard)
+        body=src.split("static wmOperatorStatus hide_show_all_exec(",1)[1].split(
+            "void PAINT_OT_hide_show_all(",1)[0]
+        self.assertLess(body.index("exact_show_all_is_noop(ob)"),body.index("undo::push_begin_ex"))
+        self.assertIn("rc4_finish(ob,action==VisAction::Show?1:2)",body)
 if __name__ == "__main__": unittest.main()

@@ -1,0 +1,9 @@
+# AUDIT12-B — All-visible exact Show All isolation
+
+Parent aa1327496b3d35485639e70ac1b235f14865b8a3. Evidence: L4 and L7 raw channel JSON show hidden bytes absent before mask, allocated already AFTER mask fill, still allocated after Undo. Mask payload and hash restore to original; hidden_samples remains zero. ALL_VERIFY stdout contains POLYPAINT_BLUR_VISIBILITY_FIX_B visibility_only=1 before MULTIRES_MASK_OPERATOR_V18. Thus first visible storage difference is not introduced by Undo itself. It is consistent with a pending Show All visibility transaction flushed later.
+
+paint_hide.cc legacy no-op guard required !RC2; RC4 support also requires RC1 eligible, which excludes mesh.key and high sample counts. With globally enabled RC2 and an ineligible owner, a no-op Show All could set dirty.hidden, later import_native ensures all retained bitmaps. Introduce exact-level early return before opening Undo, only for RC4-ineligible owners with proven clean live and retained visibility and no coarse hidden faces/verts/edges. Real hide/show, RC4, lower level, and dirty/invalid layouts keep the existing path. No deletion of existing explicit zero bitmaps and no change to RC2 ensure/snapshot contract.
+
+Native extension now checks visibility allocation exactly at Show All, Mask Clear, Undo baseline, Mask Fill, Undo/Redo and later snapshots. Keeps original protection_hash strict. A failure at an earlier checkpoint will identify the actual transition. Native compilation and L4/L7 evidence pending.
+
+CCG: inspected RNA transaction, depsgraph tag mapping and shape key geometry relations. Key parameter tag reaches a dependency graph with key-block parameters -> geometry -> mesh geometry relations; SYNC_TO_EVAL is copy-on-eval. Do not remove tag without proving downstream evaluated values, other objects/drivers, save and mode transitions. Need lifetime phase trace and reuse preservation; not solved in this commit.

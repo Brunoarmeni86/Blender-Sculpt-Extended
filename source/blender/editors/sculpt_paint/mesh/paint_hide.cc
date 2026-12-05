@@ -594,6 +594,55 @@ static void partialvis_all_update_bmesh(const Depsgraph &depsgraph,
       depsgraph, ob, node_mask, action, [](const BMVert * /*vert*/) { return true; });
 }
 
+/* A top-level all-visible legacy operation must not manufacture a visibility
+ * transaction merely because RC2 is enabled globally but RC4 is ineligible
+ * for this owner (for example a mesh with Shape Keys). Never infer retained
+ * visibility from a lower-level view, or skip a pending visibility edit. */
+static bool exact_show_all_is_noop(const Object &object)
+{
+  const SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_modifier || rc4_supported(object)) {
+    return false;
+  }
+  const SubdivCCG &ccg = *ss->subdiv_ccg;
+  const MultiresModifierData &mmd = *ss->multires_modifier;
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  if (ccg.dirty.hidden || ccg.level != mmd.totlvl ||
+      !bke::facesets_visibility_rc2::layout(mesh, mmd) ||
+      ccg.grids_num != mesh.corners_num ||
+      ccg.grid_size != ((1 << (mmd.totlvl - 1)) + 1) ||
+      ccg.grid_area != ccg.grid_size * ccg.grid_size ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != ccg.grid_area))) {
+    return false;
+  }
+  if (!ccg.grid_hidden.is_empty()) {
+    for (const int grid : IndexRange(ccg.grids_num)) {
+      if (bits::any_bit_set(ccg.grid_hidden[grid])) {
+        return false;
+      }
+    }
+  }
+  if (bke::facesets_visibility_rc2::any_hidden(mesh, mmd)) {
+    return false;
+  }
+  const auto attrs = mesh.attributes();
+  const auto faces = *attrs.lookup_or_default<bool>(".hide_poly", bke::AttrDomain::Face, false);
+  const auto verts = *attrs.lookup_or_default<bool>(".hide_vert", bke::AttrDomain::Point, false);
+  const auto edges = *attrs.lookup_or_default<bool>(".hide_edge", bke::AttrDomain::Edge, false);
+  for (const int i : IndexRange(mesh.faces_num)) {
+    if (faces[i]) { return false; }
+  }
+  for (const int i : IndexRange(mesh.verts_num)) {
+    if (verts[i]) { return false; }
+  }
+  for (const int i : IndexRange(mesh.edges_num)) {
+    if (edges[i]) { return false; }
+  }
+  return true;
+}
+
 static wmOperatorStatus hide_show_all_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
@@ -603,6 +652,11 @@ static wmOperatorStatus hide_show_all_exec(bContext *C, wmOperator *op)
   const VisAction action = VisAction(RNA_enum_get(op->ptr, "action"));
 
   bke::pbvh::Tree &pbvh = bke::object::pbvh_ensure(*depsgraph, ob);
+
+  if (action == VisAction::Show && pbvh.type() == bke::pbvh::Type::Grids &&
+      exact_show_all_is_noop(ob)) {
+    return OPERATOR_FINISHED;
+  }
 
   /* Start undo. */
   switch (action) {
