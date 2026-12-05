@@ -123,5 +123,33 @@ int main()
     --now.payloads.consumed[size_t(ProtectedPayload::GridMask)];
     check(!r.acknowledge(now,true,true)&&r.phase()==LocalPublicationPhase::Revoked);
   }
+  {
+    Fixture f;
+    auto p=f.snapshot.payloads;
+    check(selective_copy_shadow(p,true)==0);
+    check(selective_copy_shadow(p,false)==all_protected_payloads);
+    const auto both=payload_bit(ProtectedPayload::Displacement)|payload_bit(ProtectedPayload::Visibility);
+    for (size_t i=0;i<protected_payload_count;++i) {
+      auto stale=p;
+      --stale.consumed[i];
+      const auto domain=static_cast<ProtectedPayload>(i);
+      uint32_t expected=payload_bit(domain);
+      if (domain==ProtectedPayload::Layout) expected=all_protected_payloads;
+      if (expected&both) expected|=both;
+      check(selective_copy_shadow(stale,true)==expected);
+      stale.consumed[i]=0;
+      check(selective_copy_shadow(stale,true)==all_protected_payloads);
+      stale=p;
+      stale.writer_coverage &= ~payload_bit(domain);
+      check(selective_copy_shadow(stale,true)==all_protected_payloads);
+      stale=p;
+      stale.input_coverage &= ~payload_bit(domain);
+      check(selective_copy_shadow(stale,true)==all_protected_payloads);
+    }
+    p.consumed[size_t(ProtectedPayload::Colors)]--;
+    p.consumed[size_t(ProtectedPayload::GridMask)]--;
+    check(selective_copy_shadow(p,true)==
+          (payload_bit(ProtectedPayload::Colors)|payload_bit(ProtectedPayload::GridMask)));
+  }
   std::puts("AUDIT12_LOCAL_PUBLICATION_RECEIPT_PASS");
 }
