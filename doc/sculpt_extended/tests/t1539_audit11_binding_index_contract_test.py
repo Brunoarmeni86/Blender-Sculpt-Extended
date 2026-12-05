@@ -608,11 +608,17 @@ class Contract(unittest.TestCase):
                         body.index("CustomData_get_layer_for_write"))
         self.assertLess(body.index("delta.reinitialize(ccg.grid_area)"),
                         body.index("CustomData_get_layer_for_write"))
-        self.assertIn("mask.level < level &&",body)
+        self.assertIn("preserve_detail && mask.data && ccg.level < level && mask.level < level",body)
         self.assertIn("mask.level >= level && mask.level > ccg.level",body)
         self.assertLess(body.index("apply_fine_mask_delta("),
                         body.index("if (!mask.data || mask.level != level)"))
         self.assertNotIn("const bool apply_delta",body)
+        self.assertLess(body.index("staged multires mask replacement"),
+                        body.index("CustomData_get_layer_for_write"))
+        publication=body.split("Replacement allocations are complete",1)[1]
+        self.assertNotIn("MEM_new_array",publication)
+        self.assertEqual(publication.count("std::swap(mask.data, replacements[grid])"),2)
+        self.assertIn("BLI_SCOPED_DEFER(free_replacements)",body)
     def test_clean_mask_no_reshape_cow_or_promotion(self):
         util=read("intern/multires_reshape_util.cc")
         ccg=util.split("bool multires_reshape_context_create_from_ccg(",1)[1].split(

@@ -80,7 +80,7 @@ class Contract(unittest.TestCase):
         self.assertLess(subdiv.index("Subdiv *replacement = new_from_converter(settings, converter)"),
                         subdiv.index("free(subdiv);",subdiv.index("Subdiv *replacement =")))
         self.assertIn("return update_from_converter(subdiv, settings, &converter);",subdiv)
-        self.assertIn("BLI_SCOPED_DEFER([&]() { delete candidate.evaluator; });",self.layers)
+        self.assertIn("BLI_SCOPED_DEFER(release_candidate_evaluator);",self.layers)
         self.assertLess(self.layers.index("delete candidate.evaluator;"),
                         self.layers.index("subdiv->evaluator = candidate.evaluator;"))
         reshape=(ROOT / "blenkernel/intern/multires_reshape.cc").read_text()

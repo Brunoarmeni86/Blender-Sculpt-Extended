@@ -5742,7 +5742,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   /* eval_begin_from_mesh may create an evaluator and then throw during
    * upload/refinement. Own the candidate until its explicit transfer. The
    * borrowed topology is never freed by this guard. */
-  BLI_SCOPED_DEFER([&]() { delete candidate.evaluator; });
+  const auto release_candidate_evaluator = [&]() { delete candidate.evaluator; };
+  BLI_SCOPED_DEFER(release_candidate_evaluator);
   if (!bke::subdiv::eval_begin_from_mesh(
           &candidate, mesh, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU, cage_positions.as_span()))
   {

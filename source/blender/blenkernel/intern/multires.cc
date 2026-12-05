@@ -497,6 +497,52 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
   }
   /* Diagnostic fault boundary: no writable descriptor has been acquired. */
   if (reject_after_preflight) { return false; }
+
+  /* Allocate only grids which need a different payload. Existing exact-level
+   * buffers and retained fine grids keep their allocation-free write path.
+   * Finish every replacement allocation before COW or any sample write. */
+  const int area = side * side;
+  const auto needs_promotion = [&](const GridPaintMask &mask) {
+    return preserve_detail && mask.data && ccg.level < level && mask.level < level;
+  };
+  const auto needs_replacement = [&](const GridPaintMask &mask) {
+    return needs_promotion(mask) || !mask.data || mask.level < level ||
+           (mask.level != level && mask.level <= ccg.level);
+  };
+  Array<float *> replacements;
+  const auto free_replacements = [&]() {
+    for (float *buffer : replacements) {
+      MEM_SAFE_DELETE(buffer);
+    }
+  };
+  BLI_SCOPED_DEFER(free_replacements);
+  for (int grid = 0; grid < ccg.grids_num; ++grid) {
+    if (dirty_grids && !(*dirty_grids)[grid]) {
+      continue;
+    }
+    const GridPaintMask empty{};
+    const GridPaintMask &mask = old ? old[grid] : empty;
+    if (!needs_replacement(mask)) {
+      continue;
+    }
+    if (replacements.is_empty()) {
+      replacements = Array<float *>(ccg.grids_num, nullptr);
+    }
+    float *buffer = MEM_new_array_uninitialized<float>(area, "staged multires mask replacement");
+    if (!buffer) { return false; }
+    replacements[grid] = buffer;
+    if (needs_promotion(mask)) {
+      const int old_side = bke::subdiv::grid_size_from_level(mask.level);
+      for (int y = 0; y < side; ++y) {
+        const int my = int(std::round(float(y) * float(old_side - 1) / float(side - 1)));
+        for (int x = 0; x < side; ++x) {
+          const int mx = int(std::round(float(x) * float(old_side - 1) / float(side - 1)));
+          buffer[y * side + x] = mask.data[my * old_side + mx];
+        }
+      }
+    }
+  }
+
   const void *previous_layer = writer ?
       CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) : nullptr;
   if (writer && !writer->enter()) { return false; }
@@ -519,7 +565,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     writer->note(bke::multires_payload::Storage);
     if (!previous_layer) { writer->note(bke::multires_payload::Content); }
   }
-  const int area = side * side;
+  /* Replacement allocations are complete. No new per-grid allocation below. */
   for (int grid = 0; grid < ccg.grids_num; grid++) {
     if (dirty_grids && !(*dirty_grids)[grid]) {
       continue;
@@ -534,20 +580,11 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
 
     GridPaintMask &mask = dst[grid];
     bool replaced = false;
-    if (preserve_detail && mask.data && ccg.level < level && mask.level < level &&
-        mask.level >= 1 && mask.level <= 13) {
-      /* Older files can retain mask descriptors below the Multires maximum.
-       * Promote only this edited grid, matching native mask sampling exactly. */
-      const int old_side = bke::subdiv::grid_size_from_level(mask.level);
-      float *promoted = MEM_new_array_uninitialized<float>(area, "multires mask detail promotion");
-      for (int y = 0; y < side; y++) {
-        const int my = int(std::round(float(y) * float(old_side - 1) / float(side - 1)));
-        for (int x = 0; x < side; x++) {
-          const int mx = int(std::round(float(x) * float(old_side - 1) / float(side - 1)));
-          promoted[y * side + x] = mask.data[my * old_side + mx];
-        }
-      }
-      MEM_delete(mask.data);mask.data = promoted;mask.level = level;
+    if (needs_promotion(mask)) {
+      /* Prepared from the original independent lattice before COW. */
+      BLI_assert(!replacements.is_empty() && replacements[grid]);
+      std::swap(mask.data, replacements[grid]);
+      mask.level = level;
       replaced = true;
     }
     if (mask.data && mask.level >= level && mask.level > ccg.level) {
@@ -565,12 +602,8 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       continue;
     }
     if (!mask.data || mask.level != level) {
-      /* Keep the old grid alive until replacement allocation succeeds.
-       * This is per-grid protection, not an all-grid transaction. */
-      float *replacement = MEM_new_array_uninitialized<float>(area, "multires mask-only flush");
-      if (!replacement) { return false; }
-      MEM_SAFE_DELETE(mask.data);
-      mask.data = replacement;
+      BLI_assert(!replacements.is_empty() && replacements[grid]);
+      std::swap(mask.data, replacements[grid]);
       mask.level = level;
       replaced = true;
     }
