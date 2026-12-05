@@ -5799,6 +5799,19 @@ bool multires_flush_mask_brush_updates(Object &object)
     std::fflush(stdout);
   }
   if (!ok) { return false; }
+  /* A10 storage lineage: successful master publication, not a proof of
+   * evaluated-copy synchronization. No additional payload read or write. */
+  const char *mask_fixture = BLI_getenv("T1539_AUDIT11_FIXTURE");
+  const char *mask_trace = BLI_getenv("BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17");
+  if (mask_fixture && std::strcmp(mask_fixture, "1") == 0 &&
+      mask_trace && std::strcmp(mask_trace, "1") == 0)
+  {
+    std::printf("[AUDIT17_MASK_MASTER] mesh=%p storage=%p corners=%d level=%d authority=0\n",
+                static_cast<const void *>(&mesh),
+                CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK),
+                mesh.corners_num, ccg.level);
+    std::fflush(stdout);
+  }
   ccg.dirty.masks = false;
   if (other_pending) {
     /* PBVH tags are shared. Do not clear exact position journals or Hide
