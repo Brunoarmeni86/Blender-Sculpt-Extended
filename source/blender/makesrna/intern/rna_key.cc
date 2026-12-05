@@ -38,6 +38,7 @@ const EnumPropertyItem rna_enum_keyblock_type_items[] = {
 #  include "BKE_multires.hh"
 #  include "BKE_animsys.h"
 #  include "BKE_customdata.hh"
+#  include "BKE_mesh_types.hh"
 #  include "BLI_listbase.h"
 #  include "BLI_threads.h"
 #  include "DEG_depsgraph_query.hh"
@@ -920,6 +921,28 @@ bool rna_shape_key_control_transaction(Main *bmain,
       rna_Key_update_data(bmain, nullptr, ptr);
     }
     else if (outcome == Outcome::Local) {
+      /* A10.5 native experiment: coalesce observed successful Mask publications
+       * at the next local scalar transaction, before tagging the Key. Do not
+       * clear any synchronization obligation or authorize cache reuse here.
+       * No new worker writes and no explicit evaluation from the setter. */
+      if (changed && !range_changed && STREQ(identifier, "value") &&
+          bke::multires_owner::mask_publication_ticket_probe_enabled())
+      {
+        const char *mode = std::getenv("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17");
+        const bool sync = mode && STREQ(mode, "SYNC");
+        const bool geometry = mode && STREQ(mode, "GEOMETRY");
+        auto &writes = mesh->runtime->multires_master_writes;
+        const uint64_t observed = writes.grid_mask.read();
+        const uint64_t ticket = writes.mask_publication_ticket.candidate(observed);
+        if ((sync || geometry) && ticket &&
+            writes.mask_publication_ticket.note_queued(observed, ticket))
+        {
+          DEG_id_tag_update(&mesh->id, sync ? ID_RECALC_SYNC_TO_EVAL : ID_RECALC_GEOMETRY);
+          std::printf("[AUDIT17_MASK_TICKET] event=QUEUE mode=%s ticket=%llu authority=0\n",
+                      mode, static_cast<unsigned long long>(ticket));
+          std::fflush(stdout);
+        }
+      }
       WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, sculpt_owner);
     }
     /* The canonical Key owns these values, including object-rooted RNA
