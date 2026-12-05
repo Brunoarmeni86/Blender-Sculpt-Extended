@@ -107,6 +107,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_fine_mask_delta_test.cc -o /tmp/fine_mask_delta
           /tmp/fine_mask_delta
+      - name: Face Set staged subdivision map parity
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_faceset_subdivision_map_test.cc -o /tmp/faceset_subdivision_map
+          /tmp/faceset_subdivision_map
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication

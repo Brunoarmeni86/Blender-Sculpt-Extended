@@ -13,6 +13,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_ccg.hh"
 #include "BKE_multires_fine_mask_delta.hh"
+#include "BKE_multires_faceset_subdivision_map.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh.h"
 #include "BKE_modifier.hh"
@@ -1428,14 +1429,12 @@ static bool multires_subdivide_initial_staged(Object *object,
   return true;
 }
 
-/* Stage only newly initialized uniform Face Sets. Existing dense masters
- * are validated once and promoted grid-by-grid at successful publication,
- * avoiding an extra complete high-resolution copy. All callers execute on
- * the existing synchronous subdivision boundary. */
+/* Stage every changed Face Set descriptor and dense payload before geometry
+ * publication. Compose the legacy nearest-neighbor maps without allocating
+ * an intermediate dense master. Uniform and already-finer grids stay sparse
+ * or untouched respectively. */
 struct MultiresSubdivisionFaceSets {
   MultiresModifierData staged{};
-  int previous_level = 0;
-  bool coarse_attribute = false;
 
   ~MultiresSubdivisionFaceSets()
   {
@@ -1443,40 +1442,65 @@ struct MultiresSubdivisionFaceSets {
   }
   bool prepare(const MultiresModifierData &mmd, const Mesh &mesh, const int target)
   {
-    previous_level = mmd.totlvl;
-    coarse_attribute = mesh.attributes().contains(".sculpt_face_set");
+    const bool coarse_attribute = mesh.attributes().contains(".sculpt_face_set");
     if (target < 1 || target > 13 || mesh.corners_num <= 0) {
       return false;
     }
     if (mmd.sculpt_face_set_grids) {
-      return bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num);
+      if (!bke::multires_layers::faceset_master_valid(mmd, mesh.corners_num)) {
+        return false;
+      }
+      if (mmd.sculpt_face_set_level >= target) {
+        return true;
+      }
+      const int old_side = bke::subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
+      const int new_side = bke::subdiv::grid_size_from_level(target);
+      const int intermediate_side = coarse_attribute && mmd.totlvl > mmd.sculpt_face_set_level ?
+          bke::subdiv::grid_size_from_level(mmd.totlvl) : old_side;
+      Array<int> coordinate(new_side);
+      for (int i = 0; i < new_side; ++i) {
+        coordinate[i] = bke::multires_journal::faceset_subdivision_source(
+            i, old_side, intermediate_side, new_side);
+      }
+      staged.sculpt_face_set_grids = MEM_new_array_zeroed<MultiresFaceSetGrid>(
+          mesh.corners_num, "staged subdivision face sets");
+      staged.sculpt_face_set_grids_num = mesh.corners_num;
+      staged.sculpt_face_set_level = target;
+      for (int corner = 0; corner < mesh.corners_num; ++corner) {
+        const MultiresFaceSetGrid &source = mmd.sculpt_face_set_grids[corner];
+        MultiresFaceSetGrid &destination = staged.sculpt_face_set_grids[corner];
+        destination.level = target;
+        destination.uniform_id = source.uniform_id;
+        destination.storage_version = source.storage_version;
+        if (!source.ids) {
+          continue;
+        }
+        destination.totid = new_side * new_side;
+        destination.ids = MEM_new_array_uninitialized<int>(
+            destination.totid, "staged dense subdivision face sets");
+        for (int y = 0; y < new_side; ++y) {
+          for (int x = 0; x < new_side; ++x) {
+            destination.ids[y * new_side + x] = source.ids[coordinate[y] * old_side + coordinate[x]];
+          }
+        }
+      }
+      return true;
     }
     if (mmd.sculpt_face_set_grids_num != 0 || mmd.sculpt_face_set_level != 0) {
       return false;
     }
-    if (previous_level > 0 && coarse_attribute) {
-      /* Uniform initialization directly at target is exactly equivalent to
-       * initializing at the previous level and promoting a uniform grid. */
+    if (mmd.totlvl > 0 && coarse_attribute) {
       return bke::multires_layers::faceset_ensure_from_mesh(staged, mesh, target);
     }
     return true;
   }
-  void publish(MultiresModifierData &mmd, Mesh &mesh, const int target)
+  void publish(MultiresModifierData &mmd, Mesh &mesh, const int /*target*/)
   {
     if (staged.sculpt_face_set_grids) {
       mesh.runtime->multires_master_writes.before_face_set_write();
       std::swap(mmd.sculpt_face_set_grids, staged.sculpt_face_set_grids);
       std::swap(mmd.sculpt_face_set_grids_num, staged.sculpt_face_set_grids_num);
       std::swap(mmd.sculpt_face_set_level, staged.sculpt_face_set_level);
-    }
-    else if (mmd.sculpt_face_set_grids && mmd.sculpt_face_set_level < target) {
-      mesh.runtime->multires_master_writes.before_face_set_write();
-      /* Preserve the legacy two-step nearest-neighbor mapping when a lower
-       * master was formerly promoted by the coarse-attribute capture. */
-      if (coarse_attribute && previous_level > mmd.sculpt_face_set_level) {
-        bke::multires_layers::faceset_resample_up_prevalidated(mmd, previous_level);
-      }
-      bke::multires_layers::faceset_resample_up_prevalidated(mmd, target);
     }
   }
 };

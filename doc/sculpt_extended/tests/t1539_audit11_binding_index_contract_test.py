@@ -149,7 +149,13 @@ class Contract(unittest.TestCase):
         self.assertIn("faceset_master_valid(mmd, mesh.corners_num)",stage)
         self.assertIn("faceset_ensure_from_mesh(staged, mesh, target)",stage)
         self.assertNotIn("faceset_ensure_from_mesh(mmd,",stage)
-        self.assertIn("faceset_resample_up_prevalidated(mmd, target)",stage)
+        self.assertIn("faceset_subdivision_source(",stage)
+        self.assertIn("if (mmd.sculpt_face_set_level >= target)",stage)
+        self.assertIn("if (!source.ids)",stage)
+        publication=stage.split("void publish(",1)[1]
+        self.assertNotIn("MEM_new",publication)
+        self.assertNotIn("faceset_resample_up",publication)
+        self.assertIn("std::swap(mmd.sculpt_face_set_grids, staged.sculpt_face_set_grids)",publication)
         body=src.split("void multiresModifier_subdivide_to_level(",1)[1].split(
             "/** \\} */",1)[0]
         self.assertEqual(body.count("if (!prepare_face_sets())"),3)
