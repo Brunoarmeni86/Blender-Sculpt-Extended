@@ -373,4 +373,11 @@ class Contract(unittest.TestCase):
             self.assertLess(commit.index("targets.publish("),
                             commit.index("multires_set_tot_level("))
         self.assertIn("ready_layers.emplace_back(layer, grids)",legacy)
+    def test_compact_default_uses_legacy_numeric_route(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("static bool multires_subdivide_compact_layers(",1)[1].split(
+            "/* Validate actual allocated extents",1)[0]
+        self.assertIn('multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT")',body)
+        self.assertIn("mode, &coarse, regional_grids, true",body)
+        self.assertIn("staged.layers.emplace_back(&layer, owned)",body)
 if __name__ == "__main__": unittest.main()
