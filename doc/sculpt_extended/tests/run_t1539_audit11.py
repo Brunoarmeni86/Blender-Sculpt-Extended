@@ -23,6 +23,7 @@ CASES={
     "ALL":          ("0","1","1","1","1","0"),
     "ALL_VERIFY":   ("0","1","1","1","1","1"),
 }
+TAG_CASES={"TAG_SYNC_ONLY":"SYNC_ONLY","TAG_PARAMETERS_ONLY":"PARAMETERS_ONLY"}
 NAMES=("BLENDER_SHAPEKEY_FORCE_GLOBAL","BLENDER_SHAPEKEY_REUSE_PREPARED",
        "BLENDER_OSD_INCREMENTAL_CPU","BLENDER_SHAPEKEY_REUSE_DISPLACEMENT",
        "BLENDER_SHAPEKEY_PBVH_INDEX","BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY")
@@ -130,6 +131,65 @@ def validate_extended(root,statuses):
             result[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc))
     return result
 
+def evaluated_key_parity(native):
+    if native.get("evaluated_key_schema")!=1:
+        return None  # Older archives did not record this evidence.
+    return all(s.get("evaluated_valid") is True and s.get("evaluated_value")==s["target"]
+               for s in native["steps"])
+
+def tag_lifetime(log):
+    """Count complete per-setter UPDATE windows, not pointer-address reuse."""
+    import re
+    current=None
+    retired=0
+    ready=0
+    rows={}
+    for line in log.splitlines():
+        if line.startswith("AUDIT12_PHASE "):
+            _,label,phase=line.split()
+            if phase=="SETTER_END":
+                current=label
+                retired=ready=0
+            elif phase=="UPDATE_END" and current==label:
+                rows[label]=dict(retired=retired,ready=ready)
+                current=None
+        elif current is not None:
+            if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=RETIRE ",line): retired+=1
+            if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=READY ",line): ready+=1
+    return rows
+
+def validate_tag_routes(root,statuses,baseline):
+    results={}
+    for case,route in TAG_CASES.items():
+        d=root/case
+        if not d.exists(): continue
+        try:
+            require(statuses.get(case)==0,"tag probe process failed")
+            native=json.loads((d/"native.json").read_text(encoding="utf-8"))
+            log=(d/"stdout.log").read_text(encoding="utf-8")
+            require(native["result"]=="COMPLETE_NATIVE" and
+                    log.count("AUDIT11_NATIVE_COMPLETE")==1,"incomplete tag probe")
+            require(baseline is not None,"missing GLOBAL scalar reference")
+            identity={k:native[k] for k in ("source_head","binary_sha256","fixture_sha256","level","vertex")}
+            require(identity==baseline[0],"tag probe identity mismatch")
+            f=fingerprints(log)
+            diff={label:[k for k in FIELDS if f[label][k]!=baseline[1][label][k]] for label in LABELS}
+            diff={k:v for k,v in diff.items() if v}
+            expected="sync=1 parameters=0" if route=="SYNC_ONLY" else "sync=0 parameters=1"
+            require(log.count("[AUDIT12_KEY_TAG] "+expected+" authority=0")>=6,
+                    "tag intervention not exercised")
+            require(check_lifetime_trace(d/"native_batch.jsonl")>0,"missing lifetime evidence")
+            lifetime=tag_lifetime(log)
+            require(all(label in lifetime for label in ("s1","s2","s3","s4","s5","s6")),
+                    "missing update windows")
+            parity=evaluated_key_parity(native)
+            require(parity is not None,"missing evaluated Key evidence")
+            results[case]=dict(result="OBSERVED_NOT_AUTHORIZED",fingerprint_diff=diff,
+                evaluated_key_parity=parity,lifetime=lifetime,production_authority=False)
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            results[case]=dict(result="INCOMPLETE_OR_FAILED",error=str(exc),production_authority=False)
+    return results
+
 def validate(root):
     results={}
     baseline=None
@@ -138,10 +198,8 @@ def validate(root):
     for case in CASES:
         d=root/case
         try:
-            require(statuses.get(case)==0,"native process did not exit successfully")
             native=json.loads((d/"native.json").read_text(encoding="utf-8"))
             log=(d/"stdout.log").read_text(encoding="utf-8",errors="strict")
-            lifetime_records=check_lifetime_trace(d/"native_batch.jsonl")
             require(native["result"]=="COMPLETE_NATIVE" and native["refusal"] and
                     log.count("AUDIT11_NATIVE_COMPLETE")==1,"incomplete native run")
             f=fingerprints(log)
@@ -155,6 +213,15 @@ def validate(root):
                     "campaign identity mismatch")
             if case=="GLOBAL": baseline=(identity,f)
             require(baseline is not None and identity==baseline[0],"baseline identity mismatch")
+            # A completed scalar reference survives a later extended crash.
+            # Do not mark the crashed process PASS or fabricate a lifetime footer.
+            if statuses.get(case)!=0:
+                results[case]=dict(result="SCALAR_COMPLETE_PROCESS_FAILED",
+                    evaluated_key_parity=evaluated_key_parity(native),
+                    lifetime=tag_lifetime(log))
+                continue
+            lifetime_records=check_lifetime_trace(d/"native_batch.jsonl")
+            require(evaluated_key_parity(native) is not False,"evaluated Key stale")
             diff={label:[k for k in FIELDS if f[label][k]!=baseline[1][label][k]] for label in LABELS}
             diff={k:v for k,v in diff.items() if v}
             coverage=evidence(case,log)
@@ -168,6 +235,7 @@ def validate(root):
                 "BASELINE_MISMATCH" if "initial" in diff else
                 "MISMATCH" if diff else "NOT_EXERCISED",diff=diff,coverage=coverage,
                 lifetime_records=lifetime_records,
+                evaluated_key_parity=evaluated_key_parity(native),lifetime=tag_lifetime(log),
                 median_setter_ms=statistics.median(s["setter_ms"] for s in steady),
                 median_total_ms=statistics.median(s["total_ms"] for s in steady))
         except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -177,6 +245,7 @@ def validate(root):
             for v in results.values()) and all(v["result"]=="PASS_EXTENDED_DIAGNOSTIC"
             for v in extended.values()) else "REVIEW_REQUIRED",production_authority=False,
             cases=results,extended=extended,
+            tag_diagnostics=validate_tag_routes(root,statuses,baseline),
             limitations=["Exact fingerprint comparison, not direct raw sample comparison",
                          "Mask Undo/Redo and clean animation only; no full writer exclusion or GUI autokey proof",
                          "Polypaint and Face Sets preservation only, not active editing coverage",
@@ -230,11 +299,16 @@ def run(args):
                T1539_AUDIT11_INPUT=str(fixture or ""),T1539_AUDIT11_INPUT_SHA=fixture_sha,
                T1539_AUDIT11_LEVEL=str(args.level))
     statuses={}
-    for case, values in CASES.items():
+    cases=dict(CASES)
+    if args.tag_ab:
+        cases.update({case:CASES["ALL_VERIFY"] for case in TAG_CASES})
+    for case, values in cases.items():
         check()
         d=out/case
         d.mkdir()
         flags=dict(fixed,**dict(zip(NAMES,values)))
+        if case in TAG_CASES:
+            flags["BLENDER_SHAPEKEY_TAG_AB_AUDIT12"]=TAG_CASES[case]
         flags["T1539_AUDIT11_OUT"]=str(d)
         flags["T1539_AUDIT11_EXTENDED"]="1" if case in ("GLOBAL","ALL_VERIFY") else "0"
         flags["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"]=str(d/"native_batch.jsonl")
@@ -290,6 +364,20 @@ class Tests(unittest.TestCase):
                         "D4,2,SHAPEKEY_TRANSACTION,0,0\nEND,1\n"):
                 path.write_text(bad,encoding="utf-8")
                 with self.assertRaises(ValueError): check_lifetime_trace(path)
+    def test_tag_windows_and_evaluated_key(self):
+        log="\n".join(("AUDIT12_PHASE s1 SETTER_BEGIN",
+            "[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=1",
+            "AUDIT12_PHASE s1 SETTER_END",
+            "[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=2",
+            "[AUDIT12_CCG_LIFETIME] phase=READY generation=3 level=4 grids=4",
+            "AUDIT12_PHASE s1 UPDATE_END","AUDIT12_PHASE s1 FINGERPRINT_BEGIN",
+            "[AUDIT12_CCG_LIFETIME] phase=READY generation=4"))
+        self.assertEqual(tag_lifetime(log),{"s1":{"retired":1,"ready":1}})
+        self.assertIsNone(evaluated_key_parity({}))
+        n=dict(evaluated_key_schema=1,steps=[dict(target=.5,evaluated_valid=True,evaluated_value=.5)])
+        self.assertTrue(evaluated_key_parity(n))
+        n["steps"][0]["evaluated_value"]=.25
+        self.assertFalse(evaluated_key_parity(n))
     def test_routes(self):
         self.assertTrue(evidence("ALL","")["missing"])
         self.assertIn("unexpected indexed route", evidence("LOCAL_BASE",
@@ -314,6 +402,7 @@ def main():
     p.add_argument("--root",type=Path,default=Path.cwd())
     p.add_argument("--level",type=int,choices=range(2,8),default=4)
     p.add_argument("--full",action="store_true",help="Run factory L4 and representative L7 with the same installed binary")
+    p.add_argument("--tag-ab",action="store_true",help="Disposable diagnostic tag isolation; never saved or production authorized")
     p.add_argument("--timeout",type=int,default=600)
     p.add_argument("--validate",type=Path)
     p.add_argument("--self-test",action="store_true")

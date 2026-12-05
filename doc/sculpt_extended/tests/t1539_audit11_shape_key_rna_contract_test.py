@@ -51,6 +51,18 @@ class Contract(unittest.TestCase):
         self.assertIn("rna_ShapeKey_find_key(ptr->owner_id)", update)
         self.assertIn("if (!bmain || !key)", update)
 
+    def test_fixture_only_tag_isolation(self):
+        key=read("makesrna/intern/rna_key.cc")
+        tx=key.split("bool rna_shape_key_control_transaction(",1)[1].split(
+            "static void rna_ShapeKey_value_update(",1)[0]
+        for marker in ("uint tag = ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS",
+                       "T1539_AUDIT11_FIXTURE", "outcome == Outcome::Local && changed && !range_changed",
+                       'STREQ(identifier, "value")', 'STREQ(fixture, "1")',
+                       'STREQ(probe, "SYNC_ONLY")','STREQ(probe, "PARAMETERS_ONLY")',
+                       "DEG_id_tag_update(&key->id, tag)"):
+            self.assertIn(marker,tx)
+        self.assertLess(tx.index("outcome == Outcome::Local && changed && !range_changed"),
+                        tx.index("tag = ID_RECALC_SYNC_TO_EVAL;"))
     def test_range_constant_and_view_admission(self):
         key = read("makesrna/intern/rna_key.cc")
         self.assertIn("static constexpr float SHAPEKEY_SLIDER_TOL", key)

@@ -258,10 +258,20 @@ def run():
                 print("AUDIT12_PHASE",label,"UPDATE_END",flush=True)
                 actual=bpy.context.object.data.shape_keys.key_blocks["AUDIT11_LOCAL"].value
                 require(actual==target,"Requested value refused: "+label)
+                # Read the evaluated Key itself, not just the original scalar.
+                # This is deliberately outside timing; no extra update between
+                # the completed view-layer evaluation and the read.
+                original_key=bpy.context.object.data.shape_keys
+                evaluated_key=original_key.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                evaluated_block=evaluated_key.key_blocks.get("AUDIT11_LOCAL")
+                evaluated_valid=bool(evaluated_key.is_evaluated and evaluated_block)
+                evaluated_value=evaluated_block.value if evaluated_valid else None
+                print("AUDIT12_EVALUATED_KEY",label,evaluated_valid,evaluated_value,flush=True)
                 print("AUDIT12_PHASE",label,"FINGERPRINT_BEGIN",flush=True)
                 fingerprint(label)
                 print("AUDIT12_PHASE",label,"FINGERPRINT_END",flush=True)
                 steps.append(dict(label=label,target=target,actual=actual,
+                                  evaluated_valid=evaluated_valid,evaluated_value=evaluated_value,
                                   setter_ms=setter_ms,total_ms=total_ms))
             fingerprint("initial")
             for label,target in (("s1",0.25),("s2",0.5),("s3",0.75),("s4",0.25),
@@ -289,7 +299,8 @@ def run():
         report=dict(result="COMPLETE_NATIVE",build_hash=build,source_head=expected,
                     binary_sha256=os.environ["T1539_AUDIT11_BINARY_SHA"].lower(),
                     fixture_sha256=os.environ.get("T1539_AUDIT11_INPUT_SHA",""),
-                    level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False)
+                    level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False,
+                    evaluated_key_schema=1)
         (out/"native.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("AUDIT11_NATIVE_COMPLETE",flush=True)
         if os.environ.get("T1539_AUDIT11_EXTENDED")=="1":

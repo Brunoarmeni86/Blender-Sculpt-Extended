@@ -43,6 +43,7 @@ const EnumPropertyItem rna_enum_keyblock_type_items[] = {
 #  include "DEG_depsgraph_query.hh"
 #  include "BKE_shape_key_value_transaction.hh"
 #  include <cmath>
+#  include <cstdio>
 #  include <cstdlib>
 
 #  include <algorithm>
@@ -923,7 +924,29 @@ bool rna_shape_key_control_transaction(Main *bmain,
     }
     /* The canonical Key owns these values, including object-rooted RNA
      * pointers. Do not tag an unrelated Object as a metadata writer. */
-    DEG_id_tag_update(&key->id, ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
+    uint tag = ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS;
+    /* AUDIT12-E: separate the two propagation paths ONLY in a disposable
+     * native probe. Neither incomplete tag is a supported editing route.
+     * Range edits, global fallback and non-fixture callers keep full tags. */
+    const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    if (outcome == Outcome::Local && changed && !range_changed &&
+        STREQ(identifier, "value") && fixture && STREQ(fixture, "1"))
+    {
+      const char *probe = std::getenv("BLENDER_SHAPEKEY_TAG_AB_AUDIT12");
+      if (probe && STREQ(probe, "SYNC_ONLY")) {
+        tag = ID_RECALC_SYNC_TO_EVAL;
+      }
+      else if (probe && STREQ(probe, "PARAMETERS_ONLY")) {
+        tag = ID_RECALC_PARAMETERS;
+      }
+      if (probe) {
+        std::printf("[AUDIT12_KEY_TAG] sync=%d parameters=%d authority=0\n",
+                    int(bool(tag & ID_RECALC_SYNC_TO_EVAL)),
+                    int(bool(tag & ID_RECALC_PARAMETERS)));
+        std::fflush(stdout);
+      }
+    }
+    DEG_id_tag_update(&key->id, tag);
   }
   return true;
 }
