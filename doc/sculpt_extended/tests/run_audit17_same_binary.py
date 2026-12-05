@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""AUDIT17 isolated L4 Mask/ShapeKey and Subdivide Undo diagnostics.
+No rebuild, no source checkout, no original fixture edits. Windows UI-native.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import time
+
+PIN = "71127259e436849bca6ae32fbfa028bef51bdbbf"
+BASE = "doc/sculpt_extended/tests/"
+ROUTES = ("GLOBAL", "LOCAL_BASE", "REUSE", "NUMERIC", "BINDING",
+          "INDEX_VERIFY", "ALL_VERIFY")
+
+def sha(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def dump(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+    tmp.replace(path)
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError("Pinned probe mismatch: "+old[:100])
+    return text.replace(old, new)
+
+def load_pinned(source, name):
+    return subprocess.check_output(["git", "-C", str(source), "show",
+                                    PIN+":"+BASE+name]).decode("utf-8")
+
+def mask_probe(original):
+    return replace_once(original, '''    def snap(label):
+        return channel_snapshot(out,label)
+''', '''    def snap(label):
+        row=channel_snapshot(out,label)
+        if label in ("ext_mask_after","ext_mask_redo_repeat_1") or label.startswith("ext_shape_"):
+            # Read-only, bounded L4 export. Never export L7 sample arrays.
+            if row["sample_count"]<=1048576:
+                target=out/(label+"_export.json")
+                try:
+                    result=bpy.ops.sculpt.polypaint_blur_probe_v01(action="EXPORT",filepath=str(target))
+                    if result!={"FINISHED"}:
+                        print("AUDIT17_EXPORT_REFUSED",label,sorted(result),flush=True)
+                except Exception:
+                    traceback.print_exc()
+            # Separate native fingerprints; failure is diagnostic, not a bypass.
+            try:
+                result=bpy.ops.sculpt.multires_base_fingerprint(label="a17_"+label,
+                    include_layer_payloads=True,include_surface=True)
+                print("AUDIT17_MASTER_PROBE",label,sorted(result),flush=True)
+            except Exception:
+                traceback.print_exc()
+        return row
+''')
+
+def undo_probe(original):
+    original=replace_once(original, '''                        finished(bpy.ops.ed.undo(),"undo subdivision")
+''', '''                        # Record the entire scene, not only the active object.
+                        def state(label):
+                            active=bpy.context.object
+                            REPORT.setdefault("undo_states",[]).append(dict(
+                                label=label,active=active.name if active else None,
+                                context_mode=bpy.context.mode,
+                                filepath=bpy.data.filepath,
+                                objects=[dict(name=o.name,mode=o.mode,type=o.type,
+                                    selected=o.select_get() if o.name in bpy.context.view_layer.objects else None,
+                                    modifiers=[dict(name=m.name,type=m.type,
+                                        top=m.total_levels if m.type=="MULTIRES" else None)
+                                        for m in o.modifiers]) for o in bpy.data.objects]))
+                            dump()
+                        state("before_optional_checkpoint")
+                        if os.environ.get("AUDIT17_UNDO_POST_PUSH")=="1":
+                            finished(bpy.ops.ed.undo_push(message="Audit17 L3 checkpoint"),"L3 checkpoint")
+                        state("before_undo")
+                        result=bpy.ops.ed.undo()
+                        state("after_undo")
+                        finished(result,"undo subdivision")
+''')
+    return replace_once(original, '''                        finished(bpy.ops.ed.redo(),"redo subdivision")
+''', '''                        result=bpy.ops.ed.redo()
+                        state("after_redo")
+                        finished(result,"redo subdivision")
+''')
+
+def analyze_masks(folder):
+    base=folder/"ext_mask_redo_repeat_1_export.json"
+    if not base.is_file():
+        return {"result":"NO_BASELINE_EXPORT"}
+    before=json.loads(base.read_text(encoding="utf-8"))
+    a=before.get("mask",[])
+    if not a:
+        return {"result":"NO_MASK_SAMPLES"}
+    comparisons={}
+    for target in sorted(folder.glob("ext_shape_*_export.json")):
+        b=json.loads(target.read_text(encoding="utf-8"))
+        values=b.get("mask",[])
+        if len(values)!=len(a):
+            comparisons[target.stem]={"result":"LENGTH_MISMATCH","before":len(a),"after":len(values)}
+            continue
+        level=int(before.get("level",0))
+        side=(1<<level)+1 if level>0 else 0
+        # Blender CCG side is 2^(level-1)+1; use only if layout agrees.
+        side=(1<<(level-1))+1 if level>=1 else 0
+        area=side*side
+        grids=set()
+        changed=0
+        max_abs=0.0
+        examples=[]
+        for i,(x,y) in enumerate(zip(a,values)):
+            if struct.pack("<f",x)==struct.pack("<f",y):
+                continue
+            changed+=1
+            max_abs=max(max_abs,abs(x-y))
+            if area and len(a)%area==0:
+                grids.add(i//area)
+            if len(examples)<32:
+                examples.append({"index":i,"before":x,"after":y,
+                                 "grid":i//area if area and len(a)%area==0 else None})
+        comparisons[target.stem]={"result":"EQUAL" if not changed else "DIFFERENT",
+            "samples":len(a),"changed":changed,"changed_grids":len(grids),
+            "grid_mapping":"inferred from live level and divisibility; not native ownership proof",
+            "max_abs":max_abs,"first_differences":examples,
+            "mask_hash_before":before.get("mask_hash"),"mask_hash_after":b.get("mask_hash"),
+            "protection_hash_before":before.get("protection_hash"),
+            "protection_hash_after":b.get("protection_hash")}
+    return {"result":"COMPARED" if comparisons else "NO_SHAPE_EXPORT","comparisons":comparisons}
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--source",type=Path,required=True)
+    p.add_argument("--blender",type=Path,required=True)
+    p.add_argument("--root",type=Path,required=True)
+    p.add_argument("--timeout",type=int,default=1200)
+    args=p.parse_args()
+    source=args.source.resolve(strict=True)
+    exe=args.blender.resolve(strict=True)
+    if args.timeout<60:
+        p.error("timeout must be at least 60 seconds")
+    binary=sha(exe)
+    out=args.root.resolve()/("AUDIT17_SAME_BINARY_"+time.strftime("%Y%m%d_%H%M%S"))
+    out.mkdir(parents=True,exist_ok=False)
+    scripts=out/"scripts"
+    scripts.mkdir()
+    original=load_pinned(source,"t1539_audit11_native.py")
+    f2g=load_pinned(source,"t1539_audit14_f2g_native.py")
+    for name,code in (("original.py",original),("mask.py",mask_probe(original)),
+                      ("undo.py",undo_probe(f2g)),
+                      ("run11.py",load_pinned(source,"run_t1539_audit11.py"))):
+        compile(code,name,"exec")
+        (scripts/name).write_text(code,encoding="utf-8")
+    spec=importlib.util.spec_from_file_location("pinned_run11",scripts/"run11.py")
+    run11=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run11)
+    identity={"binary_source":PIN,"binary_sha256":binary,"executable":str(exe),
+              "probe_source":PIN,"production_authority":False}
+    dump(out/"identity.json",identity)
+    results={}
+    def invoke(name,flags,script,fixture=None):
+        d=out/name
+        d.mkdir()
+        flags=dict(flags)
+        dump(d/"flags.json",flags)
+        env={k:v for k,v in os.environ.items() if not k.startswith(
+            ("BLENDER_","T153","T13_","T15_","BSE_F2G_","AUDIT17_"))}
+        env.update(flags)
+        command=[str(exe),"--factory-startup","--disable-autoexec"]
+        if fixture is not None:
+            command.append(str(fixture))
+        command+=["--python-exit-code","1","--python",str(scripts/script)]
+        try:
+            if sha(exe)!=binary:
+                raise RuntimeError("Binary changed")
+            with (d/"stdout.log").open("wb") as stdout,(d/"stderr.log").open("wb") as stderr:
+                status=subprocess.run(command,env=env,stdout=stdout,stderr=stderr,
+                                      timeout=args.timeout).returncode
+            result={"exit":status}
+        except Exception as exc:
+            result={"error":str(exc)}
+        for name2 in ("native","extended"):
+            file=d/(name2+".json")
+            if file.is_file():
+                try:
+                    row=json.loads(file.read_text(encoding="utf-8"))
+                    result[name2]={"result":row.get("result"),"error":row.get("error")}
+                except Exception as exc:
+                    result[name2]={"error":str(exc)}
+        if script=="mask.py":
+            try:
+                result["mask_comparison"]=analyze_masks(d)
+            except Exception as exc:
+                result["mask_comparison"]={"error":str(exc)}
+        results[name]=result
+        dump(out/"results.json",results)
+        print(name,result.get("exit"),result.get("extended",result.get("native")),flush=True)
+        return result
+
+    # Fresh factory fixture generated once by the original, identity-checking probe.
+    prep=out/"FIXTURE_PREP"
+    target=prep/"factory.blend"
+    fixed=dict(run11.FIXED,T1539_AUDIT11_HEAD=PIN,T1539_AUDIT11_BINARY_SHA=binary,
+               T1539_AUDIT11_LEVEL="4")
+    r=invoke("FIXTURE_PREP",dict(fixed,T1539_AUDIT11_INPUT="",T1539_AUDIT11_INPUT_SHA="",
+        T1539_AUDIT11_OUT=str(prep),T1539_AUDIT11_PREPARE="1",
+        BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(prep/"native_batch.jsonl")),"original.py")
+    if r.get("exit")!=0 or not target.is_file() or "AUDIT11_FACTORY_COMPLETE" not in (
+            prep/"stdout.log").read_text(encoding="utf-8",errors="replace"):
+        raise RuntimeError("Fixture preparation failed; preserve "+str(out))
+    fixture_sha=sha(target)
+    identity["fixture_sha256"]=fixture_sha
+    dump(out/"identity.json",identity)
+    # Plain ALL_VERIFY control detects any effect of the additional read probes.
+    for route in ("ALL_VERIFY_CONTROL",)+ROUTES:
+        if sha(target)!=fixture_sha:
+            raise RuntimeError("Factory fixture changed")
+        d=out/route
+        flags=dict(fixed,**dict(zip(run11.NAMES,run11.CASES[
+            "ALL_VERIFY" if route=="ALL_VERIFY_CONTROL" else route])))
+        flags.update(T1539_AUDIT11_INPUT=str(target),T1539_AUDIT11_INPUT_SHA=fixture_sha,
+                     T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
+                     BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"))
+        invoke(route,flags,"original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py",target)
+    for route,post_push in (("UNDO_ORIGINAL","0"),("UNDO_POST_PUSH","1")):
+        d=out/route
+        invoke(route,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE="UNDO",
+            BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=PIN,BSE_F2G_BINARY_SHA=binary,
+            BLENDER_SCULPT_SUBDIVIDE_COMPACT="0",
+            BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT="0",
+            BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="0",
+            AUDIT17_UNDO_POST_PUSH=post_push),"undo.py")
+    if sha(target)!=fixture_sha or sha(exe)!=binary:
+        raise RuntimeError("Input identity changed")
+    print("AUDIT17 SAME-BINARY REPORT:",out,flush=True)
+    print("Diagnostic only; inspect failures and native evidence.",flush=True)
+
+if __name__=="__main__":
+    main()
