@@ -64,6 +64,10 @@ def mask_probe(original):
 ''')
 
 def undo_probe(original):
+    # The pinned fixture omitted the Python undo argument: retain that
+    # behavior as control, compare explicit operator-owned Undo recording.
+    original=replace_once(original, 'status=sorted(bpy.ops.object.multires_subdivide(modifier=mod().name,mode=MODE))',
+        'status=sorted(bpy.ops.object.multires_subdivide("EXEC_DEFAULT",os.environ.get("AUDIT17_UNDO_OPERATOR_PUSH")=="1",modifier=mod().name,mode=MODE))')
     original=replace_once(original, '''                        finished(bpy.ops.ed.undo(),"undo subdivision")
 ''', '''                        # Record the entire scene, not only the active object.
                         def state(label):
@@ -229,14 +233,15 @@ def main():
                      T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"))
         invoke(route,flags,"original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py",target)
-    for route,post_push in (("UNDO_ORIGINAL","0"),("UNDO_POST_PUSH","1")):
+    for route,post_push,operator_push in (("UNDO_ORIGINAL","0","0"),
+            ("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1")):
         d=out/route
         invoke(route,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE="UNDO",
             BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=PIN,BSE_F2G_BINARY_SHA=binary,
             BLENDER_SCULPT_SUBDIVIDE_COMPACT="0",
             BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT="0",
             BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="0",
-            AUDIT17_UNDO_POST_PUSH=post_push),"undo.py")
+            AUDIT17_UNDO_POST_PUSH=post_push,AUDIT17_UNDO_OPERATOR_PUSH=operator_push),"undo.py")
     if sha(target)!=fixture_sha or sha(exe)!=binary:
         raise RuntimeError("Input identity changed")
     print("AUDIT17 SAME-BINARY REPORT:",out,flush=True)

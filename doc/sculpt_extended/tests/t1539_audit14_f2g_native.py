@@ -156,7 +156,10 @@ def subdivide(label,refuse=False):
     status=None
     error=None
     try:
-        status=sorted(bpy.ops.object.multires_subdivide(modifier=mod().name,mode=MODE))
+        # Python suppresses automatic WM Undo by default. Only the Undo
+        # fixture needs a native operator-owned step; other cases are unchanged.
+        status=sorted(bpy.ops.object.multires_subdivide("EXEC_DEFAULT",CASE=="UNDO",
+                                                      modifier=mod().name,mode=MODE))
     except RuntimeError as exc:
         error=str(exc)
     elapsed=(time.perf_counter()-start)*1000.0
@@ -231,7 +234,7 @@ def run():
                             top=mod().total_levels,undo_enabled=bpy.context.preferences.edit.use_global_undo,
                             undo_steps=bpy.context.preferences.edit.undo_steps)
                         dump()
-                        finished(bpy.ops.ed.undo(),"undo subdivision")
+                        finished(bpy.ops.ed.undo("EXEC_DEFAULT",True),"undo subdivision")
                         REPORT["undo_context_after"]=dict(
                             active=bpy.context.object.name if bpy.context.object else None,
                             mode=bpy.context.mode,
@@ -241,7 +244,7 @@ def run():
                         undo=snapshot("undo")
                         expected=next(s for s in REPORT["steps"] if s["label"]=="L2")
                         require(compare_rna(undo,expected),"Undo RNA/base mismatch")
-                        finished(bpy.ops.ed.redo(),"redo subdivision")
+                        finished(bpy.ops.ed.redo("EXEC_DEFAULT",True),"redo subdivision")
                         redo=snapshot("redo")
                         require(compare_rna(redo,after),"Redo RNA/base mismatch")
                     if CASE in ("BASE_CAT","LAYER_LEGACY","LAYER_COMPACT"):

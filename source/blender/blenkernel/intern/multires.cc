@@ -565,8 +565,12 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       continue;
     }
     if (!mask.data || mask.level != level) {
+      /* Keep the old grid alive until replacement allocation succeeds.
+       * This is per-grid protection, not an all-grid transaction. */
+      float *replacement = MEM_new_array_uninitialized<float>(area, "multires mask-only flush");
+      if (!replacement) { return false; }
       MEM_SAFE_DELETE(mask.data);
-      mask.data = MEM_new_array_uninitialized<float>(area, "multires mask-only flush");
+      mask.data = replacement;
       mask.level = level;
       replaced = true;
     }
