@@ -39,5 +39,11 @@ int main(){
   coarse.fill(1.0f);
   check(apply_fine_mask_delta(fine.data(),5,coarse.data(),3,scratch.data()));
   for(float v:fine)check(v==1.0f);
+  // Non-binary values must reproduce exact edited anchors, even with rounding.
+  fine.fill(.91f);
+  coarse.fill(.12f);
+  check(apply_fine_mask_delta(fine.data(),5,coarse.data(),3,scratch.data()));
+  for(int y=0;y<3;++y)for(int x=0;x<3;++x)check(fine[y*10+x*2]==coarse[y*3+x]);
+  check(!apply_fine_mask_delta(fine.data(),5,coarse.data(),3,scratch.data()));
   std::puts("AUDIT14_FINE_MASK_DELTA_PASS");
 }

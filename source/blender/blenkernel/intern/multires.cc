@@ -45,6 +45,7 @@
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_mask_preflight.hh"
+#include "BKE_multires_fine_mask_delta.hh"
 #include "BKE_shape_key_value_transaction.hh"
 #include "BKE_key.hh"
 #include "BKE_multires_writer_scope.hh"
@@ -436,7 +437,10 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
     return false;
   }
   const int side = bke::subdiv::grid_size_from_level(level);
-  if (side < 2) { return false; }
+  if (side < 2 || ccg.level < 1 || ccg.level > level ||
+      ccg.grid_size != bke::subdiv::grid_size_from_level(ccg.level)) {
+    return false;
+  }
   /* Preflight every selected source grid before materializing or mutating
    * original descriptors. A late non-finite value must not partially flush. */
   BitVector<> signed_zero_grids(ccg.grids_num, false);
@@ -446,6 +450,50 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
           [&](int grid, bool negative_zero) { if (negative_zero) { signed_zero_grids[grid].set(); } }))
   {
     return false;
+  }
+  /* Existing fine masks have independent authority, regardless of which flush
+   * route is used. Validate all selected destination extents before any COW.
+   * Scratch is allocated once, at the edited CCG resolution. */
+  const auto *old = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (old && MEM_allocN_len(old) < size_t(mesh.corners_num) * sizeof(GridPaintMask)) {
+    return false;
+  }
+  bool needs_delta = false;
+  for (int grid = 0; old && grid < ccg.grids_num; ++grid) {
+    if ((dirty_grids && !(*dirty_grids)[grid]) || !old[grid].data) {
+      continue;
+    }
+    const GridPaintMask &mask = old[grid];
+    if (mask.level < 1 || mask.level > 13) {
+      return false;
+    }
+    const int old_side = bke::subdiv::grid_size_from_level(mask.level);
+    if (MEM_allocN_len(mask.data) < size_t(old_side) * old_side * sizeof(float)) {
+      return false;
+    }
+    const bool retain_detail = (mask.level >= level && mask.level > ccg.level) ||
+                               (preserve_detail && ccg.level < level);
+    if (!retain_detail) {
+      continue;
+    }
+    needs_delta = true;
+    const float *source = ccg.masks.data() + int64_t(grid) * ccg.grid_area;
+    for (int i = 0; i < ccg.grid_area; ++i) {
+      if (source[i] < 0.0f || source[i] > 1.0f) {
+        return false;
+      }
+    }
+    for (int i = 0; i < old_side * old_side; ++i) {
+      const float value = mask.data[i];
+      if (!std::isfinite(value) || value < 0.0f || value > 1.0f) {
+        return false;
+      }
+    }
+  }
+  Array<float> delta;
+  if (needs_delta) {
+    delta.reinitialize(ccg.grid_area);
   }
   /* Diagnostic fault boundary: no writable descriptor has been acquired. */
   if (reject_after_preflight) { return false; }
@@ -486,7 +534,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
 
     GridPaintMask &mask = dst[grid];
     bool replaced = false;
-    if (preserve_detail && mask.data && ccg.level < level && mask.level != level &&
+    if (preserve_detail && mask.data && ccg.level < level && mask.level < level &&
         mask.level >= 1 && mask.level <= 13) {
       /* Older files can retain mask descriptors below the Multires maximum.
        * Promote only this edited grid, matching native mask sampling exactly. */
@@ -502,20 +550,19 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       MEM_delete(mask.data);mask.data = promoted;mask.level = level;
       replaced = true;
     }
-    Array<float> delta;
-    const bool apply_delta = preserve_detail && mask.data && mask.level == level &&
-                             ccg.level < level && (side - 1) % (ccg.grid_size - 1) == 0;
-    if (apply_delta) {
-      /* Freeze the sampled old mask before writing any high-resolution value. */
-      const int stride = (side - 1) / (ccg.grid_size - 1);
-      delta.reinitialize(ccg.grid_area);
-      for (int y = 0; y < ccg.grid_size; y++) {
-        for (int x = 0; x < ccg.grid_size; x++) {
-          delta[y * ccg.grid_size + x] =
-              src[y * ccg.grid_size + x] - mask.data[y * stride * side + x * stride];
+    if (mask.data && mask.level >= level && mask.level > ccg.level) {
+      /* Same kernel as CCG reshape. Never reduce a finer descriptor to the
+       * geometric level. The exact edited anchors and untouched detail survive. */
+      const int fine_side = bke::subdiv::grid_size_from_level(mask.level);
+      const bool changed = bke::multires_journal::apply_fine_mask_delta(
+          mask.data, fine_side, src, ccg.grid_size, delta.data());
+      if (writer && (changed || replaced)) {
+        writer->note(bke::multires_payload::Content);
+        if (replaced) {
+          writer->note(bke::multires_payload::Storage);
         }
       }
-      src = delta.data();
+      continue;
     }
     if (!mask.data || mask.level != level) {
       MEM_SAFE_DELETE(mask.data);
@@ -527,7 +574,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
       /* Logical equivalence across resolution/materialization is unproven. */
       writer->note(bke::multires_payload::Content | bke::multires_payload::Storage);
     }
-    if (exact_level && !signed_zero && !apply_delta) {
+    if (exact_level && !signed_zero) {
       if (writer && !replaced && std::memcmp(src, mask.data, size_t(area)*sizeof(float))) {
         writer->note(bke::multires_payload::Content);
       }
@@ -548,8 +595,7 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
                         src[y1 * ccg.grid_size + x1] * fx;
         const float value = a * (1.0f - fy) + b * fy;
         float &destination = mask.data[y * side + x];
-        const float result = apply_delta ?
-            std::clamp(destination + value, 0.0f, 1.0f) : value;
+        const float result = value;
         if (writer && !replaced && std::memcmp(&destination, &result, sizeof(float))) {
           writer->note(bke::multires_payload::Content);
         }

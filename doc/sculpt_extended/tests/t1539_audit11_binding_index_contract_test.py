@@ -229,4 +229,18 @@ class Contract(unittest.TestCase):
         self.assertLess(body.index("multires_reshape_object_grids_to_tangent_displacement"),
                         body.index("fine_masks.publish("))
         self.assertIn("before_grid_mask_write()",body)
+    def test_mask_only_retains_independent_finer_master(self):
+        src=read("intern/multires.cc")
+        body=src.split("static bool multires_flush_mask_updates_impl(",1)[1].split(
+            "bool multires_flush_mask_updates(",1)[0]
+        self.assertIn("MEM_allocN_len(mask.data)",body)
+        self.assertLess(body.index("MEM_allocN_len(mask.data)"),
+                        body.index("CustomData_get_layer_for_write"))
+        self.assertLess(body.index("delta.reinitialize(ccg.grid_area)"),
+                        body.index("CustomData_get_layer_for_write"))
+        self.assertIn("mask.level < level &&",body)
+        self.assertIn("mask.level >= level && mask.level > ccg.level",body)
+        self.assertLess(body.index("apply_fine_mask_delta("),
+                        body.index("if (!mask.data || mask.level != level)"))
+        self.assertNotIn("const bool apply_delta",body)
 if __name__ == "__main__": unittest.main()
