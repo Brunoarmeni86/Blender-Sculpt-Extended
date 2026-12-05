@@ -53,5 +53,32 @@ int main()
   a.before_visibility_write();
   check(a.visibility.read()>vis_epoch && a.layer_payload.read()==layer_epoch);
   check(!b.colors.read() && !b.face_sets.read() && !b.visibility.read());
+  /* A queued tag is not proof of consumption. Later observed writes, including
+   * failed attempts, must invalidate the old committed ticket. */
+  MaskPublicationTicket ticket;
+  check(!ticket.publish(0,0) && !ticket.publish(5,5) && !ticket.publish(8,7));
+  check(ticket.publish(0,10));
+  check(ticket.committed(10)==10 && ticket.candidate(10)==10);
+  check(!ticket.note_queued(11,10));
+  check(ticket.note_queued(10,10) && !ticket.note_queued(10,10));
+  check(ticket.committed(10)==10 && !ticket.candidate(10));
+  check(!ticket.committed(11) && !ticket.candidate(11));
+  check(!ticket.publish(0,9) && !ticket.publish(0,10));
+  check(ticket.publish(11,12) && ticket.candidate(12)==12);
+  check(!ticket.note_queued(12,10) && ticket.note_queued(12,12));
+  check(!ticket.committed(0) && !ticket.candidate(13));
+  MaskPublicationTicket independent;
+  check(!independent.committed(12) && !independent.note_queued(12,12));
+
+  const uint64_t pre=a.grid_mask.read();
+  a.before_grid_mask_write();
+  const uint64_t post=a.grid_mask.read();
+  check(a.mask_publication_ticket.publish(pre,post));
+  check(a.mask_publication_ticket.candidate(post)==post);
+  a.before_color_write();
+  check(a.mask_publication_ticket.candidate(a.grid_mask.read())==post);
+  a.before_layout_change();
+  check(!a.mask_publication_ticket.candidate(a.grid_mask.read()));
+  check(!b.mask_publication_ticket.committed(post));
   std::puts("T1539_MASTER_WRITE_OBSERVATIONS_PASS");
 }
