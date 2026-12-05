@@ -36,10 +36,17 @@ inline bool layout(const Mesh &mesh,const MultiresModifierData &mmd)
 {
   if (mmd.totlvl<1 || mmd.totlvl>8 || mesh.corners_num<=0) { return false; }
   const MDisps *grids=static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
-  if (!grids) { return false; }
+  if (!grids || MEM_allocN_len(grids)<size_t(mesh.corners_num)*sizeof(MDisps)) {
+    return false;
+  }
   const int side=(1<<(mmd.totlvl-1))+1;
+  const size_t bitmap_bytes=(size_t(side)*side+sizeof(BLI_bitmap)*8-1)/
+                            (sizeof(BLI_bitmap)*8)*sizeof(BLI_bitmap);
   for (int c=0;c<mesh.corners_num;c++) {
-    if (grids[c].level!=mmd.totlvl || grids[c].totdisp!=side*side) { return false; }
+    if (grids[c].level!=mmd.totlvl || grids[c].totdisp!=side*side ||
+        (grids[c].hidden && MEM_allocN_len(grids[c].hidden)<bitmap_bytes)) {
+      return false;
+    }
   }
   return true;
 }
@@ -100,12 +107,29 @@ inline bool retained_grid_protected(const MDisps &disps,
   }
   return false;
 }
+/* Validate the source before ensure() can acquire writable storage.
+ * Legacy exact and RC2 delta import share the same ordered grid layout. */
+inline bool publication_input_valid(const Mesh &mesh,const MultiresModifierData &mmd,
+                                    const SubdivCCG &ccg,bool allow_coarse)
+{
+  if (!layout(mesh,mmd) || ccg.level<1 || ccg.level>mmd.totlvl ||
+      ccg.level!=mmd.sculptlvl || ccg.grids_num!=mesh.corners_num ||
+      (!allow_coarse && ccg.level!=mmd.totlvl)) {
+    return false;
+  }
+  const int low=(1<<(ccg.level-1))+1,high=(1<<(mmd.totlvl-1))+1;
+  return ccg.grid_size==low && ccg.grid_area==low*low &&
+         multires_domain::point_projection_stride(low,high)!=0 &&
+         (ccg.grid_hidden.is_empty() ||
+          (ccg.grid_hidden.size()==ccg.grids_num && ccg.grid_hidden.group_size()==ccg.grid_area));
+}
 /* Existing MDisps::hidden is serialized natively. No second Face Set ID master. */
 inline bool ensure(Mesh &mesh,const MultiresModifierData &mmd)
 {
   if (!layout(mesh,mmd)) { return false; }
   mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
+  if (!grids) { return false; }
   const auto hidden=*mesh.attributes().lookup_or_default<bool>(".hide_poly",AttrDomain::Face,false);
   const auto faces=mesh.faces();
   for (const int f:faces.index_range()) {
@@ -293,9 +317,14 @@ inline bool import_legacy_exact(Mesh &mesh,const MultiresModifierData &mmd,const
 inline bool import_native(Mesh &mesh,const MultiresModifierData &mmd,const SubdivCCG *ccg,
                           const int mode)
 {
+  if (mode<0 || mode>3 ||
+      (mode==0 && ccg && !publication_input_valid(mesh,mmd,*ccg,true))) {
+    return false;
+  }
   if (!ensure(mesh,mmd)) { return false; }
   mesh.runtime->multires_master_writes.before_visibility_write();
   auto *grids=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh.corner_data,CD_MDISPS,mesh.corners_num));
+  if (!grids) { return false; }
   if (mode!=0) {
     for (int c=0;c<mesh.corners_num;c++) {
       if (mode==1 || mode==2) {
