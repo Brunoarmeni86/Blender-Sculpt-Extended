@@ -45,19 +45,35 @@ def scalar_marker_probe(original):
         bpy.context.view_layer.update()
 ''', '''    for i,target in enumerate((0.125,0.375,0.25)):
         print("AUDIT17_SCALAR_SET_BEGIN",i,flush=True)
+        setter_begin=time.perf_counter()
         key().value=target
+        setter_ms=(time.perf_counter()-setter_begin)*1000
         print("AUDIT17_SCALAR_SET_END",i,flush=True)
         print("AUDIT17_SCALAR_UPDATE_BEGIN",i,flush=True)
+        update_begin=time.perf_counter()
         bpy.context.view_layer.update()
+        update_ms=(time.perf_counter()-update_begin)*1000
         print("AUDIT17_SCALAR_UPDATE_END",i,flush=True)
+        print("AUDIT17_SCALAR_TIME",i,setter_ms,update_ms,flush=True)
 ''')
 
 
 def scalar_phase_summary(lines):
     """Count observed events, never infer authority from pointers or absent rows."""
     records={}
+    timings={}
     active=None
     for line in lines:
+        if line.startswith("AUDIT17_SCALAR_TIME "):
+            parts=line.split()
+            if len(parts)==4 and parts[1].isdigit():
+                try:
+                    setter,update=map(float,parts[2:])
+                    if 0<=setter<float("inf") and 0<=update<float("inf"):
+                        timings[parts[1]]={"setter_ms":setter,"update_ms":update,"total_ms":setter+update}
+                except ValueError:
+                    pass
+            continue
         if line.startswith("AUDIT17_SCALAR_"):
             parts=line.split()
             if len(parts)!=2 or not parts[1].isdigit():
@@ -84,7 +100,7 @@ def scalar_phase_summary(lines):
                 if "["+marker+"]" in line:
                     events=records[active]["events"]
                     events[marker]=events.get(marker,0)+1
-    return {"phases":records,"authority":False,
+    return {"phases":records,"timings":timings,"authority":False,
             "note":"Observed counts only; missing phase or event is not proof of no work."}
 
 
@@ -247,6 +263,8 @@ def main():
     p.add_argument("--blender",type=Path,required=True)
     p.add_argument("--root",type=Path,required=True)
     p.add_argument("--timeout",type=int,default=1200)
+    p.add_argument("--level",type=int,choices=range(2,8),default=4)
+    p.add_argument("--fixture",type=Path,help="Read-only representative BLEND for A10 matrix")
     p.add_argument("--binary-commit",default=PIN,
                    help="Exact Git SHA of the installed binary; probe sources stay pinned to FIX01")
     mode=p.add_mutually_exclusive_group()
@@ -261,12 +279,18 @@ def main():
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
+    if (args.fixture is not None or args.level!=4) and not args.mask_publish_sync:
+        p.error("--fixture and non-default levels require --mask-publish-sync")
     if args.timeout<60:
         p.error("timeout must be at least 60 seconds")
     binary_commit=args.binary_commit.lower()
     if len(binary_commit)!=40 or any(ch not in "0123456789abcdef" for ch in binary_commit):
         p.error("binary commit must be a full Git SHA")
     subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
+    if args.mask_publish_sync:
+        gate="8f26c6915f9a8f9cfa85f6210ab31ca0996f469b"
+        if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
+            p.error("A10 cumulative matrix requires a binary built from A10.6/8 or a descendant")
     if args.mask_refusal:
         gate="386699c555728b97ec499ef3a4bfa2932dc8d490"
         if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
@@ -374,19 +398,25 @@ def main():
         print("AUDIT17 COMPACT REPORT:",out,flush=True)
         return
 
-    # Fresh factory fixture generated once by the original, identity-checking probe.
-    prep=out/"FIXTURE_PREP"
-    target=prep/"factory.blend"
+    # Fresh factory fixture or an explicitly supplied read-only BLEND.
     fixed=dict(run11.FIXED,T1539_AUDIT11_HEAD=binary_commit,T1539_AUDIT11_BINARY_SHA=binary,
-               T1539_AUDIT11_LEVEL="4")
-    r=invoke("FIXTURE_PREP",dict(fixed,T1539_AUDIT11_INPUT="",T1539_AUDIT11_INPUT_SHA="",
-        T1539_AUDIT11_OUT=str(prep),T1539_AUDIT11_PREPARE="1",
-        BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(prep/"native_batch.jsonl")),"original.py")
-    if r.get("exit")!=0 or not target.is_file() or "AUDIT11_FACTORY_COMPLETE" not in (
-            prep/"stdout.log").read_text(encoding="utf-8",errors="replace"):
-        raise RuntimeError("Fixture preparation failed; preserve "+str(out))
+               T1539_AUDIT11_LEVEL=str(args.level))
+    if args.fixture is None:
+        prep=out/"FIXTURE_PREP"
+        target=prep/"factory.blend"
+        r=invoke("FIXTURE_PREP",dict(fixed,T1539_AUDIT11_INPUT="",T1539_AUDIT11_INPUT_SHA="",
+            T1539_AUDIT11_OUT=str(prep),T1539_AUDIT11_PREPARE="1",
+            BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(prep/"native_batch.jsonl")),"original.py")
+        if r.get("exit")!=0 or not target.is_file() or "AUDIT11_FACTORY_COMPLETE" not in (
+                prep/"stdout.log").read_text(encoding="utf-8",errors="replace"):
+            raise RuntimeError("Fixture preparation failed; preserve "+str(out))
+    else:
+        target=args.fixture.resolve(strict=True)
+        if not target.is_file() or target.suffix.lower()!=".blend":
+            p.error("Expected an existing BLEND fixture")
     fixture_sha=sha(target)
-    identity["fixture_sha256"]=fixture_sha
+    identity.update(fixture_sha256=fixture_sha,fixture=str(target),level=args.level,
+                    factory_fixture=args.fixture is None)
     dump(out/"identity.json",identity)
     if args.mask_refusal:
         name="MASK_REFUSAL"
@@ -427,6 +457,7 @@ def main():
     if args.mask_publish_sync:
         # Keep the original assertion sequence and avoid extra graph reads/tags.
         routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes,*deferred_routes)
+    baseline_extended=None
     for route in routes:
         if sha(target)!=fixture_sha:
             raise RuntimeError("Factory fixture changed")
@@ -495,6 +526,37 @@ def main():
             results[route]["publication_probe"]={
                 "expected":expected or deferred,"rows":len(rows),"evidence":evidence,
                 "ticket_commits":len(commits),"ticket_queues":len(queues)}
+            row=results[route]
+            row["reopen"]={"result":"NOT_EXERCISED"}
+            if row.get("exit")==0 and row.get("extended",{}).get("result")=="PASS_EXTENDED_LIVE":
+                try:
+                    live=json.loads((d/"extended.json").read_text(encoding="utf-8"))
+                    saved=d/"extended.blend"
+                    saved_sha=sha(saved)
+                    if saved_sha!=live["saved_sha256"] or sha(target)!=fixture_sha:
+                        raise ValueError("Saved or input fixture identity mismatch")
+                    # Reopen uses the original pinned oracle in a fresh process.
+                    # Do not enable either experimental tag during this independent check.
+                    reopen_flags=dict(flags,T1539_AUDIT11_REOPEN="1",
+                        BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"reopen_native_batch.jsonl"))
+                    reopen_flags.pop("BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17",None)
+                    reopen_flags.pop("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17",None)
+                    reopened=invoke(route+"_REOPEN",reopen_flags,"original.py",saved)
+                    oracle=json.loads((d/"reopen.json").read_text(encoding="utf-8"))
+                    good=(reopened.get("exit")==0 and oracle["result"]=="PASS_REOPEN_ANIMATION" and
+                          oracle["source_head"]==binary_commit and oracle["saved_sha256"]==saved_sha==sha(saved) and
+                          oracle["channels"]==live["channels"] and
+                          "AUDIT11_REOPEN_COMPLETE" in
+                          (out/(route+"_REOPEN")/"stdout.log").read_text(encoding="utf-8",errors="replace"))
+                    if not good:
+                        raise ValueError("Fresh-process channel/animation evidence mismatch")
+                    compared=(live["channels"],oracle["animated_channels"],live["value"])
+                    if route=="GLOBAL":
+                        baseline_extended=compared
+                    row["reopen"]={"result":"PASS_REOPEN_ANIMATION",
+                        "global_parity":baseline_extended is not None and compared==baseline_extended}
+                except (OSError,ValueError,TypeError,KeyError) as exc:
+                    row["reopen"]={"result":"INCOMPLETE_OR_FAILED","error":str(exc)}
         dump(out/"results.json",results)
     if args.mask_publish_sync:
         # A PASS without the intended native route is not valid evidence.
@@ -504,7 +566,9 @@ def main():
             row=results[route]
             checks[route]={"native_hook_exercised":row["publication_probe"]["evidence"],
                 "extended_pass":row.get("exit")==0 and
-                    row.get("extended",{}).get("result")=="PASS_EXTENDED_LIVE"}
+                    row.get("extended",{}).get("result")=="PASS_EXTENDED_LIVE",
+                "reopen_pass":row.get("reopen",{}).get("result")=="PASS_REOPEN_ANIMATION",
+                "global_parity":row.get("reopen",{}).get("global_parity",False)}
         dump(out/"mask_publish_sync_validation.json",dict(
             result="REVIEW_REQUIRED",routes=checks,production_authority=False))
     undo_routes=(("UNDO_ORIGINAL","0","0"),("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1"))
