@@ -288,6 +288,7 @@ def run():
         region=next(r for r in area.regions if r.type=="WINDOW")
         steps=[]
         coarse={}
+        coalesced=None
         with bpy.context.temp_override(window=window,area=area,region=region):
             finished(bpy.ops.object.mode_set(mode="SCULPT"),"enter sculpt")
             bpy.context.view_layer.update()
@@ -362,12 +363,36 @@ def run():
             finished(bpy.ops.object.mode_set(mode="SCULPT"),"reenter sculpt")
             bpy.context.view_layer.update()
             value("reenter",0.25,"OBJECT")
+            if consumer_name:
+                # Two genuine source writes before one explicit graph update.
+                # No evaluated getter, fingerprint or update between setters.
+                print("AUDIT12_COALESCED_BEGIN",flush=True)
+                for target in (.375,.5):
+                    block=bpy.context.object.data.shape_keys.key_blocks["AUDIT11_LOCAL"]
+                    block.value=target
+                    require(block.value==target,"Coalesced setter refused")
+                    del block
+                print("AUDIT12_PHASE coalesced SETTER_END",flush=True)
+                bpy.context.view_layer.update()
+                print("AUDIT12_PHASE coalesced UPDATE_END",flush=True)
+                active=bpy.context.object
+                key=active.data.shape_keys
+                dg=bpy.context.evaluated_depsgraph_get()
+                evaluated=key.evaluated_get(dg)
+                driver=bpy.data.objects[consumer_name].evaluated_get(dg)
+                coalesced=dict(target=.5,actual=key.key_blocks["AUDIT11_LOCAL"].value,
+                               evaluated_valid=bool(evaluated.is_evaluated),
+                               evaluated_value=evaluated.key_blocks["AUDIT11_LOCAL"].value,
+                               consumer_value=float(driver.location.x),coarse=coarse_output())
+                del active,key,dg,evaluated,driver
+                print("AUDIT12_COALESCED_END",flush=True)
         report=dict(result="COMPLETE_NATIVE",build_hash=build,source_head=expected,
                     binary_sha256=os.environ["T1539_AUDIT11_BINARY_SHA"].lower(),
                     fixture_sha256=os.environ.get("T1539_AUDIT11_INPUT_SHA",""),
                     level=level,vertex=vertex,steps=steps,refusal=True,production_authority=False,
                     evaluated_key_schema=1,driver_probe=bool(consumer_name),
-                    coarse_output_schema=1,coarse_outputs=coarse)
+                    coarse_output_schema=1,coarse_outputs=coarse,
+                    coalesced=coalesced)
         (out/"native.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         print("AUDIT11_NATIVE_COMPLETE",flush=True)
         if os.environ.get("T1539_AUDIT11_EXTENDED")=="1":

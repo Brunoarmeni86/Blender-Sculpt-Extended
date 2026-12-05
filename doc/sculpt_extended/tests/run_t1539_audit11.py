@@ -145,6 +145,7 @@ def tag_lifetime(log):
     retired=0
     ready=0
     sites={}
+    publications=[]
     rows={}
     for line in log.splitlines():
         if line.startswith("AUDIT12_PHASE "):
@@ -153,8 +154,10 @@ def tag_lifetime(log):
                 current=label
                 retired=ready=0
                 sites={}
+                publications=[]
             elif phase=="UPDATE_END" and current==label:
-                rows[label]=dict(retired=retired,ready=ready,retirement_requests=sites)
+                rows[label]=dict(retired=retired,ready=ready,retirement_requests=sites,
+                                 publications=publications)
                 current=None
         elif current is not None:
             if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=RETIRE ",line): retired+=1
@@ -163,6 +166,23 @@ def tag_lifetime(log):
             if site:
                 key=site.group(1)
                 sites[key]=sites.get(key,0)+1
+            if line.startswith("[AUDIT12_GRAPH_PUBLICATION] "):
+                fields=dict(part.split("=",1) for part in line.split()[1:])
+                keys=("graph","relations","batch","serial","owner","source","member",
+                      "target_bits","attempts","mixed","external","single_root","active",
+                      "viewport","authority")
+                require(set(fields)==set(keys),"invalid graph provenance fields")
+                record={k:int(fields[k]) for k in keys}
+                require(record["authority"]==0 and
+                        all(record[k] in (0,1) for k in
+                            ("mixed","external","single_root","active","viewport")),
+                        "invalid graph provenance authority")
+                require(not record["single_root"] or
+                        (not record["mixed"] and not record["external"] and
+                         all(record[k]>0 for k in
+                             ("graph","relations","batch","serial","owner","source","member","attempts"))),
+                        "inconsistent single-root evidence")
+                publications.append(record)
     return rows
 
 def coarse_outputs(native):
@@ -189,6 +209,7 @@ def compare_coarse(native,baseline):
 
 def validate_tag_routes(root,statuses,baseline,baseline_coarse):
     results={}
+    coalesced_reference=None
     for case,route in TAG_CASES.items():
         d=root/case
         if not d.exists(): continue
@@ -219,9 +240,30 @@ def validate_tag_routes(root,statuses,baseline,baseline_coarse):
             require(parity is not None,"missing evaluated Key evidence")
             require(native.get("driver_probe") is True,"missing external driver fixture")
             driver_parity=all(s.get("consumer_value")==s["target"] for s in native["steps"])
+            coalesced=native.get("coalesced")
+            coalesced_result=None
+            if coalesced is not None:
+                require(log.count("AUDIT12_COALESCED_BEGIN")==1 and
+                        log.count("AUDIT12_COALESCED_END")==1,"incomplete coalesced probe")
+                phase=log.split("AUDIT12_COALESCED_BEGIN",1)[1].split(
+                    "AUDIT12_COALESCED_END",1)[0]
+                local_roots=phase.count("[AUDIT12_KEY_TAG]")
+                active_records=[r for r in lifetime.get("coalesced",{}).get("publications",[])
+                                if r["active"] and r["viewport"]]
+                mixed=any(r["mixed"] and not r["single_root"] for r in active_records)
+                if route=="BOTH": coalesced_reference=coalesced["coarse"]
+                coalesced_result=dict(local_roots=local_roots,active_records=active_records,
+                    mixed_observed=mixed,provenance=("MIXED_OBSERVED" if local_roots==2 and mixed else
+                        "NOT_EXERCISED" if local_roots!=2 else "MISSING_MIXED_EVIDENCE"),
+                    scalar_parity=coalesced["actual"]==coalesced["target"]==
+                        coalesced["evaluated_value"]==coalesced["consumer_value"] and
+                        coalesced["evaluated_valid"] is True,
+                    coarse_parity=coalesced_reference is not None and
+                        coalesced["coarse"]==coalesced_reference)
             results[case]=dict(result="OBSERVED_NOT_AUTHORIZED",fingerprint_diff=diff,
                 evaluated_key_parity=parity,driver_parity=driver_parity,
                 coarse_diff=compare_coarse(native,baseline_coarse),
+                coalesced=coalesced_result,
                 driver_values={s["label"]:s.get("consumer_value") for s in native["steps"]},
                 lifetime=lifetime,production_authority=False)
         except (OSError,ValueError,TypeError,KeyError) as exc:
@@ -420,12 +462,23 @@ class Tests(unittest.TestCase):
             "AUDIT12_PHASE s1 UPDATE_END","AUDIT12_PHASE s1 FINGERPRINT_BEGIN",
             "[AUDIT12_CCG_LIFETIME] phase=READY generation=4"))
         self.assertEqual(tag_lifetime(log),{"s1":{"retired":1,"ready":1,
-            "retirement_requests":{"COPY_BACKUP":1,"MESH_DATA_UPDATE":1,"SCULPT_BEFORE_EVAL":1}}})
+            "retirement_requests":{"COPY_BACKUP":1,"MESH_DATA_UPDATE":1,"SCULPT_BEFORE_EVAL":1},
+            "publications":[]}})
         self.assertIsNone(evaluated_key_parity({}))
         n=dict(evaluated_key_schema=1,steps=[dict(target=.5,evaluated_valid=True,evaluated_value=.5)])
         self.assertTrue(evaluated_key_parity(n))
         n["steps"][0]["evaluated_value"]=.25
         self.assertFalse(evaluated_key_parity(n))
+    def test_graph_provenance_fields(self):
+        line=("[AUDIT12_GRAPH_PUBLICATION] graph=1 relations=2 batch=3 serial=4 "
+              "owner=5 source=6 member=7 target_bits=1056964608 attempts=4 mixed=1 "
+              "external=0 single_root=0 active=1 viewport=1 authority=0")
+        def parse(line):
+            return tag_lifetime("AUDIT12_PHASE coalesced SETTER_END\n"+line+
+                                "\nAUDIT12_PHASE coalesced UPDATE_END")
+        self.assertEqual(parse(line)["coalesced"]["publications"][0]["mixed"],1)
+        with self.assertRaises(ValueError): parse(line.replace("single_root=0","single_root=1"))
+        with self.assertRaises(ValueError): parse(line.replace("authority=0","authority=1"))
     def test_coarse_exact_bytes(self):
         row=dict(sizes=[1,0,0,0],positions="00"*12,corners="",edges="",
                  face_starts="",face_sizes="")
