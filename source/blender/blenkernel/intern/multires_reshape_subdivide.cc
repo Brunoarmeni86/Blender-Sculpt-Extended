@@ -54,6 +54,24 @@ static void multires_subdivide_create_object_space_linear_grids(Mesh *mesh)
   }
 }
 
+bool multires_subdivide_initialize_linear_scratch(Object *object, MultiresModifierData *mmd)
+{
+  Mesh *mesh = id_cast<Mesh *>(object->data);
+  if (mmd->totlvl != 0 || !CustomData_has_layer(&mesh->corner_data, CD_MDISPS)) {
+    return false;
+  }
+  multires_reshape_ensure_grids(mesh, 1, true);
+  multires_subdivide_create_object_space_linear_grids(mesh);
+  multires_set_tot_level(object, mmd, 1);
+  MultiresReshapeContext context;
+  if (!multires_reshape_context_create_from_modifier(&context, object, mmd, 1)) {
+    return false;
+  }
+  multires_reshape_object_grids_to_tangent_displacement(&context);
+  multires_reshape_context_free(&context);
+  return true;
+}
+
 void multires_subdivide_create_tangent_displacement_linear_grids(Object *object,
                                                                  MultiresModifierData *mmd)
 {

@@ -278,4 +278,28 @@ class Contract(unittest.TestCase):
         self.assertLess(stage.index("std::swap(destination[corner], new_base[corner])"),
                         stage.index("multires_set_tot_level"))
         self.assertIn("result_masks[corner].level < old_masks[corner].level",stage)
+    def test_initial_subdivision_stages_explicit_target(self):
+        src=read("intern/multires_reshape.cc")
+        base=src.split("static void multiresModifier_subdivide_to_level_base(",1)[1].split(
+            "/* Apply the same object-space subdivision",1)[0]
+        self.assertIn("multires_subdivide_initial_staged(object, mmd, top_level, mode)",base)
+        self.assertNotIn("CustomData_add_layer",base)
+        self.assertNotIn("multires_flush_sculpt_updates",base)
+        stage=src.split("/* A fresh Multires owns no displacement yet.",1)[1].split(
+            "/* Stage only newly initialized uniform Face Sets",1)[0]
+        self.assertIn("old[corner].disps || old[corner].hidden",stage)
+        self.assertIn("CustomData_free_layers(&work->corner_data, CD_GRID_PAINT_MASK)",stage)
+        self.assertIn("multires_subdivide_initialize_linear_scratch(&work_object, &staged_mmd)",stage)
+        self.assertIn("&work_object, staged_mmd, nullptr, top_level, mode",stage)
+        self.assertLess(stage.index("multires_subdivide_source_storage_valid(staged_mmd, *work)"),
+                        stage.index("before_layout_change()"))
+        self.assertLess(stage.index("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED"),
+                        stage.index("CustomData_merge("))
+        self.assertLess(stage.index("CustomData_merge("),stage.index("multires_set_tot_level"))
+        linear=read("intern/multires_reshape_subdivide.cc").split(
+            "bool multires_subdivide_initialize_linear_scratch(",1)[1].split(
+            "void multires_subdivide_create_tangent_displacement_linear_grids(",1)[0]
+        self.assertIn("multires_reshape_ensure_grids(mesh, 1, true)",linear)
+        self.assertNotIn("multires_force_sculpt_rebuild",linear)
+        self.assertIn("return false",linear)
 if __name__ == "__main__": unittest.main()

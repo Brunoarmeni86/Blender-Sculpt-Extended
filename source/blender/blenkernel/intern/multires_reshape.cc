@@ -406,6 +406,11 @@ static bool multires_subdivide_base_staged(Object *object,
                                            int top_level,
                                            MultiresSubdivideModeType mode);
 
+static bool multires_subdivide_initial_staged(Object *object,
+                                              MultiresModifierData *mmd,
+                                              int top_level,
+                                              MultiresSubdivideModeType mode);
+
 static void multiresModifier_subdivide_to_level_base(Object *object,
                                                      MultiresModifierData *mmd,
                                                      const int top_level,
@@ -423,33 +428,11 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
     return;
   }
 
-  if (!multires_flush_sculpt_updates(object)) {
-    return;
-  }
-
-  /* There was no multires at all, all displacement is at 0. Can simply make sure all mdisps grids
-   * are allocated at a proper level and return. */
   const bool has_mdisps = CustomData_has_layer(&coarse_mesh->corner_data, CD_MDISPS);
-  if (!has_mdisps) {
-    CustomData_add_layer(
-        &coarse_mesh->corner_data, CD_MDISPS, CD_SET_DEFAULT, coarse_mesh->corners_num);
-  }
-
-  /* NOTE: Subdivision happens from the top level of the existing multires modifier. If it is set
-   * to 0 and there is mdisps layer it would mean that the modifier went out of sync with the data.
-   * This happens when, for example, linking modifiers from one object to another.
-   *
-   * In such cases simply ensure grids to be the proper level.
-   *
-   * If something smarter is needed it is up to the operators which does data synchronization, so
-   * that the mdisps layer is also synchronized. */
-  if (!has_mdisps || top_level == 1 || mmd->totlvl == 0) {
-    multires_reshape_ensure_grids(coarse_mesh, top_level);
-    if (ELEM(mode, MultiresSubdivideModeType::Linear, MultiresSubdivideModeType::Simple)) {
-      multires_subdivide_create_tangent_displacement_linear_grids(object, mmd);
-    }
-    else {
-      multires_set_tot_level(object, mmd, top_level);
+  if (!has_mdisps || mmd->totlvl == 0) {
+    if (!multires_subdivide_initial_staged(object, mmd, top_level, mode)) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot initialize Multires: invalid or ambiguous base storage");
     }
     return;
   }
@@ -1332,6 +1315,113 @@ static bool multires_subdivide_base_staged(Object *object,
     std::swap(destination[corner], new_base[corner]);
     if (masks) {
       std::swap(masks[corner], new_masks[corner]);
+    }
+  }
+  multires_set_tot_level(object, mmd, top_level);
+  return true;
+}
+
+/* A fresh Multires owns no displacement yet. Never overwrite another
+ * modifier's retained grids when the zero-level owner is out of sync.
+ * An existing but entirely empty descriptor layer is safe to initialize. */
+static bool multires_subdivide_initial_staged(Object *object,
+                                              MultiresModifierData *mmd,
+                                              const int top_level,
+                                              const MultiresSubdivideModeType mode)
+{
+  Mesh &mesh = *id_cast<Mesh *>(object->data);
+  if (mmd->totlvl != 0 || mesh.corners_num <= 0 ||
+      !multires_force_sculpt_rebuild(object) ||
+      CustomData_external_test(&mesh.corner_data, CD_MDISPS)) {
+    return false;
+  }
+  const auto *old = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (old) {
+    if (MEM_allocN_len(old) < size_t(mesh.corners_num) * sizeof(MDisps)) {
+      return false;
+    }
+    for (int corner = 0; corner < mesh.corners_num; ++corner) {
+      if (old[corner].disps || old[corner].hidden || old[corner].totdisp || old[corner].level) {
+        return false;
+      }
+    }
+  }
+
+  Mesh *work = BKE_mesh_copy_for_eval(mesh);
+  if (!work) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, work); });
+  /* Initializing geometry does not initialize or promote a Mask master. */
+  CustomData_free_layers(&work->corner_data, CD_GRID_PAINT_MASK);
+  if (!CustomData_has_layer(&work->corner_data, CD_MDISPS)) {
+    CustomData_add_layer(&work->corner_data, CD_MDISPS, CD_SET_DEFAULT, work->corners_num);
+  }
+  if (!CustomData_has_layer(&work->corner_data, CD_MDISPS)) {
+    return false;
+  }
+  Object work_object = dna::shallow_copy(*object);
+  work_object.data = &work->id;
+  MultiresModifierData staged_mmd = dna::shallow_copy(*mmd);
+  staged_mmd.sculpt_layers = {};
+  if (ELEM(mode, MultiresSubdivideModeType::Linear, MultiresSubdivideModeType::Simple)) {
+    if (!multires_subdivide_initialize_linear_scratch(&work_object, &staged_mmd)) {
+      return false;
+    }
+    if (top_level > 1) {
+      /* Use the normal native surface solver from the initialized L1.
+       * The live modifier remains at L0 throughout. */
+      Mesh *higher = multires_subdivide_layer_surface(
+          &work_object, staged_mmd, nullptr, top_level, mode);
+      if (!higher) {
+        return false;
+      }
+      BKE_id_free(nullptr, work);
+      work = higher;
+      work_object.data = &work->id;
+    }
+  }
+  else {
+    multires_reshape_ensure_grids(work, top_level, true);
+  }
+  staged_mmd.totlvl = top_level;
+  if (!multires_subdivide_source_storage_valid(staged_mmd, *work)) {
+    return false;
+  }
+  const auto *result = static_cast<const MDisps *>(
+      CustomData_get_layer(&work->corner_data, CD_MDISPS));
+  for (int corner = 0; corner < work->corners_num; ++corner) {
+    for (int i = 0; i < result[corner].totdisp; ++i) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(result[corner].disps[i][axis])) {
+          return false;
+        }
+      }
+    }
+  }
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED")) {
+    return false;
+  }
+  mesh.runtime->multires_master_writes.before_layout_change();
+  if (!old) {
+    /* Share the validated work layer with the owner, then release the
+     * temporary mesh. No full-size copy is needed for normal shared storage. */
+    if (!CustomData_merge(&work->corner_data, &mesh.corner_data, CD_MASK_MDISPS,
+                          mesh.corners_num)) {
+      return false;
+    }
+  }
+  else {
+    auto *destination = static_cast<MDisps *>(
+        CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+    auto *new_base = static_cast<MDisps *>(
+        CustomData_get_layer_for_write(&work->corner_data, CD_MDISPS, work->corners_num));
+    if (!destination || !new_base) {
+      return false;
+    }
+    for (int corner = 0; corner < mesh.corners_num; ++corner) {
+      std::swap(destination[corner], new_base[corner]);
     }
   }
   multires_set_tot_level(object, mmd, top_level);

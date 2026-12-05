@@ -289,6 +289,8 @@ void multiresModifier_subdivide(Object *object,
                                 MultiresSubdivideModeType mode);
 void multires_subdivide_create_tangent_displacement_linear_grids(Object *object,
                                                                  MultiresModifierData *mmd);
+/* Initialize L1 on a detached work mesh and modifier, never a live owner. */
+bool multires_subdivide_initialize_linear_scratch(Object *object, MultiresModifierData *mmd);
 
 /**
  * Subdivide displacement to the given level.
