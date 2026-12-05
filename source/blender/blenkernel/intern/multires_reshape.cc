@@ -485,7 +485,8 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
                                               const int top_level,
                                               const MultiresSubdivideModeType mode,
                                               MultiresSubdivideCoarseV02 *coarse = nullptr,
-                                              MutableSpan<int8_t> regional_grids = {})
+                                              MutableSpan<int8_t> regional_grids = {},
+                                              const bool legacy_zero_add = false)
 {
   const Mesh &source = *id_cast<Mesh *>(object->data);
   const char *profile_role = layer ? "layer" : "base";
@@ -519,7 +520,7 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     multires_subdivide_grids_v01(work->corners_num, area, [&](const int corner) {
       const MDisps *layer_grid = layer && layer->disps && corner < layer->grids_num ?
                                     &layer->disps[corner] : nullptr;
-      if (!bke::multires_layers::subdivide_scratch_v04::prepare_grid(grids[corner], layer_grid)) {
+      if (!bke::multires_layers::subdivide_scratch_v04::prepare_grid(grids[corner], layer_grid, legacy_zero_add)) {
         valid.store(false, std::memory_order_relaxed);
       }
     });
@@ -540,6 +541,9 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
             layer->disps[corner].disps != nullptr)
         {
           grids[corner].disps[i][axis] += layer->disps[corner].disps[i][axis];
+        }
+        else if (layer && legacy_zero_add) {
+          grids[corner].disps[i][axis] += 0.0f;
         }
         if (!std::isfinite(grids[corner].disps[i][axis])) {
           BKE_id_free(nullptr, work);
@@ -1094,6 +1098,52 @@ static bool multires_subdivide_compact_layers(Object *object,
   return valid;
 }
 
+/* Validate actual allocated extents before the scratch path reads any
+ * per-grid sample. The existing compatible() checks metadata, not lengths.
+ * No writable CustomData acquisition or payload materialization here. */
+static bool multires_subdivide_source_storage_valid(const MultiresModifierData &mmd,
+                                                    const Mesh &mesh)
+{
+  if (mmd.totlvl < 1 || mmd.totlvl > 13 || mesh.corners_num <= 0 ||
+      mesh.verts_num < 0) {
+    return false;
+  }
+  const int side = bke::subdiv::grid_size_from_level(mmd.totlvl);
+  const int area = side * side;
+  const auto *base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  const size_t directory_bytes = size_t(mesh.corners_num) * sizeof(MDisps);
+  if (!base || MEM_allocN_len(base) < directory_bytes) {
+    return false;
+  }
+  const auto valid_grid = [&](const MDisps &grid, bool require_dense) {
+    return grid.level == mmd.totlvl && grid.totdisp == area &&
+           (!require_dense || grid.disps) &&
+           (!grid.disps || MEM_allocN_len(grid.disps) >= size_t(area) * sizeof(float[3])) &&
+           (!grid.hidden || MEM_allocN_len(grid.hidden) >= size_t((area + 31) / 32) * sizeof(BLI_bitmap));
+  };
+  for (int corner = 0; corner < mesh.corners_num; ++corner) {
+    if (!valid_grid(base[corner], true)) {
+      return false;
+    }
+  }
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.level != mmd.totlvl || layer.grids_num != mesh.corners_num ||
+        !layer.disps || MEM_allocN_len(layer.disps) < directory_bytes ||
+        (layer.base_deltas &&
+         (layer.base_verts_num != mesh.verts_num ||
+          MEM_allocN_len(layer.base_deltas) < size_t(mesh.verts_num) * sizeof(float[3])))) {
+      return false;
+    }
+    for (int corner = 0; corner < mesh.corners_num; ++corner) {
+      if (!valid_grid(layer.disps[corner], false)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /* Stage only newly initialized uniform Face Sets. Existing dense masters
  * are validated once and promoted grid-by-grid at successful publication,
  * avoiding an extra complete high-resolution copy. All callers execute on
@@ -1221,6 +1271,11 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
+  if (!multires_subdivide_source_storage_valid(*mmd, *mesh)) {
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Cannot subdivide: invalid allocated Sculpt Layer or base extent");
+    return;
+  }
   if (!prepare_face_sets()) {
     return;
   }
@@ -1237,13 +1292,10 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
-  /* V4.5c sparse subdivision safety.
-   *
-   * Sparse Sculpt Layer grids use nullptr as an implicit all-zero payload.
-   * The legacy subdivision pipeline is global, so materialize only existing
-   * positive-level layer grids here. A level-zero layer legitimately has no
-   * grid payload yet: its base_deltas are carried by the cage and the null
-   * high-resolution contribution must remain equivalent to zero. */
+  /* Do not materialize live zero grids before staging. The legacy global
+   * solver still evaluates every unit-layer surface, including contributions
+   * propagated across grid boundaries. Its previous +0.0f operation for
+   * absent grids is reproduced in detached scratch (signed-zero parity). */
   const char *sparse_env = BLI_getenv("BLENDER_SCULPT_EMPTY_LAYER_SUBDIVIDE");
   const bool keep_empty = sparse_env != nullptr && sparse_env[0] == '1' && sparse_env[1] == '\0';
   std::vector<MultiresSculptLayer *> empty_layers;
@@ -1251,21 +1303,6 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (keep_empty && multires_layer_can_keep_empty_subdivide(layer)) {
       empty_layers.push_back(&layer);
       continue;
-    }
-    if (layer.level <= 0) {
-      continue;
-    }
-    if (!layer.disps || layer.grids_num <= 0) {
-      BKE_modifier_set_error(
-          object, &mmd->modifier, "Cannot subdivide: invalid sparse Sculpt Layer descriptors");
-      return;
-    }
-    for (int corner = 0; corner < layer.grids_num; corner++) {
-      if (bke::multires_layers::grid_ensure(layer, corner) == nullptr) {
-        BKE_modifier_set_error(
-            object, &mmd->modifier, "Cannot subdivide: failed to materialize Sculpt Layer grid");
-        return;
-      }
     }
   }
 
@@ -1279,7 +1316,8 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (!valid) {
       break;
     }
-    Mesh *surface = multires_subdivide_layer_surface(object, *mmd, &layer, top_level, mode);
+    Mesh *surface = multires_subdivide_layer_surface(
+        object, *mmd, &layer, top_level, mode, nullptr, {}, true);
     surfaces.emplace_back(&layer, surface);
     valid = surface != nullptr;
   }
@@ -1292,10 +1330,11 @@ void multiresModifier_subdivide_to_level(Object *object,
     MDisps *grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
         &surface->corner_data, CD_MDISPS, surface->corners_num));
     valid = multires_stage_subdivided_layer(
-        *layer, base_grids, grids, mesh->corners_num, top_level);
+        *layer, base_grids, grids, mesh->corners_num, top_level, true);
   }
   valid = valid && multires_force_sculpt_rebuild(object);
   if (valid) {
+    mesh->runtime->multires_master_writes.before_layout_change();
     for (MultiresSculptLayer *layer : empty_layers) {
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       multires_publish_empty_subdivided_layer(*layer, top_level);
@@ -1307,6 +1346,7 @@ void multiresModifier_subdivide_to_level(Object *object,
     for (const auto &[layer, surface] : surfaces) {
       MDisps *grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
           &surface->corner_data, CD_MDISPS, surface->corners_num));
+      bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       multires_publish_subdivided_layer(*layer, grids, top_level);
     }
     MDisps *destination = static_cast<MDisps *>(

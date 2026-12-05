@@ -95,6 +95,10 @@ jobs:
         run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_immutable_page_store_test.cc -o /tmp/immutable_pages
           /tmp/immutable_pages
+      - name: Sparse subdivision legacy signed-zero scratch parity
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel/intern doc/sculpt_extended/tests/t1539_sparse_subdivision_scratch_test.cc -o /tmp/sparse_subdivision_scratch
+          /tmp/sparse_subdivision_scratch
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication

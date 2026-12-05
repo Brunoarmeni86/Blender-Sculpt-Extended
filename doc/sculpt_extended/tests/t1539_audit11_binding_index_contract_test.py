@@ -157,4 +157,15 @@ class Contract(unittest.TestCase):
         self.assertNotIn("faceset_resample_up(*mmd",body)
         self.assertLess(body.rindex("if (!prepare_face_sets())"),
                         body.index("multires_subdivide_compact_layers(object"))
+    def test_native_subdivision_no_live_materialization(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("void multiresModifier_subdivide_to_level(",1)[1]
+        self.assertNotIn("grid_ensure(layer, corner)",body)
+        self.assertIn("mode, nullptr, {}, true",body)
+        self.assertIn("*layer, base_grids, grids, mesh->corners_num, top_level, true",body)
+        self.assertLess(body.index("multires_subdivide_source_storage_valid(*mmd, *mesh)"),
+                        body.index("multires_subdivide_compact_layers(object"))
+        self.assertIn("else if (layer && legacy_zero_add)",src)
+        self.assertIn("prepare_grid(grids[corner], layer_grid, legacy_zero_add)",src)
+        self.assertIn("before_layout_change()",body)
 if __name__ == "__main__": unittest.main()
