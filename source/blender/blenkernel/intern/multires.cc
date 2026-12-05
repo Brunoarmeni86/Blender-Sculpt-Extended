@@ -5785,6 +5785,9 @@ bool multires_flush_mask_brush_updates(Object &object)
     if (!passed) { return false; }
   }
   mp::WriterScope writer(diagnostic, stamp);
+  const bool ticket_probe = bke::multires_owner::mask_publication_ticket_probe_enabled();
+  auto &master_writes = mesh.runtime->multires_master_writes;
+  const uint64_t before_mask_write = ticket_probe ? master_writes.grid_mask.read() : 0;
   const bool ok = multires_flush_mask_updates_impl(ccg, mesh,
       ss->multires_modifier->totlvl, subset, true, stamp.payload ? &writer : nullptr);
   if (requested) {
@@ -5799,6 +5802,13 @@ bool multires_flush_mask_brush_updates(Object &object)
     std::fflush(stdout);
   }
   if (!ok) { return false; }
+  if (ticket_probe && ccg.level == original_mmd->totlvl) {
+    const uint64_t after = master_writes.grid_mask.read();
+    const bool published = master_writes.mask_publication_ticket.publish(before_mask_write, after);
+    std::printf("[AUDIT17_MASK_TICKET] event=COMMIT observed=%llu accepted=%d authority=0\n",
+                static_cast<unsigned long long>(after), int(published));
+    std::fflush(stdout);
+  }
   /* A10 storage lineage: successful master publication, not a proof of
    * evaluated-copy synchronization. No additional payload read or write. */
   const char *mask_fixture = BLI_getenv("T1539_AUDIT11_FIXTURE");
