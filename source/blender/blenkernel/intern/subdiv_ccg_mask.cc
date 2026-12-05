@@ -210,9 +210,10 @@ static void mask_input_trace_audit17(const Mesh &mesh, const GridPaintMask *grid
       samples += area;
     }
   }
-  std::printf("[AUDIT17_MASK_INPUT] status=%s mesh=%p corners=%d grids=%d "
+  std::printf("[AUDIT17_MASK_INPUT] status=%s mesh=%p storage=%p corners=%d grids=%d "
               "samples=%lld zero=%lld half=%lld other=%lld hash=%llu authority=0\n",
-              status, static_cast<const void *>(&mesh), mesh.corners_num, materialized,
+              status, static_cast<const void *>(&mesh), static_cast<const void *>(grids),
+              mesh.corners_num, materialized,
               static_cast<long long>(samples), static_cast<long long>(zeros),
               static_cast<long long>(halves), static_cast<long long>(other),
               static_cast<unsigned long long>(hash));
