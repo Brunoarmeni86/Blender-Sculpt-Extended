@@ -11,7 +11,8 @@ import unittest
 
 MODES={"BASE_CAT":"CATMULL_CLARK","BASE_LINEAR":"LINEAR","BASE_SIMPLE":"SIMPLE",
        "BASE_L4":"CATMULL_CLARK","LAYER_LEGACY":"CATMULL_CLARK",
-       "LAYER_COMPACT":"CATMULL_CLARK","L0_REFUSE":"CATMULL_CLARK",
+       "LAYER_COMPACT":"CATMULL_CLARK","LAYER_COMPACT_EMPTY_EXPERIMENT":"CATMULL_CLARK",
+       "L0_REFUSE":"CATMULL_CLARK",
        "L0_LAYER_REFUSE":"CATMULL_CLARK","UNDO":"CATMULL_CLARK",
        "POSITIVE_REFUSE":"CATMULL_CLARK","REOPEN":"CATMULL_CLARK"}
 FIELDS=("native_hash","native_words","cage_hash","metadata_hash","mask_base_hash",
@@ -98,7 +99,8 @@ def run(args):
         d.mkdir()
         flags=dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE=case,BSE_F2G_MODE=mode,
                    BSE_F2G_HEAD=head,BSE_F2G_BINARY_SHA=binary,
-                   BLENDER_SCULPT_SUBDIVIDE_COMPACT="1" if case=="LAYER_COMPACT" else "0",
+                   BLENDER_SCULPT_SUBDIVIDE_COMPACT="1" if case.startswith("LAYER_COMPACT") else "0",
+                   BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT="1" if case=="LAYER_COMPACT_EMPTY_EXPERIMENT" else "0",
                    BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="1" if case.endswith("REFUSE") else "0")
         cmd=[str(exe),"--factory-startup","--disable-autoexec"]
         input_file=None
@@ -127,20 +129,25 @@ def run(args):
                 expected=reports["BASE_CAT"]["fingerprints"][source_label]
                 require(not parity(expected,reports[case]["fingerprints"]["before"]),
                         "Fresh-process fingerprint differs from saved source")
-            if case=="LAYER_COMPACT" and reports.get("LAYER_LEGACY",{}).get("result")=="PASS_NATIVE":
+            if case.startswith("LAYER_COMPACT") and reports.get("LAYER_LEGACY",{}).get("result")=="PASS_NATIVE":
                 old=reports["LAYER_LEGACY"]["fingerprints"]
                 new=reports[case]["fingerprints"]
                 # Allocation identity and route-specific metadata are not assumed equal.
                 fields=("surface_hash","mask_master_hash","visibility_master_hash","top","layers")
                 diff={label:[k for k in fields if old[label][k]!=new[label][k]] for label in old}
-                require(not any(diff.values()),"Compact/legacy parity mismatch: "+str(diff))
+                reports[case]["legacy_diff"]=diff
+                if case=="LAYER_COMPACT_EMPTY_EXPERIMENT":
+                    reports[case]["result"]="OBSERVED_EXPERIMENT"
+                else:
+                    require(not any(diff.values()),"Compact/legacy parity mismatch: "+str(diff))
         except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired) as exc:
             statuses.setdefault(case,"TIMEOUT" if isinstance(exc,subprocess.TimeoutExpired) else "ERROR")
             reports[case]=dict(result="FAIL_OR_INCOMPLETE",error=str(exc),partial=reports.get(case))
         dump(out/"process_status.json",statuses)
         dump(out/"AUDIT14_F2G_VALIDATION.json",dict(cases=reports,production_authority=False))
         print("AUDIT14 F2G",case,reports[case]["result"],flush=True)
-    passed=all(reports[k]["result"].startswith("PASS_") for k in MODES)
+    passed=all(reports[k]["result"].startswith("PASS_") for k in MODES
+               if k!="LAYER_COMPACT_EMPTY_EXPERIMENT")
     report=dict(result="PASS_DIAGNOSTIC" if passed else "REVIEW_REQUIRED",cases=reports,
                 production_authority=False,
                 not_tested=["direct multi-level C++ call","independent finer Mask setup",
@@ -165,7 +172,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fingerprints("[MULTIRES_BASE_AUDIT] "+json.dumps(row))
     def test_matrix(self):
-        self.assertEqual(len(MODES),11)
+        self.assertEqual(len(MODES),12)
         self.assertEqual({MODES[k] for k in ("BASE_CAT","BASE_LINEAR","BASE_SIMPLE")},
                          {"CATMULL_CLARK","LINEAR","SIMPLE"})
 
