@@ -26,7 +26,9 @@ def check(header, subdiv, layers):
                   "candidate.topology_refiner = subdiv->topology_refiner;",
                   "candidate.evaluator = subdiv->shape_key_spare_evaluator;",
                   "subdiv->shape_key_spare_evaluator = nullptr;",
-                  "eval_begin_from_mesh(", "delete candidate.evaluator;",
+                  "const auto release_candidate_evaluator = [&]() { delete candidate.evaluator; };",
+                  "BLI_SCOPED_DEFER(release_candidate_evaluator);",
+                  "eval_begin_from_mesh(",
                   "subdiv->evaluator = candidate.evaluator;",
                   "candidate.evaluator = nullptr;",
                   "BKE_subdiv_ccg_evaluate_faces_existing(", "published = true;")
@@ -49,6 +51,8 @@ class Contract(unittest.TestCase):
             (self.hh, self.sub, self.layers.replace("subdiv->shape_key_spare_evaluator = previous_evaluator;", "")),
             (self.hh, self.sub, self.layers.replace("subdiv->shape_key_spare_evaluator == previous_evaluator", "false")),
             (self.hh, self.sub, self.layers.replace("candidate.evaluator = nullptr;", "")),
+            (self.hh, self.sub, self.layers.replace("BLI_SCOPED_DEFER(release_candidate_evaluator);", "")),
+            (self.hh, self.sub, self.layers.replace("delete candidate.evaluator;", "")),
         ]
         for case in cases:
             with self.assertRaises((AssertionError, IndexError)):

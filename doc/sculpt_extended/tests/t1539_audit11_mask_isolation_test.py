@@ -88,6 +88,17 @@ class Contract(unittest.TestCase):
         self.assertIn("area * count > 1048576",trace)
         self.assertEqual(reshape.count('"delta", "layer", grids, mesh->corners_num, top_level'),2)
 
+    def test_l0_reference_failed_refinement_invalidates_cache(self):
+        ref=body(self.layers,"l0_reference_prepare")
+        self.assertIn("entry.snapshot_valid &&",ref)
+        self.assertLess(ref.index("entry.snapshot_valid = false;"),
+                        ref.index("eval_begin_from_mesh("))
+        self.assertLess(ref.index("BLI_SCOPED_DEFER(discard_failed_values);"),
+                        ref.index("eval_begin_from_mesh("))
+        self.assertLess(ref.index("eval_begin_from_mesh("),
+                        ref.index("entry.snapshot_valid = true;"))
+        self.assertIn("delete entry.values.evaluator;",ref)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(

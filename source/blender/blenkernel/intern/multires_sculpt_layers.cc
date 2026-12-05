@@ -99,6 +99,7 @@ struct SmoothL0Reference {
   Array<float3> coarse_snapshot;
   float strength = 0.0f;
   bool has_values = false;
+  bool snapshot_valid = false;
   ~SmoothL0Reference()
   {
 #ifdef WITH_OPENSUBDIV
@@ -158,7 +159,7 @@ static bool l0_reference_prepare(const MultiresSculptLayer &layer,
   SmoothL0Reference &entry = *slot;
   static_assert(sizeof(float3) == sizeof(float[3]));
   const size_t bytes = size_t(mesh.verts_num) * sizeof(float3);
-  if (entry.coarse_snapshot.size() == mesh.verts_num &&
+  if (entry.snapshot_valid && entry.coarse_snapshot.size() == mesh.verts_num &&
       entry.strength == layer.strength &&
       std::memcmp(entry.coarse_snapshot.data(), layer.base_deltas, bytes) == 0) {
     r_reference = entry.has_values ? &entry : nullptr;
@@ -176,6 +177,21 @@ static bool l0_reference_prepare(const MultiresSculptLayer &layer,
     nonzero |= weighted[i] != float3(0.0f);
   }
   profile.mark("COARSE_VALUES");
+  /* Refinement mutates numeric buffers in place. Invalidate the previous
+   * witness first, so an exception cannot make an old key a false cache hit.
+   * Allocate the next snapshot before touching those buffers. */
+  entry.snapshot_valid = false;
+  entry.has_values = false;
+  const auto discard_failed_values = [&]() {
+    if (!entry.snapshot_valid) {
+      delete entry.values.evaluator;
+      entry.values.evaluator = nullptr;
+    }
+  };
+  BLI_SCOPED_DEFER(discard_failed_values);
+  if (entry.coarse_snapshot.size() != mesh.verts_num) {
+    entry.coarse_snapshot.reinitialize(mesh.verts_num);
+  }
   if (nonzero) {
     /* Reuse the existing live topology. This evaluator has independent numeric
      * buffers, so no positions, native displacement, masks or UVs are overwritten. */
@@ -186,10 +202,10 @@ static bool l0_reference_prepare(const MultiresSculptLayer &layer,
     }
     profile.mark("REFINE_CHANGED_VALUES");
   }
-  entry.coarse_snapshot.reinitialize(mesh.verts_num);
   std::memcpy(entry.coarse_snapshot.data(), layer.base_deltas, bytes);
   entry.strength = layer.strength;
   entry.has_values = nonzero;
+  entry.snapshot_valid = true;
   r_reference = nonzero ? &entry : nullptr;
   return true;
 #endif
@@ -198,6 +214,12 @@ bool smooth_l0_reference_prepare(const MultiresSculptLayer &layer,
                                  const Mesh &mesh, SubdivCCG &ccg,
                                  const SmoothL0Reference *&r_reference)
 {
+  if (layer.base_deltas &&
+      (layer.base_verts_num != mesh.verts_num || mesh.verts_num < 0 ||
+       MEM_allocN_len(layer.base_deltas) < size_t(mesh.verts_num) * sizeof(float[3]))) {
+    r_reference = nullptr;
+    return false;
+  }
   return l0_reference_prepare(layer, mesh, ccg, r_reference, false);
 }
 bool detail_l0_reference_prepare(const MultiresModifierData &mmd,
@@ -209,7 +231,9 @@ bool detail_l0_reference_prepare(const MultiresModifierData &mmd,
   Array<float3> sum;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (&layer == &active || !is_effective(layer) || !layer.base_deltas) { continue; }
-    if (layer.base_verts_num != mesh.verts_num || !std::isfinite(layer.strength)) {
+    if (layer.base_verts_num != mesh.verts_num || mesh.verts_num < 0 ||
+        !std::isfinite(layer.strength) ||
+        MEM_allocN_len(layer.base_deltas) < size_t(mesh.verts_num) * sizeof(float[3])) {
       return false;
     }
     if (sum.is_empty()) { sum.reinitialize(mesh.verts_num); sum.fill(float3(0)); }

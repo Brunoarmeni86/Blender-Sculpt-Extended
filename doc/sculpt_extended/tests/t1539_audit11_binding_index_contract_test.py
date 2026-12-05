@@ -64,6 +64,11 @@ class Contract(unittest.TestCase):
         prepare=src.split("static bool prepare_mask_restore_view(",1)[1].split(
             "static bool restore_mask_master_step(",1)[0]
         self.assertIn("!master_seen.add(grid)",prepare)
+        self.assertIn("MEM_allocN_len(master_grids)",prepare)
+        self.assertIn("MEM_allocN_len(stored.data)",prepare)
+        self.assertIn("BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17",prepare)
+        refusal=src.split("if (!prepare_mask_restore_view(C, depsgraph, object, step_data))",1)[1].split("SculptSession &ss",1)[0]
+        self.assertIn("step_data.position_restore_rejected = true;",refusal)
         self.assertIn("if (!had_storage) {\n      BKE_sculpt_mask_layers_ensure",prepare)
         body=src.split("static void restore_mask_master(",1)[1].split("static void restore_mask_mesh(",1)[0]
         self.assertLess(body.index("resample_mask_undo_original("),body.index("MEM_SAFE_DELETE(grid.data)"))

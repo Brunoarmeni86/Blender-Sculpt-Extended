@@ -363,7 +363,8 @@ struct StepData {
    * first undo node is pushed.
    */
   Type type = Type::None;
-  /* Transient decode outcome for the staged Position writers. */
+  /* Transient decode outcome for Position and pre-swap Mask refusals.
+   * Keep the existing field name for the shared Undo cursor contract. */
   bool position_restore_rejected = false;
   std::unique_ptr<ColorMasterSnapshotV04> color_master_v04;
   std::unique_ptr<FaceSetsL0MasterSnapshot> facesets_l0_master;
@@ -3335,6 +3336,10 @@ static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
       CustomData_get_layer(&master_mesh.corner_data, CD_GRID_PAINT_MASK));
   const auto *master_mmd = reinterpret_cast<const MultiresModifierData *>(
       BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  if (master_grids &&
+      MEM_allocN_len(master_grids) < size_t(master_mesh.corners_num) * sizeof(GridPaintMask)) {
+    return false;
+  }
   Set<int> master_seen;
   for (const auto &node : step.nodes) {
     if (node->mask_master_side == 0) {
@@ -3357,7 +3362,22 @@ static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
            (master_grids[grid].level < 1 || master_grids[grid].level > 13))) {
         return false;
       }
+      if (master_grids && master_grids[grid].data) {
+        const auto &stored = master_grids[grid];
+        const int64_t side = bke::subdiv::grid_size_from_level(stored.level);
+        if (MEM_allocN_len(stored.data) < size_t(side * side) * sizeof(float)) {
+          return false;
+        }
+      }
     }
+  }
+  /* A deliberately refused fixture must not advance the Undo cursor.
+   * This gate precedes every Mask sample exchange. */
+  const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17");
+  if (fixture && std::strcmp(fixture, "1") == 0 &&
+      reject && std::strcmp(reject, "1") == 0) {
+    return false;
   }
   if (!step.grids.grids_num) {
     return object.runtime->sculpt_session != nullptr;
@@ -3535,6 +3555,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     if (!prepare_mask_restore_view(C, depsgraph, object, step_data)) {
       std::fprintf(stderr, "[AUDIT12_MASK_RESTORE] refused invalid view or payload before swap\n");
       std::fflush(stderr);
+      step_data.position_restore_rejected = true;
       return;
     }
   }
