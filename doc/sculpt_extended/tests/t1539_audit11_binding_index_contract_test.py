@@ -207,11 +207,26 @@ class Contract(unittest.TestCase):
         body=src.split("ReshapeGridElement multires_reshape_grid_element_for_grid_coord(",1)[1].split(
             "ReshapeGridElement multires_reshape_grid_element_for_ptex_coord(",1)[0]
         self.assertIn("!reshape_context->preserve_paint_mask",body)
-        self.assertIn("grid_paint_mask->data && grid_paint_mask->level >= reshape_context->top.level",body)
+        self.assertIn("grid_paint_mask->data && grid_paint_mask->level == reshape_context->top.level",body)
         self.assertIn("mask_sample_index(",body)
         self.assertNotIn("grid_paint_mask->data[grid_element_index]",body)
         ensure=src.split("void multires_reshape_ensure_grids(",1)[1].split("\n}\n",1)[0]
         self.assertIn("if (!preserve_mask)",ensure)
         ccg=read("intern/multires_reshape_ccg.cc")
         self.assertIn("!reshape_context->preserve_paint_mask && !masks.is_empty()",ccg)
+    def test_fine_mask_independent_publication(self):
+        src=read("intern/multires_reshape.cc")
+        stage=src.split("struct MultiresFineMaskUpdate {",1)[1].split(
+            "bool multiresModifier_reshapeFromCCG(",1)[0]
+        self.assertIn("!has_finer || !ccg.dirty.masks",stage)
+        self.assertIn("MEM_allocN_len(mask.data)",stage)
+        self.assertIn("source.reinitialize(side*side)",stage)
+        self.assertIn("delta.reinitialize(side*side)",stage)
+        self.assertIn("apply_fine_mask_delta(",stage)
+        body=src.split("bool multiresModifier_reshapeFromCCG(",1)[1].split(
+            "void multiresModifier_subdivide(",1)[0]
+        self.assertLess(body.index("fine_masks.prepare("),body.index("multires_reshape_ensure_grids("))
+        self.assertLess(body.index("multires_reshape_object_grids_to_tangent_displacement"),
+                        body.index("fine_masks.publish("))
+        self.assertIn("before_grid_mask_write()",body)
 if __name__ == "__main__": unittest.main()

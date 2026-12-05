@@ -525,9 +525,10 @@ ReshapeGridElement multires_reshape_grid_element_for_grid_coord(
 
   if (!reshape_context->preserve_paint_mask && reshape_context->grid_paint_masks != nullptr) {
     GridPaintMask *grid_paint_mask = &reshape_context->grid_paint_masks[grid_coord->grid_index];
-    /* Use the actual mask lattice, not the geometry's row stride. A writable
-     * lower-resolution mask cannot represent distinct top-level samples. */
-    if (grid_paint_mask->data && grid_paint_mask->level >= reshape_context->top.level) {
+    /* Mixed-resolution masks have their own publication path. Never write
+     * just a subset of a finer lattice through the geometry traversal, and
+     * never alias different geometry samples to a lower-resolution mask. */
+    if (grid_paint_mask->data && grid_paint_mask->level == reshape_context->top.level) {
       const int index = bke::multires_journal::mask_sample_index(
           grid_paint_mask->level, grid_coord->u, grid_coord->v);
       if (index >= 0) {

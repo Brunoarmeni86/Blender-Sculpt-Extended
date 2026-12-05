@@ -11,6 +11,8 @@
 #include "DNA_modifier_types.h"
 
 #include "BKE_customdata.hh"
+#include "BKE_ccg.hh"
+#include "BKE_multires_fine_mask_delta.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh.h"
 #include "BKE_modifier.hh"
@@ -219,6 +221,105 @@ bool multiresModifier_reshapeFromDeformModifier(Depsgraph *depsgraph,
 /** \name Reshape from grids
  * \{ */
 
+/* Fine masks are updated independently of the geometry traversal. Validate
+ * every involved allocation before changing geometry. Two scratch arrays
+ * at the CCG edit level are reused per grid, not a second fine master.
+ * Existing native caller must serialize CCG, Mesh and CustomData writers. */
+struct MultiresFineMaskUpdate {
+  Array<float> source, delta;
+  bool active = false;
+  bool prepare(const MultiresReshapeContext &context, const SubdivCCG &ccg)
+  {
+    if (!context.grid_paint_masks) {
+      return true;
+    }
+    if (context.num_grids <= 0 ||
+        MEM_allocN_len(context.grid_paint_masks) <
+            size_t(context.num_grids) * sizeof(GridPaintMask)) {
+      return false;
+    }
+    bool has_finer = false;
+    for (int g=0;g<context.num_grids;++g) {
+      const auto &mask=context.grid_paint_masks[g];
+      if (!mask.data) {
+        continue;
+      }
+      if (mask.level<1 || mask.level>13) {
+        return false;
+      }
+      const int side=bke::subdiv::grid_size_from_level(mask.level);
+      if (MEM_allocN_len(mask.data)<size_t(side)*side*sizeof(float)) {
+        return false;
+      }
+      has_finer|=mask.level>context.top.level;
+    }
+    if (!has_finer || !ccg.dirty.masks) {
+      return true;
+    }
+    const int side=context.reshape.grid_size;
+    if (context.reshape.level<1 || context.reshape.level>context.top.level ||
+        context.reshape.level!=ccg.level || context.num_grids!=ccg.grids_num ||
+        side!=bke::subdiv::grid_size_from_level(ccg.level) ||
+        ccg.masks.size()!=int64_t(context.num_grids)*side*side) {
+      return false;
+    }
+    const CCGKey key=BKE_subdiv_ccg_key(ccg,context.reshape.level);
+    for (int g=0;g<context.num_grids;++g) {
+      const auto &mask=context.grid_paint_masks[g];
+      if (!mask.data || mask.level<=context.top.level) {
+        continue;
+      }
+      const int fine_side=bke::subdiv::grid_size_from_level(mask.level);
+      const int stride=(fine_side-1)/(side-1);
+      bool changed=false;
+      for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+        const int vert=bke::ccg::grid_xy_to_vert(key,g,x,y);
+        const float value=ccg.masks[vert];
+        const float old=mask.data[y*stride*fine_side+x*stride];
+        if (!std::isfinite(value) || value<0.0f || value>1.0f ||
+            !std::isfinite(old) || old<0.0f || old>1.0f) {
+          return false;
+        }
+        changed|=old!=value;
+      }
+      if (changed) {
+        for (int i=0;i<fine_side*fine_side;++i) {
+          const float value=mask.data[i];
+          if (!std::isfinite(value) || value<0.0f || value>1.0f) {
+            return false;
+          }
+        }
+        active=true;
+      }
+    }
+    if (active) {
+      source.reinitialize(side*side);
+      delta.reinitialize(side*side);
+    }
+    return true;
+  }
+  void publish(const MultiresReshapeContext &context,const SubdivCCG &ccg)
+  {
+    if (!active) {
+      return;
+    }
+    const int side=context.reshape.grid_size;
+    const CCGKey key=BKE_subdiv_ccg_key(ccg,context.reshape.level);
+    for (int g=0;g<context.num_grids;++g) {
+      auto &mask=context.grid_paint_masks[g];
+      if (!mask.data || mask.level<=context.top.level) {
+        continue;
+      }
+      for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+        source[y*side+x]=ccg.masks[bke::ccg::grid_xy_to_vert(key,g,x,y)];
+      }
+      bke::multires_journal::apply_fine_mask_delta(
+          mask.data,bke::subdiv::grid_size_from_level(mask.level),
+          source.data(),side,delta.data());
+    }
+  }
+};
+
 bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg)
 {
   if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
@@ -253,6 +354,14 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   }
 
   t15_trace.mark("mask_preservation_check");
+  MultiresFineMaskUpdate fine_masks;
+  if (!fine_masks.prepare(reshape_context,*subdiv_ccg)) {
+    multires_reshape_context_free(&reshape_context);
+    return false;
+  }
+  if (reshape_context.grid_paint_masks && !reshape_context.preserve_paint_mask) {
+    coarse_mesh->runtime->multires_master_writes.before_grid_mask_write();
+  }
 
   /* At equal levels, smoothing returns before reading original grids.
    * Avoid their deep copy only under the opt-in policy. Lower-level reshape
@@ -282,6 +391,8 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   t15_trace.mark("smooth_with_details");
   multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
   t15_trace.mark("object_to_tangent");
+  fine_masks.publish(reshape_context,*subdiv_ccg);
+  t15_trace.mark("fine_mask_publication");
   multires_reshape_context_free(&reshape_context);
   t15_trace.mark("free_context");
   return true;
