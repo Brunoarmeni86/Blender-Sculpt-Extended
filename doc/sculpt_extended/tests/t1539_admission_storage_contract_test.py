@@ -77,9 +77,12 @@ def check_borrows(multi, disp):
     if "== &ss.multires_modifier->modifier" in multi or "== &ss->multires_modifier->modifier" in multi:
         raise AssertionError("Dereference of cached modifier before stack membership")
     init = disp.split("static void initialize(Displacement *displacement)", 1)[1].split("static void eval_displacement", 1)[0]
-    require_order(init, "if (!data.borrowed_native_shadow)", "multiresModifier_ensure_external_read(",
+    require_order(init, "if (!data.borrowed_native_shadow)",
+                  "multires_ensure_external_read(const_cast<Mesh *>(data.mesh), data.top_level)",
                   "data.mdisps = static_cast<const MDisps *>",
                   "data.masks = static_cast<const GridPaintMask *>", "data.is_initialized = true;")
+    if "data.mmd" in init:
+        raise AssertionError("External read must use the captured evaluation level, not a retained modifier")
 
 def check_layer_weight_refusal(rna):
     setter = rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
