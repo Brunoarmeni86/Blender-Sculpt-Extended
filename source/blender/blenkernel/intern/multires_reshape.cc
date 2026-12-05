@@ -1500,8 +1500,11 @@ static bool multires_subdivide_initial_staged(Object *object,
    * after the geometry solver and fault gate succeeded. The remaining
    * synchronous publication uses the acquired MDisps allocation, whose
    * data is separate from the CustomData layer directory. */
-  if (staged_binding && !bke::multires_layers::prepare_l0_subdivision_corner_binding(
-                            *mmd, mesh, *staged_binding)) {
+  if (staged_binding && !bke::multires_layers::base_remap_for_l0_subdivision(
+                            *mmd, mesh, [&]() {
+                              return bke::multires_layers::prepare_l0_subdivision_corner_binding(
+                                  *mmd, mesh, *staged_binding);
+                            })) {
     return false;
   }
   for (int corner = 0; corner < mesh.corners_num; ++corner) {
@@ -1607,10 +1610,16 @@ struct MultiresL0SubdivisionLayers {
 
   bool prepare(MultiresModifierData &mmd, const Mesh &mesh, const int target)
   {
-    if (mmd.totlvl != 0 || target < 1 || target > 13 || mesh.corners_num <= 0 ||
-        !bke::multires_layers::compatible(mmd, mesh)) {
+    if (mmd.totlvl != 0 || target < 1 || target > 13 || mesh.corners_num <= 0) {
       return false;
     }
+    for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      if (layer.disps || layer.grids_num != 0 || layer.level != 0 ||
+          !std::isfinite(layer.strength)) {
+        return false;
+      }
+    }
+    /* Cage counts are validated/remapped at the final L0 metadata boundary. */
     level = target;
     corners = mesh.corners_num;
     const int side = bke::subdiv::grid_size_from_level(level);
@@ -1668,8 +1677,7 @@ void multiresModifier_subdivide_to_level(Object *object,
   };
 
   if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty()) {
-    if (!bke::multires_layers::base_remap_after_topology_edit(*mmd, *mesh) ||
-        !bke::multires_layers::commit(*object)) {
+    if (!bke::multires_layers::commit(*object)) {
       BKE_modifier_set_error(object, &mmd->modifier, "Cannot preserve L0 layers during subdivision");
       return;
     }

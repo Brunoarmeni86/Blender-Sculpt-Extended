@@ -542,6 +542,7 @@ class BaseDeltaRemapPlan {
   struct Staged {
     MultiresSculptLayer *layer;
     float (*deltas)[3];
+    int count;
   };
   std::vector<Staged> staged_;
   int count_ = 0;
@@ -568,12 +569,14 @@ class BaseDeltaRemapPlan {
       if (!layer.base_deltas && layer.base_verts_num == 0) {
         continue;
       }
-      if (layer.base_verts_num != old_verts_num) {
+      if (layer.base_verts_num != old_verts_num ||
+          (layer.base_deltas &&
+           MEM_allocN_len(layer.base_deltas) < size_t(old_verts_num) * sizeof(float[3]))) {
         return false;
       }
       float (*deltas)[3] = new_to_old.is_empty() ? nullptr :
           MEM_new_array_zeroed<float[3]>(new_to_old.size(), "remapped sculpt layer cage deltas");
-      staged_.push_back({&layer, deltas});
+      staged_.push_back({&layer, deltas, count_});
       if (!base_math::remap(layer.base_deltas, old_verts_num, new_to_old.data(), count_, deltas)) {
         return false;
       }
@@ -582,17 +585,21 @@ class BaseDeltaRemapPlan {
     return true;
   }
 
+  /* Swapping twice restores the exact original payload pointers and counts.
+   * The plan owns the inactive side until its destructor. */
+  void exchange()
+  {
+    if (ready_) {
+      for (Staged &item : staged_) {
+        std::swap(item.layer->base_deltas, item.deltas);
+        std::swap(item.layer->base_verts_num, item.count);
+      }
+    }
+  }
+
   void publish()
   {
-    if (!ready_) {
-      return;
-    }
-    for (Staged &item : staged_) {
-      MEM_SAFE_DELETE(item.layer->base_deltas);
-      item.layer->base_deltas = item.deltas;
-      item.layer->base_verts_num = count_;
-      item.deltas = nullptr;
-    }
+    exchange();
     ready_ = false;
   }
 };
@@ -699,6 +706,70 @@ bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh)
     ids.finish();
   }
   plan.publish();
+  return true;
+}
+
+bool base_remap_for_l0_subdivision(MultiresModifierData &mmd,
+                                  Mesh &mesh,
+                                  FunctionRef<bool()> prepare_binding)
+{
+  if (mmd.totlvl != 0) {
+    return false;
+  }
+  BaseDeltaRemapPlan plan;
+  bool reindex = false;
+  if (!prepare_base_topology_remap(mmd, mesh, plan, reindex)) {
+    return false;
+  }
+  /* A canonical existing attribute does not require a writable span. */
+  if (reindex) {
+    const auto reader = mesh.attributes().lookup<int>(vertex_id_attribute, AttrDomain::Point);
+    if (reader) {
+      const VArraySpan<int> values(reader.varray);
+      bool canonical = values.size() == mesh.verts_num;
+      for (const int v : values.index_range()) {
+        canonical &= values[v] == v + 1;
+      }
+      reindex = !canonical;
+    }
+  }
+  const bool existed = mesh.attributes().contains(vertex_id_attribute);
+  SpanAttributeWriter<int> ids;
+  if (reindex) {
+    ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+        vertex_id_attribute, AttrDomain::Point);
+    if (!ids || ids.domain != AttrDomain::Point || ids.span.size() != mesh.verts_num) {
+      if (ids) {
+        ids.finish();
+      }
+      if (!existed) {
+        mesh.attributes_for_write().remove(vertex_id_attribute);
+      }
+      return false;
+    }
+  }
+  /* The binding validator needs the remapped cage counts. No evaluator or
+   * depsgraph work occurs inside the callback, only corner-domain attributes.
+   * Point attributes are separate storage and the original values are intact
+   * until after the callback succeeds. */
+  plan.exchange();
+  if (!prepare_binding()) {
+    plan.exchange();
+    if (ids) {
+      ids.finish();
+    }
+    if (reindex && !existed) {
+      mesh.attributes_for_write().remove(vertex_id_attribute);
+    }
+    return false;
+  }
+  if (ids) {
+    for (const int v : ids.span.index_range()) {
+      ids.span[v] = v + 1;
+    }
+    ids.finish();
+  }
+  /* The old cage buffers are released by plan destruction. */
   return true;
 }
 

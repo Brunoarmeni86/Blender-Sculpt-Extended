@@ -227,14 +227,24 @@ def run():
                             snapshot("saved_L2")
                     if CASE=="UNDO":
                         after=row
+                        REPORT["undo_context_before"]=dict(active=obj().name,mode=obj().mode,
+                            top=mod().total_levels,undo_enabled=bpy.context.preferences.edit.use_global_undo,
+                            undo_steps=bpy.context.preferences.edit.undo_steps)
+                        dump()
                         finished(bpy.ops.ed.undo(),"undo subdivision")
+                        REPORT["undo_context_after"]=dict(
+                            active=bpy.context.object.name if bpy.context.object else None,
+                            mode=bpy.context.mode,
+                            objects=[dict(name=o.name,modifiers=[(m.name,m.type) for m in o.modifiers])
+                                     for o in bpy.data.objects])
+                        dump()
                         undo=snapshot("undo")
                         expected=next(s for s in REPORT["steps"] if s["label"]=="L2")
                         require(compare_rna(undo,expected),"Undo RNA/base mismatch")
                         finished(bpy.ops.ed.redo(),"redo subdivision")
                         redo=snapshot("redo")
                         require(compare_rna(redo,after),"Redo RNA/base mismatch")
-                    if CASE=="BASE_CAT":
+                    if CASE in ("BASE_CAT","LAYER_LEGACY","LAYER_COMPACT"):
                         save("final_L3.blend")
                         snapshot("saved_L3")
                     REPORT["result"]="PASS_NATIVE"

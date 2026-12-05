@@ -206,7 +206,26 @@ def run():
             ob=bpy.context.active_object
             require(ob and ob.type=="MESH", "Select an active mesh in fixture")
             if ob.mode!="OBJECT":
-                finished(bpy.ops.object.mode_set(mode="OBJECT"),"fixture object mode")
+                # Fixture admission is a separate native diagnostic, before
+                # any Shape Key creation. Never bypass a refused mode exit.
+                window=bpy.context.window
+                area=next(a for a in window.screen.areas if a.type=="VIEW_3D")
+                region=next(r for r in area.regions if r.type=="WINDOW")
+                admission=dict(active=ob.name,mode_before=ob.mode,context_mode=bpy.context.mode,
+                               source_head=expected)
+                try:
+                    with bpy.context.temp_override(window=window,area=area,region=region):
+                        admission["poll"]=bpy.ops.object.mode_set.poll()
+                        result=bpy.ops.object.mode_set(mode="OBJECT")
+                        admission["operator_result"]=sorted(result)
+                        finished(result,"fixture object mode")
+                        admission["mode_after"]=bpy.context.object.mode
+                except Exception:
+                    admission["error"]=traceback.format_exc()
+                    raise
+                finally:
+                    (out/"fixture_admission.json").write_text(json.dumps(admission,indent=2),
+                                                               encoding="utf-8")
             require(ob.data.users==1, "Fixture must have one mesh user")
             mods=[m for m in ob.modifiers if m.type=="MULTIRES"]
             require(len(mods)==1, "Fixture must have one Multires modifier")

@@ -14,7 +14,9 @@ MODES={"BASE_CAT":"CATMULL_CLARK","BASE_LINEAR":"LINEAR","BASE_SIMPLE":"SIMPLE",
        "LAYER_COMPACT":"CATMULL_CLARK","LAYER_COMPACT_EMPTY_EXPERIMENT":"CATMULL_CLARK",
        "L0_REFUSE":"CATMULL_CLARK",
        "L0_LAYER_REFUSE":"CATMULL_CLARK","UNDO":"CATMULL_CLARK",
-       "POSITIVE_REFUSE":"CATMULL_CLARK","REOPEN":"CATMULL_CLARK"}
+       "POSITIVE_REFUSE":"CATMULL_CLARK",
+       "LAYER_LEGACY_REFUSE":"CATMULL_CLARK","LAYER_COMPACT_REFUSE":"CATMULL_CLARK",
+       "REOPEN":"CATMULL_CLARK"}
 FIELDS=("native_hash","native_words","cage_hash","metadata_hash","mask_base_hash",
         "mask_master_hash","mask_live_hash","visibility_base_hash","visibility_master_hash",
         "sculpt","top","verts","corners","layers","surface_hash")
@@ -64,13 +66,14 @@ def validate_case(folder,case,status,head,binary):
     labels={row["label"] for row in record["steps"] if row["top"]>0}
     require(labels==set(fp),"Native fingerprint coverage mismatch")
     ops=record.get("operations",[])
-    if case=="POSITIVE_REFUSE":
+    if case in ("POSITIVE_REFUSE","LAYER_LEGACY_REFUSE","LAYER_COMPACT_REFUSE"):
         require(not parity(fp["before"],fp["after"]),"Native payload changed on refusal")
     elif case=="UNDO":
         require(not parity(fp["L2"],fp["undo"]),"Native Undo mismatch")
         require(not parity(fp["L3"],fp["redo"]),"Native Redo mismatch")
-    elif case=="BASE_CAT":
-        require(not parity(fp["L2"],fp["saved_L2"]),"L2 save changed native payload")
+    elif case in ("BASE_CAT","LAYER_LEGACY","LAYER_COMPACT"):
+        if case=="BASE_CAT":
+            require(not parity(fp["L2"],fp["saved_L2"]),"L2 save changed native payload")
         require(not parity(fp["L3"],fp["saved_L3"]),"L3 save changed native payload")
     if case.endswith("REFUSE"):
         require(len(ops)==1 and ops[0]["after"]==ops[0]["before"],"Missing refusal")
@@ -104,10 +107,16 @@ def run(args):
                    BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="1" if case.endswith("REFUSE") else "0")
         cmd=[str(exe),"--factory-startup","--disable-autoexec"]
         input_file=None
-        if case in ("POSITIVE_REFUSE","REOPEN"):
+        source_case=None
+        if case in ("POSITIVE_REFUSE","REOPEN","LAYER_LEGACY_REFUSE","LAYER_COMPACT_REFUSE"):
+            source_case=case.removesuffix("_REFUSE") if case.startswith("LAYER_") else "BASE_CAT"
             name="checkpoint_L2.blend" if case=="POSITIVE_REFUSE" else "final_L3.blend"
-            input_file=out/"BASE_CAT"/name
-            if not input_file.is_file() or reports.get("BASE_CAT",{}).get("saved",{}).get(name)!=sha(input_file):
+            input_file=out/source_case/name
+            # A native process may have produced a valid saved fixture even
+            # if its cross-route parity failed. Use only a verified digest.
+            saved_report=reports.get(source_case,{})
+            saved_report=saved_report.get("partial") or saved_report
+            if not input_file.is_file() or saved_report.get("saved",{}).get(name)!=sha(input_file):
                 statuses[case]="DEPENDENCY_FAILED"
                 reports[case]=dict(result="NOT_TESTED",error="Missing verified BASE_CAT fixture")
                 dump(out/"process_status.json",statuses)
@@ -126,15 +135,16 @@ def run(args):
             reports[case]=validate_case(d,case,statuses[case],head,binary)
             if input_file:
                 source_label="saved_L2" if case=="POSITIVE_REFUSE" else "saved_L3"
-                expected=reports["BASE_CAT"]["fingerprints"][source_label]
+                expected=saved_report["fingerprints"][source_label]
                 require(not parity(expected,reports[case]["fingerprints"]["before"]),
                         "Fresh-process fingerprint differs from saved source")
-            if case.startswith("LAYER_COMPACT") and reports.get("LAYER_LEGACY",{}).get("result")=="PASS_NATIVE":
+            if case in ("LAYER_COMPACT","LAYER_COMPACT_EMPTY_EXPERIMENT") and reports.get("LAYER_LEGACY",{}).get("result")=="PASS_NATIVE":
                 old=reports["LAYER_LEGACY"]["fingerprints"]
                 new=reports[case]["fingerprints"]
                 # Allocation identity and route-specific metadata are not assumed equal.
                 fields=("surface_hash","mask_master_hash","visibility_master_hash","top","layers")
-                diff={label:[k for k in fields if old[label][k]!=new[label][k]] for label in old}
+                labels=("L1","L2","L3")
+                diff={label:[k for k in fields if old[label][k]!=new[label][k]] for label in labels}
                 reports[case]["legacy_diff"]=diff
                 if case=="LAYER_COMPACT_EMPTY_EXPERIMENT":
                     reports[case]["result"]="OBSERVED_EXPERIMENT"
@@ -172,7 +182,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fingerprints("[MULTIRES_BASE_AUDIT] "+json.dumps(row))
     def test_matrix(self):
-        self.assertEqual(len(MODES),12)
+        self.assertEqual(len(MODES),14)
         self.assertEqual({MODES[k] for k in ("BASE_CAT","BASE_LINEAR","BASE_SIMPLE")},
                          {"CATMULL_CLARK","LINEAR","SIMPLE"})
 

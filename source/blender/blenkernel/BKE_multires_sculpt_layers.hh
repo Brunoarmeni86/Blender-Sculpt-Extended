@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include "BLI_span.hh"
+#include "BLI_function_ref.hh"
 #include "BLI_vector.hh"
 #include "BLI_math_vector_types.hh"
 #include "BKE_multires_owner_registry.hh"
@@ -71,6 +72,12 @@ MultiresModifierData *base_modifier(Object &object);
 MultiresSculptLayer *base_recording_layer(Object &object);
 void base_ensure_vertex_ids(Mesh &mesh);
 bool base_remap_after_topology_edit(MultiresModifierData &mmd, Mesh &mesh);
+/** Stage cage remapping and vertex identity; publish only when the synchronous
+ * corner-binding preparation succeeds. Callback must not evaluate the depsgraph,
+ * change point topology or modify the layer list. */
+bool base_remap_for_l0_subdivision(MultiresModifierData &mmd,
+                                  Mesh &mesh,
+                                  FunctionRef<bool()> prepare_binding);
 void initialize_layer_grids(MultiresModifierData &mmd, int level, int corners_num);
 bool base_deltas_ensure(MultiresSculptLayer &layer, int verts_num);
 bool base_deltas_apply(const MultiresModifierData &mmd, MutableSpan<float3> positions);

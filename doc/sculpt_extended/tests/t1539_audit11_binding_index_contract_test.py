@@ -380,4 +380,25 @@ class Contract(unittest.TestCase):
         self.assertIn('multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT")',body)
         self.assertIn("mode, &coarse, regional_grids, true",body)
         self.assertIn("staged.layers.emplace_back(&layer, owned)",body)
+    def test_l0_remap_deferred_and_reversible(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty())",1)[1].split(
+            "if (mmd->sculpt_layers.is_empty())",1)[0]
+        self.assertNotIn("base_remap_after_topology_edit(",body)
+        initial=src.split("/* A fresh Multires owns no displacement yet.",1)[1].split(
+            "/* Stage every changed Face Set descriptor",1)[0]
+        self.assertLess(initial.index("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED"),
+                        initial.index("base_remap_for_l0_subdivision("))
+        self.assertLess(initial.index("base_remap_for_l0_subdivision("),
+                        initial.index("std::swap(destination[corner], new_base[corner])"))
+        layer=read("intern/multires_sculpt_layers.cc")
+        plan=layer.split("class BaseDeltaRemapPlan {",1)[1].split(
+            "static bool prepare_base_topology_remap",1)[0]
+        self.assertIn("std::swap(item.layer->base_deltas, item.deltas)",plan)
+        self.assertIn("std::swap(item.layer->base_verts_num, item.count)",plan)
+        tx=layer.split("bool base_remap_for_l0_subdivision(",1)[1].split(
+            "bool base_deltas_ensure(",1)[0]
+        self.assertEqual(tx.count("plan.exchange()"),2)
+        self.assertLess(tx.index("if (!prepare_binding())"),tx.index("ids.span[v] = v + 1"))
+        self.assertIn("remove(vertex_id_attribute)",tx)
 if __name__ == "__main__": unittest.main()
