@@ -4903,8 +4903,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   const bool legacy_exact = !rc2_visibility && legacy_visibility &&
                             std::strcmp(legacy_visibility, "1") == 0 &&
                             ccg->level == mmd->totlvl;
+  bool visibility_committed = false;
   if (ccg->dirty.hidden && (rc2_visibility || legacy_exact)) {
-    if (changes.topology_changed ||
+    if (changes.topology_changed || ccg->level != mmd->sculptlvl ||
         !bke::facesets_visibility_rc2::publication_input_valid(*mesh, *mmd, *ccg, rc2_visibility))
     {
       return false;
@@ -4929,6 +4930,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       return false;
     }
     ccg->dirty.hidden = false;
+    visibility_committed = true;
     changes.visibility_grids.fill(false);
     changes.visibility_full = false;
     const bool coords_pending = ccg->dirty.coords;
@@ -4990,7 +4992,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
      * of bitwise equivalence after a later rebuild or reload. */
     const char *keep_native = BLI_getenv("BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12");
     bool keep_view = r_local_surface_preserved && keep_native &&
-        std::strcmp(keep_native,"1") == 0 && ccg->dirty.coords &&
+        std::strcmp(keep_native,"1") == 0 && ccg->dirty.coords && !visibility_committed &&
         !ccg->dirty.hidden && !ccg->dirty.masks && !changes.topology_changed &&
         ccg->level >= 1 && ccg->level == mmd->totlvl &&
         ccg->level == mmd->sculptlvl && ccg->subdiv &&
@@ -5706,8 +5708,9 @@ static bool multires_flush_visibility_for_extract_impl(Object &object)
     }
   }
   Mesh &mesh = *id_cast<Mesh *>(object.data);
-  if (!mmd || !bke::facesets_visibility_rc2::publication_input_valid(
-                  mesh, *mmd, ccg, bke::facesets_visibility_rc2::enabled())) {
+  if (!mmd || ccg.level != mmd->sculptlvl ||
+      !bke::facesets_visibility_rc2::publication_input_valid(
+          mesh, *mmd, ccg, bke::facesets_visibility_rc2::enabled())) {
     return false;
   }
   multires_sculpt_changes_sync(*ss, *pbvh, ccg);
