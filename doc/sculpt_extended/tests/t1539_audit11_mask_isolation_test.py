@@ -204,7 +204,7 @@ class Contract(unittest.TestCase):
         runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
         compile(runner,"run_audit17_same_binary.py","exec")
         self.assertIn('choices=range(2,8)',runner)
-        self.assertIn('gate="8f26c6915f9a8f9cfa85f6210ab31ca0996f469b"',runner)
+        self.assertIn('gate="7188ca4e452b5bf912a0ce5a916580120a937f9b"',runner)
         self.assertIn('invoke(route+"_REOPEN",reopen_flags,"original.py",saved)',runner)
         self.assertIn('oracle["channels"]==live["channels"]',runner)
         self.assertIn('compared==baseline_extended',runner)
