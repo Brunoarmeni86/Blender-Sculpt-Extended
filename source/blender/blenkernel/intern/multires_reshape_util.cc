@@ -7,6 +7,7 @@
  */
 
 #include "multires_reshape.hh"
+#include "BKE_multires_mask_address.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 
 #include <cstdio>
@@ -522,9 +523,17 @@ ReshapeGridElement multires_reshape_grid_element_for_grid_coord(
         displacement_grid->disps[grid_element_index]);
   }
 
-  if (reshape_context->grid_paint_masks != nullptr) {
+  if (!reshape_context->preserve_paint_mask && reshape_context->grid_paint_masks != nullptr) {
     GridPaintMask *grid_paint_mask = &reshape_context->grid_paint_masks[grid_coord->grid_index];
-    grid_element.mask = &grid_paint_mask->data[grid_element_index];
+    /* Use the actual mask lattice, not the geometry's row stride. A writable
+     * lower-resolution mask cannot represent distinct top-level samples. */
+    if (grid_paint_mask->data && grid_paint_mask->level >= reshape_context->top.level) {
+      const int index = bke::multires_journal::mask_sample_index(
+          grid_paint_mask->level, grid_coord->u, grid_coord->v);
+      if (index >= 0) {
+        grid_element.mask = &grid_paint_mask->data[index];
+      }
+    }
   }
 
   return grid_element;
@@ -558,11 +567,11 @@ ReshapeConstGridElement multires_reshape_orig_grid_element_for_grid_coord(
   if (grid_paint_masks != nullptr) {
     const GridPaintMask *paint_mask_grid = &grid_paint_masks[grid_coord->grid_index];
     if (paint_mask_grid->data != nullptr) {
-      const int grid_size = bke::subdiv::grid_size_from_level(paint_mask_grid->level);
-      const int grid_x = lround(grid_coord->u * (grid_size - 1));
-      const int grid_y = lround(grid_coord->v * (grid_size - 1));
-      const int grid_element_index = grid_y * grid_size + grid_x;
-      grid_element.mask = paint_mask_grid->data[grid_element_index];
+      const int index = bke::multires_journal::mask_sample_index(
+          paint_mask_grid->level, grid_coord->u, grid_coord->v);
+      if (index >= 0) {
+        grid_element.mask = paint_mask_grid->data[index];
+      }
     }
   }
 
@@ -666,7 +675,7 @@ static void ensure_mask_grids(Mesh *mesh, const int level)
   const int grid_area = grid_size * grid_size;
   for (int grid_index = 0; grid_index < num_grids; grid_index++) {
     GridPaintMask *grid_paint_mask = &grid_paint_masks[grid_index];
-    if (grid_paint_mask->level >= level) {
+    if (grid_paint_mask->data && grid_paint_mask->level >= level) {
       continue;
     }
     grid_paint_mask->level = level;
@@ -678,10 +687,12 @@ static void ensure_mask_grids(Mesh *mesh, const int level)
   }
 }
 
-void multires_reshape_ensure_grids(Mesh *mesh, const int level)
+void multires_reshape_ensure_grids(Mesh *mesh, const int level, const bool preserve_mask)
 {
   ensure_displacement_grids(mesh, level);
-  ensure_mask_grids(mesh, level);
+  if (!preserve_mask) {
+    ensure_mask_grids(mesh, level);
+  }
 }
 
 /** \} */

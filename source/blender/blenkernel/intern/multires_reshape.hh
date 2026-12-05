@@ -299,7 +299,7 @@ void multires_reshape_evaluate_base_mesh_limit_at_grid(
 /**
  * Make sure custom data is allocated for the given level.
  */
-void multires_reshape_ensure_grids(Mesh *mesh, int level);
+void multires_reshape_ensure_grids(Mesh *mesh, int level, bool preserve_mask = false);
 
 /** \} */
 

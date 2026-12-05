@@ -270,7 +270,8 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
                 skip_originals ? "SKIP_EQUAL_LEVEL" : "COPY",
                 reshape_context.reshape.level, reshape_context.top.level);
   }
-  multires_reshape_ensure_grids(coarse_mesh, reshape_context.top.level);
+  multires_reshape_ensure_grids(
+      coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
   t15_trace.mark("ensure_grids");
   if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg)) {
     multires_reshape_context_free(&reshape_context);

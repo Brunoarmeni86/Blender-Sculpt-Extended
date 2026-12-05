@@ -67,7 +67,8 @@ bool multires_reshape_assign_final_coords_from_ccg(const MultiresReshapeContext 
         /* NOTE: There is a known bug in Undo code that results in first Sculpt step
          * after a Memfile one to never be undone (see #83806). This might be the root cause of
          * this inconsistency. */
-        if (!subdiv_ccg->masks.is_empty() && grid_element.mask != nullptr) {
+        if (!reshape_context->preserve_paint_mask && !masks.is_empty() &&
+            grid_element.mask != nullptr) {
           *grid_element.mask = masks[vert];
         }
       }

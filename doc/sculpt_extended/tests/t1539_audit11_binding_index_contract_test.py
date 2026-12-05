@@ -202,4 +202,16 @@ class Contract(unittest.TestCase):
         self.assertIn("RPT_WARNING",post)
         self.assertIn("iter_other(",post)
         self.assertIn("return OPERATOR_FINISHED",post)
+    def test_reshape_independent_mask_lattice(self):
+        src=read("intern/multires_reshape_util.cc")
+        body=src.split("ReshapeGridElement multires_reshape_grid_element_for_grid_coord(",1)[1].split(
+            "ReshapeGridElement multires_reshape_grid_element_for_ptex_coord(",1)[0]
+        self.assertIn("!reshape_context->preserve_paint_mask",body)
+        self.assertIn("grid_paint_mask->data && grid_paint_mask->level >= reshape_context->top.level",body)
+        self.assertIn("mask_sample_index(",body)
+        self.assertNotIn("grid_paint_mask->data[grid_element_index]",body)
+        ensure=src.split("void multires_reshape_ensure_grids(",1)[1].split("\n}\n",1)[0]
+        self.assertIn("if (!preserve_mask)",ensure)
+        ccg=read("intern/multires_reshape_ccg.cc")
+        self.assertIn("!reshape_context->preserve_paint_mask && !masks.is_empty()",ccg)
 if __name__ == "__main__": unittest.main()
