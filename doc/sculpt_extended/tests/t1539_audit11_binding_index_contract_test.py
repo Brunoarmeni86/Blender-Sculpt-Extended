@@ -201,6 +201,28 @@ class Contract(unittest.TestCase):
         self.assertLess(optimized.index("!finite(state.mapped_deltas[i])"),optimized.index("if (!effective_delta(delta))"))
         self.assertLess(optimized.index("!finite(sample.position + delta)"),optimized.index("apply_translations("))
 
+    def test_detached_subdivision_evaluator_failure_unwinds_before_publication(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("static Mesh *multires_subdivide_layer_surface(",1)[1]
+        failed=body.split("if (smooth_failure)",1)[1].split('timer("tangent_conversion"',1)[0]
+        self.assertIn("catch (const std::bad_alloc &)",body)
+        self.assertIn("catch (const std::length_error &)",body)
+        self.assertIn("catch (const MultiresReshapeEvaluatorFailure &)",body)
+        self.assertIn("multires_reshape_context_free(&context)",failed)
+        self.assertIn("BKE_id_free(nullptr, work)",failed)
+        self.assertIn("return nullptr",failed)
+        smooth=read("intern/multires_reshape_smooth.cc").split("static void reshape_subdiv_create(",1)[1].split("/* Callback",1)[0]
+        self.assertIn("std::unique_ptr<bke::subdiv::Subdiv",smooth)
+        self.assertIn("!bke::subdiv::eval_begin",smooth)
+        self.assertLess(smooth.index("!bke::subdiv::eval_begin"),smooth.index("reshape_subdiv.release()"))
+        self.assertIn("BLENDER_SCULPT_SUBDIVIDE_FAIL_EVALUATOR_ALLOC",smooth)
+        osd=Path("intern/opensubdiv/internal/evaluator/evaluator_impl.cc").read_text()
+        self.assertIn("StencilOwner vertex_owner",osd)
+        self.assertIn("std::vector<StencilOwner> face_varying_owners",osd)
+        self.assertIn("std::unique_ptr<const PatchTable> patch_owner",osd)
+        self.assertLess(osd.index("evaluator->eval_output = new blender::opensubdiv::EvalOutputAPI"),
+                        osd.index("eval_output.release()"))
+
     def test_subdivision_parallel_finite_output_precedes_publication(self):
         src=read("intern/multires_reshape.cc")
         helper=src.split("static bool multires_subdivide_finite_base_output(",1)[1].split(

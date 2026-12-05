@@ -26,6 +26,8 @@
 
 #include <vector>
 #include <string>
+#include <new>
+#include <stdexcept>
 #include <unordered_map>
 #include <cstring>
 #include <algorithm>
@@ -690,14 +692,31 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
   multires_reshape_assign_final_elements_from_orig_mdisps(&context);
   multires_reshape_free_original_grids(&context);
   }
-  {
-  MultiresSubdivisionPhaseTimer timer("smooth_details", profile_role, top_level, source.corners_num);
-  if (ELEM(mode, MultiresSubdivideModeType::Linear, MultiresSubdivideModeType::Simple)) {
-    multires_reshape_smooth_object_grids(&context, mode);
+  context.detached_subdivision_v01 = true;
+  const char *smooth_failure = nullptr;
+  try {
+    MultiresSubdivisionPhaseTimer timer("smooth_details", profile_role, top_level, source.corners_num);
+    if (ELEM(mode, MultiresSubdivideModeType::Linear, MultiresSubdivideModeType::Simple)) {
+      multires_reshape_smooth_object_grids(&context, mode);
+    }
+    else {
+      multires_reshape_smooth_object_grids_with_details(&context);
+    }
   }
-  else {
-    multires_reshape_smooth_object_grids_with_details(&context);
+  catch (const std::bad_alloc &) {
+    smooth_failure = "allocation failed";
   }
+  catch (const std::length_error &) {
+    smooth_failure = "allocation exceeds representable size";
+  }
+  catch (const MultiresReshapeEvaluatorFailure &) {
+    smooth_failure = "evaluator initialization failed";
+  }
+  if (smooth_failure) {
+    std::fprintf(stderr, "[SUBDIVIDE_RECOVERY] phase=smooth_details reason=%s\n", smooth_failure);
+    multires_reshape_context_free(&context);
+    BKE_id_free(nullptr, work);
+    return nullptr;
   }
   {
   MultiresSubdivisionPhaseTimer timer("tangent_conversion", profile_role, top_level, source.corners_num);

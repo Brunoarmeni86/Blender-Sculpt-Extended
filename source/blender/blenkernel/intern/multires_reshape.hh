@@ -35,7 +35,12 @@ struct MultiresSubdivideSmoothCacheV03;
 MultiresSubdivideSmoothCacheV03 *multires_subdivide_smooth_cache_create_v03();
 void multires_subdivide_smooth_cache_free_v03(MultiresSubdivideSmoothCacheV03 *cache);
 
+/* A failed evaluator cannot be used for coordinate/tangent conversion. */
+struct MultiresReshapeEvaluatorFailure {};
+
 struct MultiresReshapeContext {
+  /* Only detached Subdivide owns a scratch Mesh and may inject evaluator failure. */
+  bool detached_subdivision_v01 = false;
   /* Coordinate-only CCG commits preserve the existing fine mask verbatim. */
   bool preserve_paint_mask = false;
   const MultiresSculptLayer *regional_source_layer_v03 = nullptr;

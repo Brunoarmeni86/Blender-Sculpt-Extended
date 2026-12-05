@@ -10,6 +10,7 @@
 #include "multires_stable_detail_transport.hh"
 #include <cstring>
 #include <memory>
+#include <new>
 #include <vector>
 #include <cstdlib>
 
@@ -1087,15 +1088,25 @@ static void reshape_subdiv_create(MultiresReshapeSmoothContext *reshape_smooth_c
   OpenSubdiv_Converter converter;
   converter_init(reshape_smooth_context, &converter);
 
-  bke::subdiv::Subdiv *reshape_subdiv = bke::subdiv::new_from_converter(settings, &converter);
-
-  OpenSubdiv_EvaluatorSettings evaluator_settings = {0};
-  bke::subdiv::eval_begin(
-      reshape_subdiv, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU, nullptr, &evaluator_settings);
-
-  reshape_smooth_context->reshape_subdiv = reshape_subdiv;
-
+  std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> reshape_subdiv(
+      bke::subdiv::new_from_converter(settings, &converter), bke::subdiv::free);
+  /* This converter only borrows geometry; freeUserData is null. */
   bke::subdiv::converter_free(&converter);
+
+  if (reshape_context->detached_subdivision_v01 &&
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_FAIL_EVALUATOR_ALLOC")) {
+    throw std::bad_alloc();
+  }
+  OpenSubdiv_EvaluatorSettings evaluator_settings = {0};
+  if (!reshape_subdiv ||
+      !bke::subdiv::eval_begin(reshape_subdiv.get(),
+                               bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU,
+                               nullptr,
+                               &evaluator_settings)) {
+    throw MultiresReshapeEvaluatorFailure{};
+  }
+  /* A failed evaluator must never be published to the work/cache lease. */
+  reshape_smooth_context->reshape_subdiv = reshape_subdiv.release();
 }
 
 /* Callback to provide coarse position for subdivision surface topology at a reshape level. */

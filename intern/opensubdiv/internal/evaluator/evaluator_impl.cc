@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 
 /* MULTIRES_EVALUATOR_TRACE_V01: startup diagnostics, no per-sample timers. */
 namespace blender::opensubdiv::trace_v01 {
@@ -547,23 +548,35 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   StencilTableFactory::Options vertex_stencil_options;
   vertex_stencil_options.generateOffsets = stencil_generate_offsets;
   vertex_stencil_options.generateIntermediateLevels = stencil_generate_intermediate_levels;
-  const StencilTable *vertex_stencils = StencilTableFactory::Create(*refiner,
-                                                                    vertex_stencil_options);
+  using StencilOwner = std::unique_ptr<const StencilTable, decltype(delete_stencil_table)>;
+  StencilOwner vertex_owner(StencilTableFactory::Create(*refiner, vertex_stencil_options),
+                            delete_stencil_table);
+  if (!vertex_owner) {
+    return nullptr;
+  }
+  const StencilTable *vertex_stencils = vertex_owner.get();
   eval_trace.mark("vertex_stencils");
   // Varying stencils.
   //
   // TODO(sergey): Seems currently varying stencils are always required in
   // OpenSubdiv itself.
+  StencilOwner varying_owner(nullptr, delete_stencil_table);
   const StencilTable *varying_stencils = nullptr;
   if (has_varying_data) {
     StencilTableFactory::Options varying_stencil_options;
     varying_stencil_options.generateOffsets = stencil_generate_offsets;
     varying_stencil_options.generateIntermediateLevels = stencil_generate_intermediate_levels;
     varying_stencil_options.interpolationMode = StencilTableFactory::INTERPOLATE_VARYING;
-    varying_stencils = StencilTableFactory::Create(*refiner, varying_stencil_options);
+    varying_owner.reset(StencilTableFactory::Create(*refiner, varying_stencil_options));
+    varying_stencils = varying_owner.get();
+    if (!varying_stencils) {
+      return nullptr;
+    }
   }
   eval_trace.mark("varying_stencils");
   // Face warying stencil.
+  std::vector<StencilOwner> face_varying_owners;
+  face_varying_owners.reserve(num_face_varying_channels);
   std::vector<const StencilTable *> all_face_varying_stencils;
   all_face_varying_stencils.reserve(num_face_varying_channels);
   for (int face_varying_channel = 0; face_varying_channel < num_face_varying_channels;
@@ -574,8 +587,13 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     face_varying_stencil_options.generateIntermediateLevels = stencil_generate_intermediate_levels;
     face_varying_stencil_options.interpolationMode = StencilTableFactory::INTERPOLATE_FACE_VARYING;
     face_varying_stencil_options.fvarChannel = face_varying_channel;
-    all_face_varying_stencils.push_back(
-        StencilTableFactory::Create(*refiner, face_varying_stencil_options));
+    StencilOwner owner(StencilTableFactory::Create(*refiner, face_varying_stencil_options),
+                       delete_stencil_table);
+    if (!owner) {
+      return nullptr;
+    }
+    all_face_varying_stencils.push_back(owner.get());
+    face_varying_owners.push_back(std::move(owner));
   }
   eval_trace.mark("face_varying_stencils");
   // Generate bi-cubic patch table for the limit surface.
@@ -584,7 +602,13 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   patch_options.useInfSharpPatch = use_inf_sharp_patch;
   patch_options.generateFVarTables = has_face_varying_data;
   patch_options.generateFVarLegacyLinearPatches = false;
-  const PatchTable *patch_table = PatchTableFactory::Create(*refiner, patch_options);
+  /* If PatchTableFactory throws, all completed stencil tables are owned
+   * locally and released during unwinding. */
+  std::unique_ptr<const PatchTable> patch_owner(PatchTableFactory::Create(*refiner, patch_options));
+  const PatchTable *patch_table = patch_owner.get();
+  if (!patch_table) {
+    return nullptr;
+  }
   eval_trace.mark("patch_table");
   // Append local points stencils.
   // Point stencils.
@@ -592,11 +616,11 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   if (local_point_stencil_table != nullptr) {
     const StencilTable *table = StencilTableFactory::AppendLocalPointStencilTable(
         *refiner, vertex_stencils, local_point_stencil_table);
-    delete_stencil_table(vertex_stencils);
     if (table == nullptr) {
       return nullptr;
     }
-    vertex_stencils = table;
+    vertex_owner.reset(table);
+    vertex_stencils = vertex_owner.get();
   }
   // Varying stencils.
   if (has_varying_data) {
@@ -605,8 +629,11 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     if (local_point_varying_stencil_table != nullptr) {
       const StencilTable *table = StencilTableFactory::AppendLocalPointStencilTable(
           *refiner, varying_stencils, local_point_varying_stencil_table);
-      delete_stencil_table(varying_stencils);
-      varying_stencils = table;
+      if (!table) {
+        return nullptr;
+      }
+      varying_owner.reset(table);
+      varying_stencils = varying_owner.get();
     }
   }
   for (int face_varying_channel = 0; face_varying_channel < num_face_varying_channels;
@@ -618,13 +645,13 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
         patch_table->GetLocalPointFaceVaryingStencilTable(face_varying_channel),
         face_varying_channel);
     if (table != nullptr) {
-      delete_stencil_table(all_face_varying_stencils[face_varying_channel]);
+      face_varying_owners[face_varying_channel].reset(table);
       all_face_varying_stencils[face_varying_channel] = table;
     }
   }
   eval_trace.mark("append_local_stencils");
   // Create OpenSubdiv's CPU side evaluator.
-  blender::opensubdiv::EvalOutputAPI::EvalOutput *eval_output = nullptr;
+  std::unique_ptr<blender::opensubdiv::EvalOutputAPI::EvalOutput> eval_output;
 
   const bool use_gpu_evaluator = evaluator_type == OPENSUBDIV_EVALUATOR_GPU;
   if (use_gpu_evaluator) {
@@ -634,35 +661,24 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
           evaluator_cache_descr->impl->eval_cache);
     }
 
-    eval_output = new blender::opensubdiv::GpuEvalOutput(vertex_stencils,
-                                                         varying_stencils,
-                                                         all_face_varying_stencils,
-                                                         2,
-                                                         patch_table,
-                                                         evaluator_cache);
+    eval_output = std::make_unique<blender::opensubdiv::GpuEvalOutput>(
+        vertex_stencils, varying_stencils, all_face_varying_stencils, 2, patch_table, evaluator_cache);
   }
   else {
-    eval_output = new blender::opensubdiv::CpuEvalOutput(
+    eval_output = std::make_unique<blender::opensubdiv::CpuEvalOutput>(
         vertex_stencils, varying_stencils, all_face_varying_stencils, 2, patch_table);
   }
 
   eval_trace.mark("backend_buffers");
-  blender::opensubdiv::PatchMap *patch_map = new blender::opensubdiv::PatchMap(*patch_table);
+  auto patch_map = std::make_unique<blender::opensubdiv::PatchMap>(*patch_table);
   eval_trace.mark("patch_map");
-  // Wrap everything we need into an object which we control from our side.
-  OpenSubdiv_Evaluator *evaluator = new OpenSubdiv_Evaluator();
+  auto evaluator = std::make_unique<OpenSubdiv_Evaluator>();
   evaluator->type = evaluator_type;
-
-  evaluator->eval_output = new blender::opensubdiv::EvalOutputAPI(eval_output, patch_map);
-  evaluator->patch_map = patch_map;
-  evaluator->patch_table = patch_table;
-  // TODO(sergey): Look into whether we've got duplicated stencils arrays.
-  delete_stencil_table(vertex_stencils);
-  delete_stencil_table(varying_stencils);
-  for (const StencilTable *table : all_face_varying_stencils) {
-    delete_stencil_table(table);
-  }
-
+  evaluator->eval_output = new blender::opensubdiv::EvalOutputAPI(eval_output.get(), patch_map.get());
+  /* Transfer ownership only after the wrapper allocation has succeeded. */
+  eval_output.release();
+  evaluator->patch_map = patch_map.release();
+  evaluator->patch_table = patch_owner.release();
   eval_trace.mark("wrap_and_cleanup");
-  return evaluator;
+  return evaluator.release();
 }
