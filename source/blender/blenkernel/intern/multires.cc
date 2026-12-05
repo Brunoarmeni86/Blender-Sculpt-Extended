@@ -935,19 +935,17 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
       const double candidate_start = BLI_time_now_seconds();
       /* The complete raw journal list was checked against its bitmap above.
        * Keep the independent full baseline; optimize only the shadow candidate. */
-      const std::vector<int> journal_ids(ccg.sculpt_dirty_position_grids.begin(),
-                                         ccg.sculpt_dirty_position_grids.end());
       const auto candidate = compare_sparse_candidate_indexed(
           sparse, scope, uint64_t(ccg.positions.size()),
           [&](int g) { return ccg.positions.data() + int64_t(g) * scope.area; },
-          journal_ids,
+          ccg.sculpt_dirty_position_grids,
           [&](int g) { return bool(candidates[g]); },
           [&](uint64_t i) { return bool(ccg.sculpt_dirty_position_sample_flags[int64_t(i)]); },
           samples_available);
       const bool parity = match && sparse_candidate_matches(candidate, result);
       std::printf("[T1539_SPARSE_COVERAGE_CANDIDATE] result=%s window=%llu "
                   "captured=%llu changed=%llu missing_grids=%llu missing_pbvh=%llu "
-                  "missing_samples=%llu extra_grids=%llu ms=%.3f authority=0 visited=%llu\n",
+                  "missing_samples=%llu extra_grids=%llu ms=%.3f visited=%llu authority=0\n",
                   parity ? "MATCH" : (candidate.valid && match ? "MISMATCH" : "REFUSED"),
                   static_cast<unsigned long long>(scope.publication),
                   static_cast<unsigned long long>(candidate.captured_grids),

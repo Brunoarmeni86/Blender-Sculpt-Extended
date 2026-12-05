@@ -79,10 +79,10 @@ struct CategoricalRecoveryImage {
  * semantic equivalence alone cannot authorize recovery of representation.
  */
 class CategoricalStorageExchange {
-  CategoricalRecoveryImage candidate_;
+  CategoricalRecoveryImage expected_, candidate_;
   bool ready_=false;
  public:
-  bool prepare(const CategoricalRecoveryImage &original,
+  bool prepare(CategoricalRecoveryImage original,
                CategoricalRecoveryImage candidate,
                const CategoricalRecoveryImage &independent)
   {
@@ -92,22 +92,24 @@ class CategoricalStorageExchange {
         original.storage_version!=candidate.storage_version ||
         (original.domain==RecoveryDomain::Visibility &&
          original.scalar!=candidate.scalar)) return false;
+    expected_=std::move(original);
     candidate_=std::move(candidate);
     ready_=true;
     return true;
   }
 
-  /* The caller retains the independently captured original descriptor/image.
-   * Check exact equality again immediately before swapping ownership.
-   * After success, candidate_ owns the former storage, enabling rollback
-   * without allocation. No generations or native authority are implied. */
-  bool exchange(CategoricalRecoveryImage &live,
-                const CategoricalRecoveryImage &expected)
+  /* Bind the independently captured original at prepare; caller can move
+   * its image rather than duplicate it. Single-use even on refusal. On
+   * success retain the original live allocation for a later coordinated
+   * rollback; no array allocation in the exchange itself. */
+  bool exchange(CategoricalRecoveryImage &live)
   {
-    if (!ready_ || !live.exact(expected)) return false;
+    if (!ready_) return false;
     ready_=false;
+    if (!live.exact(expected_)) return false;
     using std::swap;
     swap(live,candidate_);
+    expected_=CategoricalRecoveryImage{};
     return true;
   }
   const CategoricalRecoveryImage &retained() const { return candidate_; }

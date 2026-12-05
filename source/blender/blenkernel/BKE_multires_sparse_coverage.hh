@@ -137,13 +137,13 @@ SparseCoverageCandidate compare_sparse_candidate(const SparsePrewrite &storage,
  * dirty set. Membership validation of that list is not proof of completeness.
  * Keep independent comparison and original-byte checks. Ascending IDs preserve
  * reduction order. No traversal of the full logical grid count. */
-template<typename ReadGrid, typename Pbvh, typename SampleJournal>
+template<typename ReadGrid, typename JournalIDs, typename Pbvh, typename SampleJournal>
 SparseCoverageCandidate compare_sparse_candidate_indexed(
     const SparsePrewrite &storage,
     const Scope &scope,
     uint64_t live_count,
     const ReadGrid &read,
-    const std::vector<int> &journal_ids,
+    const JournalIDs &journal_ids,
     const Pbvh &pbvh,
     const SampleJournal &sample,
     bool sample_available)
@@ -154,20 +154,21 @@ SparseCoverageCandidate compare_sparse_candidate_indexed(
     refused.assumed.reason=CompareReason::Scope;
     return refused;
   }
+  const size_t journal_count=size_t(journal_ids.size());
   if (live_count!=uint64_t(scope.grids)*uint64_t(scope.area) ||
-      journal_ids.size()>size_t(scope.grids)) {
+      journal_count>size_t(scope.grids)) {
     refused.assumed.reason=CompareReason::Layout;
     return refused;
   }
   /* Bound temporary integer metadata, including both journal copy and union. */
   constexpr size_t limit = SparsePrewrite::metadata_budget / sizeof(int);
-  if (journal_ids.size()>limit/2 ||
-      storage.captured_count()>limit-2*journal_ids.size()) {
+  if (journal_count>limit/2 ||
+      storage.captured_count()>limit-2*journal_count) {
     refused.assumed.reason=CompareReason::Budget;
     return refused;
   }
   try {
-    std::vector<int> journal=journal_ids;
+    std::vector<int> journal(journal_ids.begin(),journal_ids.end());
     std::sort(journal.begin(),journal.end());
     if ((!journal.empty() && (journal.front()<0 || journal.back()>=scope.grids)) ||
         std::adjacent_find(journal.begin(),journal.end())!=journal.end()) {

@@ -57,19 +57,21 @@ int main()
     check(!tx.prepare(original,visibility(1,true,17),visibility(1,true,17)));
     check(tx.prepare(original,target,target));
     auto stale=visibility(0,true,0);
-    check(!tx.exchange(stale,original));
-    check(tx.exchange(live,original) && live.exact(target) && tx.retained().exact(original));
-    check(!tx.exchange(live,target));
+    check(!tx.exchange(stale));
+    check(!tx.exchange(live));  // stale refusal consumes the proposal
+    check(tx.prepare(original,target,target));
+    check(tx.exchange(live) && live.exact(target) && tx.retained().exact(original));
+    check(!tx.exchange(live));
     CategoricalStorageExchange rollback;
     check(rollback.prepare(live,tx.retained(),original));
-    check(rollback.exchange(live,target) && live.exact(original));
+    check(rollback.exchange(live) && live.exact(original));
   }
   {
     auto original=faceset(12,true), target=faceset(12,false), live=original;
     CategoricalStorageExchange tx;
     check(tx.prepare(original,target,target));
     const auto *old_data=live.bytes.data();
-    check(tx.exchange(live,original) && live.exact(target));
+    check(tx.exchange(live) && live.exact(target));
     check(tx.retained().bytes.data()==old_data);
   }
   std::puts("AUDIT13_CATEGORICAL_STORAGE_PASS");
