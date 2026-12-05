@@ -2605,6 +2605,10 @@ void BKE_sculpt_update_object_before_eval(Object *ob_eval)
     /* We free pbvh on changes, except in the middle of drawing a stroke
      * since it can't deal with changing PVBH node organization, we hope
      * topology does not change in the meantime .. weak. */
+    if (pbvh && bke::multires_journal::native_lifetime_probe_enabled()) {
+      std::printf("[AUDIT12_GRAPH_RETIRE] site=SCULPT_BEFORE_EVAL authority=0\n");
+      std::fflush(stdout);
+    }
     BKE_sculptsession_free_pbvh(*ob_orig);
 
     BKE_sculptsession_free_deformMats(ss);

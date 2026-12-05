@@ -144,6 +144,7 @@ def tag_lifetime(log):
     current=None
     retired=0
     ready=0
+    sites={}
     rows={}
     for line in log.splitlines():
         if line.startswith("AUDIT12_PHASE "):
@@ -151,12 +152,17 @@ def tag_lifetime(log):
             if phase=="SETTER_END":
                 current=label
                 retired=ready=0
+                sites={}
             elif phase=="UPDATE_END" and current==label:
-                rows[label]=dict(retired=retired,ready=ready)
+                rows[label]=dict(retired=retired,ready=ready,retirement_requests=sites)
                 current=None
         elif current is not None:
             if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=RETIRE ",line): retired+=1
             if re.match(r"\[AUDIT12_CCG_LIFETIME\] phase=READY ",line): ready+=1
+            site=re.fullmatch(r"\[AUDIT12_GRAPH_RETIRE\] site=(COPY_BACKUP|MESH_DATA_UPDATE|SCULPT_BEFORE_EVAL) authority=0",line)
+            if site:
+                key=site.group(1)
+                sites[key]=sites.get(key,0)+1
     return rows
 
 def validate_tag_routes(root,statuses,baseline):
@@ -378,11 +384,15 @@ class Tests(unittest.TestCase):
         log="\n".join(("AUDIT12_PHASE s1 SETTER_BEGIN",
             "[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=1",
             "AUDIT12_PHASE s1 SETTER_END",
+            "[AUDIT12_GRAPH_RETIRE] site=COPY_BACKUP authority=0",
             "[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=2",
+            "[AUDIT12_GRAPH_RETIRE] site=MESH_DATA_UPDATE authority=0",
+            "[AUDIT12_GRAPH_RETIRE] site=SCULPT_BEFORE_EVAL authority=0",
             "[AUDIT12_CCG_LIFETIME] phase=READY generation=3 level=4 grids=4",
             "AUDIT12_PHASE s1 UPDATE_END","AUDIT12_PHASE s1 FINGERPRINT_BEGIN",
             "[AUDIT12_CCG_LIFETIME] phase=READY generation=4"))
-        self.assertEqual(tag_lifetime(log),{"s1":{"retired":1,"ready":1}})
+        self.assertEqual(tag_lifetime(log),{"s1":{"retired":1,"ready":1,
+            "retirement_requests":{"COPY_BACKUP":1,"MESH_DATA_UPDATE":1,"SCULPT_BEFORE_EVAL":1}}})
         self.assertIsNone(evaluated_key_parity({}))
         n=dict(evaluated_key_schema=1,steps=[dict(target=.5,evaluated_valid=True,evaluated_value=.5)])
         self.assertTrue(evaluated_key_parity(n))

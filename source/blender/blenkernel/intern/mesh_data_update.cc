@@ -6,6 +6,8 @@
  * \ingroup bke
  */
 
+#include <cstdio>
+
 #include "DNA_cloth_types.h"
 #include "DNA_customdata_types.h"
 #include "DNA_key_types.h"
@@ -1159,6 +1161,10 @@ void mesh_data_update(Depsgraph &depsgraph,
     Object *original = DEG_get_original(&ob);
     SculptSession *ss = original && original->runtime ? original->runtime->sculpt_session :
                                                         nullptr;
+    if (ss) {
+      std::printf("[AUDIT12_GRAPH_RETIRE] site=MESH_DATA_UPDATE authority=0\n");
+      std::fflush(stdout);
+    }
     if (ss && ss->multires_mutation_probe.batch_active()) {
       multires_journal::native_batch_record("EVICT_DURING_BATCH", false);
     }

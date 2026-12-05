@@ -10,6 +10,7 @@
 
 #include "intern/eval/deg_eval_runtime_backup_object.h"
 
+#include <cstdio>
 #include <cstring>
 
 #include "DNA_mesh_types.h"
@@ -20,6 +21,7 @@
 #include "BKE_light_linking.h"
 #include "BKE_mesh_types.hh"
 #include "BKE_modifier.hh"
+#include "BKE_multires_lifetime_witness.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 
@@ -101,6 +103,12 @@ void ObjectRuntimeBackup::restore_to_object(Object *object)
       object->data = data_orig;
 
       /* After that, immediately free the invalidated caches. */
+      if (object->type == OB_MESH && sculpt_session &&
+          bke::multires_journal::native_lifetime_probe_enabled()) {
+        /* No dereference of the saved session or evaluated mesh here. */
+        std::printf("[AUDIT12_GRAPH_RETIRE] site=COPY_BACKUP authority=0\n");
+        std::fflush(stdout);
+      }
       BKE_object_free_derived_caches(object);
     }
     else {
