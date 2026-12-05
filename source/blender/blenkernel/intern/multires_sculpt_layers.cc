@@ -5290,7 +5290,11 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   IndexMaskMemory node_memory;
   Vector<int> indexed_nodes;
   const Span<int> inverse = pbvh->grid_to_node_index();
-  bool use_index = !inverse.is_empty() && inverse.size() == ccg->grids_num;
+  /* Honor the explicit benchmark switch; default retains the indexed path.
+   * Snapshot getenv before any later query on MSVC. */
+  const char *index_env = BLI_getenv("BLENDER_SHAPEKEY_PBVH_INDEX");
+  const bool index_enabled = !index_env || index_env[0] != '0';
+  bool use_index = index_enabled && !inverse.is_empty() && inverse.size() == ccg->grids_num;
   if (use_index) {
     for (int grid : dirty_grids) {
       if (grid < 0 || grid >= inverse.size() || inverse[grid] < 0 ||

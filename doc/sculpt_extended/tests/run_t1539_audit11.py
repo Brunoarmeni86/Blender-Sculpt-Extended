@@ -81,6 +81,13 @@ def evidence(case,log):
             "ALL_VERIFY":["local","reuse","numeric","binding","index_verify"]}[case]
     missing=[k for k in wanted if not tokens[k]]
     if case=="GLOBAL" and local: missing.append("unexpected local route")
+    if case in ("LOCAL_BASE","REUSE","NUMERIC","BINDING") and (
+            tokens["index_verify"] or tokens["index_fast"]):
+        missing.append("unexpected indexed route")
+    if case in ("INDEX_VERIFY","ALL_VERIFY") and tokens["index_fast"]:
+        missing.append("unexpected unverified index")
+    if case in ("INDEX_FAST","ALL") and tokens["index_verify"]:
+        missing.append("unexpected verified index")
     return dict(counts=tokens,missing=missing)
 def check_lifetime_trace(path):
     lines=path.read_text(encoding="utf-8").splitlines()
@@ -158,6 +165,7 @@ def validate(root):
                         for k in ("setter_ms","total_ms")) for s in steps),"invalid timings")
             steady=[s for s in steps if s["label"] in ("s3","s4","s5","s6")]
             results[case]=dict(result="PASS_DIAGNOSTIC" if not diff and not coverage["missing"] else
+                "BASELINE_MISMATCH" if "initial" in diff else
                 "MISMATCH" if diff else "NOT_EXERCISED",diff=diff,coverage=coverage,
                 lifetime_records=lifetime_records,
                 median_setter_ms=statistics.median(s["setter_ms"] for s in steady),
@@ -192,6 +200,29 @@ def run(args):
     require(probe.is_file(),"missing native probe")
     out=args.root.resolve()/("T153_AUDIT11_NATIVE_"+time.strftime("%Y%m%d_%H%M%S"))
     out.mkdir(parents=True,exist_ok=False)
+    # Materialize a single factory fixture before any matrix case. Every case
+    # (including GLOBAL) must load the same immutable bytes in a fresh process.
+    if fixture is None:
+        prep=out/"FIXTURE_PREP"
+        prep.mkdir()
+        target=prep/"factory.blend"
+        env={k:v for k,v in os.environ.items() if not k.startswith(("BLENDER_","T153","T13_","T15_"))}
+        env.update(FIXED,T1539_AUDIT11_HEAD=expected,T1539_AUDIT11_BINARY_SHA=binary_sha,
+                   T1539_AUDIT11_INPUT="",T1539_AUDIT11_INPUT_SHA="",
+                   T1539_AUDIT11_LEVEL=str(args.level),T1539_AUDIT11_OUT=str(prep),
+                   T1539_AUDIT11_PREPARE="1",
+                   BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(prep/"native_batch.jsonl"))
+        with (prep/"stdout.log").open("wb") as stdout,(prep/"stderr.log").open("wb") as stderr:
+            done=subprocess.run([str(exe),"--factory-startup","--disable-autoexec",
+                "--python-exit-code","1","--python",str(probe)],
+                env=env,stdout=stdout,stderr=stderr,timeout=args.timeout)
+        require(done.returncode==0 and target.is_file() and target.stat().st_size>0,
+                "factory fixture preparation failed")
+        require((prep/"stdout.log").read_text(encoding="utf-8").count(
+                "AUDIT11_FACTORY_COMPLETE")==1,"missing factory preparation completion")
+        fixture=target.resolve(strict=True)
+        fixture_sha=sha(fixture)
+        check()
     identity=dict(source_head=expected,binary_sha256=binary_sha,fixture_sha256=fixture_sha,
                   level=args.level,executable=str(exe),fixture=str(fixture or ""),production_authority=False)
     dump(out/"identity.json",identity)
@@ -261,6 +292,8 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError): check_lifetime_trace(path)
     def test_routes(self):
         self.assertTrue(evidence("ALL","")["missing"])
+        self.assertIn("unexpected indexed route", evidence("LOCAL_BASE",
+            "[SHAPEKEY_LOCAL]\n[SHAPEKEY_PBVH_INDEX] mode=VERIFY")["missing"])
         self.assertEqual(evidence("GLOBAL","[SHAPEKEY_LOCAL]")["missing"],["unexpected local route"])
         self.assertFalse(evidence("ALL","[SHAPEKEY_LOCAL]\n[SHAPEKEY_OSD] mode=PREPARED_REUSE\n"
             "[OSD_EXACT_CPU] upload=SKIP\n[SHAPEKEY_DISPLACEMENT] mode=REUSE\n"

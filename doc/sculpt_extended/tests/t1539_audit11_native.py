@@ -184,6 +184,17 @@ def run():
             for _ in range(level):
                 finished(bpy.ops.object.multires_subdivide(modifier=m.name),"subdivide")
         m.sculpt_levels=level
+        if os.environ.get("T1539_AUDIT11_PREPARE")=="1":
+            require(not fixture and not ob.data.shape_keys, "Expected fresh factory fixture")
+            target=out/"factory.blend"
+            require(not target.exists(),"Refuse to overwrite factory fixture")
+            bpy.context.view_layer.update()
+            finished(bpy.ops.wm.save_as_mainfile(filepath=str(target),copy=True,
+                                                check_existing=False),"save factory fixture")
+            require(target.is_file() and target.stat().st_size>0,"Factory save missing")
+            print("AUDIT11_FACTORY_COMPLETE",flush=True)
+            bpy.ops.wm.quit_blender()
+            return
         if not ob.data.shape_keys:
             ob.shape_key_add(name="Basis",from_mix=False)
         key=ob.data.shape_keys
