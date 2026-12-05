@@ -410,12 +410,14 @@ static bool multires_subdivide_base_staged(Object *object,
 static bool multires_subdivide_initial_staged(Object *object,
                                               MultiresModifierData *mmd,
                                               int top_level,
-                                              MultiresSubdivideModeType mode);
+                                              MultiresSubdivideModeType mode,
+                                              MultiresModifierData *staged_binding);
 
 static void multiresModifier_subdivide_to_level_base(Object *object,
                                                      MultiresModifierData *mmd,
                                                      const int top_level,
-                                                     const MultiresSubdivideModeType mode)
+                                                     const MultiresSubdivideModeType mode,
+                                                     MultiresModifierData *staged_binding = nullptr)
 {
   if (top_level <= mmd->totlvl) {
     return;
@@ -431,7 +433,7 @@ static void multiresModifier_subdivide_to_level_base(Object *object,
 
   const bool has_mdisps = CustomData_has_layer(&coarse_mesh->corner_data, CD_MDISPS);
   if (!has_mdisps || mmd->totlvl == 0) {
-    if (!multires_subdivide_initial_staged(object, mmd, top_level, mode)) {
+    if (!multires_subdivide_initial_staged(object, mmd, top_level, mode, staged_binding)) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Cannot initialize Multires: invalid or ambiguous base storage");
     }
@@ -1392,7 +1394,8 @@ static bool multires_subdivide_base_staged(Object *object,
 static bool multires_subdivide_initial_staged(Object *object,
                                               MultiresModifierData *mmd,
                                               const int top_level,
-                                              const MultiresSubdivideModeType mode)
+                                              const MultiresSubdivideModeType mode,
+                                              MultiresModifierData *staged_binding)
 {
   Mesh &mesh = *id_cast<Mesh *>(object->data);
   if (mmd->totlvl != 0 || mesh.corners_num <= 0 ||
@@ -1468,28 +1471,41 @@ static bool multires_subdivide_initial_staged(Object *object,
   if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED")) {
     return false;
   }
-  mesh.runtime->multires_master_writes.before_layout_change();
-  if (!old) {
-    /* Share the validated work layer with the owner, then release the
-     * temporary mesh. No full-size copy is needed for normal shared storage. */
-    if (!CustomData_merge(&work->corner_data, &mesh.corner_data, CD_MASK_MDISPS,
-                          mesh.corners_num)) {
-      return false;
-    }
+  /* Acquire scratch and live directories before the L0 corner-ID writer.
+   * If there was no live directory, allocate only empty descriptors and
+   * remove them on refusal. No dense displacement is copied. */
+  auto *new_base = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&work->corner_data, CD_MDISPS, work->corners_num));
+  if (!new_base) {
+    return false;
   }
-  else {
-    auto *destination = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
-    auto *new_base = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&work->corner_data, CD_MDISPS, work->corners_num));
-    if (!destination || !new_base) {
-      return false;
+  mesh.runtime->multires_master_writes.before_layout_change();
+  const bool created_directory = !old;
+  bool committed = false;
+  BLI_SCOPED_DEFER([&]() {
+    if (created_directory && !committed) {
+      CustomData_free_layers(&mesh.corner_data, CD_MDISPS);
     }
-    for (int corner = 0; corner < mesh.corners_num; ++corner) {
-      std::swap(destination[corner], new_base[corner]);
-    }
+  });
+  auto *destination = static_cast<MDisps *>(old ?
+      CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num) :
+      CustomData_add_layer(&mesh.corner_data, CD_MDISPS, CD_SET_DEFAULT, mesh.corners_num));
+  if (!destination) {
+    return false;
+  }
+  /* Existing corner attributes are checked, or new ones initialized, only
+   * after the geometry solver and fault gate succeeded. The remaining
+   * synchronous publication uses the acquired MDisps allocation, whose
+   * data is separate from the CustomData layer directory. */
+  if (staged_binding && !bke::multires_layers::prepare_l0_subdivision_corner_binding(
+                            *mmd, mesh, *staged_binding)) {
+    return false;
+  }
+  for (int corner = 0; corner < mesh.corners_num; ++corner) {
+    std::swap(destination[corner], new_base[corner]);
   }
   multires_set_tot_level(object, mmd, top_level);
+  committed = true;
   return true;
 }
 
@@ -1665,13 +1681,7 @@ void multiresModifier_subdivide_to_level(Object *object,
     }
     MultiresModifierData staged_binding{};
     BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(staged_binding.sculpt_corner_ids); });
-    if (!bke::multires_layers::prepare_l0_subdivision_corner_binding(
-            *mmd, *mesh, staged_binding)) {
-      BKE_modifier_set_error(object, &mmd->modifier,
-                             "Cannot prepare L0 Sculpt Layer corner binding");
-      return;
-    }
-    multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode);
+    multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode, &staged_binding);
     if (mmd->totlvl == top_level) {
       mesh->runtime->multires_master_writes.before_layout_change();
       face_sets.publish(*mmd, *mesh, top_level);

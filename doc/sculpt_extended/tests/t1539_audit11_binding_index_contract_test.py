@@ -180,8 +180,8 @@ class Contract(unittest.TestCase):
         src=read("intern/multires_reshape.cc")
         body=src.split("if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty())",1)[1]
         body=body.split("if (mmd->sculpt_layers.is_empty())",1)[0]
-        self.assertLess(body.index("prepare_l0_subdivision_corner_binding"),
-                        body.index("multiresModifier_subdivide_to_level_base("))
+        self.assertIn("multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode, &staged_binding)",body)
+        self.assertNotIn("prepare_l0_subdivision_corner_binding",body)
         self.assertIn("std::swap(mmd->sculpt_corner_ids, staged_binding.sculpt_corner_ids)",body)
         self.assertNotIn("bind_initialized_corner_grids",body)
         prepare=read("intern/multires_sculpt_layers.cc").split(
@@ -274,7 +274,7 @@ class Contract(unittest.TestCase):
         self.assertIn("multires_subdivide_base_staged(object, mmd, top_level, mode)",base)
         self.assertNotIn("multires_reshape_assign_final_elements_from_orig_mdisps",base)
         stage=src.split("/* Existing positive-level base-only subdivision",1)[1].split(
-            "/* Stage only newly initialized uniform Face Sets",1)[0]
+            "/* Stage every changed Face Set descriptor",1)[0]
         self.assertLess(stage.index("multires_force_sculpt_rebuild"),
                         stage.index("multires_subdivide_layer_surface("))
         self.assertLess(stage.index("multires_subdivide_mask_storage_valid(mesh)"),
@@ -290,11 +290,11 @@ class Contract(unittest.TestCase):
         src=read("intern/multires_reshape.cc")
         base=src.split("static void multiresModifier_subdivide_to_level_base(",1)[1].split(
             "/* Apply the same object-space subdivision",1)[0]
-        self.assertIn("multires_subdivide_initial_staged(object, mmd, top_level, mode)",base)
+        self.assertIn("multires_subdivide_initial_staged(object, mmd, top_level, mode, staged_binding)",base)
         self.assertNotIn("CustomData_add_layer",base)
         self.assertNotIn("multires_flush_sculpt_updates",base)
         stage=src.split("/* A fresh Multires owns no displacement yet.",1)[1].split(
-            "/* Stage only newly initialized uniform Face Sets",1)[0]
+            "/* Stage every changed Face Set descriptor",1)[0]
         self.assertIn("old[corner].disps || old[corner].hidden",stage)
         self.assertIn("CustomData_free_layers(&work->corner_data, CD_GRID_PAINT_MASK)",stage)
         self.assertIn("multires_subdivide_initialize_linear_scratch(&work_object, &staged_mmd)",stage)
@@ -302,8 +302,15 @@ class Contract(unittest.TestCase):
         self.assertLess(stage.index("multires_subdivide_source_storage_valid(staged_mmd, *work)"),
                         stage.index("before_layout_change()"))
         self.assertLess(stage.index("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED"),
-                        stage.index("CustomData_merge("))
-        self.assertLess(stage.index("CustomData_merge("),stage.index("multires_set_tot_level"))
+                        stage.index("prepare_l0_subdivision_corner_binding("))
+        self.assertLess(stage.index("auto *destination ="),
+                        stage.index("prepare_l0_subdivision_corner_binding("))
+        self.assertLess(stage.index("prepare_l0_subdivision_corner_binding("),
+                        stage.index("std::swap(destination[corner], new_base[corner])"))
+        self.assertLess(stage.index("std::swap(destination[corner], new_base[corner])"),
+                        stage.index("multires_set_tot_level"))
+        self.assertIn("if (created_directory && !committed)",stage)
+        self.assertIn("CustomData_free_layers(&mesh.corner_data, CD_MDISPS)",stage)
         linear=read("intern/multires_reshape_subdivide.cc").split(
             "bool multires_subdivide_initialize_linear_scratch(",1)[1].split(
             "void multires_subdivide_create_tangent_displacement_linear_grids(",1)[0]
@@ -323,8 +330,7 @@ class Contract(unittest.TestCase):
         self.assertIn("MEM_SAFE_DELETE(entry.second)",stage)
         body=src.split("if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty())",1)[1].split(
             "if (mmd->sculpt_layers.is_empty())",1)[0]
-        self.assertLess(body.index("staged_layers.prepare("),
-                        body.index("prepare_l0_subdivision_corner_binding("))
+
         self.assertLess(body.index("staged_layers.prepare("),
                         body.index("multiresModifier_subdivide_to_level_base("))
         self.assertIn("staged_layers.publish()",body)
@@ -355,7 +361,7 @@ class Contract(unittest.TestCase):
         compact=src.split("static bool multires_subdivide_compact_layers(",1)[1].split(
             "/* Validate actual allocated extents",1)[0]
         legacy=src.split("void multiresModifier_subdivide_to_level(",1)[1].split(
-            "/* Apply base",1)[0]
+            "/** \\} */",1)[0]
         for body in (compact,legacy):
             commit=body.split("targets.prepare(*mesh, *base);",1)[1]
             self.assertNotIn("CustomData_get_layer_for_write",commit)
