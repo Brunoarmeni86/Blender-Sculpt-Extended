@@ -6,6 +6,9 @@
  * \ingroup bke
  */
 
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
 
 #include "MEM_guardedalloc.h"
@@ -217,6 +220,25 @@ static void mesh_copy_data(Main *bmain,
       &mesh_src->edge_data, &mesh_dst->edge_data, mask.emask, mesh_dst->edges_num);
   CustomData_init_from(
       &mesh_src->corner_data, &mesh_dst->corner_data, mask.lmask, mesh_dst->corners_num);
+  /* AUDIT17-A10: observe only the layer descriptors already owned by this
+   * copy operation. Pointer values correlate adjacent events; they are not
+   * lifetime tokens, revision IDs or permission to write through a view. */
+  const char *mask_fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *mask_trace = std::getenv("BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17");
+  if (mask_fixture && std::strcmp(mask_fixture, "1") == 0 &&
+      mask_trace && std::strcmp(mask_trace, "1") == 0)
+  {
+    const void *src_mask = CustomData_get_layer(&mesh_src->corner_data, CD_GRID_PAINT_MASK);
+    const void *dst_mask = CustomData_get_layer(&mesh_dst->corner_data, CD_GRID_PAINT_MASK);
+    if (src_mask || dst_mask) {
+      std::printf("[AUDIT17_MASK_COPY] src=%p dst=%p src_mask=%p dst_mask=%p "
+                  "corners=%d shared=%d flags=%d authority=0\n",
+                  static_cast<const void *>(mesh_src), static_cast<const void *>(mesh_dst),
+                  src_mask, dst_mask, mesh_dst->corners_num,
+                  int(src_mask && src_mask == dst_mask), flag);
+      std::fflush(stdout);
+    }
+  }
   CustomData_init_from(
       &mesh_src->face_data, &mesh_dst->face_data, mask.pmask, mesh_dst->faces_num);
   new (&mesh_dst->attribute_storage.wrap())
