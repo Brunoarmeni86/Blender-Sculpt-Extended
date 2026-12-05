@@ -198,8 +198,18 @@ class Contract(unittest.TestCase):
             "bool multires_mask_fill_base(",1)[0]
         self.assertLess(body.index("multires_mask_sync_from_base_preflight(mesh, level)"),
                         body.index("CustomData_get_layer_for_write"))
-        self.assertIn("grid.data && grid.level >= level",body)
-        self.assertIn("preserve ? grid.level : level",body)
+        self.assertIn("const bool preserve = grid.data != nullptr",body)
+        self.assertIn("std::max(int(grid.level), level)",body)
+        self.assertLess(body.index("if (!changed) { return true; }"),
+                        body.index("for (const float sample : Span<float>"))
+        self.assertLess(body.index("for (const float sample : Span<float>"),
+                        body.index("CustomData_get_layer_for_write"))
+        self.assertLess(body.index("refine_mask_from_own_lattice("),
+                        body.index("MEM_SAFE_DELETE(grid.data)"))
+        self.assertIn("else if (change != 0.0f)",body)
+        reverse=src.split("bool multires_mask_sync_to_base(",1)[1].split("\n}\n",1)[0]
+        self.assertLess(reverse.index("multires_mask_sync_from_base_preflight(mesh, 1)"),
+                        reverse.index("grid.data[side * side - 1]"))
         editor=Path("source/blender/editors/object/object_multires_modifier.cc").read_text()
         op=editor.split("static wmOperatorStatus multires_subdivide_exec(",1)[1].split(
             "static wmOperatorStatus multires_subdivide_invoke(",1)[0]

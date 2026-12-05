@@ -690,6 +690,24 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
   }
   /* A roundtrip through L0 must not replace unsampled high-resolution detail. */
   if (!changed) { return true; }
+  /* A retained lower-level mask may still contain detail that is absent
+   * from the cage. Validate every source that actually needs promotion
+   * before acquiring any writable destination. Ordinary no-op transitions
+   * and equal/finer masters do not incur an extra dense scan. */
+  if (old) {
+    for (const int corner : corner_verts.index_range()) {
+      const GridPaintMask &grid = old[corner];
+      if (!grid.data || grid.level >= level) {
+        continue;
+      }
+      const int side = bke::subdiv::grid_size_from_level(grid.level);
+      for (const float sample : Span<float>(grid.data, side * side)) {
+        if (!std::isfinite(sample) || sample < 0.0f || sample > 1.0f) {
+          return false;
+        }
+      }
+    }
+  }
   mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *grids = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
@@ -711,13 +729,24 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
       auto &grid = grids[corner];
       /* A lower geometry level is not permission to discard an independent
        * finer mask master. Apply the coarse delta in its own grid coordinates. */
-      const bool preserve = grid.data && grid.level >= level;
-      const int side = bke::subdiv::grid_size_from_level(preserve ? grid.level : level);
+      const bool preserve = grid.data != nullptr;
+      const int target = preserve ? std::max(int(grid.level), level) : level;
+      const int side = bke::subdiv::grid_size_from_level(target);
       const int area = side * side;
-      if (!preserve) {
+      if (preserve && grid.level < target) {
+        /* Refine from the mask's own lattice before applying the cage delta.
+         * Do not substitute a bilinear interpolation of only cage vertices. */
+        const int old_side = bke::subdiv::grid_size_from_level(grid.level);
+        float *refined = MEM_new_array_uninitialized<float>(area, "multires mask refinement");
+        bke::multires_journal::refine_mask_from_own_lattice(
+            grid.data, old_side, refined, side);
         MEM_SAFE_DELETE(grid.data);
+        grid.data = refined;
+        grid.level = target;
+      }
+      else if (!preserve) {
         grid.data = MEM_new_array_uninitialized<float>(area, "multires mask from base");
-        grid.level = level;
+        grid.level = target;
       }
       const auto sample = [&](const int vertex) { return preserve ? delta[vertex] : values[vertex]; };
       const int vertex_i = corner_verts[corner];
@@ -732,7 +761,13 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
           const float a = center * (1.0f - u) + edge_next * u;
           const float b = edge_prev * (1.0f - u) + vertex * u;
           const float change = a * (1.0f - v) + b * v;
-          grid.data[y * side + x] = preserve ? std::clamp(grid.data[y * side + x] + change, 0.0f, 1.0f) : change;
+          const int index = y * side + x;
+          if (!preserve) {
+            grid.data[index] = change;
+          }
+          else if (change != 0.0f) {
+            grid.data[index] = std::clamp(grid.data[index] + change, 0.0f, 1.0f);
+          }
         }
       }
     }
@@ -774,6 +809,11 @@ bool multires_mask_sync_to_base(Mesh &mesh)
       CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
   if (!grids) {
     return true;
+  }
+  /* The same extent/anchor validation is required in the reverse direction
+   * before reading any corner sample or acquiring the base attribute writer. */
+  if (!multires_mask_sync_from_base_preflight(mesh, 1)) {
+    return false;
   }
   Array<float> sums(mesh.verts_num, 0.0f);
   Array<int> counts(mesh.verts_num, 0);
