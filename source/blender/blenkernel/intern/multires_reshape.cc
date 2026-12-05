@@ -1062,6 +1062,47 @@ struct MultiresCompactSubdivisionStage {
   }
 };
 
+/* Prepare every base/mask write target before live layer publication.
+ * This is synchronous staging, not a lifetime lease. COW can change
+ * storage identity but no sample or level is committed by prepare(). */
+struct MultiresSubdivisionWriteTargets {
+  MDisps *destination = nullptr;
+  MDisps *new_base = nullptr;
+  GridPaintMask *masks = nullptr;
+  GridPaintMask *new_masks = nullptr;
+
+  bool prepare(Mesh &mesh, Mesh &base)
+  {
+    if (mesh.corners_num != base.corners_num || mesh.corners_num <= 0 ||
+        !CustomData_get_layer(&mesh.corner_data, CD_MDISPS) ||
+        !CustomData_get_layer(&base.corner_data, CD_MDISPS) ||
+        bool(CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) !=
+            bool(CustomData_get_layer(&base.corner_data, CD_GRID_PAINT_MASK))) {
+      return false;
+    }
+    mesh.runtime->multires_master_writes.before_layout_change();
+    destination = static_cast<MDisps *>(
+        CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+    new_base = static_cast<MDisps *>(
+        CustomData_get_layer_for_write(&base.corner_data, CD_MDISPS, base.corners_num));
+    masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+        &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
+    new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+        &base.corner_data, CD_GRID_PAINT_MASK, base.corners_num));
+    return destination && new_base && bool(masks) == bool(new_masks);
+  }
+
+  void publish(const int corners)
+  {
+    for (int corner = 0; corner < corners; ++corner) {
+      std::swap(destination[corner], new_base[corner]);
+      if (masks) {
+        std::swap(masks[corner], new_masks[corner]);
+      }
+    }
+  }
+};
+
 static bool multires_subdivide_compact_layers(Object *object,
                                               MultiresModifierData *mmd,
                                               const int top_level,
@@ -1161,9 +1202,12 @@ static bool multires_subdivide_compact_layers(Object *object,
   MultiresSubdivisionPhaseTimer timer("force_sculpt_rebuild", "all", top_level, mesh->corners_num);
   valid = valid && multires_force_sculpt_rebuild(object);
   }
+  MultiresSubdivisionWriteTargets targets;
+  valid = valid && !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
+          targets.prepare(*mesh, *base);
   if (valid) {
     MultiresSubdivisionPhaseTimer timer("publish_facesets", "all", top_level, mesh->corners_num);
-    mesh->runtime->multires_master_writes.before_layout_change();
+    /* before_layout_change() was recorded by targets.prepare(). */
     for (MultiresSculptLayer *layer : empty) {
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       for (int corner = 0; corner < layer->grids_num; corner++) {
@@ -1175,22 +1219,7 @@ static bool multires_subdivide_compact_layers(Object *object,
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       multires_publish_subdivided_layer(*layer, grids, top_level);
     }
-    MDisps *destination = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
-    MDisps *new_base = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&base->corner_data, CD_MDISPS, mesh->corners_num));
-    for (int corner = 0; corner < mesh->corners_num; corner++) {
-      std::swap(destination[corner], new_base[corner]);
-    }
-    GridPaintMask *masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-        &mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-    GridPaintMask *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-        &base->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-    if (masks && new_masks) {
-      for (int corner = 0; corner < mesh->corners_num; corner++) {
-        std::swap(masks[corner], new_masks[corner]);
-      }
-    }
+    targets.publish(mesh->corners_num);
     multires_set_tot_level(object, mmd, top_level);
     mmd->sculpt_layer_recording = 0;
   }
@@ -1729,6 +1758,8 @@ void multiresModifier_subdivide_to_level(Object *object,
   }
   const MDisps *base_grids = base ? static_cast<const MDisps *>(
       CustomData_get_layer(&base->corner_data, CD_MDISPS)) : nullptr;
+  std::vector<std::pair<MultiresSculptLayer *, MDisps *>> ready_layers;
+  ready_layers.reserve(surfaces.size());
   for (const auto &[layer, surface] : surfaces) {
     if (!valid) {
       break;
@@ -1737,10 +1768,16 @@ void multiresModifier_subdivide_to_level(Object *object,
         &surface->corner_data, CD_MDISPS, surface->corners_num));
     valid = multires_stage_subdivided_layer(
         *layer, base_grids, grids, mesh->corners_num, top_level, true);
+    if (valid) {
+      ready_layers.emplace_back(layer, grids);
+    }
   }
   valid = valid && multires_force_sculpt_rebuild(object);
+  MultiresSubdivisionWriteTargets targets;
+  valid = valid && !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
+          targets.prepare(*mesh, *base);
   if (valid) {
-    mesh->runtime->multires_master_writes.before_layout_change();
+    /* before_layout_change() was recorded by targets.prepare(). */
     for (MultiresSculptLayer *layer : empty_layers) {
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       multires_publish_empty_subdivided_layer(*layer, top_level);
@@ -1749,28 +1786,11 @@ void multiresModifier_subdivide_to_level(Object *object,
       std::printf("[LAYER_EMPTY_SUBDIVIDE] skipped=%d grids=%d old_level=%d new_level=%d\n",
                   int(empty_layers.size()), mesh->corners_num, mmd->totlvl, top_level);
     }
-    for (const auto &[layer, surface] : surfaces) {
-      MDisps *grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
-          &surface->corner_data, CD_MDISPS, surface->corners_num));
+    for (const auto &[layer, grids] : ready_layers) {
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       multires_publish_subdivided_layer(*layer, grids, top_level);
     }
-    MDisps *destination = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
-    MDisps *new_base = static_cast<MDisps *>(
-        CustomData_get_layer_for_write(&base->corner_data, CD_MDISPS, mesh->corners_num));
-    for (int corner = 0; corner < mesh->corners_num; corner++) {
-      std::swap(destination[corner], new_base[corner]);
-    }
-    GridPaintMask *masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-        &mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-    GridPaintMask *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-        &base->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-    if (masks && new_masks) {
-      for (int corner = 0; corner < mesh->corners_num; corner++) {
-        std::swap(masks[corner], new_masks[corner]);
-      }
-    }
+    targets.publish(mesh->corners_num);
     multires_set_tot_level(object, mmd, top_level);
     face_sets.publish(*mmd, *mesh, top_level);
     mmd->sculpt_layer_recording = 0;

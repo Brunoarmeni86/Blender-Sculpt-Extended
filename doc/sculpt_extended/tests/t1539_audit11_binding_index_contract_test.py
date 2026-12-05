@@ -343,4 +343,28 @@ class Contract(unittest.TestCase):
             "bool multires_reshape_context_create_from_subdiv(",1)[0]
         self.assertLess(factory.index("bke::subdiv::free(subdiv)"),
                         factory.index("reshape_context->need_free_subdiv = true"))
+    def test_layered_subdivision_acquires_targets_before_publication(self):
+        src=read("intern/multires_reshape.cc")
+        targets=src.split("struct MultiresSubdivisionWriteTargets {",1)[1].split(
+            "static bool multires_subdivide_compact_layers(",1)[0]
+        self.assertIn("bool(masks) == bool(new_masks)",targets)
+        self.assertIn("before_layout_change()",targets)
+        publication=targets.split("void publish(",1)[1]
+        self.assertNotIn("CustomData_get_layer_for_write",publication)
+        self.assertIn("std::swap(destination[corner], new_base[corner])",publication)
+        compact=src.split("static bool multires_subdivide_compact_layers(",1)[1].split(
+            "/* Validate actual allocated extents",1)[0]
+        legacy=src.split("void multiresModifier_subdivide_to_level(",1)[1].split(
+            "/* Apply base",1)[0]
+        for body in (compact,legacy):
+            commit=body.split("targets.prepare(*mesh, *base);",1)[1]
+            self.assertNotIn("CustomData_get_layer_for_write",commit)
+            self.assertIn("targets.publish(mesh->corners_num)",commit)
+            self.assertLess(body.index("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED"),
+                            body.index("targets.prepare(*mesh, *base)"))
+            self.assertLess(commit.index("multires_publish_empty_subdivided_layer"),
+                            commit.index("targets.publish("))
+            self.assertLess(commit.index("targets.publish("),
+                            commit.index("multires_set_tot_level("))
+        self.assertIn("ready_layers.emplace_back(layer, grids)",legacy)
 if __name__ == "__main__": unittest.main()
