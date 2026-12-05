@@ -192,6 +192,22 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_bounded_parallel_ccg_stage(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        grid=undo.split("struct GridPositionExchange {",1)[1].split(
+            "static bool restore_position_grids(",1)[0]
+        self.assertLess(grid.index("seen[g].set(true)"),grid.index("const auto prepare_node"))
+        self.assertIn("scratch_budget / scratch_per_lane",grid)
+        self.assertIn("BLENDER_SCULPT_UNDO_STAGE_SERIAL",grid)
+        self.assertIn("threading::parallel_for(IndexRange(lanes), 1, prepare_lanes)",grid)
+        self.assertLess(grid.index("if (!valid.load(std::memory_order_relaxed)) { return false; }"),
+                        grid.index("bound_positions = const_cast"))
+        self.assertIn("if (raw || keep_reverse)",grid)
+        self.assertIn("saved_positions = target.as_mutable_span()",grid)
+        self.assertIn("std::memcpy(live.data(), saved.data(), live.size_in_bytes())",grid)
+        self.assertIn("transaction.exchange(positions, undo_data, modified_grids, false)",undo)
+        self.assertIn("paired_grid->exchange(paired_positions, undo_data, paired_modified, false)",undo)
+
     def test_audit16_refresh_rollback_and_decode_refusal(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(

@@ -1223,41 +1223,107 @@ struct GridPositionExchange {
     grids_num = grid_count;
     bound_count = positions.size();
     staged.reinitialize(undo_data.compressed_indices.size());
-    BitVector<> seen(grid_count, false);
-    Vector<std::byte> scratch, filter;
-    Vector<int> grids;
-    Vector<float3> incoming, outgoing;
-    for (const int i : staged.index_range()) {
-      undo_data.read_indices(i, scratch, grids);
-      undo_data.read_positions(i, scratch, incoming);
-      if (grids.is_empty() || incoming.size() != int64_t(grids.size()) * area) {
-        return false;
+    /* First prove global ownership of the touched grids. The subsequent
+     * per-node preparation reads only the live coordinates and owns its
+     * output stage, so workers cannot race on publication or the bitset. */
+    size_t largest_bytes = 0, touched_bytes = 0;
+    {
+      BitVector<> seen(grid_count, false);
+      Vector<std::byte> scratch;
+      Vector<int> grids;
+      for (const int i : staged.index_range()) {
+        undo_data.read_indices(i, scratch, grids);
+        if (grids.is_empty()) { return false; }
+        for (const int g : grids) {
+          if (g < 0 || g >= grid_count || seen[g].test()) { return false; }
+          seen[g].set(true);
+        }
+        staged[i].grids = grids.as_span();
+        const size_t bytes = size_t(grids.size()) * size_t(area) * sizeof(float3);
+        largest_bytes = std::max(largest_bytes, bytes);
+        touched_bytes = undo_memory_add(touched_bytes, bytes);
       }
+    }
+    /* Approximate scratch budget, excluding retained transaction payloads,
+     * allocator capacity and ZSTD's internal workspace. Never set zero lanes. */
+    const size_t scratch_per_lane = undo_memory_add(
+        undo_memory_add(largest_bytes, largest_bytes),
+        undo_memory_add(largest_bytes, ZSTD_compressBound(largest_bytes)));
+    constexpr size_t scratch_budget = 128 * 1024 * 1024;
+    const size_t budget_lanes = scratch_per_lane ?
+                                   std::max(size_t(1), scratch_budget / scratch_per_lane) : 1;
+    const char *serial = std::getenv("BLENDER_SCULPT_UNDO_STAGE_SERIAL");
+    const int lanes = ((serial && serial[0] == '1' && serial[1] == '\0') ||
+                       touched_bytes < 512 * 1024) ? 1 :
+        int(std::max(size_t(1), std::min({size_t(8), budget_lanes, size_t(staged.size())})));
+    const auto prepare_node = [&](const int i,
+                                  Vector<std::byte> &scratch,
+                                  Vector<std::byte> &filter,
+                                  Vector<float3> &incoming,
+                                  Vector<float3> &outgoing) -> bool {
       StagedNode &stage = staged[i];
-      stage.grids = grids.as_span();
-      stage.incoming = incoming.as_span();
-      if (!undo_data.raw_node(i)) { outgoing.resize(incoming.size()); }
+      const Span<int> grids = stage.grids;
+      const Node *raw = undo_data.raw_node(i);
+      Span<float3> values;
+      if (raw) {
+        /* Native fallback already owns its incoming samples. Do not copy
+         * them into the transaction merely to exchange the same bytes. */
+        values = raw->orig_position.is_empty() ? raw->position.as_span() :
+                                                raw->orig_position.as_span();
+      }
+      else {
+        undo_data.read_positions(i, scratch, incoming);
+        values = incoming.as_span();
+      }
+      if (values.size() != int64_t(grids.size()) * area) { return false; }
+      if (!raw) {
+        stage.incoming = values;
+        outgoing.resize(values.size());
+      }
       for (const int j : grids.index_range()) {
-        const int g = grids[j];
-        if (g < 0 || g >= grid_count || seen[g].test()) { return false; }
-        seen[g].set(true);
         const int64_t offset = int64_t(j) * area;
-        const Span<float3> live = positions.slice(int64_t(g) * area, area);
+        const Span<float3> live = positions.slice(int64_t(grids[j]) * area, area);
         for (const int k : live.index_range()) {
-          const float3 value = incoming[offset + k];
+          const float3 value = values[offset + k];
           if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
             return false;
           }
         }
-        if (!undo_data.raw_node(i)) {
+        if (!raw) {
           std::memcpy(outgoing.data() + offset, live.data(), live.size_in_bytes());
         }
       }
-      if (!undo_data.raw_node(i)) {
+      if (!raw) {
         compression::filter_compress<float3>(outgoing.as_span(), filter, scratch);
         if (scratch.is_empty()) { return false; }
         stage.alternate = scratch.as_span();
       }
+      return true;
+    };
+    std::atomic<bool> valid{true};
+    const auto prepare_lanes = [&](const IndexRange range) {
+      for (const int lane : range) {
+        Vector<std::byte> scratch, filter;
+        Vector<float3> incoming, outgoing;
+        try {
+          for (int64_t i = lane; i < staged.size(); i += lanes) {
+            if (!valid.load(std::memory_order_relaxed)) { break; }
+            if (!prepare_node(int(i), scratch, filter, incoming, outgoing)) {
+              valid.store(false, std::memory_order_relaxed);
+              break;
+            }
+          }
+        }
+        catch (const std::bad_alloc &) { valid.store(false, std::memory_order_relaxed); }
+        catch (const std::length_error &) { valid.store(false, std::memory_order_relaxed); }
+      }
+    };
+    if (lanes == 1) { prepare_lanes(IndexRange(1)); }
+    else { threading::parallel_for(IndexRange(lanes), 1, prepare_lanes); }
+    if (!valid.load(std::memory_order_relaxed)) { return false; }
+    if (std::getenv("BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE")) {
+      std::printf("[UNDO_POSITION_STAGE] lanes=%d touched_bytes=%zu scratch_per_lane=%zu\n",
+                  lanes, touched_bytes, scratch_per_lane);
     }
     const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE");
     if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
@@ -1277,7 +1343,8 @@ struct GridPositionExchange {
    * allocation is needed to roll back a completed coordinate swap. */
   bool exchange(const MutableSpan<float3> positions,
                 PositionUndoStorage &undo_data,
-                const MutableSpan<bool> modified_grids)
+                const MutableSpan<bool> modified_grids,
+                const bool keep_reverse = true)
   {
     if (!bound_positions || positions.data() != bound_positions ||
         positions.size() != bound_count || modified_grids.size() != grids_num) {
@@ -1285,21 +1352,29 @@ struct GridPositionExchange {
     }
     for (const int i : staged.index_range()) {
       StagedNode &stage = staged[i];
+      Node *raw = undo_data.raw_node(i);
+      MutableSpan<float3> saved_positions = stage.incoming.as_mutable_span();
+      if (raw) {
+        auto &target = raw->orig_position.is_empty() ? raw->position : raw->orig_position;
+        saved_positions = target.as_mutable_span();
+      }
       for (const int j : stage.grids.index_range()) {
         const int g = stage.grids[j];
         MutableSpan<float3> live = positions.slice(int64_t(g) * area, area);
-        MutableSpan<float3> saved = stage.incoming.as_mutable_span().slice(int64_t(j) * area, area);
-        for (const int k : live.index_range()) {
-          std::swap(live[k], saved[k]);
+        MutableSpan<float3> saved = saved_positions.slice(int64_t(j) * area, area);
+        if (raw || keep_reverse) {
+          for (const int k : live.index_range()) {
+            std::swap(live[k], saved[k]);
+          }
+        }
+        else {
+          /* The normal successful Undo/Redo needs only the already encoded
+           * redo data, not another dense copy of the outgoing coordinates. */
+          std::memcpy(live.data(), saved.data(), live.size_in_bytes());
         }
         modified_grids[g] = true;
       }
-      if (Node *raw = undo_data.raw_node(i)) {
-        auto &target = raw->orig_position.is_empty() ? raw->position : raw->orig_position;
-        BLI_assert(target.size() == stage.incoming.size());
-        std::memcpy(target.data(), stage.incoming.data(), stage.incoming.as_span().size_in_bytes());
-      }
-      else {
+      if (!raw) {
         const size_t old_size = undo_data.compressed_positions[i].as_span().size_in_bytes();
         const size_t new_size = stage.alternate.as_span().size_in_bytes();
         std::swap(undo_data.compressed_positions[i], stage.alternate);
@@ -1318,7 +1393,7 @@ static bool restore_position_grids(const MutableSpan<float3> positions,
   PRF_scope(ProfileCategory::Editor);
   GridPositionExchange transaction;
   return transaction.prepare(positions, key, undo_data, modified_grids.size()) &&
-         transaction.exchange(positions, undo_data, modified_grids);
+         transaction.exchange(positions, undo_data, modified_grids, false);
 }
 
 static void restore_vert_visibility_mesh(Object &object,
@@ -2451,7 +2526,7 @@ try
   /* Both preparations have finished. The CCG exchange checks its binding
    * before writing. No layer payload changes on a paired rejection. The
    * following layer publication has no payload allocation or decode. */
-  if (paired_grid && !paired_grid->exchange(paired_positions, undo_data, paired_modified)) {
+  if (paired_grid && !paired_grid->exchange(paired_positions, undo_data, paired_modified, false)) {
     return false;
   }
   /* All allocations finished; publish exact samples and redo ownership.
