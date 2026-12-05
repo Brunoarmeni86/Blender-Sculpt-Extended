@@ -782,8 +782,9 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
     if (bke::multires_layers::shrinkwrap_ccg(
             ctx->depsgraph, *ctx->object, *mmd, *mesh, ccg))
     {
-      BKE_subdiv_ccg_average_grids(ccg);
-      BKE_subdiv_ccg_recalc_normals(ccg);
+      /* Shrinkwrap changes positions only, not the evaluated Mask lattice. */
+      BKE_subdiv_ccg_average_grids(ccg, false);
+      BKE_subdiv_ccg_recalc_normals(ccg, false);
     }
   }
 

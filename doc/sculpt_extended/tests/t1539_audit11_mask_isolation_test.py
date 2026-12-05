@@ -24,6 +24,11 @@ def check(ccg, rna, layers):
         ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_regular_grid", 1],
         ["subdiv_ccg_eval_special_grid", 1], ["shape_key_ccg_stitch_update_normals", 1],
         ["BKE_subdiv_ccg_average_stitch_faces", 1], ["BKE_subdiv_ccg_update_normals", 1]]
+    edges["BKE_subdiv_ccg_recalc_normals"] = [
+        ["subdiv_ccg_recalc_inner_grid_normals", 1], ["BKE_subdiv_ccg_average_grids", 1]]
+    edges["BKE_subdiv_ccg_average_grids"] = [
+        ["BKE_subdiv_ccg_average_stitch_faces", 1],
+        ["subdiv_ccg_average_boundaries", 1], ["subdiv_ccg_average_corners", 1]]
     for caller, targets in edges.items():
         text = body(ccg, caller)
         for callee, count in targets:
@@ -43,6 +48,19 @@ class Contract(unittest.TestCase):
 
     def test_isolation(self):
         check(self.ccg, self.rna, self.layers)
+
+    def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
+        pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
+        normal=pbvh.split("void Tree::update_normals(",1)[1].split(
+            "void update_normals(",1)[0]
+        self.assertIn("const bool update_masks = subdiv_ccg.dirty.masks || ss.cache != nullptr",normal)
+        self.assertIn("BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, &writes, update_masks)",normal)
+        self.assertIn("BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, nullptr, update_masks)",normal)
+        modifier=(ROOT / "modifiers/intern/MOD_multires.cc").read_text()
+        self.assertIn("BKE_subdiv_ccg_average_grids(ccg, false)",modifier)
+        self.assertIn("BKE_subdiv_ccg_recalc_normals(ccg, false)",modifier)
+        filters=(ROOT / "editors/sculpt_paint/mesh/sculpt_filter_mask.cc").read_text()
+        self.assertIn("BKE_subdiv_ccg_average_grids(subdiv_ccg);",filters)
 
     def test_reject_mask_writes(self):
         for text in [

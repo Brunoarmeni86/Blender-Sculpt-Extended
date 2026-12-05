@@ -1518,17 +1518,18 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
 
 #endif
 
-void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg)
+void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_masks)
 {
 #ifdef WITH_OPENSUBDIV
   if (subdiv_ccg.normals.is_empty()) {
     /* Grids don't have normals, can do early output. */
     return;
   }
-  subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, subdiv_ccg.faces.index_range());
-  BKE_subdiv_ccg_average_grids(subdiv_ccg);
+  subdiv_ccg_recalc_inner_grid_normals(
+      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+  BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
 #else
-  UNUSED_VARS(subdiv_ccg);
+  UNUSED_VARS(subdiv_ccg, update_masks);
 #endif
 }
 
@@ -1869,17 +1870,20 @@ static void subdiv_ccg_average_corners(SubdivCCG &subdiv_ccg,
 
 #endif
 
-void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg)
+void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, const bool update_masks)
 {
 #ifdef WITH_OPENSUBDIV
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   /* Average inner boundaries of grids (within one face), across faces
    * from different face-corners. */
-  BKE_subdiv_ccg_average_stitch_faces(subdiv_ccg, subdiv_ccg.faces.index_range());
-  subdiv_ccg_average_boundaries(subdiv_ccg, key, subdiv_ccg.adjacent_edges.index_range());
-  subdiv_ccg_average_corners(subdiv_ccg, key, subdiv_ccg.adjacent_verts.index_range());
+  BKE_subdiv_ccg_average_stitch_faces(
+      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+  subdiv_ccg_average_boundaries(
+      subdiv_ccg, key, subdiv_ccg.adjacent_edges.index_range(), nullptr, update_masks);
+  subdiv_ccg_average_corners(
+      subdiv_ccg, key, subdiv_ccg.adjacent_verts.index_range(), nullptr, update_masks);
 #else
-  UNUSED_VARS(subdiv_ccg);
+  UNUSED_VARS(subdiv_ccg, update_masks);
 #endif
 }
 

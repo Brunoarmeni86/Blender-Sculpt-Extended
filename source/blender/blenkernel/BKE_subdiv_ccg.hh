@@ -410,7 +410,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
     bool update_masks = true);
 
-void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg);
+/** Full normal recalculation. Geometry-only callers may preserve every Mask sample. */
+void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, bool update_masks = true);
 
 /** Update normals of affected faces. */
 void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
@@ -418,8 +419,8 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
                                    bke::multires_journal::SeamWrites *writes = nullptr,
     bool update_masks = true);
 
-/** Average grid coordinates and normals along the grid boundaries. */
-void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg);
+/** Average grid coordinates and normals along boundaries, optionally including Mask. */
+void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, bool update_masks = true);
 
 /** Similar to above, but only updates given faces. */
 void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,

@@ -1622,17 +1622,22 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
       IndexMaskMemory memory;
       const IndexMask faces_to_update = nodes_to_face_selection_grids(
           subdiv_ccg, nodes, nodes_to_update, memory);
+      /* An idle geometry/normal refresh must not silently average an
+       * independent clean Mask. Keep existing seam policy during strokes
+       * (the Mask dirty bit may be published at stroke-step end) and when
+       * a real Mask edit is pending. */
+      const bool update_masks = subdiv_ccg.dirty.masks || ss.cache != nullptr;
       if (!faces_to_update.is_empty() && (subdiv_ccg.dirty.coords || ss.cache) &&
           multires_seam_producer_supported(object_orig, *this)) {
         multires_journal::SeamWrites writes;
-        BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, &writes);
+        BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, &writes, update_masks);
         /* Retire only the normal work just consumed before tagging newly
          * affected neighbors. The geometry/Mask journals are not cleared. */
         normals_dirty_.clear();
         record_multires_seam_writes(subdiv_ccg, writes, &nodes_to_update);
         return;
       }
-      BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update);
+      BKE_subdiv_ccg_update_normals(subdiv_ccg, faces_to_update, nullptr, update_masks);
       break;
     }
     case Type::BMesh: {
