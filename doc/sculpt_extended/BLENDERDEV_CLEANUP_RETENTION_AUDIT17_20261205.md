@@ -4,6 +4,7 @@ This is a documentation-only cleanup handoff, not permission to delete by wildca
 
 ## Protected — do not remove or modify while compiling
 
+- **Mandatory shared dependency:** `C:\BlenderDev\blender\lib\windows_x64` (and the parent paths, source/repository metadata, junction targets and dependencies required to retain it). The 2026-12-05 19:40 build configure log explicitly resolves Ceres, absl and Eigen here. Do not remove the parent `C:\BlenderDev\blender` as an obsolete clone; no partial cleanup inside this dependency tree. Verify any proposed cleanup outside it for indirect dependencies.
 - C:\BlenderDev\blender-t15-20261202_215757 (active source; build pinned to 71127259e436849bca6ae32fbfa028bef51bdbbf or explicitly selected successor).
 - C:\BlenderDev\build-t15-20261202_215951 (active incremental CMake/MSVC build, dependencies and generated intermediates included).
 - C:\BlenderDev\PP08_L7_FIXTURE.blend and other original fixtures; never remove input or current run.
