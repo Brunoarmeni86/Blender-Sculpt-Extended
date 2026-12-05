@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include "BLI_listbase.h"
+#include "MEM_guardedalloc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,6 +141,10 @@ struct State {
   bool persistent_coarse_reference = false;
   SubdivCCG *ccg = nullptr;
   const MultiresSculptLayer *layer = nullptr;
+  const MDisps *grid_directory = nullptr;
+  const void *base_directory = nullptr;
+  int last_validated_grid = -1;
+  Set<int> validated_grids;
   float layer_strength = 0.0f;
   Span<int> ptex;
   /* Borrowed from this live CCG's single coarse reference; no per-stroke topology. */
@@ -156,6 +161,44 @@ struct State {
 inline State &state() { static State value; return value; }
 inline void reset() { state() = State{}; }
 
+inline bool valid_base_directory(const MultiresSculptLayer &layer, const Mesh &mesh)
+{
+  return !layer.base_deltas ||
+         (layer.base_verts_num == mesh.verts_num &&
+          MEM_allocN_len(layer.base_deltas) >= size_t(mesh.verts_num) * sizeof(float[3]));
+}
+inline bool bind_grid_directory(State &s, const MultiresSculptLayer &layer, const SubdivCCG &ccg)
+{
+  if (!layer.disps || layer.grids_num <= 0 || layer.grids_num != ccg.grids_num ||
+      MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps)) {
+    return false;
+  }
+  s.grid_directory = layer.disps;
+  s.base_directory = layer.base_deltas;
+  return true;
+}
+/* Serial, stroke-local validation of actual payload extents. Common interior
+ * samples reuse the last grid; shared border aliases are validated once too. */
+inline bool validate_grid(State &s, const int grid_index)
+{
+  if (!s.layer || s.layer->disps != s.grid_directory || !s.grid_directory ||
+      grid_index < 0 || grid_index >= s.layer->grids_num) {
+    return false;
+  }
+  if (s.last_validated_grid == grid_index) { return true; }
+  if (!s.validated_grids.contains(grid_index)) {
+    const MDisps &grid = s.grid_directory[grid_index];
+    if (grid.level != s.layer->level ||
+        grid.totdisp != s.stored_grid_size * s.stored_grid_size ||
+        (grid.disps && MEM_allocN_len(grid.disps) < size_t(grid.totdisp) * sizeof(float[3]))) {
+      return false;
+    }
+    s.validated_grids.add(grid_index);
+  }
+  s.last_validated_grid = grid_index;
+  return true;
+}
+
 /* Keep the protected surface captured by the previous stroke while its active-layer
  * coordinates are still pending in the live CCG.  Rebuilding that same reference
  * used to require a full Multires Commit at the start of every Smooth stroke.
@@ -171,6 +214,7 @@ inline bool can_reuse_pending_reference(const State &s,
   return s.ready && !s.mesh_l0 && !s.persistent_coarse_reference &&
          s.object == &object && s.ccg == ccg && s.layer == layer &&
          ccg && ccg->grid_size > 1 && ccg->dirty.coords && layer && layer->disps &&
+         layer->disps == s.grid_directory && layer->base_deltas == s.base_directory &&
          layer->strength == s.layer_strength &&
          ccg->level == mmd.sculptlvl && layer->level == mmd.totlvl &&
          layer->grids_num == ccg->grids_num &&
@@ -241,10 +285,11 @@ inline bool mesh_protected_offsets(Object &object, const MultiresModifierData &m
     BKE_report(reports, RPT_ERROR, "L0 layer isolation requires a valid active layer and Multires as the only modifier");
     return false;
   }
+  if (!valid_base_directory(*active, mesh)) { return false; }
   offsets.reinitialize(mesh.verts_num); offsets.fill(float3(0));
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (&layer == active || !bke::multires_layers::is_effective(layer) || !layer.base_deltas) { continue; }
-    if (layer.base_verts_num != mesh.verts_num) { return false; }
+    if (!valid_base_directory(layer, mesh)) { return false; }
     for (const int i : offsets.index_range()) {
       offsets[i] += float3(layer.base_deltas[i]) * layer.strength;
       if (!finite(offsets[i])) { return false; }
@@ -290,6 +335,8 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports, const
   if (mmd->sculpt_layers.is_empty()) { reset(); return true; }
   const MultiresSculptLayer *layer = bke::multires_layers::active(*mmd);
   if (can_reuse_pending_reference(state(), object, *ss, *mmd, layer)) {
+    state().validated_grids.clear();
+    state().last_validated_grid = -1;
     std::fprintf(stderr,
                  "[LAYER_DELTA_SMOOTH_V01] reuse_pending_reference level=%d strength=%.6f\n",
                  ss->subdiv_ccg->level,
@@ -356,6 +403,11 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports, const
     return false;
   }
   State &s = state();
+  if (!bind_grid_directory(s, *layer, *ccg) ||
+      !valid_base_directory(*layer, *id_cast<Mesh *>(object.data))) {
+    reset(); BKE_report(reports, RPT_ERROR, "Delta Smooth found invalid layer storage extent");
+    return false;
+  }
   s.ptex = bke::subdiv::face_ptex_offset_get(ccg->subdiv);
   if (s.ptex.size() != ccg->faces.size() + 1) { reset(); return false; }
   s.stored_grid_size = bke::subdiv::grid_size_from_level(layer->level);
@@ -390,16 +442,14 @@ inline bool raw_offset(State &s, const int index, float3 &out,
     std::fprintf(stderr, "[LAYER_OFFSET] stopped=%s\n", reason);
     return false;
   };
-  s.raw_offsets.configure(s.ccg->grid_area);
-  if (const float3 *p = s.raw_offsets.lookup_ptr(index)) { out = *p; return true; }
   const SubdivCCG &ccg = *s.ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+  if (index < 0 || index >= ccg.positions.size()) { return invalid("sample_index"); }
   const SubdivCCGCoord coord = SubdivCCGCoord::from_index(key, index);
-  if (coord.grid_index < 0 || coord.grid_index >= s.layer->grids_num) { return invalid("grid_index"); }
-  const MDisps &grid = s.layer->disps[coord.grid_index];
-  if (grid.level != s.layer->level ||
-      grid.totdisp != s.stored_grid_size * s.stored_grid_size)
-  { return invalid("grid_descriptor"); }
+  if (!validate_grid(s, coord.grid_index)) { return invalid("grid_extent"); }
+  s.raw_offsets.configure(s.ccg->grid_area);
+  if (const float3 *p = s.raw_offsets.lookup_or_promote(index)) { out = *p; return true; }
+  const MDisps &grid = s.grid_directory[coord.grid_index];
   const int face_index = BKE_subdiv_ccg_grid_to_face_index(ccg, coord.grid_index);
   const IndexRange face = ccg.faces[face_index];
   const int corner = coord.grid_index - face.start();
@@ -467,7 +517,7 @@ inline bool persistent_position(State &s, const int index, float3 &out)
 inline bool capture(const int index)
 {
   State &s = state();
-  if (s.reference.contains(index)) { return true; }
+  if (s.reference.lookup_or_promote(index)) { return true; }
   const SubdivCCG &ccg = *s.ccg;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   const SubdivCCGCoord coord = SubdivCCGCoord::from_index(key, index);

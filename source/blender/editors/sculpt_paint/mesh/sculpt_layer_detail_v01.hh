@@ -89,6 +89,12 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
     return false;
   }
   State &s = state(); s.object = &object; s.ccg = ss->subdiv_ccg;
+  if (!s.ccg->subdiv || mmd->totlvl > 13 ||
+      s.ccg->grid_size != bke::subdiv::grid_size_from_level(s.ccg->level) ||
+      s.ccg->grid_area != s.ccg->grid_size * s.ccg->grid_size) {
+    reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers: invalid evaluated grid binding");
+    return false;
+  }
   s.anchored = brush.stroke_method == BRUSH_STROKE_ANCHORED;
   const char *compact = std::getenv("BLENDER_SCULPT_DETAIL_COMPACT_BUFFERS");
   const char *reuse = std::getenv("BLENDER_SCULPT_DETAIL_PREPARE_REUSE");
@@ -99,6 +105,10 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
     /* Hidden and zero-strength other layers do not affect the sampled surface. */
     if (&layer != active && !bke::multires_layers::is_effective(layer)) { continue; }
+    if (!layer_delta_smooth_v01::valid_base_directory(layer, *id_cast<Mesh *>(object.data))) {
+      reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers: invalid L0 payload extent");
+      return false;
+    }
     if (layer.base_deltas) {
       for (int i=0; i<layer.base_verts_num; i++) {
         if (!is_zero_v3(layer.base_deltas[i])) {
@@ -118,7 +128,12 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
     }
     layer_delta_smooth_v01::State other;
     other.ccg=s.ccg; other.layer=&layer;
+    if (!layer_delta_smooth_v01::bind_grid_directory(other, layer, *s.ccg)) {
+      reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers: invalid grid directory extent");
+      return false;
+    }
     other.ptex=bke::subdiv::face_ptex_offset_get(s.ccg->subdiv);
+    if (other.ptex.size() != s.ccg->faces.size() + 1) { reset(); return false; }
     other.stored_grid_size=bke::subdiv::grid_size_from_level(layer.level);
     other.sample_stride=(other.stored_grid_size-1)/(s.ccg->grid_size-1);
     if (other.sample_stride < 1 ||
@@ -140,6 +155,7 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
 inline bool capture(const int index)
 {
   State &s=state();
+  if (!s.ccg || index < 0 || index >= s.ccg->positions.size()) { return false; }
   if (s.compact && !s.anchored ? s.compact_offsets.lookup_or_promote(index) != nullptr : s.offsets.contains(index)) {
     return true;
   }
@@ -161,6 +177,7 @@ inline bool capture(const int index)
       /* A null displacement is an implicit zero, including on a neighboring
        * alias. The protected cage sum is evaluated separately below.
        * Keep the original addition order, but do not evaluate or cache zero. */
+      if (!layer_delta_smooth_v01::validate_grid(other, alias_grid)) { return false; }
       const MDisps &grid = other.layer->disps[alias_grid];
       if (!grid.disps && grid.level == other.layer->level &&
           grid.totdisp == other.stored_grid_size * other.stored_grid_size) {
@@ -263,6 +280,9 @@ inline bool prepare(Object &object,const IndexMask &mask)
     if(!ok) { return; }
     for (const int grid : nodes[n].grids()) {
       if (s.reuse_prepared && s.prepared_grids.contains(grid)) { continue; }
+      for (auto &other : s.others) {
+        if (!layer_delta_smooth_v01::validate_grid(other, grid)) { ok = false; return; }
+      }
       if (s.compact) {
         if (!s.anchored) { s.compact_offsets.prepare_grid(grid); }
         for (auto &other : s.others) {
@@ -319,6 +339,7 @@ inline bool prepare(Object &object,const IndexMask &mask)
       float closest = std::numeric_limits<float>::max();
       float3 sample_offset(0);
       const auto test_cell = [&](const SubdivCCGCoord &coord) {
+        if (!ok) { return; }
         const int side = key.grid_size;
         for (int y=std::max(0,int(coord.y)-1);y<=std::min(side-2,int(coord.y));y++) {
           for (int x=std::max(0,int(coord.x)-1);x<=std::min(side-2,int(coord.x));x++) {
@@ -332,7 +353,9 @@ inline bool prepare(Object &object,const IndexMask &mask)
               const float d00=math::dot(pq,pq),d01=math::dot(pq,pr),d11=math::dot(pr,pr);
               const float denominator=d00*d11-d01*d01;
               if (std::abs(denominator)<1e-24f) { continue; }
-              if (!capture(triangle.x) || !capture(triangle.y) || !capture(triangle.z)) { continue; }
+              if (!capture(triangle.x) || !capture(triangle.y) || !capture(triangle.z)) {
+                ok = false; return;
+              }
               const auto offset = [&](int i) -> float3 {
                 if (s.compact) { return *s.compact_offsets.lookup_ptr(i); }
                 return s.offsets.lookup(i);
@@ -356,6 +379,7 @@ inline bool prepare(Object &object,const IndexMask &mask)
        * work in the common case, no search over the whole dense surface. */
       const int active=object.runtime->sculpt_session->active_vert_index();
       if (active>=0 && active<s.ccg->positions.size()) { test_vertex(active); }
+      if (!ok) { return false; }
       const float epsilon=std::max(1e-6f,object.runtime->sculpt_session->cache->radius*1e-4f);
       if (closest>epsilon*epsilon) {
         /* Replay strokes or mirrored passes may not have a matching cursor vertex.
@@ -369,7 +393,7 @@ inline bool prepare(Object &object,const IndexMask &mask)
         },exec_mode::serial);
         if (index>=0) { test_vertex(index); }
       }
-      if (closest==std::numeric_limits<float>::max() || !layer_delta_smooth_v01::finite(sample_offset)) { return false; }
+      if (!ok || closest==std::numeric_limits<float>::max() || !layer_delta_smooth_v01::finite(sample_offset)) { return false; }
       s.grid_sample_location=location;s.grid_sample_offset=sample_offset;s.grid_sample_ready=true;
     }
   }

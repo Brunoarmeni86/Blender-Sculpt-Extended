@@ -85,12 +85,8 @@ struct Vertex {
   bool is_infinite_sharp = false;
 };
 
-struct Corner {
-  /* Indexes into the geometry.vertices array */
-  int vert_index = 0;
-  int grid_index = 0;
-};
-
+/* Every generated reshape face is a quad within one original grid.
+ * Store its grid identity once per face, rather than four times. */
 struct Edge {
   int v1 = 0;
   int v2 = 0;
@@ -147,7 +143,8 @@ struct MultiresReshapeSmoothContext : NonCopyable, NonMovable {
     size_t num_edges;
     Array<Edge> edges;
 
-    Array<Corner> corners;
+    Array<int> corner_vertices;
+    Array<int> face_grid_indices;
 
     /* Face topology of subdivision level. */
     Array<int> face_offsets;
@@ -459,17 +456,8 @@ static void base_surface_grids_write(MultiresReshapeSmoothContext *reshape_smoot
 static int get_face_grid_index(const MultiresReshapeSmoothContext *reshape_smooth_context,
                                const IndexRange face)
 {
-  const Corner *first_corner = &reshape_smooth_context->geometry.corners[face.start()];
-  const int grid_index = first_corner->grid_index;
-
-#  ifndef NDEBUG
-  for (const int corner_index : face) {
-    const Corner *corner = &reshape_smooth_context->geometry.corners[corner_index];
-    BLI_assert(corner->grid_index == grid_index);
-  }
-#  endif
-
-  return grid_index;
+  BLI_assert(face.size() == 4 && face.start() % 4 == 0);
+  return reshape_smooth_context->geometry.face_grid_indices[face.start() / 4];
 }
 
 static std::optional<GridCoord> vert_grid_coord_with_grid_index(const Vertex *vert,
@@ -496,9 +484,9 @@ static std::array<std::optional<GridCoord>, 4> grid_coords_from_face_verts(
 
   for (const int i : face.index_range()) {
     const int corner_index = face[i];
-    Corner *corner = &reshape_smooth_context->geometry.corners[corner_index];
+    const int vertex = reshape_smooth_context->geometry.corner_vertices[corner_index];
     result[i] = vert_grid_coord_with_grid_index(
-        &reshape_smooth_context->geometry.vertices[corner->vert_index], grid_index);
+        &reshape_smooth_context->geometry.vertices[vertex], grid_index);
     BLI_assert(result[i].has_value());
   }
   return result;
@@ -648,7 +636,11 @@ static bool foreach_topology_info(const bke::subdiv::ForeachContext *foreach_con
   reshape_smooth_context->geometry.max_edges = max_edges;
   reshape_smooth_context->geometry.edges.reinitialize(max_edges);
 
-  reshape_smooth_context->geometry.corners.reinitialize(num_loops);
+  if (num_faces < 0 || num_loops < 0 || int64_t(num_faces) * 4 != num_loops) {
+    return false;
+  }
+  reshape_smooth_context->geometry.corner_vertices.reinitialize(num_loops);
+  reshape_smooth_context->geometry.face_grid_indices.reinitialize(num_faces);
 
   reshape_smooth_context->geometry.face_offsets.reinitialize(num_faces + 1);
   offset_indices::fill_constant_group_size(4, 0, reshape_smooth_context->geometry.face_offsets);
@@ -804,13 +796,15 @@ static void foreach_loop(const bke::subdiv::ForeachContext *foreach_context,
       static_cast<MultiresReshapeSmoothContext *>(foreach_context->user_data);
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
 
-  BLI_assert(subdiv_loop_index < reshape_smooth_context->geometry.corners.size());
-
-  Corner *corner = &reshape_smooth_context->geometry.corners[subdiv_loop_index];
-  corner->vert_index = subdiv_vert_index;
-
-  const int first_grid_index = reshape_context->face_start_grid_index[coarse_face_index];
-  corner->grid_index = first_grid_index + coarse_corner;
+  BLI_assert(subdiv_loop_index < reshape_smooth_context->geometry.corner_vertices.size());
+  reshape_smooth_context->geometry.corner_vertices[subdiv_loop_index] = subdiv_vert_index;
+  /* Each quad's first loop uniquely owns the face entry; no concurrent
+   * writes to the same entry from the other three loop callbacks. */
+  if (subdiv_loop_index % 4 == 0) {
+    const int first_grid_index = reshape_context->face_start_grid_index[coarse_face_index];
+    reshape_smooth_context->geometry.face_grid_indices[subdiv_loop_index / 4] =
+        first_grid_index + coarse_corner;
+  }
 }
 
 static void foreach_vert_of_loose_edge(const bke::subdiv::ForeachContext *foreach_context,
@@ -884,7 +878,7 @@ static void geometry_init_loose_information(MultiresReshapeSmoothContext *reshap
   const Mesh *base_mesh = reshape_context->base_mesh;
 
   const IndexMask &loose_edges = base_mesh->loose_edges();
-  if (loose_edges.is_empty()) {
+  if (!loose_edges.is_empty()) {
     reshape_smooth_context->loose_base_edges.resize(base_mesh->edges_num);
     loose_edges.to_bits(reshape_smooth_context->loose_base_edges);
   }
@@ -994,8 +988,7 @@ static void get_face_vertices(const OpenSubdiv_Converter *converter,
 
   for (const int i : face.index_range()) {
     const int corner_index = face[i];
-    const Corner *corner = &reshape_smooth_context->geometry.corners[corner_index];
-    face_vertices[i] = corner->vert_index;
+    face_vertices[i] = reshape_smooth_context->geometry.corner_vertices[corner_index];
   }
 }
 
@@ -1103,7 +1096,7 @@ static void reshape_subdiv_create(MultiresReshapeSmoothContext *reshape_smooth_c
                 reshape_context->reshape.level,
                 static_cast<long long>(reshape_smooth_context->geometry.vertices.size()),
                 reshape_smooth_context->geometry.num_edges,
-                static_cast<long long>(reshape_smooth_context->geometry.corners.size()),
+                static_cast<long long>(reshape_smooth_context->geometry.corner_vertices.size()),
                 static_cast<long long>(reshape_smooth_context->geometry.faces().size()));
   }
 

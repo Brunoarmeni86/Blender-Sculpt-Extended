@@ -201,6 +201,39 @@ class Contract(unittest.TestCase):
         self.assertLess(optimized.index("!finite(state.mapped_deltas[i])"),optimized.index("if (!effective_delta(delta))"))
         self.assertLess(optimized.index("!finite(sample.position + delta)"),optimized.index("apply_translations("))
 
+    def test_subdivision_compact_quad_mapping_and_snapshot_ownership(self):
+        smooth=read("intern/multires_reshape_smooth.cc")
+        self.assertIn("Array<int> face_grid_indices",smooth)
+        self.assertIn("face_grid_indices[face.start() / 4]",smooth)
+        self.assertIn("if (subdiv_loop_index % 4 == 0)",smooth)
+        self.assertIn("if (!loose_edges.is_empty())",smooth)
+        self.assertNotIn("Array<Corner> corners",smooth)
+        util=read("intern/multires_reshape_util.cc")
+        snapshot=util.split("void multires_reshape_store_original_grids(",1)[1].split(
+            "using ForeachGridCoordinateCallback",1)[0]
+        self.assertIn("MEM_new_array_zeroed<MDisps>",snapshot)
+        self.assertLess(snapshot.index("orig.disps = nullptr"),snapshot.index("orig.disps = MEM_dupalloc"))
+        self.assertIn("multires_reshape_free_original_grids(reshape_context)",snapshot)
+        mask=util.split("static void ensure_mask_grids(",1)[1].split("void multires_reshape_ensure_grids(",1)[0]
+        self.assertLess(mask.index("float *new_data ="),mask.index("MEM_delete(grid_paint_mask->data)"))
+        osd=Path("intern/opensubdiv/internal/evaluator/evaluator_impl.cc").read_text()
+        self.assertLess(osd.index("[OPENSUBDIV_PATCH_INPUT]"),osd.index("patch_owner(PatchTableFactory::Create"))
+        self.assertIn("[OPENSUBDIV_PATCH_OUTPUT]",osd)
+
+    def test_layer_brush_grid_storage_extent_and_anchor_failure(self):
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        smooth=(root/"sculpt_layer_delta_smooth_v01.hh").read_text()
+        detail=(root/"sculpt_layer_detail_v01.hh").read_text()
+        self.assertIn("MEM_allocN_len(layer.disps)",smooth)
+        self.assertIn("MEM_allocN_len(grid.disps)",smooth)
+        raw=smooth.split("inline bool raw_offset(State &s",1)[1]
+        self.assertLess(raw.index("validate_grid(s, coord.grid_index)"),raw.index("grid.disps[stored_y"))
+        self.assertIn("lookup_or_promote(index)",raw)
+        capture=detail.split("inline bool capture(",1)[1].split("inline bool prepare(",1)[0]
+        self.assertLess(capture.index("validate_grid(other, alias_grid)"),capture.index("other.layer->disps[alias_grid]"))
+        self.assertIn("bind_grid_directory(other, layer, *s.ccg)",detail)
+        self.assertIn("ok = false; return;",detail.split("if (!capture(triangle.x)",1)[1].split("const auto offset",1)[0])
+
     def test_subdivision_cumulative_recovery_and_scratch(self):
         src=read("intern/multires_reshape.cc")
         helper=src.split("static const char *multires_subdivide_admission_v01(",1)[1].split(

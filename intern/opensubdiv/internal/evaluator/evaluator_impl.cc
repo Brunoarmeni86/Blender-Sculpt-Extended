@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <cstdint>
 
 /* MULTIRES_EVALUATOR_TRACE_V01: startup diagnostics, no per-sample timers. */
 namespace blender::opensubdiv::trace_v01 {
@@ -604,12 +605,35 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   patch_options.generateFVarLegacyLinearPatches = false;
   /* If PatchTableFactory throws, all completed stencil tables are owned
    * locally and released during unwinding. */
+  const bool memory_profile = std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE") != nullptr;
+  if (memory_profile) {
+    /* Emit BEFORE the allocation implicated in the native crash. */
+    std::fprintf(stderr,
+                 "[OPENSUBDIV_PATCH_INPUT] levels=%d base_vertices=%d base_faces=%d total_vertices=%d\n",
+                 refiner->GetNumLevels(), refiner->GetLevel(0).GetNumVertices(),
+                 refiner->GetLevel(0).GetNumFaces(), refiner->GetNumVerticesTotal());
+    std::fflush(stderr);
+  }
   std::unique_ptr<const PatchTable> patch_owner(PatchTableFactory::Create(*refiner, patch_options));
   const PatchTable *patch_table = patch_owner.get();
   if (!patch_table) {
     return nullptr;
   }
   eval_trace.mark("patch_table");
+  if (memory_profile) {
+    int64_t patch_count = 0, patch_indices = 0;
+    for (int a = 0; a < patch_table->GetNumPatchArrays(); ++a) {
+      const int count = patch_table->GetNumPatches(a);
+      patch_count += count;
+      if (count > 0) {
+        patch_indices += int64_t(count) * patch_table->GetPatchVertices(a, 0).size();
+      }
+    }
+    std::fprintf(stderr,
+                 "[OPENSUBDIV_PATCH_OUTPUT] patches=%lld control_indices=%lld local_points=%d\n",
+                 static_cast<long long>(patch_count), static_cast<long long>(patch_indices),
+                 patch_table->GetNumLocalPoints());
+  }
   // Append local points stencils.
   // Point stencils.
   const StencilTable *local_point_stencil_table = patch_table->GetLocalPointStencilTable();

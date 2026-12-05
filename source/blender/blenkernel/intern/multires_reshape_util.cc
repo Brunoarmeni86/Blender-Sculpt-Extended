@@ -689,12 +689,14 @@ static void ensure_mask_grids(Mesh *mesh, const int level)
     if (grid_paint_mask->data && grid_paint_mask->level >= level) {
       continue;
     }
-    grid_paint_mask->level = level;
+    /* Allocate before dropping the previous buffer. A failed allocation
+     * must not leave the live or detached descriptor pointing to freed data. */
+    float *new_data = MEM_new_array_zeroed<float>(grid_area, "gpm.data");
     if (grid_paint_mask->data) {
       MEM_delete(grid_paint_mask->data);
     }
-    /* TODO(sergey): Preserve data on the old level. */
-    grid_paint_mask->data = MEM_new_array_zeroed<float>(grid_area, "gpm.data");
+    grid_paint_mask->data = new_data;
+    grid_paint_mask->level = level;
   }
 }
 
@@ -717,32 +719,36 @@ void multires_reshape_store_original_grids(MultiresReshapeContext *reshape_conte
   const MDisps *mdisps = reshape_context->mdisps;
   const GridPaintMask *grid_paint_masks = reshape_context->grid_paint_masks;
 
-  MDisps *orig_mdisps = MEM_dupalloc(mdisps);
-  GridPaintMask *orig_grid_paint_masks = nullptr;
-  if (grid_paint_masks != nullptr) {
-    orig_grid_paint_masks = MEM_dupalloc(grid_paint_masks);
-  }
-
   const int num_grids = reshape_context->num_grids;
-  for (int grid_index = 0; grid_index < num_grids; grid_index++) {
-    MDisps *orig_grid = &orig_mdisps[grid_index];
-    /* Ignore possibly invalid/non-allocated original grids. They will be replaced with 0 original
-     * data when accessed during reshape process.
-     * Reshape process will ensure all grids are on top level, but that happens on separate set of
-     * grids which eventually replaces original one. */
-    if (orig_grid->disps != nullptr) {
-      orig_grid->disps = MEM_dupalloc(orig_grid->disps);
+  BLI_assert(!reshape_context->orig.mdisps && !reshape_context->orig.grid_paint_masks);
+  /* Zeroed directories own only successfully copied payloads. Never leave
+   * borrowed live payload pointers in a partially constructed snapshot. */
+  try {
+    reshape_context->orig.mdisps = MEM_new_array_zeroed<MDisps>(num_grids, "reshape original grids");
+    if (grid_paint_masks) {
+      reshape_context->orig.grid_paint_masks =
+          MEM_new_array_zeroed<GridPaintMask>(num_grids, "reshape original masks");
     }
-    if (orig_grid_paint_masks != nullptr) {
-      GridPaintMask *orig_paint_mask_grid = &orig_grid_paint_masks[grid_index];
-      if (orig_paint_mask_grid->data != nullptr) {
-        orig_paint_mask_grid->data = MEM_dupalloc(orig_paint_mask_grid->data);
+    for (int grid_index = 0; grid_index < num_grids; grid_index++) {
+      MDisps &orig = reshape_context->orig.mdisps[grid_index];
+      orig = mdisps[grid_index];
+      orig.disps = nullptr;
+      if (mdisps[grid_index].disps) {
+        orig.disps = MEM_dupalloc(mdisps[grid_index].disps);
+      }
+      if (grid_paint_masks) {
+        GridPaintMask &mask = reshape_context->orig.grid_paint_masks[grid_index];
+        mask.level = grid_paint_masks[grid_index].level;
+        if (grid_paint_masks[grid_index].data) {
+          mask.data = MEM_dupalloc(grid_paint_masks[grid_index].data);
+        }
       }
     }
   }
-
-  reshape_context->orig.mdisps = orig_mdisps;
-  reshape_context->orig.grid_paint_masks = orig_grid_paint_masks;
+  catch (...) {
+    multires_reshape_free_original_grids(reshape_context);
+    throw;
+  }
 }
 
 using ForeachGridCoordinateCallback = void (*)(const MultiresReshapeContext *reshape_context,
