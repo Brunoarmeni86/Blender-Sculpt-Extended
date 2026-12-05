@@ -3938,6 +3938,26 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
                          "[MULTIRES_MASK_UNDO_V18] master flush deferred; pending edits retained\n");
           }
           else {
+            /* AUDIT17-A10: isolate the original Mesh synchronization tag at the
+             * successful exact-level Undo/Redo publication boundary. No graph
+             * evaluation is forced here; production behavior is unchanged.
+             * A9 proved a generic Mesh tag works, not which recalc component
+             * is necessary. Never tag a refused or deferred publication. */
+            const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+            const char *sync_probe = std::getenv("BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17");
+            if (fixture && STREQ(fixture, "1") && sync_probe) {
+              Mesh &master = *id_cast<Mesh *>(object.data);
+              if (STREQ(sync_probe, "SYNC")) {
+                DEG_id_tag_update(&master.id, ID_RECALC_SYNC_TO_EVAL);
+                std::printf("[AUDIT17_MASK_PUBLISH_SYNC] mode=SYNC authority=0\n");
+                std::fflush(stdout);
+              }
+              else if (STREQ(sync_probe, "GEOMETRY")) {
+                DEG_id_tag_update(&master.id, ID_RECALC_GEOMETRY);
+                std::printf("[AUDIT17_MASK_PUBLISH_SYNC] mode=GEOMETRY authority=0\n");
+                std::fflush(stdout);
+              }
+            }
             if (const char *audit = std::getenv("BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS");
                 audit && audit[0] == '1' && audit[1] == '\0') {
               std::printf("[MULTIRES_MASK_UNDO_V18] exact_level_master_published nodes=%lld\n",
