@@ -94,6 +94,7 @@
 #include "BKE_subdiv_eval.hh"
 
 #include "DEG_depsgraph.hh"
+#include "DEG_depsgraph_query.hh"
 
 #include "WM_api.hh"
 #include "WM_types.hh"
@@ -2631,6 +2632,84 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
 }
 
 
+/* Mask decode may follow a MemFile boundary or active-attribute restoration.
+ * Finish pending publication and evaluate/rebind BEFORE borrowing PBVH nodes
+ * or mask spans. At an absent live mask, use native storage creation and
+ * evaluation, not a guessed zero array (the retained mask may be nonzero).
+ * All calls below run on the Undo main-thread boundary. */
+static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
+                                      Object &object, const StepData &step)
+{
+  if (!object.runtime->sculpt_session) {
+    return false;
+  }
+  if (!bke::multires_layers::commit(object)) {
+    return false;
+  }
+  BKE_scene_graph_evaluated_ensure(depsgraph, CTX_data_main(C));
+  if (!object.runtime->sculpt_session) {
+    return false;
+  }
+  BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+  if (!step.grids.grids_num) {
+    return object.runtime->sculpt_session != nullptr;
+  }
+  SculptSession *ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      !topology_matches(step, object)) {
+    return false;
+  }
+  if (ss->subdiv_ccg->masks.is_empty()) {
+    MultiresModifierData *mmd = BKE_sculpt_multires_active(CTX_data_scene(C), &object);
+    if (!mmd) {
+      return false;
+    }
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    const bool had_storage = CustomData_has_layer(&mesh.corner_data, CD_GRID_PAINT_MASK);
+    BKE_sculpt_mask_layers_ensure(depsgraph, CTX_data_main(C), &object, mmd);
+    if (had_storage) {
+      /* Storage ensure is a no-op for an already existing grid mask layer;
+       * if its evaluated array was missing, ask the normal evaluator again. */
+      DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+    }
+    BKE_scene_graph_evaluated_ensure(depsgraph, CTX_data_main(C));
+    if (!object.runtime->sculpt_session) {
+      return false;
+    }
+    BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+  }
+  ss = object.runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      !topology_matches(step, object)) {
+    return false;
+  }
+  const Object *evaluated = DEG_get_evaluated(depsgraph, &object);
+  const Mesh *evaluated_mesh = evaluated ? BKE_object_get_evaluated_mesh_unchecked(evaluated) :
+                                          nullptr;
+  if (!evaluated_mesh || evaluated_mesh->runtime->subdiv_ccg.get() != ss->subdiv_ccg) {
+    return false;
+  }
+  const SubdivCCG &ccg = *ss->subdiv_ccg;
+  const auto *pbvh = bke::object::pbvh_get(object);
+  const int64_t count = int64_t(ccg.grids_num) * ccg.grid_area;
+  if (!pbvh || pbvh->type() != bke::pbvh::Type::Grids ||
+      count <= 0 || ccg.positions.size() != count || ccg.masks.size() != count) {
+    return false;
+  }
+  Set<int> seen;
+  for (const auto &node : step.nodes) {
+    if (node->mask.size() != int64_t(node->grids.size()) * ccg.grid_area) {
+      return false;
+    }
+    for (const int grid : node->grids) {
+      if (grid < 0 || grid >= ccg.grids_num || !seen.add(grid)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 static bool restore_mask_master_step(Object &object, StepData &step)
 {
   if (step.type != Type::Mask || step.nodes.is_empty() ||
@@ -2651,7 +2730,7 @@ static bool restore_mask_master_step(Object &object, StepData &step)
     }
   }
   if (ss->subdiv_ccg && ss->subdiv_ccg->grids_num != mesh.corners_num) { return false; }
-  if (!bke::multires_layers::commit(object)) { return false; }
+  /* prepare_mask_restore_view already flushed and rebound the view. */
   for (auto &node : step.nodes) { restore_mask_master(object, *node); }
   bke::pbvh::Tree &pbvh = *ss->pbvh;
   IndexMaskMemory memory;
@@ -2739,6 +2818,15 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     }
     sculpt_layer_undo_deleted_group_restore(C, object, step_data);
     sculpt_layer_undo_metadata_restore(C, depsgraph, object, step_data);
+  }
+  if (step_data.type == Type::Mask &&
+      (step_data.grids.grids_num || std::any_of(step_data.nodes.begin(), step_data.nodes.end(),
+          [](const std::unique_ptr<Node> &node) { return node->mask_master_side > 0; }))) {
+    if (!prepare_mask_restore_view(C, depsgraph, object, step_data)) {
+      std::fprintf(stderr, "[AUDIT12_MASK_RESTORE] refused invalid view or payload before swap\n");
+      std::fflush(stderr);
+      return;
+    }
   }
   SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = bke::object::pbvh_ensure(*depsgraph, object);
@@ -3062,20 +3150,24 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
       break;
     }
     case Type::Mask: {
-      IndexMaskMemory memory;
-      const IndexMask node_mask = bke::pbvh::all_leaf_nodes(pbvh, memory);
-
-      BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+      /* Multires view was refreshed before borrowing PBVH; do not evaluate
+       * between the node-mask acquisition and the swap/publication. */
+      if (!step_data.grids.grids_num) {
+        BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+      }
       if (!topology_matches(step_data, object)) {
         return;
       }
+      SculptSession &mask_ss = *object.runtime->sculpt_session;
+      bke::pbvh::Tree &mask_pbvh = bke::object::pbvh_ensure(*depsgraph, object);
+      IndexMaskMemory memory;
+      const IndexMask node_mask = bke::pbvh::all_leaf_nodes(mask_pbvh, memory);
 
-      if (use_multires_undo(step_data, ss)) {
-        if (!bke::multires_layers::commit(object)) { return; }
+      if (use_multires_undo(step_data, mask_ss)) {
         const bool has_master = std::all_of(step_data.nodes.begin(), step_data.nodes.end(),
             [](const std::unique_ptr<Node> &node) { return node->mask_master_side > 0; });
-        MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
-        Array<bool> modified_grids(ss.subdiv_ccg->grids_num, false);
+        MutableSpan<bke::pbvh::GridsNode> nodes = mask_pbvh.nodes<bke::pbvh::GridsNode>();
+        Array<bool> modified_grids(mask_ss.subdiv_ccg->grids_num, false);
         for (std::unique_ptr<Node> &unode : step_data.nodes) {
           restore_mask_grids(object, *unode, modified_grids);
         }
@@ -3084,15 +3176,17 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
             memory,
             [&](const int i) { return indices_contain_true(modified_grids, nodes[i].grids()); },
             exec_mode::grain_size(1));
-        bke::pbvh::update_mask_grids(*ss.subdiv_ccg, changed_nodes, pbvh);
-        pbvh.tag_masks_changed(changed_nodes);
-        multires_mark_as_modified(depsgraph, &object, MULTIRES_MASK_MODIFIED);
+        bke::pbvh::update_mask_grids(*mask_ss.subdiv_ccg, changed_nodes, mask_pbvh);
+        mask_pbvh.tag_masks_changed(changed_nodes);
+        /* Same dirty flag as multires_mark_as_modified, on the validated
+         * session CCG, without a second evaluated-object lookup. */
+        mask_ss.subdiv_ccg->dirty.masks = true;
         if (has_master) {
           /* Both sampled display and authoritative fine masks were exchanged. */
-          ss.subdiv_ccg->dirty.masks = false;
+          mask_ss.subdiv_ccg->dirty.masks = false;
         }
-        else if (ss.multires_modifier &&
-                 ss.subdiv_ccg->level == ss.multires_modifier->totlvl &&
+        else if (mask_ss.multires_modifier &&
+                 mask_ss.subdiv_ccg->level == mask_ss.multires_modifier->totlvl &&
                  !changed_nodes.is_empty()) {
           /* At the retained level, the live Undo payload is the exact master
            * snapshot. store_mask_master intentionally avoids a second dense
@@ -3113,7 +3207,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         }
       }
       else {
-        MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+        MutableSpan<bke::pbvh::MeshNode> nodes = mask_pbvh.nodes<bke::pbvh::MeshNode>();
         const Mesh &mesh = *id_cast<const Mesh *>(object.data);
         Array<bool> modified_verts(mesh.verts_num, false);
         for (std::unique_ptr<Node> &unode : step_data.nodes) {
@@ -3126,8 +3220,8 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
               return indices_contain_true(modified_verts, nodes[i].all_verts());
             },
             exec_mode::grain_size(1));
-        bke::pbvh::update_mask_mesh(mesh, changed_nodes, pbvh);
-        pbvh.tag_masks_changed(changed_nodes);
+        bke::pbvh::update_mask_mesh(mesh, changed_nodes, mask_pbvh);
+        mask_pbvh.tag_masks_changed(changed_nodes);
       }
       break;
     }

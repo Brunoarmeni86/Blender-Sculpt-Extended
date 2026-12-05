@@ -82,6 +82,16 @@ def extended(out):
     require(snap("ext_mask_undo")==before,"Mask Undo mismatch")
     finished(bpy.ops.ed.redo("EXEC_DEFAULT",True),"mask redo")
     require(snap("ext_mask_redo")==after,"Mask Redo mismatch")
+    # Repeated restore across a fresh evaluated view, not just one swap.
+    for i in range(2):
+        bpy.context.view_layer.update()
+        print("AUDIT12_MASK_ROUNDTRIP",i,"UNDO_BEGIN",flush=True)
+        finished(bpy.ops.ed.undo("EXEC_DEFAULT",True),"repeat mask undo")
+        require(snap("ext_mask_undo_repeat_"+str(i))==before,"Repeated Mask Undo mismatch")
+        bpy.context.view_layer.update()
+        print("AUDIT12_MASK_ROUNDTRIP",i,"REDO_BEGIN",flush=True)
+        finished(bpy.ops.ed.redo("EXEC_DEFAULT",True),"repeat mask redo")
+        require(snap("ext_mask_redo_repeat_"+str(i))==after,"Repeated Mask Redo mismatch")
     # Keep accumulated mask while changing the scalar composition several times.
     for i,target in enumerate((0.125,0.375,0.25)):
         key().value=target

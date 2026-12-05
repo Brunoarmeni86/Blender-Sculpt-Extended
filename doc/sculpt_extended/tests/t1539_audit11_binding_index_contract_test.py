@@ -44,4 +44,19 @@ class Contract(unittest.TestCase):
             "void PAINT_OT_hide_show_all(",1)[0]
         self.assertLess(body.index("exact_show_all_is_noop(ob)"),body.index("undo::push_begin_ex"))
         self.assertIn("rc4_finish(ob,action==VisAction::Show?1:2)",body)
+    def test_mask_restore_view_boundary(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        prepare=src.split("static bool prepare_mask_restore_view(",1)[1].split(
+            "static bool restore_mask_master_step(",1)[0]
+        for marker in ("multires_layers::commit(object)", "BKE_scene_graph_evaluated_ensure",
+                       "BKE_sculpt_mask_layers_ensure", "multires_ccg_view_valid()",
+                       "evaluated_mesh->runtime->subdiv_ccg.get() != ss->subdiv_ccg",
+                       "ccg.masks.size() != count", "node->mask.size()", "!seen.add(grid)"):
+            self.assertIn(marker,prepare)
+        body=src.split("static void restore_list(",1)[1]
+        self.assertLess(body.index("prepare_mask_restore_view(C"),body.index("bke::object::pbvh_ensure"))
+        mask=body.split("case Type::Mask: {",1)[1].split("case Type::FaceSet:",1)[0]
+        self.assertNotIn("multires_layers::commit(object)",mask)
+        self.assertLess(mask.index("mask_pbvh ="),mask.index("restore_mask_grids"))
+        self.assertIn("mask_ss.subdiv_ccg->dirty.masks = true",mask)
 if __name__ == "__main__": unittest.main()
