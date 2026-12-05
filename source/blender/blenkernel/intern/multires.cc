@@ -780,10 +780,30 @@ bool multires_mask_fill_base(Object &object, const float value, const bool inver
   auto *mmd = bke::multires_layers::base_modifier(object);
   if (!mmd) { return true; }
   Mesh &mesh = *id_cast<Mesh *>(object.data);
+  const auto *existing = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!existing) {
+    return mmd->totlvl == 0 || multires_mask_sync_from_base(mesh, mmd->totlvl);
+  }
+  /* Validate all existing allocation extents before requesting writable storage.
+   * In particular, do not allow a malformed legacy grid to turn Fill/Invert
+   * into a partial write or an out-of-bounds dense traversal. */
+  if (MEM_allocN_len(existing) < size_t(mesh.corners_num) * sizeof(GridPaintMask)) {
+    return false;
+  }
+  for (const int corner : IndexRange(mesh.corners_num)) {
+    const GridPaintMask &grid = existing[corner];
+    if (!grid.data) { continue; }
+    if (grid.level < 1 || grid.level > 13) { return false; }
+    const int side = bke::subdiv::grid_size_from_level(grid.level);
+    if (MEM_allocN_len(grid.data) < size_t(side) * side * sizeof(float)) {
+      return false;
+    }
+  }
   mesh.runtime->multires_master_writes.before_grid_mask_write();
   auto *grids = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
-  if (!grids) { return mmd->totlvl == 0 || multires_mask_sync_from_base(mesh, mmd->totlvl); }
+  if (!grids) { return false; }
   const auto hidden_faces = *mesh.attributes().lookup<bool>(".hide_poly", bke::AttrDomain::Face);
   const auto hidden_verts = *mesh.attributes().lookup<bool>(".hide_vert", bke::AttrDomain::Point);
   const auto corner_verts = mesh.corner_verts();

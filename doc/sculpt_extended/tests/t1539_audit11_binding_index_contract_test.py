@@ -192,6 +192,19 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_base_mask_fill_validates_existing_storage_before_write(self):
+        src=read("intern/multires.cc")
+        body=src.split("bool multires_mask_fill_base(",1)[1].split(
+            "bool multires_mask_sync_to_base(",1)[0]
+        self.assertLess(body.index("if (!existing)"),body.index("before_grid_mask_write()"))
+        self.assertLess(body.index("MEM_allocN_len(existing)"),
+                        body.index("existing[corner]"))
+        self.assertLess(body.index("MEM_allocN_len(grid.data)"),
+                        body.index("before_grid_mask_write()"))
+        self.assertLess(body.index("MEM_allocN_len(grid.data)"),
+                        body.index("CustomData_get_layer_for_write"))
+        self.assertIn("if (!grids) { return false; }",body)
+
     def test_subdivision_mask_preflight_and_undo_status(self):
         src=read("intern/multires.cc")
         body=src.split("bool multires_mask_sync_from_base(",1)[1].split(
