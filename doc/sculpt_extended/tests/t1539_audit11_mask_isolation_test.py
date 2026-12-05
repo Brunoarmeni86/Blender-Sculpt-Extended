@@ -108,6 +108,14 @@ class Contract(unittest.TestCase):
         self.assertIn("for attempt in range(2):",refusal)
         self.assertIn('status=={"CANCELLED"}',refusal)
         self.assertIn('snap("ext_mask_refusal_"+str(attempt))==after',refusal)
+        generated=mask_probe(source)
+        self.assertIn('ob().update_tag(refresh={"DATA"})',generated)
+        self.assertIn('out/"graph_pre_scalar.json"',generated)
+        runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
+        compile(runner,"run_audit17_same_binary.py","exec")
+        for marker in ("ALL_WITHOUT_REUSE","ALL_WITHOUT_NUMERIC","ALL_WITHOUT_BINDING",
+                       "ALL_WITHOUT_INDEX","ALL_WITHOUT_INDEX_VERIFY","mask_input_timeline.txt"):
+            self.assertIn(marker,runner)
 
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()

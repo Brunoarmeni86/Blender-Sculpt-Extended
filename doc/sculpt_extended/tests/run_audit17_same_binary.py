@@ -70,11 +70,18 @@ def mask_probe(original):
     # same read probes with and without explicitly tagging the Mesh ID.
     graph_mode=os.environ.get("AUDIT17_GRAPH_MASK_PROBE","")
     if graph_mode:
-        snap("ext_graph_before_tag")
+        print("AUDIT19_GRAPH_PRE_TAG",graph_mode,flush=True)
+        pre_tag=snap("ext_graph_before_tag")
         if graph_mode=="MESH_TAG":
             ob().data.update_tag()
+        elif graph_mode=="OBJECT_TAG":
+            ob().update_tag(refresh={"DATA"})
+        print("AUDIT19_GRAPH_UPDATE_BEGIN",graph_mode,flush=True)
         bpy.context.view_layer.update()
-        snap("ext_graph_after_tag")
+        print("AUDIT19_GRAPH_UPDATE_END",graph_mode,flush=True)
+        post_tag=snap("ext_graph_after_tag")
+        (out/"graph_pre_scalar.json").write_text(json.dumps(dict(mode=graph_mode,
+            before=pre_tag,after=post_tag,expected=after),indent=2),encoding="utf-8")
     # Keep accumulated mask while changing the scalar composition several times.
     for i,target in enumerate((0.125,0.375,0.25)):
         print("AUDIT17_SCALAR_SET_BEGIN",i,flush=True)
@@ -193,7 +200,9 @@ def main():
     p.add_argument("--binary-commit",default=PIN,
                    help="Exact Git SHA of the installed binary; probe sources stay pinned to FIX01")
     mode=p.add_mutually_exclusive_group()
-    mode.add_argument("--graph-only",action="store_true",help="Only graph A/B and plain ALL_VERIFY control")
+    mode.add_argument("--graph-only",action="store_true",help="Graph A/B and plain ALL_VERIFY control")
+    mode.add_argument("--mask-isolation",action="store_true",
+                      help="Independent flag ablations plus graph controls on the same L4 fixture")
     mode.add_argument("--compact-only",action="store_true",help="Repeat Legacy and Compact in fresh processes")
     mode.add_argument("--mask-refusal",action="store_true",
                       help="Observe two pre-swap Mask Undo refusals on an A7-or-later binary")
@@ -349,23 +358,45 @@ def main():
         return
 
     # Plain ALL_VERIFY control detects any effect of the additional read probes.
-    graph_routes=("ALL_VERIFY_GRAPH_CONTROL","ALL_VERIFY_MESH_TAG")
+    graph_routes=("ALL_VERIFY_GRAPH_CONTROL","ALL_VERIFY_MESH_TAG","ALL_VERIFY_OBJECT_TAG")
+    # Single-factor ablations from the failing ALL_VERIFY configuration.
+    # Disable the index and its verifier together as one functional unit.
+    ablations={"ALL_WITHOUT_REUSE":(1,), "ALL_WITHOUT_NUMERIC":(2,),
+               "ALL_WITHOUT_BINDING":(3,), "ALL_WITHOUT_INDEX":(4,),
+               "ALL_WITHOUT_INDEX_VERIFY":(5,)}
     routes=("ALL_VERIFY_CONTROL",)+(() if args.graph_only else ROUTES)+graph_routes
+    if args.mask_isolation:
+        routes=routes+tuple(ablations)
     for route in routes:
         if sha(target)!=fixture_sha:
             raise RuntimeError("Factory fixture changed")
         d=out/route
-        flags=dict(fixed,**dict(zip(run11.NAMES,run11.CASES[
-            "ALL_VERIFY" if route=="ALL_VERIFY_CONTROL" or route in graph_routes else route])))
+        base_case="ALL_VERIFY" if (route=="ALL_VERIFY_CONTROL" or route in graph_routes or
+                                   route in ablations) else route
+        values=list(run11.CASES[base_case])
+        for index in ablations.get(route,()):
+            values[index]="0"
+        # Capture actual modifier input on every route, not only the tag A/B.
+        flags=dict(fixed,**dict(zip(run11.NAMES,values)))
+        flags["BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17"]="1"
         flags.update(T1539_AUDIT11_INPUT=str(target),T1539_AUDIT11_INPUT_SHA=fixture_sha,
                      T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"))
         if route in graph_routes:
-            flags.update(AUDIT17_GRAPH_MASK_PROBE="MESH_TAG" if route=="ALL_VERIFY_MESH_TAG" else "CONTROL",
-                         BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17="1")
+            flags["AUDIT17_GRAPH_MASK_PROBE"]={"ALL_VERIFY_MESH_TAG":"MESH_TAG",
+                "ALL_VERIFY_OBJECT_TAG":"OBJECT_TAG","ALL_VERIFY_GRAPH_CONTROL":"CONTROL"}[route]
         invoke(route,flags,"original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py",target)
+        # Keep the original raw trace as evidence, including failed processes.
+        log=(d/"stdout.log").read_text(encoding="utf-8",errors="replace")
+        markers=("AUDIT17_MASK_INPUT","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
+                 "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
+                 "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
+        trace=[line for line in log.splitlines() if any(token in line for token in markers)]
+        (d/"mask_input_timeline.txt").write_text("\n".join(trace)+"\n",encoding="utf-8")
+        results[route]["mask_input_trace_rows"]=sum("[AUDIT17_MASK_INPUT]" in line for line in trace)
+        dump(out/"results.json",results)
     undo_routes=(("UNDO_ORIGINAL","0","0"),("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1"))
-    for route,post_push,operator_push in (() if args.graph_only else undo_routes):
+    for route,post_push,operator_push in (() if args.graph_only or args.mask_isolation else undo_routes):
         d=out/route
         invoke(route,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE="UNDO",
             BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=binary_commit,BSE_F2G_BINARY_SHA=binary,
