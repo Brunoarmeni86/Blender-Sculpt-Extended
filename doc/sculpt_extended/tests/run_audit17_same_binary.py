@@ -288,9 +288,9 @@ def main():
         p.error("binary commit must be a full Git SHA")
     subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
     if args.mask_publish_sync:
-        gate="8f26c6915f9a8f9cfa85f6210ab31ca0996f469b"
+        gate="7188ca4e452b5bf912a0ce5a916580120a937f9b"
         if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
-            p.error("A10 cumulative matrix requires a binary built from A10.6/8 or a descendant")
+            p.error("A10 cumulative matrix requires a binary built from A10.10 or a descendant")
     if args.mask_refusal:
         gate="386699c555728b97ec499ef3a4bfa2932dc8d490"
         if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
@@ -487,7 +487,8 @@ def main():
         log_path=d/"stdout.log"
         log=log_path.read_text(encoding="utf-8",errors="replace") if log_path.is_file() else ""
         markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY",
-                 "AUDIT17_MASK_PUBLISH_SYNC","AUDIT17_MASK_TICKET","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
+                 "AUDIT17_MASK_PUBLISH_SYNC","AUDIT17_MASK_TICKET","AUDIT17_VISIBILITY_COMMIT",
+                 "AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
         trace=[line for line in log.splitlines() if any(token in line for token in markers)]
@@ -495,6 +496,8 @@ def main():
         results[route]["mask_input_trace_rows"]=sum("[AUDIT17_MASK_INPUT]" in line for line in trace)
         results[route]["mask_master_trace_rows"]=sum("[AUDIT17_MASK_MASTER]" in line for line in trace)
         results[route]["mask_copy_trace_rows"]=sum("[AUDIT17_MASK_COPY]" in line for line in trace)
+        results[route]["mixed_visibility_publications"]=sum(
+            "[AUDIT17_VISIBILITY_COMMIT]" in line and "coords_pending=1 " in line for line in trace)
         dump(d/"scalar_phase_summary.json",scalar_phase_summary(trace))
         if args.mask_publish_sync:
             rows=[line for line in trace if "[AUDIT17_MASK_PUBLISH_SYNC]" in line]
