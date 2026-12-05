@@ -113,7 +113,7 @@ inline bool publication_input_valid(const Mesh &mesh,const MultiresModifierData 
                                     const SubdivCCG &ccg,bool allow_coarse)
 {
   if (!layout(mesh,mmd) || ccg.level<1 || ccg.level>mmd.totlvl ||
-      ccg.level!=mmd.sculptlvl || ccg.grids_num!=mesh.corners_num ||
+      ccg.grids_num!=mesh.corners_num ||
       (!allow_coarse && ccg.level!=mmd.totlvl)) {
     return false;
   }
