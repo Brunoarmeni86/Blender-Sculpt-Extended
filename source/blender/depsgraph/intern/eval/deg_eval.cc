@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 
 #include "intern/eval/deg_eval.h"
 
@@ -434,6 +435,20 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
    * #135635). */
   static std::atomic<uint64_t> global_update_count = 0;
   graph->update_count = global_update_count.fetch_add(1) + 1;
+  const auto provenance = graph->sculpt_publication_trace.observe(graph->update_count);
+  if (provenance.publication) {
+    std::printf("[AUDIT12_GRAPH_PUBLICATION] graph=%llu relations=%llu batch=%llu "
+                "serial=%llu attempts=%llu mixed=%d external=%d single_root=%d "
+                "active=%d viewport=%d authority=0\n",
+                static_cast<unsigned long long>(provenance.graph),
+                static_cast<unsigned long long>(provenance.relations),
+                static_cast<unsigned long long>(provenance.batch),
+                static_cast<unsigned long long>(provenance.publication),
+                static_cast<unsigned long long>(provenance.entry_attempts),
+                int(provenance.mixed), int(provenance.external), int(provenance.single_root()),
+                int(graph->is_active), int(graph->mode == DAG_EVAL_VIEWPORT));
+    std::fflush(stdout);
+  }
 
   graph->debug.begin_graph_evaluation();
 
@@ -506,6 +521,7 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
 
   /* Clear any uncleared tags. */
   deg_graph_clear_tags(graph);
+  graph->sculpt_publication_trace.finish_evaluation();
   graph->is_evaluating = false;
 
 #ifdef WITH_PYTHON

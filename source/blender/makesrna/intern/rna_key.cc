@@ -946,7 +946,13 @@ bool rna_shape_key_control_transaction(Main *bmain,
         std::fflush(stdout);
       }
     }
-    DEG_id_tag_update(&key->id, tag);
+    if (outcome == Outcome::Local && changed && !range_changed &&
+        STREQ(identifier, "value") && fixture && STREQ(fixture, "1")) {
+      DEG_id_tag_update_sculpt_publication_probe(bmain, &key->id, tag);
+    }
+    else {
+      DEG_id_tag_update(&key->id, tag);
+    }
   }
   return true;
 }

@@ -122,6 +122,9 @@ const char *DEG_update_tag_as_string(IDRecalcFlag flag);
 /** Tag given ID for an update in all the dependency graphs. */
 void DEG_id_tag_update(ID *id, unsigned int flags);
 void DEG_id_tag_update_ex(Main *bmain, ID *id, unsigned int flags);
+/** Diagnostic provenance for an already completed local sculpt publication.
+ * Tags all registered graphs normally; does not authorize cache retention. */
+void DEG_id_tag_update_sculpt_publication_probe(Main *bmain, ID *id, unsigned int flags);
 
 void DEG_graph_id_tag_update(Main *bmain, Depsgraph *depsgraph, ID *id, unsigned int flags);
 

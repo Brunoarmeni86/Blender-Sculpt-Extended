@@ -31,6 +31,7 @@
 
 #include "intern/debug/deg_debug.h"
 #include "intern/depsgraph_light_linking.hh"
+#include "intern/deg_sculpt_publication_trace.hh"
 
 namespace blender {
 
@@ -188,6 +189,9 @@ struct Depsgraph {
 
   /* The number of times this graph has been evaluated. */
   uint64_t update_count;
+  /* AUDIT12-G3/G4: shadow-only native graph identity and tag provenance. */
+  SculptPublicationTrace sculpt_publication_trace{
+      bke::multires_journal::native_lifetime_probe_enabled()};
 
   /* If this mode does not allow writing back to original data any callbacks will be discarded. */
   DepsgraphEvaluateSyncWriteback sync_writeback;

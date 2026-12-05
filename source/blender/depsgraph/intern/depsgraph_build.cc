@@ -320,6 +320,7 @@ void DEG_graph_tag_relations_update(Depsgraph *graph)
 {
   DEG_DEBUG_PRINTF(graph, TAG, "%s: Tagging relations for update.\n", __func__);
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
+  deg_graph->sculpt_publication_trace.relation_change();
   deg_graph->need_update_relations = true;
 
   /* NOTE: When relations are updated, it's quite possible that we've got new bases in the scene.

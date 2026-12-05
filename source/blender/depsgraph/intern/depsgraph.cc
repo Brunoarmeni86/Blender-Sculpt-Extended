@@ -153,6 +153,7 @@ static void clear_id_nodes_conditional(Depsgraph::IDDepsNodes *id_nodes, const F
 
 void Depsgraph::clear_id_nodes()
 {
+  sculpt_publication_trace.relation_change();
   /* Free memory used by ID nodes. */
 
   /* Stupid workaround to ensure we free IDs in a proper order. */
@@ -232,6 +233,7 @@ void Depsgraph::add_entry_tag(OperationNode *node)
    * from.
    * NOTE: this is necessary since we have several thousand nodes to play
    * with. */
+  sculpt_publication_trace.entry_attempt();
   entry_tags.add(node);
 }
 

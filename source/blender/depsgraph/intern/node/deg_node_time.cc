@@ -13,8 +13,11 @@
 
 namespace blender::deg {
 
-void TimeSourceNode::tag_update(Depsgraph * /*graph*/, eUpdateSource /*source*/)
+void TimeSourceNode::tag_update(Depsgraph *graph, eUpdateSource /*source*/)
 {
+  if (graph) {
+    graph->sculpt_publication_trace.external_tag();
+  }
   tagged_for_update = true;
 }
 

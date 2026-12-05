@@ -6,6 +6,8 @@
  * \ingroup depsgraph
  */
 
+#include <cstdint>
+
 #include "intern/node/deg_node.hh"
 
 namespace blender {
@@ -21,7 +23,8 @@ struct Depsgraph;
 NodeType geometry_tag_to_component(const ID *id);
 
 /* Tag given ID for an update in all registered dependency graphs. */
-void id_tag_update(Main *bmain, ID *id, unsigned int flags, eUpdateSource update_source);
+void id_tag_update(Main *bmain, ID *id, unsigned int flags, eUpdateSource update_source,
+                   uint64_t sculpt_publication_serial = 0);
 
 /* Tag given ID for an update with in a given dependency graph. */
 void graph_id_tag_update(

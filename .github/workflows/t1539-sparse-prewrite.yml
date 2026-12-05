@@ -87,6 +87,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_local_publication_receipt_test.cc -o /tmp/local_receipt
           /tmp/local_receipt
+      - name: Graph publication provenance before entry deduplication
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel -I source/blender/depsgraph doc/sculpt_extended/tests/t1539_graph_publication_trace_test.cc -o /tmp/graph_provenance
+          /tmp/graph_provenance
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
