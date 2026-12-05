@@ -62,7 +62,15 @@ def obj():
     return ob
 
 def mod():
-    return next(m for m in obj().modifiers if m.type=="MULTIRES")
+    ob=obj()
+    m=next((m for m in ob.modifiers if m.type=="MULTIRES"),None)
+    if m is None:
+        REPORT["missing_modifier"]=dict(active=ob.name,mode=ob.mode,
+            objects=[dict(name=o.name,modifiers=[m.type for m in o.modifiers])
+                     for o in bpy.data.objects])
+        dump()
+        raise RuntimeError("Missing Multires modifier after state transition")
+    return m
 
 def layers():
     return [dict(name=l.name,strength=l.strength,visible=l.visible) for l in mod().sculpt_layers]
@@ -70,11 +78,14 @@ def layers():
 def base_hash():
     mesh=obj().data
     h=hashlib.sha256()
+    components={}
     for seq,prop,kind,n in ((mesh.vertices,"co","f",3),(mesh.loops,"vertex_index","i",1),
                             (mesh.edges,"vertices","i",2),(mesh.polygons,"loop_total","i",1)):
         a=array(kind,[0])*(len(seq)*n)
         seq.foreach_get(prop,a)
-        h.update(a.tobytes())
+        raw=a.tobytes()
+        h.update(raw)
+        components[prop]=hashlib.sha256(raw).hexdigest()
     for attr in sorted(mesh.attributes,key=lambda a:a.name):
         if attr.data_type in ("INT","FLOAT","BOOLEAN"):
             a=array("f" if attr.data_type=="FLOAT" else "i",[0])*len(attr.data)
@@ -83,16 +94,21 @@ def base_hash():
                 a=array("i",(int(x.value) for x in attr.data))
             else:
                 attr.data.foreach_get("value",a)
-            h.update((attr.name+":"+attr.domain+":"+attr.data_type).encode())
-            h.update(a.tobytes())
-    return h.hexdigest()
+            identity=attr.name+":"+attr.domain+":"+attr.data_type
+            raw=a.tobytes()
+            h.update(identity.encode())
+            h.update(raw)
+            components[identity]=hashlib.sha256(raw).hexdigest()
+    return h.hexdigest(),components
 
 def snapshot(label):
     bpy.context.view_layer.update()
     m=mod()
+    digest,components=base_hash()
     row=dict(label=label,top=m.total_levels,sculpt=m.sculpt_levels,
              levels=m.levels,render=m.render_levels,layers=layers(),
-             base_hash=base_hash(),peak_working_set_bytes=peak_rss())
+             base_hash=digest,base_components=components,
+             peak_working_set_bytes=peak_rss())
     if m.total_levels>0:
         require(obj().mode=="SCULPT","Native fingerprint requires Sculpt")
         finished(bpy.ops.sculpt.multires_base_fingerprint(
@@ -213,7 +229,8 @@ def run():
                         after=row
                         finished(bpy.ops.ed.undo(),"undo subdivision")
                         undo=snapshot("undo")
-                        require(compare_rna(undo,REPORT["steps"][-3]),"Undo RNA/base mismatch")
+                        expected=next(s for s in REPORT["steps"] if s["label"]=="L2")
+                        require(compare_rna(undo,expected),"Undo RNA/base mismatch")
                         finished(bpy.ops.ed.redo(),"redo subdivision")
                         redo=snapshot("redo")
                         require(compare_rna(redo,after),"Redo RNA/base mismatch")
