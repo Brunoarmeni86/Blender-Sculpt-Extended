@@ -192,6 +192,24 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_bounded_mesh_layer_and_ready_commit(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        helper=undo.split("static bool prepare_undo_nodes_bounded(",1)[1].split(
+            "static bool restore_position_mesh(",1)[0]
+        self.assertIn("budget / scratch_per_lane",helper)
+        self.assertIn("BLENDER_SCULPT_UNDO_STAGE_SERIAL",helper)
+        self.assertIn("threading::parallel_for(IndexRange(lanes), 1, work)",helper)
+        mesh=undo.split("static bool restore_position_mesh(",1)[1].split("struct GridPositionExchange",1)[0]
+        layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
+            "static bool sculpt_layer_undo_persistent_frame_matches(",1)[0]
+        for body,route in ((mesh,"MESH"),(layer,"LAYER")):
+            self.assertLess(body.index("seen["),body.index("const auto prepare_node"))
+            self.assertLess(body.index('touched_bytes, "'+route+'"'),body.index("BLENDER_SCULPT_UNDO_REJECT_"))
+        src=read("intern/multires_reshape.cc")
+        self.assertIn("displacements_ready &= grid.disps != nullptr && grid.level == r.top.level",src)
+        self.assertIn("if (!displacements_ready || !reshape_context.preserve_paint_mask)",src)
+        self.assertIn("skip_originals = detached &&",src)
+
     def test_audit16_bounded_parallel_ccg_stage(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         grid=undo.split("struct GridPositionExchange {",1)[1].split(

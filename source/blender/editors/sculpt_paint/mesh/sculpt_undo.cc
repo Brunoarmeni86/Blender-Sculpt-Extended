@@ -1073,6 +1073,51 @@ static void swap_indexed_data(MutableSpan<T> full, const Span<int> indices, Muta
   }
 }
 
+/* All tasks own a distinct output slot; caller validates global index
+ * ownership first and joins all work before touching live payloads. */
+template<typename PrepareNode>
+static bool prepare_undo_nodes_bounded(const int64_t count,
+                                       const size_t largest_bytes,
+                                       const size_t touched_bytes,
+                                       const char *route,
+                                       const PrepareNode &prepare_node)
+{
+  const size_t scratch_per_lane = undo_memory_add(
+      undo_memory_add(largest_bytes, largest_bytes),
+      undo_memory_add(largest_bytes, ZSTD_compressBound(largest_bytes)));
+  constexpr size_t budget = 128 * 1024 * 1024;
+  const size_t budget_lanes = scratch_per_lane ? std::max(size_t(1), budget / scratch_per_lane) : 1;
+  const char *serial = std::getenv("BLENDER_SCULPT_UNDO_STAGE_SERIAL");
+  const int lanes = ((serial && serial[0] == '1' && serial[1] == '\0') ||
+                     touched_bytes < 512 * 1024) ? 1 :
+      int(std::max(size_t(1), std::min({size_t(8), budget_lanes, size_t(count)})));
+  std::atomic<bool> valid{true};
+  const auto work = [&](const IndexRange range) {
+    for (const int lane : range) {
+      Vector<std::byte> scratch, filter;
+      Vector<float3> incoming, outgoing;
+      try {
+        for (int64_t i = lane; i < count; i += lanes) {
+          if (!valid.load(std::memory_order_relaxed)) { break; }
+          if (!prepare_node(int(i), scratch, filter, incoming, outgoing)) {
+            valid.store(false, std::memory_order_relaxed);
+            break;
+          }
+        }
+      }
+      catch (const std::bad_alloc &) { valid.store(false, std::memory_order_relaxed); }
+      catch (const std::length_error &) { valid.store(false, std::memory_order_relaxed); }
+    }
+  };
+  if (lanes == 1) { work(IndexRange(1)); }
+  else { threading::parallel_for(IndexRange(lanes), 1, work); }
+  if (std::getenv("BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE")) {
+    std::printf("[UNDO_STAGE] route=%s lanes=%d touched_bytes=%zu scratch_per_lane=%zu\n",
+                route, lanes, touched_bytes, scratch_per_lane);
+  }
+  return valid.load(std::memory_order_relaxed);
+}
+
 static bool restore_position_mesh(Object &object,
                                   PositionUndoStorage &undo_data,
                                   const MutableSpan<bool> modified_verts)
@@ -1105,23 +1150,38 @@ try
     Array<std::byte> compressed_redo;
   };
   Array<StagedNode> staged(nodes_num);
-  BitVector<> seen(positions.size(), false);
-  Vector<std::byte> scratch, filter;
-  Vector<int> indices;
-  Vector<float3> incoming, outgoing;
-  for (const int i : staged.index_range()) {
-    undo_data.read_indices(i, scratch, indices);
+  size_t largest_bytes = 0, touched_bytes = 0;
+  {
+    BitVector<> seen(positions.size(), false);
+    Vector<std::byte> scratch;
+    Vector<int> indices;
+    for (const int i : staged.index_range()) {
+      undo_data.read_indices(i, scratch, indices);
+      const int count = undo_data.unique_verts_nums[i];
+      if (count < 0 || count > indices.size()) { return false; }
+      staged[i].verts = indices.as_span().take_front(count);
+      for (const int v : staged[i].verts) {
+        if (v < 0 || v >= active.size() || seen[v].test()) { return false; }
+        seen[v].set(true);
+      }
+      const size_t bytes = size_t(indices.size()) * sizeof(float3);
+      largest_bytes = std::max(largest_bytes, bytes);
+      touched_bytes = undo_memory_add(touched_bytes, bytes);
+    }
+  }
+  const auto prepare_node = [&](const int i,
+                                Vector<std::byte> &scratch,
+                                Vector<std::byte> &filter,
+                                Vector<float3> &incoming,
+                                Vector<float3> &outgoing) -> bool {
     undo_data.read_positions(i, scratch, incoming);
-    const int count = undo_data.unique_verts_nums[i];
-    if (count < 0 || count > indices.size() || count > incoming.size()) { return false; }
     StagedNode &stage = staged[i];
-    stage.verts = indices.as_span().take_front(count);
+    const int count = stage.verts.size();
+    if (incoming.size() < count || incoming.size() > active.size()) { return false; }
     stage.incoming = incoming.as_span().take_front(count);
     PositionUndoStorage::copy_raw<float3>(incoming.as_span(), outgoing);
     for (const int j : stage.verts.index_range()) {
       const int v = stage.verts[j];
-      if (v < 0 || v >= active.size() || seen[v].test()) { return false; }
-      seen[v].set(true);
       const float3 p = stage.incoming[j];
       if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { return false; }
       outgoing[j] = active[v];
@@ -1150,6 +1210,10 @@ try
       if (scratch.is_empty()) { return false; }
       stage.compressed_redo = scratch.as_span();
     }
+    return true;
+  };
+  if (!prepare_undo_nodes_bounded(staged.size(), largest_bytes, touched_bytes, "MESH", prepare_node)) {
+    return false;
   }
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE");
   if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
@@ -2466,21 +2530,40 @@ try
       for (auto *grid : stage.missing) { if (grid) { MEM_delete(grid); } }
     }
   });
-  BitVector<> seen(layer.grids_num, false);
-  Vector<std::byte> scratch, filter;
-  Vector<int> grids;
-  Vector<float3> deltas;
-  Vector<float3> outgoing;
-  /* Prepare all incoming payloads and all redo bytes before changing the
-   * layer or Undo storage. Sparse allocation also belongs to this phase. */
-  for (const int node_i : staged.index_range()) {
-    undo_data.read_indices(node_i, scratch, grids);
-    undo_data.read_layer(node_i, scratch, deltas);
-    if (grids.is_empty() || deltas.size() != int64_t(grids.size()) * area) {
-      return false;
+  size_t largest_bytes = 0, touched_bytes = 0;
+  {
+    BitVector<> seen(layer.grids_num, false);
+    Vector<std::byte> scratch;
+    Vector<int> grids;
+    for (const int node_i : staged.index_range()) {
+      undo_data.read_indices(node_i, scratch, grids);
+      if (grids.is_empty()) { return false; }
+      for (const int g : grids) {
+        if (g < 0 || g >= layer.grids_num || seen[g].test()) { return false; }
+        seen[g].set(true);
+        const MDisps &live = layer.disps[g];
+        if (live.level != layer.level || live.totdisp != area ||
+            (live.disps && MEM_allocN_len(live.disps) < size_t(area) * sizeof(float[3]))) {
+          return false;
+        }
+      }
+      staged[node_i].grids = grids.as_span();
+      const size_t bytes = size_t(grids.size()) * size_t(area) * sizeof(float3);
+      largest_bytes = std::max(largest_bytes, bytes);
+      touched_bytes = undo_memory_add(touched_bytes, bytes);
     }
+  }
+  /* Prepare disjoint incoming payloads, sparse buffers and all redo bytes
+   * before either writer can publish. */
+  const auto prepare_node = [&](const int node_i,
+                                Vector<std::byte> &scratch,
+                                Vector<std::byte> &filter,
+                                Vector<float3> &deltas,
+                                Vector<float3> &outgoing) -> bool {
     StagedNode &stage = staged[node_i];
-    stage.grids = grids.as_span();
+    const Span<int> grids = stage.grids;
+    undo_data.read_layer(node_i, scratch, deltas);
+    if (deltas.size() != int64_t(grids.size()) * area) { return false; }
     stage.incoming = deltas.as_span();
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
     if (refresh_object) {
@@ -2490,20 +2573,19 @@ try
     outgoing.resize(deltas.size());
     for (const int grid_i : grids.index_range()) {
       const int g = grids[grid_i];
-      if (g < 0 || g >= layer.grids_num || seen[g].test()) { return false; }
-      seen[g].set(true);
       const MDisps &live = layer.disps[g];
-      if (live.level != layer.level || live.totdisp != area ||
-          (live.disps && MEM_allocN_len(live.disps) < size_t(area) * sizeof(float[3]))) {
-        return false;
-      }
       const int64_t offset = int64_t(grid_i) * area;
       for (int j = 0; j < area; ++j) {
         const float3 value = deltas[offset + j];
         if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
           return false;
         }
-        outgoing[offset + j] = live.disps ? float3(live.disps[j]) : float3(0);
+      }
+      if (live.disps) {
+        std::memcpy(outgoing.data() + offset, live.disps, size_t(area) * sizeof(float3));
+      }
+      else {
+        outgoing.as_mutable_span().slice(offset, area).fill(float3(0));
       }
       if (!live.disps) {
         stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
@@ -2519,6 +2601,10 @@ try
       if (scratch.is_empty()) { return false; }
       stage.compressed_redo = scratch.as_span();
     }
+    return true;
+  };
+  if (!prepare_undo_nodes_bounded(staged.size(), largest_bytes, touched_bytes, "LAYER", prepare_node)) {
+    return false;
   }
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
   if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }

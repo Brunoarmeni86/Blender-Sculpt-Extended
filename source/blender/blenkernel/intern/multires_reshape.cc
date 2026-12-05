@@ -153,8 +153,10 @@ static void multires_subdivide_grids_v01(const int grids, const int area, Fn &&f
 /* Original displacement/Mask snapshots already exist for lower-level detail
  * propagation. Reuse them as rollback storage without another dense copy.
  * The native caller serializes access to the Mesh and its CustomData. */
-static bool multires_reshape_snapshot_valid(const MultiresReshapeContext &r)
+static bool multires_reshape_snapshot_valid(const MultiresReshapeContext &r,
+                                            bool *r_displacements_ready = nullptr)
 {
+  bool displacements_ready = true;
   if (r.num_grids <= 0 || r.num_grids != r.base_mesh->corners_num ||
       r.reshape.level < 1 || r.top.level < r.reshape.level || r.top.level > 13 ||
       !r.mdisps || MEM_allocN_len(r.mdisps) < size_t(r.num_grids) * sizeof(MDisps) ||
@@ -164,6 +166,7 @@ static bool multires_reshape_snapshot_valid(const MultiresReshapeContext &r)
   }
   for (int i = 0; i < r.num_grids; ++i) {
     const MDisps &grid = r.mdisps[i];
+    displacements_ready &= grid.disps != nullptr && grid.level == r.top.level;
     if (grid.disps || grid.hidden) {
       if (grid.level < 1 || grid.level > r.top.level) { return false; }
       const int side = bke::subdiv::grid_size_from_level(grid.level);
@@ -183,6 +186,7 @@ static bool multires_reshape_snapshot_valid(const MultiresReshapeContext &r)
       if (MEM_allocN_len(mask.data) < size_t(side) * side * sizeof(float)) { return false; }
     }
   }
+  if (r_displacements_ready) { *r_displacements_ready = displacements_ready; }
   return true;
 }
 
@@ -466,7 +470,8 @@ try
   t15_trace.mark("create_context");
   multires_ensure_external_read(coarse_mesh, reshape_context.top.level);
   t15_trace.mark("external_read");
-  if (!multires_reshape_snapshot_valid(reshape_context)) { return false; }
+  bool displacements_ready = false;
+  if (!multires_reshape_snapshot_valid(reshape_context, &displacements_ready)) { return false; }
 
   /* The CCG context fixes Mask participation before obtaining writable
    * CustomData. A clean mask never needs promotion on a geometry commit. */
@@ -496,8 +501,12 @@ try
                 skip_originals ? "SKIP_EQUAL_LEVEL" : "COPY",
                 reshape_context.reshape.level, reshape_context.top.level);
   }
-  multires_reshape_ensure_grids(
-      coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
+  /* Validated exact top-level displacement payloads require no ensure.
+   * No writable Mask acquisition is skipped if it participates. */
+  if (!displacements_ready || !reshape_context.preserve_paint_mask) {
+    multires_reshape_ensure_grids(
+        coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
+  }
   t15_trace.mark("ensure_grids");
   if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg) ||
       multires_reshape_reject_after_assign()) {
