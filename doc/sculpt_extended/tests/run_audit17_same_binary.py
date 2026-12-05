@@ -38,6 +38,56 @@ def load_pinned(source, name):
     return subprocess.check_output(["git", "-C", str(source), "show",
                                     PIN+":"+BASE+name]).decode("utf-8")
 
+def scalar_marker_probe(original):
+    """Bracket scalar setter and graph update without new reads, tags or asserts."""
+    return replace_once(original, '''    for i,target in enumerate((0.125,0.375,0.25)):
+        key().value=target
+        bpy.context.view_layer.update()
+''', '''    for i,target in enumerate((0.125,0.375,0.25)):
+        print("AUDIT17_SCALAR_SET_BEGIN",i,flush=True)
+        key().value=target
+        print("AUDIT17_SCALAR_SET_END",i,flush=True)
+        print("AUDIT17_SCALAR_UPDATE_BEGIN",i,flush=True)
+        bpy.context.view_layer.update()
+        print("AUDIT17_SCALAR_UPDATE_END",i,flush=True)
+''')
+
+
+def scalar_phase_summary(lines):
+    """Count observed events, never infer authority from pointers or absent rows."""
+    records={}
+    active=None
+    for line in lines:
+        if line.startswith("AUDIT17_SCALAR_"):
+            parts=line.split()
+            if len(parts)!=2 or not parts[1].isdigit():
+                continue
+            marker,index=parts
+            phase=marker.removeprefix("AUDIT17_SCALAR_")
+            if phase.endswith("_BEGIN"):
+                active=index+":"+phase[:-6]
+                if active in records:
+                    records[active]["duplicate_begin"]=True
+                else:
+                    records[active]={"complete":False,"events":{}}
+            elif phase.endswith("_END"):
+                key=index+":"+phase[:-4]
+                if active==key:
+                    records[key]["complete"]=True
+                    active=None
+            continue
+        if active is not None:
+            for marker in ("AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY","AUDIT17_MASK_INPUT",
+                           "AUDIT12_GRAPH_RETIRE","AUDIT12_GRAPH_OUTPUT",
+                           "AUDIT12_GRAPH_PUBLICATION","AUDIT12_CCG_LIFETIME",
+                           "AUDIT12_SHAPE_LIFETIME","SHAPEKEY_LOCAL","SHAPEKEY_OSD"):
+                if "["+marker+"]" in line:
+                    events=records[active]["events"]
+                    events[marker]=events.get(marker,0)+1
+    return {"phases":records,"authority":False,
+            "note":"Observed counts only; missing phase or event is not proof of no work."}
+
+
 def mask_probe(original):
     original=replace_once(original, '''    def snap(label):
         return channel_snapshot(out,label)
@@ -229,6 +279,7 @@ def main():
     original=load_pinned(source,"t1539_audit11_native.py")
     f2g=load_pinned(source,"t1539_audit14_f2g_native.py")
     for name,code in (("original.py",original),("mask.py",mask_probe(original)),
+                      ("scalar_markers.py",scalar_marker_probe(original)),
                       ("mask_refusal.py",mask_refusal_probe(original)),
                       ("undo.py",undo_probe(f2g)),("compact.py",f2g),
                       ("run11.py",load_pinned(source,"run_t1539_audit11.py")),
@@ -394,16 +445,20 @@ def main():
                 "ALL_VERIFY_OBJECT_TAG":"OBJECT_TAG","ALL_VERIFY_GRAPH_CONTROL":"CONTROL"}[route]
         if route in publish_routes:
             flags["BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17"]=publish_routes[route]
-        invoke(route,flags,"original.py" if args.mask_publish_sync or
-               route=="ALL_VERIFY_CONTROL" else "mask.py",target)
+        invoke(route,flags,"scalar_markers.py" if args.mask_publish_sync else
+               ("original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py"),target)
         # Keep the original raw trace as evidence, including failed processes.
         log=(d/"stdout.log").read_text(encoding="utf-8",errors="replace")
-        markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_PUBLISH_SYNC","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
+        markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY",
+                 "AUDIT17_MASK_PUBLISH_SYNC","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
         trace=[line for line in log.splitlines() if any(token in line for token in markers)]
         (d/"mask_input_timeline.txt").write_text("\n".join(trace)+"\n",encoding="utf-8")
         results[route]["mask_input_trace_rows"]=sum("[AUDIT17_MASK_INPUT]" in line for line in trace)
+        results[route]["mask_master_trace_rows"]=sum("[AUDIT17_MASK_MASTER]" in line for line in trace)
+        results[route]["mask_copy_trace_rows"]=sum("[AUDIT17_MASK_COPY]" in line for line in trace)
+        dump(d/"scalar_phase_summary.json",scalar_phase_summary(trace))
         if args.mask_publish_sync:
             rows=[line for line in trace if "[AUDIT17_MASK_PUBLISH_SYNC]" in line]
             expected=publish_routes.get(route)
