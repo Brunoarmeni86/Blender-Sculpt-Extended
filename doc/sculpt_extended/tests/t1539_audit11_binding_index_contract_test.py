@@ -429,6 +429,24 @@ class Contract(unittest.TestCase):
         self.assertLess(capture.index("!grid.disps"),capture.index("raw_offset(other"))
         self.assertIn("if (other.layer->disps[grid].disps)",detail)
 
+    def test_detail_serial_capture_promotes_halo_without_recomputing(self):
+        from pathlib import Path
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        store=(root/"sculpt_layer_delta_smooth_v01.hh").read_text()
+        detail=(root/"sculpt_layer_detail_v01.hh").read_text()
+        promote=store.split("const float3 *lookup_or_promote(",1)[1].split(
+            "/* A prepared directory",1)[0]
+        self.assertIn("if (valid_[i])",promote)
+        self.assertIn("sparse_.lookup_ptr(index)",promote)
+        self.assertLess(promote.index("values_[i] = *value"),promote.index("valid_[i].set()"))
+        self.assertLess(promote.index("valid_[i].set()"),promote.index("sparse_.remove_contained(index)"))
+        capture=detail.split("inline bool capture(",1)[1].split("inline bool prepare(",1)[0]
+        self.assertIn("compact_offsets.lookup_or_promote(index)",capture)
+        self.assertLess(capture.index("lookup_or_promote(index)"),capture.index("Vector<int,16> aliases"))
+        adjust=detail.split("inline void adjust(",1)[1].split("inline void suspend",1)[0]
+        self.assertNotIn("lookup_or_promote",adjust)
+        self.assertIn("complete_grid_data",adjust)
+
     def test_legacy_compaction_validates_allocated_extent(self):
         src=read("intern/multires_sculpt_layers.cc")
         for name,end in (("int64_t compact_legacy_zero_grid(", "int64_t compact_legacy_zero_payloads("),

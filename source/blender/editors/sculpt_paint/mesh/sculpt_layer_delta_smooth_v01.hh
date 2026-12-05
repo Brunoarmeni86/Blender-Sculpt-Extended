@@ -72,6 +72,25 @@ class SampleStore {
     }
     return sparse_.lookup_ptr(index);
   }
+  /* Serial capture only: move a previously captured halo sample into its
+   * prepared dense grid. No recomputation and no mutable worker lookup. */
+  const float3 *lookup_or_promote(const int index)
+  {
+    if (compact_) {
+      if (const int64_t *offset = grids_.lookup_ptr(index / area_)) {
+        const int64_t i = *offset + index % area_;
+        if (valid_[i]) { return &values_[i]; }
+        if (const float3 *value = sparse_.lookup_ptr(index)) {
+          values_[i] = *value;
+          valid_[i].set();
+          sparse_.remove_contained(index);
+          return &values_[i];
+        }
+        return nullptr;
+      }
+    }
+    return sparse_.lookup_ptr(index);
+  }
   /* A prepared directory alone is not proof of initialized samples. */
   /* A formerly halo-only grid can retain sparse entries after promotion.
    * Only expose a direct span when every dense sample is actually initialized. */

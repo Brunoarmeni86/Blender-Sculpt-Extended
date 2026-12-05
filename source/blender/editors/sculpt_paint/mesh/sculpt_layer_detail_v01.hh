@@ -140,7 +140,7 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
 inline bool capture(const int index)
 {
   State &s=state();
-  if (s.compact && !s.anchored ? s.compact_offsets.contains(index) : s.offsets.contains(index)) {
+  if (s.compact && !s.anchored ? s.compact_offsets.lookup_or_promote(index) != nullptr : s.offsets.contains(index)) {
     return true;
   }
   const CCGKey key=BKE_subdiv_ccg_key_top_level(*s.ccg);
