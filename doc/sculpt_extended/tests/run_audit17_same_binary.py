@@ -39,11 +39,11 @@ def load_pinned(source, name):
                                     PIN+":"+BASE+name]).decode("utf-8")
 
 def mask_probe(original):
-    return replace_once(original, '''    def snap(label):
+    original=replace_once(original, '''    def snap(label):
         return channel_snapshot(out,label)
 ''', '''    def snap(label):
         row=channel_snapshot(out,label)
-        if label in ("ext_mask_after","ext_mask_redo_repeat_1") or label.startswith("ext_shape_"):
+        if label in ("ext_mask_after","ext_mask_redo_repeat_1") or label.startswith(("ext_shape_","ext_graph_")):
             # Read-only, bounded L4 export. Never export L7 sample arrays.
             if row["sample_count"]<=1048576:
                 target=out/(label+"_export.json")
@@ -61,6 +61,30 @@ def mask_probe(original):
             except Exception:
                 traceback.print_exc()
         return row
+''')
+    return replace_once(original, '''    # Keep accumulated mask while changing the scalar composition several times.
+    for i,target in enumerate((0.125,0.375,0.25)):
+        key().value=target
+        bpy.context.view_layer.update()
+''', '''    # Disposable graph A/B: keep the original assertions and compare the
+    # same read probes with and without explicitly tagging the Mesh ID.
+    graph_mode=os.environ.get("AUDIT17_GRAPH_MASK_PROBE","")
+    if graph_mode:
+        snap("ext_graph_before_tag")
+        if graph_mode=="MESH_TAG":
+            ob().data.update_tag()
+        bpy.context.view_layer.update()
+        snap("ext_graph_after_tag")
+    # Keep accumulated mask while changing the scalar composition several times.
+    for i,target in enumerate((0.125,0.375,0.25)):
+        print("AUDIT17_SCALAR_SET_BEGIN",i,flush=True)
+        key().value=target
+        print("AUDIT17_SCALAR_SET_END",i,flush=True)
+        if graph_mode:
+            snap("ext_graph_after_set_"+str(i))
+        print("AUDIT17_SCALAR_UPDATE_BEGIN",i,flush=True)
+        bpy.context.view_layer.update()
+        print("AUDIT17_SCALAR_UPDATE_END",i,flush=True)
 ''')
 
 def undo_probe(original):
@@ -145,11 +169,18 @@ def main():
     p.add_argument("--blender",type=Path,required=True)
     p.add_argument("--root",type=Path,required=True)
     p.add_argument("--timeout",type=int,default=1200)
+    p.add_argument("--binary-commit",default=PIN,
+                   help="Exact Git SHA of the installed binary; probe sources stay pinned to FIX01")
+    p.add_argument("--graph-only",action="store_true",help="Only graph A/B and plain ALL_VERIFY control")
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
     if args.timeout<60:
         p.error("timeout must be at least 60 seconds")
+    binary_commit=args.binary_commit.lower()
+    if len(binary_commit)!=40 or any(ch not in "0123456789abcdef" for ch in binary_commit):
+        p.error("binary commit must be a full Git SHA")
+    subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
     binary=sha(exe)
     out=args.root.resolve()/("AUDIT17_SAME_BINARY_"+time.strftime("%Y%m%d_%H%M%S"))
     out.mkdir(parents=True,exist_ok=False)
@@ -165,7 +196,7 @@ def main():
     spec=importlib.util.spec_from_file_location("pinned_run11",scripts/"run11.py")
     run11=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(run11)
-    identity={"binary_source":PIN,"binary_sha256":binary,"executable":str(exe),
+    identity={"binary_source":binary_commit,"binary_sha256":binary,"executable":str(exe),
               "probe_source":PIN,"production_authority":False}
     dump(out/"identity.json",identity)
     results={}
@@ -211,7 +242,7 @@ def main():
     # Fresh factory fixture generated once by the original, identity-checking probe.
     prep=out/"FIXTURE_PREP"
     target=prep/"factory.blend"
-    fixed=dict(run11.FIXED,T1539_AUDIT11_HEAD=PIN,T1539_AUDIT11_BINARY_SHA=binary,
+    fixed=dict(run11.FIXED,T1539_AUDIT11_HEAD=binary_commit,T1539_AUDIT11_BINARY_SHA=binary,
                T1539_AUDIT11_LEVEL="4")
     r=invoke("FIXTURE_PREP",dict(fixed,T1539_AUDIT11_INPUT="",T1539_AUDIT11_INPUT_SHA="",
         T1539_AUDIT11_OUT=str(prep),T1539_AUDIT11_PREPARE="1",
@@ -223,21 +254,26 @@ def main():
     identity["fixture_sha256"]=fixture_sha
     dump(out/"identity.json",identity)
     # Plain ALL_VERIFY control detects any effect of the additional read probes.
-    for route in ("ALL_VERIFY_CONTROL",)+ROUTES:
+    graph_routes=("ALL_VERIFY_GRAPH_CONTROL","ALL_VERIFY_MESH_TAG")
+    routes=("ALL_VERIFY_CONTROL",)+(() if args.graph_only else ROUTES)+graph_routes
+    for route in routes:
         if sha(target)!=fixture_sha:
             raise RuntimeError("Factory fixture changed")
         d=out/route
         flags=dict(fixed,**dict(zip(run11.NAMES,run11.CASES[
-            "ALL_VERIFY" if route=="ALL_VERIFY_CONTROL" else route])))
+            "ALL_VERIFY" if route=="ALL_VERIFY_CONTROL" or route in graph_routes else route])))
         flags.update(T1539_AUDIT11_INPUT=str(target),T1539_AUDIT11_INPUT_SHA=fixture_sha,
                      T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"))
+        if route in graph_routes:
+            flags.update(AUDIT17_GRAPH_MASK_PROBE="MESH_TAG" if route=="ALL_VERIFY_MESH_TAG" else "CONTROL",
+                         BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17="1")
         invoke(route,flags,"original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py",target)
-    for route,post_push,operator_push in (("UNDO_ORIGINAL","0","0"),
-            ("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1")):
+    undo_routes=(("UNDO_ORIGINAL","0","0"),("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1"))
+    for route,post_push,operator_push in (() if args.graph_only else undo_routes):
         d=out/route
         invoke(route,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE="UNDO",
-            BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=PIN,BSE_F2G_BINARY_SHA=binary,
+            BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=binary_commit,BSE_F2G_BINARY_SHA=binary,
             BLENDER_SCULPT_SUBDIVIDE_COMPACT="0",
             BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT="0",
             BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="0",

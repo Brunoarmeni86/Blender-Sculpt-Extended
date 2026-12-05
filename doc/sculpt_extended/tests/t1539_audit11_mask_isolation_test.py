@@ -62,6 +62,19 @@ class Contract(unittest.TestCase):
         self.assertIn("BKE_subdiv_ccg_evaluate_existing(*subdiv_ccg, subdiv, mask_evaluator)",
                       self.ccg)
 
+    def test_mask_evaluator_ownership_and_trace(self):
+        evaluator=(ROOT / "blenkernel/intern/subdiv_ccg_mask.cc").read_text()
+        self.assertIn("Array<PolyCornerIndex> ptex_face_corner;",evaluator)
+        init=body(evaluator,"BKE_subdiv_ccg_mask_init_from_paint")
+        self.assertLess(init.index("mask_init_data(*data, mesh)"),
+                        init.index("mask_evaluator->user_data = data.release()"))
+        self.assertIn("mask_owner.get()",self.ccg)
+        self.assertIn("mask_owner.reset()",self.ccg)
+        trace=body(evaluator,"mask_input_trace_audit17")
+        self.assertIn('std::strcmp(fixture, "1")',trace)
+        self.assertIn('std::strcmp(trace, "1")',trace)
+        self.assertIn("area > limit - samples",trace)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(

@@ -7,6 +7,13 @@
  */
 
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+#include "BLI_array.hh"
 
 #include "BKE_subdiv_ccg.hh"
 
@@ -37,7 +44,7 @@ struct GridPaintMaskData {
    * NOTE: For quad face this is an index of first corner only, since
    * there we only have one ptex.
    */
-  PolyCornerIndex *ptex_face_corner;
+  Array<PolyCornerIndex> ptex_face_corner;
 };
 
 static int mask_get_grid_and_coord(SubdivCCGMaskEvaluator *mask_evaluator,
@@ -93,8 +100,8 @@ static float eval_mask(SubdivCCGMaskEvaluator *mask_evaluator,
 static void free_mask_data(SubdivCCGMaskEvaluator *mask_evaluator)
 {
   GridPaintMaskData *data = static_cast<GridPaintMaskData *>(mask_evaluator->user_data);
-  MEM_delete(data->ptex_face_corner);
   MEM_delete(data);
+  mask_evaluator->user_data = nullptr;
 }
 
 /* TODO(sergey): This seems to be generally used information, which almost
@@ -110,17 +117,15 @@ static int count_num_ptex_faces(const Mesh *mesh)
   return num_ptex_faces;
 }
 
-static void mask_data_init_mapping(SubdivCCGMaskEvaluator *mask_evaluator, const Mesh *mesh)
+static void mask_data_init_mapping(GridPaintMaskData &data, const Mesh *mesh)
 {
-  GridPaintMaskData *data = static_cast<GridPaintMaskData *>(mask_evaluator->user_data);
   const OffsetIndices faces = mesh->faces();
   const int num_ptex_faces = count_num_ptex_faces(mesh);
   /* Allocate memory. */
-  data->ptex_face_corner = MEM_new_array_uninitialized<PolyCornerIndex>(size_t(num_ptex_faces),
-                                                                        __func__);
+  data.ptex_face_corner.reinitialize(num_ptex_faces);
   /* Fill in offsets. */
   int ptex_face_index = 0;
-  PolyCornerIndex *ptex_face_corner = data->ptex_face_corner;
+  PolyCornerIndex *ptex_face_corner = data.ptex_face_corner.data();
   for (const int face_index : faces.index_range()) {
     const IndexRange face = faces[face_index];
     if (face.size() == 4) {
@@ -138,13 +143,80 @@ static void mask_data_init_mapping(SubdivCCGMaskEvaluator *mask_evaluator, const
   }
 }
 
-static void mask_init_data(SubdivCCGMaskEvaluator *mask_evaluator, const Mesh *mesh)
+static void mask_init_data(GridPaintMaskData &data, const Mesh *mesh)
 {
-  GridPaintMaskData *data = static_cast<GridPaintMaskData *>(mask_evaluator->user_data);
-  data->faces = mesh->faces();
-  data->grid_paint_mask = static_cast<const GridPaintMask *>(
+  data.faces = mesh->faces();
+  data.grid_paint_mask = static_cast<const GridPaintMask *>(
       CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
-  mask_data_init_mapping(mask_evaluator, mesh);
+  mask_data_init_mapping(data, mesh);
+}
+
+/* Read-only fixture observation of the actual modifier-input Mask storage.
+ * Never grant publication authority or scan a dense HR production mesh. */
+static void mask_input_trace_audit17(const Mesh &mesh, const GridPaintMask *grids)
+{
+  const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *trace = std::getenv("BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17");
+  if (!fixture || std::strcmp(fixture, "1") != 0 ||
+      !trace || std::strcmp(trace, "1") != 0)
+  {
+    return;
+  }
+  constexpr int64_t limit = 1048576;
+  uint64_t hash = 1469598103934665603ULL;
+  int64_t samples = 0, zeros = 0, halves = 0, other = 0;
+  int materialized = 0;
+  const char *status = "OK";
+  if (!grids) {
+    status = "ABSENT";
+  }
+  else if (mesh.corners_num < 0 ||
+           MEM_allocN_len(grids) < size_t(mesh.corners_num) * sizeof(GridPaintMask))
+  {
+    status = "INVALID_DIRECTORY";
+  }
+  else {
+    for (int i = 0; i < mesh.corners_num; i++) {
+      const GridPaintMask &grid = grids[i];
+      if (!grid.data) {
+        continue;
+      }
+      if (grid.level < 1 || grid.level > 13) {
+        status = "INVALID_LEVEL";
+        break;
+      }
+      const int64_t side = grid_size_from_level(grid.level);
+      const int64_t area = side * side;
+      if (area > limit - samples) {
+        status = "BUDGET";
+        break;
+      }
+      if (MEM_allocN_len(grid.data) < size_t(area) * sizeof(float)) {
+        status = "INVALID_PAYLOAD";
+        break;
+      }
+      ++materialized;
+      for (int64_t j = 0; j < area; j++) {
+        const float value = grid.data[j];
+        const auto *bytes = reinterpret_cast<const unsigned char *>(&value);
+        for (size_t byte = 0; byte < sizeof(float); byte++) {
+          hash ^= bytes[byte];
+          hash *= 1099511628211ULL;
+        }
+        zeros += value == 0.0f;
+        halves += value == 0.5f;
+        other += value != 0.0f && value != 0.5f;
+      }
+      samples += area;
+    }
+  }
+  std::printf("[AUDIT17_MASK_INPUT] status=%s mesh=%p corners=%d grids=%d "
+              "samples=%lld zero=%lld half=%lld other=%lld hash=%llu authority=0\n",
+              status, static_cast<const void *>(&mesh), mesh.corners_num, materialized,
+              static_cast<long long>(samples), static_cast<long long>(zeros),
+              static_cast<long long>(halves), static_cast<long long>(other),
+              static_cast<unsigned long long>(hash));
+  std::fflush(stdout);
 }
 
 static void mask_init_functions(SubdivCCGMaskEvaluator *mask_evaluator)
@@ -155,12 +227,19 @@ static void mask_init_functions(SubdivCCGMaskEvaluator *mask_evaluator)
 
 bool BKE_subdiv_ccg_mask_init_from_paint(SubdivCCGMaskEvaluator *mask_evaluator, const Mesh *mesh)
 {
-  if (!CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK)) {
+  const auto *grids = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
+  mask_input_trace_audit17(*mesh, grids);
+  if (!grids) {
     return false;
   }
-  /* Allocate all required memory. */
-  mask_evaluator->user_data = MEM_new<GridPaintMaskData>("mask from grid data");
-  mask_init_data(mask_evaluator, mesh);
+  /* Publish only after mapping allocation succeeds. The mapping is owned by
+   * the data object, and an exception cannot leak a partly initialized evaluator. */
+  const auto destroy = [](GridPaintMaskData *data) { MEM_delete(data); };
+  std::unique_ptr<GridPaintMaskData, decltype(destroy)> data(
+      MEM_new<GridPaintMaskData>("mask from grid data"), destroy);
+  mask_init_data(*data, mesh);
+  mask_evaluator->user_data = data.release();
   mask_init_functions(mask_evaluator);
   return true;
 }
