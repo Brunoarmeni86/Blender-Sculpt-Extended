@@ -81,9 +81,65 @@ static void init_data(ModifierData *md)
   md->ui_expand_flag = UI_PANEL_DATA_EXPAND_ROOT | UI_SUBPANEL_DATA_EXPAND_1;
 }
 
+/* Count owned allocations on the completed destination, not process RSS
+ * (other Copy-on-Eval operations can run concurrently). Descriptor bytes
+ * are separate from sample payloads. Allocator lengths exclude allocator
+ * metadata and do not imply physical residency. Diagnostic only. */
+static void trace_modifier_payload_copy(const MultiresModifierData &dst,
+                                        const int flag,
+                                        const double elapsed_ms)
+{
+  const auto bytes = [](const void *p) -> uint64_t {
+    return p ? uint64_t(MEM_allocN_len(p)) : 0;
+  };
+  uint64_t descriptors=bytes(dst.sculpt_corner_ids), layer_base=0, layer_disp=0,
+           layer_hidden=0, color=0, facesets=0;
+  for (const MultiresSculptLayer &layer : dst.sculpt_layers) {
+    descriptors+=bytes(&layer)+bytes(layer.disps);
+    layer_base+=bytes(layer.base_deltas);
+    if (layer.disps) {
+      for (int i=0;i<layer.grids_num;++i) {
+        layer_disp+=bytes(layer.disps[i].disps);
+        layer_hidden+=bytes(layer.disps[i].hidden);
+      }
+    }
+  }
+  const auto add_colors = [&](const MultiresColorGrid *grids,const int n) {
+    descriptors+=bytes(grids);
+    if (grids) {
+      for (int i=0;i<n;++i) {
+        color+=bytes(grids[i].colors);
+      }
+    }
+  };
+  add_colors(dst.sculpt_color_grids,dst.sculpt_color_grids_num);
+  for (const MultiresColorAttribute &attribute : dst.sculpt_color_attributes) {
+    descriptors+=bytes(&attribute);
+    add_colors(attribute.grids,attribute.grids_num);
+  }
+  descriptors+=bytes(dst.sculpt_face_set_grids);
+  if (dst.sculpt_face_set_grids) {
+    for (int i=0;i<dst.sculpt_face_set_grids_num;++i) {
+      facesets+=bytes(dst.sculpt_face_set_grids[i].ids);
+    }
+  }
+  std::printf("[AUDIT14_MODIFIER_COPY] coe=%d descriptors=%llu layer_base=%llu "
+              "layer_disp=%llu layer_hidden=%llu color=%llu facesets=%llu ms=%.6f authority=0\n",
+              int(bool(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE)),
+              static_cast<unsigned long long>(descriptors),
+              static_cast<unsigned long long>(layer_base),
+              static_cast<unsigned long long>(layer_disp),
+              static_cast<unsigned long long>(layer_hidden),
+              static_cast<unsigned long long>(color),
+              static_cast<unsigned long long>(facesets),elapsed_ms);
+  std::fflush(stdout);
+}
+
 static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const int flag)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("multires.copy_modifier_payload", md_src);
+  const bool trace_copy=bke::multires_journal::native_lifetime_probe_enabled();
+  const double copy_start=trace_copy?BLI_time_now_seconds():0.0;
   const MultiresModifierData *src = reinterpret_cast<const MultiresModifierData *>(md_src);
   MultiresModifierData *dst = reinterpret_cast<MultiresModifierData *>(md_dst);
   bke::multires_layers::clear(*dst);
@@ -92,6 +148,9 @@ static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const in
    * deep-copying the actual layer storage. */
   dst->sculpt_layers.clear_no_delete();
   bke::multires_layers::copy(*dst, *src);
+  if (trace_copy) {
+    trace_modifier_payload_copy(*dst,flag,(BLI_time_now_seconds()-copy_start)*1000.0);
+  }
 }
 
 static void free_runtime_data(void *runtime_data_v)
