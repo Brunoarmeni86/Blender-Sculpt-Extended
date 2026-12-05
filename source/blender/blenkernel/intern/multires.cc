@@ -2599,6 +2599,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const bool live_displacement_active = mmd.sculpt_displacement_enabled != 0 &&
                                         mmd.sculpt_displacement_texture != nullptr &&
                                         mmd.sculpt_displacement_strength != 0.0f;
+  /* Keep the established branch/parallelism admission even when the UV
+   * channel is absent. Only hoist invariant sampling configuration. */
+  const MultiresTextureEvaluation live_texture = live_displacement_active ?
+      multires_texture_evaluation(mesh, mmd) : MultiresTextureEvaluation{};
   int commit_cached_hot_grids = 0;
   int commit_dense_sample_hot_grids = 0;
   int64_t commit_dense_sample_extra = 0;
@@ -2834,7 +2838,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         if (live_displacement_active) {
           const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&context, &coord);
           delta.z -= multires_texture_displacement_sample(
-              mesh, *ccg.subdiv, mmd, ptex.ptex_face_index, ptex.u, ptex.v);
+              live_texture, *ccg.subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
         }
 
         delta /= layer.strength;
@@ -5239,6 +5243,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     });
     const int live_side = live_context_created ? live_context.top.grid_size : 0;
+    const MultiresTextureEvaluation live_texture = live_context_created ?
+        multires_texture_evaluation(*mesh, *mmd) : MultiresTextureEvaluation{};
     const auto live_delta = [&](const int corner, const int i) {
       if (!live_context_created) {
         return 0.0f;
@@ -5248,7 +5254,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                             float(i / live_side) / float(live_side - 1)};
       const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&live_context, &coord);
       return multires_texture_displacement_sample(
-          *mesh, *ccg->subdiv, *mmd, ptex.ptex_face_index, ptex.u, ptex.v);
+          live_texture, *ccg->subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
     };
     if (live_context_created) {
       for (int corner = 0; corner < mesh->corners_num; corner++) {

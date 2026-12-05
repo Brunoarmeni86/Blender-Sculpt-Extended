@@ -111,4 +111,11 @@ class Contract(unittest.TestCase):
         wrapper=native.split("float multires_texture_displacement_sample(const Mesh &mesh",1)[1].split(
             "/* MULTIRES MODIFIER */",1)[0]
         self.assertIn("multires_texture_evaluation(mesh, mmd)",wrapper)
+    def test_texture_commit_prepares_once(self):
+        src=read("intern/multires.cc")
+        self.assertEqual(src.count("const MultiresTextureEvaluation live_texture ="),2)
+        self.assertIn("live_texture, *ccg.subdiv, ptex.ptex_face_index",src)
+        self.assertIn("live_texture, *ccg->subdiv, ptex.ptex_face_index",src)
+        self.assertNotIn("mesh, *ccg.subdiv, mmd, ptex.ptex_face_index",src)
+        self.assertNotIn("*mesh, *ccg->subdiv, *mmd, ptex.ptex_face_index",src)
 if __name__ == "__main__": unittest.main()
