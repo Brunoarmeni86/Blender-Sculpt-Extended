@@ -265,6 +265,8 @@ def main():
     p.add_argument("--timeout",type=int,default=1200)
     p.add_argument("--level",type=int,choices=range(2,8),default=4)
     p.add_argument("--fixture",type=Path,help="Read-only representative BLEND for A10 matrix")
+    p.add_argument("--layer-cache-sync-probe",action="store_true",
+                   help="Repeat the six-route matrix with experimental evaluated Mesh sync; compare separate control campaign")
     p.add_argument("--binary-commit",default=PIN,
                    help="Exact Git SHA of the installed binary; probe sources stay pinned to FIX01")
     mode=p.add_mutually_exclusive_group()
@@ -279,6 +281,8 @@ def main():
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
+    if args.layer_cache_sync_probe and not args.mask_publish_sync:
+        p.error("--layer-cache-sync-probe requires --mask-publish-sync")
     if (args.fixture is not None or args.level!=4) and not args.mask_publish_sync:
         p.error("--fixture and non-default levels require --mask-publish-sync")
     if args.timeout<60:
@@ -287,6 +291,10 @@ def main():
     if len(binary_commit)!=40 or any(ch not in "0123456789abcdef" for ch in binary_commit):
         p.error("binary commit must be a full Git SHA")
     subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
+    if args.layer_cache_sync_probe:
+        sync_gate="4a7d0e3e16e40cc07541546c4102d441a3bcd92a"
+        if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",sync_gate,binary_commit]).returncode:
+            p.error("Layer-cache sync probe requires A10.11-13 native binary or descendant")
     if args.mask_publish_sync:
         gate="7188ca4e452b5bf912a0ce5a916580120a937f9b"
         if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",gate,binary_commit]).returncode:
@@ -471,6 +479,10 @@ def main():
         # Capture actual modifier input on every route, not only the tag A/B.
         flags=dict(fixed,**dict(zip(run11.NAMES,values)))
         flags["BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17"]="1"
+        if args.mask_publish_sync:
+            flags["BLENDER_MULTIRES_LAYER_COPY_TRACE_AUDIT17"]="1"
+        if args.layer_cache_sync_probe:
+            flags["BLENDER_MULTIRES_LAYER_CACHE_MESH_SYNC_AUDIT17"]="1"
         flags.update(T1539_AUDIT11_INPUT=str(target),T1539_AUDIT11_INPUT_SHA=fixture_sha,
                      T1539_AUDIT11_OUT=str(d),T1539_AUDIT11_EXTENDED="1",
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"native_batch.jsonl"))
@@ -488,6 +500,7 @@ def main():
         log=log_path.read_text(encoding="utf-8",errors="replace") if log_path.is_file() else ""
         markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY",
                  "AUDIT17_MASK_PUBLISH_SYNC","AUDIT17_MASK_TICKET","AUDIT17_VISIBILITY_COMMIT",
+                 "AUDIT17_LAYER_COPY","AUDIT17_LAYER_CACHE_SYNC",
                  "AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
@@ -498,6 +511,12 @@ def main():
         results[route]["mask_copy_trace_rows"]=sum("[AUDIT17_MASK_COPY]" in line for line in trace)
         results[route]["mixed_visibility_publications"]=sum(
             "[AUDIT17_VISIBILITY_COMMIT]" in line and "coords_pending=1 " in line for line in trace)
+        results[route]["layer_cache_sync_events"]=sum("[AUDIT17_LAYER_CACHE_SYNC]" in line for line in trace)
+        results[route]["layer_copy_events"]=sum("[AUDIT17_LAYER_COPY]" in line for line in trace)
+        results[route]["layer_cache_sync_exercised"]=bool(results[route]["layer_cache_sync_events"])
+        err_path=d/"stderr.log"
+        err=err_path.read_text(encoding="utf-8",errors="replace") if err_path.is_file() else ""
+        results[route]["mandatory_retire_after_refusal"]=err.count("REFUSED_MANDATORY_DISCARD")
         dump(d/"scalar_phase_summary.json",scalar_phase_summary(trace))
         if args.mask_publish_sync:
             rows=[line for line in trace if "[AUDIT17_MASK_PUBLISH_SYNC]" in line]
