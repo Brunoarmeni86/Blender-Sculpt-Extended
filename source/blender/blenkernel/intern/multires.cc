@@ -4894,47 +4894,66 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     return false;
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
-  /* POLYPAINT_BLUR_VISIBILITY_FIX_B: an Undo checkpoint may flush a pending
-   * Hide operation. Visibility-only updates must never run a geometric layer
-   * reshape, even when the evaluated positions happen to stay identical. */
-  const char *blur_visibility_fix=BLI_getenv("BLENDER_SCULPT_POLYPAINT_BLUR_V01");
-  if (blur_visibility_fix && std::strcmp(blur_visibility_fix,"1")==0 &&
-      bke::facesets_visibility_rc2::enabled() && ccg->dirty.hidden && !ccg->dirty.coords)
-  {
-    if (changes.topology_changed || !bke::facesets_visibility_rc2::layout(*mesh,*mmd) ||
-        ccg->grids_num!=mesh->corners_num || ccg->grid_size<2 ||
-        ccg->grid_area!=ccg->grid_size*ccg->grid_size ||
-        (!ccg->grid_hidden.is_empty() &&
-         (ccg->grid_hidden.size()!=ccg->grids_num ||
-          ccg->grid_hidden.group_size()!=ccg->grid_area))) { return false; }
-    if (ccg->dirty.masks) {
-      const BitVector<> *subset=changes.masks_full?nullptr:&changes.mask_grids;
-      if (!multires_flush_mask_updates_impl(*ccg,*mesh,mmd->totlvl,subset)) { return false; }
-    }
-    if (!bke::facesets_visibility_rc2::import_native(*mesh,*mmd,ccg,0)) { return false; }
-    ccg->dirty.hidden=false;ccg->dirty.masks=false;
-    multires_sculpt_changes_clear(ss,*pbvh);
-    if (r_local_surface_preserved) { *r_local_surface_preserved=true; }
-    std::printf("[POLYPAINT_BLUR_VISIBILITY_FIX_B] visibility_only=1 layer_reshape=0\n");
-    std::fflush(stdout);
-    return true;
-  }
-  /* V17 FIX02: the retained legacy HR path also needs attribute-only
-   * visibility publication for ordinary Commit/Undo, not only extraction.
-   * Keep the exact-level guard and never claim to have committed coordinates. */
+  /* A10.10: publish supported Visibility independently, even when coordinates
+   * are pending. A geometric reshape does not persist live hidden bitmaps.
+   * Keep the existing opt-in legacy/RC2 policy and the RC2 coarse semantics;
+   * never infer a coarse legacy writer from the top-level implementation. */
+  const bool rc2_visibility = bke::facesets_visibility_rc2::enabled();
   const char *legacy_visibility = BLI_getenv("BLENDER_MULTIRES_FACESETS_VISIBILITY_V02");
-  if (legacy_visibility && std::strcmp(legacy_visibility, "1") == 0 &&
-      !bke::facesets_visibility_rc2::enabled() && ccg->dirty.hidden &&
-      !ccg->dirty.coords && ccg->level == mmd->totlvl) {
-    if (!multires_flush_visibility_for_extract_impl(*object)) {
+  const bool legacy_exact = !rc2_visibility && legacy_visibility &&
+                            std::strcmp(legacy_visibility, "1") == 0 &&
+                            ccg->level == mmd->totlvl;
+  if (ccg->dirty.hidden && (rc2_visibility || legacy_exact)) {
+    if (changes.topology_changed ||
+        !bke::facesets_visibility_rc2::publication_input_valid(*mesh, *mmd, *ccg, rc2_visibility))
+    {
+      return false;
+    }
+    if (ccg->dirty.masks) {
+      const BitVector<> *subset = changes.masks_full ? nullptr : &changes.mask_grids;
+      if (!multires_flush_mask_updates_impl(*ccg, *mesh, mmd->totlvl, subset)) {
+        return false;
+      }
+      /* Mask has committed even if the later Visibility writer refuses.
+       * Never replay this already published channel on retry. */
+      ccg->dirty.masks = false;
+      changes.mask_grids.fill(false);
+      changes.masks_full = false;
+    }
+    const bool imported = legacy_exact ?
+        bke::facesets_visibility_rc2::import_legacy_exact(*mesh, *mmd, *ccg) :
+        bke::facesets_visibility_rc2::import_native(*mesh, *mmd, ccg, 0);
+    if (!imported) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "HR visibility publication failed; pending data retained");
       return false;
     }
-    if (r_local_surface_preserved) { *r_local_surface_preserved = true; }
-    std::printf("[HR_VISIBILITY_COMMIT_V17] geometry=0 reshape=0\n");
-    std::fflush(stdout);
-    return true;
+    ccg->dirty.hidden = false;
+    changes.visibility_grids.fill(false);
+    changes.visibility_full = false;
+    const bool coords_pending = ccg->dirty.coords;
+    const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    if (fixture && std::strcmp(fixture, "1") == 0) {
+      std::printf("[AUDIT17_VISIBILITY_COMMIT] coords_pending=%d legacy=%d authority=0\n",
+                  int(coords_pending), int(legacy_exact));
+      std::fflush(stdout);
+    }
+    if (!coords_pending) {
+      multires_sculpt_changes_clear(ss, *pbvh);
+      if (r_local_surface_preserved) { *r_local_surface_preserved = true; }
+      /* Preserve existing diagnostic consumers for attribute-only commits. */
+      if (legacy_exact) {
+        std::printf("[HR_VISIBILITY_COMMIT_V17] geometry=0 reshape=0\n");
+      }
+      else {
+        std::printf("[POLYPAINT_BLUR_VISIBILITY_FIX_B] visibility_only=1 layer_reshape=0\n");
+      }
+      std::fflush(stdout);
+      return true;
+    }
+    /* Leave position journal, dirty.coords and PBVH tags intact. Continue
+     * through the established geometry writer; no regional admission is
+     * inferred from clearing the two attribute flags. */
   }
   /* Masks are an independent persistent domain. Publish them before coordinate
    * commit routing so a pending local layer edit cannot turn a mask stroke into
@@ -5687,18 +5706,8 @@ static bool multires_flush_visibility_for_extract_impl(Object &object)
     }
   }
   Mesh &mesh = *id_cast<Mesh *>(object.data);
-  if (!mmd || !bke::facesets_visibility_rc2::layout(mesh, *mmd) ||
-      ccg.grids_num != mesh.corners_num || ccg.grid_size < 2 ||
-      ccg.grid_area != ccg.grid_size * ccg.grid_size ||
-      ccg.level != mmd->sculptlvl ||
-      (!ccg.grid_hidden.is_empty() &&
-       (ccg.grid_hidden.size() != ccg.grids_num ||
-        ccg.grid_hidden.group_size() != ccg.grid_area))) { return false; }
-  const int high = (1 << (mmd->totlvl - 1)) + 1;
-  /* The legacy path is proven only at the retained top level. RC2 already
-   * defines the lower-level delta import policy. Never guess coarse semantics. */
-  if (ccg.grid_size > high || (high - 1) % (ccg.grid_size - 1) ||
-      (ccg.grid_size != high && !bke::facesets_visibility_rc2::enabled())) {
+  if (!mmd || !bke::facesets_visibility_rc2::publication_input_valid(
+                  mesh, *mmd, ccg, bke::facesets_visibility_rc2::enabled())) {
     return false;
   }
   multires_sculpt_changes_sync(*ss, *pbvh, ccg);
