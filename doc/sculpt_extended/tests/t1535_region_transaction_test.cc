@@ -106,6 +106,7 @@ int main()
     check(tx.commit(dest)==RegionCommitResult::Refused);
   }
   {
+    std::memcpy(grids, original, sizeof(grids));
     PreparedRegionPayload payload;
     check(payload.prepare(3,1,2,selected,2,4,descriptor,value));
     auto transferred=payload.take_values_for_transaction();

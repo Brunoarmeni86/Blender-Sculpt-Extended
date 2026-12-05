@@ -17,7 +17,8 @@ struct Fixture {
       RecoveryPageKey key{static_cast<RecoveryDomain>(i%6),i+10,7};
       keys.push_back(key);
       inputs.push_back({{key,i+1,live[i].data(),live[i].size()},
-                        candidate[i].data(),reference[i].data()});
+                        candidate[i].data(),reference[i].data(),
+                        candidate[i].size(),reference[i].size()});
     }
   }
   std::vector<RecoveryPageView> views() {
@@ -42,13 +43,15 @@ int main() {
     check(fault?f.unchanged():f.live==f.candidate);
     check(s.commit(f.scope,v)==MultiRecoveryResult::Refused);
   }
-  for(int fault=0;fault<6;++fault) {
+  for(int fault=0;fault<8;++fault) {
     Fixture f; MultiChannelRecoveryStage s;
     if(fault==0) f.keys.pop_back();
     if(fault==1) f.keys[1]=f.keys[0];
     if(fault==2) f.reference[3][2]=99;
     if(fault==3) f.inputs[1].live.data=f.inputs[0].live.data;
     if(fault==4) f.inputs[0].live.generation=0;
+    if(fault==6) --f.inputs[0].candidate_bytes;
+    if(fault==7) --f.inputs[0].independent_bytes;
     check(!s.prepare(f.scope,f.keys,f.inputs,fault==5?111:128));
     check(f.unchanged());
   }

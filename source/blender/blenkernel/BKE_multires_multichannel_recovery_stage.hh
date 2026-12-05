@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace blender::bke::multires_journal {
@@ -43,6 +44,7 @@ struct RecoveryPageInput {
   RecoveryPageView live;
   const unsigned char *candidate = nullptr;
   const unsigned char *independent = nullptr;
+  size_t candidate_bytes = 0, independent_bytes = 0;
 };
 enum class MultiRecoveryResult { Refused, Committed, RolledBack, Fatal };
 
@@ -105,6 +107,7 @@ class MultiChannelRecoveryStage {
       const auto &p=inputs[i];
       if (!(p.live.key==required[i]) || (i && required[i]==required[i-1]) ||
           !valid_view(p.live) || !p.candidate || !p.independent ||
+          p.candidate_bytes!=p.live.bytes || p.independent_bytes!=p.live.bytes ||
           p.live.bytes>(budget-bytes)/2) return false;
       bytes+=2*p.live.bytes;
       views.push_back(p.live);
