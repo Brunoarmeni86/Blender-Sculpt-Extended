@@ -184,4 +184,22 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_subdivision_mask_preflight_and_undo_status(self):
+        src=read("intern/multires.cc")
+        body=src.split("bool multires_mask_sync_from_base(",1)[1].split(
+            "bool multires_mask_fill_base(",1)[0]
+        self.assertLess(body.index("multires_mask_sync_from_base_preflight(mesh, level)"),
+                        body.index("CustomData_get_layer_for_write"))
+        self.assertIn("grid.data && grid.level >= level",body)
+        self.assertIn("preserve ? grid.level : level",body)
+        editor=Path("source/blender/editors/object/object_multires_modifier.cc").read_text()
+        op=editor.split("static wmOperatorStatus multires_subdivide_exec(",1)[1].split(
+            "static wmOperatorStatus multires_subdivide_invoke(",1)[0]
+        self.assertLess(op.index("multires_mask_sync_from_base_preflight"),
+                        op.index("multiresModifier_subdivide(object"))
+        post=op.split("if (mask_from_base) {",1)[1]
+        self.assertNotIn("return OPERATOR_CANCELLED",post)
+        self.assertIn("RPT_WARNING",post)
+        self.assertIn("iter_other(",post)
+        self.assertIn("return OPERATOR_FINISHED",post)
 if __name__ == "__main__": unittest.main()

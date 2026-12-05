@@ -148,20 +148,27 @@ static wmOperatorStatus multires_subdivide_exec(bContext *C, wmOperator *op)
   const int old_level = mmd->totlvl;
   const bool mask_from_base = old_level == 0 || mmd->sculptlvl == 0 ||
                               (mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh);
+  Mesh *mesh = id_cast<Mesh *>(object->data);
+  if (mask_from_base && !multires_mask_sync_from_base_preflight(*mesh, old_level + 1)) {
+    BKE_report(op->reports, RPT_ERROR, "Subdivision refused: invalid base or grid mask storage");
+    return OPERATOR_CANCELLED;
+  }
   multiresModifier_subdivide(object, mmd, subdivide_mode);
   if (mmd->totlvl == old_level) {
     BKE_report(op->reports, RPT_ERROR, "Subdivision failed; check Multires grids and pending sculpt edits");
     return OPERATOR_CANCELLED;
   }
 
-  Mesh *mesh = id_cast<Mesh *>(object->data);
   /* Subdivide raises Sculpt Levels directly, bypassing the RNA level setter. When sculpting
    * the base, its mask must therefore be propagated here even if higher grids already exist.
    * Clear Mask can remove the point attribute entirely, which represents an all-zero mask. */
   if (mask_from_base) {
     if (!multires_mask_sync_from_base(*mesh, mmd->totlvl)) {
-      BKE_report(op->reports, RPT_ERROR, "Subdivision succeeded but mask propagation failed");
-      return OPERATOR_CANCELLED;
+      /* Geometry is already published. A CANCELLED result would suppress
+       * the operator's Undo entry and leave shared users unsynchronized.
+       * Keep the committed result undoable and explicitly report the failure. */
+      BKE_report(op->reports, RPT_WARNING,
+                 "Subdivision committed but mask propagation failed; undo to restore previous state");
     }
   }
 

@@ -566,9 +566,58 @@ bool multires_flush_mask_updates(const SubdivCCG &ccg, Mesh &mesh, const int lev
          multires_flush_mask_updates_impl(ccg, mesh, level, nullptr);
 }
 
+bool multires_mask_sync_from_base_preflight(const Mesh &mesh, const int level)
+{
+  if (level < 1 || level > 13 || mesh.corners_num <= 0 || mesh.verts_num <= 0) {
+    return false;
+  }
+  const VArraySpan<float> values(mesh.attributes().lookup_or_default<float>(
+      ".sculpt_mask", bke::AttrDomain::Point, 0.0f).varray);
+  if (values.size() != mesh.verts_num) {
+    return false;
+  }
+  for (const float value : values) {
+    if (!std::isfinite(value) || value < 0.0f || value > 1.0f) {
+      return false;
+    }
+  }
+  const Span<int> corners = mesh.corner_verts();
+  if (corners.size() != mesh.corners_num) {
+    return false;
+  }
+  for (const int vertex : corners) {
+    if (vertex < 0 || vertex >= mesh.verts_num) {
+      return false;
+    }
+  }
+  const auto *old = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (old) {
+    if (MEM_allocN_len(old) < size_t(mesh.corners_num) * sizeof(GridPaintMask)) {
+      return false;
+    }
+    for (const int corner : corners.index_range()) {
+      const auto &grid = old[corner];
+      if (!grid.data) {
+        continue;
+      }
+      if (grid.level < 1 || grid.level > 13) {
+        return false;
+      }
+      const int side = bke::subdiv::grid_size_from_level(grid.level);
+      if (MEM_allocN_len(grid.data) < size_t(side) * side * sizeof(float) ||
+          !std::isfinite(grid.data[side * side - 1]) ||
+          grid.data[side * side - 1] < 0.0f || grid.data[side * side - 1] > 1.0f) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool multires_mask_sync_from_base(Mesh &mesh, const int level)
 {
-  if (level < 1 || level > 13 || mesh.corners_num == 0) { return false; }
+  if (!multires_mask_sync_from_base_preflight(mesh, level)) { return false; }
   const VArraySpan<float> values(mesh.attributes().lookup_or_default<float>(
       ".sculpt_mask", bke::AttrDomain::Point, 0.0f).varray);
   const auto *old = static_cast<const GridPaintMask *>(
@@ -603,7 +652,6 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
         &mesh.corner_data, CD_GRID_PAINT_MASK, CD_SET_DEFAULT, mesh.corners_num));
   }
   if (!grids) { return false; }
-  const int side = bke::subdiv::grid_size_from_level(level), area = side * side;
   const OffsetIndices<int> faces = mesh.faces();
   for (const int face_i : faces.index_range()) {
     const IndexRange face = faces[face_i];
@@ -615,7 +663,11 @@ bool multires_mask_sync_from_base(Mesh &mesh, const int level)
     center_delta /= float(face.size());center_value /= float(face.size());
     for (const int corner : face) {
       auto &grid = grids[corner];
-      const bool preserve = grid.data && grid.level == level;
+      /* A lower geometry level is not permission to discard an independent
+       * finer mask master. Apply the coarse delta in its own grid coordinates. */
+      const bool preserve = grid.data && grid.level >= level;
+      const int side = bke::subdiv::grid_size_from_level(preserve ? grid.level : level);
+      const int area = side * side;
       if (!preserve) {
         MEM_SAFE_DELETE(grid.data);
         grid.data = MEM_new_array_uninitialized<float>(area, "multires mask from base");

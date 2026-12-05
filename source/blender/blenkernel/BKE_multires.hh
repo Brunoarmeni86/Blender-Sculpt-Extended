@@ -67,6 +67,9 @@ bool multires_flush_mask_brush_updates(Object &object);
 /** Publish pending visibility and masks without reshaping geometry; fail closed on unsupported layouts. */
 bool multires_flush_visibility_for_extract(Object &object);
 bool multires_mask_fill_base(Object &object, float value, bool invert = false);
+/** Validate current point mask and allocated grid descriptors before a
+ * synchronous base-mask publication. Does not acquire writable storage. */
+bool multires_mask_sync_from_base_preflight(const Mesh &mesh, int level);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
