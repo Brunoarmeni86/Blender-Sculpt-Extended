@@ -177,6 +177,39 @@ class Contract(unittest.TestCase):
         evaluator=(ROOT / "blenkernel/intern/subdiv_ccg_mask.cc").read_text()
         self.assertIn("storage=%p",body(evaluator,"mask_input_trace_audit17"))
 
+    def test_a10_mixed_layer_publication_preflights_mask_before_swap(self):
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        commit=body(multires,"multires_flush_sculpt_updates_impl")
+        staged=commit.split("int64_t skipped_reference_samples = 0;",1)[1]
+        self.assertLess(staged.index("MEM_allocN_len(old)"),
+                        staged.index("Mesh *scratch = BKE_mesh_copy_for_eval"))
+        publish=staged.split("GridPaintMask *masks = ccg->dirty.masks",1)[1]
+        self.assertIn("staged.level < previous.level",publish)
+        self.assertIn("MEM_allocN_len(staged.data) < mask_area * sizeof(float)",publish)
+        self.assertIn("if (!dst || MEM_allocN_len(dst) < directory_bytes)",publish)
+        self.assertLess(publish.index("if (!dst || MEM_allocN_len(dst) < directory_bytes)"),
+                        publish.index("std::swap(layer->disps[corner].disps, result[corner].disps)"))
+        self.assertNotIn("BLI_assert(dst != nullptr)",publish)
+        compatibility=body(self.layers,"compatible")
+        self.assertIn("MEM_allocN_len(base) < directory_bytes",compatibility)
+        self.assertIn("MEM_allocN_len(layer.disps) < directory_bytes",compatibility)
+        self.assertIn("grid.disps && MEM_allocN_len(grid.disps) < payload_bytes",compatibility)
+        self.assertNotIn("for (int i = 0; i < side * side",compatibility)
+
+    def test_a10_cumulative_reopen_and_timing_contract(self):
+        from run_audit17_same_binary import scalar_phase_summary
+        summary=scalar_phase_summary(["AUDIT17_SCALAR_TIME 0 1.5 2.5",
+            "AUDIT17_SCALAR_TIME 1 nan 4","AUDIT17_SCALAR_TIME 2 -1 3"])
+        self.assertEqual(summary["timings"],{"0":{"setter_ms":1.5,"update_ms":2.5,"total_ms":4.0}})
+        runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
+        compile(runner,"run_audit17_same_binary.py","exec")
+        self.assertIn('choices=range(2,8)',runner)
+        self.assertIn('gate="8f26c6915f9a8f9cfa85f6210ab31ca0996f469b"',runner)
+        self.assertIn('invoke(route+"_REOPEN",reopen_flags,"original.py",saved)',runner)
+        self.assertIn('oracle["channels"]==live["channels"]',runner)
+        self.assertIn('compared==baseline_extended',runner)
+        self.assertIn('reopen_flags.pop("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17",None)',runner)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
