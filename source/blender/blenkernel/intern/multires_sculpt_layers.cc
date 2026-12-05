@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_graph_output_probe.hh"
@@ -4782,7 +4783,22 @@ void clear(MultiresModifierData &mmd)
   mmd.sculpt_layer_active = 0;
 }
 
-static void copy_layer(MultiresSculptLayer &dst, const MultiresSculptLayer &src)
+/* A10.12: measure the bytes already duplicated by the native copy, without
+ * an additional scan of the displacement/color/Face Set sample arrays. */
+template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes)
+{
+  if (!source) {
+    return nullptr;
+  }
+  if (bytes) {
+    *bytes += MEM_allocN_len(source);
+  }
+  return MEM_dupalloc(source);
+}
+
+static void copy_layer(MultiresSculptLayer &dst,
+                       const MultiresSculptLayer &src,
+                       uint64_t *payload_bytes = nullptr)
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
@@ -4792,7 +4808,7 @@ static void copy_layer(MultiresSculptLayer &dst, const MultiresSculptLayer &src)
   BLI_strncpy(dst.group_name, src.group_name, sizeof(dst.group_name));
   dst.level = src.level;
   dst.base_verts_num = src.base_verts_num;
-  dst.base_deltas = src.base_deltas ? MEM_dupalloc(src.base_deltas) : nullptr;
+  dst.base_deltas = src.base_deltas ? copy_measured_payload(src.base_deltas, payload_bytes) : nullptr;
   dst.grids_num = 0;
   dst.disps = nullptr;
   if (src.disps == nullptr || src.grids_num == 0) {
@@ -4804,10 +4820,10 @@ static void copy_layer(MultiresSculptLayer &dst, const MultiresSculptLayer &src)
     dst.disps[i].totdisp = src.disps[i].totdisp;
     dst.disps[i].level = src.disps[i].level;
     if (src.disps[i].disps != nullptr) {
-      dst.disps[i].disps = MEM_dupalloc(src.disps[i].disps);
+      dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes);
     }
     if (src.disps[i].hidden != nullptr) {
-      dst.disps[i].hidden = MEM_dupalloc(src.disps[i].hidden);
+      dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes);
     }
   }
 }
@@ -4849,6 +4865,14 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
 
 void copy(MultiresModifierData &dst, const MultiresModifierData &src)
 {
+  static const bool trace = [] {
+    const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    const bool disposable = fixture && std::strcmp(fixture, "1") == 0;
+    const char *probe = std::getenv("BLENDER_MULTIRES_LAYER_COPY_TRACE_AUDIT17");
+    return disposable && probe && std::strcmp(probe, "1") == 0;
+  }();
+  const double start = trace ? BLI_time_now_seconds() : 0.0;
+  uint64_t layer_bytes = 0, color_bytes = 0, face_set_bytes = 0, binding_bytes = 0;
   /* LAYER_WEIGHT_CACHE_SCOPE_FIX_V1: copy creates a new payload; source is unchanged. */
   /* The caller must make sure the destination does not own a previous layer list.
    * Do not call clear() here: after a generic modifier copy the destination list may
@@ -4856,7 +4880,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   dst.sculpt_layers.clear_no_delete();
   dst.sculpt_color_attributes.clear_no_delete();
   /* Generic modifier copies are shallow: do not free the source binding. */
-  dst.sculpt_corner_ids = src.sculpt_corner_ids ? MEM_dupalloc(src.sculpt_corner_ids) : nullptr;
+  dst.sculpt_corner_ids = src.sculpt_corner_ids ? copy_measured_payload(src.sculpt_corner_ids, trace ? &binding_bytes : nullptr) : nullptr;
   dst.sculpt_corner_ids_num = src.sculpt_corner_ids_num;
   BLI_strncpy(dst.sculpt_color_attribute, src.sculpt_color_attribute,
               sizeof(dst.sculpt_color_attribute));
@@ -4871,7 +4895,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
       for (int i = 0; i < source.grids_num; i++) {
         destination->grids[i] = source.grids[i];
         destination->grids[i].colors = source.grids[i].colors ?
-            MEM_dupalloc(source.grids[i].colors) : nullptr;
+            copy_measured_payload(source.grids[i].colors, trace ? &color_bytes : nullptr) : nullptr;
       }
     }
     BLI_addtail(&dst.sculpt_color_attributes, destination);
@@ -4886,7 +4910,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   dst.sculpt_layer_recording = src.sculpt_layer_recording;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
-    copy_layer(*dst_layer, src_layer);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -4898,7 +4922,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
       dst.sculpt_color_grids[i].totcolor = src.sculpt_color_grids[i].totcolor;
       dst.sculpt_color_grids[i].level = src.sculpt_color_grids[i].level;
       if (src.sculpt_color_grids[i].colors) {
-        dst.sculpt_color_grids[i].colors = MEM_dupalloc(src.sculpt_color_grids[i].colors);
+        dst.sculpt_color_grids[i].colors = copy_measured_payload(src.sculpt_color_grids[i].colors, trace ? &color_bytes : nullptr);
       }
     }
   }
@@ -4913,12 +4937,23 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
       dst.sculpt_face_set_grids[i].uniform_id = src.sculpt_face_set_grids[i].uniform_id;
       dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;
       if (src.sculpt_face_set_grids[i].ids) {
-        dst.sculpt_face_set_grids[i].ids = MEM_dupalloc(src.sculpt_face_set_grids[i].ids);
+        dst.sculpt_face_set_grids[i].ids = copy_measured_payload(src.sculpt_face_set_grids[i].ids, trace ? &face_set_bytes : nullptr);
       }
     }
   }
   dst.sculpt_layer_active = dst.sculpt_layers.is_empty() ? 0 :
                                std::clamp(dst.sculpt_layer_active, 0, dst.sculpt_layers.count() - 1);
+  if (trace) {
+    std::printf("[AUDIT17_LAYER_COPY] layers=%d layer_bytes=%llu color_bytes=%llu "
+                "face_set_bytes=%llu binding_bytes=%llu copy_ms=%.3f authority=0\n",
+                src.sculpt_layers.count(),
+                static_cast<unsigned long long>(layer_bytes),
+                static_cast<unsigned long long>(color_bytes),
+                static_cast<unsigned long long>(face_set_bytes),
+                static_cast<unsigned long long>(binding_bytes),
+                (BLI_time_now_seconds() - start) * 1000.0);
+    std::fflush(stdout);
+  }
 }
 
 bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
