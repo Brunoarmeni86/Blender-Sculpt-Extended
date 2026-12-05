@@ -192,6 +192,32 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_draw_transport_rejects_nonfinite_before_grid_writes(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_draw_transport_v01.hh").read_text()
+        reference=src.split("inline bool move_reference(",1)[1].split("inline ",1)[0]
+        self.assertIn("!finite(moved) || !finite(p + moved)",reference)
+        self.assertLess(reference.index("if (invalid_delta) { return fail"),reference.index("apply_translations("))
+        optimized=src.split("inline bool move_optimized(",1)[1].split("inline bool move(",1)[0]
+        self.assertLess(optimized.index("!finite(state.mapped_deltas[i])"),optimized.index("if (!effective_delta(delta))"))
+        self.assertLess(optimized.index("!finite(sample.position + delta)"),optimized.index("apply_translations("))
+
+    def test_subdivision_parallel_finite_output_precedes_publication(self):
+        src=read("intern/multires_reshape.cc")
+        helper=src.split("static bool multires_subdivide_finite_base_output(",1)[1].split(
+            "/* Existing positive-level",1)[0]
+        self.assertIn("multires_subdivide_grids_v01(corners, side * side",helper)
+        self.assertIn("std::atomic<bool> valid",helper)
+        self.assertIn("std::isfinite(grid.disps[i][axis])",helper)
+        for marker in ("/* Existing positive-level base-only subdivision","/* A fresh Multires owns no displacement yet."):
+            body=src.split(marker,1)[1]
+            self.assertLess(body.index("multires_subdivide_source_storage_valid(staged_mmd, *work)"),
+                            body.index("multires_subdivide_finite_base_output(result,"))
+            self.assertLess(body.index("multires_subdivide_finite_base_output(result,"),
+                            body.index("before_layout_change()"))
+        timer=src.split("struct MultiresSubdivisionPhaseTimer",1)[1].split("/* SUBDIVIDE_WORK_V01",1)[0]
+        self.assertIn("std::string path",timer)
+        self.assertIn("std::fopen(path.c_str()",timer)
+
     def test_base_mask_fill_validates_existing_storage_before_write(self):
         src=read("intern/multires.cc")
         body=src.split("bool multires_mask_fill_base(",1)[1].split(

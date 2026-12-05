@@ -432,7 +432,9 @@ inline bool move_reference(State &state, bContext *C, ViewContext &vc, const wmE
   staged.clear();
   staged.reserve(size_t(sample_count));
   const int area = state.ccg->grid_area;
+  bool invalid_delta = false;
   candidates.foreach_index([&](int node) {
+    if (invalid_delta) { return; }
     for (const int grid : nodes[node].grids()) {
       for (int j=0;j<area;j++) {
         const int index = grid*area+j;
@@ -461,11 +463,15 @@ inline bool move_reference(State &state, bContext *C, ViewContext &vc, const wmE
         float3 moved = rotate_axis(rotate(delta,source_normal,normal),normal,state.angle)*state.imprint_strength;
         /* Source attenuation is already captured; apply the destination's mask as well. */
         if (!state.ccg->masks.is_empty()) { moved *= std::clamp(1.0f-state.ccg->masks[index],0.0f,1.0f); }
-        if (!finite(moved)) { continue; }
+        if (!finite(moved) || !finite(p + moved)) {
+          invalid_delta = true;
+          return;
+        }
         if (math::length_squared(moved) > 1e-20f) { staged.push_back({index,moved}); }
       }
     }
-  });
+  }, exec_mode::serial);
+  if (invalid_delta) { return fail(state,"Nonfinite transported reference delta or position"); }
   if (staged.empty() && state.imprint_strength != 0.0f) { flush_update_step(vc, ob, UpdateType::Position); return true; }
   auto &grids = state.write_grids;
   auto &translations = state.write_translations;
@@ -961,7 +967,15 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
       const ReferenceSample &sample=state.region_samples[i];
       const float3 delta=original_pose ? state.mapped_deltas[i]*state.imprint_strength :
           weighted_delta(state.mapped_deltas[i],state.imprint_strength,sample.mask_factor);
+      /* Unlike a zero contribution, invalid arithmetic must cancel the
+       * complete placement before any of the staged grids is written. */
+      if (!finite(state.mapped_deltas[i]) || !finite(delta)) {
+        return fail(state,"Nonfinite transported grid delta");
+      }
       if (!effective_delta(delta)) { continue; }
+      if (!finite(sample.position + delta)) {
+        return fail(state,"Nonfinite transported grid position");
+      }
       if (!grid_written) {
         grids.push_back(state.region_grids[g]);
         translations.resize(translations.size()+area,float3(0));

@@ -25,6 +25,7 @@
 #include "BKE_subdiv_ccg.hh"
 
 #include <vector>
+#include <string>
 #include <unordered_map>
 #include <cstring>
 #include <algorithm>
@@ -59,13 +60,20 @@ struct MultiresSubdivisionPhaseTimer {
   const char *role;
   int level;
   int corners;
-  const char *path;
+  /* BLI_getenv can return reused storage on Windows. Own the log path
+   * before checking another variable or entering the timed phase. */
+  std::string path;
   bool enabled;
   double start;
+  static std::string log_path()
+  {
+    const char *value = BLI_getenv("BLENDER_SUBDIV_PROFILE_LOG");
+    return value ? std::string(value) : std::string();
+  }
   MultiresSubdivisionPhaseTimer(const char *phase, const char *role, int level, int corners)
       : phase(phase), role(role), level(level), corners(corners),
-        path(BLI_getenv("BLENDER_SUBDIV_PROFILE_LOG")),
-        enabled((path && path[0]) || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")),
+        path(log_path()),
+        enabled(!path.empty() || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")),
         start(enabled ? BLI_time_now_seconds() : 0.0)
   {
   }
@@ -75,7 +83,7 @@ struct MultiresSubdivisionPhaseTimer {
       return;
     }
     const double ms = (BLI_time_now_seconds() - start) * 1000.0;
-    FILE *out = path && path[0] ? std::fopen(path, "a") : nullptr;
+    FILE *out = !path.empty() ? std::fopen(path.c_str(), "a") : nullptr;
     FILE *stream = out ? out : stdout;
     std::fprintf(stream,
                  "[SUBDIV_PHASE] phase=%s role=%s level=%d corners=%d ms=%.3f\n",
@@ -1315,6 +1323,31 @@ static bool multires_subdivide_mask_storage_valid(const Mesh &mesh)
   return true;
 }
 
+/* Input descriptors and allocation extents must already be validated.
+ * Detached grids are immutable here; use the existing bounded worker policy.
+ * No floating-point reduction or change in sample order/representation. */
+static bool multires_subdivide_finite_base_output(const MDisps *grids,
+                                                   const int corners,
+                                                   const int level)
+{
+  MultiresSubdivisionPhaseTimer timer("validate_base_output", "base", level, corners);
+  const int side = bke::subdiv::grid_size_from_level(level);
+  std::atomic<bool> valid{true};
+  multires_subdivide_grids_v01(corners, side * side, [&](const int corner) {
+    if (!valid.load(std::memory_order_relaxed)) { return; }
+    const MDisps &grid = grids[corner];
+    for (int i = 0; i < grid.totdisp; ++i) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(grid.disps[i][axis])) {
+          valid.store(false, std::memory_order_relaxed);
+          return;
+        }
+      }
+    }
+  });
+  return valid.load(std::memory_order_relaxed);
+}
+
 /* Existing positive-level base-only subdivision now uses the same detached
  * native surface evaluator as the layered route, including hidden resampling.
  * No live payload write occurs before the complete output has been validated.
@@ -1351,15 +1384,10 @@ static bool multires_subdivide_base_staged(Object *object,
   if (bool(old_masks) != bool(result_masks)) {
     return false;
   }
+  if (!multires_subdivide_finite_base_output(result, mesh.corners_num, top_level)) {
+    return false;
+  }
   for (int corner = 0; corner < mesh.corners_num; ++corner) {
-    const MDisps &grid = result[corner];
-    for (int i = 0; i < grid.totdisp; ++i) {
-      for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(grid.disps[i][axis])) {
-          return false;
-        }
-      }
-    }
     if (old_masks && old_masks[corner].data &&
         (!result_masks[corner].data || result_masks[corner].level < old_masks[corner].level)) {
       return false;
@@ -1462,14 +1490,8 @@ static bool multires_subdivide_initial_staged(Object *object,
   }
   const auto *result = static_cast<const MDisps *>(
       CustomData_get_layer(&work->corner_data, CD_MDISPS));
-  for (int corner = 0; corner < work->corners_num; ++corner) {
-    for (int i = 0; i < result[corner].totdisp; ++i) {
-      for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(result[corner].disps[i][axis])) {
-          return false;
-        }
-      }
-    }
+  if (!multires_subdivide_finite_base_output(result, work->corners_num, top_level)) {
+    return false;
   }
   if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED")) {
     return false;
