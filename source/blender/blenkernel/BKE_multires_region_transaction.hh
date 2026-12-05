@@ -45,8 +45,11 @@ class RegionTransaction {
                uint64_t selected_count, uint64_t staged_count,
                const Descriptor &descriptor, const Value &value)
   {
+    /* Do not discard unclaimed first-failure evidence by preparing again. */
+    if (fatal_) {
+      return false;
+    }
     ready_ = false;
-    fatal_ = false;
     grid_count_ = grids;
     level_ = level;
     area_ = area;
@@ -59,9 +62,8 @@ class RegionTransaction {
       return false;
     }
     bytes_ = size_t(area) * sizeof(GridTriple);
-    next_ = payload_.copy_to_scratch();
     old_.reset(new (std::nothrow) GridTriple[staged_count]);
-    if (!next_ || !old_) {
+    if (!old_) {
       return false;
     }
     expected_.resize(selected_count);
@@ -88,6 +90,10 @@ class RegionTransaction {
       std::memcpy(old_.get() + i * area, d.data, bytes_);
     }
     if (!payload_.descriptors_match(descriptor)) {
+      return false;
+    }
+    next_ = payload_.take_values_for_transaction();
+    if (!next_) {
       return false;
     }
     ready_ = true;

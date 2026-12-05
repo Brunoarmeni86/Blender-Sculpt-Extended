@@ -105,5 +105,14 @@ int main()
     },value));
     check(tx.commit(dest)==RegionCommitResult::Refused);
   }
-  std::puts("T1535_TRANSACTION_STANDALONE_PASS cases=12");
+  {
+    PreparedRegionPayload payload;
+    check(payload.prepare(3,1,2,selected,2,4,descriptor,value));
+    auto transferred=payload.take_values_for_transaction();
+    check(bool(transferred) && transferred[0][0]==100 && transferred[3][2]==111);
+    check(!payload.valid() && !payload.copy_to_scratch());
+    check(!payload.take_values_for_transaction());
+    check(payload.grids().size()==2 && payload.grids()[0]==2);
+  }
+  std::puts("T1535_TRANSACTION_STANDALONE_PASS transfer=1");
 }

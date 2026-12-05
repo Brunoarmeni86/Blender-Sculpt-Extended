@@ -278,5 +278,14 @@ int main()
           RegionCommitResult::Fatal);
     check(f.restores==0 && f.tx.take_fatal_evidence().valid());
   }
-  std::puts("T1538_PUBLICATION_TRANSACTION_PASS cases=24");
+  {
+    Fixture f;
+    check(f.commit([&]{return f.install(false);},[&]{return f.restore(false);})==
+          RegionCommitResult::Fatal);
+    check(!f.tx.prepare(3,1,2,f.selected,2,4,
+          [&](int g){return GridPayloadView{f.grids[g],1,2};},
+          [](uint64_t i,int a){return float(100+i*3+a);}));
+    check(f.tx.take_fatal_evidence().valid());
+  }
+  std::puts("T1538_PUBLICATION_TRANSACTION_PASS fatal_evidence_reprepare_guard=1");
 }

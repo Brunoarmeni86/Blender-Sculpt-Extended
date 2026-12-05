@@ -1,0 +1,7 @@
+# AUDIT13-A — Regional transaction candidate ownership (E3)
+
+Parent 10a067152b78e65c054d7a29f04c58d3897095e4. Code census: BKE_multires_journal_baseline.hh retains independent dense positions; SparsePrewrite retains first-written coordinates by grid but assumes unobserved grids unchanged for candidate comparisons only. multires.cc also allocates independent reference Mesh at 4182 and global reshape scratch at 5124; sculpt_undo.cc PositionUndoStorage is a separate lifetime and authority. Do not remove any of these until individual proof.
+
+PreparedRegionPayload previously held a staged candidate and RegionTransaction allocated a second identical candidate via copy_to_scratch, then allocated originals. Move the validated candidate only after all descriptor checks and original snapshots complete. Existing commit loop, rollback, fatal evidence transfer and independent baseline unchanged. One candidate allocation and copy eliminated: for S selected float3 samples peak sample payload 36*S -> 24*S bytes (one third reduction in this transaction's sample arrays, not global process peak). At 64 MiB candidate limit, up to 64 MiB saved. Metadata and caller scratch excluded; no runtime benchmark.
+
+Also reject prepare while fatal evidence is unclaimed; cannot erase recovery bytes by reusing the transaction. Existing callers retain separate quarantine obligations even after taking evidence. Tests cover ownership transfer, consumed-state rejection and fatal reprepare. No R4/E3 production activation. No CCG diagnosis dependency.

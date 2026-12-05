@@ -156,8 +156,21 @@ class PreparedRegionPayload {
     return true;
   }
 
+  /* Move the already validated candidate into a transaction after the final
+   * descriptor check. No second allocation or copy of the candidate. Keep
+   * grid IDs for commit/fatal evidence; consuming makes descriptor and scratch
+   * operations unavailable, as valid() now becomes false. */
+  std::unique_ptr<GridTriple[]> take_values_for_transaction()
+  {
+    if (!valid()) {
+      return {};
+    }
+    reason_ = "transferred";
+    return std::move(values_);
+  }
+
   /* Consume prepared payload metadata after a fatal transaction. Native
-   * addresses and the redundant staged copy are discarded, not exported. */
+   * addresses are discarded, not exported. */
   std::vector<int> take_grid_ids_for_recovery()
   {
     values_.reset();
