@@ -114,6 +114,13 @@ void ensure_corner_ids(MultiresModifierData &mmd, Mesh &mesh);
 /** Bind newly initialized grids in current Mesh order. ONLY call immediately
  * after initializing fresh payload arrays, never to repair an unknown remap. */
 bool bind_initialized_corner_grids(MultiresModifierData &mmd, const Mesh &mesh);
+/** Prepare L0->HR corner identities before changing geometry. The detached
+ * binding owns only sculpt_corner_ids; caller releases it on failure or
+ * exchanges it after initializing the new grids. New mesh identity
+ * attributes may be created during successful preparation. */
+bool prepare_l0_subdivision_corner_binding(const MultiresModifierData &mmd,
+                                           Mesh &mesh,
+                                           MultiresModifierData &staged);
 /** Remap layer grids from the hidden identity attribute after a topology edit.
  * Duplicated or invalid identities are treated as new corners with zero delta.
  * old_corner_ids is captured from the mesh BEFORE replacing it from BMesh and

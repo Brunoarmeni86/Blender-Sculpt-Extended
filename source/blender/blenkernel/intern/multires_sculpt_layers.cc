@@ -3256,6 +3256,119 @@ void ensure_corner_ids(MultiresModifierData &mmd, Mesh &mesh)
   sizes.finish();
 }
 
+bool prepare_l0_subdivision_corner_binding(const MultiresModifierData &mmd,
+                                           Mesh &mesh,
+                                           MultiresModifierData &staged)
+{
+  if (mmd.totlvl != 0 || mesh.corners_num <= 0 ||
+      !compatible(mmd, mesh) || staged.sculpt_corner_ids || staged.sculpt_corner_ids_num != 0 ||
+      (mmd.sculpt_color_grids && !polypaint_resample_validate(mmd, mesh.corners_num)) ||
+      (mmd.sculpt_face_set_grids && !faceset_master_valid(mmd, mesh.corners_num))) {
+    return false;
+  }
+  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (attribute.grids) {
+      MultiresModifierData view{};
+      view.sculpt_color_grids = attribute.grids;
+      view.sculpt_color_grids_num = attribute.grids_num;
+      view.sculpt_color_level = attribute.level;
+      if (!polypaint_resample_validate(view, mesh.corners_num)) {
+        return false;
+      }
+    }
+  }
+  const auto valid_meta = [&](const StringRef name) {
+    const auto metadata = mesh.attributes().lookup_meta_data(name);
+    return metadata && metadata->domain == AttrDomain::Corner &&
+           metadata->data_type == cpp_type_to_attribute_type(CPPType::get<int>());
+  };
+  if (mesh.attributes().contains(corner_id_attribute)) {
+    if (!valid_meta(corner_id_attribute)) {
+      return false;
+    }
+    const AttributeReader<int> reader = mesh.attributes().lookup<int>(corner_id_attribute,
+                                                                    AttrDomain::Corner);
+    if (!reader) {
+      return false;
+    }
+    const VArraySpan<int> ids(reader.varray);
+    if (ids.size() != mesh.corners_num || !corner_storage_ids_valid(ids)) {
+      return false;
+    }
+    if (mmd.sculpt_corner_ids) {
+      if (mmd.sculpt_corner_ids_num != mesh.corners_num ||
+          MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int) ||
+          !std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)) {
+        return false;
+      }
+    }
+    else if (mmd.sculpt_corner_ids_num != 0) {
+      return false;
+    }
+    corner_storage_binding_set(staged, ids);
+    return true;
+  }
+  /* A missing identity cannot reconstruct a retained explicit HR binding. */
+  if (mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 0) {
+    return false;
+  }
+  const int id_base = corner_id_counter(mesh);
+  if (id_base < 0 || id_base > INT_MAX - mesh.corners_num) {
+    return false;
+  }
+  /* Acquire every writer before modifying any attribute. Existing companion
+   * metadata is accepted only in its exact storage domain/type. */
+  const bool had_prev = mesh.attributes().contains(corner_prev_attribute);
+  const bool had_next = mesh.attributes().contains(corner_next_attribute);
+  const bool had_sizes = mesh.attributes().contains(corner_face_size_attribute);
+  if ((had_prev && !valid_meta(corner_prev_attribute)) ||
+      (had_next && !valid_meta(corner_next_attribute)) ||
+      (had_sizes && !valid_meta(corner_face_size_attribute))) {
+    return false;
+  }
+  SpanAttributeWriter<int> ids = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+      corner_id_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> previous = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+      corner_prev_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> next = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+      corner_next_attribute, AttrDomain::Corner);
+  SpanAttributeWriter<int> sizes = mesh.attributes_for_write().lookup_or_add_for_write_span<int>(
+      corner_face_size_attribute, AttrDomain::Corner);
+  const auto valid_writer = [&](const SpanAttributeWriter<int> &writer) {
+    return writer && writer.domain == AttrDomain::Corner && writer.span.size() == mesh.corners_num;
+  };
+  if (!valid_writer(ids) || !valid_writer(previous) || !valid_writer(next) || !valid_writer(sizes)) {
+    if (ids) ids.finish();
+    if (previous) previous.finish();
+    if (next) next.finish();
+    if (sizes) sizes.finish();
+    mesh.attributes_for_write().remove(corner_id_attribute);
+    if (!had_prev) mesh.attributes_for_write().remove(corner_prev_attribute);
+    if (!had_next) mesh.attributes_for_write().remove(corner_next_attribute);
+    if (!had_sizes) mesh.attributes_for_write().remove(corner_face_size_attribute);
+    return false;
+  }
+  for (const int corner : ids.span.index_range()) {
+    ids.span[corner] = id_base + corner + 1;
+  }
+  const OffsetIndices faces = mesh.faces();
+  for (const int face_i : faces.index_range()) {
+    const IndexRange face = faces[face_i];
+    for (const int corner : face) {
+      previous.span[corner] = id_base + (corner == face.start() ? face.last() : corner - 1) + 1;
+      next.span[corner] = id_base + (corner == face.last() ? face.start() : corner + 1) + 1;
+      sizes.span[corner] = face.size();
+    }
+  }
+  corner_storage_binding_set(staged, ids.span);
+  ids.finish();
+  previous.finish();
+  next.finish();
+  sizes.finish();
+  corner_id_counter_set(mesh, id_base + mesh.corners_num);
+  return true;
+}
+
 bool bind_initialized_corner_grids(MultiresModifierData &mmd, const Mesh &mesh)
 {
   int count;

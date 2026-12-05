@@ -1235,15 +1235,21 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (!prepare_face_sets()) {
       return;
     }
+    MultiresModifierData staged_binding{};
+    BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(staged_binding.sculpt_corner_ids); });
+    if (!bke::multires_layers::prepare_l0_subdivision_corner_binding(
+            *mmd, *mesh, staged_binding)) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot prepare L0 Sculpt Layer corner binding");
+      return;
+    }
     multiresModifier_subdivide_to_level_base(object, mmd, top_level, mode);
     if (mmd->totlvl == top_level) {
+      mesh->runtime->multires_master_writes.before_layout_change();
       face_sets.publish(*mmd, *mesh, top_level);
       bke::multires_layers::initialize_layer_grids(*mmd, top_level, mesh->corners_num);
-      bke::multires_layers::ensure_corner_ids(*mmd, *mesh);
-      if (!bke::multires_layers::bind_initialized_corner_grids(*mmd, *mesh)) {
-        BKE_modifier_set_error(object, &mmd->modifier,
-                               "Could not bind initialized Sculpt Layer grids");
-      }
+      std::swap(mmd->sculpt_corner_ids, staged_binding.sculpt_corner_ids);
+      std::swap(mmd->sculpt_corner_ids_num, staged_binding.sculpt_corner_ids_num);
     }
     return;
   }

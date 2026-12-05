@@ -168,4 +168,20 @@ class Contract(unittest.TestCase):
         self.assertIn("else if (layer && legacy_zero_add)",src)
         self.assertIn("prepare_grid(grids[corner], layer_grid, legacy_zero_add)",src)
         self.assertIn("before_layout_change()",body)
+    def test_l0_subdivision_prepares_corner_binding(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty())",1)[1]
+        body=body.split("if (mmd->sculpt_layers.is_empty())",1)[0]
+        self.assertLess(body.index("prepare_l0_subdivision_corner_binding"),
+                        body.index("multiresModifier_subdivide_to_level_base("))
+        self.assertIn("std::swap(mmd->sculpt_corner_ids, staged_binding.sculpt_corner_ids)",body)
+        self.assertNotIn("bind_initialized_corner_grids",body)
+        prepare=read("intern/multires_sculpt_layers.cc").split(
+            "bool prepare_l0_subdivision_corner_binding(",1)[1].split(
+            "bool bind_initialized_corner_grids(",1)[0]
+        self.assertIn("mmd.sculpt_color_attributes",prepare)
+        self.assertIn("corner_storage_ids_valid(ids)",prepare)
+        self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
+        self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
+        self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
 if __name__ == "__main__": unittest.main()
