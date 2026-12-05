@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "BKE_multires_immutable_page_store.hh"
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#include <atomic>
+using namespace blender::bke::multires_journal;
+static void check(bool v) { if(!v) std::abort(); }
+static RecoveryPageKey key(uint64_t i) { return {RecoveryDomain::SculptLayer,42,i}; }
+static PageImage dense(unsigned char v) {
+  return {PageEncoding::Dense,4,1,0,std::vector<unsigned char>(48,v)};
+}
+int main() {
+  ImmutablePageStore store({1,2,3,4}),other({1,2,3,4});
+  const auto empty=store.snapshot();
+  check(empty.revision()==1&&!empty.page(key(0)));
+  auto initial=dense(1),oracle=initial;
+  std::vector<ImmutablePageEdit> edits;
+  for(uint64_t i=0;i<4096;++i) edits.push_back({key(i*1000000),&initial,&oracle});
+  auto r=store.publish(empty,edits);
+  check(r.status==PagePublishResult::Published && r.copied_bytes==4096*48);
+  auto before=store.snapshot();
+  check(before.directory_height()<=14&&!empty.page(key(0)));
+  auto first=before.page(key(0)),last=before.page(key(4095000000ULL));
+  initial.bytes[0]=99;
+  check(first->bytes[0]==1);
+  auto changed=dense(7),independent=changed;
+  r=store.publish(before,{{key(0),&changed,&independent}});
+  check(r.status==PagePublishResult::Published&&r.copied_bytes==48&&r.allocated_nodes<=20);
+  auto after=store.snapshot();
+  check(after.page(key(4095000000ULL))==last&&after.page(key(0))!=first);
+  check(first->bytes[0]==1&&after.page(key(0))->bytes[0]==7);
+  check(store.publish(before,{{key(1),&changed,&independent}}).status==PagePublishResult::Stale);
+  check(store.publish(after,{{key(0),&changed,&independent}}).status==PagePublishResult::Unchanged);
+  check(store.snapshot().revision()==after.revision());
+  check(store.publish(after,{{key(1),&changed,&changed}}).status==PagePublishResult::Invalid);
+  check(store.publish(after,{{key(1),&changed,&independent},{key(1),&changed,&independent}}).status==PagePublishResult::Invalid);
+  auto wrong=independent;wrong.bytes[0]=2;
+  check(store.publish(after,{{key(1),&changed,&independent},{key(2),&changed,&wrong}}).status==PagePublishResult::Invalid);
+  check(store.publish(after,{{key(1),&changed,&independent}},64).status==PagePublishResult::Budget);
+  check(!store.snapshot().page(key(1))&&store.snapshot().revision()==after.revision());
+  PageImage absent{PageEncoding::Absent,4,1,0,{}},absent_ref=absent;
+  PageImage uniform{PageEncoding::Uniform,4,1,17,{}},uniform_ref=uniform;
+  RecoveryPageKey face{RecoveryDomain::FaceSet,1,0};
+  check(store.publish(after,{{key(1),&absent,&absent_ref},{face,&uniform,&uniform_ref}}).status==PagePublishResult::Published);
+  auto categorical=store.snapshot();
+  check(categorical.page(key(1))->encoding==PageEncoding::Absent&&!categorical.page(key(2)));
+  check(categorical.page(face)->scalar==17);
+  check(store.restore(categorical,other.snapshot())==PagePublishResult::Invalid);
+  check(store.restore(categorical,before)==PagePublishResult::Published);
+  auto undone=store.snapshot();
+  check(undone.revision()>categorical.revision()&&undone.page(key(0))==first&&!undone.page(face));
+  check(store.restore(undone,categorical)==PagePublishResult::Published);
+  auto redone=store.snapshot();
+  check(redone.page(face)==categorical.page(face)&&redone.page(key(0))==after.page(key(0)));
+  check(store.publish(categorical,{{key(3),&changed,&independent}}).status==PagePublishResult::Stale);
+  std::atomic<int> wins{0};
+  auto writer=[&](uint64_t id){
+    auto result=store.publish(redone,{{key(id),&changed,&independent}});
+    if(result.status==PagePublishResult::Published) ++wins;
+    else check(result.status==PagePublishResult::Stale);
+  };
+  std::thread a(writer,3),b(writer,4);a.join();b.join();
+  check(wins==1);
+  auto latest=store.snapshot();
+  check(bool(latest.page(key(3)))!=bool(latest.page(key(4))));
+  check(!redone.page(key(3))&&!redone.page(key(4)));
+  std::puts("AUDIT14_IMMUTABLE_PAGE_STORE_PASS");
+}

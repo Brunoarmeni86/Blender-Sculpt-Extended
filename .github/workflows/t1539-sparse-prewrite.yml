@@ -91,6 +91,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel -I source/blender/depsgraph doc/sculpt_extended/tests/t1539_graph_publication_trace_test.cc -o /tmp/graph_provenance
           /tmp/graph_provenance
+      - name: Immutable multichannel page store structural sharing and atomic publication
+        run: |
+          g++ -std=c++17 -pthread -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_immutable_page_store_test.cc -o /tmp/immutable_pages
+          /tmp/immutable_pages
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
