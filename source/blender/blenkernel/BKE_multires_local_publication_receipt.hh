@@ -44,6 +44,37 @@ inline bool same_live_witness(const LocalViewWitness &a,const LocalViewWitness &
   return state && state->generation && state->alive.load(std::memory_order_acquire) &&
          !a.owner_before(b) && !b.owner_before(a);
 }
+/* Protected master domains are not the mutable composition coordinates.
+ * Both committed and actually consumed revisions must be independently
+ * witnessed by the native adapter. Zero means unknown, even for an absent
+ * layer (a known absence needs its own revision). Notification epochs,
+ * matching pointers and queued graph tags cannot fill these arrays.
+ * This remains a scratch admission contract, not native writer coverage. */
+enum class ProtectedPayload : uint8_t {
+  Layout, GridMask, BaseMask, Displacement, LayerPayload, Colors, FaceSets, Visibility, Count
+};
+inline constexpr size_t protected_payload_count = size_t(ProtectedPayload::Count);
+inline constexpr uint32_t all_protected_payloads = (uint32_t(1) << protected_payload_count) - 1;
+struct EvaluatedPayloadProof {
+  std::array<uint64_t, protected_payload_count> committed{}, consumed{};
+  uint32_t writer_coverage=0, input_coverage=0;
+  bool current() const {
+    if (writer_coverage!=all_protected_payloads || input_coverage!=all_protected_payloads) {
+      return false;
+    }
+    for (size_t i=0;i<protected_payload_count;++i) {
+      if (!committed[i] || committed[i]==std::numeric_limits<uint64_t>::max() ||
+          committed[i]!=consumed[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  bool matches(const EvaluatedPayloadProof &now) const {
+    return current() && now.current() && committed==now.committed && consumed==now.consumed;
+  }
+};
+
 struct LocalPublicationSnapshot {
   LocalPublicationScope scope{};
   /* graph, evaluated mesh, CCG, PBVH. A native mesh/graph witness must
@@ -52,6 +83,7 @@ struct LocalPublicationSnapshot {
   /* Layout + all seven observed master domains. Zero is unknown.
    * Equal tokens alone are never evidence of complete writer coverage. */
   std::array<uint64_t,8> observed_writes{};
+  EvaluatedPayloadProof payloads{};
   uint64_t composition_revision=0;
   float target=0;
   bool viewport=false, complete_inputs=false, sole_cause=false,
@@ -59,7 +91,7 @@ struct LocalPublicationSnapshot {
   bool valid() const {
     if (!scope.valid() || !composition_revision || !std::isfinite(target) ||
         !viewport || !complete_inputs || !sole_cause ||
-        !clean_publication || !exclusive_boundary) return false;
+        !clean_publication || !exclusive_boundary || !payloads.current()) return false;
     for (const auto &v:views) if (!same_live_witness(v,v)) return false;
     for (auto v:observed_writes)
       if (!v || v==std::numeric_limits<uint64_t>::max()) return false;
@@ -67,7 +99,7 @@ struct LocalPublicationSnapshot {
   }
   bool matches(const LocalPublicationSnapshot &now) const {
     if (!valid() || !now.valid() || !(scope==now.scope) ||
-        observed_writes!=now.observed_writes ||
+        observed_writes!=now.observed_writes || !payloads.matches(now.payloads) ||
         composition_revision!=now.composition_revision || target!=now.target) return false;
     for (size_t i=0;i<views.size();++i)
       if (!same_live_witness(views[i],now.views[i])) return false;
