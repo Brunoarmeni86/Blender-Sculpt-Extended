@@ -35,8 +35,6 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <cstring>
-#include <cstring>
 
 #include <limits>
 #include <new>
@@ -48,7 +46,9 @@
 
 #include "CLG_log.h"
 
+#include "MEM_guardedalloc.h"
 #include "BLI_array.hh"
+#include "BLI_bit_vector.hh"
 #include "BLI_bit_group_vector.hh"
 #include "BLI_compression.hh"
 #include "BLI_enumerable_thread_specific.hh"
@@ -2351,8 +2351,12 @@ enum class SculptLayerPersistentRestoreResult {
   Refreshed,
 };
 
-static bool sculpt_layer_undo_persistent_payload_swap(MultiresSculptLayer &layer,
-                                                       PositionUndoStorage &undo_data)
+static bool sculpt_layer_undo_persistent_payload_swap(
+    MultiresSculptLayer &layer,
+    PositionUndoStorage &undo_data,
+    GridPositionExchange *paired_grid = nullptr,
+    MutableSpan<float3> paired_positions = {},
+    MutableSpan<bool> paired_modified = {})
 try
 {
   undo_data.ensure_compression_complete();
@@ -2371,13 +2375,15 @@ try
     Array<float3> incoming;
     Array<float3> raw_redo;
     Array<std::byte> compressed_redo;
+    Array<float (*)[3]> missing;
   };
   Array<StagedNode> staged(undo_data.compressed_indices.size());
-  Array<float (*)[3]> missing(layer.grids_num, nullptr);
   BLI_SCOPED_DEFER([&]() {
-    for (auto *grid : missing) { if (grid) { MEM_delete(grid); } }
+    for (StagedNode &stage : staged) {
+      for (auto *grid : stage.missing) { if (grid) { MEM_delete(grid); } }
+    }
   });
-  Set<int> seen;
+  BitVector<> seen(layer.grids_num, false);
   Vector<std::byte> scratch, filter;
   Vector<int> grids;
   Vector<float3> deltas;
@@ -2393,11 +2399,12 @@ try
     StagedNode &stage = staged[node_i];
     stage.grids = grids.as_span();
     stage.incoming = deltas.as_span();
+    stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
     outgoing.resize(deltas.size());
     for (const int grid_i : grids.index_range()) {
       const int g = grids[grid_i];
-      if (g < 0 || g >= layer.grids_num || seen.contains(g)) { return false; }
-      seen.add(g);
+      if (g < 0 || g >= layer.grids_num || seen[g].test()) { return false; }
+      seen[g].set(true);
       const MDisps &live = layer.disps[g];
       if (live.level != layer.level || live.totdisp != area ||
           (live.disps && MEM_allocN_len(live.disps) < size_t(area) * sizeof(float[3]))) {
@@ -2412,7 +2419,8 @@ try
         outgoing[offset + j] = live.disps ? float3(live.disps[j]) : float3(0);
       }
       if (!live.disps) {
-        missing[g] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
+        stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
+        if (!stage.missing[grid_i]) { return false; }
       }
     }
     if (undo_data.raw_node(node_i)) {
@@ -2427,6 +2435,12 @@ try
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
   if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
 
+  /* Both preparations have finished. The CCG exchange checks its binding
+   * before writing. No layer payload changes on a paired rejection. The
+   * following layer publication has no payload allocation or decode. */
+  if (paired_grid && !paired_grid->exchange(paired_positions, undo_data, paired_modified)) {
+    return false;
+  }
   /* All allocations finished; publish exact samples and redo ownership.
    * No live layer descriptor is changed before this loop. */
   for (const int node_i : staged.index_range()) {
@@ -2434,9 +2448,9 @@ try
     for (const int grid_i : stage.grids.index_range()) {
       const int g = stage.grids[grid_i];
       MDisps &live = layer.disps[g];
-      if (missing[g]) {
-        live.disps = missing[g];
-        missing[g] = nullptr;
+      if (stage.missing[grid_i]) {
+        live.disps = stage.missing[grid_i];
+        stage.missing[grid_i] = nullptr;
       }
       std::memcpy(live.disps, stage.incoming.data() + int64_t(grid_i) * area,
                   size_t(area) * sizeof(float[3]));
@@ -2488,7 +2502,7 @@ static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierDat
 }
 
 static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
-    Depsgraph * /*depsgraph*/, Object &object, StepData &step_data)
+    bContext *C, Depsgraph *depsgraph, Object &object, StepData &step_data)
 {
   /* Lower-level CCG Undo does not need (and must not be gated by) a top-level
    * persistent snapshot. Route it before the persistent-only eligibility guard.
@@ -2577,72 +2591,113 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return SculptLayerPersistentRestoreResult::DeferredPositionSwap;
   }
 
+  const auto reject = [&](const char *reason) {
+    step_data.position_restore_rejected = true;
+    std::fprintf(stderr, "[LAYER_UNDO_TRANSACTION] rejected=%s\n", reason);
+    return SculptLayerPersistentRestoreResult::Refreshed; /* handled, no fallback */
+  };
   /* The live CCG is the authoritative post-stroke surface until it is flushed. Convert that
    * surface to the active persistent layer exactly once before exchanging persistent undo data. */
   if (!bke::multires_layers::commit(object)) {
-    std::printf("[LAYER_UNDO_V3] mode=FALLBACK reason=COMMIT_FAILED\n");
-    return SculptLayerPersistentRestoreResult::NotApplicable;
+    return reject("COMMIT_FAILED");
+  }
+  /* A Commit can change runtime bindings. Reacquire the recorded layer. */
+  recorded_layer = nullptr;
+  for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    if (layer.name == recorded_layer_name) { recorded_layer = &layer; break; }
+  }
+  if (!recorded_layer || recorded_layer->level != mmd->totlvl) {
+    return reject("POST_COMMIT_LAYER_CHANGED");
+  }
+
+  const bool paired = same_position_frame && mmd->sculptlvl == mmd->totlvl &&
+                      step_data.layer_position_buffers_match_payload;
+  if (paired) {
+    /* Prepare the exact native position exchange before the persistent layer
+     * publishes. No second allocating native Position restore is needed. */
+    BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+    bke::pbvh::Tree &pbvh = bke::object::pbvh_ensure(*depsgraph, object);
+    SculptSession *ss = object.runtime->sculpt_session;
+    if (!ss || !ss->subdiv_ccg || pbvh.type() != bke::pbvh::Type::Grids ||
+        !topology_matches(step_data, object) ||
+        !sculpt_layer_undo_persistent_frame_matches(*mmd, step_data)) {
+      return reject("PAIRED_FRAME_CHANGED");
+    }
+    recorded_layer = nullptr;
+    for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      if (layer.name == recorded_layer_name) { recorded_layer = &layer; break; }
+    }
+    if (!recorded_layer || recorded_layer->level != mmd->totlvl) {
+      return reject("PAIRED_LAYER_CHANGED");
+    }
+    SubdivCCG &ccg = *ss->subdiv_ccg;
+    PositionUndoStorage &storage = *step_data.position_step_storage;
+    GridPositionExchange grid;
+    if (!grid.prepare(ccg.positions, BKE_subdiv_ccg_key_top_level(ccg), storage, ccg.grids_num)) {
+      return reject("PAIRED_POSITION_STAGE");
+    }
+    Array<bool> modified_grids(ccg.grids_num, false);
+    for (const auto &stage : grid.staged) {
+      modified_grids.fill_indices(stage.grids.as_span(), true);
+    }
+    IndexMaskMemory memory;
+    const IndexMask all_nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);
+    const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+    const IndexMask changed_nodes = IndexMask::from_predicate(
+        all_nodes, memory,
+        [&](const int i) { return indices_contain_true(modified_grids, nodes[i].grids()); },
+        exec_mode::grain_size(1));
+    if (bke::multires_journal::runtime_enabled() ||
+        bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+      std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+      if (bke::multires_journal::runtime_enabled()) {
+        ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Unclassified);
+      }
+      if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+        ccg.sculpt_sparse_prewrite.unknown_before_write();
+      }
+    }
+    if (!sculpt_layer_undo_persistent_payload_swap(
+            *recorded_layer, storage, &grid, ccg.positions, modified_grids)) {
+      return reject("PAIRED_LAYER_OR_POSITION_STAGE");
+    }
+    ss->pivot_pos = step_data.pivot_pos;
+    ss->pivot_rot = step_data.pivot_rot;
+    pbvh.tag_positions_changed(changed_nodes);
+    Mesh &mesh = *id_cast<Mesh *>(object.data);
+    RegionView3D *rv3d = CTX_wm_region_view3d(C);
+    if (ID_REAL_USERS(object.data) > 1 || !BKE_sculptsession_use_pbvh_draw(&object, rv3d) ||
+        ss->shapekey_active || ss->deform_modifiers_active) {
+      mesh.tag_positions_changed();
+      BKE_sculptsession_free_deformMats(ss);
+    }
+    else {
+      mesh.runtime->corner_normals_cache.tag_dirty();
+    }
+    pbvh.update_bounds(*depsgraph, object);
+    bke::pbvh::store_bounds_orig(pbvh);
+    DEG_id_tag_update(&object.id, ID_RECALC_SYNC_TO_EVAL);
+    WM_main_add_notifier(NC_OBJECT | ND_DRAW, &object);
+    std::printf("[LAYER_UNDO_V3] mode=CCG_SWAP_CLEAN persistent_synced=1\n");
+    return SculptLayerPersistentRestoreResult::Refreshed;
   }
 
   if (!sculpt_layer_undo_persistent_payload_swap(
           *recorded_layer, *step_data.position_step_storage))
   {
-    std::printf("[LAYER_UNDO_V3] mode=FALLBACK reason=PAYLOAD_SWAP_FAILED\n");
-    return SculptLayerPersistentRestoreResult::NotApplicable;
+    return reject("PAYLOAD_SWAP_FAILED");
   }
   bke::multires_layers::weight_hot_delta_cache_invalidate(recorded_layer);
-
-  if (same_position_frame) {
-    /* At the top level the native CCG position swap is a cheap exact display update once the
-     * persistent payload has been exchanged. At lower Sculpt Levels, however, the live CCG is only
-     * a sampled representation of the authoritative top-level layer payload. Swapping both the
-     * persistent payload and the lower-level CCG leaves two independent undo representations in
-     * play. Recompose the current lower-level CCG directly from the restored persistent payload
-     * instead, without changing sculptlvl or rebuilding Multires. */
-    if (mmd->sculptlvl < mmd->totlvl || !step_data.layer_position_buffers_match_payload) {
-      if (!multires_refresh_sculpt_ccg(&object, mmd)) {
-        /* Keep the operation transactional: put the persistent payload back so the legacy path can
-         * still handle the step. */
-        sculpt_layer_undo_persistent_payload_swap(*recorded_layer,
-                                                  *step_data.position_step_storage);
-        bke::multires_layers::weight_hot_delta_cache_invalidate(recorded_layer);
-        std::printf("[LAYER_UNDO_V33] mode=FALLBACK reason=LOWER_LEVEL_REFRESH_FAILED level=%d\n",
-                    mmd->sculptlvl);
-        return SculptLayerPersistentRestoreResult::NotApplicable;
-      }
-
-      SculptSession &ss = *object.runtime->sculpt_session;
-      ss.pivot_pos = step_data.pivot_pos;
-      ss.pivot_rot = step_data.pivot_rot;
-      DEG_id_tag_update(&object.id, ID_RECALC_SYNC_TO_EVAL);
-      WM_main_add_notifier(NC_OBJECT | ND_DRAW, &object);
-      std::printf(
-          "[LAYER_UNDO_V35] mode=PAYLOAD_REFRESH level=%d top=%d strength=%.6f "
-          "position_swap=0\n",
-          mmd->sculptlvl,
-          mmd->totlvl,
-          recorded_layer->strength);
-      step_data.layer_position_buffers_match_payload = false;
-      return SculptLayerPersistentRestoreResult::Refreshed;
-    }
-
-    std::printf(
-        "[LAYER_UNDO_V3] mode=PERSISTENT_SWAP level=%d strength=%.6f position_swap=1\n",
-        mmd->sculptlvl,
-        recorded_layer->strength);
-    return SculptLayerPersistentRestoreResult::PositionSwap;
-  }
 
   /* Strength/visibility/current Sculpt Level may have changed since the stroke. PositionUndoStorage
    * contains the old composed surface and is therefore the wrong display representation. Recompose
    * from the now-restored persistent payload using the CURRENT frame, leaving user metadata intact. */
   if (!multires_refresh_sculpt_ccg(&object, mmd)) {
     /* Restore the persistent payload to its pre-call state so the legacy path can still run. */
-    sculpt_layer_undo_persistent_payload_swap(*recorded_layer,
-                                              *step_data.position_step_storage);
+    const bool reversed = sculpt_layer_undo_persistent_payload_swap(
+        *recorded_layer, *step_data.position_step_storage);
     bke::multires_layers::weight_hot_delta_cache_invalidate(recorded_layer);
-    std::printf("[LAYER_UNDO_V3] mode=FALLBACK reason=DISPLAY_REFRESH_FAILED\n");
-    return SculptLayerPersistentRestoreResult::NotApplicable;
+    return reject(reversed ? "DISPLAY_REFRESH_FAILED" : "LAYER_RECOVERY_FAILED");
   }
 
   SculptSession &ss = *object.runtime->sculpt_session;
@@ -3187,7 +3242,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   }
 
   const SculptLayerPersistentRestoreResult persistent_result =
-      sculpt_layer_undo_persistent_restore(depsgraph, object, step_data);
+      sculpt_layer_undo_persistent_restore(C, depsgraph, object, step_data);
   if (persistent_result == SculptLayerPersistentRestoreResult::Refreshed) {
     return;
   }

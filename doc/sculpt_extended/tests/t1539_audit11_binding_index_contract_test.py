@@ -192,6 +192,22 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_paired_payload_preparation(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
+            "static bool sculpt_layer_undo_persistent_frame_matches(",1)[0]
+        self.assertLess(layer.index("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE"),
+                        layer.index("paired_grid->exchange("))
+        self.assertLess(layer.index("paired_grid->exchange("),
+                        layer.index("live.disps = stage.missing[grid_i]"))
+        self.assertIn("stage.missing = Array<float (*)[3]>(grids.size(), nullptr)",layer)
+        body=undo.split("if (paired) {",1)[1].split("  if (!sculpt_layer_undo_persistent_payload_swap(\n          *recorded_layer",1)[0]
+        self.assertLess(body.index("grid.prepare("),body.index("*recorded_layer, storage, &grid"))
+        self.assertLess(body.index("IndexMask changed_nodes"),body.index("*recorded_layer, storage, &grid"))
+        self.assertIn("mode=CCG_SWAP_CLEAN persistent_synced=1",body)
+        self.assertIn("return SculptLayerPersistentRestoreResult::Refreshed",body)
+        self.assertIn('return reject(reversed ? "DISPLAY_REFRESH_FAILED" : "LAYER_RECOVERY_FAILED")',undo)
+
     def test_audit16_position_exchange_stage_and_reversal(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         grid=undo.split("struct GridPositionExchange {",1)[1].split(
@@ -230,8 +246,8 @@ class Contract(unittest.TestCase):
         self.assertLess(layer.index("stage.compressed_redo = scratch.as_span()"),
                         layer.index("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE"))
         self.assertLess(layer.index("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE"),
-                        layer.index("live.disps = missing[g]"))
-        self.assertIn("seen.contains(g)",layer)
+                        layer.index("live.disps = stage.missing[grid_i]"))
+        self.assertIn("seen[g].test()",layer)
         self.assertNotIn("grid_ensure(layer, grid)",layer)
         self.assertIn("MEM_allocN_len(live.disps)",layer)
 
