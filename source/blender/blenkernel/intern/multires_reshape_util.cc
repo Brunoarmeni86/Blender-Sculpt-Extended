@@ -323,9 +323,14 @@ bool multires_reshape_context_create_from_modifier(MultiresReshapeContext *resha
   const bool result = multires_reshape_context_create_from_subdiv(
       reshape_context, object, mmd, subdiv, top_level);
 
+  if (!result) {
+    /* The borrowed-context factory does not own this evaluator on failure. */
+    bke::subdiv::free(subdiv);
+    reshape_context->subdiv = nullptr;
+    return false;
+  }
   reshape_context->need_free_subdiv = true;
-
-  return result;
+  return true;
 }
 
 bool multires_reshape_context_create_from_subdiv(MultiresReshapeContext *reshape_context,

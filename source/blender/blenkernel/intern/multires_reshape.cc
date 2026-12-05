@@ -565,6 +565,9 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     MultiresSubdivisionPhaseTimer timer("mesh_copy", profile_role, top_level, source.corners_num);
     work = BKE_mesh_copy_for_eval(source);
   }
+  if (!work) {
+    return nullptr;
+  }
   /* A unit-layer surface publishes only displacement/hidden grids. Its mask
    * copy is discarded; retain mask propagation only on the base surface.
    * Remove the shared layer before any get_layer_for_write/context/ensure_grids
@@ -692,6 +695,38 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     multires_reshape_object_grids_to_tangent_displacement(&context);
   }
   multires_reshape_context_free(&context);
+  }
+
+  /* Geometry smoothing samples its old geometric lattice. If a mask was
+   * independently finer, that traversal can erase real samples when the new
+   * geometric level reaches or exceeds the mask level. Restore/refine from
+   * the original independent lattice on the detached base, before publishing.
+   * Finer-than-target masks are not written by the reshape traversal. */
+  if (!layer) {
+    const auto *old_masks = static_cast<const GridPaintMask *>(
+        CustomData_get_layer(&source.corner_data, CD_GRID_PAINT_MASK));
+    auto *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+        &work->corner_data, CD_GRID_PAINT_MASK, work->corners_num));
+    if (bool(old_masks) != bool(new_masks)) {
+      BKE_id_free(nullptr, work);
+      return nullptr;
+    }
+    for (int corner = 0; old_masks && corner < work->corners_num; ++corner) {
+      const GridPaintMask &old_mask = old_masks[corner];
+      GridPaintMask &new_mask = new_masks[corner];
+      if (!old_mask.data || old_mask.level <= mmd.totlvl || old_mask.level > top_level) {
+        continue;
+      }
+      const int old_side = bke::subdiv::grid_size_from_level(old_mask.level);
+      const int new_side = bke::subdiv::grid_size_from_level(top_level);
+      if (!new_mask.data || new_mask.level != top_level ||
+          MEM_allocN_len(new_mask.data) < size_t(new_side) * new_side * sizeof(float)) {
+        BKE_id_free(nullptr, work);
+        return nullptr;
+      }
+      bke::multires_journal::refine_mask_from_own_lattice(
+          old_mask.data, old_side, new_mask.data, new_side);
+    }
   }
 
   MultiresSubdivisionPhaseTimer hidden_timer("retained_and_hidden", profile_role, top_level, source.corners_num);
@@ -1641,9 +1676,10 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
-  if (!multires_subdivide_source_storage_valid(*mmd, *mesh)) {
+  if (!multires_subdivide_source_storage_valid(*mmd, *mesh) ||
+      !multires_subdivide_mask_storage_valid(*mesh)) {
     BKE_modifier_set_error(object, &mmd->modifier,
-                           "Cannot subdivide: invalid allocated Sculpt Layer or base extent");
+                           "Cannot subdivide: invalid allocated Sculpt Layer, base or Mask extent");
     return;
   }
   if (!prepare_face_sets()) {

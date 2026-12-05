@@ -329,4 +329,18 @@ class Contract(unittest.TestCase):
                         body.index("multiresModifier_subdivide_to_level_base("))
         self.assertIn("staged_layers.publish()",body)
         self.assertNotIn("initialize_layer_grids(",body)
+    def test_subdivision_finer_mask_uses_own_lattice(self):
+        src=read("intern/multires_reshape.cc")
+        body=src.split("static Mesh *multires_subdivide_layer_surface(",1)[1].split(
+            "/* Convert the already-subdivided unit-layer surface",1)[0]
+        self.assertIn("old_mask.level <= mmd.totlvl || old_mask.level > top_level",body)
+        self.assertIn("refine_mask_from_own_lattice(",body)
+        self.assertLess(body.index("multires_reshape_context_free(&context)"),
+                        body.index("refine_mask_from_own_lattice("))
+        self.assertIn("if (!work)",body)
+        util=read("intern/multires_reshape_util.cc")
+        factory=util.split("bool multires_reshape_context_create_from_modifier(",1)[1].split(
+            "bool multires_reshape_context_create_from_subdiv(",1)[0]
+        self.assertLess(factory.index("bke::subdiv::free(subdiv)"),
+                        factory.index("reshape_context->need_free_subdiv = true"))
 if __name__ == "__main__": unittest.main()

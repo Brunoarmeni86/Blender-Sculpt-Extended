@@ -37,4 +37,32 @@ inline bool apply_fine_mask_delta(float *fine, int fine_side,
   }
   return true;
 }
+/* Pure subdivision of an independent mask: evaluate from its OWN lattice,
+ * not from the coarser displacement lattice. Equal-level copies and retained
+ * anchors preserve the original float words (including signed zero).
+ * Caller validates extents, finite values and non-aliasing. */
+inline void refine_mask_from_own_lattice(const float *source, int source_side,
+                                         float *target, int target_side)
+{
+  const int stride = (target_side - 1) / (source_side - 1);
+  for (int y = 0; y < target_side; ++y) {
+    for (int x = 0; x < target_side; ++x) {
+      const int sx = x / stride, sy = y / stride;
+      const int i = y * target_side + x;
+      if (x % stride == 0 && y % stride == 0) {
+        target[i] = source[sy * source_side + sx];
+        continue;
+      }
+      const int nx = std::min(sx + 1, source_side - 1);
+      const int ny = std::min(sy + 1, source_side - 1);
+      const float u = float(x % stride) / float(stride);
+      const float v = float(y % stride) / float(stride);
+      const float a = source[sy * source_side + sx] * (1.0f - u) +
+                      source[sy * source_side + nx] * u;
+      const float b = source[ny * source_side + sx] * (1.0f - u) +
+                      source[ny * source_side + nx] * u;
+      target[i] = std::clamp(a * (1.0f - v) + b * v, 0.0f, 1.0f);
+    }
+  }
+}
 }  // namespace blender::bke::multires_journal

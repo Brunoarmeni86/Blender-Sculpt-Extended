@@ -7,7 +7,25 @@
 #include <vector>
 using blender::bke::multires_journal::apply_fine_mask_delta;
 static void check(bool b){if(!b)std::abort();}
+static void test_independent_mask_refine()
+{
+  using blender::bke::multires_journal::refine_mask_from_own_lattice;
+  const float source[9] = {-0.0f, 0.25f, 0.0f, 0.5f, 1.0f, 0.5f, 0.0f, 0.25f, 0.0f};
+  float same[9]{};
+  float fine[25]{};
+  refine_mask_from_own_lattice(source, 3, same, 3);
+  refine_mask_from_own_lattice(source, 3, fine, 5);
+  for (int y = 0; y < 3; ++y) {
+    for (int x = 0; x < 3; ++x) {
+      if (same[y*3+x] != source[y*3+x] || fine[y*10+x*2] != source[y*3+x]) std::abort();
+    }
+  }
+  if (!std::signbit(same[0]) || !std::signbit(fine[0]) ||
+      fine[12] != 1.0f || fine[6] != 0.4375f) std::abort();
+}
+
 int main(){
+  test_independent_mask_refine();
   std::array<float,25> fine{},original{};
   for(int y=0;y<5;++y)for(int x=0;x<5;++x)
     fine[y*5+x]=.25f+float((x+y)%2)*.125f;
