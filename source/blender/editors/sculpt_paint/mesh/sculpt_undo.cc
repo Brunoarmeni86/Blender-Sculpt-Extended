@@ -39,6 +39,8 @@
 #include <cstring>
 
 #include <limits>
+#include <new>
+#include <stdexcept>
 #include <mutex>
 #include <vector>
 #include "BLI_set.hh"
@@ -611,7 +613,7 @@ struct PositionUndoStorage : NonMovable {
 
   Array<int> unique_verts_nums;
 
-  TaskPool *compression_task_pool;
+  TaskPool *compression_task_pool = nullptr;
   std::atomic<bool> compression_ready = false;
   std::atomic<bool> compression_started = false;
   /* Immutable storage overhead + atomic payload count. Workers never write StepData
@@ -635,20 +637,98 @@ struct PositionUndoStorage : NonMovable {
     return tracked_memory_size.load(std::memory_order_acquire);
   }
 
+  /* A node is either fully compressed or still owned in its native form.
+   * In the latter case its original arrays are also its mutable redo storage. */
+  Node *raw_node(const int i) const { return nodes_to_compress[i].get(); }
+
+  template<typename T>
+  static void copy_raw(const Span<T> src, Vector<T> &dst)
+  {
+    dst.resize(src.size());
+    if (!src.is_empty()) {
+      std::memcpy(dst.data(), src.data(), src.size_in_bytes());
+    }
+  }
+
+  void read_indices(const int i, Vector<std::byte> &scratch, Vector<int> &dst) const
+  {
+    if (const Node *node = raw_node(i)) {
+      copy_raw<int>(multires_undo ? node->grids.as_span() : node->vert_indices.as_span(), dst);
+    }
+    else {
+      compression::filter_decompress<int>(compressed_indices[i], scratch, dst);
+    }
+  }
+
+  void read_positions(const int i, Vector<std::byte> &scratch, Vector<float3> &dst) const
+  {
+    if (const Node *node = raw_node(i)) {
+      copy_raw<float3>(node->orig_position.is_empty() ? node->position.as_span() :
+                                                     node->orig_position.as_span(), dst);
+    }
+    else {
+      compression::filter_decompress<float3>(compressed_positions[i], scratch, dst);
+    }
+  }
+
+  void read_layer(const int i, Vector<std::byte> &scratch, Vector<float3> &dst) const
+  {
+    if (const Node *node = raw_node(i)) {
+      copy_raw<float3>(node->sculpt_layer_disps.as_span(), dst);
+    }
+    else {
+      compression::filter_decompress<float3>(compressed_layer_disps[i], scratch, dst);
+    }
+  }
+
+  void replace_positions(const int i,
+                         const Span<float3> positions,
+                         Vector<std::byte> &filter,
+                         Vector<std::byte> &scratch)
+  {
+    if (Node *node = raw_node(i)) {
+      auto &target = node->orig_position.is_empty() ? node->position : node->orig_position;
+      BLI_assert(target.size() == positions.size());
+      if (!positions.is_empty()) {
+        std::memcpy(target.data(), positions.data(), positions.size_in_bytes());
+      }
+      return;
+    }
+    compression::filter_compress<float3>(positions, filter, scratch);
+    const size_t old_size = compressed_positions[i].as_span().size_in_bytes();
+    compressed_positions[i] = scratch.as_span();
+    account_recompressed_size(old_size, scratch.as_span().size_in_bytes());
+  }
+
+  size_t retained_memory_size() const
+  {
+    size_t bytes = persistent_memory_size;
+    for (const int i : compressed_indices.index_range()) {
+      if (const Node *node = raw_node(i)) {
+        bytes = undo_memory_add(bytes, node_size_in_bytes(*node));
+      }
+      bytes = undo_memory_add(bytes, compressed_indices[i].as_span().size_in_bytes());
+      bytes = undo_memory_add(bytes, compressed_positions[i].as_span().size_in_bytes());
+      if (sculpt_layer_undo) {
+        bytes = undo_memory_add(bytes, compressed_layer_disps[i].as_span().size_in_bytes());
+      }
+    }
+    return bytes;
+  }
+
   explicit PositionUndoStorage(StepData &step_data)
-      : nodes_to_compress(std::move(step_data.nodes))
   {
     this->multires_undo = step_data.grids.grids_num != 0;
     if (!multires_undo) {
-      this->unique_verts_nums.reinitialize(this->nodes_to_compress.size());
-      for (const int i : this->nodes_to_compress.index_range()) {
-        this->unique_verts_nums[i] = this->nodes_to_compress[i]->unique_verts_num;
+      this->unique_verts_nums.reinitialize(step_data.nodes.size());
+      for (const int i : step_data.nodes.index_range()) {
+        this->unique_verts_nums[i] = step_data.nodes[i]->unique_verts_num;
       }
     }
-    else if (!this->nodes_to_compress.is_empty()) {
-      const int area = this->nodes_to_compress[0]->sculpt_layer_grid_area;
+    else if (!step_data.nodes.is_empty()) {
+      const int area = step_data.nodes[0]->sculpt_layer_grid_area;
       bool valid_layer_payload = area > 0;
-      for (const std::unique_ptr<Node> &node : this->nodes_to_compress) {
+      for (const std::unique_ptr<Node> &node : step_data.nodes) {
         valid_layer_payload &= node->sculpt_layer_grid_area == area &&
                                node->sculpt_layer_disps.size() ==
                                    int64_t(node->grids.size()) * int64_t(area);
@@ -659,16 +739,23 @@ struct PositionUndoStorage : NonMovable {
       }
     }
 
+    /* Allocate the output directories before transferring the original nodes.
+     * Workers never need to allocate a directory to represent a failed node. */
+    compressed_indices.reinitialize(step_data.nodes.size());
+    compressed_positions.reinitialize(step_data.nodes.size());
+    compressed_layer_disps.reinitialize(sculpt_layer_undo ? step_data.nodes.size() : 0);
     persistent_memory_size = sizeof(PositionUndoStorage);
+    persistent_memory_size = undo_memory_add(
+        persistent_memory_size, size_t(step_data.nodes.size()) * sizeof(std::unique_ptr<Node>));
     persistent_memory_size = undo_memory_add(
         persistent_memory_size, unique_verts_nums.as_span().size_in_bytes());
     persistent_memory_size = undo_memory_add(
         persistent_memory_size,
-        size_t(nodes_to_compress.size()) * sizeof(Array<std::byte>) *
+        size_t(step_data.nodes.size()) * sizeof(Array<std::byte>) *
             (sculpt_layer_undo ? 3 : 2));
     size_t reservation = persistent_memory_size;
     size_t largest_input = 0;
-    for (const std::unique_ptr<Node> &node : nodes_to_compress) {
+    for (const std::unique_ptr<Node> &node : step_data.nodes) {
       reservation = undo_memory_add(reservation, node_size_in_bytes(*node));
       const Span<int> indices = multires_undo ? node->grids : node->vert_indices;
       const Span<float3> positions = !node->orig_position.is_empty() ?
@@ -689,7 +776,7 @@ struct PositionUndoStorage : NonMovable {
     constexpr size_t scratch_budget = 128 * 1024 * 1024;
     const size_t budget_lanes = scratch ? std::max(size_t(1), scratch_budget / scratch) : 8;
     compression_lanes = int(std::max(size_t(1), std::min({size_t(8), budget_lanes,
-                                                        size_t(nodes_to_compress.size())})));
+                                                        size_t(step_data.nodes.size())})));
     for (int i = 0; i < compression_lanes; ++i) {
       reservation = undo_memory_add(reservation, scratch);
     }
@@ -699,10 +786,21 @@ struct PositionUndoStorage : NonMovable {
     }
     tracked_memory_size.store(reservation, std::memory_order_release);
 
-    this->compression_task_pool = BLI_task_pool_create_background(this, TASK_PRIORITY_LOW);
-    this->compression_started = true;
-
-    BLI_task_pool_push(this->compression_task_pool, compress_fn, this, false, nullptr);
+    /* Do not move the original nodes until preparation is complete. */
+    nodes_to_compress = std::move(step_data.nodes);
+    try {
+      compression_task_pool = BLI_task_pool_create_background(this, TASK_PRIORITY_LOW);
+    }
+    catch (const std::bad_alloc &) {
+      compression_task_pool = nullptr;
+    }
+    if (!compression_task_pool) {
+      tracked_memory_size.store(retained_memory_size(), std::memory_order_release);
+      compression_ready.store(true, std::memory_order_release);
+      return;
+    }
+    compression_started = true;
+    BLI_task_pool_push(compression_task_pool, compress_fn, this, false, nullptr);
   }
 
   ~PositionUndoStorage()
@@ -737,20 +835,25 @@ struct PositionUndoStorage : NonMovable {
     MutableSpan<std::unique_ptr<Node>> nodes = data->nodes_to_compress;
     const int nodes_num = nodes.size();
 
-    /* A partially populated array must remain destructible if allocation
-     * throws. Default-constructed empty arrays cost no payload allocation. */
-    Array<Array<std::byte>> compressed_indices(nodes.size());
-    Array<Array<std::byte>> compressed_data(nodes.size());
-    Array<Array<std::byte>> compressed_layer_data(data->sculpt_layer_undo ? nodes.size() : 0);
+    auto &compressed_indices = data->compressed_indices;
+    auto &compressed_data = data->compressed_positions;
+    auto &compressed_layer_data = data->compressed_layer_disps;
+    const char *fault = std::getenv("BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE");
+    char *end = nullptr;
+    const long requested = fault ? std::strtol(fault, &end, 10) : -1;
+    const long fail_node = fault && end != fault && *end == '\0' ? requested : -1;
     struct CompressLocalData {
       Vector<std::byte> filtered;
       Vector<std::byte> compressed;
     };
+    try {
     threading::isolate_task([&]() {
       threading::parallel_for(IndexRange(data->compression_lanes), 1, [&](const IndexRange range) {
         for (const int lane : range) {
         CompressLocalData local_data;
         for (int i = lane; i < nodes_num; i += data->compression_lanes) {
+          try {
+          if (i == fail_node) { throw std::bad_alloc(); }
           const Span<int> indices = data->multires_undo ? nodes[i]->grids : nodes[i]->vert_indices;
           const Span<float3> positions = !nodes[i]->orig_position.is_empty() ?
                                              nodes[i]->orig_position :
@@ -764,30 +867,43 @@ struct PositionUndoStorage : NonMovable {
                 nodes[i]->sculpt_layer_disps.as_span(), local_data.filtered, local_data.compressed);
             compressed_layer_data[i] = local_data.compressed.as_span();
           }
+          /* Only release a complete node after every payload has an owner. */
           nodes[i].reset();
+          }
+          catch (const std::bad_alloc &) {
+            compressed_indices[i] = Array<std::byte>();
+            compressed_data[i] = Array<std::byte>();
+            if (data->sculpt_layer_undo) { compressed_layer_data[i] = Array<std::byte>(); }
+          }
+          catch (const std::length_error &) {
+            compressed_indices[i] = Array<std::byte>();
+            compressed_data[i] = Array<std::byte>();
+            if (data->sculpt_layer_undo) { compressed_layer_data[i] = Array<std::byte>(); }
+          }
         }
         }
       });
     });
-    data->nodes_to_compress.clear_and_shrink();
-
-    size_t memory_size = 0;
+    }
+    catch (const std::bad_alloc &) {
+      /* Scheduler/scratch setup failure: unvisited nodes still own originals. */
+    }
+    catch (const std::length_error &) {
+    }
+    int raw_count = 0;
     for (const int i : IndexRange(nodes_num)) {
-      memory_size = undo_memory_add(memory_size, compressed_indices[i].as_span().size_in_bytes());
-      memory_size = undo_memory_add(memory_size, compressed_data[i].as_span().size_in_bytes());
-      if (data->sculpt_layer_undo) {
-        memory_size = undo_memory_add(memory_size, compressed_layer_data[i].as_span().size_in_bytes());
+      if (nodes[i]) {
+        ++raw_count;
+        /* Never keep partially encoded duplicates of a native fallback. */
+        compressed_indices[i] = Array<std::byte>();
+        compressed_data[i] = Array<std::byte>();
+        if (data->sculpt_layer_undo) { compressed_layer_data[i] = Array<std::byte>(); }
       }
     }
-
-    data->compressed_indices = std::move(compressed_indices);
-    data->compressed_positions = std::move(compressed_data);
-    if (data->sculpt_layer_undo) {
-      data->compressed_layer_disps = std::move(compressed_layer_data);
+    if (raw_count) {
+      std::fprintf(stderr, "[UNDO_COMPRESSION_RECOVERY] native_nodes=%d total=%d\n", raw_count, nodes_num);
     }
-    data->tracked_memory_size.store(
-        undo_memory_add(data->persistent_memory_size, memory_size), std::memory_order_release);
-
+    data->tracked_memory_size.store(data->retained_memory_size(), std::memory_order_release);
     data->compression_ready.store(true, std::memory_order_release);
   }
 };
@@ -979,13 +1095,11 @@ static void restore_position_mesh(Object &object,
   threading::parallel_for(IndexRange(nodes_num), 1, [&](const IndexRange range) {
     LocalData &tls = all_tls.local();
     for (const int i : range) {
-      compression::filter_decompress<int>(
-          undo_data.compressed_indices[i], tls.compress_buffer, tls.indices);
+      undo_data.read_indices(i, tls.compress_buffer, tls.indices);
       const int unique_verts_num = undo_data.unique_verts_nums[i];
       const Span<int> verts = tls.indices.as_span().take_front(unique_verts_num);
 
-      compression::filter_decompress<float3>(
-          undo_data.compressed_positions[i], tls.compress_buffer, tls.positions);
+      undo_data.read_positions(i, tls.compress_buffer, tls.positions);
       MutableSpan undo_positions = tls.positions.as_mutable_span();
 
       if (!ss.deform_modifiers_active && !shape_key_data) {
@@ -1024,10 +1138,7 @@ static void restore_position_mesh(Object &object,
 
       modified_verts.fill_indices(verts, true);
 
-      compression::filter_compress<float3>(undo_positions, tls.filter_buffer, tls.compress_buffer);
-      const size_t old_compressed_size = undo_data.compressed_positions[i].as_span().size_in_bytes();
-      undo_data.compressed_positions[i] = tls.compress_buffer.as_span();
-      undo_data.account_recompressed_size(old_compressed_size, tls.compress_buffer.as_span().size_in_bytes());
+      undo_data.replace_positions(i, undo_positions, tls.filter_buffer, tls.compress_buffer);
     }
   });
 }
@@ -1053,12 +1164,10 @@ static void restore_position_grids(const MutableSpan<float3> positions,
   threading::parallel_for(IndexRange(nodes_num), 1, [&](const IndexRange range) {
     LocalData &tls = all_tls.local();
     for (const int i : range) {
-      compression::filter_decompress<int>(
-          undo_data.compressed_indices[i], tls.compress_buffer, tls.indices);
+      undo_data.read_indices(i, tls.compress_buffer, tls.indices);
       const Span<int> grids = tls.indices.as_span();
 
-      compression::filter_decompress<float3>(
-          undo_data.compressed_positions[i], tls.compress_buffer, tls.positions);
+      undo_data.read_positions(i, tls.compress_buffer, tls.positions);
       MutableSpan node_positions = tls.positions.as_mutable_span();
 
       for (const int i : grids.index_range()) {
@@ -1070,10 +1179,7 @@ static void restore_position_grids(const MutableSpan<float3> positions,
       }
 
       modified_grids.fill_indices(grids, true);
-      compression::filter_compress<float3>(node_positions, tls.filter_buffer, tls.compress_buffer);
-      const size_t old_compressed_size = undo_data.compressed_positions[i].as_span().size_in_bytes();
-      undo_data.compressed_positions[i] = tls.compress_buffer.as_span();
-      undo_data.account_recompressed_size(old_compressed_size, tls.compress_buffer.as_span().size_in_bytes());
+      undo_data.replace_positions(i, node_positions, tls.filter_buffer, tls.compress_buffer);
     }
   });
 }
@@ -2110,87 +2216,115 @@ enum class SculptLayerPersistentRestoreResult {
 
 static bool sculpt_layer_undo_persistent_payload_swap(MultiresSculptLayer &layer,
                                                        PositionUndoStorage &undo_data)
+try
 {
-  /* The worker publishes both compressed arrays together. Inspecting their lengths before the
-   * acquire/wait can select a fallback or an empty transaction while compression is in flight. */
   undo_data.ensure_compression_complete();
   if (!undo_data.sculpt_layer_undo || undo_data.sculpt_layer_grid_area <= 0 ||
-      undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size())
-  {
+      undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size() ||
+      layer.level < 1 || layer.level > 13 || !layer.disps || layer.grids_num <= 0 ||
+      MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps)) {
     return false;
   }
-
   const int area = undo_data.sculpt_layer_grid_area;
   const int side = bke::subdiv::grid_size_from_level(layer.level);
-  if (side < 2 || side * side != area || layer.disps == nullptr || layer.grids_num <= 0) {
-    return false;
-  }
+  if (side < 2 || side * side != area) { return false; }
 
-  struct LocalData {
-    Vector<std::byte> compress_buffer;
-    Vector<std::byte> filter_buffer;
-    Vector<int> grids;
-    Vector<float3> deltas;
-  } tls;
-
-  /* First validate every compressed node and every live descriptor. Nothing persistent is changed
-   * until the complete sparse transaction is known to be valid. */
-  for (const int node_i : undo_data.compressed_indices.index_range()) {
-    compression::filter_decompress<int>(
-        undo_data.compressed_indices[node_i], tls.compress_buffer, tls.grids);
-    compression::filter_decompress<float3>(
-        undo_data.compressed_layer_disps[node_i], tls.compress_buffer, tls.deltas);
-    if (tls.grids.is_empty() ||
-        tls.deltas.size() != int64_t(tls.grids.size()) * int64_t(area))
-    {
+  struct StagedNode {
+    Array<int> grids;
+    Array<float3> incoming;
+    Array<float3> raw_redo;
+    Array<std::byte> compressed_redo;
+  };
+  Array<StagedNode> staged(undo_data.compressed_indices.size());
+  Array<float (*)[3]> missing(layer.grids_num, nullptr);
+  BLI_SCOPED_DEFER([&]() {
+    for (auto *grid : missing) { if (grid) { MEM_delete(grid); } }
+  });
+  Set<int> seen;
+  Vector<std::byte> scratch, filter;
+  Vector<int> grids;
+  Vector<float3> deltas;
+  Vector<float3> outgoing;
+  /* Prepare all incoming payloads and all redo bytes before changing the
+   * layer or Undo storage. Sparse allocation also belongs to this phase. */
+  for (const int node_i : staged.index_range()) {
+    undo_data.read_indices(node_i, scratch, grids);
+    undo_data.read_layer(node_i, scratch, deltas);
+    if (grids.is_empty() || deltas.size() != int64_t(grids.size()) * area) {
       return false;
     }
-    for (const int grid : tls.grids) {
-      if (grid < 0 || grid >= layer.grids_num || layer.disps[grid].level != layer.level ||
-          layer.disps[grid].totdisp != area)
-      {
+    StagedNode &stage = staged[node_i];
+    stage.grids = grids.as_span();
+    stage.incoming = deltas.as_span();
+    outgoing.resize(deltas.size());
+    for (const int grid_i : grids.index_range()) {
+      const int g = grids[grid_i];
+      if (g < 0 || g >= layer.grids_num || seen.contains(g)) { return false; }
+      seen.add(g);
+      const MDisps &live = layer.disps[g];
+      if (live.level != layer.level || live.totdisp != area ||
+          (live.disps && MEM_allocN_len(live.disps) < size_t(area) * sizeof(float[3]))) {
         return false;
       }
-    }
-  }
-
-  /* Exchange the unweighted persistent layer deltas. The undo buffer becomes the redo buffer in
-   * the same way compressed_positions does for native Sculpt undo. A sparse null live payload is
-   * materialized only for grids that belong to this stroke. */
-  for (const int node_i : undo_data.compressed_indices.index_range()) {
-    compression::filter_decompress<int>(
-        undo_data.compressed_indices[node_i], tls.compress_buffer, tls.grids);
-    compression::filter_decompress<float3>(
-        undo_data.compressed_layer_disps[node_i], tls.compress_buffer, tls.deltas);
-
-    for (const int grid_i : tls.grids.index_range()) {
-      const int grid = tls.grids[grid_i];
-      float (*live)[3] = bke::multires_layers::grid_ensure(layer, grid);
-      if (live == nullptr) {
-        return false;
+      const int64_t offset = int64_t(grid_i) * area;
+      for (int j = 0; j < area; ++j) {
+        const float3 value = deltas[offset + j];
+        if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
+          return false;
+        }
+        outgoing[offset + j] = live.disps ? float3(live.disps[j]) : float3(0);
       }
-      MutableSpan<float3> saved = tls.deltas.as_mutable_span().slice(
-          int64_t(grid_i) * int64_t(area), area);
-      for (const int i : saved.index_range()) {
-        const float3 current = float3(live[i]);
-        live[i][0] = saved[i].x;
-        live[i][1] = saved[i].y;
-        live[i][2] = saved[i].z;
-        saved[i] = current;
+      if (!live.disps) {
+        missing[g] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
       }
     }
-
-    compression::filter_compress<float3>(
-        tls.deltas.as_span(), tls.filter_buffer, tls.compress_buffer);
-    if (tls.compress_buffer.is_empty()) {
-      return false;
+    if (undo_data.raw_node(node_i)) {
+      stage.raw_redo = outgoing.as_span();
     }
-    const size_t old_compressed_size = undo_data.compressed_layer_disps[node_i].as_span().size_in_bytes();
-    undo_data.compressed_layer_disps[node_i] = tls.compress_buffer.as_span();
-    undo_data.account_recompressed_size(old_compressed_size, tls.compress_buffer.as_span().size_in_bytes());
+    else {
+      compression::filter_compress<float3>(outgoing.as_span(), filter, scratch);
+      if (scratch.is_empty()) { return false; }
+      stage.compressed_redo = scratch.as_span();
+    }
   }
+  const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
+  if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
 
+  /* All allocations finished; publish exact samples and redo ownership.
+   * No live layer descriptor is changed before this loop. */
+  for (const int node_i : staged.index_range()) {
+    StagedNode &stage = staged[node_i];
+    for (const int grid_i : stage.grids.index_range()) {
+      const int g = stage.grids[grid_i];
+      MDisps &live = layer.disps[g];
+      if (missing[g]) {
+        live.disps = missing[g];
+        missing[g] = nullptr;
+      }
+      std::memcpy(live.disps, stage.incoming.data() + int64_t(grid_i) * area,
+                  size_t(area) * sizeof(float[3]));
+    }
+    if (Node *raw = undo_data.raw_node(node_i)) {
+      std::memcpy(raw->sculpt_layer_disps.data(), stage.raw_redo.data(),
+                  stage.raw_redo.as_span().size_in_bytes());
+    }
+    else {
+      const size_t old_size = undo_data.compressed_layer_disps[node_i].as_span().size_in_bytes();
+      const size_t new_size = stage.compressed_redo.as_span().size_in_bytes();
+      undo_data.compressed_layer_disps[node_i] = std::move(stage.compressed_redo);
+      undo_data.account_recompressed_size(old_size, new_size);
+    }
+  }
+  bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
   return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
 }
 
 static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierData &mmd,
@@ -5530,14 +5664,7 @@ static wmOperatorStatus undo_memory_audit_exec(bContext * /*C*/, wmOperator *op)
       continue;
     }
     complete++;
-    size_t retained = storage->persistent_memory_size;
-    for (const int i : storage->compressed_indices.index_range()) {
-      retained = undo_memory_add(retained, storage->compressed_indices[i].as_span().size_in_bytes());
-      retained = undo_memory_add(retained, storage->compressed_positions[i].as_span().size_in_bytes());
-      if (storage->sculpt_layer_undo) {
-        retained = undo_memory_add(retained, storage->compressed_layer_disps[i].as_span().size_in_bytes());
-      }
-    }
+    const size_t retained = storage->retained_memory_size();
     if (retained != storage->memory_size_get()) {
       BKE_report(op->reports, RPT_ERROR, "Undo compressed payload size mismatch");
       return OPERATOR_CANCELLED;

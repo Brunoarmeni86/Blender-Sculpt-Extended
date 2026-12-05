@@ -192,6 +192,27 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_undo_native_fallback_and_layer_stage(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        storage=undo.split("struct PositionUndoStorage : NonMovable",1)[1].split("struct SculptUndoStep",1)[0]
+        self.assertLess(storage.index("compressed_indices.reinitialize(step_data.nodes.size())"),
+                        storage.index("nodes_to_compress = std::move(step_data.nodes)"))
+        self.assertIn("BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE",storage)
+        self.assertIn("if (nodes[i])",storage)
+        self.assertIn("data->retained_memory_size()",storage)
+        self.assertNotIn("nodes_to_compress.clear_and_shrink()",storage)
+        self.assertEqual(undo.count("undo_data.read_positions(i, tls.compress_buffer, tls.positions)"),2)
+        self.assertIn("undo_data.replace_positions(i, node_positions",undo)
+        layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
+            "static bool sculpt_layer_undo_persistent_frame_matches(",1)[0]
+        self.assertLess(layer.index("stage.compressed_redo = scratch.as_span()"),
+                        layer.index("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE"))
+        self.assertLess(layer.index("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE"),
+                        layer.index("live.disps = missing[g]"))
+        self.assertIn("seen.contains(g)",layer)
+        self.assertNotIn("grid_ensure(layer, grid)",layer)
+        self.assertIn("MEM_allocN_len(live.disps)",layer)
+
     def test_audit16_live_reshape_reuses_snapshot_for_rollback(self):
         src=read("intern/multires_reshape.cc")
         rollback=src.split("static void multires_reshape_restore_snapshot(",1)[1].split(
