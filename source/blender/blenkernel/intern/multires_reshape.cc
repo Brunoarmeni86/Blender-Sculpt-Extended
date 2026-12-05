@@ -1505,6 +1505,54 @@ struct MultiresSubdivisionFaceSets {
   }
 };
 
+/* L0 Sculpt Layers need only the directory of implicit-zero HR grids.
+ * Keep node identity and base deltas intact; allocate directories before
+ * geometry publication, release scratch automatically on refusal. */
+struct MultiresL0SubdivisionLayers {
+  std::vector<std::pair<MultiresSculptLayer *, MDisps *>> directories;
+  int level = 0;
+  int corners = 0;
+
+  ~MultiresL0SubdivisionLayers()
+  {
+    for (auto &entry : directories) {
+      MEM_SAFE_DELETE(entry.second);
+    }
+  }
+
+  bool prepare(MultiresModifierData &mmd, const Mesh &mesh, const int target)
+  {
+    if (mmd.totlvl != 0 || target < 1 || target > 13 || mesh.corners_num <= 0 ||
+        !bke::multires_layers::compatible(mmd, mesh)) {
+      return false;
+    }
+    level = target;
+    corners = mesh.corners_num;
+    const int side = bke::subdiv::grid_size_from_level(level);
+    directories.reserve(mmd.sculpt_layers.count());
+    for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      MDisps *grids = MEM_new_array_zeroed<MDisps>(corners, "staged L0 layer grid directory");
+      directories.emplace_back(&layer, grids);
+      for (int corner = 0; corner < corners; ++corner) {
+        grids[corner].level = level;
+        grids[corner].totdisp = side * side;
+      }
+    }
+    return true;
+  }
+
+  void publish()
+  {
+    for (auto &[layer, grids] : directories) {
+      BLI_assert(!layer->disps && layer->grids_num == 0 && layer->level == 0);
+      bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
+      std::swap(layer->disps, grids);
+      layer->grids_num = corners;
+      layer->level = level;
+    }
+  }
+};
+
 void multiresModifier_subdivide_to_level(Object *object,
                                          MultiresModifierData *mmd,
                                          const int top_level,
@@ -1543,6 +1591,12 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (!prepare_face_sets()) {
       return;
     }
+    MultiresL0SubdivisionLayers staged_layers;
+    if (!staged_layers.prepare(*mmd, *mesh, top_level)) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot stage L0 Sculpt Layer grid directories");
+      return;
+    }
     MultiresModifierData staged_binding{};
     BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(staged_binding.sculpt_corner_ids); });
     if (!bke::multires_layers::prepare_l0_subdivision_corner_binding(
@@ -1555,7 +1609,7 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (mmd->totlvl == top_level) {
       mesh->runtime->multires_master_writes.before_layout_change();
       face_sets.publish(*mmd, *mesh, top_level);
-      bke::multires_layers::initialize_layer_grids(*mmd, top_level, mesh->corners_num);
+      staged_layers.publish();
       std::swap(mmd->sculpt_corner_ids, staged_binding.sculpt_corner_ids);
       std::swap(mmd->sculpt_corner_ids_num, staged_binding.sculpt_corner_ids_num);
     }

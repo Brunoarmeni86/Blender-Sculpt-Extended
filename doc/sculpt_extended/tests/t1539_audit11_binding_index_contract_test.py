@@ -308,4 +308,23 @@ class Contract(unittest.TestCase):
         self.assertIn("multires_reshape_ensure_grids(mesh, 1, true)",linear)
         self.assertNotIn("multires_force_sculpt_rebuild",linear)
         self.assertIn("return false",linear)
+    def test_l0_layer_directories_prepared_before_geometry(self):
+        src=read("intern/multires_reshape.cc")
+        stage=src.split("struct MultiresL0SubdivisionLayers {",1)[1].split(
+            "void multiresModifier_subdivide_to_level(",1)[0]
+        self.assertIn("MEM_new_array_zeroed<MDisps>",stage)
+        self.assertNotIn("MEM_new_array_zeroed<float",stage)
+        self.assertNotIn("base_deltas",stage)
+        publication=stage.split("void publish()",1)[1]
+        self.assertNotIn("MEM_new",publication)
+        self.assertIn("std::swap(layer->disps, grids)",publication)
+        self.assertIn("MEM_SAFE_DELETE(entry.second)",stage)
+        body=src.split("if (mmd->totlvl == 0 && !mmd->sculpt_layers.is_empty())",1)[1].split(
+            "if (mmd->sculpt_layers.is_empty())",1)[0]
+        self.assertLess(body.index("staged_layers.prepare("),
+                        body.index("prepare_l0_subdivision_corner_binding("))
+        self.assertLess(body.index("staged_layers.prepare("),
+                        body.index("multiresModifier_subdivide_to_level_base("))
+        self.assertIn("staged_layers.publish()",body)
+        self.assertNotIn("initialize_layer_grids(",body)
 if __name__ == "__main__": unittest.main()
