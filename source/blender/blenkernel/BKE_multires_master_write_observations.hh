@@ -51,13 +51,73 @@ class ObservedWriteEpoch {
   }
 };
 
+/* A10.5: covered Mask publication observation and deferred tag ticket.
+ * The native adapter serializes successful publication and tag submission
+ * on the original-owner boundary. Atomic fields avoid data races in shadow
+ * observations, but do not synchronize native payload access.
+ * A tag request is NOT a consumed-view acknowledgement. No production
+ * reuse or writeback authority may depend on this incomplete census. */
+inline bool mask_publication_ticket_probe_enabled()
+{
+  static const bool enabled = [] {
+    const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    const char *probe = std::getenv("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17");
+    return fixture && fixture[0] == '1' && fixture[1] == '\0' &&
+           probe && probe[0] != '\0';
+  }();
+  return enabled;
+}
+
+class MaskPublicationTicket {
+  std::atomic<uint64_t> committed_{0}, queued_{0};
+
+ public:
+  bool publish(uint64_t before, uint64_t after)
+  {
+    if (!after || after <= before) { return false; }
+    uint64_t old = committed_.load(std::memory_order_relaxed);
+    while (old < after) {
+      if (committed_.compare_exchange_weak(old, after, std::memory_order_release,
+                                           std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  uint64_t committed(uint64_t observed) const
+  {
+    const uint64_t published = committed_.load(std::memory_order_acquire);
+    return observed && observed == published ? published : 0;
+  }
+  uint64_t candidate(uint64_t observed) const
+  {
+    const uint64_t current = committed(observed);
+    return current > queued_.load(std::memory_order_acquire) ? current : 0;
+  }
+  bool note_queued(uint64_t observed, uint64_t ticket)
+  {
+    if (!ticket || candidate(observed) != ticket) { return false; }
+    uint64_t old = queued_.load(std::memory_order_relaxed);
+    while (old < ticket) {
+      if (queued_.compare_exchange_weak(old, ticket, std::memory_order_release,
+                                        std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
 struct MasterWriteObservations {
   ObservedWriteEpoch grid_mask, base_mask, layout, displacement, layer_payload;
   ObservedWriteEpoch colors, face_sets, visibility;
+  MaskPublicationTicket mask_publication_ticket;
 
   void before_grid_mask_write()
   {
-    if (master_generation_probe_enabled()) { grid_mask.advance(); }
+    if (master_generation_probe_enabled() || mask_publication_ticket_probe_enabled()) {
+      grid_mask.advance();
+    }
   }
   void before_base_mask_write()
   {
@@ -87,6 +147,9 @@ struct MasterWriteObservations {
   }
   void before_layout_change()
   {
+    if (!master_generation_probe_enabled() && mask_publication_ticket_probe_enabled()) {
+      grid_mask.advance();
+    }
     if (master_generation_probe_enabled()) {
       layout.advance();
       grid_mask.advance();
