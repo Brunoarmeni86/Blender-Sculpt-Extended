@@ -171,7 +171,9 @@ def main():
     p.add_argument("--timeout",type=int,default=1200)
     p.add_argument("--binary-commit",default=PIN,
                    help="Exact Git SHA of the installed binary; probe sources stay pinned to FIX01")
-    p.add_argument("--graph-only",action="store_true",help="Only graph A/B and plain ALL_VERIFY control")
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument("--graph-only",action="store_true",help="Only graph A/B and plain ALL_VERIFY control")
+    mode.add_argument("--compact-only",action="store_true",help="Repeat Legacy and Compact in fresh processes")
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
@@ -189,8 +191,9 @@ def main():
     original=load_pinned(source,"t1539_audit11_native.py")
     f2g=load_pinned(source,"t1539_audit14_f2g_native.py")
     for name,code in (("original.py",original),("mask.py",mask_probe(original)),
-                      ("undo.py",undo_probe(f2g)),
-                      ("run11.py",load_pinned(source,"run_t1539_audit11.py"))):
+                      ("undo.py",undo_probe(f2g)),("compact.py",f2g),
+                      ("run11.py",load_pinned(source,"run_t1539_audit11.py")),
+                      ("runf2g.py",load_pinned(source,"run_t1539_audit14_f2g.py"))):
         compile(code,name,"exec")
         (scripts/name).write_text(code,encoding="utf-8")
     spec=importlib.util.spec_from_file_location("pinned_run11",scripts/"run11.py")
@@ -238,6 +241,48 @@ def main():
         dump(out/"results.json",results)
         print(name,result.get("exit"),result.get("extended",result.get("native")),flush=True)
         return result
+
+    if args.compact_only:
+        spec=importlib.util.spec_from_file_location("pinned_f2g",scripts/"runf2g.py")
+        f2g_check=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(f2g_check)
+        fingerprints={}
+        for case in ("LAYER_LEGACY","LAYER_COMPACT"):
+            for trial in (1,2):
+                name=case+"_"+str(trial)
+                d=out/name
+                status=invoke(name,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE=case,
+                    BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=binary_commit,
+                    BSE_F2G_BINARY_SHA=binary,
+                    BLENDER_SCULPT_SUBDIVIDE_COMPACT="1" if case=="LAYER_COMPACT" else "0",
+                    BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT="0",
+                    BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED="0",
+                    BLENDER_SCULPT_SUBDIVIDE_TRACE_AUDIT17="1"),"compact.py")
+                try:
+                    record=f2g_check.validate_case(d,case,status.get("exit"),binary_commit,binary)
+                    fingerprints[name]=record["fingerprints"]
+                except Exception as exc:
+                    results[name]["validation_error"]=str(exc)
+                dump(out/"results.json",results)
+        comparisons={}
+        for a,b in (("LAYER_LEGACY_1","LAYER_LEGACY_2"),
+                    ("LAYER_COMPACT_1","LAYER_COMPACT_2"),
+                    ("LAYER_LEGACY_1","LAYER_COMPACT_1"),
+                    ("LAYER_LEGACY_2","LAYER_COMPACT_2")):
+            key=a+"__"+b
+            if a not in fingerprints or b not in fingerprints:
+                comparisons[key]={"result":"NOT_EXERCISED"}
+                continue
+            left,right=fingerprints[a],fingerprints[b]
+            comparisons[key]={"result":"COMPARED","labels": {
+                label:f2g_check.parity(left[label],right[label])
+                for label in sorted(set(left)&set(right))},
+                "missing_labels":sorted(set(left)^set(right))}
+        dump(out/"compact_comparison.json",comparisons)
+        if sha(exe)!=binary:
+            raise RuntimeError("Binary changed")
+        print("AUDIT17 COMPACT REPORT:",out,flush=True)
+        return
 
     # Fresh factory fixture generated once by the original, identity-checking probe.
     prep=out/"FIXTURE_PREP"

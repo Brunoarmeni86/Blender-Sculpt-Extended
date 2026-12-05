@@ -1,0 +1,13 @@
+# AUDIT17 A5 — OpenSubdiv candidate ownership and Compact parity isolation
+
+A4 source-contract CI 47574407422 passed. Native build not yet run.
+
+## Actual fixes
+1. The local Shape Key candidate consumes the spare evaluator before calling eval_begin_from_mesh. Failure return previously deleted it, but exceptions could bypass deletion after the candidate allocated an evaluator. Add a scoped guard which deletes only candidate.evaluator, nulled on successful transfer. It does not own borrowed topology. Existing outer evaluator/displacement rollback remains in place. This is ownership protection, not full CCG rollback if surface evaluation itself throws.
+2. update_from_converter now allocates a replacement before freeing the cached Subdiv. If allocation throws, the caller retains its original descriptor instead of a dangling pointer. Successful replacement semantics unchanged; the old descriptor and new descriptor temporarily coexist (higher transient memory only on topology/settings replacement). Scope converter cleanup in topology_matches_mesh/update_from_mesh after successful converter initialization.
+
+## Compact parity
+Both default Compact and Legacy call the same detached surface solver and delta staging (with legacy +0), with optional reuse/regional/pruning paths still gated. Their scratch lifetime and staging order differ. No deterministic numerical root cause established from source alone. Do not enable Compact or skip empty layers by default. Add opt-in bounded per-grid raw float fingerprints after the unit/base surface solver and after delta extraction for both routes. Includes signed-zero count, maximum magnitude, presence and validity; no byte differences or coordinate ULP magnitude inferred from hash alone. Trace limited to 128 grids and 1,048,576 total samples per invocation; intended for small fixtures, not performance benchmarks. Role and phase ordering identify layers by traversal order; compare matching occurrences. Runner --compact-only performs two independent runs each of Legacy and Compact, compares full native fingerprint fields (including native_hash), and keeps within-route repeat comparisons separate from cross-route differences. Can run against FIX01 now; new per-grid trace requires a subsequent native build. No changes to production Compact arithmetic or graph lifetime gates.
+
+## Remaining
+Evaluator reuse across CCG destruction needs separately owned topology and numeric buffers or a proven graph publication protocol; neither is authorized by address identity. A4 graph probes and A5 Compact repeats must establish causality before broader changes. Native compile, memory behavior, layer/Mask tests, and performance remain unverified.

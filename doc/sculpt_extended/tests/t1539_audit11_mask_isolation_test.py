@@ -75,6 +75,19 @@ class Contract(unittest.TestCase):
         self.assertIn('std::strcmp(trace, "1")',trace)
         self.assertIn("area > limit - samples",trace)
 
+    def test_subdiv_preparation_ownership(self):
+        subdiv=(ROOT / "blenkernel/intern/subdiv.cc").read_text()
+        self.assertLess(subdiv.index("Subdiv *replacement = new_from_converter(settings, converter)"),
+                        subdiv.index("free(subdiv);",subdiv.index("Subdiv *replacement =")))
+        self.assertIn("return update_from_converter(subdiv, settings, &converter);",subdiv)
+        self.assertIn("BLI_SCOPED_DEFER([&]() { delete candidate.evaluator; });",self.layers)
+        self.assertLess(self.layers.index("delete candidate.evaluator;"),
+                        self.layers.index("subdiv->evaluator = candidate.evaluator;"))
+        reshape=(ROOT / "blenkernel/intern/multires_reshape.cc").read_text()
+        trace=body(reshape,"multires_subdivide_trace_grids_audit17")
+        self.assertIn("area * count > 1048576",trace)
+        self.assertEqual(reshape.count('"delta", "layer", grids, mesh->corners_num, top_level'),2)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(

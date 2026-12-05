@@ -5739,10 +5739,13 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   candidate.evaluator = subdiv->shape_key_spare_evaluator;
   subdiv->shape_key_spare_evaluator = nullptr;
   const bool reused_evaluator = candidate.evaluator != nullptr;
+  /* eval_begin_from_mesh may create an evaluator and then throw during
+   * upload/refinement. Own the candidate until its explicit transfer. The
+   * borrowed topology is never freed by this guard. */
+  BLI_SCOPED_DEFER([&]() { delete candidate.evaluator; });
   if (!bke::subdiv::eval_begin_from_mesh(
           &candidate, mesh, bke::subdiv::SUBDIV_EVALUATOR_TYPE_CPU, cage_positions.as_span()))
   {
-    delete candidate.evaluator;
     return false;
   }
   subdiv->evaluator = candidate.evaluator;

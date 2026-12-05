@@ -175,11 +175,13 @@ Subdiv *update_from_converter(Subdiv *subdiv,
   if (can_reuse_subdiv) {
     return subdiv;
   }
-  /* Create new subdiv. */
+  /* Prepare the replacement before releasing the cached descriptor.
+   * If allocation throws, its caller still owns the original Subdiv. */
+  Subdiv *replacement = new_from_converter(settings, converter);
   if (subdiv != nullptr) {
     free(subdiv);
   }
-  return new_from_converter(settings, converter);
+  return replacement;
 #else
   UNUSED_VARS(subdiv, settings, converter);
   return nullptr;
@@ -196,9 +198,10 @@ bool topology_matches_mesh(const Subdiv &subdiv, const Settings &settings, const
   }
   OpenSubdiv_Converter converter;
   converter_init_for_mesh(&converter, &settings, &mesh);
-  const bool matches = subdiv.topology_refiner->isEqualToConverter(&converter);
-  converter_free(&converter);
-  return matches;
+  const auto release_converter = [](OpenSubdiv_Converter *value) { converter_free(value); };
+  std::unique_ptr<OpenSubdiv_Converter, decltype(release_converter)> owner(
+      &converter, release_converter);
+  return subdiv.topology_refiner->isEqualToConverter(&converter);
 #else
   UNUSED_VARS(subdiv, settings, mesh);
   return false;
@@ -209,9 +212,10 @@ Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *m
 {
   OpenSubdiv_Converter converter;
   converter_init_for_mesh(&converter, settings, mesh);
-  subdiv = update_from_converter(subdiv, settings, &converter);
-  converter_free(&converter);
-  return subdiv;
+  const auto release_converter = [](OpenSubdiv_Converter *value) { converter_free(value); };
+  std::unique_ptr<OpenSubdiv_Converter, decltype(release_converter)> owner(
+      &converter, release_converter);
+  return update_from_converter(subdiv, settings, &converter);
 }
 
 /* Memory release. */

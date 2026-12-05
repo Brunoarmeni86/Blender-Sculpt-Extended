@@ -859,6 +859,60 @@ static bool multires_subdivide_move_original_v02(MultiresReshapeContext &context
   return true;
 }
 
+/* Bounded opt-in fingerprints for comparing the same detached surface
+ * and extracted layer delta across independent Legacy/Compact runs.
+ * Raw bytes deliberately distinguish signed zero. No sample is mutated. */
+static void multires_subdivide_trace_grids_audit17(const char *phase,
+                                                  const char *role,
+                                                  const MDisps *grids,
+                                                  const int count,
+                                                  const int level)
+{
+  const char *flag = std::getenv("BLENDER_SCULPT_SUBDIVIDE_TRACE_AUDIT17");
+  if (!flag || std::strcmp(flag, "1") != 0 || !grids || count <= 0 ||
+      count > 128 || level < 1 || level > 13 ||
+      MEM_allocN_len(grids) < size_t(count) * sizeof(MDisps)) {
+    return;
+  }
+  const int64_t side = bke::subdiv::grid_size_from_level(level);
+  const int64_t area = side * side;
+  if (area * count > 1048576) {
+    return;
+  }
+  for (int corner = 0; corner < count; ++corner) {
+    const MDisps &grid = grids[corner];
+    const bool valid = grid.level == level && grid.totdisp == area &&
+                       (!grid.disps || MEM_allocN_len(grid.disps) >=
+                                           size_t(area) * sizeof(float[3]));
+    uint64_t hash = 1469598103934665603ULL;
+    int64_t negative_zero = 0, nonfinite = 0;
+    float maximum = 0.0f;
+    if (valid && grid.disps) {
+      for (int i = 0; i < grid.totdisp; ++i) {
+        for (int axis = 0; axis < 3; ++axis) {
+          const float value = grid.disps[i][axis];
+          const auto *bytes = reinterpret_cast<const unsigned char *>(&value);
+          for (size_t byte = 0; byte < sizeof(float); ++byte) {
+            hash ^= bytes[byte];
+            hash *= 1099511628211ULL;
+          }
+          negative_zero += value == 0.0f && std::signbit(value);
+          nonfinite += !std::isfinite(value);
+          if (std::isfinite(value)) {
+            maximum = std::max(maximum, std::abs(value));
+          }
+        }
+      }
+    }
+    std::printf("[AUDIT17_SUBDIV_GRID] phase=%s role=%s level=%d grid=%d "
+                "valid=%d present=%d hash=%llu negzero=%lld nonfinite=%lld max=%.9g\n",
+                phase, role, level, corner, int(valid), int(grid.disps != nullptr),
+                static_cast<unsigned long long>(hash), static_cast<long long>(negative_zero),
+                static_cast<long long>(nonfinite), double(maximum));
+  }
+  std::fflush(stdout);
+}
+
 static Mesh *multires_subdivide_layer_surface(Object *object,
                                               const MultiresModifierData &mmd,
                                               const MultiresSculptLayer *layer,
@@ -1090,6 +1144,8 @@ try
       }
     }
   }
+  multires_subdivide_trace_grids_audit17(
+      "surface", profile_role, grids, work->corners_num, top_level);
   keep_work = true;
   return work;
 }
@@ -1538,6 +1594,8 @@ static bool multires_subdivide_compact_layers(Object *object,
     }
     }
     if (valid) {
+      multires_subdivide_trace_grids_audit17(
+          "delta", "layer", grids, mesh->corners_num, top_level);
       multires_subdivide_prune_zero_v01(grids, mesh->corners_num, top_level);
       MDisps *owned = MEM_new_array_zeroed<MDisps>(mesh->corners_num, "staged compact layer grids");
       for (int corner = 0; corner < mesh->corners_num; corner++) {
@@ -2280,6 +2338,8 @@ void multiresModifier_subdivide_to_level(Object *object,
     valid = multires_stage_subdivided_layer(
         *layer, base_grids, grids, mesh->corners_num, top_level, true);
     if (valid) {
+      multires_subdivide_trace_grids_audit17(
+          "delta", "layer", grids, mesh->corners_num, top_level);
       ready_layers.emplace_back(layer, grids);
     }
   }
