@@ -571,6 +571,7 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
                                               MultiresSubdivideCoarseV02 *coarse = nullptr,
                                               MutableSpan<int8_t> regional_grids = {},
                                               const bool legacy_zero_add = false)
+try
 {
   const Mesh &source = *id_cast<Mesh *>(object->data);
   const char *profile_role = layer ? "layer" : "base";
@@ -583,6 +584,8 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
   if (!work) {
     return nullptr;
   }
+  bool keep_work = false;
+  BLI_SCOPED_DEFER([&]() { if (!keep_work) { BKE_id_free(nullptr, work); } });
   /* A unit-layer surface publishes only displacement/hidden grids. Its mask
    * copy is discarded; retain mask propagation only on the base surface.
    * Remove the shared layer before any get_layer_for_write/context/ensure_grids
@@ -599,6 +602,9 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
   }
   MDisps *grids = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&work->corner_data, CD_MDISPS, work->corners_num));
+  if (!grids) {
+    return nullptr;
+  }
   {
   MultiresSubdivisionPhaseTimer timer("prepare_displacements", profile_role, top_level, source.corners_num);
   if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PREPARE_PARALLEL_V04")) {
@@ -612,7 +618,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
       }
     });
     if (!valid.load(std::memory_order_relaxed)) {
-      BKE_id_free(nullptr, work);
       return nullptr;
     }
     if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
@@ -633,7 +638,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
           grids[corner].disps[i][axis] += 0.0f;
         }
         if (!std::isfinite(grids[corner].disps[i][axis])) {
-          BKE_id_free(nullptr, work);
           return nullptr;
         }
       }
@@ -667,10 +671,11 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
         &context, &work_object, &work_mmd, top_level);
   }
   if (!created) {
-    BKE_id_free(nullptr, work);
     return nullptr;
   }
   }
+  bool context_live = true;
+  BLI_SCOPED_DEFER([&]() { if (context_live) { multires_reshape_context_free(&context); } });
   if (coarse && (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_TOPOLOGY_V03") ||
                  multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05"))) {
     if (!coarse->smooth_cache_v03) {
@@ -717,8 +722,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
   }
   if (smooth_failure) {
     std::fprintf(stderr, "[SUBDIVIDE_RECOVERY] phase=smooth_details reason=%s\n", smooth_failure);
-    multires_reshape_context_free(&context);
-    BKE_id_free(nullptr, work);
     return nullptr;
   }
   {
@@ -727,6 +730,7 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     multires_reshape_object_grids_to_tangent_displacement(&context);
   }
   multires_reshape_context_free(&context);
+  context_live = false;
   }
 
   /* Geometry smoothing samples its old geometric lattice. If a mask was
@@ -740,7 +744,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     auto *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
         &work->corner_data, CD_GRID_PAINT_MASK, work->corners_num));
     if (bool(old_masks) != bool(new_masks)) {
-      BKE_id_free(nullptr, work);
       return nullptr;
     }
     for (int corner = 0; old_masks && corner < work->corners_num; ++corner) {
@@ -753,7 +756,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
       const int new_side = bke::subdiv::grid_size_from_level(top_level);
       if (!new_mask.data || new_mask.level != top_level ||
           MEM_allocN_len(new_mask.data) < size_t(new_side) * new_side * sizeof(float)) {
-        BKE_id_free(nullptr, work);
         return nullptr;
       }
       bke::multires_journal::refine_mask_from_own_lattice(
@@ -774,7 +776,6 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
     if (preserve_retained) {
       const MDisps *layer_grid = layer && layer->disps ? &layer->disps[corner] : nullptr;
       if (!multires_preserve_retained_samples(original[corner], layer_grid, grids[corner])) {
-        BKE_id_free(nullptr, work);
         return nullptr;
       }
     }
@@ -793,7 +794,18 @@ static Mesh *multires_subdivide_layer_surface(Object *object,
       }
     }
   }
+  keep_work = true;
   return work;
+}
+catch (const std::bad_alloc &)
+{
+  std::fprintf(stderr, "[SUBDIVIDE_RECOVERY] phase=detached_surface reason=allocation failed\n");
+  return nullptr;
+}
+catch (const std::length_error &)
+{
+  std::fprintf(stderr, "[SUBDIVIDE_RECOVERY] phase=detached_surface reason=allocation exceeds representable size\n");
+  return nullptr;
 }
 
 /* Convert the already-subdivided unit-layer surface into final deltas in
@@ -1112,6 +1124,7 @@ struct MultiresSubdivisionWriteTargets {
             bool(CustomData_get_layer(&base.corner_data, CD_GRID_PAINT_MASK))) {
       return false;
     }
+    const bool expected_mask = CustomData_has_layer(&mesh.corner_data, CD_GRID_PAINT_MASK);
     mesh.runtime->multires_master_writes.before_layout_change();
     destination = static_cast<MDisps *>(
         CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
@@ -1121,7 +1134,8 @@ struct MultiresSubdivisionWriteTargets {
         &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
     new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
         &base.corner_data, CD_GRID_PAINT_MASK, base.corners_num));
-    return destination && new_base && bool(masks) == bool(new_masks);
+    return destination && new_base && bool(masks) == bool(new_masks) &&
+           bool(masks) == expected_mask;
   }
 
   void publish(const int corners)
@@ -1428,7 +1442,8 @@ static bool multires_subdivide_base_staged(Object *object,
       &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num));
   auto *new_masks = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
       &work->corner_data, CD_GRID_PAINT_MASK, work->corners_num));
-  if (!destination || !new_base || bool(masks) != bool(new_masks)) {
+  if (!destination || !new_base || bool(masks) != bool(new_masks) ||
+      bool(masks) != bool(old_masks)) {
     return false;
   }
   for (int corner = 0; corner < mesh.corners_num; ++corner) {
@@ -1696,9 +1711,11 @@ struct MultiresL0SubdivisionLayers {
  * indices and foreach topology counters are signed int in the current API. */
 static const char *multires_subdivide_admission_v01(const Mesh &mesh,
                                                    const MultiresModifierData &mmd,
-                                                   const int target)
+                                                   const int target,
+                                                   const MultiresSubdivideModeType mode)
 {
-  if (target < 1 || target > 13 || mmd.totlvl < 0 || mesh.corners_num <= 0 ||
+  if (target < 1 || target > 13 || mmd.totlvl < 0 || mmd.totlvl >= target ||
+      mesh.corners_num <= 0 ||
       mesh.verts_num < 0 || mesh.edges_num < 0) {
     return "Invalid Multires subdivision dimensions";
   }
@@ -1721,7 +1738,39 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
       uint64_t(mesh.verts_num) + edge_vertices > int_limit) {
     return "Subdivision exceeds signed intermediate topology index range";
   }
-  const uint64_t minimum_bytes = samples * sizeof(float[3]);
+  /* Match subdiv_foreach_ctx_count's integer topology formulas, including
+   * loose-edge boundary vertices and non-quad Ptex faces. */
+  uint64_t reshape_vertices = uint64_t(mesh.verts_num) + edge_vertices;
+  uint64_t reshape_edges = uint64_t(mesh.edges_num) * segments;
+  const uint64_t p = segments / 2;
+  const uint64_t inner = p >= 2 ? (p - 2) * p + (p - 1) * (p - 1) : 0;
+  for (const int face : mesh.faces().index_range()) {
+    const uint64_t n = mesh.faces()[face].size();
+    if (n == 4) {
+      reshape_vertices += (segments - 1) * (segments - 1);
+      reshape_edges += 2 * (segments - 2) * (segments - 1) + 4 * (segments - 1);
+    }
+    else {
+      reshape_vertices += 1 + n * (p - 1) * p;
+      reshape_edges += n * (inner + (p - 1) + (segments - 1) + (p >= 2 ? 1 : 0));
+    }
+    if (reshape_vertices > int_limit || reshape_edges > int_limit) {
+      return "Subdivision exceeds signed intermediate vertex or edge index range";
+    }
+  }
+  /* A full base Catmull-Clark surface holds a dense target displacement
+   * and a dense tangent-detail scratch array at the same time. Mask scratch
+   * exists only if a mask master participates. L0 initialization is special. */
+  const uint64_t base_output_bytes = samples * sizeof(float[3]);
+  uint64_t minimum_bytes = base_output_bytes;
+  if (mmd.totlvl > 0) {
+    if (mode == MultiresSubdivideModeType::CatmullClark) {
+      minimum_bytes += base_output_bytes;
+    }
+    if (CustomData_has_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) {
+      minimum_bytes += samples * sizeof(float);
+    }
+  }
   uint64_t available_commit = 0;
   const bool commit_known = BLI_system_memory_commit_available_bytes(&available_commit);
   uint64_t budget = 0;
@@ -1743,12 +1792,16 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
   if (refuse_commit || refuse_budget || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::fprintf(stderr,
                  "[SUBDIVIDE_ADMISSION_V01] old=%d target=%d corners=%d samples=%llu "
-                 "reshape_loops=%llu base_output_min_bytes=%llu commit_known=%d "
+                 "reshape_loops=%llu reshape_vertices=%llu reshape_edges=%llu "
+                 "base_output_min_bytes=%llu known_min_bytes=%llu commit_known=%d "
                  "commit_available=%llu physical_available=%llu budget_known=%d budget=%llu "
                  "accepted=%d\n",
                  int(mmd.totlvl), target, mesh.corners_num,
                  static_cast<unsigned long long>(samples),
                  static_cast<unsigned long long>(reshape_loops),
+                 static_cast<unsigned long long>(reshape_vertices),
+                 static_cast<unsigned long long>(reshape_edges),
+                 static_cast<unsigned long long>(base_output_bytes),
                  static_cast<unsigned long long>(minimum_bytes), int(commit_known),
                  static_cast<unsigned long long>(available_commit),
                  static_cast<unsigned long long>(BLI_system_memory_physical_available_bytes()),
@@ -1756,7 +1809,7 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
                  int(!refuse_commit && !refuse_budget));
   }
   if (refuse_commit) {
-    return "Insufficient current system commit headroom for even the new base displacement";
+    return "Insufficient current system commit headroom for required subdivision buffers";
   }
   if (refuse_budget) {
     return "Subdivision exceeds configured minimum allocation budget";
@@ -1774,7 +1827,7 @@ void multiresModifier_subdivide_to_level(Object *object,
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
-  if (const char *reason = multires_subdivide_admission_v01(*mesh, *mmd, top_level)) {
+  if (const char *reason = multires_subdivide_admission_v01(*mesh, *mmd, top_level, mode)) {
     BKE_modifier_set_error(object, &mmd->modifier, "%s", reason);
     return;
   }

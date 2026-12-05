@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 
 #include <cmath>
 
@@ -62,15 +63,13 @@ bke::subdiv::Subdiv *multires_reshape_create_subdiv(Depsgraph *depsgraph,
 
   subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, mmd);
-  subdiv::Subdiv *subdiv = subdiv::new_from_mesh(&subdiv_settings, base_mesh);
-  if (!subdiv) {
+  std::unique_ptr<subdiv::Subdiv, decltype(&subdiv::free)> subdiv(
+      subdiv::new_from_mesh(&subdiv_settings, base_mesh), subdiv::free);
+  if (!subdiv || !subdiv::eval_begin_from_mesh(subdiv.get(), base_mesh,
+                                                subdiv::SUBDIV_EVALUATOR_TYPE_CPU)) {
     return nullptr;
   }
-  if (!subdiv::eval_begin_from_mesh(subdiv, base_mesh, subdiv::SUBDIV_EVALUATOR_TYPE_CPU)) {
-    subdiv::free(subdiv);
-    return nullptr;
-  }
-  return subdiv;
+  return subdiv.release();
 }
 
 static void context_zero(MultiresReshapeContext *reshape_context)
@@ -314,21 +313,22 @@ bool multires_reshape_context_create_from_modifier(MultiresReshapeContext *resha
                                                    MultiresModifierData *mmd,
                                                    int top_level)
 {
-  bke::subdiv::Subdiv *subdiv = multires_reshape_create_subdiv(nullptr, object, mmd);
-  if (subdiv == nullptr) {
+  std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> subdiv(
+      multires_reshape_create_subdiv(nullptr, object, mmd), bke::subdiv::free);
+  if (!subdiv) {
     context_zero(reshape_context);
     return false;
   }
 
   const bool result = multires_reshape_context_create_from_subdiv(
-      reshape_context, object, mmd, subdiv, top_level);
+      reshape_context, object, mmd, subdiv.get(), top_level);
 
   if (!result) {
     /* The borrowed-context factory does not own this evaluator on failure. */
-    bke::subdiv::free(subdiv);
     reshape_context->subdiv = nullptr;
     return false;
   }
+  reshape_context->subdiv = subdiv.release();
   reshape_context->need_free_subdiv = true;
   return true;
 }

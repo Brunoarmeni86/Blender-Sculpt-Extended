@@ -201,6 +201,24 @@ class Contract(unittest.TestCase):
         self.assertLess(optimized.index("!finite(state.mapped_deltas[i])"),optimized.index("if (!effective_delta(delta))"))
         self.assertLess(optimized.index("!finite(sample.position + delta)"),optimized.index("apply_translations("))
 
+    def test_subdivision_cumulative_recovery_and_scratch(self):
+        src=read("intern/multires_reshape.cc")
+        helper=src.split("static const char *multires_subdivide_admission_v01(",1)[1].split(
+            "void multiresModifier_subdivide_to_level(",1)[0]
+        self.assertIn("reshape_vertices > int_limit || reshape_edges > int_limit",helper)
+        self.assertIn("minimum_bytes += base_output_bytes",helper)
+        self.assertIn("minimum_bytes += samples * sizeof(float)",helper)
+        self.assertIn("bool(masks) == expected_mask",src)
+        self.assertIn("bool(masks) != bool(old_masks)",src)
+        smooth=read("intern/multires_reshape_smooth.cc")
+        self.assertEqual(smooth.count("shared.completed = true;"),3)
+        self.assertIn("cache->saved.reset()",smooth)
+        for marker in ("static void evaluate_linear_delta_grids(", "static void propagate_linear_data_delta("):
+            body=smooth.split(marker,1)[1]
+            self.assertIn("preserve_paint_mask || !reshape_context->grid_paint_masks",body)
+        self.assertIn("if (!bke::subdiv::foreach_subdiv_geometry(",smooth)
+        self.assertIn("[SUBDIVIDE_RESHAPE_TOPOLOGY]",smooth)
+
     def test_subdivision_memory_admission_precedes_flush_and_publication(self):
         src=read("intern/multires_reshape.cc")
         helper=src.split("static const char *multires_subdivide_admission_v01(",1)[1].split(
@@ -229,8 +247,8 @@ class Contract(unittest.TestCase):
         self.assertIn("catch (const std::bad_alloc &)",body)
         self.assertIn("catch (const std::length_error &)",body)
         self.assertIn("catch (const MultiresReshapeEvaluatorFailure &)",body)
-        self.assertIn("multires_reshape_context_free(&context)",failed)
-        self.assertIn("BKE_id_free(nullptr, work)",failed)
+        self.assertIn("if (context_live) { multires_reshape_context_free(&context); }",body)
+        self.assertIn("if (!keep_work) { BKE_id_free(nullptr, work); }",body)
         self.assertIn("return nullptr",failed)
         smooth=read("intern/multires_reshape_smooth.cc").split("static void reshape_subdiv_create(",1)[1].split("/* Callback",1)[0]
         self.assertIn("std::unique_ptr<bke::subdiv::Subdiv",smooth)
@@ -439,7 +457,8 @@ class Contract(unittest.TestCase):
         util=read("intern/multires_reshape_util.cc")
         factory=util.split("bool multires_reshape_context_create_from_modifier(",1)[1].split(
             "bool multires_reshape_context_create_from_subdiv(",1)[0]
-        self.assertLess(factory.index("bke::subdiv::free(subdiv)"),
+        self.assertIn("std::unique_ptr<bke::subdiv::Subdiv",factory)
+        self.assertLess(factory.index("subdiv.release()"),
                         factory.index("reshape_context->need_free_subdiv = true"))
     def test_layered_subdivision_acquires_targets_before_publication(self):
         src=read("intern/multires_reshape.cc")

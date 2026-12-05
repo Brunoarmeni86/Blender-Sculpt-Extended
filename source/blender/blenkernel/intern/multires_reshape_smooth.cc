@@ -245,6 +245,7 @@ struct MultiresSubdivideLeaseV03 {
   bool topology_hit = false;
   bool base_hit = false;
   bool keep_base = false;
+  bool completed = false;
 
   MultiresSubdivideLeaseV03(MultiresReshapeSmoothContext &work, const bool with_details)
       : work(work)
@@ -304,6 +305,13 @@ struct MultiresSubdivideLeaseV03 {
   ~MultiresSubdivideLeaseV03()
   {
     if (!cache) {
+      return;
+    }
+    if (!completed) {
+      /* Never retain a partially populated topology, evaluator or detail
+       * buffer on exception. The work context owns and frees its resources. */
+      cache->saved.reset();
+      cache->busy = false;
       return;
     }
     std::swap(work.geometry, cache->saved->geometry);
@@ -920,8 +928,10 @@ static void geometry_create(MultiresReshapeSmoothContext *reshape_smooth_context
   mesh_settings.use_optimal_display = false;
 
   /* TODO(sergey): Tell the foreach() to ignore loose vertices. */
-  bke::subdiv::foreach_subdiv_geometry(
-      reshape_context->subdiv, &foreach_context, &mesh_settings, reshape_context->base_mesh);
+  if (!bke::subdiv::foreach_subdiv_geometry(
+          reshape_context->subdiv, &foreach_context, &mesh_settings, reshape_context->base_mesh)) {
+    throw MultiresReshapeEvaluatorFailure{};
+  }
 }
 
 /** \} */
@@ -1087,6 +1097,15 @@ static void reshape_subdiv_create(MultiresReshapeSmoothContext *reshape_smooth_c
 
   OpenSubdiv_Converter converter;
   converter_init(reshape_smooth_context, &converter);
+  if (reshape_context->detached_subdivision_v01 &&
+      std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    std::printf("[SUBDIVIDE_RESHAPE_TOPOLOGY] level=%d verts=%lld edges=%zu corners=%lld faces=%lld\n",
+                reshape_context->reshape.level,
+                static_cast<long long>(reshape_smooth_context->geometry.vertices.size()),
+                reshape_smooth_context->geometry.num_edges,
+                static_cast<long long>(reshape_smooth_context->geometry.corners.size()),
+                static_cast<long long>(reshape_smooth_context->geometry.faces().size()));
+  }
 
   std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> reshape_subdiv(
       bke::subdiv::new_from_converter(settings, &converter), bke::subdiv::free);
@@ -1337,7 +1356,7 @@ static void linear_grid_element_delta_interpolate(
 static void evaluate_linear_delta_grids(MultiresReshapeSmoothContext *reshape_smooth_context)
 {
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-  if (reshape_context->preserve_paint_mask) {
+  if (reshape_context->preserve_paint_mask || !reshape_context->grid_paint_masks) {
     return;
   }
   const int num_grids = reshape_context->num_grids;
@@ -1360,7 +1379,7 @@ static void propagate_linear_data_delta(MultiresReshapeSmoothContext *reshape_sm
                                         const GridCoord *grid_coord)
 {
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-  if (reshape_context->preserve_paint_mask) {
+  if (reshape_context->preserve_paint_mask || !reshape_context->grid_paint_masks) {
     return;
   }
 
@@ -1595,6 +1614,7 @@ static void subdivide_regional_smooth_v03(MultiresReshapeSmoothContext *work)
   evaluate_base_surface_grids(work);
   reshape_subdiv_refine_final(work);
   evaluate_higher_grid_positions_with_details(work);
+  shared.completed = true;
 }
 
 
@@ -1681,6 +1701,7 @@ void multires_reshape_smooth_object_grids_with_details(
   phase("edited_refine");
   evaluate_higher_grid_positions_with_details(&reshape_smooth_context);
   phase("detail_decode");
+  shared.completed = true;
 #else
   UNUSED_VARS(reshape_context);
 #endif
@@ -1708,6 +1729,7 @@ void multires_reshape_smooth_object_grids(const MultiresReshapeContext *reshape_
 
   reshape_subdiv_refine_final(&reshape_smooth_context);
   evaluate_higher_grid_positions(&reshape_smooth_context);
+  shared.completed = true;
 #else
   UNUSED_VARS(reshape_context, mode);
 #endif
