@@ -563,6 +563,7 @@ def main():
                         BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(d/"reopen_native_batch.jsonl"))
                     reopen_flags.pop("BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17",None)
                     reopen_flags.pop("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17",None)
+                    reopen_flags.pop("BLENDER_MULTIRES_LAYER_CACHE_MESH_SYNC_AUDIT17",None)
                     reopened=invoke(route+"_REOPEN",reopen_flags,"original.py",saved)
                     oracle=json.loads((d/"reopen.json").read_text(encoding="utf-8"))
                     good=(reopened.get("exit")==0 and oracle["result"]=="PASS_REOPEN_ANIMATION" and
