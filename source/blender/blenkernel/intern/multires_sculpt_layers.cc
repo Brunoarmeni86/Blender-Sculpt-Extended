@@ -2335,23 +2335,32 @@ bool commit(Object &object, bool *r_local_surface_preserved)
 
 bool compatible(const MultiresModifierData &mmd, const Mesh &mesh)
 {
-  if (mmd.totlvl > 13) {
+  /* A10.8: a matching level/count does not prove that a legacy payload owns
+   * the corresponding allocation. Check directories before indexing them.
+   * Keep this descriptor-only: no dense sample scan in can_record(). */
+  if (mmd.totlvl < 0 || mmd.totlvl > 13 || mesh.corners_num < 0 || mesh.verts_num < 0) {
     return false;
   }
+  const size_t directory_bytes = size_t(mesh.corners_num) * sizeof(MDisps);
   const MDisps *base = static_cast<const MDisps *>(
       CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
-  if (mmd.totlvl > 0 && base == nullptr) {
+  if (mmd.totlvl > 0 &&
+      (!base || MEM_allocN_len(base) < directory_bytes)) {
     return false;
   }
   const int side = mmd.totlvl > 0 ? subdiv::grid_size_from_level(mmd.totlvl) : 0;
+  const size_t payload_bytes = size_t(side) * side * sizeof(float[3]);
   for (int corner = 0; mmd.totlvl > 0 && corner < mesh.corners_num; corner++) {
     if (!base[corner].disps || base[corner].level != mmd.totlvl ||
-        base[corner].totdisp != side * side) {
+        base[corner].totdisp != side * side ||
+        MEM_allocN_len(base[corner].disps) < payload_bytes) {
       return false;
     }
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if ((layer.base_deltas && layer.base_verts_num != mesh.verts_num) ||
+    if ((layer.base_deltas &&
+         (layer.base_verts_num != mesh.verts_num ||
+          MEM_allocN_len(layer.base_deltas) < size_t(mesh.verts_num) * sizeof(float[3]))) ||
         !std::isfinite(layer.strength)) {
       return false;
     }
@@ -2362,12 +2371,15 @@ bool compatible(const MultiresModifierData &mmd, const Mesh &mesh)
       continue;
     }
     if (!layer.disps || layer.level != mmd.totlvl ||
-        layer.grids_num != mesh.corners_num || !std::isfinite(layer.strength)) {
+        layer.grids_num != mesh.corners_num ||
+        MEM_allocN_len(layer.disps) < directory_bytes) {
       return false;
     }
     for (int corner = 0; corner < mesh.corners_num; corner++) {
-      if (layer.disps[corner].level != mmd.totlvl ||
-          layer.disps[corner].totdisp != side * side) {
+      const MDisps &grid = layer.disps[corner];
+      /* A null displacement page is the valid sparse, implicit-zero case. */
+      if (grid.level != mmd.totlvl || grid.totdisp != side * side ||
+          (grid.disps && MEM_allocN_len(grid.disps) < payload_bytes)) {
         return false;
       }
     }
