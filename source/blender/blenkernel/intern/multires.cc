@@ -5528,20 +5528,52 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     GridPaintMask *masks = ccg->dirty.masks ? static_cast<GridPaintMask *>(
         CustomData_get_layer_for_write(&scratch->corner_data, CD_GRID_PAINT_MASK,
                                       scratch->corners_num)) : nullptr;
-    if (masks) {
+    GridPaintMask *dst = nullptr;
+    if (ccg->dirty.masks) {
+      /* A10.6: a missing target is not a successful Mask publication.
+       * The independent Mask writer handles materialization; this mixed
+       * reshape route must refuse before exchanging any persistent layer. */
+      const auto *old = static_cast<const GridPaintMask *>(
+          CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
+      const size_t directory_bytes = size_t(mesh->corners_num) * sizeof(GridPaintMask);
+      if (!old || !masks || MEM_allocN_len(old) < directory_bytes ||
+          MEM_allocN_len(masks) < directory_bytes) {
+        return fail();
+      }
       for (int corner = 0; corner < mesh->corners_num; corner++) {
-        if (!masks[corner].data || masks[corner].level != mmd->totlvl) {
+        const GridPaintMask &staged = masks[corner];
+        const GridPaintMask &previous = old[corner];
+        /* The Mask master may own a finer lattice than geometry. Validate
+         * its own allocation and never downgrade a retained descriptor. */
+        if (!staged.data || staged.level < mmd->totlvl || staged.level > 13 ||
+            (previous.data && (previous.level < 1 || previous.level > 13 ||
+                              staged.level < previous.level))) {
           return fail();
         }
-        for (int i = 0; i < result[corner].totdisp; i++) {
-          if (!std::isfinite(masks[corner].data[i])) {
+        const int mask_side = bke::subdiv::grid_size_from_level(staged.level);
+        const size_t mask_area = size_t(mask_side) * mask_side;
+        if (MEM_allocN_len(staged.data) < mask_area * sizeof(float)) {
+          return fail();
+        }
+        for (size_t i = 0; i < mask_area; i++) {
+          if (!std::isfinite(staged.data[i]) || staged.data[i] < 0.0f ||
+              staged.data[i] > 1.0f) {
             return fail();
           }
         }
       }
+      /* Writable acquisition can detach CustomData. Complete it before
+       * swapping any layer payload; a refused acquisition cannot leave a
+       * half-published active layer. Clean Mask paths do not acquire it. */
+      mesh->runtime->multires_master_writes.before_grid_mask_write();
+      dst = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+          &mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
+      if (!dst || MEM_allocN_len(dst) < directory_bytes) {
+        return fail();
+      }
     }
     trace_phase("validate_masks");
-    /* No fallible conversion remains beyond this point. */
+    /* All participating storage was acquired and validated above. */
     mesh->runtime->multires_master_writes.before_layer_payload_write();
     for (int corner = 0; corner < mesh->corners_num; corner++) {
       /* Both buffers are exclusively owned and have identical dimensions.
@@ -5549,11 +5581,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
        * layer buffer. Keep each grid's hidden bitmap and metadata in place. */
       std::swap(layer->disps[corner].disps, result[corner].disps);
     }
-    if (masks) {
-      mesh->runtime->multires_master_writes.before_grid_mask_write();
-      GridPaintMask *dst = static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
-          &mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
-      BLI_assert(dst != nullptr);
+    if (dst) {
       for (int corner = 0; corner < mesh->corners_num; corner++) {
         std::swap(dst[corner].data, masks[corner].data);
         std::swap(dst[corner].level, masks[corner].level);
