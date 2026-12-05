@@ -15,6 +15,10 @@ struct Fixture {
                     LocalPublicationSource::ShapeKey,LocalPublicationPath::CopyThenGeometry};
     snapshot.views={graph.observe(),mesh.observe(),ccg.observe(),pbvh.observe()};
     snapshot.observed_writes={1,2,3,4,5,6,7,8};
+    snapshot.payloads.committed={101,102,103,104,105,106,107,108};
+    snapshot.payloads.consumed=snapshot.payloads.committed;
+    snapshot.payloads.writer_coverage=all_protected_payloads;
+    snapshot.payloads.input_coverage=all_protected_payloads;
     snapshot.composition_revision=12; snapshot.target=.5f;
     snapshot.viewport=snapshot.complete_inputs=snapshot.sole_cause=
         snapshot.clean_publication=snapshot.exclusive_boundary=true;
@@ -90,6 +94,34 @@ int main()
       check(!r.acknowledge(f.snapshot,fault!=2,fault!=3));
     }
     check(r.phase()==LocalPublicationPhase::Revoked);
+  }
+  /* All eight domains, including explicit known absence, require independent
+   * revision evidence; pre-write observation alone is insufficient. */
+  for (size_t domain=0;domain<protected_payload_count;++domain) {
+    for (int fault=0;fault<5;++fault) {
+      Fixture f; LocalPublicationReceipt r;
+      auto &p=f.snapshot.payloads;
+      if(fault==0) p.consumed[domain]--;
+      if(fault==1) p.committed[domain]=p.consumed[domain]=0;
+      if(fault==2) p.committed[domain]=p.consumed[domain]=UINT64_MAX;
+      if(fault==3) p.writer_coverage &= ~(uint32_t(1)<<domain);
+      if(fault==4) p.input_coverage &= ~(uint32_t(1)<<domain);
+      check(!r.issue(f.snapshot)&&r.phase()==LocalPublicationPhase::Revoked);
+    }
+    Fixture f; LocalPublicationReceipt r;
+    check(r.issue(f.snapshot)&&r.check_copy(f.snapshot));
+    auto now=f.snapshot;
+    ++now.payloads.committed[domain];
+    ++now.payloads.consumed[domain];
+    check(now.payloads.current());
+    check(!r.check_geometry(now)&&r.phase()==LocalPublicationPhase::Revoked);
+  }
+  {
+    Fixture f; LocalPublicationReceipt r;
+    check(r.issue(f.snapshot)&&r.check_copy(f.snapshot)&&r.check_geometry(f.snapshot));
+    auto now=f.snapshot;
+    --now.payloads.consumed[size_t(ProtectedPayload::GridMask)];
+    check(!r.acknowledge(now,true,true)&&r.phase()==LocalPublicationPhase::Revoked);
   }
   std::puts("AUDIT12_LOCAL_PUBLICATION_RECEIPT_PASS");
 }
