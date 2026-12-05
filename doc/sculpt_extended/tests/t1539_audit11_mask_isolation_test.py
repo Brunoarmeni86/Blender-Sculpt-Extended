@@ -210,6 +210,34 @@ class Contract(unittest.TestCase):
         self.assertIn('compared==baseline_extended',runner)
         self.assertIn('reopen_flags.pop("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17",None)',runner)
 
+    def test_a10_mixed_visibility_publication_is_independent(self):
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        commit=body(multires,"multires_flush_sculpt_updates_impl")
+        split=commit.split("/* A10.10: publish supported Visibility independently",1)[1].split(
+            "/* Masks are an independent persistent domain.",1)[0]
+        self.assertIn("ccg->dirty.hidden && (rc2_visibility || legacy_exact)",split)
+        self.assertIn("ccg->level != mmd->sculptlvl",split)
+        self.assertLess(split.index("publication_input_valid"),
+                        split.index("multires_flush_mask_updates_impl"))
+        self.assertLess(split.index("ccg->dirty.masks = false;"),
+                        split.index("import_legacy_exact"))
+        self.assertLess(split.index("if (!imported)"),split.index("ccg->dirty.hidden = false;"))
+        self.assertIn("changes.visibility_grids.fill(false);",split)
+        self.assertNotIn("ccg->dirty.coords = false;",split)
+        self.assertEqual(split.count("multires_sculpt_changes_clear(ss, *pbvh);"),1)
+        self.assertLess(split.index("if (!coords_pending)"),
+                        split.index("multires_sculpt_changes_clear(ss, *pbvh);"))
+        self.assertIn("ccg->dirty.coords && !visibility_committed",commit)
+        self.assertLess(commit.index("const bool t1532_geometry_only"),
+                        commit.index("bool visibility_committed"))
+        header=(ROOT / "blenkernel/BKE_sculpt_facesets_visibility_rc2.hh").read_text()
+        layout=header.split("inline bool layout(",1)[1].split("/* L0 bridge",1)[0]
+        self.assertIn("MEM_allocN_len(grids)<size_t(mesh.corners_num)*sizeof(MDisps)",layout)
+        self.assertIn("MEM_allocN_len(grids[c].hidden)<bitmap_bytes",layout)
+        native=header.split("inline bool import_native(",1)[1].split("struct Snapshot",1)[0]
+        self.assertLess(native.index("publication_input_valid"),native.index("ensure(mesh,mmd)"))
+        self.assertIn("if (!grids) { return false; }",native)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
