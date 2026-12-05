@@ -129,7 +129,17 @@ class Contract(unittest.TestCase):
         self.assertNotIn("BKE_sculpt_update_object",probe)
         runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
         self.assertIn('"ALL_WITHOUT_INDEX":(4,5)',runner)
-        self.assertIn('routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes)',runner)
+        self.assertIn('routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes,*deferred_routes)',runner)
+        self.assertIn("ALL_VERIFY_DEFERRED_SYNC",runner)
+        self.assertIn("ALL_VERIFY_DEFERRED_GEOMETRY",runner)
+        self.assertIn("ticket in seen and ticket not in queued",runner)
+        key=(ROOT / "makesrna/intern/rna_key.cc").read_text()
+        deferred=key.split("/* A10.5 native experiment:",1)[1].split(
+            "WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, sculpt_owner);",1)[0]
+        self.assertIn("mask_publication_ticket_probe_enabled()",deferred)
+        self.assertIn("note_queued(observed, ticket)",deferred)
+        self.assertNotIn("DEG_evaluate",deferred)
+        self.assertNotIn("CustomData_get_layer_for_write",deferred)
         self.assertIn('"mask_publish_sync_validation.json"',runner)
         self.assertIn('result="REVIEW_REQUIRED",routes=checks,production_authority=False',runner)
 
