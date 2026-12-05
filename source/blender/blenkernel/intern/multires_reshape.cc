@@ -150,25 +150,120 @@ static void multires_subdivide_grids_v01(const int grids, const int area, Fn &&f
 /** \name Reshape from object
  * \{ */
 
+/* Original displacement/Mask snapshots already exist for lower-level detail
+ * propagation. Reuse them as rollback storage without another dense copy.
+ * The native caller serializes access to the Mesh and its CustomData. */
+static bool multires_reshape_snapshot_valid(const MultiresReshapeContext &r)
+{
+  if (r.num_grids <= 0 || r.num_grids != r.base_mesh->corners_num ||
+      r.reshape.level < 1 || r.top.level < r.reshape.level || r.top.level > 13 ||
+      !r.mdisps || MEM_allocN_len(r.mdisps) < size_t(r.num_grids) * sizeof(MDisps) ||
+      (r.grid_paint_masks &&
+       MEM_allocN_len(r.grid_paint_masks) < size_t(r.num_grids) * sizeof(GridPaintMask))) {
+    return false;
+  }
+  for (int i = 0; i < r.num_grids; ++i) {
+    const MDisps &grid = r.mdisps[i];
+    if (grid.disps || grid.hidden) {
+      if (grid.level < 1 || grid.level > r.top.level) { return false; }
+      const int side = bke::subdiv::grid_size_from_level(grid.level);
+      if (grid.totdisp != side * side ||
+          (grid.disps && MEM_allocN_len(grid.disps) < size_t(grid.totdisp) * sizeof(float[3])) ||
+          (grid.hidden && (grid.level != r.top.level ||
+           MEM_allocN_len(grid.hidden) <
+               ((size_t(grid.totdisp) + sizeof(BLI_bitmap) * 8 - 1) /
+                (sizeof(BLI_bitmap) * 8)) * sizeof(BLI_bitmap)))) {
+        return false;
+      }
+    }
+    if (r.grid_paint_masks && r.grid_paint_masks[i].data) {
+      const auto &mask = r.grid_paint_masks[i];
+      if (mask.level < 1 || mask.level > 13) { return false; }
+      const int side = bke::subdiv::grid_size_from_level(mask.level);
+      if (MEM_allocN_len(mask.data) < size_t(side) * side * sizeof(float)) { return false; }
+    }
+  }
+  return true;
+}
+
+/* Allocation-free rollback, while the writable directories are still owned
+ * by this context. Keep the existing payload address when its extent permits.
+ * Hidden bitmaps are not written by this reshape and remain untouched. */
+static void multires_reshape_restore_snapshot(MultiresReshapeContext &r)
+{
+  BLI_assert(r.orig.mdisps);
+  for (int i = 0; i < r.num_grids; ++i) {
+    MDisps &live = r.mdisps[i], &old = r.orig.mdisps[i];
+    if (live.disps && old.disps && live.level == old.level &&
+        live.totdisp == old.totdisp &&
+        MEM_allocN_len(live.disps) == MEM_allocN_len(old.disps)) {
+      std::memcpy(live.disps, old.disps, MEM_allocN_len(old.disps));
+    }
+    else {
+      std::swap(live.disps, old.disps);
+    }
+    live.totdisp = old.totdisp;
+    live.level = old.level;
+    if (r.orig.grid_paint_masks) {
+      GridPaintMask &mask = r.grid_paint_masks[i], &saved = r.orig.grid_paint_masks[i];
+      if (mask.data && saved.data && mask.level == saved.level &&
+          MEM_allocN_len(mask.data) == MEM_allocN_len(saved.data)) {
+        std::memcpy(mask.data, saved.data, MEM_allocN_len(saved.data));
+      }
+      else {
+        std::swap(mask.data, saved.data);
+      }
+      mask.level = saved.level;
+    }
+  }
+  std::fprintf(stderr, "[RESHAPE_RECOVERY] original displacement and participating masks restored\n");
+}
+
+static bool multires_reshape_reject_after_assign()
+{
+  const char *flag = BLI_getenv("BLENDER_SCULPT_RESHAPE_REJECT_AFTER_ASSIGN");
+  return flag && flag[0] == '1' && flag[1] == '\0';
+}
+
 static bool multiresModifier_reshapeFromVertcos(Depsgraph *depsgraph,
                                                 Object *object,
                                                 MultiresModifierData *mmd,
                                                 Span<float3> positions)
+try
 {
   MultiresReshapeContext reshape_context;
   if (!multires_reshape_context_create_from_object(&reshape_context, depsgraph, object, mmd)) {
     return false;
   }
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&reshape_context); });
+  if (!multires_reshape_snapshot_valid(reshape_context)) { return false; }
+  for (const float3 &p : positions) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { return false; }
+  }
   multires_reshape_store_original_grids(&reshape_context);
+  bool published = false;
+  BLI_SCOPED_DEFER([&]() { if (!published) { multires_reshape_restore_snapshot(reshape_context); } });
   multires_reshape_ensure_grids(id_cast<Mesh *>(object->data), reshape_context.top.level);
-  if (!multires_reshape_assign_final_coords_from_vertcos(&reshape_context, positions)) {
-    multires_reshape_context_free(&reshape_context);
+  if (!multires_reshape_assign_final_coords_from_vertcos(&reshape_context, positions) ||
+      multires_reshape_reject_after_assign()) {
     return false;
   }
   multires_reshape_smooth_object_grids_with_details(&reshape_context);
   multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
-  multires_reshape_context_free(&reshape_context);
+  published = true;
   return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
+}
+catch (const MultiresReshapeEvaluatorFailure &)
+{
+  return false;
 }
 
 bool multiresModifier_reshapeFromObject(Depsgraph *depsgraph,
@@ -351,6 +446,7 @@ static bool multires_reshape_from_ccg_impl(const int tot_level,
                                           Mesh *coarse_mesh,
                                           SubdivCCG *subdiv_ccg,
                                           const bool detached)
+try
 {
   if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
     return false;
@@ -370,6 +466,7 @@ static bool multires_reshape_from_ccg_impl(const int tot_level,
   t15_trace.mark("create_context");
   multires_ensure_external_read(coarse_mesh, reshape_context.top.level);
   t15_trace.mark("external_read");
+  if (!multires_reshape_snapshot_valid(reshape_context)) { return false; }
 
   /* The CCG context fixes Mask participation before obtaining writable
    * CustomData. A clean mask never needs promotion on a geometry commit. */
@@ -382,16 +479,17 @@ static bool multires_reshape_from_ccg_impl(const int tot_level,
     coarse_mesh->runtime->multires_master_writes.before_grid_mask_write();
   }
 
-  /* At equal levels, smoothing returns before reading original grids.
-   * Avoid their deep copy only under the opt-in policy. Lower-level reshape
-   * retains the original detail-preserving path. */
-  const char *skip_env = BLI_getenv("BLENDER_SCULPT_COMMIT_SKIP_ORIGINALS");
-  const bool skip_originals = (detached ||
-                               (skip_env != nullptr && skip_env[0] == '1' && skip_env[1] == '\0')) &&
+  /* A live writer requires rollback storage even at equal levels.
+   * Only a detached stage can safely omit the original snapshot. */
+  const bool skip_originals = detached &&
                               reshape_context.reshape.level == reshape_context.top.level;
   if (!skip_originals) {
     multires_reshape_store_original_grids(&reshape_context);
   }
+  bool published = false;
+  BLI_SCOPED_DEFER([&]() {
+    if (!detached && !published) { multires_reshape_restore_snapshot(reshape_context); }
+  });
   t15_trace.mark(skip_originals ? "skip_original_grids" : "copy_original_grids");
   if (BLI_getenv("BLENDER_LAYER_RESP_TRACE")) {
     std::printf("[LAYER_COMMIT_ORIGINAL_GRIDS] mode=%s reshape=%d top=%d\n",
@@ -401,7 +499,8 @@ static bool multires_reshape_from_ccg_impl(const int tot_level,
   multires_reshape_ensure_grids(
       coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
   t15_trace.mark("ensure_grids");
-  if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg)) {
+  if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg) ||
+      multires_reshape_reject_after_assign()) {
     return false;
   }
   t15_trace.mark("assign_ccg_coords");
@@ -411,7 +510,20 @@ static bool multires_reshape_from_ccg_impl(const int tot_level,
   t15_trace.mark("object_to_tangent");
   fine_masks.publish(reshape_context,*subdiv_ccg);
   t15_trace.mark("fine_mask_publication");
+  published = true;
   return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
+}
+catch (const MultiresReshapeEvaluatorFailure &)
+{
+  return false;
 }
 
 /* Experimental detached full CCG commit. This is separate from the regional

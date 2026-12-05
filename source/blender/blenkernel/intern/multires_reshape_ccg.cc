@@ -9,6 +9,7 @@
 #include "multires_reshape.hh"
 
 #include <cstring>
+#include <cmath>
 
 #include "BKE_ccg.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -42,8 +43,12 @@ bool multires_reshape_assign_final_coords_from_ccg(const MultiresReshapeContext 
         ReshapeGridElement grid_element = multires_reshape_grid_element_for_grid_coord(
             reshape_context, &grid_coord);
 
-        BLI_assert(grid_element.displacement != nullptr);
-        *grid_element.displacement = positions[vert];
+        const float3 &position = positions[vert];
+        if (!grid_element.displacement || !std::isfinite(position.x) ||
+            !std::isfinite(position.y) || !std::isfinite(position.z)) {
+          return false;
+        }
+        *grid_element.displacement = position;
 
         /* NOTE: The sculpt mode might have SubdivCCG's data out of sync from what is stored in
          * the original object. This happens in the following scenario:
@@ -69,7 +74,11 @@ bool multires_reshape_assign_final_coords_from_ccg(const MultiresReshapeContext 
          * this inconsistency. */
         if (!reshape_context->preserve_paint_mask && !masks.is_empty() &&
             grid_element.mask != nullptr) {
-          *grid_element.mask = masks[vert];
+          const float mask = masks[vert];
+          if (!std::isfinite(mask) || mask < 0.0f || mask > 1.0f) {
+            return false;
+          }
+          *grid_element.mask = mask;
         }
       }
     }

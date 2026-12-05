@@ -192,6 +192,30 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit16_live_reshape_reuses_snapshot_for_rollback(self):
+        src=read("intern/multires_reshape.cc")
+        rollback=src.split("static void multires_reshape_restore_snapshot(",1)[1].split(
+            "static bool multires_reshape_reject_after_assign",1)[0]
+        self.assertIn("std::swap(live.disps, old.disps)",rollback)
+        self.assertIn("std::swap(mask.data, saved.data)",rollback)
+        self.assertIn("live.level = old.level",rollback)
+        self.assertNotIn("MEM_new",rollback)
+        self.assertNotIn("std::swap(live.hidden",rollback)
+        for marker in ("static bool multiresModifier_reshapeFromVertcos(",
+                       "static bool multires_reshape_from_ccg_impl("):
+            body=src.split(marker,1)[1].split("catch (const std::bad_alloc &)",1)[0]
+            self.assertLess(body.index("multires_reshape_store_original_grids"),body.index("multires_reshape_restore_snapshot"))
+            self.assertLess(body.index("multires_reshape_restore_snapshot"),body.index("multires_reshape_ensure_grids"))
+            self.assertLess(body.index("multires_reshape_reject_after_assign"),body.index("published = true"))
+        ccg=src.split("static bool multires_reshape_from_ccg_impl(",1)[1]
+        self.assertIn("skip_originals = detached &&",ccg)
+        self.assertIn("if (!detached && !published)",ccg)
+        self.assertIn("!std::isfinite(mask)",read("intern/multires_reshape_ccg.cc"))
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        worker=undo.split("static void compress_fn(",1)[1].split("struct SculptUndoStep",1)[0]
+        self.assertNotIn("NoInitialization()",worker)
+        self.assertIn("compressed_indices[i] = local_data.compressed.as_span()",worker)
+
     def test_audit16_refiner_buffer_and_undo_error_guards(self):
         backend=Path("intern/opensubdiv/internal/evaluator/eval_output.h").read_text()
         self.assertIn("std::numeric_limits<int>::max() / 3",backend)

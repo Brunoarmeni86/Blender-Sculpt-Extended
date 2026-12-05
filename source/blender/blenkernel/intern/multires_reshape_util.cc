@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 
 #include <cmath>
 
@@ -172,11 +173,13 @@ bool multires_reshape_context_create_from_base_mesh(MultiresReshapeContext *resh
   reshape_context->base_corner_verts = base_mesh->corner_verts();
   reshape_context->base_corner_edges = base_mesh->corner_edges();
 
-  reshape_context->subdiv = multires_reshape_create_subdiv(nullptr, object, mmd);
-  if (!reshape_context->subdiv) {
+  std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> subdiv_owner(
+      multires_reshape_create_subdiv(nullptr, object, mmd), bke::subdiv::free);
+  if (!subdiv_owner) {
     return false;
   }
-  reshape_context->need_free_subdiv = true;
+  reshape_context->subdiv = subdiv_owner.get();
+  reshape_context->need_free_subdiv = false;
 
   reshape_context->reshape.level = multires_get_level(
       scene_eval, object, mmd, use_render_params, true);
@@ -188,7 +191,10 @@ bool multires_reshape_context_create_from_base_mesh(MultiresReshapeContext *resh
 
   context_init_common(reshape_context);
 
-  return context_verify_or_free(reshape_context);
+  if (!context_verify_or_free(reshape_context)) { return false; }
+  reshape_context->subdiv = subdiv_owner.release();
+  reshape_context->need_free_subdiv = true;
+  return true;
 }
 
 bool multires_reshape_context_create_from_object(MultiresReshapeContext *reshape_context,
@@ -220,11 +226,13 @@ bool multires_reshape_context_create_from_object(MultiresReshapeContext *reshape
   reshape_context->base_corner_verts = base_mesh->corner_verts();
   reshape_context->base_corner_edges = base_mesh->corner_edges();
 
-  reshape_context->subdiv = multires_reshape_create_subdiv(depsgraph, object, mmd);
-  if (!reshape_context->subdiv) {
+  std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> subdiv_owner(
+      multires_reshape_create_subdiv(depsgraph, object, mmd), bke::subdiv::free);
+  if (!subdiv_owner) {
     return false;
   }
-  reshape_context->need_free_subdiv = true;
+  reshape_context->subdiv = subdiv_owner.get();
+  reshape_context->need_free_subdiv = false;
 
   reshape_context->reshape.level = multires_get_level(
       scene_eval, object, mmd, use_render_params, true);
@@ -240,7 +248,10 @@ bool multires_reshape_context_create_from_object(MultiresReshapeContext *reshape
 
   context_init_common(reshape_context);
 
-  return context_verify_or_free(reshape_context);
+  if (!context_verify_or_free(reshape_context)) { return false; }
+  reshape_context->subdiv = subdiv_owner.release();
+  reshape_context->need_free_subdiv = true;
+  return true;
 }
 
 bool multires_reshape_context_create_from_ccg(MultiresReshapeContext *reshape_context,
@@ -669,6 +680,9 @@ static void ensure_displacement_grids(Mesh *mesh, const int grid_level)
   const int num_grids = mesh->corners_num;
   MDisps *mdisps = static_cast<MDisps *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
+  if (!mdisps || MEM_allocN_len(mdisps) < size_t(num_grids) * sizeof(MDisps)) {
+    throw MultiresReshapeEvaluatorFailure{};
+  }
   for (int grid_index = 0; grid_index < num_grids; grid_index++) {
     ensure_displacement_grid(&mdisps[grid_index], grid_level);
   }
@@ -679,9 +693,15 @@ static void ensure_mask_grids(Mesh *mesh, const int level)
   GridPaintMask *grid_paint_masks = static_cast<GridPaintMask *>(
       CustomData_get_layer_for_write(&mesh->corner_data, CD_GRID_PAINT_MASK, mesh->corners_num));
   if (grid_paint_masks == nullptr) {
+    if (CustomData_has_layer(&mesh->corner_data, CD_GRID_PAINT_MASK)) {
+      throw MultiresReshapeEvaluatorFailure{};
+    }
     return;
   }
   const int num_grids = mesh->corners_num;
+  if (MEM_allocN_len(grid_paint_masks) < size_t(num_grids) * sizeof(GridPaintMask)) {
+    throw MultiresReshapeEvaluatorFailure{};
+  }
   const int grid_size = bke::subdiv::grid_size_from_level(level);
   const int grid_area = grid_size * grid_size;
   for (int grid_index = 0; grid_index < num_grids; grid_index++) {

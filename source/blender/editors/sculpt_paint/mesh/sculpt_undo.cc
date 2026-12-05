@@ -737,10 +737,11 @@ struct PositionUndoStorage : NonMovable {
     MutableSpan<std::unique_ptr<Node>> nodes = data->nodes_to_compress;
     const int nodes_num = nodes.size();
 
-    Array<Array<std::byte>> compressed_indices(nodes.size(), NoInitialization());
-    Array<Array<std::byte>> compressed_data(nodes.size(), NoInitialization());
-    Array<Array<std::byte>> compressed_layer_data(
-        data->sculpt_layer_undo ? nodes.size() : 0, NoInitialization());
+    /* A partially populated array must remain destructible if allocation
+     * throws. Default-constructed empty arrays cost no payload allocation. */
+    Array<Array<std::byte>> compressed_indices(nodes.size());
+    Array<Array<std::byte>> compressed_data(nodes.size());
+    Array<Array<std::byte>> compressed_layer_data(data->sculpt_layer_undo ? nodes.size() : 0);
     struct CompressLocalData {
       Vector<std::byte> filtered;
       Vector<std::byte> compressed;
@@ -755,13 +756,13 @@ struct PositionUndoStorage : NonMovable {
                                              nodes[i]->orig_position :
                                              nodes[i]->position;
           compression::filter_compress(indices, local_data.filtered, local_data.compressed);
-          new (&compressed_indices[i]) Array<std::byte>(local_data.compressed.as_span());
+          compressed_indices[i] = local_data.compressed.as_span();
           compression::filter_compress(positions, local_data.filtered, local_data.compressed);
-          new (&compressed_data[i]) Array<std::byte>(local_data.compressed.as_span());
+          compressed_data[i] = local_data.compressed.as_span();
           if (data->sculpt_layer_undo) {
             compression::filter_compress(
                 nodes[i]->sculpt_layer_disps.as_span(), local_data.filtered, local_data.compressed);
-            new (&compressed_layer_data[i]) Array<std::byte>(local_data.compressed.as_span());
+            compressed_layer_data[i] = local_data.compressed.as_span();
           }
           nodes[i].reset();
         }
@@ -772,10 +773,10 @@ struct PositionUndoStorage : NonMovable {
 
     size_t memory_size = 0;
     for (const int i : IndexRange(nodes_num)) {
-      memory_size += compressed_indices[i].as_span().size_in_bytes();
-      memory_size += compressed_data[i].as_span().size_in_bytes();
+      memory_size = undo_memory_add(memory_size, compressed_indices[i].as_span().size_in_bytes());
+      memory_size = undo_memory_add(memory_size, compressed_data[i].as_span().size_in_bytes());
       if (data->sculpt_layer_undo) {
-        memory_size += compressed_layer_data[i].as_span().size_in_bytes();
+        memory_size = undo_memory_add(memory_size, compressed_layer_data[i].as_span().size_in_bytes());
       }
     }
 
