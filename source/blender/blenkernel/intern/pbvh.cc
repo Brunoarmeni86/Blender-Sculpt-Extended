@@ -777,6 +777,8 @@ void Tree::tag_topology_changed(const IndexMask &node_mask)
 {
   journal_nodes(change_topology_, node_mask);
   if (!node_mask.is_empty()) {
+    partition_generation_ = multires_journal::allocate_lifetime_generation(
+        multires_journal::next_lifetime_generation);
     channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Topology));
   }
   if (this->draw_data) {

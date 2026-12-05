@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <limits>
 #include <vector>
 #include <cstdlib>
 
@@ -631,6 +632,10 @@ static bool foreach_topology_info(const bke::subdiv::ForeachContext *foreach_con
                             num_edges :
                             reshape_smooth_context->geometry.max_edges;
 
+  if (num_vertices < 0 || max_edges < 0 || num_faces < 0 ||
+      num_loops < 0 || int64_t(num_faces) * 4 != num_loops) {
+    return false;
+  }
   reshape_smooth_context->geometry.vertices.reinitialize(num_vertices);
 
   reshape_smooth_context->geometry.max_edges = max_edges;
@@ -827,8 +832,10 @@ static void store_edge(MultiresReshapeSmoothContext *reshape_smooth_context,
 {
   /* This is a bit overhead to use atomics in such a simple function called from many threads,
    * but this allows to save quite measurable amount of memory. */
-  const int edge_index = atomic_fetch_and_add_z(&reshape_smooth_context->geometry.num_edges, 1);
-  BLI_assert(edge_index < reshape_smooth_context->geometry.max_edges);
+  const size_t edge_index = atomic_fetch_and_add_z(&reshape_smooth_context->geometry.num_edges, 1);
+  if (edge_index >= size_t(reshape_smooth_context->geometry.max_edges)) {
+    return; /* Keep the count for the post-traversal rejection, never write out of bounds. */
+  }
 
   Edge *edge = &reshape_smooth_context->geometry.edges[edge_index];
   edge->v1 = subdiv_v1;
@@ -897,8 +904,12 @@ static void geometry_init_loose_information(MultiresReshapeSmoothContext *reshap
 
   const int resolution = get_reshape_level_resolution(reshape_context);
   const int num_subdiv_vertices_per_base_edge = resolution - 2;
-  reshape_smooth_context->geometry.max_edges = num_used_edges *
-                                               (num_subdiv_vertices_per_base_edge + 1);
+  const int64_t max_edges = int64_t(num_used_edges) *
+                            (num_subdiv_vertices_per_base_edge + 1);
+  if (max_edges > std::numeric_limits<int>::max()) {
+    throw MultiresReshapeEvaluatorFailure{};
+  }
+  reshape_smooth_context->geometry.max_edges = int(max_edges);
 }
 
 static void geometry_create(MultiresReshapeSmoothContext *reshape_smooth_context)
@@ -923,7 +934,9 @@ static void geometry_create(MultiresReshapeSmoothContext *reshape_smooth_context
 
   /* TODO(sergey): Tell the foreach() to ignore loose vertices. */
   if (!bke::subdiv::foreach_subdiv_geometry(
-          reshape_context->subdiv, &foreach_context, &mesh_settings, reshape_context->base_mesh)) {
+          reshape_context->subdiv, &foreach_context, &mesh_settings, reshape_context->base_mesh) ||
+      reshape_smooth_context->geometry.num_edges >
+          size_t(reshape_smooth_context->geometry.max_edges)) {
     throw MultiresReshapeEvaluatorFailure{};
   }
 }

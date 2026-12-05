@@ -1,0 +1,15 @@
+# AUDIT15-D1–D6 — bounded Undo, detached CCG Commit prototype, partition identity
+
+Parent 601c50a20c630b0153cf269c7e9b9565a8d566a5; C4/B2 CI 47538769168 PASS. Cumulative pre-build checkpoint.
+
+D1: bound concurrent Undo compression scratch vectors to 1–8 lanes chosen from largest input plus ZSTD bound and a 128 MiB scratch target. Include scratch reservation in pending Undo accounting; output format and per-node lossless compression unchanged. Single oversized node may exceed budget; vector capacity, Zstd workspace and concurrent independent steps are not fully budgeted. Benchmark throughput and RAM, including undo/redo recompression (unchanged). Existing compression error handling still requires separate audit.
+
+D2/D3: validate CCG shape/level before writable context acquisition. Add opt-in BLENDER_SCULPT_COMMIT_DETACHED_V01=1 full CCG reshape stage using eval mesh, same evaluator, then validate finite dense displacement and participating Mask; acquire targets before payload swaps, leave live hidden and clean Mask untouched. No in-place retry on stage failure. Equal-level detached path skips unused original snapshot. Windows commit headroom check for known buffers, not full OSD/Undo peak. External MDisps explicitly refused on this experimental path. BLENDER_SCULPT_COMMIT_REJECT_STAGED=1 tests failure after detached result. Catch only detached allocations and evaluator failures. Legacy in-place path remains default; no claim that live CCG Commit, layer/global transaction, mode exit, or external storage recovery is solved. Staging may cost more RAM than existing local writer; do not enable by default. Validate COW ownership, pointer refresh and caller assumptions about swapping payloads; do not adopt without exact native parity. Context cleanup scoped in both routes.
+
+D4: PBVH partition generation assigned on construction and topology tags, stable across ordinary position updates; Draw Transport requires current pointer and partition token. This detects tree reconstruction/replacement and tagged changes, not all uninstrumented in-place mutations; not a native lifetime lease.
+
+D5: avoid original snapshot at equal-level only in detached prototype (existing legacy opt-in retained). C3/A3 and C4/B2 unchanged; no broad legacy speed claims.
+
+D6: reject invalid reshape counts before allocation, protect sparse edge append in release mode, reject overflowed edge count after traversal, check crease edge multiplication in 64-bit. Does not reduce OSD internal patch count; topology/patch telemetry already exists. Full preflight of third-party index counts still open.
+
+Native gates: compile Windows CPU/GPU templates; run existing default legacy and detached A/B with equal/lower level, dirty/clean/finer Mask, sparse/legacy layers, failure injection, hashes before/after, undo/redo/save/reopen and mode exit L7. Compare runtime and peak commit; compare low-memory Undo scheduling and unbounded historical baseline. Detached is experimental; failure recovery must prove caller retains CCG dirty edits and no partial geometry/layer publication. No native build executed.

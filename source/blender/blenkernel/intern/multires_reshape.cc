@@ -334,7 +334,23 @@ struct MultiresFineMaskUpdate {
   }
 };
 
-bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg)
+static bool multires_reshape_ccg_input_valid(const int top, const Mesh &mesh, const SubdivCCG &ccg)
+{
+  if (!ccg.subdiv || ccg.level < 1 || top < ccg.level || top > 13 ||
+      ccg.grids_num <= 0 || ccg.grids_num != mesh.corners_num) {
+    return false;
+  }
+  const int side = bke::subdiv::grid_size_from_level(ccg.level);
+  const int64_t count = int64_t(ccg.grids_num) * side * side;
+  return ccg.grid_size == side && ccg.grid_area == side * side &&
+         count <= std::numeric_limits<int>::max() && ccg.positions.size() == count &&
+         (ccg.masks.is_empty() || ccg.masks.size() == count);
+}
+
+static bool multires_reshape_from_ccg_impl(const int tot_level,
+                                          Mesh *coarse_mesh,
+                                          SubdivCCG *subdiv_ccg,
+                                          const bool detached)
 {
   if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
     return false;
@@ -350,6 +366,7 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
     return false;
   }
 
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&reshape_context); });
   t15_trace.mark("create_context");
   multires_ensure_external_read(coarse_mesh, reshape_context.top.level);
   t15_trace.mark("external_read");
@@ -359,7 +376,6 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   t15_trace.mark("mask_preservation_check");
   MultiresFineMaskUpdate fine_masks;
   if (!fine_masks.prepare(reshape_context,*subdiv_ccg)) {
-    multires_reshape_context_free(&reshape_context);
     return false;
   }
   if (reshape_context.grid_paint_masks && !reshape_context.preserve_paint_mask) {
@@ -370,8 +386,8 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
    * Avoid their deep copy only under the opt-in policy. Lower-level reshape
    * retains the original detail-preserving path. */
   const char *skip_env = BLI_getenv("BLENDER_SCULPT_COMMIT_SKIP_ORIGINALS");
-  const bool skip_originals = skip_env != nullptr && skip_env[0] == '1' &&
-                              skip_env[1] == '\0' &&
+  const bool skip_originals = (detached ||
+                               (skip_env != nullptr && skip_env[0] == '1' && skip_env[1] == '\0')) &&
                               reshape_context.reshape.level == reshape_context.top.level;
   if (!skip_originals) {
     multires_reshape_store_original_grids(&reshape_context);
@@ -386,7 +402,6 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
       coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
   t15_trace.mark("ensure_grids");
   if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg)) {
-    multires_reshape_context_free(&reshape_context);
     return false;
   }
   t15_trace.mark("assign_ccg_coords");
@@ -396,9 +411,137 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   t15_trace.mark("object_to_tangent");
   fine_masks.publish(reshape_context,*subdiv_ccg);
   t15_trace.mark("fine_mask_publication");
-  multires_reshape_context_free(&reshape_context);
-  t15_trace.mark("free_context");
   return true;
+}
+
+/* Experimental detached full CCG commit. This is separate from the regional
+ * journal transaction and only publishes geometry and an existing dirty Mask
+ * after all staged computations and writable target acquisitions succeed. */
+static bool multires_reshape_ccg_detached(const int top, Mesh &mesh, SubdivCCG &ccg)
+try
+{
+  if (CustomData_external_test(&mesh.corner_data, CD_MDISPS)) {
+    return false; /* Do not silently redirect external storage ownership. */
+  }
+  const int side = bke::subdiv::grid_size_from_level(top);
+  const size_t area = size_t(side) * side;
+  const uint64_t count = uint64_t(mesh.corners_num) * area;
+  const auto *old = static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  const auto *old_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  const bool write_mask = ccg.dirty.masks && old_masks;
+  if (!old || MEM_allocN_len(old) < size_t(mesh.corners_num) * sizeof(MDisps) ||
+      (write_mask && MEM_allocN_len(old_masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask))) {
+    return false;
+  }
+  uint64_t old_bytes = 0, mask_bytes = 0;
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    const MDisps &grid = old[g];
+    if (grid.disps) {
+      if (grid.level < 1 || grid.level > top) { return false; }
+      const int stored = bke::subdiv::grid_size_from_level(grid.level);
+      if (grid.totdisp != stored * stored ||
+          MEM_allocN_len(grid.disps) < size_t(grid.totdisp) * sizeof(float[3])) {
+        return false;
+      }
+      old_bytes += uint64_t(grid.totdisp) * sizeof(float[3]);
+    }
+    if (write_mask && old_masks[g].data) {
+      const auto &mask = old_masks[g];
+      if (mask.level < 1 || mask.level > 13) { return false; }
+      const int stored = bke::subdiv::grid_size_from_level(mask.level);
+      if (MEM_allocN_len(mask.data) < size_t(stored) * stored * sizeof(float)) { return false; }
+      mask_bytes += uint64_t(stored) * stored * sizeof(float);
+    }
+  }
+  /* Lower bound only: full staged geometry, original snapshot for lower
+   * levels, and existing dirty mask payload. No claim about OSD peak. */
+  const uint64_t minimum = count * sizeof(float[3]) +
+                           (ccg.level < top ? old_bytes : 0) + mask_bytes;
+  uint64_t available = 0;
+  if (BLI_system_memory_commit_available_bytes(&available) && minimum > available) {
+    std::fprintf(stderr, "[RESHAPE_ADMISSION] refused known_min=%llu available=%llu\n",
+                 static_cast<unsigned long long>(minimum),
+                 static_cast<unsigned long long>(available));
+    return false;
+  }
+  Mesh *work = BKE_mesh_copy_for_eval(mesh);
+  if (!work) { return false; }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, work); });
+  if (!multires_reshape_from_ccg_impl(top, work, &ccg, true)) { return false; }
+  auto *staged = static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &work->corner_data, CD_MDISPS, mesh.corners_num));
+  auto *staged_masks = write_mask ? static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+      &work->corner_data, CD_GRID_PAINT_MASK, mesh.corners_num)) : nullptr;
+  if (!staged || MEM_allocN_len(staged) < size_t(mesh.corners_num) * sizeof(MDisps) ||
+      (write_mask && (!staged_masks ||
+       MEM_allocN_len(staged_masks) < size_t(mesh.corners_num) * sizeof(GridPaintMask)))) {
+    return false;
+  }
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    const MDisps &grid = staged[g];
+    if (!grid.disps || grid.level != top || grid.totdisp != int(area) ||
+        MEM_allocN_len(grid.disps) < area * sizeof(float[3])) { return false; }
+    for (int i = 0; i < grid.totdisp; ++i) {
+      if (!std::isfinite(grid.disps[i][0]) || !std::isfinite(grid.disps[i][1]) ||
+          !std::isfinite(grid.disps[i][2])) { return false; }
+    }
+    if (write_mask && old_masks[g].data &&
+        (!staged_masks[g].data || staged_masks[g].level < old_masks[g].level)) { return false; }
+    if (write_mask && staged_masks[g].data) {
+      const auto &mask = staged_masks[g];
+      if (mask.level < 1 || mask.level > 13) { return false; }
+      const int stored = bke::subdiv::grid_size_from_level(mask.level);
+      if (MEM_allocN_len(mask.data) < size_t(stored) * stored * sizeof(float)) { return false; }
+      for (int i = 0; i < stored * stored; ++i) {
+        if (!std::isfinite(mask.data[i]) || mask.data[i] < 0 || mask.data[i] > 1) { return false; }
+      }
+    }
+  }
+  const char *reject = BLI_getenv("BLENDER_SCULPT_COMMIT_REJECT_STAGED");
+  if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
+  mesh.runtime->multires_master_writes.before_displacement_write();
+  if (write_mask) { mesh.runtime->multires_master_writes.before_grid_mask_write(); }
+  auto *dest = static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &mesh.corner_data, CD_MDISPS, mesh.corners_num));
+  auto *dest_masks = write_mask ? static_cast<GridPaintMask *>(CustomData_get_layer_for_write(
+      &mesh.corner_data, CD_GRID_PAINT_MASK, mesh.corners_num)) : nullptr;
+  if (!dest || (write_mask && !dest_masks)) { return false; }
+  /* No allocation in this publication loop. Hidden bitmaps stay with the
+   * live owner; clean masks never obtain writable access. */
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    std::swap(dest[g].disps, staged[g].disps);
+    std::swap(dest[g].totdisp, staged[g].totdisp);
+    std::swap(dest[g].level, staged[g].level);
+    if (write_mask) { std::swap(dest_masks[g], staged_masks[g]); }
+  }
+  return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
+}
+catch (const MultiresReshapeEvaluatorFailure &)
+{
+  return false;
+}
+
+bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg)
+{
+  if (!coarse_mesh || !subdiv_ccg || multires_publication_recovery_required(*coarse_mesh) ||
+      !multires_reshape_ccg_input_valid(tot_level, *coarse_mesh, *subdiv_ccg)) {
+    return false;
+  }
+  const char *detached = BLI_getenv("BLENDER_SCULPT_COMMIT_DETACHED_V01");
+  if (detached && detached[0] == '1' && detached[1] == '\0') {
+    /* Failure is authoritative: do not retry an in-place writer. */
+    return multires_reshape_ccg_detached(tot_level, *coarse_mesh, *subdiv_ccg);
+  }
+  return multires_reshape_from_ccg_impl(tot_level, coarse_mesh, subdiv_ccg, false);
 }
 
 /** \} */

@@ -192,6 +192,34 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_detached_ccg_commit_and_partition_generation(self):
+        src=read("intern/multires_reshape.cc")
+        stage=src.split("static bool multires_reshape_ccg_detached(",1)[1].split(
+            "bool multiresModifier_reshapeFromCCG(",1)[0]
+        self.assertIn("BLI_system_memory_commit_available_bytes",stage)
+        self.assertIn("ccg.dirty.masks && old_masks",stage)
+        self.assertLess(stage.index("BLENDER_SCULPT_COMMIT_REJECT_STAGED"),stage.index("std::swap(dest[g].disps"))
+        self.assertIn("catch (const MultiresReshapeEvaluatorFailure &)",stage)
+        self.assertNotIn("std::swap(dest[g].hidden",stage)
+        public=src.split("bool multiresModifier_reshapeFromCCG(",1)[1]
+        self.assertIn("return multires_reshape_ccg_detached",public)
+        self.assertLess(public.index("multires_reshape_ccg_input_valid"),public.index("return multires_reshape_ccg_detached"))
+        pbvh=read("BKE_paint_bvh.hh")
+        self.assertIn("uint64_t partition_generation_",pbvh)
+        self.assertIn("partition_generation_ = multires_journal::allocate_lifetime_generation",
+                      read("intern/pbvh.cc"))
+        draw=Path("source/blender/editors/sculpt_paint/mesh/sculpt_draw_transport_v01.hh").read_text()
+        self.assertIn("partition_generation() != state.source_partition_generation",draw)
+
+    def test_undo_compression_has_bounded_scratch_lanes(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        body=src.split("struct PositionUndoStorage : NonMovable",1)[1].split("struct SculptUndoStep",1)[0]
+        self.assertIn("scratch_budget / scratch",body)
+        self.assertIn("reservation = undo_memory_add(reservation, scratch)",body)
+        self.assertIn("IndexRange(data->compression_lanes)",body)
+        self.assertIn("i += data->compression_lanes",body)
+        self.assertNotIn("EnumerableThreadSpecific<CompressLocalData>",body)
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
@@ -396,13 +424,13 @@ class Contract(unittest.TestCase):
     def test_fine_mask_independent_publication(self):
         src=read("intern/multires_reshape.cc")
         stage=src.split("struct MultiresFineMaskUpdate {",1)[1].split(
-            "bool multiresModifier_reshapeFromCCG(",1)[0]
+            "static bool multires_reshape_from_ccg_impl(",1)[0]
         self.assertIn("!has_finer || !ccg.dirty.masks",stage)
         self.assertIn("MEM_allocN_len(mask.data)",stage)
         self.assertIn("source.reinitialize(side*side)",stage)
         self.assertIn("delta.reinitialize(side*side)",stage)
         self.assertIn("apply_fine_mask_delta(",stage)
-        body=src.split("bool multiresModifier_reshapeFromCCG(",1)[1].split(
+        body=src.split("static bool multires_reshape_from_ccg_impl(",1)[1].split(
             "void multiresModifier_subdivide(",1)[0]
         self.assertLess(body.index("fine_masks.prepare("),body.index("multires_reshape_ensure_grids("))
         self.assertLess(body.index("multires_reshape_object_grids_to_tangent_displacement"),
@@ -433,7 +461,7 @@ class Contract(unittest.TestCase):
         self.assertLess(pointers.index("if (!reshape_context->preserve_paint_mask)"),
                         pointers.index("CD_GRID_PAINT_MASK"))
         reshape=read("intern/multires_reshape.cc").split(
-            "bool multiresModifier_reshapeFromCCG(",1)[1].split(
+            "static bool multires_reshape_from_ccg_impl(",1)[1].split(
             "void multiresModifier_subdivide(",1)[0]
         self.assertNotIn("preserve_paint_mask = false",reshape)
         self.assertNotIn("preserve_paint_mask =",reshape)

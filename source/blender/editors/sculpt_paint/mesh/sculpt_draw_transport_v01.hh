@@ -28,6 +28,7 @@ struct State {
   SubdivCCG *ccg = nullptr;
   const Object *source_object = nullptr;
   const bke::pbvh::Tree *source_pbvh = nullptr;
+  uint64_t source_partition_generation = 0;
   int source_grid_area = 0;
   bool mesh_backend = false;
   const Mesh *mesh_data = nullptr;
@@ -289,6 +290,8 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
   state.source_object = &ob;
   state.source_pbvh = bke::object::pbvh_get(ob);
   if (!state.source_pbvh) { return fail(state,"No source PBVH"); }
+  state.source_partition_generation = state.source_pbvh->partition_generation();
+  if (!state.source_partition_generation) { return fail(state,"No PBVH partition identity"); }
   if (!ss.subdiv_ccg) { return capture_mesh(state,ob,depsgraph); }
   if (!ss.cache || !ss.subdiv_ccg || ss.cache->radius <= 1e-8f) { return fail(state,"No active Multires imprint or zero radius"); }
   state.ccg = ss.subdiv_ccg;
@@ -1057,7 +1060,9 @@ inline bool move(State &state,bContext *C,ViewContext &vc,const wmEvent &event)
 {
   Object *ob = CTX_data_active_object(C);
   if (!ob || ob != state.source_object || !ob->runtime->sculpt_session ||
-      bke::object::pbvh_get(*ob) != state.source_pbvh) {
+      bke::object::pbvh_get(*ob) != state.source_pbvh ||
+      !state.source_pbvh ||
+      state.source_pbvh->partition_generation() != state.source_partition_generation) {
     return fail(state,"Object or PBVH changed during transport");
   }
   if (!state.mesh_backend) {

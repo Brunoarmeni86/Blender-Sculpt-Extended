@@ -586,6 +586,7 @@ struct PositionUndoStorage : NonMovable {
   /* Immutable storage overhead + atomic payload count. Workers never write StepData
    * or UndoStep. While pending, include retained nodes and output compress bounds. */
   size_t persistent_memory_size = 0;
+  int compression_lanes = 1;
   std::atomic<size_t> tracked_memory_size = 0;
 
   void account_recompressed_size(const size_t old_size, const size_t new_size)
@@ -635,17 +636,35 @@ struct PositionUndoStorage : NonMovable {
         size_t(nodes_to_compress.size()) * sizeof(Array<std::byte>) *
             (sculpt_layer_undo ? 3 : 2));
     size_t reservation = persistent_memory_size;
+    size_t largest_input = 0;
     for (const std::unique_ptr<Node> &node : nodes_to_compress) {
       reservation = undo_memory_add(reservation, node_size_in_bytes(*node));
       const Span<int> indices = multires_undo ? node->grids : node->vert_indices;
       const Span<float3> positions = !node->orig_position.is_empty() ?
                                          node->orig_position : node->position;
+      largest_input = std::max({largest_input, size_t(indices.size_in_bytes()),
+                                size_t(positions.size_in_bytes())});
       reservation = undo_memory_add(reservation, ZSTD_compressBound(indices.size_in_bytes()));
       reservation = undo_memory_add(reservation, ZSTD_compressBound(positions.size_in_bytes()));
       if (sculpt_layer_undo) {
+        largest_input = std::max(largest_input, size_t(node->sculpt_layer_disps.as_span().size_in_bytes()));
         reservation = undo_memory_add(
             reservation, ZSTD_compressBound(node->sculpt_layer_disps.as_span().size_in_bytes()));
       }
+    }
+    /* Bound concurrent filter/compression vectors, not the retained Undo
+     * payload. A single oversized node still needs one lane. */
+    const size_t scratch = undo_memory_add(largest_input, ZSTD_compressBound(largest_input));
+    constexpr size_t scratch_budget = 128 * 1024 * 1024;
+    const size_t budget_lanes = scratch ? std::max(size_t(1), scratch_budget / scratch) : 8;
+    compression_lanes = int(std::max(size_t(1), std::min({size_t(8), budget_lanes,
+                                                        size_t(nodes_to_compress.size())})));
+    for (int i = 0; i < compression_lanes; ++i) {
+      reservation = undo_memory_add(reservation, scratch);
+    }
+    if (std::getenv("BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE")) {
+      std::printf("[UNDO_COMPRESSION_ADMISSION] lanes=%d scratch_per_lane=%zu reservation=%zu\n",
+                  compression_lanes, scratch, reservation);
     }
     tracked_memory_size.store(reservation, std::memory_order_release);
 
@@ -696,10 +715,10 @@ struct PositionUndoStorage : NonMovable {
       Vector<std::byte> compressed;
     };
     threading::isolate_task([&]() {
-      threading::EnumerableThreadSpecific<CompressLocalData> all_tls;
-      threading::parallel_for(IndexRange(nodes_num), 1, [&](const IndexRange range) {
-        CompressLocalData &local_data = all_tls.local();
-        for (const int i : range) {
+      threading::parallel_for(IndexRange(data->compression_lanes), 1, [&](const IndexRange range) {
+        for (const int lane : range) {
+        CompressLocalData local_data;
+        for (int i = lane; i < nodes_num; i += data->compression_lanes) {
           const Span<int> indices = data->multires_undo ? nodes[i]->grids : nodes[i]->vert_indices;
           const Span<float3> positions = !nodes[i]->orig_position.is_empty() ?
                                              nodes[i]->orig_position :
@@ -714,6 +733,7 @@ struct PositionUndoStorage : NonMovable {
             new (&compressed_layer_data[i]) Array<std::byte>(local_data.compressed.as_span());
           }
           nodes[i].reset();
+        }
         }
       });
     });

@@ -29,6 +29,7 @@
 #include "BLI_vector.hh"
 #include "BLI_vector_set.hh"
 #include "BKE_multires_change_contract.hh"
+#include "BKE_multires_lifetime_witness.hh"
 
 namespace blender {
 
@@ -246,6 +247,8 @@ enum class ChangeType : int8_t {
 class Tree {
   friend Node;
   Type type_;
+  uint64_t partition_generation_ = multires_journal::allocate_lifetime_generation(
+      multires_journal::next_lifetime_generation);
 
   /** Memory backing for #Node::prim_indices. Without an inline buffer to make #Tree movable. */
   Array<int, 0> prim_indices_;
@@ -317,6 +320,7 @@ class Tree {
   template<typename NodeT> MutableSpan<NodeT> nodes();
 
   Type type() const;
+  uint64_t partition_generation() const { return partition_generation_; }
   Span<int> grid_to_node_index() const { return grid_to_node_; }
 
   /**
