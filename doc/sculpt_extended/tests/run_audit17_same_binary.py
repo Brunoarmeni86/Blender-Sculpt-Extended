@@ -203,6 +203,8 @@ def main():
     mode.add_argument("--graph-only",action="store_true",help="Graph A/B and plain ALL_VERIFY control")
     mode.add_argument("--mask-isolation",action="store_true",
                       help="Independent flag ablations plus graph controls on the same L4 fixture")
+    mode.add_argument("--mask-publish-sync",action="store_true",
+                      help="A10 native Mask Undo/Redo publication tag A/B; requires A10 executable")
     mode.add_argument("--compact-only",action="store_true",help="Repeat Legacy and Compact in fresh processes")
     mode.add_argument("--mask-refusal",action="store_true",
                       help="Observe two pre-swap Mask Undo refusals on an A7-or-later binary")
@@ -362,17 +364,22 @@ def main():
     # Single-factor ablations from the failing ALL_VERIFY configuration.
     # Disable the index and its verifier together as one functional unit.
     ablations={"ALL_WITHOUT_REUSE":(1,), "ALL_WITHOUT_NUMERIC":(2,),
-               "ALL_WITHOUT_BINDING":(3,), "ALL_WITHOUT_INDEX":(4,),
+               "ALL_WITHOUT_BINDING":(3,), "ALL_WITHOUT_INDEX":(4,5),
                "ALL_WITHOUT_INDEX_VERIFY":(5,)}
     routes=("ALL_VERIFY_CONTROL",)+(() if args.graph_only else ROUTES)+graph_routes
     if args.mask_isolation:
         routes=routes+tuple(ablations)
+    publish_routes={"ALL_VERIFY_PUBLISH_SYNC":"SYNC",
+                    "ALL_VERIFY_PUBLISH_GEOMETRY":"GEOMETRY"}
+    if args.mask_publish_sync:
+        # Keep the original assertion sequence and avoid extra graph reads/tags.
+        routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes)
     for route in routes:
         if sha(target)!=fixture_sha:
             raise RuntimeError("Factory fixture changed")
         d=out/route
         base_case="ALL_VERIFY" if (route=="ALL_VERIFY_CONTROL" or route in graph_routes or
-                                   route in ablations) else route
+                                   route in ablations or route in publish_routes) else route
         values=list(run11.CASES[base_case])
         for index in ablations.get(route,()):
             values[index]="0"
@@ -385,18 +392,39 @@ def main():
         if route in graph_routes:
             flags["AUDIT17_GRAPH_MASK_PROBE"]={"ALL_VERIFY_MESH_TAG":"MESH_TAG",
                 "ALL_VERIFY_OBJECT_TAG":"OBJECT_TAG","ALL_VERIFY_GRAPH_CONTROL":"CONTROL"}[route]
-        invoke(route,flags,"original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py",target)
+        if route in publish_routes:
+            flags["BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17"]=publish_routes[route]
+        invoke(route,flags,"original.py" if args.mask_publish_sync or
+               route=="ALL_VERIFY_CONTROL" else "mask.py",target)
         # Keep the original raw trace as evidence, including failed processes.
         log=(d/"stdout.log").read_text(encoding="utf-8",errors="replace")
-        markers=("AUDIT17_MASK_INPUT","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
+        markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_PUBLISH_SYNC","AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
         trace=[line for line in log.splitlines() if any(token in line for token in markers)]
         (d/"mask_input_timeline.txt").write_text("\n".join(trace)+"\n",encoding="utf-8")
         results[route]["mask_input_trace_rows"]=sum("[AUDIT17_MASK_INPUT]" in line for line in trace)
+        if args.mask_publish_sync:
+            rows=[line for line in trace if "[AUDIT17_MASK_PUBLISH_SYNC]" in line]
+            expected=publish_routes.get(route)
+            observed=bool(rows) and all("mode="+str(expected)+" " in line for line in rows)
+            evidence=(observed if expected else not rows)
+            results[route]["publication_probe"]={
+                "expected":expected,"rows":len(rows),"evidence":evidence}
         dump(out/"results.json",results)
+    if args.mask_publish_sync:
+        # A PASS without the intended native route is not valid evidence.
+        # The untagged ALL_VERIFY failure is an expected negative control.
+        checks={}
+        for route in routes:
+            row=results[route]
+            checks[route]={"native_hook_exercised":row["publication_probe"]["evidence"],
+                "extended_pass":row.get("exit")==0 and
+                    row.get("extended",{}).get("result")=="PASS_EXTENDED_LIVE"}
+        dump(out/"mask_publish_sync_validation.json",dict(
+            result="REVIEW_REQUIRED",routes=checks,production_authority=False))
     undo_routes=(("UNDO_ORIGINAL","0","0"),("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1"))
-    for route,post_push,operator_push in (() if args.graph_only or args.mask_isolation else undo_routes):
+    for route,post_push,operator_push in (() if args.graph_only or args.mask_isolation or args.mask_publish_sync else undo_routes):
         d=out/route
         invoke(route,dict(BSE_F2G_OUT=str(d),BSE_F2G_CASE="UNDO",
             BSE_F2G_MODE="CATMULL_CLARK",BSE_F2G_HEAD=binary_commit,BSE_F2G_BINARY_SHA=binary,
