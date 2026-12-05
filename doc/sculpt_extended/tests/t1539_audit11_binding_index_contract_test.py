@@ -150,6 +150,8 @@ class Contract(unittest.TestCase):
         self.assertIn("faceset_ensure_from_mesh(staged, mesh, target)",stage)
         self.assertNotIn("faceset_ensure_from_mesh(mmd,",stage)
         self.assertIn("faceset_subdivision_source(",stage)
+        self.assertIn("MEM_new_array<MultiresFaceSetGrid>",stage)
+        self.assertNotIn("MEM_new_array_zeroed<MultiresFaceSetGrid>",stage)
         self.assertIn("if (mmd.sculpt_face_set_level >= target)",stage)
         self.assertIn("if (!source.ids)",stage)
         publication=stage.split("void publish(",1)[1]

@@ -1462,7 +1462,9 @@ struct MultiresSubdivisionFaceSets {
         coordinate[i] = bke::multires_journal::faceset_subdivision_source(
             i, old_side, intermediate_side, new_side);
       }
-      staged.sculpt_face_set_grids = MEM_new_array_zeroed<MultiresFaceSetGrid>(
+      /* DNA descriptors have default member initializers. Construct them
+       * just like faceset_ensure_from_mesh and release with MEM_delete. */
+      staged.sculpt_face_set_grids = MEM_new_array<MultiresFaceSetGrid>(
           mesh.corners_num, "staged subdivision face sets");
       staged.sculpt_face_set_grids_num = mesh.corners_num;
       staged.sculpt_face_set_level = target;
