@@ -626,14 +626,10 @@ static void layerCopy_mdisps(const void *source, void *dest, const int count)
   MDisps *d = static_cast<MDisps *>(dest);
 
   for (int i = 0; i < count; i++) {
-    if (s[i].disps) {
-      d[i].disps = MEM_dupalloc(s[i].disps);
-      d[i].hidden = MEM_dupalloc(s[i].hidden);
-    }
-    else {
-      d[i].disps = nullptr;
-      d[i].hidden = nullptr;
-    }
+    /* Visibility is a separate payload. A grid can retain an explicit
+     * bitmap even when its displacement is absent or stored externally. */
+    d[i].disps = s[i].disps ? MEM_dupalloc(s[i].disps) : nullptr;
+    d[i].hidden = s[i].hidden ? MEM_dupalloc(s[i].hidden) : nullptr;
 
     /* still copy even if not in memory, displacement can be external */
     d[i].totdisp = s[i].totdisp;

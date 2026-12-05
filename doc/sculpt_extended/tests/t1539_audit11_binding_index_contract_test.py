@@ -83,4 +83,12 @@ class Contract(unittest.TestCase):
             self.assertIn(marker,adopt)
         destroy=ccg.split("SubdivCCG::~SubdivCCG()",1)[1].split("CCGKey BKE_subdiv_ccg_key",1)[0]
         self.assertLess(destroy.index("free(this->subdiv)"),destroy.index("BKE_id_free(nullptr, this->owned_l0_evaluation_cage)"))
+    def test_native_mdisps_copy_keeps_visibility_independent(self):
+        src=Path("source/blender/blenkernel/intern/customdata.cc").read_text()
+        body=src.split("static void layerCopy_mdisps(",1)[1].split("static void layerFree_mdisps(",1)[0]
+        self.assertIn("d[i].disps = s[i].disps ? MEM_dupalloc(s[i].disps) : nullptr;",body)
+        self.assertIn("d[i].hidden = s[i].hidden ? MEM_dupalloc(s[i].hidden) : nullptr;",body)
+        self.assertNotIn("if (s[i].disps)",body)
+        cmake=Path("source/blender/blenkernel/CMakeLists.txt").read_text()
+        self.assertIn("intern/multires_customdata_test.cc",cmake)
 if __name__ == "__main__": unittest.main()
