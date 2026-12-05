@@ -1118,7 +1118,10 @@ static bool multires_subdivide_compact_layers(Object *object,
   {
   MultiresSubdivisionPhaseTimer timer("classify_empty", "all", top_level, mesh->corners_num);
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    if (multires_compact_layer_is_empty(layer)) {
+    /* Empty-layer skipping is a separate numerical optimization. Keep the
+     * default Compact route aligned with Legacy until native parity passes. */
+    if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_COMPACT_EMPTY_EXPERIMENT") &&
+        multires_compact_layer_is_empty(layer)) {
       empty.push_back(&layer);
     }
   }
@@ -1142,7 +1145,7 @@ static bool multires_subdivide_compact_layers(Object *object,
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03") ? mesh->corners_num : 0,
         int8_t(1));
     Mesh *surface = multires_subdivide_layer_surface(
-        object, *mmd, &layer, top_level, mode, &coarse, regional_grids);
+        object, *mmd, &layer, top_level, mode, &coarse, regional_grids, true);
     if (!surface) {
       valid = false;
       break;
