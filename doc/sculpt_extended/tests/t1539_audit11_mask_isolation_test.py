@@ -133,6 +133,40 @@ class Contract(unittest.TestCase):
         self.assertIn('"mask_publish_sync_validation.json"',runner)
         self.assertIn('result="REVIEW_REQUIRED",routes=checks,production_authority=False',runner)
 
+    def test_a10_storage_lineage_and_phase_summary(self):
+        from run_audit17_same_binary import scalar_marker_probe, scalar_phase_summary
+        source=Path("doc/sculpt_extended/tests/t1539_audit11_native.py").read_text()
+        generated=scalar_marker_probe(source)
+        compile(generated,"scalar_markers.py","exec")
+        self.assertEqual(source.count("bpy.context.view_layer.update()"),
+                         generated.count("bpy.context.view_layer.update()"))
+        self.assertEqual(source.count("key().value=target"),generated.count("key().value=target"))
+        self.assertNotIn("AUDIT17_GRAPH_MASK_PROBE",generated)
+        summary=scalar_phase_summary([
+            "AUDIT17_SCALAR_SET_BEGIN 0",
+            "[AUDIT12_SHAPE_LIFETIME] phase=AFTER route=LOCAL generation=56",
+            "AUDIT17_SCALAR_SET_END 0",
+            "AUDIT17_SCALAR_UPDATE_BEGIN 0",
+            "[AUDIT12_GRAPH_RETIRE] site=MESH_DATA_UPDATE authority=0",
+            "[AUDIT17_MASK_COPY] src=0x1 dst=0x2 authority=0",
+            "AUDIT17_SCALAR_UPDATE_END 0",
+            "AUDIT17_SCALAR_SET_BEGIN 1"])
+        self.assertFalse(summary["authority"])
+        phases=summary["phases"]
+        self.assertTrue(phases["0:SET"]["complete"])
+        self.assertEqual(phases["0:UPDATE"]["events"]["AUDIT12_GRAPH_RETIRE"],1)
+        self.assertEqual(phases["0:UPDATE"]["events"]["AUDIT17_MASK_COPY"],1)
+        self.assertFalse(phases["1:SET"]["complete"])
+        self.assertNotIn("1:UPDATE",phases)
+        mesh=(ROOT / "blenkernel/intern/mesh.cc").read_text()
+        self.assertIn("[AUDIT17_MASK_COPY]",mesh)
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        flush=body(multires,"multires_flush_mask_brush_updates")
+        self.assertLess(flush.index("if (!ok) { return false; }"),
+                        flush.index("[AUDIT17_MASK_MASTER]"))
+        evaluator=(ROOT / "blenkernel/intern/subdiv_ccg_mask.cc").read_text()
+        self.assertIn("storage=%p",body(evaluator,"mask_input_trace_audit17"))
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
