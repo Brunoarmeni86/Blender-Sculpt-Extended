@@ -39,9 +39,13 @@ struct PolyCornerIndex {
 struct MultiresDisplacementData {
   Subdiv *subdiv = nullptr;
   int grid_size = 0;
+  int top_level = 0;
   /* Mesh is used to read external displacement. */
   const Mesh *mesh = nullptr;
+  /* Identity comparison only. Never dereference a retained modifier pointer
+   * to read scalar controls; its evaluated copy can be replaced by CoE. */
   const MultiresModifierData *mmd = nullptr;
+  MultiresTextureEvaluation texture;
   float4x4 texture_matrix = float4x4::identity();
   OffsetIndices<int> faces = {};
   const MDisps *mdisps = nullptr;
@@ -382,7 +386,7 @@ static void initialize(Displacement *displacement)
   MultiresDisplacementData &data = *static_cast<MultiresDisplacementData *>(
       displacement->user_data);
   if (!data.borrowed_native_shadow) {
-    multiresModifier_ensure_external_read(const_cast<Mesh *>(data.mesh), data.mmd);
+    multires_ensure_external_read(const_cast<Mesh *>(data.mesh), data.top_level);
     /* External loading may replace the layer storage after attachment.
      * Refresh the borrowed descriptor addresses before any sample read.
      * Native shadow grids belong to the caller and must never be rebound. */
@@ -429,9 +433,9 @@ static void eval_displacement(Displacement *displacement,
   /* Procedural texture displacement is deliberately evaluated after MDisps/layer seam
    * averaging. UV seams are allowed to be discontinuous, so averaging the texture
    * contribution across neighboring grids would smear valid UV discontinuities. */
-  if (data.mmd != nullptr && data.mesh != nullptr) {
+  if (data.texture.active && data.mesh != nullptr) {
     float tex_delta = multires_texture_displacement_sample(
-        *data.mesh, *data.subdiv, *data.mmd, ptex_face_index, u, v);
+        data.texture, *data.subdiv, ptex_face_index, u, v, &data.texture_matrix);
     if (tex_delta != 0.0f && data.masks != nullptr && displacement_grid != nullptr) {
       const ptrdiff_t grid_index = displacement_grid - data.mdisps;
       if (grid_index >= 0 && grid_index < data.mesh->corners_num) {
@@ -512,8 +516,10 @@ static void displacement_init_data(Displacement &displacement,
       displacement.user_data);
   data.subdiv = &subdiv;
   data.grid_size = grid_size_from_level(mmd.totlvl);
+  data.top_level = mmd.totlvl;
   data.mesh = &mesh;
   data.mmd = &mmd;
+  data.texture = multires_texture_evaluation(mesh, mmd);
   data.faces = mesh.faces();
   data.mdisps = static_cast<const MDisps *>(CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
   data.masks = static_cast<const GridPaintMask *>(
@@ -586,6 +592,8 @@ bool displacement_matches_native_publication(const Displacement *displacement,
   return data.subdiv == &subdiv && data.mesh == &mesh && data.mmd == &mmd &&
          !data.borrowed_native_shadow && data.sampled_layers.is_empty() &&
          data.grid_size == grid_size_from_level(mmd.totlvl) &&
+         data.top_level == mmd.totlvl &&
+         data.texture.matches(multires_texture_evaluation(mesh, mmd)) &&
          data.mdisps && data.mdisps == CustomData_get_layer(&mesh.corner_data, CD_MDISPS) &&
          data.masks == CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) &&
          data.faces.size() == mesh.faces_num;
@@ -609,6 +617,8 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
   if (!data.is_initialized || data.borrowed_native_shadow || data.subdiv != &subdiv ||
       data.mesh != &mesh || data.mmd != &mmd ||
       data.grid_size != grid_size_from_level(mmd.totlvl) ||
+      data.top_level != mmd.totlvl ||
+      !data.texture.matches(multires_texture_evaluation(mesh, mmd)) ||
       !data.mdisps || data.mdisps != CustomData_get_layer(&mesh.corner_data, CD_MDISPS) ||
       data.masks != CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) ||
       data.faces.data().data() != faces.data().data() ||

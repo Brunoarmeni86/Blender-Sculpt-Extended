@@ -91,4 +91,24 @@ class Contract(unittest.TestCase):
         self.assertNotIn("if (s[i].disps)",body)
         cmake=Path("source/blender/blenkernel/CMakeLists.txt").read_text()
         self.assertIn("intern/multires_customdata_test.cc",cmake)
+    def test_texture_binding_scalar_snapshot(self):
+        src=read("intern/subdiv_displacement_multires.cc")
+        init=src.split("static void initialize(",1)[1].split("static void eval_displacement(",1)[0]
+        self.assertIn("data.top_level",init)
+        self.assertNotIn("data.mmd",init)
+        sample=src.split("static void eval_displacement(",1)[1].split("static void free_displacement(",1)[0]
+        self.assertIn("data.texture.active",sample)
+        self.assertIn("data.texture, *data.subdiv",sample)
+        self.assertNotIn("data.mmd",sample)
+        self.assertIn("data.texture = multires_texture_evaluation(mesh, mmd)",src)
+        self.assertEqual(src.count("data.texture.matches(multires_texture_evaluation(mesh, mmd))"),2)
+        native=read("intern/multires.cc")
+        body=native.split("float multires_texture_displacement_sample(const MultiresTextureEvaluation",1)[1].split(
+            "float multires_texture_displacement_sample(const Mesh &mesh",1)[0]
+        self.assertNotIn("uv_map_names()",body)
+        self.assertIn("(texres.tin - binding.midlevel) * binding.strength",body)
+        self.assertIn("std::clamp(delta, -10000.0f, 10000.0f)",body)
+        wrapper=native.split("float multires_texture_displacement_sample(const Mesh &mesh",1)[1].split(
+            "/* MULTIRES MODIFIER */",1)[0]
+        self.assertIn("multires_texture_evaluation(mesh, mmd)",wrapper)
 if __name__ == "__main__": unittest.main()

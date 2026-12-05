@@ -28,6 +28,7 @@ struct Object;
 struct ReportList;
 struct Scene;
 struct SubdivCCG;
+struct Tex;
 namespace bke::subdiv {
 struct Settings;
 struct Subdiv;
@@ -92,6 +93,32 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd);
 /** Commit a new external path and invalidate resident displacement on admission. */
 bool multires_force_external_reload(Object *object, const char *filepath);
 
+/** Value snapshot for a single evaluation. Texture ID remains a graph-owned
+ * borrow; this is not a lifetime pin. UV channel is resolved once from the
+ * actual input mesh, rather than rebuilding the UV name list per sample.
+ * The evaluator must be rebound if any relevant input or texture changes. */
+struct MultiresTextureEvaluation {
+  Tex *texture = nullptr;
+  float strength = 0.0f;
+  float midlevel = 0.5f;
+  int mapping = 0;
+  int uv_channel = -1;
+  bool active = false;
+  bool matches(const MultiresTextureEvaluation &other) const
+  {
+    return texture == other.texture && strength == other.strength &&
+           midlevel == other.midlevel && mapping == other.mapping &&
+           uv_channel == other.uv_channel && active == other.active;
+  }
+};
+MultiresTextureEvaluation multires_texture_evaluation(const Mesh &mesh,
+                                                       const MultiresModifierData &mmd);
+float multires_texture_displacement_sample(const MultiresTextureEvaluation &binding,
+                                           bke::subdiv::Subdiv &subdiv,
+                                           int ptex_face_index,
+                                           float u,
+                                           float v,
+                                           const float4x4 *mapping_matrix = nullptr);
 /** Evaluate optional procedural texture displacement in Multires tangent-normal direction. */
 float multires_texture_displacement_sample(const Mesh &mesh,
                                            bke::subdiv::Subdiv &subdiv,

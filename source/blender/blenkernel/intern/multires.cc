@@ -116,44 +116,53 @@ float4x4 multires_texture_mapping_matrix(const MultiresModifierData &mmd,
   return float4x4::identity();
 }
 
-float multires_texture_displacement_sample(const Mesh &mesh,
+MultiresTextureEvaluation multires_texture_evaluation(const Mesh &mesh,
+                                                       const MultiresModifierData &mmd)
+{
+  MultiresTextureEvaluation binding;
+  binding.texture = mmd.sculpt_displacement_texture;
+  binding.strength = mmd.sculpt_displacement_strength;
+  binding.midlevel = mmd.sculpt_displacement_midlevel;
+  binding.mapping = mmd.sculpt_displacement_mapping;
+  binding.active = mmd.sculpt_displacement_enabled != 0 && binding.texture != nullptr &&
+                   binding.strength != 0.0f;
+  if (binding.active && binding.mapping == 0) {
+    const VectorSet<StringRefNull> uv_names = mesh.uv_map_names();
+    if (uv_names.is_empty()) {
+      binding.active = false;
+      return binding;
+    }
+    StringRefNull uv_name = mmd.sculpt_displacement_uv_layer[0] != '\0' ?
+                               StringRefNull(mmd.sculpt_displacement_uv_layer) :
+                               mesh.active_uv_map_name();
+    if (uv_name.is_empty()) {
+      uv_name = uv_names[0];
+    }
+    binding.uv_channel = uv_names.index_of(uv_name);
+    binding.active = binding.uv_channel >= 0;
+  }
+  return binding;
+}
+
+float multires_texture_displacement_sample(const MultiresTextureEvaluation &binding,
                                            bke::subdiv::Subdiv &subdiv,
-                                           const MultiresModifierData &mmd,
                                            const int ptex_face_index,
                                            const float u,
                                            const float v,
                                            const float4x4 *mapping_matrix)
 {
-  if (mmd.sculpt_displacement_enabled == 0 || mmd.sculpt_displacement_texture == nullptr ||
-      mmd.sculpt_displacement_strength == 0.0f)
-  {
+  if (!binding.active || !binding.texture || binding.strength == 0.0f ||
+      (binding.mapping == 0 && binding.uv_channel < 0)) {
     return 0.0f;
   }
-
   float3 tex_co;
-  if (mmd.sculpt_displacement_mapping == 0) {
-    const VectorSet<StringRefNull> uv_names = mesh.uv_map_names();
-    if (uv_names.is_empty()) {
-      return 0.0f;
-    }
-    StringRefNull uv_name = mmd.sculpt_displacement_uv_layer[0] != '\0' ?
-                                StringRefNull(mmd.sculpt_displacement_uv_layer) :
-                                mesh.active_uv_map_name();
-    if (uv_name.is_empty()) {
-      uv_name = uv_names[0];
-    }
-    const int uv_channel = uv_names.index_of(uv_name);
-    if (uv_channel < 0) {
-      return 0.0f;
-    }
-  
+  if (binding.mapping == 0) {
     float2 uv;
-    bke::subdiv::eval_face_varying(&subdiv, uv_channel, ptex_face_index, u, v, uv);
+    bke::subdiv::eval_face_varying(&subdiv, binding.uv_channel, ptex_face_index, u, v, uv);
     tex_co = float3(uv.x, uv.y, 0.0f);
   }
   else {
-    /* Sample the undisplaced limit surface so live and bake share a stable
-     * baseline, independent of the currently composed sculpt layers. */
+    /* Same undisplaced limit surface and mapping as the native bake path. */
     tex_co = bke::subdiv::eval_limit_point(&subdiv, ptex_face_index, u, v);
     const float4x4 *matrix = mapping_matrix ? mapping_matrix :
         bke::subdiv::displacement_multires_texture_matrix(subdiv);
@@ -162,10 +171,21 @@ float multires_texture_displacement_sample(const Mesh &mesh,
     }
   }
   TexResult texres{};
-  BKE_texture_get_value(mmd.sculpt_displacement_texture, tex_co, &texres, false);
-  const float delta = (texres.tin - mmd.sculpt_displacement_midlevel) *
-                      mmd.sculpt_displacement_strength;
+  BKE_texture_get_value(binding.texture, tex_co, &texres, false);
+  const float delta = (texres.tin - binding.midlevel) * binding.strength;
   return std::clamp(delta, -10000.0f, 10000.0f);
+}
+
+float multires_texture_displacement_sample(const Mesh &mesh,
+                                           bke::subdiv::Subdiv &subdiv,
+                                           const MultiresModifierData &mmd,
+                                           const int ptex_face_index,
+                                           const float u,
+                                           const float v,
+                                           const float4x4 *mapping_matrix)
+{
+  return multires_texture_displacement_sample(
+      multires_texture_evaluation(mesh, mmd), subdiv, ptex_face_index, u, v, mapping_matrix);
 }
 
 
