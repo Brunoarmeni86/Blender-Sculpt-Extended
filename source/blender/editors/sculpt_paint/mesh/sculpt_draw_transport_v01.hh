@@ -26,6 +26,9 @@ struct State {
   BVHTree *tree = nullptr;
   BVHTree *surface_tree = nullptr;
   SubdivCCG *ccg = nullptr;
+  const Object *source_object = nullptr;
+  const bke::pbvh::Tree *source_pbvh = nullptr;
+  int source_grid_area = 0;
   bool mesh_backend = false;
   const Mesh *mesh_data = nullptr;
   std::vector<std::array<float3,3>> mesh_surface;
@@ -255,6 +258,17 @@ inline bool fail(State &state, const char *reason)
                reason,static_cast<long long>(state.capture_samples),state.triangles.size());
   return false;
 }
+inline bool grid_binding_valid(const SubdivCCG &ccg)
+{
+  return ccg.grid_size > 1 && ccg.grid_area > 0 && ccg.grids_num > 0 &&
+         int64_t(ccg.grid_size) * ccg.grid_size == ccg.grid_area &&
+         int64_t(ccg.grids_num) * ccg.grid_area == ccg.positions.size() &&
+         ccg.positions.size() <= std::numeric_limits<int>::max() &&
+         ccg.normals.size() == ccg.positions.size() &&
+         (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size()) &&
+         (ccg.grid_hidden.is_empty() ||
+          (ccg.grid_hidden.size() == ccg.grids_num && ccg.grid_hidden.group_size() == ccg.grid_area));
+}
 inline bool capture_mesh(State &state, Object &ob, const Depsgraph &depsgraph);
 inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
 {
@@ -272,14 +286,22 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
   state.parallel = !(serial && serial[0] == '1');
   state.profile = profiling && profiling[0] == '1';
   SculptSession &ss = *ob.runtime->sculpt_session;
+  state.source_object = &ob;
+  state.source_pbvh = bke::object::pbvh_get(ob);
+  if (!state.source_pbvh) { return fail(state,"No source PBVH"); }
   if (!ss.subdiv_ccg) { return capture_mesh(state,ob,depsgraph); }
   if (!ss.cache || !ss.subdiv_ccg || ss.cache->radius <= 1e-8f) { return fail(state,"No active Multires imprint or zero radius"); }
   state.ccg = ss.subdiv_ccg;
+  if (state.source_pbvh->type() != bke::pbvh::Type::Grids || !grid_binding_valid(*state.ccg)) {
+    return fail(state,"Invalid source grid binding");
+  }
+  state.source_grid_area = state.ccg->grid_area;
   state.positions_num = state.ccg->positions.size();
   state.center = ss.cache->location;
   state.normal = math::normalize(ss.cache->sculpt_normal);
   if (!finite(state.normal) || math::length_squared(state.normal) < .5f) { return fail(state,"Invalid source normal"); }
   state.radius = ss.cache->radius;
+  if (!finite(state.center) || !std::isfinite(state.radius)) { return fail(state,"Invalid source frame"); }
   state.initial_brush_rotation = ss.cache->paint->runtime->brush_rotation;
   state.initial_mask_rotation = ss.cache->paint->runtime->brush_rotation_sec;
   const Span<bke::pbvh::GridsNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
@@ -296,6 +318,7 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
     if (!state.reference_path) { state.preview_nodes.push_back(int(&node-nodes.data())); }
     int base = 0;
     for (const int grid : node.grids()) {
+      if (grid < 0 || grid >= state.ccg->grids_num) { return fail(state,"Invalid source grid index"); }
       for (int j=0; j<area; j++) {
         const float3 delta = state.ccg->positions[grid*area+j]-original->positions[base+j];
         if (math::length_squared(delta)>0.0f) { state.source_deltas.push_back({grid*area+j,delta}); }
@@ -415,6 +438,7 @@ inline bool move_reference(State &state, bContext *C, ViewContext &vc, const wmE
   }
   const std::optional<CursorGeometryInfo> hit = cursor_geometry_info_update(C, mouse, false);
   if (!hit) { flush_update_step(vc, ob, UpdateType::Position); return true; }
+  if (!finite(hit->location)) { return fail(state,"Invalid destination position"); }
   const float3 normal = math::normalize(hit->normal);
   if (!finite(normal) || math::length_squared(normal) < .5f) { return fail(state,"Invalid destination normal"); }
   const float max_distance = std::max(state.radius*.25f, 1e-5f);
@@ -440,6 +464,10 @@ inline bool move_reference(State &state, bContext *C, ViewContext &vc, const wmE
         const int index = grid*area+j;
         if (!state.ccg->grid_hidden.is_empty() && state.ccg->grid_hidden[grid][j]) { continue; }
         const float3 p = state.ccg->positions[index];
+        if (!finite(p) || !finite(state.ccg->normals[index]) ||
+            (!state.ccg->masks.is_empty() && !std::isfinite(state.ccg->masks[index]))) {
+          invalid_delta = true; return;
+        }
         if (math::distance_squared(p,hit->location) > support*support ||
             math::dot(state.ccg->normals[index],normal) < .25f) { continue; }
         const float3 unrotated = rotate(rotate_axis(p-hit->location,normal,-state.angle), normal, state.normal);
@@ -758,6 +786,7 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
       profile_frame(state,times,restored,false,false);
       return true;
     }
+    if (!finite(hit->location)) { return fail(state,"Invalid destination position"); }
     state.cached_location=hit->location;
     state.cached_normal=math::normalize(hit->normal);
     /* Match the area normal used by the sculpt stroke. A single hit triangle's
@@ -853,7 +882,11 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
       state.region_nodes.push_back(i);
       for (const int grid:nodes[i].grids()) { state.region_grids.push_back(grid); }
     });
+    for (const int grid : state.region_grids) {
+      if (grid < 0 || grid >= state.ccg->grids_num) { return fail(state,"Invalid destination grid index"); }
+    }
     state.region_samples.resize(state.region_grids.size()*size_t(area));
+    std::atomic<bool> valid_region{true};
     const auto capture_region=[&](const IndexRange range) {
       for (const int64_t offset:range) {
         const int grid=state.region_grids[offset/area],local=int(offset%area),index=grid*area+local;
@@ -861,11 +894,18 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
         sample.index=index;sample.position=state.ccg->positions[index];sample.normal=state.ccg->normals[index];
         sample.mask_factor=state.ccg->masks.is_empty()?1.0f:std::clamp(1.0f-state.ccg->masks[index],0.0f,1.0f);
         sample.hidden=!state.ccg->grid_hidden.is_empty() && state.ccg->grid_hidden[grid][local];
+        if (!finite(sample.position) || !finite(sample.normal) ||
+            !std::isfinite(sample.mask_factor)) {
+          valid_region.store(false, std::memory_order_relaxed);
+        }
         state.region_samples[offset]=sample;
       }
     };
     if (state.parallel) { threading::parallel_for(IndexRange(state.region_samples.size()),4096,capture_region); }
     else { capture_region(IndexRange(state.region_samples.size())); }
+    if (!valid_region.load(std::memory_order_relaxed)) {
+      return fail(state,"Nonfinite destination region");
+    }
     if (state.surface_tree) { BLI_bvhtree_free(state.surface_tree); state.surface_tree=nullptr; }
     const int64_t triangle_count = int64_t(state.region_grids.size())*
                                    (state.ccg->grid_size-1)*(state.ccg->grid_size-1)*2;
@@ -1015,6 +1055,18 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
 }
 inline bool move(State &state,bContext *C,ViewContext &vc,const wmEvent &event)
 {
+  Object *ob = CTX_data_active_object(C);
+  if (!ob || ob != state.source_object || !ob->runtime->sculpt_session ||
+      bke::object::pbvh_get(*ob) != state.source_pbvh) {
+    return fail(state,"Object or PBVH changed during transport");
+  }
+  if (!state.mesh_backend) {
+    const auto *ccg = ob->runtime->sculpt_session->subdiv_ccg;
+    if (!ccg || ccg != state.ccg || ccg->grid_area != state.source_grid_area ||
+        ccg->positions.size() != state.positions_num || !grid_binding_valid(*ccg)) {
+      return fail(state,"Grid layout changed during transport");
+    }
+  }
   if (state.mesh_backend) { return move_mesh(state,C,vc,event); }
   if (state.reference_path) {
     const double start=BLI_time_now_seconds();

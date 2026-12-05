@@ -8,6 +8,10 @@
 #define OPENSUBDIV_EVAL_OUTPUT_H_
 
 #include <cstdlib>
+#include <memory>
+#include <new>
+#include <limits>
+#include <stdexcept>
 #include <type_traits>
 #include <opensubdiv/osd/cpuPatchTable.h>
 #include <opensubdiv/osd/cpuVertexBuffer.h>
@@ -210,12 +214,18 @@ class FaceVaryingVolatileEval {
   {
     using OpenSubdiv::Osd::convertToCompatibleStencilTable;
     num_coarse_face_varying_vertices_ = face_varying_stencils->GetNumControlVertices();
-    const int num_total_face_varying_vertices = face_varying_stencils->GetNumControlVertices() +
-                                                face_varying_stencils->GetNumStencils();
-    src_face_varying_data_ = EVAL_VERTEX_BUFFER::Create(
-        2, num_total_face_varying_vertices, device_context);
-    face_varying_stencils_ = convertToCompatibleStencilTable<STENCIL_TABLE>(face_varying_stencils,
-                                                                            device_context_);
+    const int64_t total = int64_t(num_coarse_face_varying_vertices_) +
+                          face_varying_stencils->GetNumStencils();
+    if (total < 0 || total > std::numeric_limits<int>::max()) {
+      throw std::length_error("OpenSubdiv face-varying vertex count");
+    }
+    std::unique_ptr<EVAL_VERTEX_BUFFER> data(EVAL_VERTEX_BUFFER::Create(
+        2, int(total), device_context));
+    std::unique_ptr<const STENCIL_TABLE> stencils(
+        convertToCompatibleStencilTable<STENCIL_TABLE>(face_varying_stencils, device_context_));
+    if (!data || !stencils) { throw std::bad_alloc(); }
+    src_face_varying_data_ = data.release();
+    face_varying_stencils_ = stencils.release();
   }
 
   ~FaceVaryingVolatileEval()
@@ -378,30 +388,46 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
         device_context_(device_context)
   {
     // Total number of vertices = coarse points + refined points + local points.
-    int num_total_vertices = vertex_stencils->GetNumControlVertices() +
-                             vertex_stencils->GetNumStencils();
     num_coarse_vertices_ = vertex_stencils->GetNumControlVertices();
+    const int64_t total = int64_t(num_coarse_vertices_) + vertex_stencils->GetNumStencils();
+    if (total < 0 || total > std::numeric_limits<int>::max()) {
+      throw std::length_error("OpenSubdiv evaluator vertex count");
+    }
     using OpenSubdiv::Osd::convertToCompatibleStencilTable;
-    src_data_ = SRC_VERTEX_BUFFER::Create(3, num_total_vertices, device_context_);
-    src_varying_data_ = SRC_VERTEX_BUFFER::Create(3, num_total_vertices, device_context_);
-    patch_table_ = PATCH_TABLE::Create(patch_table, device_context_);
-    vertex_stencils_ = convertToCompatibleStencilTable<STENCIL_TABLE>(vertex_stencils,
-                                                                      device_context_);
-    varying_stencils_ = convertToCompatibleStencilTable<STENCIL_TABLE>(varying_stencils,
-                                                                       device_context_);
+    /* A throwing constructor does not run this class's destructor. Keep
+     * completed backend objects locally owned until every channel succeeds. */
+    std::unique_ptr<SRC_VERTEX_BUFFER> data(SRC_VERTEX_BUFFER::Create(3, int(total), device_context_));
+    std::unique_ptr<SRC_VERTEX_BUFFER> varying(SRC_VERTEX_BUFFER::Create(3, int(total), device_context_));
+    std::unique_ptr<PATCH_TABLE> patches(PATCH_TABLE::Create(patch_table, device_context_));
+    std::unique_ptr<const STENCIL_TABLE> vertices(
+        convertToCompatibleStencilTable<STENCIL_TABLE>(vertex_stencils, device_context_));
+    std::unique_ptr<const STENCIL_TABLE> varying_tables(
+        convertToCompatibleStencilTable<STENCIL_TABLE>(varying_stencils, device_context_));
+    if (!data || !varying || !patches || !vertices || (varying_stencils && !varying_tables)) {
+      throw std::bad_alloc();
+    }
 
-    // Create evaluators for every face varying channel.
+    std::vector<std::unique_ptr<FaceVaryingEval>> channels;
+    channels.reserve(all_face_varying_stencils.size());
     face_varying_evaluators_.reserve(all_face_varying_stencils.size());
     int face_varying_channel = 0;
     for (const StencilTable *face_varying_stencils : all_face_varying_stencils) {
-      face_varying_evaluators_.push_back(new FaceVaryingEval(face_varying_channel,
-                                                             face_varying_stencils,
-                                                             face_varying_width,
-                                                             patch_table_,
-                                                             evaluator_cache_,
-                                                             device_context_));
+      channels.push_back(std::make_unique<FaceVaryingEval>(face_varying_channel,
+                                                           face_varying_stencils,
+                                                           face_varying_width,
+                                                           patches.get(),
+                                                           evaluator_cache_,
+                                                           device_context_));
       ++face_varying_channel;
     }
+    for (auto &channel : channels) {
+      face_varying_evaluators_.push_back(channel.release());
+    }
+    src_data_ = data.release();
+    src_varying_data_ = varying.release();
+    patch_table_ = patches.release();
+    vertex_stencils_ = vertices.release();
+    varying_stencils_ = varying_tables.release();
   }
 
   ~VolatileEvalOutput() override
@@ -422,14 +448,14 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
     // Optionally allocate additional data to be subdivided like vertex coordinates.
     if (settings->num_vertex_data != src_vertex_data_desc_.length) {
       exact_vertex_data_.invalidate();
-      delete src_vertex_data_;
+      std::unique_ptr<SRC_VERTEX_BUFFER> replacement;
       if (settings->num_vertex_data > 0) {
-        src_vertex_data_ = SRC_VERTEX_BUFFER::Create(
-            settings->num_vertex_data, src_data_->GetNumVertices(), device_context_);
+        replacement.reset(SRC_VERTEX_BUFFER::Create(
+            settings->num_vertex_data, src_data_->GetNumVertices(), device_context_));
+        if (!replacement) { throw std::bad_alloc(); }
       }
-      else {
-        src_vertex_data_ = NULL;
-      }
+      delete src_vertex_data_;
+      src_vertex_data_ = replacement.release();
       src_vertex_data_desc_ = BufferDescriptor(
           0, settings->num_vertex_data, settings->num_vertex_data);
     }

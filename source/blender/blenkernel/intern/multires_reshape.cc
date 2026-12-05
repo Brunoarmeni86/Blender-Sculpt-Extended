@@ -541,11 +541,29 @@ static bool multires_subdivide_move_original_v02(MultiresReshapeContext &context
   }
   /* Complete descriptor/mask allocations before transferring any ownership. */
   MDisps *original = MEM_dupalloc(context.mdisps);
-  GridPaintMask *masks = context.grid_paint_masks ? MEM_dupalloc(context.grid_paint_masks) : nullptr;
-  for (int grid = 0; masks && grid < context.num_grids; grid++) {
-    if (masks[grid].data) {
-      masks[grid].data = MEM_dupalloc(masks[grid].data);
+  GridPaintMask *masks = nullptr;
+  try {
+    if (context.grid_paint_masks) {
+      masks = MEM_new_array_zeroed<GridPaintMask>(context.num_grids, "subdivide original masks");
+      for (int grid = 0; grid < context.num_grids; grid++) {
+        const GridPaintMask &source = context.grid_paint_masks[grid];
+        masks[grid].level = source.level;
+        if (source.data) {
+          masks[grid].data = MEM_dupalloc(source.data);
+        }
+      }
     }
+  }
+  catch (...) {
+    /* original still borrows live displacements; only its directory is owned. */
+    MEM_SAFE_DELETE(original);
+    if (masks) {
+      for (int grid = 0; grid < context.num_grids; grid++) {
+        MEM_SAFE_DELETE(masks[grid].data);
+      }
+      MEM_delete(masks);
+    }
+    throw;
   }
   int64_t samples = 0;
   for (int grid = 0; grid < context.num_grids; grid++) {
@@ -1178,6 +1196,8 @@ static bool multires_subdivide_compact_layers(Object *object,
   bool valid = base != nullptr;
   const MDisps *base_grids = base ? static_cast<const MDisps *>(
       CustomData_get_layer(&base->corner_data, CD_MDISPS)) : nullptr;
+  valid = valid && base_grids &&
+          MEM_allocN_len(base_grids) >= size_t(mesh->corners_num) * sizeof(MDisps);
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
     if (!valid) {
       break;
@@ -1194,8 +1214,14 @@ static bool multires_subdivide_compact_layers(Object *object,
       valid = false;
       break;
     }
+    BLI_SCOPED_DEFER([&]() { if (surface) { BKE_id_free(nullptr, surface); } });
     MDisps *grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
         &surface->corner_data, CD_MDISPS, surface->corners_num));
+    if (!grids || surface->corners_num != mesh->corners_num ||
+        MEM_allocN_len(grids) < size_t(mesh->corners_num) * sizeof(MDisps)) {
+      valid = false;
+      break;
+    }
     const bool combined_v05 =
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05") &&
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_V01");
@@ -1206,7 +1232,9 @@ static bool multires_subdivide_compact_layers(Object *object,
         if (!regional_grids[g]) {
           if (!grids[g].disps || !base_grids[g].disps ||
               grids[g].level != top_level || base_grids[g].level != top_level ||
-              grids[g].totdisp != side * side || base_grids[g].totdisp != side * side)
+              grids[g].totdisp != side * side || base_grids[g].totdisp != side * side ||
+              MEM_allocN_len(grids[g].disps) < size_t(side) * side * sizeof(float[3]) ||
+              MEM_allocN_len(base_grids[g].disps) < size_t(side) * side * sizeof(float[3]))
           {
             valid = false;
             break;
@@ -1217,7 +1245,6 @@ static bool multires_subdivide_compact_layers(Object *object,
       }
     }
     if (!valid) {
-      BKE_id_free(nullptr, surface);
       break;
     }
     {
@@ -1245,6 +1272,7 @@ static bool multires_subdivide_compact_layers(Object *object,
     {
     MultiresSubdivisionPhaseTimer timer("free_surface_mesh", "layer", top_level, mesh->corners_num);
     BKE_id_free(nullptr, surface);
+    surface = nullptr;
     }
   }
   {
@@ -1936,8 +1964,15 @@ void multiresModifier_subdivide_to_level(Object *object,
     }
   }
 
-  Mesh *base = multires_subdivide_layer_surface(object, *mmd, nullptr, top_level, mode);
   std::vector<std::pair<MultiresSculptLayer *, Mesh *>> surfaces;
+  surfaces.reserve(mmd->sculpt_layers.count());
+  Mesh *base = multires_subdivide_layer_surface(object, *mmd, nullptr, top_level, mode);
+  BLI_SCOPED_DEFER([&]() {
+    if (base) { BKE_id_free(nullptr, base); }
+    for (const auto &entry : surfaces) {
+      if (entry.second) { BKE_id_free(nullptr, entry.second); }
+    }
+  });
   bool valid = base != nullptr;
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
     if (std::find(empty_layers.begin(), empty_layers.end(), &layer) != empty_layers.end()) {
@@ -1993,14 +2028,6 @@ void multiresModifier_subdivide_to_level(Object *object,
   else {
     BKE_modifier_set_error(object, &mmd->modifier,
                            "Sculpt Layer subdivision failed; original grids retained");
-  }
-  if (base) {
-    BKE_id_free(nullptr, base);
-  }
-  for (const auto &[layer, surface] : surfaces) {
-    if (surface) {
-      BKE_id_free(nullptr, surface);
-    }
   }
 }
 

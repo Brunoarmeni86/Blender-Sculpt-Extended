@@ -192,6 +192,34 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_draw_transport_binding_and_destination_guards(self):
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        src=(root/"sculpt_draw_transport_v01.hh").read_text()
+        mesh=(root/"sculpt_draw_transport_mesh_v01.hh").read_text()
+        move=src.split("inline bool move(State &state",1)[1]
+        self.assertLess(move.index("bke::object::pbvh_get(*ob) != state.source_pbvh"),
+                        move.index("move_mesh(state"))
+        self.assertIn("!grid_binding_valid(*ccg)",move)
+        self.assertLess(src.index("!valid_region.load"),src.index("BLI_bvhtree_new(int(triangle_count)"))
+        self.assertIn("!finite(sample.position + delta)",mesh)
+        self.assertIn("state.mesh_surface.size() >= size_t(std::numeric_limits<int>::max())",mesh)
+        self.assertIn("!finite(triangle[0])",mesh)
+
+    def test_subdivision_stage_ownership_and_backend_construction(self):
+        src=read("intern/multires_reshape.cc")
+        compact=src.split("static bool multires_subdivide_compact_layers(",1)[1].split(
+            "/* Validate actual allocated extents",1)[0]
+        self.assertLess(compact.index("if (!grids ||"),compact.index("if (!regional_grids.is_empty()"))
+        self.assertIn("MEM_allocN_len(base_grids[g].disps)",compact)
+        self.assertIn("if (surface) { BKE_id_free(nullptr, surface); }",compact)
+        legacy=src.split("void multiresModifier_subdivide_to_level(",1)[1]
+        self.assertLess(legacy.index("surfaces.reserve"),legacy.index("Mesh *base = multires_subdivide_layer_surface"))
+        self.assertIn("if (entry.second) { BKE_id_free(nullptr, entry.second); }",legacy)
+        backend=Path("intern/opensubdiv/internal/evaluator/eval_output.h").read_text()
+        self.assertIn("std::vector<std::unique_ptr<FaceVaryingEval>> channels",backend)
+        self.assertIn("throw std::length_error",backend)
+        self.assertIn("src_vertex_data_ = replacement.release()",backend)
+
     def test_draw_transport_rejects_nonfinite_before_grid_writes(self):
         src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_draw_transport_v01.hh").read_text()
         reference=src.split("inline bool move_reference(",1)[1].split("inline ",1)[0]

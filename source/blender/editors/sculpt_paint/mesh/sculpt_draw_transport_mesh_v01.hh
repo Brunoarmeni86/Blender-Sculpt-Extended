@@ -24,11 +24,15 @@ inline bool capture_mesh(State &state, Object &ob, const Depsgraph &depsgraph)
   state.mesh_backend=true;state.mesh_data=&mesh;state.positions_num=mesh.verts_num;
   state.center=ss.cache->location;state.normal=math::normalize(ss.cache->sculpt_normal);
   state.radius=ss.cache->radius;
+  if (!finite(state.center) || !std::isfinite(state.radius)) { return fail(state,"Invalid source frame"); }
   state.initial_brush_rotation=ss.cache->paint->runtime->brush_rotation;
   state.initial_mask_rotation=ss.cache->paint->runtime->brush_rotation_sec;
   if (!finite(state.normal) || math::length_squared(state.normal)<.5f) { return fail(state,"Invalid source normal"); }
   const Span<float3> positions=bke::pbvh::vert_positions_eval(depsgraph,ob);
   const Span<float3> normals=bke::pbvh::vert_normals_eval(depsgraph,ob);
+  if (positions.size() != mesh.verts_num || normals.size() != positions.size()) {
+    return fail(state,"Invalid evaluated mesh binding");
+  }
   Map<int,ReferenceSample> originals;
   Set<int> faces;
   const auto vert_faces=mesh.vert_to_face_map();
@@ -65,6 +69,9 @@ inline bool capture_mesh(State &state, Object &ob, const Depsgraph &depsgraph)
         tri.co[j]=original?original->position:positions[vertex];
         tri.normal[j]=original?original->normal:normals[vertex];
         tri.delta[j]=positions[vertex]-tri.co[j];
+        if (!finite(tri.co[j]) || !finite(tri.normal[j]) || !finite(tri.delta[j])) {
+          return fail(state,"Nonfinite source mesh triangle");
+        }
         changed|=math::length_squared(tri.delta[j])>1e-20f;
       }
       if (math::length_squared(math::cross(tri.co[1]-tri.co[0],tri.co[2]-tri.co[0]))<1e-24f) { continue; }
@@ -93,7 +100,12 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
     const PositionDeformData data(depsgraph,ob);
     Vector<int> vertices;Vector<float3> translations;
     vertices.reserve(state.preview_before.size());translations.reserve(state.preview_before.size());
-    for (const auto &sample:state.preview_before) {vertices.append(sample.index);translations.append(sample.position-data.eval[sample.index]);}
+    for (const auto &sample:state.preview_before) {
+      if (sample.index < 0 || sample.index >= data.eval.size()) { return fail(state,"Invalid restore vertex"); }
+      const float3 delta = sample.position-data.eval[sample.index];
+      if (!finite(delta) || !finite(sample.position)) { return fail(state,"Nonfinite mesh restoration"); }
+      vertices.append(sample.index);translations.append(delta);
+    }
     data.deform(translations,vertices);state.preview_before.clear();
     IndexMaskMemory memory;pbvh.tag_positions_changed(index_mask(state.preview_nodes,memory));
   }
@@ -106,15 +118,23 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
   if (state.strength_adjust) {state.imprint_strength=strength_from_mouse(state.strength_base,event_mouse.x,state.strength_mouse_start);}
   const auto hit=cursor_geometry_info_update(C,mouse,false);
   if (!hit) {flush_update_step(vc,ob,UpdateType::Position);return true;}
+  if (!finite(hit->location)) { return fail(state,"Invalid destination position"); }
   float3 normal=math::normalize(hit->normal);
   if (!finite(normal) || math::length_squared(normal)<.5f) {return fail(state,"Invalid target normal");}
   const Brush *brush=BKE_paint_brush_for_read(&sd.paint);
-  if (brush && brush->normal_radius_factor>0) {
+  if (brush && std::isfinite(brush->normal_radius_factor) && brush->normal_radius_factor>0) {
     const float nr=state.radius*brush->normal_radius_factor;
     IndexMaskMemory memory;const auto nodes=bke::pbvh::search_nodes(pbvh,memory,[&](const bke::pbvh::Node &node){return sphere_bounds(node.bounds(),hit->location,nr);});
     const float3 old=ss.cache->location,old_symm=ss.cache->location_symm;
     ss.cache->location=ss.cache->location_symm=hit->location;
-    const auto averaged=calc_area_normal(depsgraph,*brush,ob,nodes);
+    std::optional<float3> averaged;
+    try {
+      averaged=calc_area_normal(depsgraph,*brush,ob,nodes);
+    }
+    catch (...) {
+      ss.cache->location=old;ss.cache->location_symm=old_symm;
+      throw;
+    }
     ss.cache->location=old;ss.cache->location_symm=old_symm;
     if (averaged && finite(*averaged) && math::length_squared(*averaged)>.5f && math::dot(*averaged,normal)>.25f) {normal=math::normalize(*averaged);}
   }
@@ -127,6 +147,9 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
   undo::push_nodes(depsgraph,ob,candidates,undo::Type::Position);
   const PositionDeformData data(depsgraph,ob);
   const auto normals=bke::pbvh::vert_normals_eval(depsgraph,ob);
+  if (data.eval.size() != mesh.verts_num || normals.size() != data.eval.size()) {
+    return fail(state,"Invalid evaluated destination mesh");
+  }
   const MeshAttributeData attributes(mesh);
   const auto nodes=pbvh.nodes<bke::pbvh::MeshNode>();
   Set<int> target_faces;const auto vert_faces=mesh.vert_to_face_map();
@@ -141,9 +164,19 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
       for (int face:vert_faces[vertex]) {target_faces.add(face);}
     }
   });
+  for (const auto &sample : state.region_samples) {
+    if (!finite(sample.position) || !finite(sample.normal) || !std::isfinite(sample.mask_factor)) {
+      return fail(state,"Nonfinite destination mesh region");
+    }
+  }
   state.mesh_surface.clear();const auto cv=mesh.corner_verts();const auto tris=mesh.corner_tris();
   for (int face:target_faces) {for (int ti:bke::mesh::face_triangles_range(mesh.faces(),face)) {
-    state.mesh_surface.push_back({data.eval[cv[tris[ti].x]],data.eval[cv[tris[ti].y]],data.eval[cv[tris[ti].z]]});
+    const std::array<float3,3> triangle{data.eval[cv[tris[ti].x]],data.eval[cv[tris[ti].y]],data.eval[cv[tris[ti].z]]};
+    if (!finite(triangle[0]) || !finite(triangle[1]) || !finite(triangle[2]) ||
+        state.mesh_surface.size() >= size_t(std::numeric_limits<int>::max())) {
+      return fail(state,"Invalid destination mesh triangle");
+    }
+    state.mesh_surface.push_back(triangle);
   }}
   if (state.surface_tree) {BLI_bvhtree_free(state.surface_tree);state.surface_tree=nullptr;}
   if (!state.mesh_surface.empty()) {
@@ -170,7 +203,7 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
         if (occluder.index>=0) {delta=float3(0);}
       }
     }
-    if (!finite(delta)) {return fail(state,"Nonfinite transported mesh delta");}
+    if (!finite(delta) || !finite(sample.position + delta)) {return fail(state,"Nonfinite transported mesh delta");}
     if (!effective_delta(delta)) {continue;}
     vertices.append(sample.index);translations.append(delta);state.preview_before.push_back({sample.index,sample.position});
   }
