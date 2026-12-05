@@ -1345,6 +1345,25 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
   return result;
 }
 
+bool BKE_subdiv_ccg_adopt_modifier_input(Mesh &result, Mesh &temporary_input)
+{
+  if (&result == &temporary_input || !result.runtime || !temporary_input.runtime ||
+      temporary_input.runtime->subdiv_ccg) {
+    return false;
+  }
+  SubdivCCG *ccg = result.runtime->subdiv_ccg.get();
+  if (!ccg || !ccg->subdiv || ccg->owned_l0_evaluation_cage ||
+      !bke::subdiv::displacement_borrows_multires_mesh(*ccg->subdiv, temporary_input)) {
+    return false;
+  }
+  ccg->owned_l0_evaluation_cage = &temporary_input;
+  if (bke::multires_journal::native_lifetime_probe_enabled()) {
+    std::printf("[AUDIT12_CCG_CAGE] action=ADOPT_MODIFIER_INPUT authority=0\n");
+    std::fflush(stdout);
+  }
+  return true;
+}
+
 SubdivCCG::~SubdivCCG()
 {
   if (bke::multires_journal::native_lifetime_probe_enabled()) {

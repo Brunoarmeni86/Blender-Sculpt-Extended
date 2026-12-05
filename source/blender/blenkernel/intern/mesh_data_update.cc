@@ -45,6 +45,7 @@
 #include "BKE_paint.hh"
 
 #include "BKE_shrinkwrap.hh"
+#include "BKE_subdiv_ccg.hh"
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_query.hh"
 
@@ -558,7 +559,14 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
         /* if the modifier returned a new mesh, release the old one */
         if (mesh != mesh_next) {
           BLI_assert(mesh != &mesh_input);
-          BKE_id_free(nullptr, mesh);
+          /* A CCG displacement evaluator may still borrow the actual
+           * temporary modifier input (Shape Keys, deform stack, CustomData).
+           * Transfer that existing allocation rather than copy its payload
+           * or leave the evaluator pointing at freed Mesh storage. */
+          if (mesh != &mesh_input &&
+              !BKE_subdiv_ccg_adopt_modifier_input(*mesh_next, *mesh)) {
+            BKE_id_free(nullptr, mesh);
+          }
         }
         mesh = mesh_next;
       }

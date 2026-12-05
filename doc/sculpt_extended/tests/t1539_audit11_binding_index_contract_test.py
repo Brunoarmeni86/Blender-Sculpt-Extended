@@ -68,4 +68,19 @@ class Contract(unittest.TestCase):
         body=src.split("static void restore_mask_master(",1)[1].split("static void restore_mask_mesh(",1)[0]
         self.assertLess(body.index("resample_mask_undo_original("),body.index("MEM_SAFE_DELETE(grid.data)"))
         self.assertLess(body.index("grid.data = promoted"),body.index("std::swap(grid.data[j]"))
+    def test_modifier_input_cage_ownership(self):
+        base=Path("source/blender/blenkernel/intern")
+        pipeline=(base/"mesh_data_update.cc").read_text()
+        branch=pipeline.split("Mesh *mesh_next = modifier_modify_mesh_and_geometry_set",1)[1]
+        branch=branch.split("/* create an orco mesh in parallel */",1)[0]
+        self.assertIn("mesh != &mesh_input &&",branch)
+        self.assertLess(branch.index("!BKE_subdiv_ccg_adopt_modifier_input"),branch.index("BKE_id_free(nullptr, mesh)"))
+        ccg=(base/"subdiv_ccg.cc").read_text()
+        adopt=ccg.split("bool BKE_subdiv_ccg_adopt_modifier_input(",1)[1].split("SubdivCCG::~SubdivCCG()",1)[0]
+        for marker in ("&result == &temporary_input","temporary_input.runtime->subdiv_ccg",
+                       "ccg->owned_l0_evaluation_cage ||","displacement_borrows_multires_mesh",
+                       "ccg->owned_l0_evaluation_cage = &temporary_input"):
+            self.assertIn(marker,adopt)
+        destroy=ccg.split("SubdivCCG::~SubdivCCG()",1)[1].split("CCGKey BKE_subdiv_ccg_key",1)[0]
+        self.assertLess(destroy.index("free(this->subdiv)"),destroy.index("BKE_id_free(nullptr, this->owned_l0_evaluation_cage)"))
 if __name__ == "__main__": unittest.main()

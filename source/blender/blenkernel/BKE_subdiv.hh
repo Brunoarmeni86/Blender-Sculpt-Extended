@@ -317,6 +317,10 @@ const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv);
 
 void displacement_detach(Subdiv *subdiv);
 
+/** Identity-only query at an existing live-owner boundary. Does not read
+ * borrowed payloads or grant a lease. */
+bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh);
+
 /* T153.8: prepare an independent native-base evaluator without detaching
  * the working one. Caller owns the returned object and the quiescent
  * Subdiv/mesh lifetime; neither helper changes the active binding. */

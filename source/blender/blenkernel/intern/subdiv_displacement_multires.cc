@@ -562,6 +562,17 @@ void displacement_attach_from_multires(Subdiv *subdiv,
   subdiv->displacement_evaluator = displacement;
 }
 
+bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)
+{
+  const Displacement *displacement = subdiv.displacement_evaluator;
+  if (!displacement || displacement->eval_displacement != eval_displacement ||
+      !displacement->user_data) {
+    return false;
+  }
+  const auto &data = *static_cast<const MultiresDisplacementData *>(displacement->user_data);
+  return data.subdiv == &subdiv && data.mesh == &mesh && !data.borrowed_native_shadow;
+}
+
 bool displacement_matches_native_publication(const Displacement *displacement,
                                               const Subdiv &subdiv,
                                               const Mesh &mesh,

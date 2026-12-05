@@ -142,9 +142,10 @@ struct SubdivCCG : NonCopyable {
    * displacement attached to the surface.
    */
   bke::subdiv::Subdiv *subdiv = nullptr;
-  /** Optional private L0 layer evaluation cage. The modifier transfers an
-   * already allocated localized Mesh, never the persistent Mesh or result.
-   * Keep it alive until after the CPU displacement evaluator is destroyed. */
+  /** Owned localized evaluation cage, originally used for private L0
+   * layer composition. Also accepts the temporary input of the regular
+   * modifier pipeline when the displacement evaluator borrows it.
+   * Never the persistent Mesh or CCG carrier. Destroy after Subdiv. */
   Mesh *owned_l0_evaluation_cage = nullptr;
   /**
    * A level at which geometry was subdivided. This is what defines grid
@@ -362,6 +363,12 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(bke::subdiv::Subdiv &subdiv,
 Mesh *BKE_subdiv_to_ccg_mesh(bke::subdiv::Subdiv &subdiv,
                              const SubdivToCCGSettings &settings,
                              const Mesh &coarse_mesh);
+
+/** Transfer the caller-owned temporary modifier input, if the returned CCG
+ * actually borrows it. Caller must hold both live Mesh objects and must
+ * release its ownership only on true. Does not accept original/shared input,
+ * nested CCGs or replace an already owned private cage. */
+bool BKE_subdiv_ccg_adopt_modifier_input(Mesh &result, Mesh &temporary_input);
 
 /** Create a key for accessing grid elements at a given level. */
 CCGKey BKE_subdiv_ccg_key(const SubdivCCG &subdiv_ccg, int level);
