@@ -26,8 +26,12 @@ New-Item -ItemType Directory -Path $campaign | Out-Null
 $exe = Join-Path $install 'blender.exe'
 $probeArgs = @('--source', $source, '--blender', $exe, '--commit', $ExpectedCommit, '--root', $campaign, '--full', '--fixture', $fixturePath, '--timeout', $TimeoutSeconds)
 if ($TagAB) { $probeArgs += '--tag-ab' }
+# F2G probes run independently first; preserve their evidence even if AUDIT11 fails.
+& $Python (Join-Path $tests 'run_t1539_audit14_f2g.py') --source $source --blender $exe --commit $ExpectedCommit --root $campaign --timeout $TimeoutSeconds
+$f2gCode = $LASTEXITCODE
 & $Python (Join-Path $tests 'run_t1539_audit11.py') @probeArgs
 $code = $LASTEXITCODE
+Write-Host "AUDIT14 F2G status: $f2gCode"
 Write-Host "AUDIT11 COMPLETE REPORT: $campaign"
 Write-Host "AUDIT11 INSTALL: $install"
-if ($code -ne 0) { throw "AUDIT11 matrix requires review ($code); preserve reports" }
+if ($code -ne 0 -or $f2gCode -ne 0) { throw "Native matrix requires review (AUDIT11=$code F2G=$f2gCode); preserve reports" }

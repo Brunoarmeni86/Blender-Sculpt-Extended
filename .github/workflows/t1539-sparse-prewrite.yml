@@ -150,6 +150,8 @@ jobs:
           python doc/sculpt_extended/tests/validate_t1534_t1537_fix02.py --self-test
           python -m py_compile doc/sculpt_extended/tests/v17_dense_mask_probe.py doc/sculpt_extended/tests/t1539_audit11_native.py doc/sculpt_extended/tests/run_t1539_audit11.py
           python doc/sculpt_extended/tests/run_t1539_audit11.py --self-test
+          python -m py_compile doc/sculpt_extended/tests/t1539_audit14_f2g_native.py doc/sculpt_extended/tests/run_t1539_audit14_f2g.py
+          python doc/sculpt_extended/tests/run_t1539_audit14_f2g.py --self-test
       - name: Parse consolidated native launcher
         shell: pwsh
         run: |

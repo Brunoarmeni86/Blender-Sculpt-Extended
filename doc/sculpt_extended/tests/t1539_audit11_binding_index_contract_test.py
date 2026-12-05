@@ -145,7 +145,7 @@ class Contract(unittest.TestCase):
     def test_subdivision_faceset_preflight(self):
         src=read("intern/multires_reshape.cc")
         stage=src.split("struct MultiresSubdivisionFaceSets {",1)[1].split(
-            "void multiresModifier_subdivide_to_level(",1)[0]
+            "/* L0 Sculpt Layers need only",1)[0]
         self.assertIn("faceset_master_valid(mmd, mesh.corners_num)",stage)
         self.assertIn("faceset_ensure_from_mesh(staged, mesh, target)",stage)
         self.assertNotIn("faceset_ensure_from_mesh(mmd,",stage)
