@@ -2910,7 +2910,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     }
     Array<bool> modified_grids(ccg.grids_num, false);
     for (const auto &stage : grid.staged) {
-      modified_grids.fill_indices(stage.grids.as_span(), true);
+      modified_grids.as_mutable_span().fill_indices(stage.grids.as_span(), true);
     }
     IndexMaskMemory memory;
     const IndexMask all_nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);

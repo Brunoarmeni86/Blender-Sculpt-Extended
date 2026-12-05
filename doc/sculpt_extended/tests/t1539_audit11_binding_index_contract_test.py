@@ -192,6 +192,11 @@ class Contract(unittest.TestCase):
         self.assertIn("std::equal(ids.begin(), ids.end(), mmd.sculpt_corner_ids)",prepare)
         self.assertLess(prepare.index("!valid_writer(ids)"),prepare.index("ids.span[corner] ="))
         self.assertIn("corner_storage_binding_set(staged, ids.span)",prepare)
+    def test_audit17_paired_modified_grid_array_uses_span_api(self):
+        undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        self.assertIn("modified_grids.as_mutable_span().fill_indices(stage.grids.as_span(), true)",undo)
+        self.assertNotIn("modified_grids.fill_indices(stage.grids.as_span(), true)",undo)
+
     def test_audit16_bounded_mesh_layer_and_ready_commit(self):
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         helper=undo.split("static bool prepare_undo_nodes_bounded(",1)[1].split(
