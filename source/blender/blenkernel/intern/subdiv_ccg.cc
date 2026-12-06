@@ -282,6 +282,8 @@ struct LimitBuildS08 {
   std::shared_ptr<const LimitSampleCacheS08> source;
   std::shared_ptr<LimitSampleCacheS08> destination;
   std::atomic<int64_t> reused{0}, captured{0}, nonfinite{0};
+  std::atomic<int64_t> checked{0}, mismatched{0};
+  bool verify_hits = false;
 };
 
 static int64_t limit_sample_index_s08(const LimitSampleCacheS08 &cache,
@@ -840,6 +842,7 @@ static void subdiv_ccg_eval_prepared_batch(
       scratch.dPdu[dst] = scratch.dPdu[i];
       scratch.dPdv[dst] = scratch.dPdv[i];
     }
+    int64_t checked = 0, mismatched = 0;
     for (const int i : IndexRange(points_num)) {
       const int64_t index = limit_sample_index_s08(*source, subdiv_ccg, element_at(i));
       if (index >= 0) {
@@ -847,8 +850,27 @@ static void subdiv_ccg_eval_prepared_batch(
         scratch.positions[i] = sample.p;
         scratch.dPdu[i] = sample.du;
         scratch.dPdv[i] = sample.dv;
+        /* Independent raw query, not eval_final_point (which repairs
+         * derivatives and adds displacement). Sample the first eight hits
+         * in each batch, before the usual derivative repair. */
+        if (limit_build->verify_hits && checked < 8) {
+          LimitSampleS08 fresh;
+          subdiv.evaluator->eval_output->evaluatePatchesLimit(
+              &scratch.patch_coords[i], 1, fresh.p, fresh.du, fresh.dv);
+          ++checked;
+          if (std::memcmp(&sample.p, &fresh.p, sizeof(float3)) ||
+              std::memcmp(&sample.du, &fresh.du, sizeof(float3)) ||
+              std::memcmp(&sample.dv, &fresh.dv, sizeof(float3))) {
+            ++mismatched;
+            scratch.positions[i] = fresh.p;
+            scratch.dPdu[i] = fresh.du;
+            scratch.dPdv[i] = fresh.dv;
+          }
+        }
       }
     }
+    limit_build->checked.fetch_add(checked, std::memory_order_relaxed);
+    limit_build->mismatched.fetch_add(mismatched, std::memory_order_relaxed);
     limit_build->reused.fetch_add(points_num - misses, std::memory_order_relaxed);
   }
   if (limit_build && limit_build->destination &&
@@ -1792,6 +1814,8 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                          subdiv_ccg->positions.size() <= std::numeric_limits<int>::max();
     auto prior = std::move(subdiv.limit_samples_s08);
     if (enabled) {
+      const char *verify_env = std::getenv("BLENDER_SUBDIV_LIMIT_VERIFY_S08");
+      limit_build.verify_hits = verify_env && std::strcmp(verify_env, "1") == 0;
       try {
         const auto positions = coarse_mesh.vert_positions();
         const auto corners = coarse_mesh.corner_verts();
@@ -1849,6 +1873,20 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
     if (enabled) {
       const int64_t captured = limit_build.captured.load(std::memory_order_relaxed);
       const int64_t reused = limit_build.reused.load(std::memory_order_relaxed);
+      const int64_t checked = limit_build.checked.load(std::memory_order_relaxed);
+      const int64_t mismatched = limit_build.mismatched.load(std::memory_order_relaxed);
+      if (mismatched) {
+        /* Do not publish a diagnostic candidate with any suspect hit:
+         * restore the entire CCG through the existing uncached path. */
+        limit_build.destination.reset();
+        if (!subdiv_ccg_evaluate_existing_impl(*subdiv_ccg, subdiv, mask_evaluator, true, nullptr)) {
+          stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
+          return nullptr;
+        }
+      }
+      bke::sculpt_cold_v01::event("CCG_LIMIT_VERIFY_S08",
+          "level=%d checked=%lld mismatched=%lld",
+          subdiv_ccg->level, static_cast<long long>(checked), static_cast<long long>(mismatched));
       const bool complete = limit_build.destination &&
                             captured == limit_build.destination->samples.size() &&
                             limit_build.nonfinite.load(std::memory_order_relaxed) == 0;
