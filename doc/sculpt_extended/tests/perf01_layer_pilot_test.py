@@ -96,5 +96,34 @@ class PilotTests(unittest.TestCase):
                          "NOT_EXERCISED")
 
 
+    def test_layer_observation_requires_matching_window(self):
+        from run_perf01_layer_pilot import layer_observation_evidence
+        arm = "[T1539_PREWRITE_ARM] result=ARMED window=8"
+        match = "[T1539_PREWRITE_SHADOW] result=MATCH_NET_SHADOW window=8 changed_samples=3"
+        parity = "[T1539_SPARSE_COVERAGE_CANDIDATE] result=MATCH window=8"
+        self.assertEqual(layer_observation_evidence("\n".join((arm, match, parity)), "dense")["windows"], ["8"])
+        self.assertEqual(layer_observation_evidence("\n".join((arm, match, parity.replace("=8", "=9"))), "dense")["result"], "NOT_EXERCISED")
+        sparse = "\n".join(("[PERF02_SPARSE_ARM] result=ARMED window=2",
+                            "[PERF02_SPARSE_OBSERVE] result=OBSERVED_UNVERIFIED window=2 changed_samples=4"))
+        row = layer_observation_evidence(sparse, "sparse")
+        self.assertEqual(row["windows"], ["2"])
+        self.assertFalse(row["production_authority"])
+
+    def test_grid_zero_compaction_does_not_hide_changed_values(self):
+        from run_perf01_layer_pilot import layer_grid_compare
+        a = dict(allocated="1", nonzero="0", exact="old", logical="zero")
+        b = dict(allocated="0", nonzero="0", exact="new", logical="zero")
+        c = dict(allocated="1", nonzero="1", exact="new", logical="nonzero")
+        row = layer_grid_compare(dict(complete=True, rows={(0, 0): a}),
+                                 dict(complete=True, rows={(0, 0): b}))
+        self.assertEqual(row["allocated_zero_compactions"], 1)
+        self.assertEqual(row["logical_changed"], [])
+        self.assertEqual(row["exact_changed"], [[0, 0]])
+        row = layer_grid_compare(dict(complete=True, rows={(0, 0): a}),
+                                 dict(complete=True, rows={(0, 0): c}))
+        self.assertEqual(row["logical_changed"], [[0, 0]])
+        self.assertEqual(layer_grid_compare(None, None)["result"], "NOT_AVAILABLE")
+
+
 if __name__ == "__main__":
     unittest.main()
