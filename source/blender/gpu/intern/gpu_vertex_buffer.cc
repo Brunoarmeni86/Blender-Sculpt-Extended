@@ -195,7 +195,7 @@ void GPU_vertbuf_attr_set(VertBuf *verts, uint a_idx, uint v_idx, const void *da
   BLI_assert(a_idx < format->attr_len);
   BLI_assert(verts->data<uchar>().data() != nullptr);
   verts->flag |= GPU_VERTBUF_DATA_DIRTY;
-  memcpy(verts->data<uchar>().data() + a->offset + v_idx * format->stride, data, a->type.size());
+  memcpy(verts->data<uchar>().data() + a->offset + size_t(v_idx) * format->stride, data, a->type.size());
 }
 
 void GPU_vertbuf_attr_fill(VertBuf *verts, uint a_idx, const void *data)
@@ -215,7 +215,7 @@ void GPU_vertbuf_vert_set(VertBuf *verts, uint v_idx, const void *data)
   BLI_assert(v_idx < verts->vertex_alloc);
   BLI_assert(verts->data<uchar>().data() != nullptr);
   verts->flag |= GPU_VERTBUF_DATA_DIRTY;
-  memcpy(verts->data<uchar>().data() + v_idx * format->stride, data, format->stride);
+  memcpy(verts->data<uchar>().data() + size_t(v_idx) * format->stride, data, format->stride);
 }
 
 void GPU_vertbuf_attr_fill_stride(VertBuf *verts, uint a_idx, uint stride, const void *data)
@@ -230,13 +230,13 @@ void GPU_vertbuf_attr_fill_stride(VertBuf *verts, uint a_idx, uint stride, const
 
   if (format->attr_len == 1 && stride == format->stride) {
     /* we can copy it all at once */
-    memcpy(verts->data<uchar>().data(), data, vertex_len * a->type.size());
+    memcpy(verts->data<uchar>().data(), data, size_t(vertex_len) * a->type.size());
   }
   else {
     /* we must copy it per vertex */
     for (uint v = 0; v < vertex_len; v++) {
-      memcpy(verts->data<uchar>().data() + a->offset + v * format->stride,
-             static_cast<const uchar *>(data) + v * stride,
+      memcpy(verts->data<uchar>().data() + a->offset + size_t(v) * format->stride,
+             static_cast<const uchar *>(data) + size_t(v) * stride,
              a->type.size());
     }
   }
@@ -256,7 +256,7 @@ void GPU_vertbuf_attr_get_raw_data(VertBuf *verts, uint a_idx, GPUVertBufRaw *ac
   access->data = static_cast<uchar *>(verts->data<uchar>().data()) + a->offset;
   access->data_init = access->data;
 #ifndef NDEBUG
-  access->_data_end = access->data_init + size_t(verts->vertex_alloc * format->stride);
+  access->_data_end = access->data_init + size_t(verts->vertex_alloc) * format->stride;
 #endif
 }
 
