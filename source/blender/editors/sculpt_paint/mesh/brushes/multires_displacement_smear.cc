@@ -179,11 +179,12 @@ void do_displacement_smear_brush(const Depsgraph &depsgraph,
 
   const float strength = std::clamp(ss.cache->bstrength, 0.0f, 1.0f);
 
-  /* Direct Smear writes bypass the common translation producer. Until
-   * the absolute writer is migrated, invalidate BEFORE dispatching tasks. */
-  if (!node_mask.is_empty() && bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-    std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
-    subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
+  /* PERF02-B1: direct Smear bypasses the common translation writer.
+   * Revoke the experimental footprint before workers acquire mutable aliases.
+   * Preserve native arithmetic and parallel partitioning. */
+  if (!node_mask.is_empty()) {
+    subdiv_ccg.positions_for_untracked_sculpt_write(
+        bke::multires_journal::Writer::Untracked);
   }
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   node_mask.foreach_index(
