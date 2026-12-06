@@ -642,9 +642,7 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
     int64_t payload = 0;
     if (profile) {
       batch.foreach_index([&](const int i) {
-        const int64_t side = key.grid_size;
-        const int64_t per_grid = flat_layout[i] ? 4 * (side - 1) * (side - 1) : key.grid_area;
-        payload += int64_t(nodes[i].grids().size()) * per_grid * data.vbos[i]->format.stride;
+        payload += int64_t(data.vbos[i]->size_alloc_get());
       });
       peak_payload = std::max(peak_payload, payload);
       total_payload += payload;
