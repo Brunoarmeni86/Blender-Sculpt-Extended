@@ -337,7 +337,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "4e62796973d2ce7ced7bb84320746fe4c815efee", args.binary_commit]).returncode != 0:
+         "db1b28e04bf2cba8111176d81cf51764055d1609", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -469,9 +469,11 @@ def main():
                              native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
             if phase in ("SUBDIV_CHECK", "SUBDIV_TIMING"):
                 cycles = native_report["subdiv_cycles"]
-                if len(cycles) != count:
-                    raise RuntimeError("Incomplete Subdiv entry cycles")
+                level_cycles = native_report["subdiv_level_cycles"]
+                if len(cycles) != count or len(level_cycles) != count:
+                    raise RuntimeError("Incomplete Subdiv entry/level cycles")
                 row["subdiv_cycles"] = cycles
+                row["subdiv_level_cycles"] = level_cycles
                 if phase == "SUBDIV_CHECK":
                     cold = (d / "cold.log").read_text(encoding="utf-8", errors="replace")
                     log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
@@ -488,6 +490,10 @@ def main():
                     row["warm_median_ms"] = {
                         k: statistics.median(c[k] for c in cycles[1:])
                         for k in ("enter_ms", "enter_update_ms", "exit_ms", "exit_update_ms")}
+                    row["warm_level_median_ms"] = {
+                        k: statistics.median(c[k] for c in level_cycles[1:])
+                        for k in ("coarse_setter_ms", "coarse_update_ms",
+                                  "fine_setter_ms", "fine_update_ms")}
             if phase == "CHECK":
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
@@ -542,12 +548,22 @@ def main():
         timing = [results[r + "_SUBDIV_TIMING"] for r in routes]
         complete = all(r["result"] == "COMPLETE_REVIEW_REQUIRED" for r in checks + timing)
         parity = {}
+        level_parity = {}
         evidence = {}
         if complete:
             reference = checks[0]["subdiv_cycles"][0]["channels"]
             for route, row in zip(routes, checks):
                 parity[route] = [sorted(k for k in reference if cycle["channels"][k] != reference[k])
                                  for cycle in row["subdiv_cycles"]]
+                coarse_reference = checks[0]["subdiv_level_cycles"][0]["coarse"]
+                level_parity[route] = [
+                    dict(before_vs_initial=sorted(k for k in reference
+                                                 if cycle["before"][k] != reference[k]),
+                         coarse_vs_scalar=sorted(k for k in coarse_reference
+                                                if cycle["coarse"][k] != coarse_reference[k]),
+                         fine_vs_before=sorted(k for k in reference
+                                              if cycle["fine"][k] != cycle["before"][k]))
+                    for cycle in row["subdiv_level_cycles"]]
                 e = row["ccg_evidence"]
                 seen = e["routes"]
                 if route in ("SCALAR", "SCALAR_ADAPTIVE"):
@@ -574,8 +590,9 @@ def main():
                 else:
                     evidence[route] = ("FULL_BATCH" in seen or
                                        bool(seen and e["face_fallback_reasons"]))
-            complete = all(evidence.values()) and not any(
-                diffs for rows in parity.values() for diffs in rows)
+            complete = (all(evidence.values()) and not any(
+                diffs for rows in parity.values() for diffs in rows) and not any(
+                diffs for rows in level_parity.values() for cycle in rows for diffs in cycle.values()))
         asset_probe = dict(result="NOT_REQUESTED")
         if args.level == 4:
             row = results["ASSETS_PROBE_SUBDIV_CHECK"]
@@ -583,16 +600,20 @@ def main():
             markers = ev.get("asset_probes", [])
             probe_pass = (row["result"] == "COMPLETE_REVIEW_REQUIRED" and bool(markers) and
                           all(v == "PASS" for v in markers) and
-                          ev.get("asset_reuse", 0) >= len(markers))
+                          ev.get("asset_reuse", 0) >= 2 * len(markers))
             if probe_pass and checks[0]["result"] == "COMPLETE_REVIEW_REQUIRED":
                 reference = checks[0]["subdiv_cycles"][0]["channels"]
-                probe_pass = all(c["channels"] == reference for c in row["subdiv_cycles"])
+                coarse_reference = checks[0]["subdiv_level_cycles"][0]["coarse"]
+                probe_pass = (all(c["channels"] == reference for c in row["subdiv_cycles"]) and
+                              all(c["before"] == reference and c["fine"] == reference and
+                                  c["coarse"] == coarse_reference for c in row["subdiv_level_cycles"]))
             asset_probe = dict(result="PASS" if probe_pass else "FAIL_OR_INCOMPLETE",
                                markers=markers, reuse=ev.get("asset_reuse", 0))
             complete = complete and probe_pass
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
-            parity=parity, route_evidence=evidence, prepared_assets_probe=asset_probe,
+            parity=parity, level_parity=level_parity, route_evidence=evidence,
+            prepared_assets_probe=asset_probe,
             production_authority=False))
         print("SUBDIV S04 REPORT:", out, flush=True)
         if not complete:
