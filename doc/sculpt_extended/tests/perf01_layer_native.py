@@ -18,6 +18,9 @@ FIXTURE = Path(os.environ["BSE_PERF01_FIXTURE"])
 PHASE = os.environ["BSE_PERF01_PHASE"]
 RECONSTRUCTION = os.environ.get("BSE_PERF01_RECONSTRUCTION") == "1"
 BASE = os.environ.get("BSE_PERF01_BASE") == "1"
+LAYERS = 0 if BASE else int(os.environ.get("BSE_PERF03_LAYERS", "1"))
+BRUSH = os.environ.get("BSE_PERF03_BRUSH", "Draw")
+LIFECYCLE = os.environ.get("BSE_PERF03_LIFECYCLE") == "1"
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -107,59 +110,18 @@ def fingerprint(label, capture_surface=False):
     finished(bpy.ops.sculpt.multires_base_fingerprint(**kwargs), label)
 
 
-def prepare():
-    require(not bpy.data.filepath and not FIXTURE.exists(), "Fresh factory fixture only")
-    if bpy.context.object and bpy.context.object.mode != "OBJECT":
-        finished(bpy.ops.object.mode_set(mode="OBJECT"), "object mode")
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.ops.object.delete(use_global=False)
-    finished(bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=2),
-             "factory grid")
-    ob = obj()
-    ob.name = "PERF01_FACTORY"
-    m = ob.modifiers.new(name="PERF01 Multires", type="MULTIRES")
-    for _ in range(LEVEL):
-        finished(bpy.ops.object.multires_subdivide(modifier=m.name), "subdivide")
-    m.sculpt_levels = LEVEL
-    finished(bpy.ops.object.mode_set(mode="SCULPT"), "sculpt mode")
-    if not BASE:
-        finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "add sparse layer")
-        bpy.context.view_layer.update()
-        mod().sculpt_layer_recording = True
-        require(len(mod().sculpt_layers) == 1 and mod().sculpt_layer_recording,
-                "Recording layer not established")
-    else:
-        require(not len(mod().sculpt_layers), "Base fixture must not have layers")
-    fingerprint("PREPARED")
-    finished(bpy.ops.object.mode_set(mode="OBJECT"), "prepare object mode")
-    finished(bpy.ops.wm.save_as_mainfile(filepath=str(FIXTURE), copy=True,
-                                       check_existing=False), "save disposable fixture")
-    require(FIXTURE.is_file() and FIXTURE.stat().st_size > 0, "Fixture save missing")
-
-
-def run_trial(area, region):
-    require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong input fixture")
-    require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and not obj().data.shape_keys,
-            "Wrong owner")
-    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == (0 if BASE else 1),
-            "Wrong layer/layout")
-    bpy.context.preferences.edit.use_global_undo = True
-    bpy.context.preferences.edit.undo_steps = min(32, REPEATS + 8)
-    REPORT["enter_sculpt_ms"] = timed(lambda: bpy.ops.object.mode_set(
-        "EXEC_DEFAULT", True, mode="SCULPT"), "enter Sculpt")
-    if not BASE:
-        require(mod().sculpt_layer_recording and mod().sculpt_layers[0].visible and
-                abs(mod().sculpt_layers[0].strength) > 1e-6, "Layer not recordable")
+def setup_brush(area, region, brush_name):
     for axis in ("x", "y", "z"):
         setattr(obj().data, "use_mirror_" + axis, False)
     finished(bpy.ops.wm.tool_set_by_id(name="builtin.brush", space_type="VIEW_3D"),
              "geometry tool")
     finished(bpy.ops.brush.asset_activate(asset_library_type="ESSENTIALS",
-        relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw"),
-        "Draw")
+        relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + brush_name),
+        brush_name)
     sculpt = bpy.context.tool_settings.sculpt
     brush = sculpt.brush
-    require(brush and brush.sculpt_brush_type == "DRAW", "Native Draw not active")
+    expected = {"Draw": "DRAW", "Smooth": "SMOOTH", "Clay Strips": "CLAY_STRIPS"}[brush_name]
+    require(brush and brush.sculpt_brush_type == expected, "Native asset not active: " + brush_name)
     ups = getattr(sculpt, "unified_paint_settings", None)
     if ups is None:
         ups = getattr(bpy.context.tool_settings, "unified_paint_settings", None)
@@ -183,6 +145,117 @@ def run_trial(area, region):
     REPORT["brush"] = dict(name=brush.name, kind=brush.sculpt_brush_type,
                            size=brush.size, strength=brush.strength,
                            spacing=brush.spacing, stroke_method=str(brush.stroke_method))
+    return rv3d
+
+
+def stroke_points(region, rv3d, dx=0, dy=0):
+    cx, cy = region.width / 2 + dx, region.height / 2 + dy
+    length = min(50, region.width / 8)
+    inv = obj().matrix_world.inverted()
+    dg = bpy.context.evaluated_depsgraph_get()
+    points = []
+    for j in range(12):
+        mouse = (cx - length / 2 + length * j / 11, cy)
+        origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
+        direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(
+            region, rv3d, mouse)).normalized()
+        hit, co, _, _ = obj().ray_cast(origin, direction, depsgraph=dg)
+        require(hit, "Draw path missed fixture")
+        points.append(dict(name="", location=tuple(co), mouse=mouse, mouse_event=mouse,
+                           pressure=1.0, size=float(SIZE), time=j * 0.02,
+                           is_start=j == 0, x_tilt=0.0, y_tilt=0.0))
+    return points
+
+
+def prepare(area, region):
+    require(not bpy.data.filepath and not FIXTURE.exists(), "Fresh factory fixture only")
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        finished(bpy.ops.object.mode_set(mode="OBJECT"), "object mode")
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    finished(bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=2),
+             "factory grid")
+    ob = obj()
+    ob.name = "PERF01_FACTORY"
+    m = ob.modifiers.new(name="PERF01 Multires", type="MULTIRES")
+    for _ in range(LEVEL):
+        finished(bpy.ops.object.multires_subdivide(modifier=m.name), "subdivide")
+    m.sculpt_levels = LEVEL
+    finished(bpy.ops.object.mode_set(mode="SCULPT"), "sculpt mode")
+    if not BASE:
+        finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "add sparse layer")
+        bpy.context.view_layer.update()
+        mod().sculpt_layer_recording = True
+        require(len(mod().sculpt_layers) == 1 and mod().sculpt_layer_recording,
+                "Recording layer not established")
+        if LAYERS > 1:
+            # Populate each layer on the disposable fixture, using the normal
+            # global writer. Overlapping but offset strokes exercise composition.
+            rv3d = setup_brush(area, region, "Draw")
+            for index in range(LAYERS):
+                if index:
+                    finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "add layer")
+                    bpy.context.view_layer.update()
+                    mod().active_sculpt_layer_index = index
+                    mod().sculpt_layer_recording = True
+                require(mod().active_sculpt_layer_index == index and
+                        mod().sculpt_layer_recording, "Seed active layer mismatch")
+                before = channels("seed_before_" + str(index))
+                points = stroke_points(region, rv3d, dx=(index % 3 - 1) * 9,
+                                       dy=(index % 2) * 9)
+                finished(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points,
+                         mode="NORMAL", ignore_background_click=False,
+                         override_location=False), "seed Draw")
+                finished(bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"), "seed commit")
+                bpy.context.view_layer.update()
+                after = channels("seed_after_" + str(index))
+                require(after["layer_hash"] != before["layer_hash"] and
+                        after["positions_hash"] != before["positions_hash"], "Ineffective seed")
+                fingerprint("SEEDED_" + str(index))
+            # Non-unit, negative, zero and hidden contributions. All weights
+            # are assigned after seeding, so zero/hidden layers retain data.
+            for index, value in enumerate((0.65, -0.5, 0.0, 0.8, 0.75)[:LAYERS]):
+                mod().sculpt_layers[index].strength = value
+                bpy.context.view_layer.update()
+            if LAYERS == 5:
+                mod().sculpt_layers[3].visible = False
+                bpy.context.view_layer.update()
+            mod().active_sculpt_layer_index = LAYERS - 1
+            mod().sculpt_layers[LAYERS - 1].strength = 0.75
+            bpy.context.view_layer.update()
+            mod().sculpt_layer_recording = True
+            require(len(mod().sculpt_layers) == LAYERS and mod().sculpt_layer_recording,
+                    "Multilayer fixture not established")
+    else:
+        require(not len(mod().sculpt_layers), "Base fixture must not have layers")
+    fingerprint("PREPARED")
+    finished(bpy.ops.object.mode_set(mode="OBJECT"), "prepare object mode")
+    finished(bpy.ops.wm.save_as_mainfile(filepath=str(FIXTURE), copy=True,
+                                       check_existing=False), "save disposable fixture")
+    require(FIXTURE.is_file() and FIXTURE.stat().st_size > 0, "Fixture save missing")
+
+
+def run_trial(area, region):
+    require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong input fixture")
+    require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and not obj().data.shape_keys,
+            "Wrong owner")
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == LAYERS,
+            "Wrong layer/layout")
+    bpy.context.preferences.edit.use_global_undo = True
+    bpy.context.preferences.edit.undo_steps = min(32, REPEATS + 8)
+    REPORT["enter_sculpt_ms"] = timed(lambda: bpy.ops.object.mode_set(
+        "EXEC_DEFAULT", True, mode="SCULPT"), "enter Sculpt")
+    if not BASE:
+        active = mod().active_sculpt_layer_index
+        require(active == LAYERS - 1 and mod().sculpt_layer_recording and
+                mod().sculpt_layers[active].visible and
+                abs(mod().sculpt_layers[active].strength) > 1e-6, "Layer not recordable")
+        if BRUSH == "Smooth":
+            require(hasattr(obj(), "sculpt_smooth_preserve_other_layers"),
+                    "Preserve Other Layers property unavailable")
+            obj().sculpt_smooth_preserve_other_layers = True
+            require(obj().sculpt_smooth_preserve_other_layers, "Isolation not enabled")
+    rv3d = setup_brush(area, region, BRUSH)
     # Fix initial protected-domain representation before taking reference.
     finished(bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"), "show all")
     finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.0),
@@ -194,26 +267,12 @@ def run_trial(area, region):
     if PHASE == "CHECK":
         fingerprint("INITIAL", capture_surface=True)
     previous = initial
-    cx, cy = region.width / 2, region.height / 2
-    length = min(50, region.width / 8)
     for i in range(REPEATS):
-        inv = obj().matrix_world.inverted()
-        dg = bpy.context.evaluated_depsgraph_get()
-        points = []
-        for j in range(12):
-            mouse = (cx - length / 2 + length * j / 11, cy)
-            origin = inv @ view3d_utils.region_2d_to_origin_3d(region, rv3d, mouse)
-            direction = (inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(
-                region, rv3d, mouse)).normalized()
-            hit, co, _, _ = obj().ray_cast(origin, direction, depsgraph=dg)
-            require(hit, "Draw path missed fixture")
-            points.append(dict(name="", location=tuple(co), mouse=mouse, mouse_event=mouse,
-                               pressure=1.0, size=float(SIZE), time=j * 0.02,
-                               is_start=j == 0, x_tilt=0.0, y_tilt=0.0))
+        points = stroke_points(region, rv3d)
         print("PERF01_STROKE_BEGIN", i, flush=True)
         stroke_ms = timed(lambda: bpy.ops.sculpt.brush_stroke(
             "EXEC_DEFAULT", True, stroke=points, mode="NORMAL",
-            ignore_background_click=False, override_location=False), "Draw")
+            ignore_background_click=False, override_location=False), BRUSH)
         print("PERF01_STROKE_END", i, flush=True)
         if PHASE == "CHECK":
             edited = channels("edited_" + str(i))
@@ -275,7 +334,7 @@ def reopen():
     if obj().mode != "SCULPT":
         finished(bpy.ops.object.mode_set(mode="SCULPT"), "reopen Sculpt")
     bpy.context.view_layer.update()
-    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == (0 if BASE else 1),
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == LAYERS,
             "Reopen layer/layout mismatch")
     REPORT["reopened"] = channels("reopened_channels")
     fingerprint("REOPEN", capture_surface=True)
@@ -285,13 +344,14 @@ def execute():
     try:
         actual = bpy.app.build_hash.decode("ascii", "replace")
         require(len(actual) >= 7 and EXPECTED.startswith(actual), "Unexpected embedded build hash")
-        REPORT.update(build_hash=actual, level=LEVEL, grid=GRID, fixture=str(FIXTURE))
+        REPORT.update(build_hash=actual, level=LEVEL, grid=GRID, layers=LAYERS,
+                      brush_requested=BRUSH, fixture=str(FIXTURE))
         window = bpy.context.window
         area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
         region = next(r for r in area.regions if r.type == "WINDOW")
         with bpy.context.temp_override(window=window, area=area, region=region):
             if PHASE == "PREPARE":
-                prepare()
+                prepare(area, region)
             elif PHASE == "REOPEN":
                 reopen()
             else:
