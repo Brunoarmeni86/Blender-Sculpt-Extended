@@ -75,7 +75,7 @@ def evidence(log, route, repeat):
         previous_layer = layers[before]
         after_layer = layers[after]
         active = int(initial.get("active", 0))
-        same_layout = (len(previous_layer) == len(after_layer) == len(layers["INITIAL"]) and
+        same_layout = (len(previous_layer) == len(after_layer) == len(layers[edit]) == len(layers["INITIAL"]) and
                        0 <= active < len(after_layer))
         inactive_exact = same_layout and all(
             previous_layer[j] == layers[edit][j] == after_layer[j] == layers["INITIAL"][j]
@@ -157,6 +157,32 @@ def base_sparse_evidence(log, route, repeat):
                 observed_sparse_windows=observed, coverage_verified=False, production_authority=False)
 
 
+def layer_observation_evidence(log, mode):
+    """Observation lane only; a matching window never proves native admission."""
+    rows = []
+    for line in log.splitlines():
+        if line.startswith(("[T1539_PREWRITE_ARM]", "[T1539_PREWRITE_SHADOW]",
+                            "[T1539_SPARSE_COVERAGE_CANDIDATE]", "[PERF02_SPARSE_ARM]",
+                            "[PERF02_SPARSE_OBSERVE]", "[PERF03_LAYER_OBSERVATION]")):
+            row = dict(re.findall(r"(\w+)=([^\s]+)", line))
+            row["event"] = line.split("]", 1)[0][1:]
+            rows.append(row)
+    arms = {r["window"] for r in rows if r["event"] in
+            ("T1539_PREWRITE_ARM", "PERF02_SPARSE_ARM") and r.get("result") == "ARMED"}
+    if mode == "dense":
+        matches = {r["window"] for r in rows if r["event"] == "T1539_PREWRITE_SHADOW" and
+                   r.get("result") == "MATCH_NET_SHADOW" and int(r.get("changed_samples", "0")) > 0}
+        candidates = {r["window"] for r in rows if r["event"] == "T1539_SPARSE_COVERAGE_CANDIDATE"
+                      and r.get("result") == "MATCH"}
+        observed = arms & matches & candidates
+    else:
+        observed = arms & {r["window"] for r in rows if r["event"] == "PERF02_SPARSE_OBSERVE" and
+                           r.get("result") == "OBSERVED_UNVERIFIED" and
+                           int(r.get("changed_samples", "0")) > 0}
+    return dict(result="OBSERVED_REVIEW_REQUIRED" if observed else "NOT_EXERCISED",
+                windows=sorted(observed), rows=rows, production_authority=False)
+
+
 def layer_grid_snapshots(log):
     """Read bounded native per-grid diagnostics; do not infer missing rows as zero."""
     snapshots = {}
@@ -228,6 +254,8 @@ def main():
     p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
+    p.add_argument("--scale-study", action="store_true",
+                   help="Explicit disposable L5-L7 one-layer Draw diagnostic without raw dumps")
     p.add_argument("--reconstruction", action="store_true",
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     args = p.parse_args()
@@ -252,8 +280,14 @@ def main():
         p.error("Numeric reconstruction currently restricted to L4/grid17")
     if args.reconstruction:
         from audit03_surface_compare import compare
-    if args.candidate_ab and (args.level != 4 or args.grid != 17):
-        p.error("Candidate A/B remains restricted to small L4 disposable fixture")
+    if args.scale_study and not (args.candidate_ab and args.keep_ccg and
+                                 args.level in (5, 6, 7) and args.grid == 17 and
+                                 args.layers == 1 and args.brush == "Draw" and
+                                 not args.reconstruction and not args.lifecycle and
+                                 not args.layer_grid_audit and args.layer_oracle == "off"):
+        p.error("Scale study is one-layer Draw L5-L7/grid17 only, no dense diagnostics")
+    if args.candidate_ab and (args.level != 4 or args.grid != 17) and not args.scale_study:
+        p.error("Candidate A/B requires small L4 or explicit scale study")
     source = Path(__file__).resolve().parents[3]
     native = Path(__file__).with_name("perf01_layer_native.py").resolve()
     exe = args.blender.resolve()
@@ -263,6 +297,10 @@ def main():
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "2d467d1544c80105dd5f42b3cd447ec5da70ef1b", args.binary_commit]).returncode != 0:
         p.error("Base sparse requires PERF02-B2 native binary or descendant")
+    if (args.layer_oracle != "off" or args.layer_grid_audit) and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "338d2074b99fcf4842a0364188abc4728de700e9", args.binary_commit]).returncode != 0:
+        p.error("PERF03 oracle/grid diagnostics require new native binary")
     if args.candidate_ab and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor", CANDIDATE_FLOOR,
          args.binary_commit]).returncode != 0:
@@ -281,6 +319,7 @@ def main():
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
+                    scale_study=args.scale_study,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -311,6 +350,7 @@ def main():
             flags["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] = "1"
         if args.layer_oracle != "off" and route == "STAGED" and phase == "CHECK":
             flags.update(BLENDER_MULTIRES_LAYER_COVERAGE_PERF03="1",
+                         BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1",
                          BLENDER_MULTIRES_SHARED_AUDIT="1",
                          BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539="1",
                          BLENDER_MULTIRES_JOURNAL_BASELINE_T15="1" if args.layer_oracle == "dense" else "0",
@@ -358,6 +398,10 @@ def main():
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
                                          if args.base_sparse else evidence(log, route, count))
+            if phase == "CHECK" and args.lifecycle:
+                row["lifecycle"] = native_report.get("lifecycle", dict(result="NOT_AVAILABLE"))
+            if phase == "CHECK" and route == "STAGED" and args.layer_oracle != "off":
+                row["layer_observation"] = layer_observation_evidence(log, args.layer_oracle)
             if phase == "TIMING":
                 row["timing"] = timing_summary(native_report["steps"])
                 row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
@@ -477,6 +521,12 @@ def main():
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
+    if args.lifecycle:
+        complete = complete and all(results.get(route + "_CHECK", {}).get("lifecycle", {}).get("result")
+                                    == "COMPLETE_REVIEW_REQUIRED" for route in routes)
+    if args.layer_oracle != "off":
+        complete = complete and results.get("STAGED_CHECK", {}).get("layer_observation", {}).get(
+            "result") == "OBSERVED_REVIEW_REQUIRED"
     if not complete:
         raise SystemExit(2)
 
