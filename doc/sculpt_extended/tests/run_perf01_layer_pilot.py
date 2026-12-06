@@ -99,8 +99,8 @@ def layer_commit_evidence(log, route, repeat):
                     for c in checks)
     safe = all(c["protected"] and c["active_changed"] and c["clean_after"] and
                not c["invalid"] for c in checks)
-    return dict(result="OBSERVED_REVIEW_REQUIRED" if exercised and safe else
-                "FAIL" if not safe else "NOT_EXERCISED", checks=checks,
+    return dict(result="OBSERVED_REVIEW_REQUIRED" if repeat > 0 and exercised == repeat and safe else
+                "FAIL" if not safe else "INCOMPLETE" if exercised else "NOT_EXERCISED", checks=checks,
                 explicit_route_exercised=exercised, requested_route=route,
                 full_surface_parity_verified=False, production_authority=False)
 
@@ -223,6 +223,42 @@ def layer_grid_compare(before, after):
                     a[k]["allocated"] == "1" and b[k]["allocated"] == "0" and
                     a[k]["nonzero"] == b[k]["nonzero"] == "0"
                     for k in a), hash_evidence_only=True)
+
+
+def canonical_oracle_evidence(log, repeat):
+    """Only explicit commit windows; never grant authority for missing evidence."""
+    rows = []
+    kinds = ("INTERIOR", "SEAM")
+    for i in range(repeat):
+        begins = list(re.finditer(r"(?m)^PERF01_COMMIT_BEGIN " + str(i) + r"[ \t]*\r?$", log))
+        ends = list(re.finditer(r"(?m)^PERF01_COMMIT_END " + str(i) + r"[ \t]*\r?$", log))
+        row = dict(index=i, result="INCOMPLETE")
+        if len(begins) == len(ends) == 1 and begins[0].end() < ends[0].start():
+            interval = log[begins[0].end():ends[0].start()]
+            details = {}
+            for kind in kinds:
+                matches = re.findall(r"(?m)^\[PERF06_CANONICAL_" + kind +
+                                     r"_ORACLE\] ([^\r\n]+)$", interval)
+                if len(matches) != 1:
+                    continue
+                fields = dict(re.findall(r"(\w+)=([^\s]+)", matches[0]))
+                try:
+                    details[kind] = dict(result=fields["result"], samples=int(fields["samples"]),
+                                         bit_changed=int(fields["bit_changed"]),
+                                         nonfinite=int(fields["nonfinite"]))
+                except (KeyError, ValueError):
+                    continue
+            row["probes"] = details
+            if len(details) == 2:
+                exact = all(v["result"] == "EXACT" and v["samples"] > 0 and
+                            v["bit_changed"] == v["nonfinite"] == 0 for v in details.values())
+                row["result"] = "EXACT" if exact else "MISMATCH_OR_INCOMPLETE"
+            if "[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE" in interval:
+                row["result"] = "INCOMPLETE"
+        rows.append(row)
+    result = ("EXACT" if repeat > 0 and all(v["result"] == "EXACT" for v in rows)
+              else "MISMATCH_OR_INCOMPLETE")
+    return dict(result=result, commits=rows, production_authority=False)
 
 
 def classify_layer_persistence(changed_channels, grid_evidence):
@@ -1010,6 +1046,12 @@ def main():
             input_equivalence[route] = all(
                 comparisons[k].get("exact_geometry") is True and
                 comparisons[k].get("exact_protection") is True for k in keys)
+        canonical_oracle = None
+        if args.canonical_replay and "STAGED" in routes:
+            path = out / "STAGED_CHECK" / "stdout.log"
+            canonical_oracle = canonical_oracle_evidence(
+                path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "", 3)
+            write(out / "canonical_oracle_perf06.json", canonical_oracle)
         if args.canonical_replay:
             from perf05_canonical_replay import analyze_route
             canonical = {}
@@ -1031,6 +1073,7 @@ def main():
             write(out / "memory_ledger.json", dict(processes=memory, production_authority=False))
         write(out / "reconstruction.json", dict(comparisons=comparisons,
               persistence=persistence, hard_invariants=hard_invariants,
+              canonical_oracle=canonical_oracle,
               exact_cumulative_edited_inputs=input_equivalence,
               result="REVIEW_REQUIRED" if hard_invariants else "FAIL_OR_INCOMPLETE",
               numeric_acceptance=False, production_authority=False))
@@ -1045,6 +1088,8 @@ def main():
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
+    if args.canonical_replay and "STAGED" in routes:
+        complete = complete and canonical_oracle["result"] == "EXACT"
     if args.lifecycle:
         complete = complete and all(results.get(route + "_CHECK", {}).get("lifecycle", {}).get("result")
                                     == "COMPLETE_REVIEW_REQUIRED" for route in routes)

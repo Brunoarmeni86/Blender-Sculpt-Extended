@@ -3997,6 +3997,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
         if (oracle_subdiv->displacement_evaluator &&
             eval_begin_from_mesh(oracle_subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
         {
+          eval_init_displacement(oracle_subdiv);
           const SubdivToCCGSettings oracle_settings{2 * side - 1, true, false};
           /* BKE_subdiv_to_ccg takes ownership even on failure. */
           reference = BKE_subdiv_to_ccg(*oracle_subdiv, oracle_settings, mesh, nullptr, false);
@@ -6084,8 +6085,16 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             (BLI_time_now_seconds() - commit_route_start) * 1000.0);
         std::fflush(stdout);
       }
-      multires_perf06_canonical_interior_probe(
-          *mesh, *mmd, *ccg, changes.position_grids.as_span(), perf02_requested && perf02_scope);
+      /* Optional post-publication diagnostics must not turn a successfully
+       * published master into a retryable commit on STL allocation failure. */
+      try {
+        multires_perf06_canonical_interior_probe(
+            *mesh, *mmd, *ccg, changes.position_grids.as_span(), perf02_requested && perf02_scope);
+      }
+      catch (const std::bad_alloc &) {
+        std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=allocation authority=0\n");
+        std::fflush(stdout);
+      }
       ccg->dirty.coords = false;
       ccg->dirty.hidden = false;
       ccg->dirty.masks = false;

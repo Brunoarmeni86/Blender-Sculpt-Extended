@@ -145,5 +145,22 @@ class PilotTests(unittest.TestCase):
                          "OBSERVED_HASHES_MATCH")
 
 
+    def test_canonical_oracle_requires_every_explicit_commit(self):
+        from run_perf01_layer_pilot import canonical_oracle_evidence
+        def window(i):
+            return ("PERF01_COMMIT_BEGIN %d\n" % i +
+                    "[PERF06_CANONICAL_INTERIOR_ORACLE] result=EXACT samples=9 bit_changed=0 nonfinite=0 authority=0\n" +
+                    "[PERF06_CANONICAL_SEAM_ORACLE] result=EXACT samples=16 bit_changed=0 nonfinite=0 authority=0\n" +
+                    "PERF01_COMMIT_END %d\n" % i)
+        log = window(0) + window(1) + window(2)
+        self.assertEqual(canonical_oracle_evidence(log, 3)["result"], "EXACT")
+        for invalid in ("", window(0), log + window(0),
+                        log.replace("bit_changed=0", "bit_changed=1"),
+                        log.replace("samples=16", "samples=0"),
+                        log.replace("nonfinite=0", "nonfinite=1"),
+                        log.replace("PERF01_COMMIT_END 1", "PERF01_COMMIT_END 7")):
+            self.assertNotEqual(canonical_oracle_evidence(invalid, 3)["result"], "EXACT")
+
+
 if __name__ == "__main__":
     unittest.main()
