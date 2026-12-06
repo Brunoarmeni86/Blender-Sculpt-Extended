@@ -83,6 +83,9 @@
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
+#include "BKE_multires_transaction.hh"
+#include "BKE_multires_layer_stage.hh"
+#include <vector>
 #include "BKE_multires_recovery_sidecar.hh"
 #include "BKE_multires_sparse_coverage.hh"
 #include "BLI_implicit_sharing.hh"
@@ -2415,6 +2418,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const int storage_side = bke::subdiv::grid_size_from_level(mmd.totlvl);
   const int storage_area = storage_side * storage_side;
   const bool lower_level_commit = ccg.level < mmd.totlvl;
+  const char *staged_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
+  const bool staged_publish = staged_env && std::strcmp(staged_env, "1") == 0;
+  if (staged_publish && (ccg.level != mmd.totlvl || !std::isfinite(layer.strength) ||
+                         (mmd.sculpt_displacement_enabled && mmd.sculpt_displacement_texture)))
+  {
+    return not_applicable("perf02_exact_scope");
+  }
   const int storage_factor = lower_level_commit ? (storage_side - 1) / (side - 1) : 1;
   if (side < 2 || ccg.grid_size != side || ccg.grid_area != area ||
       storage_side < side || (storage_side - 1) % (side - 1) != 0 ||
@@ -2441,6 +2451,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   /* V4.4b: ChangeSet already contains the compact dirty-grid list.
    * Never scan 0..ccg.grids_num for a local sculpt transaction. */
   const Span<int> grids = changes.position_grids.as_span();
+  std::vector<int> perf02_sorted;
+  if (staged_publish) {
+    perf02_sorted.assign(grids.begin(), grids.end());
+    std::sort(perf02_sorted.begin(), perf02_sorted.end());
+    if (std::adjacent_find(perf02_sorted.begin(), perf02_sorted.end()) != perf02_sorted.end()) {
+      return failure("perf02_duplicate_grid");
+    }
+  }
   for (const int grid : grids) {
     if (grid < 0 || grid >= ccg.grids_num) {
       return failure("dirty_grid_out_of_range");
@@ -2859,6 +2877,17 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     }
     BLI_assert(staged_offsets[grids.size()] == solved_sample_count);
   }
+  constexpr size_t perf02_budget = size_t(64) * 1024 * 1024;
+  bke::multires_transaction::Plan perf02_plan(perf02_budget);
+  if (staged_publish &&
+      (!perf02_plan.reserve(size_t(compact_staging ? solved_sample_count : full_sample_count),
+                            sizeof(float3)) ||
+       !perf02_plan.reserve(size_t(grids.size()), sizeof(int) + 2 * sizeof(void *) +
+                                                     2 * sizeof(uintptr_t)) ||
+       !perf02_plan.reserve(size_t(staged_offsets.size()), sizeof(int64_t))))
+  {
+    return not_applicable("perf02_stage_budget");
+  }
   Array<float3> staged(compact_staging ? solved_sample_count : full_sample_count);
   if (lower_level_commit && use_exact_samples) {
     /* Array<T> storage is intentionally uninitialized. Sparse lower-level
@@ -3117,6 +3146,190 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
    * staging slice, so materialization/copy can be published in parallel.
    * Keep a serial fallback for A/B testing and tiny commits. */
   const double commit_publish_start = commit_trace ? BLI_time_now_seconds() : 0.0;
+  bool use_parallel_publish = false;
+  if (staged_publish) {
+    /* PERF02-A1: exact-level diagnostic only. All destination validation,
+     * missing-page allocation and sample checks precede the first master
+     * store. The caller retains the native quiescent owner; this does not
+     * confer journal coverage authority. */
+    using Grid = float[3];
+    using AddressRange = std::pair<uintptr_t, uintptr_t>;
+    const size_t grid_bytes = size_t(area) * sizeof(Grid);
+    Array<Grid *> destinations(grids.size(), nullptr);
+    Array<Grid *> replacements(grids.size(), nullptr);
+    BLI_SCOPED_DEFER([&]() {
+      for (Grid *p : replacements) {
+        MEM_SAFE_DELETE(p);
+      }
+    });
+    std::vector<AddressRange> ranges;
+    ranges.reserve(grids.size());
+    const auto address_range = [&](const Grid *p, AddressRange &out) {
+      const uintptr_t first = reinterpret_cast<uintptr_t>(p);
+      if (!p || first % alignof(float) ||
+          grid_bytes > std::numeric_limits<uintptr_t>::max() - first ||
+          MEM_allocN_len(p) < grid_bytes)
+      {
+        return false;
+      }
+      out = {first, first + grid_bytes};
+      return true;
+    };
+    for (const int dirty_i : grids.index_range()) {
+      const int g = grids[dirty_i];
+      MDisps &dst = layer.disps[g];
+      destinations[dirty_i] = dst.disps;
+      if (dst.disps) {
+        AddressRange range;
+        if (!address_range(dst.disps, range)) {
+          return failure("perf02_destination_extent");
+        }
+        ranges.push_back(range);
+      }
+      else if (!perf02_plan.reserve(size_t(area), sizeof(Grid))) {
+        return not_applicable("perf02_replacement_budget");
+      }
+    }
+    std::sort(ranges.begin(), ranges.end());
+    for (size_t i = 1; i < ranges.size(); ++i) {
+      if (ranges[i - 1].second > ranges[i].first) {
+        return failure("perf02_selected_alias");
+      }
+    }
+    /* Reject overlapping displacement pages in excluded grids and other
+     * layers too. This is a coarse descriptor pass, not an HR sample scan.
+     * Valid native allocations are a precondition (compatible() upstream). */
+    const auto directory_disjoint = [&](const MDisps *directory, bool active_directory) {
+      if (!directory || (!active_directory && directory == layer.disps)) {
+        return false;
+      }
+      if (ranges.empty()) {
+        return true;
+      }
+      for (int g = 0; g < ccg.grids_num; ++g) {
+        if (active_directory &&
+            std::binary_search(perf02_sorted.begin(), perf02_sorted.end(), g))
+        {
+          continue;
+        }
+        const Grid *p = directory[g].disps;
+        if (!p) {
+          continue;
+        }
+        AddressRange range;
+        if (!address_range(p, range)) {
+          return false;
+        }
+        const auto it = std::lower_bound(
+            ranges.begin(), ranges.end(), range.first,
+            [](const AddressRange &r, uintptr_t value) { return r.second <= value; });
+        if (it != ranges.end() && it->first < range.second) {
+          return false;
+        }
+      }
+      return true;
+    };
+    if (!directory_disjoint(base, false)) {
+      return failure("perf02_base_alias");
+    }
+    for (const MultiresSculptLayer &candidate : mmd.sculpt_layers) {
+      if (candidate.grids_num != ccg.grids_num ||
+          !directory_disjoint(candidate.disps, &candidate == &layer))
+      {
+        return failure("perf02_layer_alias");
+      }
+    }
+
+    const auto selected = [&](int grid, int i) {
+      return !use_exact_samples ||
+             bool(ccg.sculpt_dirty_position_sample_flags[int64_t(grid) * area + i]);
+    };
+    const auto offset = [&](int dirty_i) -> uint64_t {
+      return compact_staging ? uint64_t(staged_offsets[dirty_i]) :
+                               uint64_t(dirty_i) * uint64_t(area);
+    };
+    const auto count = [&](int dirty_i) -> uint64_t {
+      return compact_staging ? uint64_t(exact_sample_counts[dirty_i]) : uint64_t(area);
+    };
+    uint64_t cursor = 0;
+    for (const int dirty_i : grids.index_range()) {
+      const int g = grids[dirty_i];
+      if (offset(dirty_i) != cursor ||
+          !bke::multires_layers::exact_stage_slice_valid(
+              area, uint64_t(staged.size()), offset(dirty_i), count(dirty_i), compact_staging,
+              [&](int i) { return selected(g, i); },
+              [&](uint64_t i, int axis) { return staged[int64_t(i)][axis]; }))
+      {
+        return failure("perf02_stage_layout");
+      }
+      cursor += count(dirty_i);
+    }
+    if (cursor != uint64_t(staged.size())) {
+      return failure("perf02_stage_extent");
+    }
+
+    int allocated = 0;
+    for (const int dirty_i : grids.index_range()) {
+      if (destinations[dirty_i]) {
+        continue;
+      }
+      Grid *p = MEM_new_array_zeroed<Grid>(area, "PERF02 detached layer grid");
+      if (!p) {
+        return failure("perf02_replacement_allocation");
+      }
+      replacements[dirty_i] = p;
+      ++allocated;
+      const int g = grids[dirty_i];
+      bke::multires_layers::exact_stage_slice_store(
+          area, offset(dirty_i), compact_staging,
+          [&](int i) { return selected(g, i); },
+          [&](int i, uint64_t src) { copy_v3_v3(p[i], staged[int64_t(src)]); });
+    }
+    for (const int dirty_i : grids.index_range()) {
+      const MDisps &dst = layer.disps[grids[dirty_i]];
+      if (dst.disps != destinations[dirty_i] || dst.level != mmd.totlvl ||
+          dst.totdisp != area || (!dst.disps && !replacements[dirty_i]))
+      {
+        return failure("perf02_destination_changed");
+      }
+    }
+    const char *reject = BLI_getenv("BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02");
+    if (reject && std::strcmp(reject, "1") == 0) {
+      std::printf("[PERF02_LAYER_PUBLISH] result=REFUSED prepared=%d master_stores=0 authority=0\n",
+                  allocated);
+      std::fflush(stdout);
+      return failure("perf02_injected_before_publish");
+    }
+    if (!perf02_plan.seal(true)) {
+      return failure("perf02_plan");
+    }
+    /* Finish invalidation before the first store. No reader may observe
+     * the transaction until the caller's existing boundary completes. */
+    mesh.runtime->multires_master_writes.before_layer_payload_write();
+    bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
+    for (const int dirty_i : grids.index_range()) {
+      const int g = grids[dirty_i];
+      if (replacements[dirty_i]) {
+        layer.disps[g].disps = replacements[dirty_i];
+        replacements[dirty_i] = nullptr;
+      }
+      else {
+        Grid *p = destinations[dirty_i];
+        bke::multires_layers::exact_stage_slice_store(
+            area, offset(dirty_i), compact_staging,
+            [&](int i) { return selected(g, i); },
+            [&](int i, uint64_t src) { copy_v3_v3(p[i], staged[int64_t(src)]); });
+      }
+    }
+    perf02_plan.mark_published();
+    std::printf("[PERF02_LAYER_PUBLISH] result=COMMITTED grids=%lld allocated=%d "
+                "reserved_bytes=%llu authority=0\n",
+                static_cast<long long>(grids.size()), allocated,
+                static_cast<unsigned long long>(perf02_plan.bytes()));
+    std::fflush(stdout);
+  }
+  else {
+  /* Historical diagnostic comparison only; not a production permit. */
   Array<int> publish_ok(grids.size(), 0);
   mesh.runtime->multires_master_writes.before_layer_payload_write();
 
@@ -3218,7 +3431,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                      small_publish_env[0] == '1' &&
                                      small_publish_env[1] == '\0';
   const int64_t publish_work_samples = int64_t(grids.size()) * int64_t(area);
-  const bool use_parallel_publish =
+  use_parallel_publish =
       parallel_publish_enabled && grids.size() >= 8 &&
       (area >= 64 || (small_publish_enabled && publish_work_samples >= 65536));
   const int publish_grain = area >= 64 ? 32 : std::max(32, 4096 / area);
@@ -3246,6 +3459,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     if (ok == 0) {
       return MultiresLocalCommitResult::Failure;
     }
+  }
+
   }
 
   const double commit_publish_ms =
@@ -5284,9 +5499,21 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
      * proof is not implemented yet; use the full staged layer solver. Only an
      * explicitly named diagnostic control can exercise the old local route. */
     const char *legacy_control = BLI_getenv("BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04");
+    const char *perf02_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
+    const bool perf02_requested = perf02_env && std::strcmp(perf02_env, "1") == 0;
+    const bool perf02_scope = !perf02_requested ||
+        (t1532_geometry_only && BLI_thread_is_main() && !ss.cache && !ss.filter_cache &&
+         !ss.expand_cache && !DEG_is_evaluated_id(&object->id) &&
+         !DEG_is_evaluated_id(&mesh->id) && ID_REAL_USERS(&mesh->id) == 1 &&
+         !object->id.lib && !object->id.override_library &&
+         !mesh->id.lib && !mesh->id.override_library && !mesh->key &&
+         object->modifiers.is_single() && ccg->level == mmd->totlvl &&
+         !(mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+         !mmd->sculpt_shrinkwrap_enabled &&
+         !CustomData_external_test(&mesh->corner_data, CD_MDISPS));
     const auto layer_route = bke::multires_journal::layer_local_route(
         multires_sculpt_local_commit_enabled(), false,
-        legacy_control && std::strcmp(legacy_control, "1") == 0);
+        perf02_scope && legacy_control && std::strcmp(legacy_control, "1") == 0);
     if (layer_route == bke::multires_journal::LayerLocalRoute::LegacyControl) {
       std::printf("[AUDIT04_LAYER_GUARD] route=LEGACY_CONTROL authority=0\n");
     }
