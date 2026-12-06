@@ -71,7 +71,7 @@ class LayerPublishContract(unittest.TestCase):
 
     def test_independent_shadow_never_grants_publication_authority(self):
         start = self.source.index("static bool multires_perf02_independent_shadow_enabled()")
-        end = self.source.index("static void multires_sculpt_changes_sync(", start)
+        end = self.source.index("/* PERF03 observation only:", start)
         shadow = self.source[start:end]
         for token in ("sparse_prewrite_independent_requested() && !baseline_enabled()",
                       "sculpt_sparse_prewrite.arm_clean(scope)",
@@ -91,6 +91,36 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("multires_sculpt_local_commit_enabled(), false,", self.source)
         self.assertIn("multires_perf02_sparse_observe(ss, ccg, owner_observed && topology_nodes.is_empty());",
                       self.source)
+
+
+    def test_layer_observation_is_separate_from_base_permit(self):
+        self.assertIn("ccg.dirty.coords && !ccg.sculpt_layer_observation.window", self.source)
+        begin = self.source.index("/* PERF03-A: start a diagnostic layer observation window")
+        end = self.source.index("/* COMMIT_KEEP_CCG_V1:", begin)
+        arm = self.source[begin:end]
+        for token in ("perf02_requested", "master_generation_probe_enabled()",
+                      "ss.multires_owner.key()", "multires_journal_capture_baseline",
+                      "multires_perf02_sparse_arm", "multires_perf03_bind_layer_observation"):
+            self.assertIn(token, arm)
+        self.assertNotIn("t1534_capture_publication", arm)
+        self.assertIn("multires_sculpt_local_commit_enabled(), false,", self.source)
+        validate = self.source.index("multires_perf03_validate_layer_observation(*object, ss, *ccg);")
+        self.assertLess(validate, self.source.index("multires_sculpt_changes_sync(ss, *pbvh, *ccg);", validate))
+        root = SOURCE.parents[2]
+        ccg = (root / "blenkernel/intern/subdiv_ccg.cc").read_text(encoding="utf-8")
+        self.assertIn("subdiv_ccg.sculpt_layer_observation = {};", ccg)
+
+    def test_zero_delta_smooth_preserves_validation(self):
+        path = SOURCE.parents[2] / "editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh"
+        src = path.read_text(encoding="utf-8")
+        start = src.index("inline bool raw_offset(State &s,")
+        end = src.index("inline bool raw_offset(const int index", start)
+        raw = src[start:end]
+        fast = raw.index("if (delta == float3(0.0f) && !s.base_delta_reference)")
+        self.assertLess(raw.index("validate_grid(s, coord.grid_index)"), fast)
+        self.assertLess(raw.index("if (!finite(delta))"), fast)
+        self.assertLess(fast, raw.index("BKE_subdiv_ccg_grid_to_face_index"))
+        self.assertIn("s.raw_offsets.add(index, out)", raw[fast:])
 
 
 if __name__ == "__main__":
