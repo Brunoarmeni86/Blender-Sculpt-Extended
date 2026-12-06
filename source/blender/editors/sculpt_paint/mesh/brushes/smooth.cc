@@ -4,6 +4,7 @@
 
 #include "editors/sculpt_paint/mesh/brushes/brushes.hh"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
@@ -408,7 +409,9 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
                           multiscale_env[1] == '\0' && ccg.level >= 5;
   const int wide_step = multiscale ? (1 << std::min(int(ccg.level) - 4, 3)) : 1;
   const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
-  if (multiscale && trace && trace[0] == '1' && trace[1] == '\0') {
+  const bool trace_multiscale = multiscale && trace && trace[0] == '1' && trace[1] == '\0';
+  std::atomic<int64_t> wide_samples{0};
+  if (trace_multiscale) {
     std::printf("[PERF04_DELTA_MULTISCALE] level=%d step=%d nodes=%lld\n",
                 int(ccg.level), wide_step, static_cast<long long>(node_mask.size()));
   }
@@ -426,6 +429,7 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
                                 tls.factors, tls.distances);
       scale_factors(tls.factors, strength);
       MutableSpan<float3> node_changes = changes.as_mutable_span().slice(offsets[pos]);
+      int64_t node_wide_samples = 0;
       int local_index = 0;
       for (const int grid : grids) {
         const float3 *grid_reference = use_grid_read ? reference.complete_grid_data(grid) : nullptr;
@@ -480,6 +484,7 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
                                tls.factors[local_index + dy] > 0.0f;
               }
               if (wide_allowed) {
+                if (trace_multiscale) { ++node_wide_samples; }
                 const float blend = 0.5f * std::min(
                     1.0f, float(edge_distance - wide_step) / float(wide_step));
                 const float3 wide =
@@ -498,11 +503,18 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
         }
       }
       clip_layer_delta_translations(sd, ss, positions, node_changes);
+      if (trace_multiscale && node_wide_samples) {
+        wide_samples.fetch_add(node_wide_samples, std::memory_order_relaxed);
+      }
     }, exec_mode::grain_size(1));
     /* A barrier separates all neighbor reads from all position writes, including other nodes. */
     node_mask.foreach_index([&](const int i, const int pos) {
       apply_translations(changes.as_span().slice(offsets[pos]), nodes[i].grids(), ccg);
     }, exec_mode::grain_size(1));
+  }
+  if (trace_multiscale) {
+    std::printf("[PERF04_DELTA_MULTISCALE_EFFECT] level=%d wide_samples=%lld\n",
+                int(ccg.level), static_cast<long long>(wide_samples.load(std::memory_order_relaxed)));
   }
   return true;
 }
