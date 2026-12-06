@@ -74,12 +74,23 @@ def evidence(log, route, repeat):
                               for k in (edit, after) for p in protected)
         previous_layer = layers[before]
         after_layer = layers[after]
-        active_changed = (len(previous_layer) == len(after_layer) == 1 and
-                          previous_layer[0]["grids_hash"] != after_layer[0]["grids_hash"])
+        active = int(initial.get("active", 0))
+        same_layout = (len(previous_layer) == len(after_layer) == len(layers["INITIAL"]) and
+                       0 <= active < len(after_layer))
+        inactive_exact = same_layout and all(
+            previous_layer[j] == layers[edit][j] == after_layer[j] == layers["INITIAL"][j]
+            for j in range(len(after_layer)) if j != active)
+        active_changed = (same_layout and
+                          previous_layer[active]["grids_hash"] != after_layer[active]["grids_hash"])
+        active_metadata_exact = same_layout and all(
+            previous_layer[active].get(k) == after_layer[active].get(k)
+            for k in ("index", "name", "level", "visible", "strength", "l0_hash"))
+        active_changed = active_changed and inactive_exact and active_metadata_exact
         checks.append(dict(index=i, pending_before_commit=bool(bases[edit]["pending_coords"]),
                            clean_after=not bases[after]["pending_coords"],
                            local=local, refusal=refusal, global_route=global_route,
                            protected=exact_protected, active_changed=active_changed,
+                           inactive_exact=inactive_exact, active_metadata_exact=active_metadata_exact,
                            invalid=sum(bases[k]["invalid"] for k in (before, edit, after))))
     exercised = sum(c["pending_before_commit"] and
                     (c["local"] if route == "STAGED" else
@@ -146,6 +157,48 @@ def base_sparse_evidence(log, route, repeat):
                 observed_sparse_windows=observed, coverage_verified=False, production_authority=False)
 
 
+def layer_grid_snapshots(log):
+    """Read bounded native per-grid diagnostics; do not infer missing rows as zero."""
+    snapshots = {}
+    pending = {}
+    invalid = False
+    for line in log.splitlines():
+        if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
+            pending = {}
+            invalid = False
+        elif line.startswith("[PERF03_LAYER_GRID_INVALID]"):
+            invalid = True
+        elif line.startswith("[PERF03_LAYER_GRID] "):
+            row = dict(re.findall(r"(\w+)=([^\s]+)", line))
+            key = (int(row["layer"]), int(row["grid"]))
+            invalid |= key in pending or row["valid"] != "1" or row["invalid"] != "0"
+            pending[key] = row
+        elif line.startswith("[MULTIRES_BASE_AUDIT] "):
+            base = json.loads(line.split("] ", 1)[1])
+            expected = {(layer, grid) for layer in range(base["layers"])
+                        for grid in range(base["corners"])}
+            snapshots[base["label"]] = dict(rows=pending.copy(), complete=(
+                not invalid and bool(expected) and set(pending) == expected))
+    return snapshots
+
+
+def layer_grid_compare(before, after):
+    if not before or not after or not before["complete"] or not after["complete"]:
+        return dict(result="NOT_AVAILABLE")
+    a, b = before["rows"], after["rows"]
+    if set(a) != set(b):
+        return dict(result="LAYOUT_MISMATCH")
+    logical_changed = [list(k) for k in a if a[k]["logical"] != b[k]["logical"]]
+    exact_changed = [list(k) for k in a if a[k]["exact"] != b[k]["exact"]]
+    allocation_changed = [list(k) for k in a if a[k]["allocated"] != b[k]["allocated"]]
+    return dict(result="MEASURED", logical_changed=logical_changed,
+                exact_changed=exact_changed, allocation_changed=allocation_changed,
+                allocated_zero_compactions=sum(
+                    a[k]["allocated"] == "1" and b[k]["allocated"] == "0" and
+                    a[k]["nonzero"] == b[k]["nonzero"] == "0"
+                    for k in a), hash_evidence_only=True)
+
+
 def reconstruction_integrity(comparisons):
     """Hard invariants only. Numeric displacement tolerances remain reviewable.
     Cross-route cumulative drift is not attributable to the writer unless
@@ -170,11 +223,27 @@ def main():
     p.add_argument("--keep-ccg", action="store_true",
                    help="Explicitly request existing retained-view layer commit policy")
     p.add_argument("--base-sparse", action="store_true", help="Native-base independent sparse diagnostic")
+    p.add_argument("--layers", type=int, default=1, choices=(1, 3, 5))
+    p.add_argument("--brush", choices=("Draw", "Smooth", "Clay Strips"), default="Draw")
+    p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
+    p.add_argument("--layer-grid-audit", action="store_true")
+    p.add_argument("--lifecycle", action="store_true")
     p.add_argument("--reconstruction", action="store_true",
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.base_sparse and (args.layers != 1 or args.brush != "Draw" or
+                             args.layer_oracle != "off" or args.layer_grid_audit or args.lifecycle):
+        p.error("Base pilot is a separate diagnostic")
+    if args.brush == "Smooth" and args.layers == 1:
+        p.error("Isolated Smooth requires a populated multilayer fixture")
+    if args.layer_oracle != "off" and not (args.candidate_ab and args.keep_ccg):
+        p.error("Layer oracle requires candidate A/B and retained CCG")
+    if args.layer_grid_audit and not (args.reconstruction and args.candidate_ab):
+        p.error("Per-grid layer audit requires L4 candidate reconstruction")
+    if args.lifecycle and not args.reconstruction:
+        p.error("Lifecycle check requires reconstruction")
     if args.keep_ccg and not args.candidate_ab:
         p.error("--keep-ccg requires --candidate-ab")
     if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
@@ -210,6 +279,8 @@ def main():
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
+                    layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
+                    layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -232,6 +303,19 @@ def main():
                      BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0",
                      BSE_PERF01_RECONSTRUCTION="1" if args.reconstruction else "0",
                      BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
+        flags.update(BSE_PERF03_LAYERS=str(args.layers), BSE_PERF03_BRUSH=args.brush,
+                     BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0")
+        if args.brush == "Smooth":
+            flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
+        if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
+            flags["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] = "1"
+        if args.layer_oracle != "off" and route == "STAGED" and phase == "CHECK":
+            flags.update(BLENDER_MULTIRES_LAYER_COVERAGE_PERF03="1",
+                         BLENDER_MULTIRES_SHARED_AUDIT="1",
+                         BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539="1",
+                         BLENDER_MULTIRES_JOURNAL_BASELINE_T15="1" if args.layer_oracle == "dense" else "0",
+                         BLENDER_MULTIRES_SPARSE_COVERAGE_SHADOW_T1539="1" if args.layer_oracle == "dense" else "0",
+                         BLENDER_MULTIRES_SPARSE_INDEPENDENT_PERF02="1" if args.layer_oracle == "sparse" else "0")
         if args.keep_ccg:
             flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG="1",
                          BLENDER_SCULPT_COMMIT_DEFER_SYNC="1")
@@ -302,6 +386,24 @@ def main():
             checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
             and route != "REJECT" and not args.base_sparse):
             invoke("TIMING", route, args.repeats)
+    if args.layer_grid_audit:
+        reports = {}
+        snapshots = {}
+        for route in routes:
+            d = out / (route + "_CHECK") / "stdout.log"
+            rr = out / (route + "_REOPEN") / "stdout.log"
+            snap = layer_grid_snapshots(d.read_text(encoding="utf-8", errors="replace")) if d.is_file() else {}
+            reopened = layer_grid_snapshots(rr.read_text(encoding="utf-8", errors="replace")) if rr.is_file() else {}
+            snapshots[route] = reopened.get("REOPEN")
+            reports[route] = dict(
+                initial_to_final=layer_grid_compare(snap.get("INITIAL"), snap.get("AFTER_2")),
+                save=layer_grid_compare(snap.get("BEFORE_SAVE"), snap.get("AFTER_SAVE")),
+                reopen=layer_grid_compare(snap.get("AFTER_SAVE"), reopened.get("REOPEN")))
+        for route in routes:
+            if route != "GLOBAL":
+                reports[route]["vs_global_reopen"] = layer_grid_compare(
+                    snapshots.get("GLOBAL"), snapshots.get(route))
+        write(out / "layer_grid_audit.json", dict(routes=reports, production_authority=False))
     if args.reconstruction:
         comparisons = {}
         def measure(name, a, b):
