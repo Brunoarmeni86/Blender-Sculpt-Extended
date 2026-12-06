@@ -94,6 +94,58 @@ def evidence(log, route, repeat):
                 full_surface_parity_verified=False, production_authority=False)
 
 
+def base_sparse_evidence(log, route, repeat):
+    # The native probe itself requires a successful retained and clean view.
+    # A sparse observation is diagnostic only; it cannot detect missing writers.
+    bases = {}
+    for line in log.splitlines():
+        if line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row = json.loads(line.split("] ", 1)[1])
+            bases[row["label"]] = row
+    if "INITIAL" not in bases:
+        return dict(result="NOT_EXERCISED", reason="missing fingerprint")
+    initial = bases["INITIAL"]
+    protected = ("cage_hash", "mask_base_hash", "mask_master_hash",
+                 "visibility_base_hash", "visibility_master_hash")
+    checks = []
+    for i in range(repeat):
+        edit, after = "EDITED_" + str(i), "AFTER_" + str(i)
+        before = "INITIAL" if i == 0 else "AFTER_" + str(i - 1)
+        if any(k not in bases for k in (before, edit, after)):
+            return dict(result="INCOMPLETE", checks=checks)
+        begin = re.search(r"(?m)^PERF01_COMMIT_BEGIN " + str(i) + r"\s*$", log)
+        end = re.search(r"(?m)^PERF01_COMMIT_END " + str(i) + r"\s*$", log)
+        interval = log[begin.end():end.start()] if begin and end and begin.end() < end.start() else ""
+        observations = [dict(re.findall(r"(\w+)=([^\s]+)", line))
+                        for line in interval.splitlines()
+                        if line.startswith("[PERF02_SPARSE_OBSERVE]")]
+        arms = [dict(re.findall(r"(\w+)=([^\s]+)", line))
+                for line in interval.splitlines()
+                if line.startswith("[PERF02_SPARSE_ARM]")]
+        checks.append(dict(index=i,
+                           pending=bool(bases[edit]["pending_coords"]),
+                           clean=not bases[after]["pending_coords"],
+                           native_changed=bases[after]["native_hash"] != bases[before]["native_hash"],
+                           protected=all(bases[k][p] == initial[p]
+                                         for k in (edit, after) for p in protected),
+                           invalid=sum(bases[k]["invalid"] for k in (before, edit, after)),
+                           retained="[T151_GEOMETRY_PROBE] result=OBSERVED" in interval,
+                           arms=arms, observations=observations))
+    safe = all(c["protected"] and c["native_changed"] and c["clean"] and not c["invalid"]
+               for c in checks)
+    observed = sum(c["pending"] and c["retained"] and any(
+        o.get("result") == "OBSERVED_UNVERIFIED" and int(o.get("changed_samples", "0")) > 0
+        and o.get("dense_baseline") == "0" and o.get("authority") == "0"
+        for o in c["observations"]) for c in checks)
+    exercised = (observed > 0 and any(a.get("result") == "ARMED" for c in checks for a in c["arms"])
+                 if route == "BASE_SPARSE" else
+                 all(c["pending"] and c["retained"] and not c["arms"] and not c["observations"]
+                     for c in checks))
+    return dict(result="OBSERVED_REVIEW_REQUIRED" if safe and exercised else
+                "FAIL" if not safe else "NOT_EXERCISED", checks=checks,
+                observed_sparse_windows=observed, coverage_verified=False, production_authority=False)
+
+
 def reconstruction_integrity(comparisons):
     """Hard invariants only. Numeric displacement tolerances remain reviewable.
     Cross-route cumulative drift is not attributable to the writer unless
@@ -115,11 +167,14 @@ def main():
     p.add_argument("--repeats", type=int, default=11, choices=range(2, 33))
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--candidate-ab", action="store_true")
+    p.add_argument("--base-sparse", action="store_true", help="Native-base independent sparse diagnostic")
     p.add_argument("--reconstruction", action="store_true",
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
+        p.error("Base sparse pilot is separate, restricted to L4/grid17")
     if args.reconstruction and (args.level != 4 or args.grid != 17):
         p.error("Numeric reconstruction currently restricted to L4/grid17")
     if args.reconstruction:
@@ -131,6 +186,10 @@ def main():
     exe = args.blender.resolve()
     if not exe.is_file():
         p.error("Blender executable missing")
+    if args.base_sparse and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "2d467d1544c80105dd5f42b3cd447ec5da70ef1b", args.binary_commit]).returncode != 0:
+        p.error("Base sparse requires PERF02-B2 native binary or descendant")
     if args.candidate_ab and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor", CANDIDATE_FLOOR,
          args.binary_commit]).returncode != 0:
@@ -139,14 +198,14 @@ def main():
                                    text=True).strip()
     out = args.root.resolve() / time.strftime("PERF01_LAYER_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
-    fixture = out / "factory_layer.blend"
+    fixture = out / ("factory_base.blend" if args.base_sparse else "factory_layer.blend")
     binary_hash = sha(exe)
     identity = dict(source_head=head, source_directory=str(source),
                     binary_commit=args.binary_commit, binary_sha256=binary_hash,
                     executable=str(exe), native_script_sha256=sha(native),
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
-                    production_authority=False)
+                    base_sparse=args.base_sparse, production_authority=False)
     write(out / "identity.json", identity)
     results = {}
 
@@ -168,6 +227,16 @@ def main():
                      BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0",
                      BSE_PERF01_RECONSTRUCTION="1" if args.reconstruction else "0",
                      BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
+        if args.base_sparse:
+            flags.update(BSE_PERF01_BASE="1",
+                         BLENDER_MULTIRES_GEOMETRY_PROBE_T151="1",
+                         BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12="1",
+                         BLENDER_MULTIRES_JOURNAL_BASELINE_T15="0",
+                         BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
+                         BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
+                         BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
+                         BLENDER_MULTIRES_SPARSE_PREWRITE_SHADOW_T1539="1" if route == "BASE_SPARSE" else "0",
+                         BLENDER_MULTIRES_SPARSE_INDEPENDENT_PERF02="1" if route == "BASE_SPARSE" else "0")
         if phase == "REOPEN":
             flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
@@ -194,7 +263,8 @@ def main():
                              native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
             if phase == "CHECK":
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
-                row["route_evidence"] = evidence(log, route, count)
+                row["route_evidence"] = (base_sparse_evidence(log, route, count)
+                                         if args.base_sparse else evidence(log, route, count))
             if phase == "TIMING":
                 row["timing"] = timing_summary(native_report["steps"])
                 row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
@@ -213,14 +283,15 @@ def main():
         raise SystemExit("Fixture preparation failed: " + str(out))
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
-    routes = ("GLOBAL", "STAGED", "REJECT") if args.candidate_ab else ("GLOBAL",)
+    routes = (("BASE_OFF", "BASE_SPARSE") if args.base_sparse else
+              ("GLOBAL", "STAGED", "REJECT") if args.candidate_ab else ("GLOBAL",))
     for route in routes:
         checked = invoke("CHECK", route, 3)
         if args.reconstruction and checked["result"] == "COMPLETE_REVIEW_REQUIRED":
             invoke("REOPEN", route, 1, out / (route + "_CHECK") / "published.blend")
         if (checked["result"] == "COMPLETE_REVIEW_REQUIRED" and
             checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
-            and route != "REJECT"):
+            and route != "REJECT" and not args.base_sparse):
             invoke("TIMING", route, args.repeats)
     if args.reconstruction:
         comparisons = {}
@@ -290,7 +361,7 @@ def main():
                    == "COMPLETE_REVIEW_REQUIRED" and
                    results.get(route + "_CHECK", {}).get("route_evidence", {}).get("result")
                    == "OBSERVED_REVIEW_REQUIRED" and
-                   (route == "REJECT" or results.get(route + "_TIMING", {}).get("result")
+                   (args.base_sparse or route == "REJECT" or results.get(route + "_TIMING", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED") for route in routes)
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
