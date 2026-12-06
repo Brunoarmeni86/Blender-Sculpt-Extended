@@ -1,0 +1,76 @@
+"""Diagnostic only: independent reopen repeatability and spatial residual localization."""
+import json
+from pathlib import Path
+import numpy as np
+from audit03_surface_compare import load_surface, compare, file_sha256
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def changed(p, q):
+    return np.any(p.view("<u4") != q.view("<u4"), axis=-1)
+
+
+def residual_support(initial, edited, live, fine, reopen, replay):
+    paths = (initial, edited, live, fine, reopen, replay)
+    layouts, data = zip(*(load_surface(p) for p in paths))
+    require(all(v == layouts[0] for v in layouts), "Mismatched surface layouts")
+    _, grids, area, count = layouts[0]
+    totals = dict(samples=count, stroke_support=0, live_to_fine=0, live_to_reopen=0,
+                  residual_outside_stroke_support=0, residual_on_protected=0,
+                  canonical_repeat_diff=0, fine_vs_reopen=0, residual_on_boundary=0)
+    side = int(area ** 0.5)
+    ix = np.arange(area)
+    border = (ix % side == 0) | (ix % side == side-1) | (ix // side == 0) | (ix // side == side-1)
+    for start in range(0, grids, 32):
+        a,b,c,d,e,f = (v[start:start+32] for v in data)
+        pa,pb,pc,pd,pe,pf = (v["positions"] for v in (a,b,c,d,e,f))
+        require(all(np.isfinite(p).all() for p in (pa,pb,pc,pd,pe,pf)), "Nonfinite position")
+        stroke = changed(pa,pb)
+        residual = changed(pc,pe)
+        protected = (c["masks"] >= 1) | (c["hidden"] != 0)
+        values = dict(stroke_support=stroke, live_to_fine=changed(pc,pd),
+                      live_to_reopen=residual, residual_outside_stroke_support=residual & ~stroke,
+                      residual_on_protected=residual & protected, canonical_repeat_diff=changed(pe,pf),
+                      fine_vs_reopen=changed(pd,pe), residual_on_boundary=residual & border)
+        for k,v in values.items():
+            totals[k] += int(np.count_nonzero(v))
+    return totals
+
+
+def analyze_route(root, route, snapshots, grid_compare):
+    root = Path(root)
+    check = root / (route + "_CHECK")
+    a = root / (route + "_REOPEN")
+    b = root / (route + "_REOPEN_REPLAY")
+    def report(d):
+        r = json.loads((d / "native.json").read_text(encoding="utf-8"))
+        require(r["result"] == "COMPLETE_REVIEW_REQUIRED", "Native process incomplete")
+        return r
+    ca, cb = report(a), report(b)
+    require(ca["build_hash"] == cb["build_hash"], "Replay binary mismatch")
+    require(Path(ca["fixture"]) == Path(cb["fixture"]) == check / "published.blend",
+            "Reopen source mismatch")
+    rep = compare(a / "REOPEN.mrgeo", b / "REOPEN.mrgeo")
+    fine = compare(check / "LIFECYCLE_FINE.mrgeo", a / "REOPEN.mrgeo")
+    # Compare persisted channel evidence separately from raw allocation.
+    same_channels = ca["reopened"] == cb["reopened"]
+    def snap(d):
+        return snapshots((d / "stdout.log").read_text(encoding="utf-8", errors="replace"))
+    cs, sa, sb = snap(check), snap(a), snap(b)
+    grids = dict(repeat=grid_compare(sa.get("REOPEN"), sb.get("REOPEN")),
+                 fine=grid_compare(cs.get("LIFECYCLE_FINE"), sa.get("REOPEN")),
+                 saved=grid_compare(cs.get("AFTER_SAVE"), sa.get("REOPEN")))
+    support = residual_support(check / "INITIAL.mrgeo", check / "EDITED_2.mrgeo",
+                               check / "LIFECYCLE_REDO.mrgeo", check / "LIFECYCLE_FINE.mrgeo",
+                               a / "REOPEN.mrgeo", b / "REOPEN.mrgeo")
+    # Net cumulative edited support is not the certified dirty/seam footprint.
+    # Do not equate spatial overlap with correctness or waive existing failures.
+    repeat_exact = rep["exact_geometry"] and rep["exact_protection"] and same_channels
+    return dict(result="REPEATABLE_CANONICAL" if repeat_exact else "REPLAY_MISMATCH",
+                published_sha256=file_sha256(check / "published.blend"),
+                canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
+                grids=grids, support=support, diagnostic_only=True, production_authority=False)
