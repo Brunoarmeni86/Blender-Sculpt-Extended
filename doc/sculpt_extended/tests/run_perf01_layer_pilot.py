@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "66e0ac148da4b2268a0c0538af44b807031dfcad", args.binary_commit]).returncode != 0:
+         "28608376962437e26ebdce9a0f9342965df943fc", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -445,15 +445,17 @@ def main():
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
-                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS") else "0",
-                         BLENDER_SUBDIV_NORMAL_GRAIN_S08="1" if route in ("AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS") else "0",
-                         BLENDER_SUBDIV_NORMAL_ROWS_S06="1" if route == "AUTO_ROWS" else "0",
+                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT") else "0",
+                         BLENDER_SUBDIV_NORMAL_GRAIN_S08="1" if route in ("AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT") else "0",
+                         BLENDER_SUBDIV_NORMAL_ROWS_S06="1" if route in ("AUTO_ROWS", "AUTO_LIMIT") else "0",
+                         BLENDER_SUBDIV_NORMAL_HASH_S06="1" if phase == "SUBDIV_CHECK" else "0",
+                         BLENDER_SUBDIV_LIMIT_CACHE_S08="1" if route == "AUTO_LIMIT" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0",
-                         BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route in ("ASSETS_PROBE", "AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS") else "0",
-                         BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02="1" if route in ("AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS") else "0",
+                         BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route in ("ASSETS_PROBE", "AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT") else "0",
+                         BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02="1" if route in ("AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT") else "0",
                          BLENDER_SUBDIV_NESTED_PROBE_S08="1" if route == "AUTO" and phase == "SUBDIV_CHECK" else "0",
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
@@ -517,6 +519,8 @@ def main():
                         incremental_samples=incremental_rows,
                         normal_grains=re.findall(r"event=CCG_NORMAL_GRAIN_S08 faces=(\d+) estimated_grids=(\d+) grain=(\d+) threads=(\d+)", cold),
                         normal_rows=re.findall(r"event=CCG_NORMAL_ROWS_S06 side=(\d+) scratch_elements=(\d+) legacy_elements=(\d+)", cold),
+                        normal_hashes=re.findall(r"event=CCG_NORMAL_HASH_S06 level=(\d+) count=(\d+) hash=([0-9a-f]+) nonfinite=(\d+)", cold),
+                        limit_cache=re.findall(r"event=CCG_LIMIT_CACHE_S08 level=(\d+) source_level=(-?\d+) source_side=(\d+) reused=(\d+) captured=(\d+) stored=(\d+)", cold),
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
                         auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
@@ -578,7 +582,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT")
         if args.subdiv_fixture == "cube-mask":
             # Extraordinary-heavy closed cage may contain no uniform root.
             # Root lookup has its own positive-evidence grid test.
@@ -619,7 +623,7 @@ def main():
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
-                elif route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS"):
+                elif route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT"):
                     choices = e["auto_choices"]
                     face_count = sum(choice == "FACE" for choice, points, budget, threads in choices)
                     tile_count = len(choices) - face_count
@@ -632,18 +636,18 @@ def main():
                             for choice, points, budget, threads in choices) and
                         all(0 < int(scratch_bytes) <= 16 * 1024 * 1024
                             for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"]))
-                    if route in ("AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS"):
+                    if route in ("AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT"):
                         normal_grains = e["normal_grains"]
                         evidence[route] = evidence[route] and bool(normal_grains) and all(
                             0 < int(grain) <= 512 and int(threads) > 0
                             for faces, grids, grain, threads in normal_grains)
-                    if route == "AUTO_ROWS":
+                    if route in ("AUTO_ROWS", "AUTO_LIMIT"):
                         rows = e["normal_rows"]
                         evidence[route] = evidence[route] and bool(rows) and all(
                             int(side) >= 3 and int(scratch) == 2 * (int(side) - 1) and
                             int(legacy) == (int(side) - 1) ** 2 and int(scratch) <= int(legacy)
                             for side, scratch, legacy in rows)
-                    if route in ("AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS"):
+                    if route in ("AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT"):
                         cache_events = e["topology_cache"]
                         e["topology_cache_hits"] = cache_events.count("HIT")
                         e["topology_cache_stores"] = cache_events.count("STORE")
@@ -654,6 +658,15 @@ def main():
                             e["asset_reuse"] >= e["topology_cache_hits"])
                         evidence[route] = (evidence[route] and
                             e["topology_cache_stores"] > 0 and e["topology_cache_exercised"])
+                    if route == "AUTO_LIMIT":
+                        limits = [tuple(map(int, v)) for v in e["limit_cache"]]
+                        e["limit_up_reuse"] = sum(hits for level, previous, side, hits, captured, stored
+                                                  in limits if previous >= 0 and previous < level)
+                        e["limit_down_reuse"] = sum(hits for level, previous, side, hits, captured, stored
+                                                    in limits if previous > level)
+                        evidence[route] = (evidence[route] and len(limits) == len(seen) and
+                            all(captured > 0 and stored == 1 for level, previous, side, hits, captured, stored in limits) and
+                            e["limit_up_reuse"] > 0 and e["limit_down_reuse"] > 0)
                 elif route in ("TILED", "TILED_ROOT"):
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
@@ -672,6 +685,17 @@ def main():
                 else:
                     evidence[route] = ("FULL_BATCH" in seen or
                                        bool(seen and e["face_fallback_reasons"]))
+            # Compare the complete post-stitch normal fingerprint sequence.
+            # Hashes are diagnostic evidence, not a proof of cross-build identity.
+            normal_reference = checks[0]["ccg_evidence"]["normal_hashes"]
+            for route, row in zip(routes, checks):
+                e = row["ccg_evidence"]
+                hashes = e["normal_hashes"]
+                e["normal_hash_parity"] = (bool(normal_reference) and
+                    len(hashes) == len(e["routes"]) and hashes == normal_reference and
+                    all(int(count) > 0 and int(nonfinite) == 0
+                        for level, count, digest, nonfinite in hashes))
+                evidence[route] = evidence[route] and e["normal_hash_parity"]
             complete = (all(evidence.values()) and not any(
                 diffs for rows in parity.values() for diffs in rows) and not any(
                 diffs for rows in level_parity.values() for cycle in rows for diffs in cycle.values()))
