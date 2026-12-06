@@ -23,6 +23,7 @@
 #include "BLI_bitmap.h"
 #include "BLI_index_mask.hh"
 #include "BLI_listbase.h"
+#include "BLI_math_geom.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_vector.h"
 #include "BLI_path_utils.hh"
@@ -4026,7 +4027,7 @@ static bool multires_perf06_preview_nodes(
     const Perf06PositionPreview &normals,
     SubdivCCG &reference)
 {
-  if (pbvh.type() != bke::pbvh::Tree::Type::Grids || ccg.grid_area <= 0) return false;
+  if (pbvh.type() != bke::pbvh::Type::Grids || ccg.grid_area <= 0) return false;
   const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
   if (nodes.is_empty() || ccg.grids_num <= 0) return false;
   std::unordered_set<int> grids;

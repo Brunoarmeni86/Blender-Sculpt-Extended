@@ -280,7 +280,13 @@ def canonical_oracle_evidence(log, repeat):
                 "normal_preview", ("targets", "samples"),
                 ("bit_changed", "nonfinite", "live_stores"))
             row["pbvh_preview_exact"] = exact_fields(
-                "pbvh_preview", ("grids", "nodes"), ("live_stores",))
+                "pbvh_preview", ("grids", "nodes", "total_nodes"), ("live_stores",))
+            if row["pbvh_preview_exact"]:
+                v = row["pbvh_preview"]
+                row["pbvh_preview_exact"] = int(v["nodes"]) <= int(v["total_nodes"])
+            if row["normal_preview_exact"]:
+                v = row["normal_preview"]
+                row["normal_preview_exact"] = int(v["targets"]) <= int(v["samples"])
             row["pbvh_restitch_exact"] = exact_fields(
                 "pbvh_restitch", ("faces", "samples"),
                 ("position_changed", "normal_changed", "nonfinite"))
@@ -330,6 +336,9 @@ def canonical_oracle_evidence(log, repeat):
                     v.get("protection_exercised_exact") is True for v in rows)),
                 pbvh_restitch_exact=(result == "EXACT" and all(
                     v.get("pbvh_restitch_exact") is True for v in rows)),
+                live_binding_observed_match=(repeat > 0 and all(
+                    (v.get("live_binding") or {}).get("result") == "OBSERVED_MATCH"
+                    for v in rows)),
                 production_authority=False)
 
 

@@ -172,5 +172,37 @@ class PilotTests(unittest.TestCase):
             self.assertNotEqual(canonical_oracle_evidence(invalid, 3)["result"], "EXACT")
 
 
+    def test_perf06_audit02_independent_gates(self):
+        from run_perf01_layer_pilot import canonical_oracle_evidence
+        log = """PERF01_COMMIT_BEGIN 0
+[PERF06_CANONICAL_INTERIOR_ORACLE] result=EXACT samples=9 bit_changed=0 nonfinite=0 authority=0
+[PERF06_CANONICAL_SEAM_ORACLE] result=EXACT samples=16 bit_changed=0 nonfinite=0 authority=0
+[PERF06_CANONICAL_COVERAGE_ORACLE] result=EXACT samples=100 bit_changed=0 nonfinite=0 changed_inside=7 authority=0
+[PERF06_CANONICAL_CLOSURE_ORACLE] result=EXACT local=16 global=16 authority=0
+[PERF06_CANONICAL_PREVIEW] result=EXACT targets=25 samples=125 bit_changed=0 nonfinite=0 live_stores=0 authority=0
+[PERF06_CANONICAL_NORMAL_ORACLE] result=EXACT samples=25 bit_changed=0 nonfinite=0 excluded=100 authority=0
+[PERF06_CANONICAL_NORMAL_PREVIEW] result=EXACT targets=25 samples=125 bit_changed=0 nonfinite=0 live_stores=0 authority=0
+[PERF06_CANONICAL_PBVH_PREVIEW] result=EXACT grids=4 nodes=2 total_nodes=10 live_stores=0 authority=0
+[PERF06_CANONICAL_PBVH_RESTITCH] result=EXACT faces=4 samples=125 position_changed=0 normal_changed=0 nonfinite=0 authority=0
+[PERF06_CANONICAL_PROTECTION] result=EXACT_EXERCISED protected=8 selected_protected=2 fully_masked=5 hidden=3 partial=10 live_changed=0 master_changed=0 mask_changed=0 hidden_changed=0 nonfinite=0 invalid_masks=0 authority=0
+[PERF06_CANONICAL_LIVE_BINDING] result=OBSERVED_MATCH authority=0
+PERF01_COMMIT_END 0
+"""
+        report = canonical_oracle_evidence(log, 1)
+        for key in ("derived_preview_exact", "pbvh_restitch_exact",
+                    "protection_exercised_exact", "live_binding_observed_match"):
+            self.assertTrue(report[key], key)
+        self.assertFalse(report["production_authority"])
+        for old, new, key in (
+            ("selected_protected=2", "selected_protected=0", "protection_exercised_exact"),
+            ("master_changed=0", "master_changed=1", "protection_exercised_exact"),
+            ("normal_changed=0", "normal_changed=1", "pbvh_restitch_exact"),
+            ("total_nodes=10", "total_nodes=1", "derived_preview_exact"),
+            ("NORMAL_PREVIEW] result=EXACT targets=25", "NORMAL_PREVIEW] result=EXACT targets=126", "derived_preview_exact"),
+            ("OBSERVED_MATCH", "NOT_ADMITTED", "live_binding_observed_match"),
+        ):
+            self.assertFalse(canonical_oracle_evidence(log.replace(old, new), 1)[key], key)
+
+
 if __name__ == "__main__":
     unittest.main()
