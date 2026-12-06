@@ -232,7 +232,8 @@ static void multires_perf03_layer_grid_audit(const MultiresSculptLayer &layer,
   }
   /* Bound this first validation lane to small exact-level fixtures. */
   if (layer.level < 1 || layer.level > 4 || layer.grids_num != expected_grids ||
-      expected_grids <= 0 || expected_grids > 8192 || !layer.disps)
+      expected_grids <= 0 || expected_grids > 8192 || !layer.disps ||
+      MEM_allocN_len(layer.disps) < size_t(expected_grids) * sizeof(MDisps))
   {
     std::printf("[PERF03_LAYER_GRID_INVALID] layer=%d reason=layout\n", layer_index);
     return;
@@ -243,7 +244,9 @@ static void multires_perf03_layer_grid_audit(const MultiresSculptLayer &layer,
     const MDisps &item = layer.disps[grid];
     MultiresAuditHash exact, logical;
     uint64_t nonzero = 0, negative_zero = 0;
-    const bool valid = item.level == layer.level && item.totdisp == area;
+    const bool valid = item.level == layer.level && item.totdisp == area &&
+                       (!item.disps ||
+                        MEM_allocN_len(item.disps) >= size_t(area) * sizeof(float[3]));
     if (valid) {
       for (int sample = 0; sample < area; sample++) {
         for (int axis = 0; axis < 3; axis++) {
