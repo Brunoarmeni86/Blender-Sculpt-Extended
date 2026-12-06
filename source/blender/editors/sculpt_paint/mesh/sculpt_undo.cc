@@ -2576,11 +2576,19 @@ try
       const int g = grids[grid_i];
       const MDisps &live = layer.disps[g];
       const int64_t offset = int64_t(grid_i) * area;
+      /* An absent grid already represents all positive-zero samples. Do not
+       * materialize it just because the Undo node covers a larger PBVH region.
+       * Negative zero remains explicit to preserve exact expanded bytes. */
+      bool incoming_implicit_zero = !live.disps;
       for (int j = 0; j < area; ++j) {
         const float3 value = deltas[offset + j];
         if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
           return false;
         }
+        incoming_implicit_zero = incoming_implicit_zero &&
+                                 value.x == 0.0f && value.y == 0.0f && value.z == 0.0f &&
+                                 !std::signbit(value.x) && !std::signbit(value.y) &&
+                                 !std::signbit(value.z);
       }
       if (live.disps) {
         std::memcpy(outgoing.data() + offset, live.disps, size_t(area) * sizeof(float3));
@@ -2589,9 +2597,11 @@ try
         outgoing.as_mutable_span().slice(offset, area).fill(float3(0));
       }
       if (!live.disps) {
-        stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
-        if (!stage.missing[grid_i]) { return false; }
         if (refresh_object) { stage.originally_sparse[grid_i].set(true); }
+        if (!incoming_implicit_zero) {
+          stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
+          if (!stage.missing[grid_i]) { return false; }
+        }
       }
     }
     if (undo_data.raw_node(node_i)) {
@@ -2629,6 +2639,9 @@ try
       }
       const int64_t offset = int64_t(grid_i) * area;
       if (refresh_object) { stage.published[grid_i] = live.disps; }
+      /* No allocation was needed for an absent positive-zero incoming grid.
+       * Its redo bytes were still prepared, and rollback retains null. */
+      if (!live.disps) { continue; }
       if (refresh_object && !stage.originally_sparse[grid_i].test()) {
         /* Retain the exact pre-exchange live values in the existing stage. */
         for (int j = 0; j < area; ++j) {
