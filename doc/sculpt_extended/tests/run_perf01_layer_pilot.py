@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "92494cb072e127330d078bcff3b6cda73e2e8833", args.binary_commit]).returncode != 0:
+         "07fa28ea8adbf2b9009b4da523447a3d0a6b88e2", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
