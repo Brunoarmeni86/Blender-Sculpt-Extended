@@ -40,7 +40,7 @@ def timing_summary(rows):
     return result
 
 
-def evidence(log, route, repeat):
+def layer_commit_evidence(log, route, repeat):
     bases = {}
     layers = {}
     pending_layers = []
@@ -571,7 +571,7 @@ def main():
             if phase == "CHECK":
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
-                                         if args.base_sparse else evidence(log, route, count))
+                                         if args.base_sparse else layer_commit_evidence(log, route, count))
             if phase == "CHECK" and smooth_ab:
                 markers = re.findall(r"(?m)^\[PERF04_DELTA_MULTISCALE\] level=(\d+) step=(\d+) nodes=(\d+)", log)
                 positive = sum(int(level) == args.level and int(step) == 2 and int(nodes) > 0
@@ -633,7 +633,7 @@ def main():
         complete = all(r["result"] == "COMPLETE_REVIEW_REQUIRED" for r in checks + timing)
         parity = {}
         level_parity = {}
-        evidence = {}
+        subdiv_route_evidence = {}
         if complete:
             reference = checks[0]["subdiv_cycles"][0]["channels"]
             for route, row in zip(routes, checks):
@@ -652,7 +652,7 @@ def main():
                 seen = e["routes"]
                 if route in ("SCALAR", "SCALAR_ADAPTIVE"):
                     expected_adaptive = "1" if route == "SCALAR_ADAPTIVE" else "0"
-                    evidence[route] = (bool(seen) and all(v == "SCALAR" for v in seen) and
+                    subdiv_route_evidence[route] = (bool(seen) and all(v == "SCALAR" for v in seen) and
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
@@ -662,7 +662,7 @@ def main():
                     tile_count = len(choices) - face_count
                     # The automatic decision must actually dispatch each
                     # accepted batch; a scalar fallback is reported separately.
-                    evidence[route] = (bool(choices) and len(choices) == len(seen) and
+                    subdiv_route_evidence[route] = (bool(choices) and len(choices) == len(seen) and
                         all(v == "FULL_BATCH" for v in seen) and
                         face_count == e["face_batches"] and tile_count == len(e["tiled"]) and
                         all(int(points) > 0 and int(budget) > 0 and int(threads) > 0
@@ -671,12 +671,12 @@ def main():
                             for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"]))
                     if route in ("AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT"):
                         normal_grains = e["normal_grains"]
-                        evidence[route] = evidence[route] and bool(normal_grains) and all(
+                        subdiv_route_evidence[route] = subdiv_route_evidence[route] and bool(normal_grains) and all(
                             0 < int(grain) <= 512 and int(threads) > 0
                             for faces, grids, grain, threads in normal_grains)
                     if route in ("AUTO_ROWS", "AUTO_LIMIT"):
                         rows = e["normal_rows"]
-                        evidence[route] = evidence[route] and bool(rows) and all(
+                        subdiv_route_evidence[route] = subdiv_route_evidence[route] and bool(rows) and all(
                             int(side) >= 3 and int(scratch) == 2 * (int(side) - 1) and
                             int(legacy) == (int(side) - 1) ** 2 and int(scratch) <= int(legacy)
                             for side, scratch, legacy in rows)
@@ -689,7 +689,7 @@ def main():
                         e["topology_cache_exercised"] = (
                             e["topology_cache_hits"] > 0 and
                             e["asset_reuse"] >= e["topology_cache_hits"])
-                        evidence[route] = (evidence[route] and
+                        subdiv_route_evidence[route] = (subdiv_route_evidence[route] and
                             e["topology_cache_stores"] > 0 and e["topology_cache_exercised"])
                     if route == "AUTO_LIMIT":
                         limits = [tuple(map(int, v)) for v in e["limit_cache"]]
@@ -697,34 +697,34 @@ def main():
                                                   in limits if previous >= 0 and previous < level)
                         e["limit_down_reuse"] = sum(hits for level, previous, side, hits, captured, stored
                                                     in limits if previous > level)
-                        evidence[route] = (evidence[route] and len(limits) == len(seen) and
+                        subdiv_route_evidence[route] = (subdiv_route_evidence[route] and len(limits) == len(seen) and
                             all(captured > 0 and stored == 1 for level, previous, side, hits, captured, stored in limits) and
                             e["limit_up_reuse"] > 0 and e["limit_down_reuse"] > 0)
                         verify = [tuple(map(int, v)) for v in e["limit_verify"]]
                         e["limit_verified_hits"] = sum(checked for level, checked, mismatched in verify)
-                        evidence[route] = (evidence[route] and len(verify) == len(limits) and
+                        subdiv_route_evidence[route] = (subdiv_route_evidence[route] and len(verify) == len(limits) and
                             all(level == vlevel and mismatched == 0 and
                                 (0 < checked <= hits if hits else checked == 0)
                                 for (level, previous, side, hits, captured, stored),
                                     (vlevel, checked, mismatched) in zip(limits, verify)) and
                             e["limit_verified_hits"] > 0)
                 elif route in ("TILED", "TILED_ROOT"):
-                    evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
+                    subdiv_route_evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
                         int(points) > 0 and int(chunks) > 0 and int(lanes) > 0 and
                         0 < int(scratch_bytes) <= 16 * 1024 * 1024
                         for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"])
                     if route == "TILED_ROOT":
                         batches = e["root_batches"]
-                        evidence[route] = evidence[route] and bool(batches) and all(
+                        subdiv_route_evidence[route] = subdiv_route_evidence[route] and bool(batches) and all(
                             0 <= int(hits) <= int(points) and int(points) > 0
                             for points, hits, ms in batches)
                         e["root_hits_total"] = sum(int(hits) for points, hits, ms in batches)
                         e["root_points_total"] = sum(int(points) for points, hits, ms in batches)
                         # No hit is NOT_EXERCISED, not a successful fast-path test.
-                        evidence[route] = evidence[route] and e["root_hits_total"] > 0
+                        subdiv_route_evidence[route] = subdiv_route_evidence[route] and e["root_hits_total"] > 0
                 else:
-                    evidence[route] = ("FULL_BATCH" in seen or
+                    subdiv_route_evidence[route] = ("FULL_BATCH" in seen or
                                        bool(seen and e["face_fallback_reasons"]))
             # Compare the complete post-stitch normal fingerprint sequence.
             # Hashes are diagnostic evidence, not a proof of cross-build identity.
@@ -736,8 +736,8 @@ def main():
                     len(hashes) == len(e["routes"]) and hashes == normal_reference and
                     all(int(count) > 0 and int(nonfinite) == 0
                         for level, count, digest, nonfinite in hashes))
-                evidence[route] = evidence[route] and e["normal_hash_parity"]
-            complete = (all(evidence.values()) and not any(
+                subdiv_route_evidence[route] = subdiv_route_evidence[route] and e["normal_hash_parity"]
+            complete = (all(subdiv_route_evidence.values()) and not any(
                 diffs for rows in parity.values() for diffs in rows) and not any(
                 diffs for rows in level_parity.values() for cycle in rows for diffs in cycle.values()))
         asset_probe = dict(result="NOT_REQUESTED")
@@ -792,7 +792,7 @@ def main():
             rows=incremental, cross_build_authority=False)
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
-            parity=parity, level_parity=level_parity, route_evidence=evidence,
+            parity=parity, level_parity=level_parity, route_evidence=subdiv_route_evidence,
             prepared_assets_probe=asset_probe, nested_probe=nested_report,
             production_authority=False))
         print("SUBDIV S04 REPORT:", out, flush=True)
