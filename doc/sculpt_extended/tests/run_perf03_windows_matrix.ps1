@@ -11,6 +11,8 @@ param(
     [switch]$SubdivMatrix,
     [switch]$SubdivOnly,
     [switch]$RemainingOnly,
+    [switch]$LayerRetryOnly,
+    [switch]$CanonicalReplay,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -39,6 +41,9 @@ function Confirm-Source {
 Confirm-Source
 if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'SubdivOnly cannot be combined with layer/scale campaigns' }
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
+if ($LayerRetryOnly -and ($RemainingOnly -or $ScaleOnly -or $SubdivOnly -or $SubdivMatrix)) { throw 'LayerRetryOnly selects its own matrix' }
+if ($CanonicalReplay -and !$LayerRetryOnly -and !$RemainingOnly) { throw 'CanonicalReplay requires a remaining layer campaign' }
+if ($LayerRetryOnly) { $RemainingOnly = $true }
 if ($RemainingOnly) {
     if ($ScaleOnly -or $SubdivOnly -or $SubdivMatrix) { throw 'RemainingOnly selects its own matrix' }
     if (!$ExistingExe -or !$BinaryCommit) { throw 'RemainingOnly requires reviewed existing binary' }
@@ -53,7 +58,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -61,6 +66,9 @@ $Pilot = Join-Path $PSScriptRoot 'run_perf01_layer_pilot.py'
 function Invoke-Cell([string]$Name,[string[]]$Extra) {
     Confirm-Source
     Write-Host "PERF03 CELL $Name"
+    if ($CanonicalReplay -and ($Extra -contains '--lifecycle')) {
+        $Extra += '--canonical-replay'
+    }
     & $Python -B $Pilot --blender $Exe --binary-commit $BinaryCommit --root (Join-Path $Campaign $Name) --grid 17 @Extra
     $State.cells[$Name] = $LASTEXITCODE
     Save-State
@@ -105,7 +113,7 @@ try {
         Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
         Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
     } else {
-        if ($RemainingOnly) {
+        if ($RemainingOnly -and !$LayerRetryOnly) {
             Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
         }
         $Common = @('--level','4','--candidate-ab','--keep-ccg','--reconstruction','--layer-grid-audit','--repeats','11')
@@ -114,7 +122,9 @@ try {
         Invoke-Cell 'L4_THREE_DRAW' ($Common + @('--layers','3','--lifecycle'))
         Invoke-Cell 'L4_FIVE_SMOOTH' ($Common + @('--layers','5','--brush','Smooth','--lifecycle'))
         Invoke-Cell 'L4_THREE_CLAY' ($Common + @('--layers','3','--brush','Clay Strips'))
-        Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        if (!$LayerRetryOnly) {
+            Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        }
         if ($SubdivMatrix) {
             Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
             Invoke-Cell 'L4_SUBDIV_CUBE_MASK' @('--level','4','--subdiv-compare','--subdiv-fixture','cube-mask','--repeats','5')
