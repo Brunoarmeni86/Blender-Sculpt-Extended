@@ -3214,6 +3214,49 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_tris_batches_legacy(const Object &objec
       },
       exec_mode::grain_size(64));
 
+  /* S300-M1: separately report logical cached payload, not physical GPU residency.
+   * Shared index ranges may overlap. Do not sum them with shared owners. */
+  const char *ledger_env = std::getenv("BLENDER_MULTIRES_DRAW_LEDGER_S300");
+  if (multires_draw_probe && ledger_env && std::strcmp(ledger_env, "1") == 0) {
+    const auto vbo_bytes = [](const Span<gpu::VertBufPtr> buffers) {
+      uint64_t total = 0;
+      for (const gpu::VertBufPtr &buffer : buffers) {
+        if (buffer) {
+          total += buffer->size_alloc_get();
+        }
+      }
+      return total;
+    };
+    const auto ibo_bytes = [](const Span<gpu::IndexBufPtr> buffers) {
+      uint64_t total = 0;
+      for (const gpu::IndexBufPtr &buffer : buffers) {
+        if (buffer) {
+          total += buffer->size_get();
+        }
+      }
+      return total;
+    };
+    uint64_t attributes = 0, shared_owners = 0;
+    for (const AttributeData &data : attribute_vbos_.values()) {
+      attributes += vbo_bytes(data.vbos);
+    }
+    for (const gpu::IndexBufPtr &buffer : shared_grid_tri_indices_.values()) {
+      if (buffer) {
+        shared_owners += buffer->size_get();
+      }
+    }
+    const uint64_t geometry = vbo_bytes(grid_geometry_v01_.vbos);
+    const uint64_t tri_ranges = ibo_bytes(tris_ibos_) + ibo_bytes(tris_ibos_coarse_);
+    const uint64_t line_ranges = ibo_bytes(lines_ibos_) + ibo_bytes(lines_ibos_coarse_);
+    multires_draw_profile_v01::log(
+        "[MULTIRES_DRAW_LEDGER_S300] geometry_vbo_bytes=%llu attribute_vbo_bytes=%llu "
+        "triangle_range_bytes=%llu line_range_bytes=%llu shared_owner_bytes=%llu "
+        "requested_nodes=%lld total_nodes=%lld\n",
+        static_cast<unsigned long long>(geometry), static_cast<unsigned long long>(attributes),
+        static_cast<unsigned long long>(tri_ranges), static_cast<unsigned long long>(line_ranges),
+        static_cast<unsigned long long>(shared_owners),
+        static_cast<long long>(nodes_to_update.size()), static_cast<long long>(pbvh.nodes_num()));
+  }
   if (multires_draw_probe) {
     const double end = BLI_time_now_seconds();
     multires_draw_profile_v01::log(

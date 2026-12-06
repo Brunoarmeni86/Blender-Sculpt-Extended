@@ -512,6 +512,10 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   const int leaf_limit = group_probe_v01::leaf_faces(
       key.grid_area, group_factor == 1 ? nullptr : group_factor_env);
 
+  /* S300-P1: retain the already computed face bounds only for explicit A/B. */
+  const char *reuse_env = std::getenv("BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300");
+  const bool reuse_face_bounds = reuse_env && reuse_env[0] == '1' && reuse_env[1] == '\0';
+  Array<Bounds<float3>> face_bounds(reuse_face_bounds ? faces.size() : 0);
   Array<float3> face_centers(faces.size());
   const Bounds<float3> bounds = threading::parallel_reduce(
       faces.index_range(),
@@ -521,6 +525,9 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
         Bounds<float3> current = init;
         for (const int face : range) {
           const Bounds<float3> bounds = calc_face_grid_bounds(faces, positions, key, face);
+          if (reuse_face_bounds) {
+            face_bounds[face] = bounds;
+          }
           face_centers[face] = bounds.center();
           current = bounds::merge(current, bounds);
         }
@@ -542,6 +549,19 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   }
 
   memory_trace.mark("partition_faces");
+  if (reuse_face_bounds) {
+    /* Before converting the primitive ranges, each leaf owns whole base faces.
+     * Internal nodes have empty primitive ranges, as in the grid scan. */
+    threading::parallel_for(nodes.index_range(), 16, [&](const IndexRange range) {
+      for (const int i : range) {
+        Bounds<float3> node_bounds = negative_bounds();
+        for (const int face : nodes[i].prim_indices_) {
+          node_bounds = bounds::merge(node_bounds, face_bounds[face]);
+        }
+        nodes[i].bounds_ = node_bounds;
+      }
+    });
+  }
   /* Convert face indices into grid indices. */
   pbvh.prim_indices_.reinitialize(faces.total_size());
   {
@@ -574,7 +594,13 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   pbvh.tag_positions_changed(nodes.index_range());
 
-  pbvh.update_bounds_grids(positions, key.grid_area);
+  if (reuse_face_bounds) {
+    /* Consume the identical bounds journal; keep normal and position tags unchanged. */
+    pbvh.flush_bounds_to_parents();
+  }
+  else {
+    pbvh.update_bounds_grids(positions, key.grid_area);
+  }
   store_bounds_orig(pbvh);
   memory_trace.mark("grid_indices_and_bounds");
 
