@@ -93,6 +93,7 @@ try {
         }
     } elseif ($SubdivOnly) {
         Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+        Invoke-Cell 'L4_SUBDIV_CUBE_MASK' @('--level','4','--subdiv-compare','--subdiv-fixture','cube-mask','--repeats','5')
         Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
         Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
     } else {
@@ -105,6 +106,7 @@ try {
         Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
         if ($SubdivMatrix) {
             Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+            Invoke-Cell 'L4_SUBDIV_CUBE_MASK' @('--level','4','--subdiv-compare','--subdiv-fixture','cube-mask','--repeats','5')
             Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
             Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
         }
