@@ -360,3 +360,7 @@ Priority P1 — S06 memory and normals:
 - S09 adaptive CCG: long-term study only after exact authority, region and seam contracts. Nonuniform resolution changes storage, adjacency, PBVH and interoperability assumptions; do not treat as small optimization.
 
 Decision: prioritize eliminating unnecessary work and temporary memory over new persistent data duplication. Keep native FIX02 results, PERF05 correctness, and subsequent S06-A experiment separate. No change to source/defaults or binary in this documentation commit.
+
+### SUBDIV-PERF FIX03 — native build failure and retry
+
+Archive PERF03_NATIVE_20261206_181716_606.rar SHA256 bbdd320a2fa0ffadf89eba344dafc9c21a40d0ac6c029afe0c6e51fb9d46f632. Source 473bbe1ebdf3dfff3342ab3ae392d4c726182d3e. CMake configuration/generation completed; native build failed exit 1, no matrix cells executed, no validated new installation. MSVC errors C2374/C2086/C2371 at subdiv_ccg.cc:1763 all identify redeclaration of uv (existing const float uv[5] vs UV attribute writer). fe16376cb8c0dc4db1578cb5ebf205384d2cedb9 scopes and renames the attribute writer to uv_writer; no evaluation or ownership algorithm change. Retry incremental native build with -SubdivOnly; no need to clean build tree. Binary ancestry gate advanced to FIX03. OptiX not found in CMake configuration, disabled as before; not the cause of the C++ failure. No performance or correctness results for FIX02/FIX03 yet.
