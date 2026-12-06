@@ -59,5 +59,39 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("restore_positions, key, *step_data.position_step_storage", undo)
 
 
+    def test_direct_smear_revokes_before_parallel_store(self):
+        path = SOURCE.parents[2] / "editors/sculpt_paint/mesh/brushes/multires_displacement_smear.cc"
+        src = path.read_text(encoding="utf-8")
+        start = src.index("/* PERF02-B1: direct Smear")
+        revoke = src.index("positions_for_untracked_sculpt_write(", start)
+        dispatch = src.index("node_mask.foreach_index(", revoke)
+        store = src.index("calc_node(depsgraph", dispatch)
+        self.assertLess(revoke, dispatch)
+        self.assertLess(dispatch, store)
+
+    def test_independent_shadow_never_grants_publication_authority(self):
+        start = self.source.index("static bool multires_perf02_independent_shadow_enabled()")
+        end = self.source.index("static void multires_sculpt_changes_sync(", start)
+        shadow = self.source[start:end]
+        for token in ("sparse_prewrite_independent_requested() && !baseline_enabled()",
+                      "sculpt_sparse_prewrite.arm_clean(scope)",
+                      "binding_observed", "sparse.compare_captured(",
+                      "OBSERVED_UNVERIFIED", "dense_baseline=0 authority=0"):
+            self.assertIn(token, shadow)
+        for token in ("sculpt_journal_baseline.capture(", "layer_local_route(",
+                      "sculpt_region_covered_window =", "t1534_publish("):
+            self.assertNotIn(token, shadow)
+        candidate = self.source.index("perf02_sparse_capture_candidate = multires_perf02_independent_shadow_enabled()")
+        boundary = self.source.rindex("if (keep_view) {", 0, candidate)
+        self.assertIn("ss.multires_owner.key()", self.source[candidate:candidate+400])
+        self.assertLess(boundary, candidate)
+        arm = self.source.index("multires_perf02_sparse_arm(ss, *ccg);", candidate)
+        clear = self.source.rindex("multires_sculpt_changes_clear(ss, *pbvh);", candidate, arm)
+        self.assertLess(clear, arm)
+        self.assertIn("multires_sculpt_local_commit_enabled(), false,", self.source)
+        self.assertIn("multires_perf02_sparse_observe(ss, ccg, owner_observed && topology_nodes.is_empty());",
+                      self.source)
+
+
 if __name__ == "__main__":
     unittest.main()
