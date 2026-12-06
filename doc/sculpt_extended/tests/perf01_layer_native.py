@@ -92,7 +92,9 @@ def channels(label):
               "mask_hash", "face_sets_hash", "hidden_samples",
               "sample_count", "level", "master_level")
     result = {k: raw[k] for k in fields}
-    require(result["level"] == result["master_level"] == LEVEL, "Unexpected grid level")
+    # master_level is the independent color master, not the geometry level.
+    require(result["level"] == LEVEL, "Unexpected geometry level")
+    require(0 <= result["master_level"] <= mod().total_levels, "Invalid color master level")
     require(result["sample_count"] > 0, "Empty CCG")
     return result
 
