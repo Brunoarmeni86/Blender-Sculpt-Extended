@@ -3730,17 +3730,54 @@ static void multires_perf06_canonical_seam_probe(
     }
     return uint64_t(grid) * area + uint64_t(y) * side + x;
   };
+  const char *local_env = BLI_getenv("BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06");
+  const bool local = local_env && std::strcmp(local_env, "1") == 0;
+  const auto lookup = [&](int stage, Slot id, Group &group) {
+    Vector<uint64_t> members;
+    bool pair = false;
+    if (!BKE_subdiv_ccg_canonical_seam_group_perf06(ccg, stage, id, members, pair)) {
+      return false;
+    }
+    group.kind = pair ? Kind::Pair : Kind::Accumulate;
+    group.slots.assign(members.begin(), members.end());
+    return true;
+  };
   Plan plan(uint64_t(ccg.positions.size()));
   std::vector<Slot> targets;
+  std::unordered_set<Slot> raw_boundary;
   const auto target = [&](int grid, int x, int y) {
     const Slot id = slot(grid, x, y);
+    if (local) {
+      raw_boundary.insert(id);
+      return raw_boundary.size() <= 65536;
+    }
     if (!plan.target(id)) {
       return false;
     }
     targets.push_back(id);
     return true;
   };
-  for (int grid : grids) {
+  /* Native raw displacement at inner boundaries can read other grids
+   * within the same coarse face. Seed all perimeters of touched faces. */
+  std::vector<int> seed_grids(grids.begin(), grids.end());
+  if (local) {
+    std::unordered_set<int> face_grids;
+    for (int grid : grids) {
+      if (grid < 0 || grid >= ccg.grids_num) {
+        reject("seed_grid");
+        return;
+      }
+      const int f = ccg.grid_to_face_map[grid];
+      if (!faces.index_range().contains(f) || !faces[f].contains(grid) ||
+          faces[f].size() > 64) {
+        reject("seed_face");
+        return;
+      }
+      for (int g : faces[f]) face_grids.insert(g);
+    }
+    seed_grids.assign(face_grids.begin(), face_grids.end());
+  }
+  for (int grid : seed_grids) {
     for (int x = 0; x < side; ++x) {
       if (!target(grid, x, 0) || !target(grid, x, side - 1)) {
         reject("target_budget");
@@ -3750,6 +3787,21 @@ static void multires_perf06_canonical_seam_probe(
     for (int y = 1; y < side - 1; ++y) {
       if (!target(grid, 0, y) || !target(grid, side - 1, y)) {
         reject("target_budget");
+        return;
+      }
+    }
+  }
+  const size_t seed_count = raw_boundary.size();
+  if (local) {
+    if (!Plan::forward_closure(uint64_t(ccg.positions.size()), raw_boundary, lookup)) {
+      reject("forward_closure");
+      return;
+    }
+    targets.assign(raw_boundary.begin(), raw_boundary.end());
+    std::sort(targets.begin(), targets.end());
+    for (Slot id : targets) {
+      if (!plan.target(id)) {
+        reject("closure_target");
         return;
       }
     }
@@ -3825,13 +3877,26 @@ static void multires_perf06_canonical_seam_probe(
   };
   /* Native full: inner (normal recalculation), inner, edges, verts,
    * edges, verts. Backward liveness then forward replay. */
-  if (!plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
-      !plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
-      !plan.reverse_stage(inner) || !plan.reverse_stage(inner))
+  if (local) {
+    for (int stage = 5; stage >= 0; --stage) {
+      if (!plan.reverse_stage_local(stage, lookup)) {
+        reject("local_dependency_layout_or_budget");
+        return;
+      }
+    }
+  }
+  else if (!plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
+           !plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
+           !plan.reverse_stage(inner) || !plan.reverse_stage(inner))
   {
     reject("dependency_layout_or_budget");
     return;
   }
+  std::printf("[PERF06_CANONICAL_CLOSURE] route=%s seed=%llu destinations=%llu raw=%llu authority=0\n",
+              local ? "LOCAL_TOPOLOGY" : "GLOBAL_SCAN",
+              static_cast<unsigned long long>(local ? seed_count : targets.size()),
+              static_cast<unsigned long long>(targets.size()),
+              static_cast<unsigned long long>(plan.raw_slots()));
   const float inv = 1.0f / float(side - 1);
   const auto query = [&](Slot id, Position &out) {
     const int grid = int(id / area), local = int(id % area);

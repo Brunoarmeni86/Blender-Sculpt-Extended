@@ -550,6 +550,7 @@ def main():
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
+            flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"
         if args.keep_implicit_zero and phase in ("CHECK", "TIMING") and route in ("GLOBAL", "REJECT"):
             flags["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] = "1"
         if args.canonical_replay and phase in ("CHECK", "REOPEN"):

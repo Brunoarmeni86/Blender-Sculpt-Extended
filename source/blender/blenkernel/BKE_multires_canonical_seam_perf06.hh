@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -83,6 +84,92 @@ class Plan {
     }
     needed_ = std::move(next);
     reverse_.push_back(std::move(groups));
+    return true;
+  }
+
+  /* Query the native group containing each needed slot, rather than scan
+   * all groups of the topology. Lookup must return ordered full membership
+   * (empty means identity). Validate every reached member's reverse mapping. */
+  template<typename Lookup> bool reverse_stage_local(int stage, Lookup lookup)
+  {
+    return reverse_stage([&](const auto &add) {
+      std::unordered_set<Slot> done;
+      for (Slot slot : needed_) {
+        if (done.count(slot)) {
+          continue;
+        }
+        Group group{Kind::Accumulate, {}};
+        if (!lookup(stage, slot, group)) {
+          return false;
+        }
+        if (group.slots.empty()) {
+          done.insert(slot);
+          continue;
+        }
+        if (group.slots.size() > max_members ||
+            std::find(group.slots.begin(), group.slots.end(), slot) == group.slots.end()) {
+          return false;
+        }
+        for (Slot member : group.slots) {
+          Group reverse{Kind::Accumulate, {}};
+          if (!done.insert(member).second || !lookup(stage, member, reverse) ||
+              reverse.kind != group.kind || reverse.slots != group.slots) {
+            return false;
+          }
+        }
+        if (!add(group.kind, group.slots)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  /* Conservative forward closure of a set of raw changed slots. Every
+   * reached group may change all of its outputs. Identity slots survive.
+   * This proves only reachability in the supplied schedule, not completeness
+   * of the input writer footprint or canonical baseline. */
+  template<typename Lookup>
+  static bool forward_closure(Slot extent, std::unordered_set<Slot> &slots, Lookup lookup)
+  {
+    if (slots.empty() || slots.size() > max_slots) {
+      return false;
+    }
+    for (Slot slot : slots) {
+      if (slot >= extent) return false;
+    }
+    std::size_t visits = 0;
+    for (int stage = 0; stage < 6; ++stage) {
+      auto next = slots;
+      std::unordered_set<Slot> done;
+      for (Slot slot : slots) {
+        if (done.count(slot)) continue;
+        Group group{Kind::Accumulate, {}};
+        if (!lookup(stage, slot, group)) return false;
+        if (group.slots.empty()) {
+          done.insert(slot);
+          continue;
+        }
+        if (group.slots.size() > max_members ||
+            (group.kind == Kind::Pair && group.slots.size() != 2) ||
+            group.slots.size() > max_visits - visits ||
+            std::find(group.slots.begin(), group.slots.end(), slot) == group.slots.end()) {
+          return false;
+        }
+        visits += group.slots.size();
+        for (Slot member : group.slots) {
+          Group reverse{Kind::Accumulate, {}};
+          if (member >= extent || !done.insert(member).second ||
+              !lookup(stage, member, reverse) || reverse.kind != group.kind ||
+              reverse.slots != group.slots) {
+            return false;
+          }
+          next.insert(member);
+          if (next.size() > max_slots) return false;
+        }
+      }
+      slots = std::move(next);
+    }
     return true;
   }
 

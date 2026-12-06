@@ -437,6 +437,15 @@ bool BKE_subdiv_ccg_region_grid_footprint(const SubdivCCG &ccg,
                                          const IndexMask &face_mask,
                                          Set<int> &r_grids);
 
+/** Diagnostic ordered position stitch group for a native slot and stage.
+ * Stages 0/1: inner, 2/4: edge, 3/5: vertex. Empty group means identity.
+ * Uses CCG-owned topology, no persistent HR reverse index. Serialized caller. */
+bool BKE_subdiv_ccg_canonical_seam_group_perf06(const SubdivCCG &ccg,
+                                              int stage,
+                                              uint64_t slot,
+                                              Vector<uint64_t> &r_slots,
+                                              bool &r_pair);
+
 /** Validate the regional CCG evaluation footprint before mutating evaluator controls.
  * Requires the caller's existing serialized access; not a lifetime reservation. */
 bool BKE_subdiv_ccg_can_evaluate_faces_existing(

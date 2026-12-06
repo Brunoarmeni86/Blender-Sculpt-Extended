@@ -3378,6 +3378,103 @@ static void neighbor_coords_inner_get(const SubdivCCG &subdiv_ccg,
 
 #endif
 
+bool BKE_subdiv_ccg_canonical_seam_group_perf06(const SubdivCCG &ccg,
+                                              const int stage,
+                                              const uint64_t slot,
+                                              Vector<uint64_t> &r_slots,
+                                              bool &r_pair)
+{
+  r_slots.clear();
+  r_pair = false;
+#ifdef WITH_OPENSUBDIV
+  const int side = ccg.grid_size, area = ccg.grid_area;
+  if (stage < 0 || stage >= 6 || side < 2 || side > 8193 ||
+      area != int64_t(side) * side || ccg.grids_num <= 0 ||
+      slot >= uint64_t(ccg.grids_num) * area ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * area ||
+      ccg.grid_to_face_map.size() != ccg.grids_num ||
+      !ccg.subdiv || !ccg.subdiv->topology_refiner)
+  {
+    return false;
+  }
+  const int g = int(slot / area), local = int(slot % area);
+  const int x = local % side, y = local / side;
+  const int f = ccg.grid_to_face_map[g];
+  const auto &level = ccg.subdiv->topology_refiner->base_level();
+  if (!ccg.faces.index_range().contains(f) || f >= level.GetNumFaces() ||
+      !ccg.faces[f].contains(g)) return false;
+  const IndexRange face = ccg.faces[f];
+  const int corner = int(g - face.start());
+  if (face.size() > 64 || face.size() < 3) return false;
+  const auto append = [&](const int grid, const int a, const int b) {
+    if (grid < 0 || grid >= ccg.grids_num || a < 0 || a >= side || b < 0 || b >= side) {
+      return false;
+    }
+    r_slots.append(uint64_t(grid) * area + uint64_t(b) * side + a);
+    return true;
+  };
+  if (stage <= 1) {
+    if (x == 0 && y == 0) {
+      for (int grid : face) if (!append(grid, 0, 0)) return false;
+    }
+    else if (x == 0) {
+      const int prev = int(face.start()) + (corner + int(face.size()) - 1) % int(face.size());
+      r_pair = true;
+      if (!append(prev, y, 0) || !append(g, 0, y)) return false;
+    }
+    else if (y == 0) {
+      const int next = int(face.start()) + (corner + 1) % int(face.size());
+      r_pair = true;
+      if (!append(g, x, 0) || !append(next, 0, x)) return false;
+    }
+    return true;
+  }
+  const bool vertex = x == side - 1 && y == side - 1;
+  if (stage == 3 || stage == 5) {
+    if (!vertex) return true;
+    const auto verts = level.GetFaceVertices(f);
+    if (verts.size() != face.size()) return false;
+    const int v = verts[corner];
+    if (!ccg.adjacent_verts.index_range().contains(v)) return false;
+    const auto &coords = ccg.adjacent_verts[v].corner_coords;
+    if (coords.is_empty() || coords.size() > 64) return false;
+    if (coords.size() == 1) return coords[0].grid_index == g &&
+        coords[0].x == x && coords[0].y == y;
+    for (const auto &coord : coords) {
+      if (!append(coord.grid_index, coord.x, coord.y)) return false;
+    }
+    return true;
+  }
+  if (vertex || (x != side - 1 && y != side - 1)) return true;
+  const auto edges = level.GetFaceEdges(f);
+  const auto verts = level.GetFaceVertices(f);
+  if (edges.size() != face.size() || verts.size() != face.size()) return false;
+  const int e = edges[x == side - 1 ? corner :
+                      (corner + int(face.size()) - 1) % int(face.size())];
+  if (!ccg.adjacent_edges.index_range().contains(e) || e >= level.GetNumEdges()) return false;
+  const auto endpoints = level.GetEdgeVertices(e);
+  if (endpoints.size() != 2 || (verts[corner] != endpoints[0] && verts[corner] != endpoints[1])) {
+    return false;
+  }
+  const SubdivCCGCoord coord{g, short(x), short(y)};
+  const int point = adjacent_edge_point_index_from_coord(ccg, coord, e);
+  if (point <= 0 || point >= 2 * side - 1) return false;
+  const auto &rows = ccg.adjacent_edges[e].boundary_coords;
+  if (rows.is_empty() || rows.size() > 64) return false;
+  bool found = false;
+  for (const auto &row : rows) {
+    if (row.size() != 2 * side) return false;
+    const auto &member = row[point];
+    found |= member.grid_index == g && member.x == x && member.y == y;
+    if (rows.size() > 1 && !append(member.grid_index, member.x, member.y)) return false;
+  }
+  return found;
+#else
+  UNUSED_VARS(ccg, stage, slot);
+  return false;
+#endif
+}
+
 void BKE_subdiv_ccg_neighbor_coords_get(const SubdivCCG &subdiv_ccg,
                                         const SubdivCCGCoord &coord,
                                         const bool include_duplicates,

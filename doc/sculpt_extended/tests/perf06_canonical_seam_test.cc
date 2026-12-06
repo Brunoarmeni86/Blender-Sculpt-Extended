@@ -52,6 +52,32 @@ int main()
     v = {INFINITY, 0.0f, 0.0f};
     return true;
   }, [](const auto &) { return true; }));
+  const auto lookup = [](int stage, Slot slot, Group &g) {
+    if (stage == 0 && slot <= 1) {
+      g = {Kind::Pair, {0, 1}};
+    }
+    else if (stage == 1 && (slot == 1 || slot == 2)) {
+      g = {Kind::Pair, {1, 2}};
+    }
+    return true;
+  };
+  std::unordered_set<Slot> changed{0};
+  CHECK(Plan::forward_closure(4, changed, lookup));
+  CHECK(changed == (std::unordered_set<Slot>{0, 1, 2}));
+  Plan local(4);
+  CHECK(local.target(2));
+  for (int stage = 5; stage >= 0; --stage) CHECK(local.reverse_stage_local(stage, lookup));
+  CHECK(local.raw_slots() == 3);
+  CHECK(local.replay([](Slot id, Position &v) {
+    v = {float(id * 2), 0.0f, 0.0f};
+    return true;
+  }, [](const auto &v) { return v.at(2)[0] == 2.5f; }));
+  Plan asymmetric(2);
+  CHECK(asymmetric.target(0));
+  CHECK(!asymmetric.reverse_stage_local(0, [](int, Slot id, Group &g) {
+    if (id == 0) g = {Kind::Pair, {0, 1}};
+    return true;
+  }));
   Plan wide(1ULL << 34);
   CHECK(wide.target(1ULL << 33));
   for (int i = 0; i < 6; ++i) CHECK(wide.reverse_stage(empty));
