@@ -265,6 +265,8 @@ def main():
     p.add_argument("--timeout",type=int,default=1200)
     p.add_argument("--level",type=int,choices=range(2,8),default=4)
     p.add_argument("--fixture",type=Path,help="Read-only representative BLEND for A10 matrix")
+    p.add_argument("--owner-sync-ab",action="store_true",
+                   help="Extend Mask matrix with original-owner sync and early-global A/B")
     p.add_argument("--layer-cache-sync-probe",action="store_true",
                    help="Repeat the six-route matrix with experimental evaluated Mesh sync; compare separate control campaign")
     p.add_argument("--binary-commit",default=PIN,
@@ -281,6 +283,8 @@ def main():
     args=p.parse_args()
     source=args.source.resolve(strict=True)
     exe=args.blender.resolve(strict=True)
+    if args.owner_sync_ab and (not args.mask_publish_sync or args.layer_cache_sync_probe):
+        p.error("--owner-sync-ab requires --mask-publish-sync without layer-cache-sync-probe")
     if args.layer_cache_sync_probe and not args.mask_publish_sync:
         p.error("--layer-cache-sync-probe requires --mask-publish-sync")
     if (args.fixture is not None or args.level!=4) and not args.mask_publish_sync:
@@ -291,6 +295,10 @@ def main():
     if len(binary_commit)!=40 or any(ch not in "0123456789abcdef" for ch in binary_commit):
         p.error("binary commit must be a full Git SHA")
     subprocess.check_call(["git","-C",str(source),"cat-file","-e",binary_commit+"^{commit}"])
+    if args.owner_sync_ab:
+        owner_gate="a9e1766b81968affc89090027dc7b3b884b5a995"
+        if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",owner_gate,binary_commit]).returncode:
+            p.error("Owner sync A/B requires A10.19-20 native binary or descendant")
     if args.layer_cache_sync_probe:
         sync_gate="4a7d0e3e16e40cc07541546c4102d441a3bcd92a"
         if subprocess.run(["git","-C",str(source),"merge-base","--is-ancestor",sync_gate,binary_commit]).returncode:
@@ -465,6 +473,11 @@ def main():
     if args.mask_publish_sync:
         # Keep the original assertion sequence and avoid extra graph reads/tags.
         routes=("GLOBAL","ALL_VERIFY_CONTROL",*publish_routes,*deferred_routes)
+    owner_routes=("ALL_VERIFY_OWNER_SYNC","ALL_VERIFY_EARLY_GLOBAL_OWNER_SYNC") if args.owner_sync_ab else ()
+    early_routes=("ALL_VERIFY_EARLY_GLOBAL_DEFERRED_SYNC","ALL_VERIFY_EARLY_GLOBAL_OWNER_SYNC") if args.owner_sync_ab else ()
+    if args.owner_sync_ab:
+        deferred_routes["ALL_VERIFY_EARLY_GLOBAL_DEFERRED_SYNC"]="SYNC"
+        routes=routes+(owner_routes[0],)+early_routes
     baseline_extended=None
     for route in routes:
         if sha(target)!=fixture_sha:
@@ -472,7 +485,8 @@ def main():
         d=out/route
         base_case="ALL_VERIFY" if (route=="ALL_VERIFY_CONTROL" or route in graph_routes or
                                    route in ablations or route in publish_routes or
-                                   route in deferred_routes) else route
+                                   route in deferred_routes or route in owner_routes or
+                                   route in early_routes) else route
         values=list(run11.CASES[base_case])
         for index in ablations.get(route,()):
             values[index]="0"
@@ -493,6 +507,10 @@ def main():
             flags["BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17"]=publish_routes[route]
         if route in deferred_routes:
             flags["BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17"]=deferred_routes[route]
+        if route in owner_routes:
+            flags["BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17"]="1"
+        if route in early_routes:
+            flags["BLENDER_SHAPEKEY_EARLY_GLOBAL_AUDIT17"]="1"
         invoke(route,flags,"scalar_markers.py" if args.mask_publish_sync else
                ("original.py" if route=="ALL_VERIFY_CONTROL" else "mask.py"),target)
         # Keep the original raw trace as evidence, including failed processes.
@@ -501,6 +519,7 @@ def main():
         markers=("AUDIT17_MASK_INPUT","AUDIT17_MASK_MASTER","AUDIT17_MASK_COPY",
                  "AUDIT17_MASK_PUBLISH_SYNC","AUDIT17_MASK_TICKET","AUDIT17_VISIBILITY_COMMIT",
                  "AUDIT17_LAYER_COPY","AUDIT17_LAYER_CACHE_SYNC",
+                 "AUDIT17_MASK_OWNER_SYNC","AUDIT17_EARLY_GLOBAL",
                  "AUDIT19_GRAPH_","AUDIT17_SCALAR_",
                  "AUDIT12_MASK_ROUNDTRIP","AUDIT12_SHAPE_LIFETIME","AUDIT12_CCG_LIFETIME",
                  "AUDIT12_GRAPH","SHAPEKEY_LOCAL","SHAPEKEY_DISPLACEMENT","SHAPEKEY_OSD","OSD_EXACT_CPU")
@@ -517,7 +536,18 @@ def main():
         err_path=d/"stderr.log"
         err=err_path.read_text(encoding="utf-8",errors="replace") if err_path.is_file() else ""
         results[route]["mandatory_retire_after_refusal"]=err.count("REFUSED_MANDATORY_DISCARD")
-        dump(d/"scalar_phase_summary.json",scalar_phase_summary(trace))
+        phase_summary=scalar_phase_summary(trace)
+        dump(d/"scalar_phase_summary.json",phase_summary)
+        if args.owner_sync_ab:
+            owner_events=sum("[AUDIT17_MASK_OWNER_SYNC]" in line for line in trace)
+            early_events=sum("[AUDIT17_EARLY_GLOBAL]" in line for line in trace)
+            local_events=sum("[SHAPEKEY_LOCAL]" in line for line in trace)
+            prepared_builds=sum("[SHAPEKEY_OSD]" in line and "PREPARED_BUILD" in line for line in trace)
+            results[route]["owner_sync_ab"]={"owner_events":owner_events,"early_events":early_events,
+                "local_events":local_events,"prepared_builds":prepared_builds,
+                "owner_evidence":bool(owner_events) if route in owner_routes else not owner_events,
+                "early_evidence":bool(early_events) and not local_events and not prepared_builds
+                    if route in early_routes else not early_events}
         if args.mask_publish_sync:
             rows=[line for line in trace if "[AUDIT17_MASK_PUBLISH_SYNC]" in line]
             expected=publish_routes.get(route)
@@ -564,6 +594,8 @@ def main():
                     reopen_flags.pop("BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17",None)
                     reopen_flags.pop("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17",None)
                     reopen_flags.pop("BLENDER_MULTIRES_LAYER_CACHE_MESH_SYNC_AUDIT17",None)
+                    reopen_flags.pop("BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17",None)
+                    reopen_flags.pop("BLENDER_SHAPEKEY_EARLY_GLOBAL_AUDIT17",None)
                     reopened=invoke(route+"_REOPEN",reopen_flags,"original.py",saved)
                     oracle=json.loads((d/"reopen.json").read_text(encoding="utf-8"))
                     good=(reopened.get("exit")==0 and oracle["result"]=="PASS_REOPEN_ANIMATION" and
@@ -594,6 +626,10 @@ def main():
                 "global_parity":row.get("reopen",{}).get("global_parity",False)}
         dump(out/"mask_publish_sync_validation.json",dict(
             result="REVIEW_REQUIRED",routes=checks,production_authority=False))
+        if args.owner_sync_ab:
+            dump(out/"owner_sync_ab_validation.json",dict(result="REVIEW_REQUIRED",
+                routes={route:dict(checks[route],**results[route]["owner_sync_ab"]) for route in routes},
+                production_authority=False))
     undo_routes=(("UNDO_ORIGINAL","0","0"),("UNDO_POST_PUSH","1","0"),("UNDO_OPERATOR_PUSH","0","1"))
     for route,post_push,operator_push in (() if args.graph_only or args.mask_isolation or args.mask_publish_sync else undo_routes):
         d=out/route
