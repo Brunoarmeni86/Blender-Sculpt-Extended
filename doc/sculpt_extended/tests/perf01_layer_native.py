@@ -320,10 +320,67 @@ def run_trial(area, region):
         require(target.is_file() and target.stat().st_size > 0, "Published fixture missing")
         fingerprint("AFTER_SAVE", capture_surface=True)
         REPORT["after_save"] = channels("saved_channels")
+        if LIFECYCLE:
+            lifecycle_check()
     REPORT["timing_scope"] = (
         "CPU wall times: brush operator incl. undo, explicit layer commit, view_layer.update; "
         "excludes raycasts, snapshots, fixture creation, startup and GPU completion")
     REPORT["per_stroke_effect_verified"] = PHASE == "CHECK"
+
+
+def lifecycle_check():
+    # Run only AFTER the comparison .blend has been saved. Do not write
+    # the fixture again; leave all evidence intact if Undo or a setter fails.
+    result = dict(result="INCOMPLETE", steps={})
+    REPORT["lifecycle"] = result
+    def capture(label):
+        row = channels("lifecycle_" + label.lower())
+        fingerprint("LIFECYCLE_" + label, capture_surface=True)
+        result["steps"][label] = row
+        dump()
+        return row
+    try:
+        initial = capture("INITIAL")
+        finished(bpy.ops.ed.undo(), "Undo last stroke")
+        bpy.context.view_layer.update()
+        undone = capture("UNDO")
+        require(undone["positions_hash"] != initial["positions_hash"] or
+                undone["layer_hash"] != initial["layer_hash"], "Undo did not change state")
+        finished(bpy.ops.ed.redo(), "Redo last stroke")
+        bpy.context.view_layer.update()
+        redone = capture("REDO")
+        require(redone["layer_hash"] == initial["layer_hash"], "Redo layer hash mismatch")
+        # Level changes must not rewrite persistent fine layer data.
+        mod().sculpt_levels = LEVEL - 1
+        bpy.context.view_layer.update()
+        require(mod().sculpt_levels == LEVEL - 1, "Coarse level rejected")
+        fingerprint("LIFECYCLE_COARSE", capture_surface=True)
+        mod().sculpt_levels = LEVEL
+        bpy.context.view_layer.update()
+        require(mod().sculpt_levels == LEVEL, "Fine level rejected")
+        restored = capture("FINE")
+        require(restored["layer_hash"] == initial["layer_hash"], "Level cycle changed layer hash")
+        active = mod().active_sculpt_layer_index
+        strength = mod().sculpt_layers[active].strength
+        mod().sculpt_layers[active].strength = -0.5 if strength != -0.5 else 0.75
+        bpy.context.view_layer.update()
+        changed = capture("WEIGHT_CHANGED")
+        require(changed["positions_hash"] != restored["positions_hash"], "Weight had no effect")
+        mod().sculpt_layers[active].strength = strength
+        bpy.context.view_layer.update()
+        end = capture("WEIGHT_RESTORED")
+        require(end["layer_hash"] == initial["layer_hash"], "Weight cycle changed layer hash")
+        for label, row in result["steps"].items():
+            for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
+                          "hidden_samples", "sample_count", "level", "master_level"):
+                require(row[field] == initial[field], label + " changed " + field)
+        result["geometry_exact"] = {label: row["positions_hash"] == initial["positions_hash"]
+                                    for label, row in result["steps"].items()
+                                    if label in ("REDO", "FINE", "WEIGHT_RESTORED")}
+        result["result"] = "COMPLETE_REVIEW_REQUIRED"
+    except Exception:
+        result.update(result="FAIL", error=traceback.format_exc())
+    dump()
 
 
 def reopen():
