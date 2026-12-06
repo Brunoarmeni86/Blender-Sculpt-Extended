@@ -310,7 +310,8 @@ def check_shape_evaluator_preparation(layers, ccg, rna_key):
         "static void rna_ShapeKey_value_update(", 1)[0]
     require_order(key_update, "Object *single_user = nullptr;", "single_user = &ob;",
                   "if (sculpt_owner != nullptr || !ob.runtime)", "return false;", "sculpt_owner = &ob;",
-                  "const bool allow_local", "multires_try_set_shape_key_value(*sculpt_owner",
+                  "const bool allow_local", "const bool early_global",
+                  "multires_try_set_shape_key_value(", "*sculpt_owner, *key, *key_block, target, allow_local && !early_global",
                   "key_block->curval = target;",
                   "if (outcome == Outcome::Refused)", "return false;", "key_block->slidermin = minimum;",
                   "rna_Key_update_data(")
