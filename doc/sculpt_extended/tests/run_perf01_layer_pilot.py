@@ -337,7 +337,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "db1b28e04bf2cba8111176d81cf51764055d1609", args.binary_commit]).returncode != 0:
+         "5b316b3317db9cc8498b1b868a39d3d646556114", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -439,6 +439,7 @@ def main():
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
+                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route == "AUTO" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
@@ -481,6 +482,8 @@ def main():
                     tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
                     row["ccg_evidence"] = dict(routes=routes_seen,
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
+                        auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
+                        face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
                         asset_probes=re.findall(r"\[SUBDIV_S02_PROBE\] result=(\S+)", log),
                         asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
@@ -535,7 +538,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO")
         for route in routes:
             invoke("SUBDIV_CHECK", route, 3)
             invoke("SUBDIV_TIMING", route, args.repeats)
@@ -572,6 +575,19 @@ def main():
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
+                elif route == "AUTO":
+                    choices = e["auto_choices"]
+                    face_count = sum(choice == "FACE" for choice, points, budget, threads in choices)
+                    tile_count = len(choices) - face_count
+                    # The automatic decision must actually dispatch each
+                    # accepted batch; a scalar fallback is reported separately.
+                    evidence[route] = (bool(choices) and len(choices) == len(seen) and
+                        all(v == "FULL_BATCH" for v in seen) and
+                        face_count == e["face_batches"] and tile_count == len(e["tiled"]) and
+                        all(int(points) > 0 and int(budget) > 0 and int(threads) > 0
+                            for choice, points, budget, threads in choices) and
+                        all(0 < int(scratch_bytes) <= 16 * 1024 * 1024
+                            for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"]))
                 elif route in ("TILED", "TILED_ROOT"):
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
