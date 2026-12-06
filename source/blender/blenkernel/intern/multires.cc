@@ -1314,7 +1314,9 @@ static void multires_perf02_sparse_arm(const SculptSession &ss, const SubdivCCG 
   std::fflush(stdout);
 }
 
-static void multires_perf02_sparse_observe(const SculptSession &ss, const SubdivCCG &ccg)
+static void multires_perf02_sparse_observe(const SculptSession &ss,
+                                              const SubdivCCG &ccg,
+                                              const bool binding_observed)
 {
   using namespace bke::multires_journal;
   if (!multires_perf02_independent_shadow_enabled()) {
@@ -1327,7 +1329,8 @@ static void multires_perf02_sparse_observe(const SculptSession &ss, const Subdiv
   }
   const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
                     sparse.scope().publication, ccg.level, ccg.grids_num, ccg.grid_area};
-  const bool layout_valid = ccg.grid_area > 0 && ccg.grids_num > 0 &&
+  const bool layout_valid = binding_observed && !ccg.dirty.masks && !ccg.dirty.hidden &&
+      ccg.grid_area > 0 && ccg.grids_num > 0 &&
       ccg.positions.size() == int64_t(ccg.grids_num) * ccg.grid_area &&
       !ss.multires_owner.notifications().exhausted && !ccg.sculpt_seam_footprint_invalid;
   if (!layout_valid) {
@@ -1468,7 +1471,7 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
         ss, ccg, position_nodes, nodes, owner_observed && topology_nodes.is_empty());
   }
   if (ccg.dirty.coords) {
-    multires_perf02_sparse_observe(ss, ccg);
+    multires_perf02_sparse_observe(ss, ccg, owner_observed && topology_nodes.is_empty());
   }
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
