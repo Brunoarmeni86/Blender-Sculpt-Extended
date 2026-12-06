@@ -282,6 +282,39 @@ class Contract(unittest.TestCase):
         self.assertIn("changes.mask_grids.fill(false);",mask)
         self.assertNotIn("changes.mask_grids.clear();",mask)
 
+    def test_a1019_a1020_owner_sync_and_early_global_contract(self):
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        flush=body(multires,"multires_flush_mask_brush_updates")
+        owner=flush.split("/* A10.19:",1)[1]
+        self.assertLess(flush.index("if (!ok) { return false; }"),
+                        flush.index("ccg.dirty.masks = false;"))
+        self.assertLess(flush.index("ccg.dirty.masks = false;"),
+                        flush.index("/* A10.19:"))
+        for token in ('T1539_AUDIT11_FIXTURE','BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17',
+                      'BLI_thread_is_main()', '!DEG_is_evaluated_id(&object.id)',
+                      '!DEG_is_evaluated_id(&mesh.id)', 'ID_REAL_USERS(&mesh.id) == 1',
+                      'ccg.level == original_mmd->totlvl', '!other_pending'):
+            self.assertIn(token,owner)
+        self.assertIn("DEG_id_tag_update(&mesh.id, ID_RECALC_SYNC_TO_EVAL)",owner)
+        self.assertNotIn("DEG_id_tag_update",body(multires,"multires_flush_mask_updates_impl"))
+        key=(ROOT / "makesrna/intern/rna_key.cc").read_text()
+        control=body(key,"rna_shape_key_control_transaction")
+        self.assertIn("allow_local && !early_global",control)
+        self.assertIn('early_fixture && STREQ(early_fixture, "1")',control)
+        self.assertIn('early_probe && STREQ(early_probe, "1")',control)
+        self.assertIn("outcome == Outcome::Local || (early_global && outcome == Outcome::Global)",control)
+        self.assertLess(control.index("note_queued(observed, ticket)"),
+                        control.index("rna_Key_update_data(bmain, nullptr, ptr)"))
+        self.assertIn("DEG_id_tag_update(&key->id, tag)",control)
+        runner=Path("doc/sculpt_extended/tests/run_audit17_same_binary.py").read_text()
+        compile(runner,"run_audit17_same_binary.py","exec")
+        for token in ("--owner-sync-ab","ALL_VERIFY_OWNER_SYNC",
+                      "ALL_VERIFY_EARLY_GLOBAL_DEFERRED_SYNC","ALL_VERIFY_EARLY_GLOBAL_OWNER_SYNC",
+                      "owner_sync_ab_validation.json","not local_events and not prepared_builds"):
+            self.assertIn(token,runner)
+        for flag in ("BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17","BLENDER_SHAPEKEY_EARLY_GLOBAL_AUDIT17"):
+            self.assertIn(f'reopen_flags.pop("{flag}",None)',runner)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
