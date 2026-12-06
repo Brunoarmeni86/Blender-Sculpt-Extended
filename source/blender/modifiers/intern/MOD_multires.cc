@@ -833,6 +833,9 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
         bke::subdiv::free(runtime_data->retained_cpu_topology);
       }
       runtime_data->retained_cpu_topology = replacement;
+      /* Retention moves samples into the topology-only descriptor. If it
+       * declined, do not pin the experimental payload in the live CCG. */
+      ccg.subdiv->limit_samples_s08.reset();
       bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=%s runtime=%p",
                                  replacement ? "STORE" : "DECLINE",
                                  static_cast<void *>(runtime_data));
