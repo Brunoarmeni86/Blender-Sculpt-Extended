@@ -1760,11 +1760,13 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
    * face-varying topology and crease tags even when counts are unchanged. */
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
   std::unique_ptr<Mesh, decltype(free_mesh)> changed(BKE_mesh_copy_for_eval(mesh), free_mesh);
-  auto uv = changed->attributes_for_write().lookup_or_add_for_write_span<float2>(
-      "S02B_probe_extra_uv", bke::AttrDomain::Corner);
-  if (!uv || uv.span.is_empty()) { return report("UV_PROBE_SETUP"); }
-  uv.span.fill(float2(0.125f, 0.25f));
-  uv.finish();
+  {
+    auto uv_writer = changed->attributes_for_write().lookup_or_add_for_write_span<float2>(
+        "S02B_probe_extra_uv", bke::AttrDomain::Corner);
+    if (!uv_writer || uv_writer.span.is_empty()) { return report("UV_PROBE_SETUP"); }
+    uv_writer.span.fill(float2(0.125f, 0.25f));
+    uv_writer.finish();
+  }
   rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
   if (rejected) { return report("UV_REJECTION_FAILURE"); }
   Settings crease_toggle = original.settings;
