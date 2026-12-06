@@ -463,6 +463,7 @@ def main():
                     "undo_vs_previous_commit": ("AFTER_1", "LIFECYCLE_UNDO"),
                     "redo_vs_initial": ("LIFECYCLE_INITIAL", "LIFECYCLE_REDO"),
                     "fine_vs_initial": ("LIFECYCLE_INITIAL", "LIFECYCLE_FINE"),
+                    "fine_vs_redo": ("LIFECYCLE_REDO", "LIFECYCLE_FINE"),
                     "weight_restored_vs_fine": ("LIFECYCLE_FINE", "LIFECYCLE_WEIGHT_RESTORED"),
                 }
                 reports[route]["lifecycle"] = {
@@ -497,6 +498,7 @@ def main():
                     ("undo_vs_previous_commit", "AFTER_1", "LIFECYCLE_UNDO"),
                     ("redo_vs_initial", "LIFECYCLE_INITIAL", "LIFECYCLE_REDO"),
                     ("fine_vs_initial", "LIFECYCLE_INITIAL", "LIFECYCLE_FINE"),
+                    ("fine_vs_redo", "LIFECYCLE_REDO", "LIFECYCLE_FINE"),
                     ("weight_restored_vs_fine", "LIFECYCLE_FINE", "LIFECYCLE_WEIGHT_RESTORED"),
                 ):
                     measure(route + "_lifecycle_" + name,
