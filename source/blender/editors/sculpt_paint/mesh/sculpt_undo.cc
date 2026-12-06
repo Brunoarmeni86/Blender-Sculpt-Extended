@@ -2920,18 +2920,10 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
         all_nodes, memory,
         [&](const int i) { return indices_contain_true(modified_grids, nodes[i].grids()); },
         exec_mode::grain_size(1));
-    if (bke::multires_journal::runtime_enabled() ||
-        bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-      std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
-      if (bke::multires_journal::runtime_enabled()) {
-        ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Unclassified);
-      }
-      if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-        ccg.sculpt_sparse_prewrite.unknown_before_write();
-      }
-    }
+    MutableSpan<float3> restore_positions = ccg.positions_for_untracked_sculpt_write(
+        bke::multires_journal::Writer::Unclassified);
     if (!sculpt_layer_undo_persistent_payload_swap(
-            *recorded_layer, storage, &grid, ccg.positions, modified_grids)) {
+            *recorded_layer, storage, &grid, restore_positions, modified_grids)) {
       return reject("PAIRED_LAYER_OR_POSITION_STAGE");
     }
     ss->pivot_pos = step_data.pivot_pos;
@@ -3652,19 +3644,11 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
         Array<bool> modified_grids(subdiv_ccg.grids_num, false);
-        if (bke::multires_journal::runtime_enabled() ||
-            bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-          std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
-          /* Even an already-published swap changes the observed coordinate frame. */
-          if (bke::multires_journal::runtime_enabled()) {
-            subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Unclassified);
-          }
-          if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-            subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
-          }
-        }
+        /* Even an already-published swap changes the observed coordinate frame. */
+        MutableSpan<float3> restore_positions = subdiv_ccg.positions_for_untracked_sculpt_write(
+            bke::multires_journal::Writer::Unclassified);
         if (!restore_position_grids(
-                subdiv_ccg.positions, key, *step_data.position_step_storage, modified_grids)) {
+                restore_positions, key, *step_data.position_step_storage, modified_grids)) {
           step_data.position_restore_rejected = true;
           std::fprintf(stderr, "[UNDO_POSITION_REJECTED] grids persistent_already_swapped=%d\n",
                        int(persistent_position_swap));
