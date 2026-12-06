@@ -352,6 +352,99 @@ static void subdiv_ccg_nested_probe_s08(Subdiv &subdiv,
       }
     }
   }
+  if (!post_stitch) {
+    /* Disposable incremental kernel on the same sealed evaluator. Construct
+     * independent coarse raw samples, then reconstruct fine interiors using
+     * only coincident coarse interiors; all seam slots are evaluated anew.
+     * Also reconstruct coarse interiors from raw fine data. No production
+     * CCG writes, retained pointer, or cross-build validity assumption. */
+    Array<float3> coarse_positions(coarse_side * coarse_side);
+    Array<float> coarse_masks(coarse_side * coarse_side);
+    int64_t up_reused = 0, up_evaluated = 0, down_reused = 0, down_evaluated = 0;
+    int64_t up_diff = 0, down_diff = 0, repeated_diff = 0;
+    const bool masks = update_masks && !ccg.masks.is_empty();
+    const auto exact = [](const float3 &a, const float3 &b) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(a[axis]) || !std::isfinite(b[axis])) { return false; }
+      }
+      return std::memcmp(&a, &b, sizeof(float3)) == 0;
+    };
+    const auto exact_mask = [](const float a, const float b) {
+      return std::isfinite(a) && std::isfinite(b) &&
+             std::memcmp(&a, &b, sizeof(float)) == 0;
+    };
+    for (int k = 0; k < grids; ++k) {
+      const int grid = grids == 1 ? 0 : int(int64_t(k) * (ccg.grids_num - 1) / (grids - 1));
+      const int face_i = ccg.grid_to_face_map[grid];
+      const IndexRange face = ccg.faces[face_i];
+      const int corner = int(grid - face.start());
+      const bool regular = face.size() == 4;
+      const int ptex = offsets[face_i] + (regular ? 0 : corner);
+      const auto evaluate = [&](int x, int y, int resolution, float3 &p, float &m) {
+        const float step = 1.0f / float(resolution - 1);
+        const float gu = x * step, gv = y * step;
+        float u, v;
+        if (regular) { rotate_grid_to_quad(corner, gu, gv, &u, &v); }
+        else { u = 1.0f - gv; v = 1.0f - gu; }
+        p = eval_final_point(&subdiv, ptex, u, v);
+        m = masks && mask_evaluator ?
+                mask_evaluator->eval_mask(mask_evaluator, ptex, u, v) : 0.0f;
+      };
+      for (int y = 0; y < coarse_side; ++y) {
+        for (int x = 0; x < coarse_side; ++x) {
+          const int i = y * coarse_side + x;
+          evaluate(x, y, coarse_side, coarse_positions[i], coarse_masks[i]);
+          const bool edge = x == 0 || y == 0 || x == coarse_side - 1 || y == coarse_side - 1;
+          const int64_t fine = int64_t(grid) * ccg.grid_area + 2 * y * side + 2 * x;
+          float3 p;
+          float m;
+          if (edge) {
+            evaluate(x, y, coarse_side, p, m);
+            ++down_evaluated;
+          }
+          else {
+            p = ccg.positions[fine];
+            m = masks ? ccg.masks[fine] : 0.0f;
+            ++down_reused;
+          }
+          down_diff += !exact(p, coarse_positions[i]) ||
+                       (masks && !exact_mask(m, coarse_masks[i]));
+        }
+      }
+      for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+          const int64_t fine = int64_t(grid) * ccg.grid_area + y * side + x;
+          const bool reuse = x > 0 && y > 0 && x < side - 1 && y < side - 1 &&
+                             x % 2 == 0 && y % 2 == 0;
+          float3 p;
+          float m;
+          if (reuse) {
+            const int i = (y / 2) * coarse_side + x / 2;
+            p = coarse_positions[i];
+            m = coarse_masks[i];
+            ++up_reused;
+          }
+          else {
+            evaluate(x, y, side, p, m);
+            ++up_evaluated;
+          }
+          up_diff += !exact(p, ccg.positions[fine]) ||
+                     (masks && !exact_mask(m, ccg.masks[fine]));
+          /* Same-input repeated evaluation oracle, not permission to skip
+           * a future depsgraph request with potentially different inputs. */
+          evaluate(x, y, side, p, m);
+          repeated_diff += !exact(p, ccg.positions[fine]) ||
+                           (masks && !exact_mask(m, ccg.masks[fine]));
+        }
+      }
+    }
+    std::printf("[SUBDIV_S08_INCREMENTAL] level=%d grids=%d up_reused=%lld up_evaluated=%lld "
+                "down_reused=%lld down_evaluated=%lld up_diff=%lld down_diff=%lld repeated_diff=%lld\n",
+                ccg.level, grids, static_cast<long long>(up_reused),
+                static_cast<long long>(up_evaluated), static_cast<long long>(down_reused),
+                static_cast<long long>(down_evaluated), static_cast<long long>(up_diff),
+                static_cast<long long>(down_diff), static_cast<long long>(repeated_diff));
+  }
   std::printf("[SUBDIV_S08_NESTED] phase=%s level=%d interior=%d border=%d "
               "interior_pos_diff=%d border_pos_diff=%d interior_mask_diff=%d "
               "border_mask_diff=%d mask_samples=%d nonfinite=%d max_position_delta=%.9g\n",
