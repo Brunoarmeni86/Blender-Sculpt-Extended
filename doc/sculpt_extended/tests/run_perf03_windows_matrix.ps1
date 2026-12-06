@@ -14,6 +14,7 @@ param(
     [switch]$LayerRetryOnly,
     [switch]$CanonicalReplay,
     [switch]$Perf06Oracle,
+    [switch]$SharedRawPerf06,
     [switch]$KeepImplicitZero,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
@@ -45,6 +46,7 @@ if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or 
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
 if ($LayerRetryOnly -and ($RemainingOnly -or $ScaleOnly -or $SubdivOnly -or $SubdivMatrix)) { throw 'LayerRetryOnly selects its own matrix' }
 if ($CanonicalReplay -and !$LayerRetryOnly -and !$RemainingOnly) { throw 'CanonicalReplay requires a remaining layer campaign' }
+if ($SharedRawPerf06 -and !$Perf06Oracle) { throw 'SharedRawPerf06 requires Perf06Oracle' }
 if ($Perf06Oracle -and !$CanonicalReplay) { throw 'Perf06Oracle requires CanonicalReplay' }
 if ($KeepImplicitZero -and !$LayerRetryOnly -and !$RemainingOnly) { throw 'KeepImplicitZero requires remaining layer campaign' }
 if ($LayerRetryOnly) { $RemainingOnly = $true }
@@ -62,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; shared_raw_perf06=[bool]$SharedRawPerf06; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -73,6 +75,7 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
     if ($CanonicalReplay -and ($Extra -contains '--lifecycle')) {
         $Extra += '--canonical-replay'
         if ($Perf06Oracle) { $Extra += '--canonical-oracle-perf06' }
+        if ($SharedRawPerf06) { $Extra += '--shared-raw-perf06' }
     }
     if ($KeepImplicitZero -and ($Extra -contains '--layer-grid-audit') -and ($Extra -contains '--candidate-ab')) {
         $Extra += '--keep-implicit-zero'

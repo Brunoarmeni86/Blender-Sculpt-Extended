@@ -5,3 +5,5 @@ Opt-in BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06=1, only within the existing cano
 S300-M1B: add size_t GPU_vertbuf_get_memory_usage_size alongside unchanged legacy uint API, use only in opt-in draw ledger. Global tracked VBO bytes separate from per-PBVH logical allocations and index ranges; not physical VRAM residency. Do not sum metrics. No ABI change for legacy callers. Existing accounting/thread synchronization not changed; consumer audit and backend accounting remain open.
 
 Live evaluator reuse remains blocked by pointer binding not proving refined coarse cage/topology/settings. Prefer verified read-only comparison against fresh evaluator before substituting. No live writes, no journal consumption, no new authority.
+
+Runner: separate --shared-raw-perf06 / -SharedRawPerf06, requires explicit canonical oracle, records switch and binary ancestry and per-commit RAW_CACHE evidence. Default OFF explicitly set in CHECK; sanitized environment prevents accidental inheritance. No change to TIMING or PREPARE. Compare identical fixtures and binary with both switches OFF/ON before considering use. Runner tests not executed.

@@ -262,7 +262,7 @@ def canonical_oracle_evidence(log, repeat):
             # B02 evidence is a separate gate; no implicit grant of publication.
             for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
                         "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
-                        "QUEUE_PLAN", "BOUNDS_PREVIEW"):
+                        "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE"):
                 found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
                                    r"\] ([^\r\n]+)$", interval)
                 row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
@@ -438,7 +438,11 @@ def main():
                    help="Require independent interior/seam reference for every staged commit")
     p.add_argument("--keep-implicit-zero", action="store_true",
                    help="Opt-in C02 on global/fallback CHECK and TIMING; separate A/B")
+    p.add_argument("--shared-raw-perf06", action="store_true",
+                   help="Enable per-commit raw position reuse in canonical CHECK only")
     args = p.parse_args()
+    if args.shared_raw_perf06 and not args.canonical_oracle_perf06:
+        p.error("Shared raw cache requires PERF06 canonical oracle")
     if args.canonical_oracle_perf06 and not (args.canonical_replay and args.candidate_ab):
         p.error("PERF06 oracle requires canonical replay and staged candidate A/B")
     if args.keep_implicit_zero and not (args.reconstruction and args.candidate_ab and args.layer_grid_audit):
@@ -518,6 +522,10 @@ def main():
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "66d71f97202bf4d48e7187915bf942987e256b3f", args.binary_commit]).returncode != 0:
         p.error("PERF06 coverage requires B01-A native binary or descendant")
+    if args.shared_raw_perf06 and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "70da82137e693c18128357c931ed5f06d1682e5e", args.binary_commit]).returncode != 0:
+        p.error("Shared raw cache requires PERF06-D01 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "07fa28ea8adbf2b9009b4da523447a3d0a6b88e2", args.binary_commit]).returncode != 0:
@@ -560,6 +568,7 @@ def main():
                     subdiv_fixture=args.subdiv_fixture,
                     canonical_replay=args.canonical_replay,
                     canonical_oracle_perf06=args.canonical_oracle_perf06,
+                    shared_raw_perf06=args.shared_raw_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -655,6 +664,7 @@ def main():
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"
+            flags["BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06"] = "1" if args.shared_raw_perf06 else "0"
         if args.keep_implicit_zero and phase in ("CHECK", "TIMING") and route in ("GLOBAL", "REJECT"):
             flags["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] = "1"
         if args.canonical_replay and phase in ("CHECK", "REOPEN"):
