@@ -474,6 +474,9 @@ def main():
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
+        if args.canonical_replay and phase in ("CHECK", "REOPEN"):
+            flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
+            flags["BLENDER_PP09_MEMORY_AUDIT"] = "1"
         if prepare_retry:
             flags["BSE_PERF01_PREPARE_RETRY"] = str(prepare_retry)
         env.update(flags)
@@ -945,6 +948,16 @@ def main():
                 except (ValueError, OSError, KeyError, TypeError) as exc:
                     canonical[route] = dict(result="NOT_AVAILABLE", error=str(exc))
             write(out / "canonical_replay.json", dict(routes=canonical, production_authority=False))
+            from perf06_memory_ledger import analyze as memory_ledger
+            memory = {}
+            for route in routes:
+                for suffix in ("_CHECK", "_REOPEN", "_REOPEN_REPLAY"):
+                    name = route + suffix
+                    try:
+                        memory[name] = memory_ledger(out / name / "cold.log")
+                    except (ValueError, OSError, KeyError) as exc:
+                        memory[name] = dict(result="NOT_AVAILABLE", error=str(exc))
+            write(out / "memory_ledger.json", dict(processes=memory, production_authority=False))
         write(out / "reconstruction.json", dict(comparisons=comparisons,
               persistence=persistence, hard_invariants=hard_invariants,
               exact_cumulative_edited_inputs=input_equivalence,
