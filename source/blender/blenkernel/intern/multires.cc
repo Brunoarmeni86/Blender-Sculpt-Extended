@@ -5908,6 +5908,23 @@ bool multires_flush_mask_brush_updates(Object &object)
   else {
     multires_sculpt_changes_clear(*ss, *pbvh);
   }
+  /* A10.19: exercise the actual owner publication boundary rather than
+   * only the Undo operator or next Shape Key setter. Tag after success and
+   * dirty bookkeeping, never from the generic worker/scratch writer.
+   * This narrow exact-level pilot cannot cover other master writers. */
+  const char *owner_fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *owner_sync = std::getenv("BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17");
+  if (owner_fixture && std::strcmp(owner_fixture, "1") == 0 &&
+      owner_sync && std::strcmp(owner_sync, "1") == 0 &&
+      BLI_thread_is_main() && !DEG_is_evaluated_id(&object.id) &&
+      !DEG_is_evaluated_id(&mesh.id) && ID_REAL_USERS(&mesh.id) == 1 &&
+      !object.id.lib && !mesh.id.lib && ccg.level == original_mmd->totlvl &&
+      !other_pending)
+  {
+    DEG_id_tag_update(&mesh.id, ID_RECALC_SYNC_TO_EVAL);
+    std::printf("[AUDIT17_MASK_OWNER_SYNC] mode=SYNC authority=0\n");
+    std::fflush(stdout);
+  }
   return true;
 }
 
