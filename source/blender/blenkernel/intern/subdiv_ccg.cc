@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <limits>
+#include <new>
 #include "BLI_time.h"
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
@@ -274,12 +275,38 @@ static void subdiv_ccg_eval_special_grid(Subdiv &subdiv,
   }
 }
 
+/* Fresh-build-only, immutable source and disjoint destination sample slots.
+ * The persistent displacement/Mask/visibility state is never cached. */
+struct LimitBuildS08 {
+  std::shared_ptr<const LimitSampleCacheS08> source;
+  std::shared_ptr<LimitSampleCacheS08> destination;
+  std::atomic<int64_t> reused{0}, captured{0};
+};
+
+static int64_t limit_sample_index_s08(const LimitSampleCacheS08 &cache,
+                                      const SubdivCCG &ccg,
+                                      const int element)
+{
+  const int grid = element / ccg.grid_area;
+  if (grid >= cache.grids || grid < 0) { return -1; }
+  const int local = element % ccg.grid_area;
+  const int x = local % ccg.grid_size, y = local / ccg.grid_size;
+  const int source_width = ccg.grid_size - 1, target_width = cache.side - 1;
+  if (x == 0 || y == 0 || x == source_width || y == source_width) { return -1; }
+  const int sx = x * target_width, sy = y * target_width;
+  if (sx % source_width || sy % source_width) { return -1; }
+  const int ix = sx / source_width - 1, iy = sy / source_width - 1;
+  const int inner = cache.side - 2;
+  return int64_t(grid) * inner * inner + iy * inner + ix;
+}
+
 /* MULTIRES_CCG_FULL_BATCH_V01: opt-in, bounded temporary scratch only. */
 static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Subdiv &subdiv,
                                           Span<int> face_ptex_offset,
                                           SubdivCCGMaskEvaluator *mask_evaluator,
-                                          bool update_masks);
+                                          bool update_masks,
+                                          LimitBuildS08 *limit_build);
 
 /* S08 diagnostic only: evaluate the coarser dyadic lattice independently
  * through the current scalar evaluator and compare its coincident fine
@@ -454,10 +481,11 @@ static void subdiv_ccg_nested_probe_s08(Subdiv &subdiv,
               mask_samples, nonfinite, double(max_position_delta));
 }
 
-bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
-                                      Subdiv &subdiv,
-                                      SubdivCCGMaskEvaluator *mask_evaluator,
-                                      const bool update_masks)
+static bool subdiv_ccg_evaluate_existing_impl(SubdivCCG &subdiv_ccg,
+                                                Subdiv &subdiv,
+                                                SubdivCCGMaskEvaluator *mask_evaluator,
+                                                const bool update_masks,
+                                                LimitBuildS08 *limit_build)
 {
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
@@ -470,7 +498,7 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   BLI_assert(face_ptex_offset.size() == subdiv_ccg.faces.size() + 1);
   ccg_trace_lifecycle_t11("EVAL_BEGIN", subdiv_ccg);
   const bool full_batch = subdiv_ccg_eval_full_batch_v01(
-      subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator, update_masks);
+      subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator, update_masks, limit_build);
   bke::sculpt_cold_v01::event(
       "CCG_EVAL_ROUTE_T11", "route=%s faces=%d grids=%d area=%d",
       full_batch ? "FULL_BATCH" : "SCALAR", num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area);
@@ -529,6 +557,14 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
   return true;
 }
 
+bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
+                                      Subdiv &subdiv,
+                                      SubdivCCGMaskEvaluator *mask_evaluator,
+                                      const bool update_masks)
+{
+  return subdiv_ccg_evaluate_existing_impl(subdiv_ccg, subdiv, mask_evaluator,
+                                            update_masks, nullptr);
+}
 
 #ifdef WITH_OPENSUBDIV
 /* V2.4: batch OpenSubdiv limit-surface evaluation for one dirty coarse face.
@@ -541,6 +577,8 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
 struct SubdivCCGFaceBatchScratch {
   Array<OpenSubdiv_PatchCoord> patch_coords;
   Array<int> elements;
+  Array<OpenSubdiv_PatchCoord> missing_coords;
+  Array<int> missing_indices;
   Array<float3> positions;
   Array<float3> dPdu;
   Array<float3> dPdv;
@@ -722,15 +760,68 @@ static void subdiv_ccg_eval_prepared_batch(
     SubdivCCGBatchProfile *profile,
     const bool preserve_native_derivatives,
     const bool update_masks,
-    const int first_element = -1)
+    const int first_element = -1,
+    LimitBuildS08 *limit_build = nullptr)
 {
   const double profile_osd_start = profile ? BLI_time_now_seconds() : 0.0;
-  subdiv.evaluator->eval_output->evaluatePatchesLimit(
-      scratch.patch_coords.data(),
-      points_num,
-      reinterpret_cast<float *>(scratch.positions.data()),
-      reinterpret_cast<float *>(scratch.dPdu.data()),
-      reinterpret_cast<float *>(scratch.dPdv.data()));
+  const auto element_at = [&](const int i) {
+    return first_element >= 0 ? first_element + i : scratch.elements[i];
+  };
+  const auto *source = limit_build ? limit_build->source.get() : nullptr;
+  int misses = points_num;
+  if (source) {
+    if (scratch.missing_coords.size() < points_num) {
+      scratch.missing_coords.reinitialize(points_num);
+      scratch.missing_indices.reinitialize(points_num);
+    }
+    misses = 0;
+    for (const int i : IndexRange(points_num)) {
+      if (limit_sample_index_s08(*source, subdiv_ccg, element_at(i)) < 0) {
+        scratch.missing_coords[misses] = scratch.patch_coords[i];
+        scratch.missing_indices[misses++] = i;
+      }
+    }
+  }
+  if (misses) {
+    subdiv.evaluator->eval_output->evaluatePatchesLimit(
+        source ? scratch.missing_coords.data() : scratch.patch_coords.data(),
+        misses,
+        reinterpret_cast<float *>(scratch.positions.data()),
+        reinterpret_cast<float *>(scratch.dPdu.data()),
+        reinterpret_cast<float *>(scratch.dPdv.data()));
+  }
+  if (source) {
+    /* Compact results are scattered backwards: destination indices are
+     * strictly increasing and never smaller than their packed index. */
+    for (int i = misses - 1; i >= 0; --i) {
+      const int dst = scratch.missing_indices[i];
+      scratch.positions[dst] = scratch.positions[i];
+      scratch.dPdu[dst] = scratch.dPdu[i];
+      scratch.dPdv[dst] = scratch.dPdv[i];
+    }
+    for (const int i : IndexRange(points_num)) {
+      const int64_t index = limit_sample_index_s08(*source, subdiv_ccg, element_at(i));
+      if (index >= 0) {
+        const LimitSampleS08 &sample = source->samples[index];
+        scratch.positions[i] = sample.p;
+        scratch.dPdu[i] = sample.du;
+        scratch.dPdv[i] = sample.dv;
+      }
+    }
+    limit_build->reused.fetch_add(points_num - misses, std::memory_order_relaxed);
+  }
+  if (limit_build && limit_build->destination) {
+    auto &dst = *limit_build->destination;
+    int64_t captured = 0;
+    for (const int i : IndexRange(points_num)) {
+      const int64_t index = limit_sample_index_s08(dst, subdiv_ccg, element_at(i));
+      if (index >= 0) {
+        dst.samples[index] = {scratch.positions[i], scratch.dPdu[i], scratch.dPdv[i]};
+        ++captured;
+      }
+    }
+    limit_build->captured.fetch_add(captured, std::memory_order_relaxed);
+  }
   if (profile) {
     subdiv_ccg_profile_add_ns(
         profile->osd_ns, BLI_time_now_seconds() - profile_osd_start);
@@ -797,7 +888,8 @@ static void subdiv_ccg_eval_displaced_faces_batch(
     SubdivCCGFaceBatchScratch &scratch,
     SubdivCCGBatchProfile *profile,
     const bool preserve_native_derivatives = false,
-    const bool update_masks = true)
+    const bool update_masks = true,
+    LimitBuildS08 *limit_build = nullptr)
 {
   const int grid_size = subdiv_ccg.grid_size;
   const int grid_area = subdiv_ccg.grid_area;
@@ -866,7 +958,8 @@ static void subdiv_ccg_eval_displaced_faces_batch(
   }
 
   subdiv_ccg_eval_prepared_batch(subdiv, subdiv_ccg, mask_evaluator, scratch,
-                                 points_num, profile, preserve_native_derivatives, update_masks);
+                                 points_num, profile, preserve_native_derivatives, update_masks,
+                                 -1, limit_build);
 }
 
 /* SUBDIV-PERF S04: partition the flattened CCG sample lattice rather than
@@ -877,7 +970,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
                                            Subdiv &subdiv,
                                            const Span<int> face_ptex_offset,
                                            SubdivCCGMaskEvaluator *mask_evaluator,
-                                           const bool update_masks)
+                                           const bool update_masks,
+                                           LimitBuildS08 *limit_build)
 {
   const auto reject = [](const char *reason) {
     std::printf("[SUBDIV_S04_TILED_BATCH] mode=FALLBACK reason=%s\n", reason);
@@ -905,7 +999,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   constexpr int64_t worker_budget = 1024 * 1024;
   /* Tiled destination indices are contiguous; only the face-batch path
    * needs an explicit scatter directory. */
-  constexpr int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + 3 * sizeof(float3);
+  const int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + 3 * sizeof(float3) +
+      (limit_build && limit_build->source ? sizeof(OpenSubdiv_PatchCoord) + sizeof(int) : 0);
   const int threads = std::max(1, BLI_system_thread_count());
   const int64_t budget = std::min(worker_budget, total_budget / threads);
   const int tile_points = int(std::min(total, budget / bytes_per_point));
@@ -920,6 +1015,10 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
     local.positions.reinitialize(tile_points);
     local.dPdu.reinitialize(tile_points);
     local.dPdv.reinitialize(tile_points);
+    if (limit_build && limit_build->source) {
+      local.missing_coords.reinitialize(tile_points);
+      local.missing_indices.reinitialize(tile_points);
+    }
   }
   const int side = ccg.grid_size;
   const int area = ccg.grid_area;
@@ -968,7 +1067,7 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
           subdiv_ccg_profile_add_ns(profile->coord_ns, BLI_time_now_seconds() - coord_start);
         }
         subdiv_ccg_eval_prepared_batch(subdiv, ccg, mask_evaluator, local, count,
-                                       profile, true, update_masks, int(start));
+                                       profile, true, update_masks, int(start), limit_build);
       }
     }
   });
@@ -991,7 +1090,8 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Subdiv &subdiv,
                                           const Span<int> face_ptex_offset,
                                           SubdivCCGMaskEvaluator *mask_evaluator,
-                                          const bool update_masks)
+                                          const bool update_masks,
+                                          LimitBuildS08 *limit_build)
 {
   const char *env = std::getenv("BLENDER_MULTIRES_CCG_FULL_BATCH");
   const char *tiled_env = std::getenv("BLENDER_MULTIRES_CCG_TILED_BATCH_S04");
@@ -1030,7 +1130,7 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
   }
   if (tiled) {
     return subdiv_ccg_eval_tiled_batch_s04(subdiv_ccg, subdiv, face_ptex_offset,
-                                          mask_evaluator, update_masks);
+                                          mask_evaluator, update_masks, limit_build);
   }
   /* Up to 1 MiB per worker, with a 16 MiB target split over reported CPU threads.
    * Nothing is reserved up front. Oversized individual faces use native scalar
@@ -1039,7 +1139,8 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
   const int64_t scratch_budget = std::min<int64_t>(1024 * 1024,
                                                    (16 * 1024 * 1024) / threads);
   const int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + sizeof(int) +
-                                  3 * sizeof(float3);
+                                  3 * sizeof(float3) +
+      (limit_build && limit_build->source ? sizeof(OpenSubdiv_PatchCoord) + sizeof(int) : 0);
   const int64_t face_points = int64_t(max_corners) * subdiv_ccg.grid_area;
   /* Compare before multiplication. The automatic route does not attempt
    * the face batch when its largest face cannot fit, and does not change
@@ -1052,7 +1153,7 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
         static_cast<long long>(scratch_budget), threads);
     if (!fits) {
       return subdiv_ccg_eval_tiled_batch_s04(subdiv_ccg, subdiv, face_ptex_offset,
-                                            mask_evaluator, update_masks);
+                                            mask_evaluator, update_masks, limit_build);
     }
   }
   if (!fits) {
@@ -1079,7 +1180,8 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                            local,
                                            nullptr,
                                            true,
-                                           update_masks);
+                                           update_masks,
+                                           limit_build);
     }
   });
   std::printf("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH faces=%d batch_faces=%d "
@@ -1600,7 +1702,8 @@ static void subdiv_ccg_init_faces_neighborhood(SubdivCCG &subdiv_ccg)
 std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                                              const SubdivToCCGSettings &settings,
                                              const Mesh &coarse_mesh,
-                                             SubdivCCGMaskEvaluator *mask_evaluator)
+                                             SubdivCCGMaskEvaluator *mask_evaluator,
+                                             const bool allow_limit_cache_s08)
 {
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
 #ifdef WITH_OPENSUBDIV
@@ -1633,9 +1736,83 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
     const double neighbors_end = layer_trace ? BLI_time_now_seconds() : 0.0;
     layer_alloc_ms = (alloc_end - alloc_start) * 1000.0;
     layer_neighbors_ms = (neighbors_end - alloc_end) * 1000.0;
-    if (!BKE_subdiv_ccg_evaluate_existing(*subdiv_ccg, subdiv, mask_evaluator)) {
+    LimitBuildS08 limit_build;
+    const char *limit_env = std::getenv("BLENDER_SUBDIV_LIMIT_CACHE_S08");
+    const char *cache_env = std::getenv("BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02");
+    const int side = subdiv_ccg->grid_size;
+    const bool enabled = allow_limit_cache_s08 && limit_env && std::strcmp(limit_env, "1") == 0 &&
+                         cache_env && std::strcmp(cache_env, "1") == 0 &&
+                         subdiv.evaluator && subdiv.evaluator->prepared_assets &&
+                         subdiv.displacement_evaluator && side >= 5 && side <= 129 &&
+                         ((side - 1) & (side - 2)) == 0 &&
+                         subdiv_ccg->positions.size() <= std::numeric_limits<int>::max();
+    auto prior = std::move(subdiv.limit_samples_s08);
+    if (enabled) {
+      try {
+        const auto positions = coarse_mesh.vert_positions();
+        const auto corners = coarse_mesh.corner_verts();
+        const auto offsets = coarse_mesh.faces().data();
+        const auto exact = [](const auto &array, const auto &span) {
+          return array.size() == span.size() &&
+                 (span.is_empty() || std::memcmp(array.data(), span.data(), span.size_in_bytes()) == 0);
+        };
+        bool finite = true;
+        for (const float3 &p : positions) {
+          finite &= std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+        }
+        if (finite && prior && subdiv.shared_cpu_topology_s02 &&
+            prior->prepared_identity == subdiv.evaluator->prepared_assets.get() &&
+            prior->total_grids == subdiv_ccg->grids_num &&
+            prior->side >= 3 && prior->side <= 33 && prior->grids > 0 &&
+            prior->grids <= prior->total_grids &&
+            prior->samples.size() == int64_t(prior->grids) * (prior->side - 2) * (prior->side - 2) &&
+            exact(prior->cage, positions) && exact(prior->corner_verts, corners) &&
+            exact(prior->face_offsets, offsets)) {
+          limit_build.source = prior;
+        }
+        constexpr int64_t budget = 8 * 1024 * 1024;
+        const int64_t input_bytes = positions.size_in_bytes() + corners.size_in_bytes() +
+                                    offsets.size_in_bytes();
+        const int cache_side = std::min(side, 33);
+        const int64_t per_grid = int64_t(cache_side - 2) * (cache_side - 2) *
+                                 sizeof(LimitSampleS08);
+        const int grids = finite && input_bytes < budget ?
+            int(std::min<int64_t>(subdiv_ccg->grids_num, (budget - input_bytes) / per_grid)) : 0;
+        if (grids > 0) {
+          auto next = std::make_shared<LimitSampleCacheS08>();
+          next->cage = Array<float3>(positions);
+          next->corner_verts = Array<int>(corners);
+          next->face_offsets = Array<int>(offsets);
+          next->prepared_identity = subdiv.evaluator->prepared_assets.get();
+          next->side = cache_side;
+          next->grids = grids;
+          next->total_grids = subdiv_ccg->grids_num;
+          next->samples.reinitialize(int64_t(grids) * (cache_side - 2) * (cache_side - 2));
+          limit_build.destination = std::move(next);
+        }
+      }
+      catch (const std::bad_alloc &) {
+        limit_build.source.reset();
+        limit_build.destination.reset();
+      }
+    }
+    if (!subdiv_ccg_evaluate_existing_impl(*subdiv_ccg, subdiv, mask_evaluator, true,
+            limit_build.source || limit_build.destination ? &limit_build : nullptr)) {
       stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
       return nullptr;
+    }
+    if (enabled) {
+      const int64_t captured = limit_build.captured.load(std::memory_order_relaxed);
+      const int64_t reused = limit_build.reused.load(std::memory_order_relaxed);
+      const bool complete = limit_build.destination &&
+                            captured == limit_build.destination->samples.size();
+      if (complete) {
+        subdiv.limit_samples_s08 = std::move(limit_build.destination);
+      }
+      bke::sculpt_cold_v01::event("CCG_LIMIT_CACHE_S08",
+          "level=%d source_side=%d reused=%lld captured=%lld stored=%d",
+          subdiv_ccg->level, limit_build.source ? limit_build.source->side : 0,
+          static_cast<long long>(reused), static_cast<long long>(captured), int(complete));
     }
     memory_trace.mark("evaluate_existing");
   }
@@ -1654,7 +1831,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   }
   return subdiv_ccg;
 #else
-  UNUSED_VARS(settings, coarse_mesh, mask_evaluator);
+  UNUSED_VARS(settings, coarse_mesh, mask_evaluator, allow_limit_cache_s08);
   return {};
 #endif
 }
@@ -1863,7 +2040,7 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
   std::unique_ptr<SubdivCCGMaskEvaluator, decltype(free_mask)> mask_owner(
       has_mask ? &mask_evaluator : nullptr, free_mask);
   std::unique_ptr<SubdivCCG> subdiv_ccg = BKE_subdiv_to_ccg(
-      *owned_subdiv.release(), settings, coarse_mesh, mask_owner.get());
+      *owned_subdiv.release(), settings, coarse_mesh, mask_owner.get(), true);
   mask_owner.reset();
   if (!subdiv_ccg) {
     return nullptr;
