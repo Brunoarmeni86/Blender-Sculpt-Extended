@@ -17,6 +17,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_mesh.hh"
 #include "BKE_subdiv.hh"
+#include "BKE_sculpt_cold_start_profile.hh"
 
 #include "MEM_guardedalloc.h"
 
@@ -61,6 +62,7 @@ bool eval_begin(Subdiv *subdiv,
                 const OpenSubdiv_EvaluatorSettings *settings)
 {
 #ifdef WITH_OPENSUBDIV
+  sculpt_cold_v01::Scope profile("subdiv.evaluator_begin", subdiv);
   stats_reset(&subdiv->stats, SUBDIV_STATS_EVALUATOR_CREATE);
   if (subdiv->topology_refiner == nullptr) {
     /* Happens on input mesh with just loose geometry,
@@ -74,15 +76,19 @@ bool eval_begin(Subdiv *subdiv,
     subdiv->evaluator = openSubdiv_createEvaluatorFromTopologyRefiner(
         subdiv->topology_refiner, opensubdiv_evaluator_type, evaluator_cache);
     stats_end(&subdiv->stats, SUBDIV_STATS_EVALUATOR_CREATE);
+    profile.mark("create_evaluator");
     if (subdiv->evaluator == nullptr) {
       return false;
     }
   }
   else {
     /* TODO(sergey): Check for topology change. */
+    profile.mark("existing_evaluator");
   }
   subdiv->evaluator->eval_output->setSettings(settings);
+  profile.mark("settings");
   eval_init_displacement(subdiv);
+  profile.mark("displacement_init");
   return true;
 #else
   UNUSED_VARS(subdiv, evaluator_type, evaluator_cache, settings);
@@ -242,11 +248,13 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
     BLI_assert_msg(0, "Is not supposed to happen");
     return false;
   }
+  sculpt_cold_v01::Scope profile("subdiv.evaluator_refine", subdiv);
   /* Set coordinates of base mesh vertices. */
   set_coarse_positions(subdiv,
                        coarse_vert_positions.is_empty() ? mesh->vert_positions() :
                                                           coarse_vert_positions,
                        mesh->verts_no_face());
+  profile.mark("coarse_positions");
 
   /* Set face-varying data to UV maps. */
   const AttributeAccessor attributes = mesh->attributes();
@@ -255,12 +263,15 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
     const VArraySpan uv_map = *attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
     set_face_varying_data_from_uv(subdiv, mesh, uv_map, i);
   }
+  profile.mark("face_varying_uv");
   /* Set vertex data to orco. */
   set_vert_data_from_orco(subdiv, mesh);
+  profile.mark("orco");
   /* Update evaluator to the new coarse geometry. */
   stats_begin(&subdiv->stats, SUBDIV_STATS_EVALUATOR_REFINE);
   subdiv->evaluator->eval_output->refine();
   stats_end(&subdiv->stats, SUBDIV_STATS_EVALUATOR_REFINE);
+  profile.mark("numeric_refine");
   return true;
 #else
   UNUSED_VARS(subdiv, mesh, coarse_vert_positions);
