@@ -262,11 +262,34 @@ Subdiv *retain_cpu_topology_s02(Subdiv &source)
       !source.evaluator->prepared_assets) {
     return nullptr;
   }
+  if (!source.topology_refiner->topology_refiner || !source.evaluator->patch_table) {
+    return nullptr;
+  }
   const auto &far = *source.topology_refiner->topology_refiner;
   /* Narrow experimental admission. Bounds on topology counts are not a
    * byte-accurate memory cap; prepared stencil payload is separately capped. */
   if (far.GetNumLevels() <= 1 || far.GetLevel(0).GetNumFaces() > 4096 ||
       far.GetNumVerticesTotal() > 65536 || far.GetNumFVarChannels() > 4) {
+    return nullptr;
+  }
+  /* Bound patch complexity as well as stencil and refiner counts. This
+   * limits retention, not transient factory allocations or total RSS. */
+  const auto &patches = *source.evaluator->patch_table;
+  int64_t patch_count = 0, control_indices = 0;
+  for (int a = 0; a < patches.GetNumPatchArrays(); ++a) {
+    const int count = patches.GetNumPatches(a);
+    if (count < 0 || count > 65536 - patch_count) {
+      return nullptr;
+    }
+    patch_count += count;
+    if (count > 0) {
+      control_indices += int64_t(count) * patches.GetPatchVertices(a, 0).size();
+      if (control_indices > 1048576) {
+        return nullptr;
+      }
+    }
+  }
+  if (patches.GetNumLocalPoints() > 65536) {
     return nullptr;
   }
   if (!source.shared_cpu_topology_s02) {
