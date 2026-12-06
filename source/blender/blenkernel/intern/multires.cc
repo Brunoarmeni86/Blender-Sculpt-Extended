@@ -429,7 +429,10 @@ static bool multires_flush_mask_updates_impl(const SubdivCCG &ccg,
                                                const bool reject_after_preflight = false)
 {
   if (ccg.masks.is_empty()) {
-    return true;
+    /* A10.15: an absent clean channel needs no publication. A dirty Mask
+     * without a live payload is an inconsistent view, not a successful write.
+     * Callers must retain its dirty obligation on refusal. */
+    return !ccg.dirty.masks;
   }
   if (level < 1 || level > 13 || ccg.grids_num != mesh.corners_num ||
       ccg.grids_num < 0 || (dirty_grids && dirty_grids->size() != ccg.grids_num))
@@ -4966,7 +4969,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       return false;
     }
     ccg->dirty.masks = false;
-    changes.mask_grids.clear();
+    /* Preserve the grid-domain extent while coordinates remain pending. */
+    changes.mask_grids.fill(false);
     changes.masks_full = false;
     if (!ccg->dirty.coords) {
       multires_sculpt_changes_clear(ss, *pbvh);
