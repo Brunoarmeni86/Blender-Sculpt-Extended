@@ -280,8 +280,10 @@ inline bool prepare(Object &object,const IndexMask &mask)
     if(!ok) { return; }
     for (const int grid : nodes[n].grids()) {
       if (s.reuse_prepared && s.prepared_grids.contains(grid)) { continue; }
+      bool implicit_zero_interior = s.protected_l0_reference == nullptr;
       for (auto &other : s.others) {
         if (!layer_delta_smooth_v01::validate_grid(other, grid)) { ok = false; return; }
+        implicit_zero_interior &= other.layer->disps[grid].disps == nullptr;
       }
       if (s.compact) {
         if (!s.anchored) { s.compact_offsets.prepare_grid(grid); }
@@ -292,7 +294,20 @@ inline bool prepare(Object &object,const IndexMask &mask)
         }
       }
       for (int j = 0; j < key.grid_area; j++) {
-        if (!capture(grid * key.grid_area + j)) { ok = false; return; }
+        const int index = grid * key.grid_area + j;
+        /* An interior sample has no stitched aliases. With validated null
+         * payloads for all protected layers and no protected L0 reference,
+         * capture() would only add positive zeros and divide by one.
+         * Preserve previous captures and still run the full seam path. */
+        const int x = j % key.grid_size, y = j / key.grid_size;
+        if (implicit_zero_interior && s.compact && !s.anchored &&
+            x > 0 && y > 0 && x < key.grid_size - 1 && y < key.grid_size - 1)
+        {
+          if (!s.compact_offsets.lookup_or_promote(index)) {
+            s.compact_offsets.add(index, float3(0.0f));
+          }
+        }
+        else if (!capture(index)) { ok = false; return; }
       }
       /* The samples above have already paged each contributing legacy payload
        * into memory. Recheck those now-hot buffers once and convert exactly-zero
