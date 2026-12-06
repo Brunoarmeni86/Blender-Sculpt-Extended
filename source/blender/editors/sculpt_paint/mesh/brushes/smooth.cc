@@ -467,7 +467,19 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
                   std::min(key.grid_size - 1 - x, key.grid_size - 1 - y));
               /* At least one sample of clearance for every wide read.
                * Continuous ramp avoids a hard transition to the seam path. */
-              if (edge_distance > wide_step && neighbors.coords.size() == 4) {
+              /* Do not jump across fully excluded brush samples (mask,
+               * hide, clipping, automask or brush falloff). Keep the
+               * ordinary stencil when a wide ray leaves the active region.
+               * Partial factors still use the standard center weighting. */
+              bool wide_allowed = edge_distance > wide_step && neighbors.coords.size() == 4;
+              for (int step = 1; wide_allowed && step <= wide_step; ++step) {
+                const int dy = step * key.grid_size;
+                wide_allowed = tls.factors[local_index - step] > 0.0f &&
+                               tls.factors[local_index + step] > 0.0f &&
+                               tls.factors[local_index - dy] > 0.0f &&
+                               tls.factors[local_index + dy] > 0.0f;
+              }
+              if (wide_allowed) {
                 const float blend = 0.5f * std::min(
                     1.0f, float(edge_distance - wide_step) / float(wide_step));
                 const float3 wide =
