@@ -206,6 +206,8 @@ def prepare(area, region):
             value.value = 1 + i % 3
         ob.data.update()
     m = ob.modifiers.new(name="PERF01 Multires", type="MULTIRES")
+    if SUBDIV_FIXTURE == "cube-mask":
+        m.use_creases = True
     for _ in range(LEVEL):
         finished(bpy.ops.object.multires_subdivide(modifier=m.name), "subdivide")
     m.sculpt_levels = LEVEL
