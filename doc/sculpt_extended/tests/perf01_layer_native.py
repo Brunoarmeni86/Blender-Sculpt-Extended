@@ -16,6 +16,7 @@ from bpy_extras import view3d_utils
 OUT = Path(os.environ["BSE_PERF01_OUT"])
 FIXTURE = Path(os.environ["BSE_PERF01_FIXTURE"])
 PHASE = os.environ["BSE_PERF01_PHASE"]
+RECONSTRUCTION = os.environ.get("BSE_PERF01_RECONSTRUCTION") == "1"
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -98,7 +99,7 @@ def channels(label):
 
 def fingerprint(label, capture_surface=False):
     kwargs = dict(label=label, include_layer_payloads=True, include_surface=True)
-    if capture_surface:
+    if capture_surface and RECONSTRUCTION:
         kwargs["audit03_dump_path"] = str(OUT / (label + ".mrgeo"))
     finished(bpy.ops.sculpt.multires_base_fingerprint(**kwargs), label)
 
@@ -236,7 +237,7 @@ def run_trial(area, region):
     require(final["positions_hash"] != initial["positions_hash"], "No net sculpt change")
     require(final["layer_hash"] != initial["layer_hash"], "No net recorded layer change")
     REPORT["final"] = final
-    if PHASE == "CHECK":
+    if PHASE == "CHECK" and RECONSTRUCTION:
         # Save/reopen uses fresh evaluation, not the live retained view.
         fingerprint("BEFORE_SAVE", capture_surface=True)
         target = OUT / "published.blend"
@@ -253,6 +254,7 @@ def run_trial(area, region):
 
 
 def reopen():
+    require(RECONSTRUCTION, "Reopen requires numeric reconstruction mode")
     require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong reopen input")
     require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and
             not obj().data.shape_keys, "Wrong reopened owner")
