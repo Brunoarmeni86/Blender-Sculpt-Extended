@@ -4242,6 +4242,60 @@ static bool multires_perf06_preview_nodes(
   return exact;
 }
 
+/* D02: compare the existing evaluator to the fresh detached evaluator.
+ * The detached values remain authoritative for the preview. No refine,
+ * rebind, evaluator exchange, live stores or retained borrowed pointers.
+ * Compare limit position and derivatives independently of composed D. */
+struct Perf06LiveEvaluatorAudit {
+  bke::subdiv::Subdiv *live = nullptr;
+  bke::multires_reconstruction_audit::Metrics final, limit, du, dv;
+  uint64_t omitted = 0;
+  double query_seconds = 0.0;
+
+  void observe(bke::subdiv::Subdiv &fresh, int ptex, float u, float v,
+               const float3 &canonical)
+  {
+    if (!live) return;
+    if (final.samples >= 262144) {
+      ++omitted;
+      return;
+    }
+    using namespace bke::subdiv;
+    float3 a, au, av, b, bu, bv;
+    const double start = BLI_time_now_seconds();
+    const float3 current = eval_final_point(live, ptex, u, v);
+    eval_limit_point_and_derivatives(&fresh, ptex, u, v, a, au, av);
+    eval_limit_point_and_derivatives(live, ptex, u, v, b, bu, bv);
+    query_seconds += BLI_time_now_seconds() - start;
+    final.add(canonical, current);
+    limit.add(a, b);
+    du.add(au, bu);
+    dv.add(av, bv);
+  }
+
+  void report() const
+  {
+    const uint64_t nonfinite = final.nonfinite + limit.nonfinite + du.nonfinite + dv.nonfinite;
+    const bool exact = live && final.samples > 0 && omitted == 0 &&
+                       final.samples == limit.samples && final.samples == du.samples &&
+                       final.samples == dv.samples && nonfinite == 0 &&
+                       final.bit_changed == 0 && limit.bit_changed == 0 &&
+                       du.bit_changed == 0 && dv.bit_changed == 0;
+    std::printf("[PERF06_CANONICAL_LIVE_EVALUATOR] result=%s samples=%llu "
+                "final_changed=%llu limit_changed=%llu du_changed=%llu dv_changed=%llu "
+                "nonfinite=%llu omitted=%llu query_ms=%.3f authority=0\n",
+                exact ? "EXACT_OBSERVED" : live ? "MISMATCH_OR_INCOMPLETE" : "NOT_ADMITTED",
+                static_cast<unsigned long long>(final.samples),
+                static_cast<unsigned long long>(final.bit_changed),
+                static_cast<unsigned long long>(limit.bit_changed),
+                static_cast<unsigned long long>(du.bit_changed),
+                static_cast<unsigned long long>(dv.bit_changed),
+                static_cast<unsigned long long>(nonfinite),
+                static_cast<unsigned long long>(omitted), query_seconds * 1000.0);
+    std::fflush(stdout);
+  }
+};
+
 /* A03/A04: bounded sparse replay of the full position stitch schedule.
  * Whole topology seam enumeration is a diagnostic cost, not the future
  * regional index. Refuse ambiguous membership and do not write live data. */
@@ -4256,6 +4310,7 @@ static void multires_perf06_canonical_seam_probe(
     Perf06PositionPreview &preview,
     Perf06PositionPreview &raw_cache,
     const bool shared_raw,
+    Perf06LiveEvaluatorAudit &live_audit,
     const bke::pbvh::Tree &pbvh)
 {
   using namespace bke::multires_canonical_seam;
@@ -4500,8 +4555,9 @@ static void multires_perf06_canonical_seam_probe(
       u = 1.0f - gv;
       v = 1.0f - gu;
     }
-    const float3 p = bke::subdiv::eval_final_point(
-        &subdiv, offsets[face_i] + (regular ? 0 : corner), u, v);
+    const int ptex = offsets[face_i] + (regular ? 0 : corner);
+    const float3 p = bke::subdiv::eval_final_point(&subdiv, ptex, u, v);
+    live_audit.observe(subdiv, ptex, u, v, p);
     out = {p.x, p.y, p.z};
     ++raw_evaluations;
     /* Cache saturation changes work only, never the numerical result. */
@@ -4625,7 +4681,9 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
                                                      const Span<int> grids,
                                                      const bool admitted,
                                                      const Perf06CanonicalBefore &before,
-                                                     const bke::pbvh::Tree &pbvh)
+                                                     const bke::pbvh::Tree &pbvh,
+                                                     const bool live_scope,
+                                                     const float4x4 &texture_matrix)
 {
   const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06");
   if (!env || std::strcmp(env, "1") != 0) {
@@ -4714,6 +4772,22 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
       std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=budget_or_layout authority=0\n");
     }
   }
+  Perf06LiveEvaluatorAudit live_audit;
+  const char *live_env = BLI_getenv("BLENDER_MULTIRES_LAYER_LIVE_COMPARE_PERF06");
+  const bool live_requested = live_env && std::strcmp(live_env, "1") == 0;
+  if (live_requested && live_scope && ccg.subdiv && ccg.subdiv->evaluator &&
+      topology_matches_mesh(*ccg.subdiv, settings, mesh) &&
+      displacement_matches_shape_key_binding(*ccg.subdiv, mesh, mmd, texture_matrix))
+  {
+    /* The binding check requires the existing initialized PTEX mapping.
+     * Do not lazily populate the live descriptor's offsets. */
+    const Span<int> live_offsets = ccg.subdiv->cache_.face_ptex_offset;
+    if (live_offsets.size() == offsets.size() &&
+        std::equal(live_offsets.begin(), live_offsets.end(), offsets.begin()))
+    {
+      live_audit.live = ccg.subdiv;
+    }
+  }
   const double ready = BLI_time_now_seconds();
   Perf06PositionPreview preview, raw_cache;
   const char *raw_env = BLI_getenv("BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06");
@@ -4739,6 +4813,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
         }
         const int64_t index = int64_t(grid) * ccg.grid_area + y * side + x;
         const float3 canonical = eval_final_point(subdiv, ptex, u, v);
+        live_audit.observe(*subdiv, ptex, u, v, canonical);
         if (shared_raw && raw_cache.size() < 131072 &&
             std::isfinite(canonical.x) && std::isfinite(canonical.y) && std::isfinite(canonical.z))
         {
@@ -4782,7 +4857,10 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   std::fflush(stdout);
   multires_perf06_canonical_seam_probe(
       ccg, grids, *subdiv, faces, offsets, reference.get(), before, preview,
-      raw_cache, shared_raw, pbvh);
+      raw_cache, shared_raw, live_audit, pbvh);
+  if (live_requested) {
+    live_audit.report();
+  }
 }
 
 /* T15 shadow only. Compare the staged candidate to the actual full native
@@ -6834,7 +6912,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         }
         multires_perf06_canonical_interior_probe(
             *mesh, *mmd, *ccg, changes.position_grids.as_span(),
-            perf02_requested && perf02_scope, canonical_before, *pbvh);
+            perf02_requested && perf02_scope, canonical_before, *pbvh,
+            perf02_requested && perf02_scope &&
+                bke::multires_journal::native_batch_probe_enabled() &&
+                ss.multires_ccg_view_valid() &&
+                ss.multires_owner.key() == bke::multires_owner::Key{
+                    object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid},
+            multires_texture_mapping_matrix(*mmd, *object));
       }
       catch (const std::bad_alloc &) {
         std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=allocation authority=0\n");

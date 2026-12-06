@@ -262,7 +262,7 @@ def canonical_oracle_evidence(log, repeat):
             # B02 evidence is a separate gate; no implicit grant of publication.
             for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
                         "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
-                        "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE"):
+                        "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE", "LIVE_EVALUATOR"):
                 found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
                                    r"\] ([^\r\n]+)$", interval)
                 row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
@@ -288,6 +288,16 @@ def canonical_oracle_evidence(log, repeat):
             if row["normal_preview_exact"]:
                 v = row["normal_preview"]
                 row["normal_preview_exact"] = int(v["targets"]) <= int(v["samples"])
+            v = row["live_evaluator"]
+            try:
+                row["live_evaluator_exact_observed"] = (
+                    v is not None and v["result"] == "EXACT_OBSERVED" and
+                    int(v["samples"]) > 0 and
+                    all(int(v[k]) == 0 for k in (
+                        "final_changed", "limit_changed", "du_changed", "dv_changed",
+                        "nonfinite", "omitted")))
+            except (TypeError, KeyError, ValueError):
+                row["live_evaluator_exact_observed"] = False
             row["bounds_preview_exact"] = exact_fields(
                 "bounds_preview", ("leaves", "samples"),
                 ("bit_changed", "nonfinite", "untouched_changed", "live_stores"))
@@ -355,6 +365,8 @@ def canonical_oracle_evidence(log, repeat):
                     v.get("bounds_preview_exact") is True for v in rows)),
                 normal_queue_fully_covered=(repeat > 0 and all(
                     v.get("normal_queue_fully_covered") is True for v in rows)),
+                live_evaluator_exact_observed=(result == "EXACT" and all(
+                    v.get("live_evaluator_exact_observed") is True for v in rows)),
                 live_binding_observed_match=(repeat > 0 and all(
                     (v.get("live_binding") or {}).get("result") == "OBSERVED_MATCH"
                     for v in rows)),
@@ -440,7 +452,11 @@ def main():
                    help="Opt-in C02 on global/fallback CHECK and TIMING; separate A/B")
     p.add_argument("--shared-raw-perf06", action="store_true",
                    help="Enable per-commit raw position reuse in canonical CHECK only")
+    p.add_argument("--live-compare-perf06", action="store_true",
+                   help="Read-only live evaluator A/B with native lifetime and mutation probes")
     args = p.parse_args()
+    if args.live_compare_perf06 and not args.canonical_oracle_perf06:
+        p.error("Live evaluator comparison requires PERF06 canonical oracle")
     if args.shared_raw_perf06 and not args.canonical_oracle_perf06:
         p.error("Shared raw cache requires PERF06 canonical oracle")
     if args.canonical_oracle_perf06 and not (args.canonical_replay and args.candidate_ab):
@@ -569,6 +585,7 @@ def main():
                     canonical_replay=args.canonical_replay,
                     canonical_oracle_perf06=args.canonical_oracle_perf06,
                     shared_raw_perf06=args.shared_raw_perf06,
+                    live_compare_perf06=args.live_compare_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -660,11 +677,20 @@ def main():
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
+        if args.live_compare_perf06 and route == "STAGED" and phase in ("PREPARE", "CHECK", "REOPEN"):
+            flags.update(BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",
+                         BLENDER_MULTIRES_LIFETIME_PROBE_T1539="1",
+                         BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1")
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06"] = "1" if args.shared_raw_perf06 else "0"
+            if args.live_compare_perf06:
+                flags.update(BLENDER_MULTIRES_LAYER_LIVE_COMPARE_PERF06="1",
+                             BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",
+                             BLENDER_MULTIRES_LIFETIME_PROBE_T1539="1",
+                             BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1")
         if args.keep_implicit_zero and phase in ("CHECK", "TIMING") and route in ("GLOBAL", "REJECT"):
             flags["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] = "1"
         if args.canonical_replay and phase in ("CHECK", "REOPEN"):
