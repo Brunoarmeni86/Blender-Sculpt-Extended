@@ -70,6 +70,32 @@ class PatchMap {
   ///
   Handle const *FindPatch(int patchFaceId, double u, double v) const;
 
+  /* S05: a root with four identical leaves maps every valid UV to exactly
+   * one patch. Borrow the handle only during the caller's current batch;
+   * never retain it across evaluator or topology changes. */
+  Handle const *FindUniformFacePatch(const int faceid) const
+  {
+    if (faceid < _minPatchFace || faceid > _maxPatchFace) {
+      return nullptr;
+    }
+    const size_t root = size_t(faceid - _minPatchFace);
+    if (root >= _quadtree.size()) {
+      return nullptr;
+    }
+    const QuadNode &node = _quadtree[root];
+    const QuadNode::Child first = node.children[0];
+    if (!first.isSet || !first.isLeaf || first.index >= _handles.size()) {
+      return nullptr;
+    }
+    for (int i = 1; i < 4; ++i) {
+      const QuadNode::Child child = node.children[i];
+      if (!child.isSet || !child.isLeaf || child.index != first.index) {
+        return nullptr;
+      }
+    }
+    return &_handles[first.index];
+  }
+
   int getMinPatchFace() const
   {
     return _minPatchFace;
