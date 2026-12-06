@@ -8,6 +8,7 @@
 #ifndef OPENSUBDIV_PATCH_MAP_H_
 #define OPENSUBDIV_PATCH_MAP_H_
 
+#include <cstddef>
 #include <opensubdiv/far/patchTable.h>
 
 namespace blender::opensubdiv {
@@ -78,7 +79,7 @@ class PatchMap {
     if (faceid < _minPatchFace || faceid > _maxPatchFace) {
       return nullptr;
     }
-    const size_t root = size_t(faceid - _minPatchFace);
+    const std::size_t root = std::size_t(faceid - _minPatchFace);
     if (root >= _quadtree.size()) {
       return nullptr;
     }
