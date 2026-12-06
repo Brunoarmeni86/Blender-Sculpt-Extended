@@ -5547,6 +5547,19 @@ static void do_brush_action(const Depsgraph &depsgraph,
     if (cursor_sample_result.plane_center) {
       calc_brush_plane(depsgraph, brush, ob, node_mask,
                        *cursor_sample_result.plane_normal, *cursor_sample_result.plane_center);
+      /* The private reference requires a new raw plane sample after Undo
+       * capture. Clay Strips' cursor-mask path already finalized its first
+       * plane, but calc_brush_plane overwrites both outputs. Reapply the
+       * same tilt and signed pressure-aware offset to the new raw plane.
+       * Keep the original raw normal/center in StrokeCache. */
+      if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY_STRIPS) {
+        const bool flip = ss.cache->bstrength < 0.0f;
+        const float displace = ss.cache->radius * brush_plane_offset_get(brush, ss) *
+                               (flip ? -1.0f : 1.0f);
+        float3 &normal = *cursor_sample_result.plane_normal;
+        normal = tilt_apply_to_normal(normal, *ss.cache, brush.tilt_strength_factor);
+        *cursor_sample_result.plane_center += normal * ss.cache->scale * displace;
+      }
     }
   }
 
