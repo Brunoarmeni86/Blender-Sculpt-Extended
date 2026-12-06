@@ -499,6 +499,7 @@ def main():
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
         if args.canonical_replay and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
+            flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
         if args.canonical_replay and phase in ("CHECK", "REOPEN"):
             flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
             flags["BLENDER_PP09_MEMORY_AUDIT"] = "1"

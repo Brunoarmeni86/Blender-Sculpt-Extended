@@ -1,0 +1,9 @@
+# PERF06-AUDIT01 — review of A01–A04 / C01–C02
+Source baseline 028f5b031b70c2d58fafbddcc9b359c2603753dc.
+
+Corrected:
+- C02: implicit null skips addition, allocated +0 contributes signed zero (depending on Strength). Check actual native-order prefix and exact addition before skipping materialization, with matching level and extent. Still opt-in, no certification. Retained zero grids do not reduce peak scratch. The check adds work to all-zero candidates; benchmark separately.
+- A03: duplicate requested slots could overgrow target vector despite distinct-slot budget. Reject duplicates; initialize query output.
+- A04: host test used assert side effects (compiled out with NDEBUG). Replace with always-active checks and cover accumulation signed zero, nonfinite rejection, 64-bit addressing and duplicates.
+- A02/A04: retained CCG is not an independent oracle. Add bounded separate full native CCG oracle (positions and normals, <=1,048,576 samples, <=24 MiB coordinate/normal payload only). Compare sparse interior and seam results with full reference on same master. Native ownership via BKE_subdiv_to_ccg. Extra full CCG only in canonical replay CHECK; timing untouched. No total memory cap or production authority. Missing/failed oracle must not be interpreted as exact.
+Open: forward changed-destination coverage (backward dependency queries alone insufficient), stable topology-owned local reverse index, native FP parity under compiler flags, live evaluator binding, normal/PBVH halo, actual protected sites, raw hash metadata, S300 native scaling. Existing A03 whole-topology enumeration and hash tables still expensive; no production enablement. External CD_MDISPS excluded by staged admission; base delta cages excluded. No native build or standalone C++ test execution in this connector checkpoint.

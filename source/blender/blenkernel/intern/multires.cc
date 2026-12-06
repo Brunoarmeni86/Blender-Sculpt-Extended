@@ -3711,7 +3711,8 @@ static void multires_perf06_canonical_seam_probe(
     const Span<int> grids,
     bke::subdiv::Subdiv &subdiv,
     const OffsetIndices<int> faces,
-    const Span<int> offsets)
+    const Span<int> offsets,
+    const SubdivCCG *reference)
 {
   using namespace bke::multires_canonical_seam;
   const auto reject = [](const char *reason) {
@@ -3863,10 +3864,13 @@ static void multires_perf06_canonical_seam_probe(
     out = {p.x, p.y, p.z};
     return true;
   };
-  bke::multires_reconstruction_audit::Metrics metrics;
+  bke::multires_reconstruction_audit::Metrics metrics, reference_metrics;
   if (!plan.replay(query, [&](const auto &values) {
         for (Slot id : targets) {
           metrics.add(ccg.positions[int64_t(id)], values.at(id));
+          if (reference) {
+            reference_metrics.add(reference->positions[int64_t(id)], values.at(id));
+          }
         }
         return true;
       }))
@@ -3883,6 +3887,15 @@ static void multires_perf06_canonical_seam_probe(
               static_cast<unsigned long long>(metrics.bit_changed),
               static_cast<unsigned long long>(metrics.nonfinite),
               metrics.maximum(), metrics.rms());
+  if (reference) {
+    std::printf("[PERF06_CANONICAL_SEAM_ORACLE] result=%s samples=%llu bit_changed=%llu "
+                "nonfinite=%llu authority=0\n",
+                reference_metrics.comparable() && reference_metrics.bit_changed == 0 ?
+                    "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                static_cast<unsigned long long>(reference_metrics.samples),
+                static_cast<unsigned long long>(reference_metrics.bit_changed),
+                static_cast<unsigned long long>(reference_metrics.nonfinite));
+  }
   std::fflush(stdout);
 }
 
@@ -3971,8 +3984,41 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
       return;
     }
   }
+  /* An independent complete native CCG is the oracle, not the retained
+   * sculpt view. Cap the extra coordinate/normal payload at 24 MiB.
+   * Evaluator, topology, allocator and temporary buffers are additional. */
+  std::unique_ptr<SubdivCCG> reference;
+  const char *oracle_env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06");
+  if (oracle_env && std::strcmp(oracle_env, "1") == 0) {
+    if (ccg.positions.size() <= 1048576 && ccg.normals.size() == ccg.positions.size()) {
+      Subdiv *oracle_subdiv = new_from_mesh(&settings, &mesh);
+      if (oracle_subdiv) {
+        displacement_attach_from_multires(oracle_subdiv, &mesh, &mmd, float4x4::identity());
+        if (oracle_subdiv->displacement_evaluator &&
+            eval_begin_from_mesh(oracle_subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+        {
+          const SubdivToCCGSettings oracle_settings{2 * side - 1, true, false};
+          /* BKE_subdiv_to_ccg takes ownership even on failure. */
+          reference = BKE_subdiv_to_ccg(*oracle_subdiv, oracle_settings, mesh, nullptr, false);
+        }
+        else {
+          bke::subdiv::free(oracle_subdiv);
+        }
+      }
+      if (reference &&
+          (reference->level != ccg.level || reference->grid_size != side ||
+           reference->grids_num != ccg.grids_num ||
+           reference->positions.size() != ccg.positions.size()))
+      {
+        reference.reset();
+      }
+    }
+    if (!reference) {
+      std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=budget_or_layout authority=0\n");
+    }
+  }
   const double ready = BLI_time_now_seconds();
-  bke::multires_reconstruction_audit::Metrics metrics;
+  bke::multires_reconstruction_audit::Metrics metrics, reference_metrics;
   const float inv = 1.0f / float(side - 1);
   for (const int grid : grids) {
     const int face_i = ccg.grid_to_face_map[grid];
@@ -3994,6 +4040,9 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
         const int64_t index = int64_t(grid) * ccg.grid_area + y * side + x;
         const float3 canonical = eval_final_point(subdiv, ptex, u, v);
         metrics.add(ccg.positions[index], canonical);
+        if (reference) {
+          reference_metrics.add(reference->positions[index], canonical);
+        }
       }
     }
   }
@@ -4008,7 +4057,17 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
               metrics.maximum(), metrics.rms(), (ready - start) * 1000.0,
               (BLI_time_now_seconds() - ready) * 1000.0);
   std::fflush(stdout);
-  multires_perf06_canonical_seam_probe(ccg, grids, *subdiv, faces, offsets);
+  if (reference) {
+    std::printf("[PERF06_CANONICAL_INTERIOR_ORACLE] result=%s samples=%llu bit_changed=%llu "
+                "nonfinite=%llu authority=0\n",
+                reference_metrics.comparable() && reference_metrics.bit_changed == 0 ?
+                    "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                static_cast<unsigned long long>(reference_metrics.samples),
+                static_cast<unsigned long long>(reference_metrics.bit_changed),
+                static_cast<unsigned long long>(reference_metrics.nonfinite));
+  }
+  std::fflush(stdout);
+  multires_perf06_canonical_seam_probe(ccg, grids, *subdiv, faces, offsets, reference.get());
 }
 
 /* T15 shadow only. Compare the staged candidate to the actual full native
@@ -6287,7 +6346,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     Array<uint8_t> keep_null(keep_implicit_zero ? mesh->corners_num : 0, uint8_t(0));
     const auto extract_range = [&](const IndexRange range) {
       for (const int corner : range) {
-        bool implicit_zero = keep_implicit_zero && layer->disps[corner].disps == nullptr;
+        bool implicit_zero = keep_implicit_zero && layer->disps[corner].disps == nullptr &&
+                             base[corner].level == mmd->totlvl &&
+                             base[corner].totdisp == result[corner].totdisp;
         for (int i = 0; i < result[corner].totdisp; i++) {
           float3 delta = float3(result[corner].disps[i]) - float3(base[corner].disps[i]);
           for (const MultiresSculptLayer *other : effective_other_layers) {
@@ -6313,6 +6374,31 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
               if (delta[axis] != 0.0f || std::signbit(delta[axis])) {
                 implicit_zero = false;
                 break;
+              }
+            }
+            if (implicit_zero) {
+              /* Null skips the addition in read_displacement_grid(). An
+               * allocated +0 page does not: -0 + +0 may change sign bits.
+               * Replay the prefix in native stack order, using the same
+               * vector expression. Reject an unproven omission. */
+              float3 prefix(base[corner].disps[i]);
+              for (const MultiresSculptLayer *prior : effective_layers) {
+                if (prior == layer) {
+                  break;
+                }
+                if (prior->disps[corner].disps) {
+                  prefix += float3(prior->disps[corner].disps[i]) * prior->strength;
+                }
+              }
+              float3 added = prefix;
+              added += delta * layer->strength;
+              for (int axis = 0; axis < 3; ++axis) {
+                if (!std::isfinite(prefix[axis]) ||
+                    std::memcmp(&prefix[axis], &added[axis], sizeof(float)) != 0)
+                {
+                  implicit_zero = false;
+                  break;
+                }
               }
             }
           }

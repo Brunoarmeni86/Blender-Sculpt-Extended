@@ -38,7 +38,9 @@ class Plan {
     if (!valid_ || !reverse_.empty() || slot >= extent_) {
       return valid_ = false;
     }
-    needed_.insert(slot);
+    if (!needed_.insert(slot).second) {
+      return valid_ = false;
+    }
     return valid_ = needed_.size() <= max_slots;
   }
 
@@ -95,7 +97,7 @@ class Plan {
     std::unordered_map<Slot, Position> values;
     values.reserve(needed_.size());
     for (Slot slot : needed_) {
-      Position p;
+      Position p{};
       if (!query(slot, p)) {
         return false;
       }
