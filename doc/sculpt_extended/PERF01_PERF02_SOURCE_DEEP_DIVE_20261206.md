@@ -32,3 +32,6 @@ PERF01-C: report phase attribution; choose largest measured bottleneck rather th
 
 ## 5. Acceptance and next code increment
 Priority PERF01-A and PERF02-A in parallel (baseline and fail-safe preparation); then PERF02-B coverage enforcement, PERF02-C native guarded route. PERF02-D coarse transport after top-level passes. No new generic evaluator cache until these are measured. No blanket activation of legacy-control, no file format migration, no full Linux build. Keep all A10 correctness obligations and the last usable install. Report PASS / FAIL / NOT_EXERCISED, proof scope and native build identity on every increment.
+
+## Follow-up design
+[PERF02 transaction and coverage design](PERF02_TRANSACTION_AND_COVERAGE_DESIGN_20261206.md) records the existing Plan/ChannelPlan and RegionTransaction constraints, why the sparse diagnostic remains tied to a dense baseline, the staged exact-level layer publication adapter, writable-access enforcement and distinct Undo snapshot semantics. Implement A1 then A2, B1 then guarded C; do not activate the existing diagnostic solver globally or remove the independent oracle prematurely.
