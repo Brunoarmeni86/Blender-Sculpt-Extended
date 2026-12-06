@@ -147,6 +147,16 @@ def setup_brush(area, region, brush_name):
     REPORT["brush"] = dict(name=brush.name, kind=brush.sculpt_brush_type,
                            size=brush.size, strength=brush.strength,
                            spacing=brush.spacing, stroke_method=str(brush.stroke_method))
+    # Record actual asset settings; do not silently change behavior to make
+    # isolation look stronger. RNA properties may differ between builds.
+    for name in ("use_smooth_shape_preserve", "auto_smooth_factor", "plane_offset",
+                 "tilt_strength_factor", "smooth_deform_type", "use_pressure_offset",
+                 "use_original_normal", "use_original_plane", "use_accumulate",
+                 "sculpt_preserve_other_layers"):
+        if hasattr(brush, name):
+            value = getattr(brush, name)
+            if isinstance(value, (bool, int, float, str)):
+                REPORT["brush"][name] = value
     return rv3d
 
 
