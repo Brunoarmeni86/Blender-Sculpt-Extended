@@ -337,8 +337,8 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "918ada27d186c15ac73d2de7f348e714c5e70b22", args.binary_commit]).returncode != 0:
-        p.error("Subdiv comparison requires S05 native binary or descendant")
+         "4e62796973d2ce7ced7bb84320746fe4c815efee", args.binary_commit]).returncode != 0:
+        p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "76f2cbfb3f1ed0989f3a8cc8267f640d2b96f2ed", args.binary_commit]).returncode != 0:
@@ -442,7 +442,9 @@ def main():
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
-                         BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0")
+                         BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0",
+                         BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route == "ASSETS_PROBE" else "0",
+                         BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
         env.update(flags)
@@ -477,6 +479,8 @@ def main():
                     tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
                     row["ccg_evidence"] = dict(routes=routes_seen,
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
+                        asset_probes=re.findall(r"\[SUBDIV_S02_PROBE\] result=(\S+)", log),
+                        asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
                         grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
                         face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
@@ -529,6 +533,11 @@ def main():
         for route in routes:
             invoke("SUBDIV_CHECK", route, 3)
             invoke("SUBDIV_TIMING", route, args.repeats)
+        # The probe intentionally constructs a second evaluator and is not
+        # part of the performance comparison. Restrict its first native
+        # exercise to the small L4 fixture.
+        if args.level == 4:
+            invoke("SUBDIV_CHECK", "ASSETS_PROBE", 3)
         checks = [results[r + "_SUBDIV_CHECK"] for r in routes]
         timing = [results[r + "_SUBDIV_TIMING"] for r in routes]
         complete = all(r["result"] == "COMPLETE_REVIEW_REQUIRED" for r in checks + timing)
@@ -567,9 +576,24 @@ def main():
                                        bool(seen and e["face_fallback_reasons"]))
             complete = all(evidence.values()) and not any(
                 diffs for rows in parity.values() for diffs in rows)
+        asset_probe = dict(result="NOT_REQUESTED")
+        if args.level == 4:
+            row = results["ASSETS_PROBE_SUBDIV_CHECK"]
+            ev = row.get("ccg_evidence", {})
+            markers = ev.get("asset_probes", [])
+            probe_pass = (row["result"] == "COMPLETE_REVIEW_REQUIRED" and bool(markers) and
+                          all(v == "PASS" for v in markers) and
+                          ev.get("asset_reuse", 0) >= len(markers))
+            if probe_pass and checks[0]["result"] == "COMPLETE_REVIEW_REQUIRED":
+                reference = checks[0]["subdiv_cycles"][0]["channels"]
+                probe_pass = all(c["channels"] == reference for c in row["subdiv_cycles"])
+            asset_probe = dict(result="PASS" if probe_pass else "FAIL_OR_INCOMPLETE",
+                               markers=markers, reuse=ev.get("asset_reuse", 0))
+            complete = complete and probe_pass
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
-            parity=parity, route_evidence=evidence, production_authority=False))
+            parity=parity, route_evidence=evidence, prepared_assets_probe=asset_probe,
+            production_authority=False))
         print("SUBDIV S04 REPORT:", out, flush=True)
         if not complete:
             raise SystemExit(2)
