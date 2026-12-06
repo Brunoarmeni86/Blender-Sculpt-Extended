@@ -560,69 +560,136 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
     return result;
   }();
   const double fill_start = profile ? BLI_time_now_seconds() : 0.0;
-  mask.foreach_index([&](const int i) {
-    if (!data.vbos[i]) {
-      /* Static discards the CPU staging data after upload, as in the legacy cache. */
-      data.vbos[i] = gpu::VertBufPtr(GPU_vertbuf_create_with_format(format));
-    }
-    gpu::VertBuf &vbo = *data.vbos[i];
-    const int per_grid = flat_layout[i] ? (key.grid_size - 1) * (key.grid_size - 1) * 4 :
-                                        key.grid_area;
-    GPU_vertbuf_data_alloc(vbo, nodes[i].grids().size() * per_grid);
-    uchar *output = vbo.data<uchar>().data();
-    /* Read packed offsets/stride from the GPU format; no float3 struct-padding assumptions. */
-    const uint pos_offset = vbo.format.attrs[0].offset;
-    const uint nor_offset = vbo.format.attrs[1].offset;
-    const uint stride = vbo.format.stride;
-    const auto write = [&](const float3 &pos, const short4 &normal) {
-      const float coordinates[3] = {pos.x, pos.y, pos.z};
-      const short packed_normal[4] = {normal.x, normal.y, normal.z, normal.w};
-      std::memcpy(output + pos_offset, coordinates, sizeof(coordinates));
-      std::memcpy(output + nor_offset, packed_normal, sizeof(packed_normal));
-      output += stride;
-    };
-    for (const int grid : nodes[i].grids()) {
-      const Span<float3> positions = ccg.positions.as_span().slice(bke::ccg::grid_range(key, grid));
-      const Span<float3> normals = ccg.normals.as_span().slice(bke::ccg::grid_range(key, grid));
-      if (flat_layout[i]) {
-        const bool sharp = !sharp_faces.is_empty() && sharp_faces[ccg.grid_to_face_map[grid]];
-        for (int y = 0; y < key.grid_size - 1; y++) {
-          for (int x = 0; x < key.grid_size - 1; x++) {
-            const int p0 = CCG_grid_xy_to_index(key.grid_size, x, y);
-            const int p1 = CCG_grid_xy_to_index(key.grid_size, x + 1, y);
-            const int p2 = CCG_grid_xy_to_index(key.grid_size, x + 1, y + 1);
-            const int p3 = CCG_grid_xy_to_index(key.grid_size, x, y + 1);
-            float3 normal;
-            if (sharp) {
-              normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0]);
-              const short4 packed = normal_float_to_short(normal);
-              write(positions[p0], packed);
-              write(positions[p1], packed);
-              write(positions[p2], packed);
-              write(positions[p3], packed);
-            }
-            else {
-              /* Duplicated quad vertices still need their individual smooth normals. */
-              write(positions[p0], normal_float_to_short(normals[p0]));
-              write(positions[p1], normal_float_to_short(normals[p1]));
-              write(positions[p2], normal_float_to_short(normals[p2]));
-              write(positions[p3], normal_float_to_short(normals[p3]));
+  const auto fill_nodes = [&](const IndexMask &batch) {
+    batch.foreach_index([&](const int i) {
+      if (!data.vbos[i]) {
+        /* Static discards the CPU staging data after upload, as in the legacy cache. */
+        data.vbos[i] = gpu::VertBufPtr(GPU_vertbuf_create_with_format(format));
+      }
+      gpu::VertBuf &vbo = *data.vbos[i];
+      const int per_grid = flat_layout[i] ? (key.grid_size - 1) * (key.grid_size - 1) * 4 :
+                                          key.grid_area;
+      GPU_vertbuf_data_alloc(vbo, nodes[i].grids().size() * per_grid);
+      uchar *output = vbo.data<uchar>().data();
+      /* Read packed offsets/stride from the GPU format; no float3 struct-padding assumptions. */
+      const uint pos_offset = vbo.format.attrs[0].offset;
+      const uint nor_offset = vbo.format.attrs[1].offset;
+      const uint stride = vbo.format.stride;
+      const auto write = [&](const float3 &pos, const short4 &normal) {
+        const float coordinates[3] = {pos.x, pos.y, pos.z};
+        const short packed_normal[4] = {normal.x, normal.y, normal.z, normal.w};
+        std::memcpy(output + pos_offset, coordinates, sizeof(coordinates));
+        std::memcpy(output + nor_offset, packed_normal, sizeof(packed_normal));
+        output += stride;
+      };
+      for (const int grid : nodes[i].grids()) {
+        const Span<float3> positions = ccg.positions.as_span().slice(bke::ccg::grid_range(key, grid));
+        const Span<float3> normals = ccg.normals.as_span().slice(bke::ccg::grid_range(key, grid));
+        if (flat_layout[i]) {
+          const bool sharp = !sharp_faces.is_empty() && sharp_faces[ccg.grid_to_face_map[grid]];
+          for (int y = 0; y < key.grid_size - 1; y++) {
+            for (int x = 0; x < key.grid_size - 1; x++) {
+              const int p0 = CCG_grid_xy_to_index(key.grid_size, x, y);
+              const int p1 = CCG_grid_xy_to_index(key.grid_size, x + 1, y);
+              const int p2 = CCG_grid_xy_to_index(key.grid_size, x + 1, y + 1);
+              const int p3 = CCG_grid_xy_to_index(key.grid_size, x, y + 1);
+              float3 normal;
+              if (sharp) {
+                normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0]);
+                const short4 packed = normal_float_to_short(normal);
+                write(positions[p0], packed);
+                write(positions[p1], packed);
+                write(positions[p2], packed);
+                write(positions[p3], packed);
+              }
+              else {
+                /* Duplicated quad vertices still need their individual smooth normals. */
+                write(positions[p0], normal_float_to_short(normals[p0]));
+                write(positions[p1], normal_float_to_short(normals[p1]));
+                write(positions[p2], normal_float_to_short(normals[p2]));
+                write(positions[p3], normal_float_to_short(normals[p3]));
+              }
             }
           }
         }
-      }
-      else {
-        for (const int j : positions.index_range()) {
-          write(positions[j], normal_float_to_short(normals[j]));
+        else {
+          for (const int j : positions.index_range()) {
+            write(positions[j], normal_float_to_short(normals[j]));
+          }
         }
       }
+    }, exec_mode::grain_size(1));
+  };
+  /* S300-D1: avoid staging all visible/dirty nodes simultaneously.
+   * Each batch finishes CPU writes before the context thread uploads it.
+   * The original all-at-once path remains the default. The nominal budget
+   * covers application-side payload only, not GPU/backend staging or RSS. */
+  const char *staging_env = std::getenv("BLENDER_MULTIRES_DRAW_CHUNKED_S300");
+  const bool chunked = staging_env && std::strcmp(staging_env, "1") == 0;
+  constexpr int64_t budget = 32LL * 1024 * 1024;
+  const auto estimate_bytes = [&](const int i) -> int64_t {
+    const int64_t side = key.grid_size;
+    const int64_t per_grid = flat_layout[i] ? 4 * (side - 1) * (side - 1) : key.grid_area;
+    /* Conservative allowance for packed position + short4 normal. */
+    return int64_t(nodes[i].grids().size()) * per_grid * 32;
+  };
+  int64_t batches = 0, peak_payload = 0, total_payload = 0, oversized = 0;
+  double fill_ms = 0.0, upload_ms = 0.0;
+  const auto submit = [&](const IndexMask &batch) {
+    const double begin = profile ? BLI_time_now_seconds() : 0.0;
+    fill_nodes(batch);
+    const double ready = profile ? BLI_time_now_seconds() : 0.0;
+    int64_t payload = 0;
+    if (profile) {
+      batch.foreach_index([&](const int i) {
+        const int64_t side = key.grid_size;
+        const int64_t per_grid = flat_layout[i] ? 4 * (side - 1) * (side - 1) : key.grid_area;
+        payload += int64_t(nodes[i].grids().size()) * per_grid * data.vbos[i]->format.stride;
+      });
+      peak_payload = std::max(peak_payload, payload);
+      total_payload += payload;
     }
-  }, exec_mode::grain_size(1));
-  const double upload_start = profile ? BLI_time_now_seconds() : 0.0;
-  /* GPU calls stay on the context thread, after all CPU workers finish. */
-  mask.foreach_index([&](const int i) { GPU_vertbuf_use(data.vbos[i].get()); });
+    /* GPU calls remain on the context thread. */
+    batch.foreach_index([&](const int i) { GPU_vertbuf_use(data.vbos[i].get()); });
+    if (profile) {
+      fill_ms += (ready - begin) * 1000.0;
+      upload_ms += (BLI_time_now_seconds() - ready) * 1000.0;
+    }
+    ++batches;
+  };
+  if (chunked) {
+    int64_t start = 0, pending = 0;
+    for (const int64_t offset : IndexRange(mask.size())) {
+      const int64_t bytes = estimate_bytes(int(mask[offset]));
+      if (offset > start && bytes > budget - pending) {
+        submit(mask.slice(start, offset - start));
+        start = offset;
+        pending = 0;
+      }
+      pending += bytes;
+      if (bytes > budget) {
+        /* One existing node is indivisible here. Report, do not claim a
+         * hard cap or change draw topology as an implicit fallback. */
+        ++oversized;
+      }
+    }
+    if (start < mask.size()) {
+      submit(mask.slice(start, mask.size() - start));
+    }
+  }
+  else {
+    submit(mask);
+  }
   const double finished = profile ? BLI_time_now_seconds() : 0.0;
   dirty.foreach_index([&](const int i) { data.dirty_nodes[i].reset(); });
+  if (profile) {
+    multires_draw_profile_v01::log(
+        "[MULTIRES_DRAW_CHUNK_S300] enabled=%d batches=%lld payload_bytes=%lld "
+        "peak_batch_payload_bytes=%lld nominal_budget_bytes=%lld oversized_nodes=%lld\n",
+        int(chunked), static_cast<long long>(batches), static_cast<long long>(total_payload),
+        static_cast<long long>(peak_payload), static_cast<long long>(budget),
+        static_cast<long long>(oversized));
+  }
   if (profile) {
     multires_draw_profile_v01::log(
         "[MULTIRES_GEOMETRY_V01] requested=%lld empty=%lld dirty=%lld actual=%lld "
@@ -630,8 +697,7 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
         static_cast<long long>(node_mask.size()), static_cast<long long>(missing.size()),
         static_cast<long long>(dirty.size()), static_cast<long long>(mask.size()),
         static_cast<long long>(mask.size()), (fill_start - started) * 1000.0,
-        (upload_start - fill_start) * 1000.0, (finished - upload_start) * 1000.0,
-        (finished - started) * 1000.0);
+        fill_ms, upload_ms, (finished - started) * 1000.0);
   }
   return data.vbos;
 }
