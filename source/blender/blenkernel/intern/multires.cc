@@ -26,6 +26,8 @@
 #include "BLI_math_geom.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_vector.h"
+#include "BLI_math_vector.hh"
+#include "BLI_bounds.hh"
 #include "BLI_path_utils.hh"
 #include "BLI_string.h"
 #include "BLI_task.h"
@@ -4016,6 +4018,150 @@ static bool multires_perf06_normal_preview(
   });
 }
 
+/* B02-C: simulate leaf bounds and ancestors without consuming existing
+ * operational queues. A dirty normal node is only a possible retirement
+ * candidate if every one of its slots is in the prepared normal overlay.
+ * Even that is not permission to consume it: unrelated dirty nodes can
+ * still stitch into a prepared region, and baseline authority is separate. */
+static bool multires_perf06_review_derived_queues(
+    const bke::pbvh::Tree &pbvh,
+    const SubdivCCG &ccg,
+    const SubdivCCG &reference,
+    const Perf06PositionPreview &positions,
+    const Perf06PositionPreview &normals,
+    const std::unordered_set<int> &selected_nodes)
+{
+  using bke::multires_reconstruction_audit::Metrics;
+  const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+  if (nodes.is_empty() || nodes.size() > 262144 ||
+      ccg.positions.size() != reference.positions.size()) return false;
+  IndexMaskMemory normal_memory, bounds_memory;
+  const IndexMask normal_pending = pbvh.pending_normal_nodes_perf06(normal_memory);
+  const IndexMask bounds_pending = pbvh.pending_bounds_nodes_perf06(bounds_memory);
+  const auto leaf_valid = [&](int64_t id) {
+    return id >= 0 && id < nodes.size() &&
+           (nodes[id].flag_ & bke::pbvh::Node::Leaf) &&
+           !nodes[id].grids().is_empty();
+  };
+  uint64_t covered = 0, partial = 0, outside = 0;
+  bool valid = true;
+  normal_pending.foreach_index([&](const int64_t i) {
+    if (!leaf_valid(i)) {
+      valid = false;
+      return;
+    }
+    uint64_t count = 0, hits = 0;
+    for (int grid : nodes[i].grids()) {
+      if (grid < 0 || grid >= ccg.grids_num) {
+        valid = false;
+        return;
+      }
+      for (int j = 0; j < ccg.grid_area; ++j) {
+        hits += normals.count(uint64_t(grid) * ccg.grid_area + j);
+        ++count;
+      }
+    }
+    if (hits == count && count != 0) ++covered;
+    else if (hits != 0) ++partial;
+    else ++outside;
+  });
+  std::unordered_set<int> refresh = selected_nodes;
+  bounds_pending.foreach_index([&](const int64_t i) {
+    if (!leaf_valid(i)) valid = false;
+    else refresh.insert(int(i));
+  });
+  for (int i : refresh) if (!leaf_valid(i)) valid = false;
+  if (!valid) return false;
+  std::printf("[PERF06_CANONICAL_QUEUE_PLAN] result=OBSERVED normal_pending=%lld "
+              "fully_covered=%llu partial=%llu outside=%llu bounds_pending=%lld "
+              "planned_bounds=%llu consumed=0 authority=0\n",
+              static_cast<long long>(normal_pending.size()),
+              static_cast<unsigned long long>(covered),
+              static_cast<unsigned long long>(partial),
+              static_cast<unsigned long long>(outside),
+              static_cast<long long>(bounds_pending.size()),
+              static_cast<unsigned long long>(refresh.size()));
+  /* A complete small-fixture oracle checks untouched live leaf bounds too.
+   * Recompute planned leaves using the simulated coordinate overlay, and
+   * compute reference leaves in native grid/sample order. Validate tree
+   * ordering before reverse traversal; reject malformed partitions. */
+  Array<Bounds<float3>> candidate(nodes.size()), oracle(nodes.size());
+  Array<uint8_t> affected(nodes.size(), uint8_t(0));
+  Array<int> owner(ccg.grids_num, -1);
+  uint64_t refreshed_leaves = 0, ancestors = 0;
+  Metrics leaf, parent, untouched;
+  const auto empty_bounds = []() -> Bounds<float3> {
+    return {float3(std::numeric_limits<float>::max()),
+            float3(std::numeric_limits<float>::lowest())};
+  };
+  for (int64_t i = nodes.size(); i-- > 0;) {
+    const auto &node = nodes[i];
+    if (node.flag_ & bke::pbvh::Node::Leaf) {
+      if (!leaf_valid(i)) return false;
+      auto a = empty_bounds(), b = empty_bounds();
+      const bool update = refresh.count(int(i)) != 0;
+      for (int grid : node.grids()) {
+        if (grid < 0 || grid >= ccg.grids_num || owner[grid] != -1) return false;
+        owner[grid] = int(i);
+        const uint64_t start = uint64_t(grid) * ccg.grid_area;
+        for (int j = 0; j < ccg.grid_area; ++j) {
+          const uint64_t slot = start + j;
+          const float3 ref = reference.positions[int64_t(slot)];
+          if (!std::isfinite(ref.x) || !std::isfinite(ref.y) || !std::isfinite(ref.z)) return false;
+          math::min_max(ref, b.min, b.max);
+          if (update) {
+            const auto it = positions.find(slot);
+            const float3 v = it == positions.end() ? ccg.positions[int64_t(slot)] :
+                float3(it->second[0], it->second[1], it->second[2]);
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
+            math::min_max(v, a.min, a.max);
+          }
+        }
+      }
+      candidate[i] = update ? a : node.bounds();
+      oracle[i] = b;
+      affected[i] = uint8_t(update);
+      refreshed_leaves += update;
+      Metrics &m = update ? leaf : untouched;
+      m.add(candidate[i].min, b.min);
+      m.add(candidate[i].max, b.max);
+    }
+    else {
+      const int64_t l = node.children_offset_, r = l + 1;
+      if (l <= i || r >= nodes.size() || nodes[l].parent_ != i || nodes[r].parent_ != i) {
+        return false;
+      }
+      affected[i] = uint8_t(affected[l] || affected[r]);
+      ancestors += affected[i] != 0;
+      oracle[i] = bounds::merge(oracle[l], oracle[r]);
+      candidate[i] = affected[i] ? bounds::merge(candidate[l], candidate[r]) : node.bounds();
+      Metrics &m = affected[i] ? parent : untouched;
+      m.add(candidate[i].min, oracle[i].min);
+      m.add(candidate[i].max, oracle[i].max);
+    }
+    if ((i == 0 && node.parent_ != -1) ||
+        (i != 0 && (node.parent_ < 0 || node.parent_ >= i ||
+                    (nodes[node.parent_].flag_ & bke::pbvh::Node::Leaf) ||
+                    (nodes[node.parent_].children_offset_ != i &&
+                     int64_t(nodes[node.parent_].children_offset_) + 1 != i)))) return false;
+  }
+  for (int i : owner) if (i == -1) return false;
+  const uint64_t changes = leaf.bit_changed + parent.bit_changed + untouched.bit_changed;
+  const uint64_t nonfinite = leaf.nonfinite + parent.nonfinite + untouched.nonfinite;
+  const bool exact = refreshed_leaves > 0 && changes == 0 && nonfinite == 0;
+  std::printf("[PERF06_CANONICAL_BOUNDS_PREVIEW] result=%s leaves=%llu ancestors=%llu "
+              "samples=%llu bit_changed=%llu nonfinite=%llu untouched_changed=%llu "
+              "live_stores=0 authority=0\n",
+              exact ? "EXACT" : "MISMATCH_OR_INCOMPLETE",
+              static_cast<unsigned long long>(refreshed_leaves),
+              static_cast<unsigned long long>(ancestors),
+              static_cast<unsigned long long>(leaf.samples + parent.samples + untouched.samples),
+              static_cast<unsigned long long>(changes),
+              static_cast<unsigned long long>(nonfinite),
+              static_cast<unsigned long long>(untouched.bit_changed));
+  return exact;
+}
+
 /* B01-C preparation only: build a PBVH node footprint for sparse positions
  * AND normals; do not mutate any live node, tag or journal. Compare grid
  * ownership with native node ranges, including missing/duplicate ownership.
@@ -4049,6 +4195,11 @@ static bool multires_perf06_preview_nodes(
   }
   const bool exact = !grids.empty() && seen.size() == grids.size();
   if (exact) {
+    if (!multires_perf06_review_derived_queues(
+            pbvh, ccg, reference, positions, normals, selected_nodes))
+    {
+      std::printf("[PERF06_CANONICAL_DERIVED_QUEUE_REVIEW] result=NOT_READY authority=0\n");
+    }
     /* Simulate the geometry/normal dirtiness caused by tag_positions_changed.
      * Native update_normals maps the tagged nodes to whole coarse faces and
      * re-stitches positions as well as normals. Run on disposable reference

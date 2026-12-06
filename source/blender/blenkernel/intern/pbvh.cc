@@ -751,6 +751,16 @@ void Tree::tag_positions_changed(const IndexMask &node_mask)
   }
 }
 
+IndexMask Tree::pending_normal_nodes_perf06(IndexMaskMemory &memory) const
+{
+  return journal_mask(normals_dirty_, memory);
+}
+
+IndexMask Tree::pending_bounds_nodes_perf06(IndexMaskMemory &memory) const
+{
+  return journal_mask(bounds_dirty_, memory);
+}
+
 IndexMask Tree::changed_nodes(const ChangeType type, IndexMaskMemory &memory) const
 {
   switch (type) {

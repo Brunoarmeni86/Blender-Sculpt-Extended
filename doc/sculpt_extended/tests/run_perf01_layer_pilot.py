@@ -261,7 +261,8 @@ def canonical_oracle_evidence(log, repeat):
             row["position_preview_exact"] = False
             # B02 evidence is a separate gate; no implicit grant of publication.
             for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
-                        "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING"):
+                        "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
+                        "QUEUE_PLAN", "BOUNDS_PREVIEW"):
                 found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
                                    r"\] ([^\r\n]+)$", interval)
                 row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
@@ -287,6 +288,20 @@ def canonical_oracle_evidence(log, repeat):
             if row["normal_preview_exact"]:
                 v = row["normal_preview"]
                 row["normal_preview_exact"] = int(v["targets"]) <= int(v["samples"])
+            row["bounds_preview_exact"] = exact_fields(
+                "bounds_preview", ("leaves", "samples"),
+                ("bit_changed", "nonfinite", "untouched_changed", "live_stores"))
+            queue = row["queue_plan"]
+            try:
+                pending, covered, partial, outside = (
+                    int(queue[k]) for k in ("normal_pending", "fully_covered", "partial", "outside"))
+                row["normal_queue_fully_covered"] = (
+                    queue["result"] == "OBSERVED" and min(pending, covered, partial, outside) >= 0
+                    and pending == covered + partial + outside and partial == outside == 0
+                    and int(queue["consumed"]) == 0
+                    and 0 <= int(queue["bounds_pending"]) <= int(queue["planned_bounds"]))
+            except (TypeError, KeyError, ValueError):
+                row["normal_queue_fully_covered"] = False
             row["pbvh_restitch_exact"] = exact_fields(
                 "pbvh_restitch", ("faces", "samples"),
                 ("position_changed", "normal_changed", "nonfinite"))
@@ -336,6 +351,10 @@ def canonical_oracle_evidence(log, repeat):
                     v.get("protection_exercised_exact") is True for v in rows)),
                 pbvh_restitch_exact=(result == "EXACT" and all(
                     v.get("pbvh_restitch_exact") is True for v in rows)),
+                bounds_preview_exact=(result == "EXACT" and all(
+                    v.get("bounds_preview_exact") is True for v in rows)),
+                normal_queue_fully_covered=(repeat > 0 and all(
+                    v.get("normal_queue_fully_covered") is True for v in rows)),
                 live_binding_observed_match=(repeat > 0 and all(
                     (v.get("live_binding") or {}).get("result") == "OBSERVED_MATCH"
                     for v in rows)),

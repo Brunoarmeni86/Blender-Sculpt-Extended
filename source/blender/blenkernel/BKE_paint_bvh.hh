@@ -330,6 +330,11 @@ class Tree {
    */
   void tag_positions_changed(const IndexMask &node_mask);
 
+  /** PERF06 diagnostic snapshots: operational queues, not the sculpt journal.
+   * Caller must hold the tree's serialized lifetime. No consumption. */
+  IndexMask pending_normal_nodes_perf06(IndexMaskMemory &memory) const;
+  IndexMask pending_bounds_nodes_perf06(IndexMaskMemory &memory) const;
+
   /**
    * Nodes changed in a given domain since the previous explicit consumer clear.
    * This is a transaction journal, not a draw/update dirty mask.
