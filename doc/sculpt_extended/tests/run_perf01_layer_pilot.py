@@ -255,7 +255,7 @@ def main():
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
     p.add_argument("--subdiv-compare", action="store_true",
-                   help="Compare scalar, face batch and tiled CCG entry on one immutable fixture")
+                   help="Compare scalar, adaptive scalar, face batch and tiled CCG entry on one immutable fixture")
     p.add_argument("--strength-reconstruct", action="store_true",
                    help="Reconstruct Strength changes from persistent composition")
     p.add_argument("--smooth-multiscale", choices=("default", "off", "on"), default="default",
@@ -438,6 +438,7 @@ def main():
             flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
+                         BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route == "TILED" else "0")
             if phase == "SUBDIV_CHECK":
@@ -474,6 +475,7 @@ def main():
                     tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
                     row["ccg_evidence"] = dict(routes=routes_seen,
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
+                        grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
                         face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
                 else:
                     row["warm_median_ms"] = {
@@ -520,7 +522,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "FACE_BATCH", "TILED")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED")
         for route in routes:
             invoke("SUBDIV_CHECK", route, 3)
             invoke("SUBDIV_TIMING", route, args.repeats)
@@ -536,8 +538,12 @@ def main():
                                  for cycle in row["subdiv_cycles"]]
                 e = row["ccg_evidence"]
                 seen = e["routes"]
-                if route == "SCALAR":
-                    evidence[route] = bool(seen) and all(v == "SCALAR" for v in seen)
+                if route in ("SCALAR", "SCALAR_ADAPTIVE"):
+                    expected_adaptive = "1" if route == "SCALAR_ADAPTIVE" else "0"
+                    evidence[route] = (bool(seen) and all(v == "SCALAR" for v in seen) and
+                        len(e["grains"]) == len(seen) and all(
+                            adaptive == expected_adaptive and int(grain) > 0
+                            for adaptive, grain in e["grains"]))
                 elif route == "TILED":
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
