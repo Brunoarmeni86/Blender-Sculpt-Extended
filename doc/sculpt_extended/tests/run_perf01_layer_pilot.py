@@ -254,6 +254,8 @@ def main():
     p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
+    p.add_argument("--subdiv-compare", action="store_true",
+                   help="Compare scalar, face batch and tiled CCG entry on one immutable fixture")
     p.add_argument("--strength-reconstruct", action="store_true",
                    help="Reconstruct Strength changes from persistent composition")
     p.add_argument("--smooth-multiscale", choices=("default", "off", "on"), default="default",
@@ -273,6 +275,12 @@ def main():
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.subdiv_compare and (args.base_sparse or args.candidate_ab or args.keep_ccg or
+                                args.reconstruction or args.lifecycle or args.layer_grid_audit or
+                                args.layer_oracle != "off" or args.scale_study or args.toggle_probe or
+                                args.isolation != "default" or args.brush != "Draw" or
+                                args.smooth_multiscale != "default" or args.level < 4):
+        p.error("Subdiv comparison is a separate L4-L7 entry-only campaign")
     if args.base_sparse and (args.layers != 1 or args.brush != "Draw" or
                              args.layer_oracle != "off" or args.layer_grid_audit or args.lifecycle):
         p.error("Base pilot is a separate diagnostic")
@@ -327,6 +335,10 @@ def main():
             ["git", "-C", str(source), "merge-base", "--is-ancestor", minimum,
              args.binary_commit]).returncode != 0:
             p.error(label + " requires PERF04 native binary or descendant")
+    if args.subdiv_compare and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "842cd0d76ca5609942353b2b1c60eab9100c538", args.binary_commit]).returncode != 0:
+        p.error("Subdiv comparison requires S04 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "76f2cbfb3f1ed0989f3a8cc8267f640d2b96f2ed", args.binary_commit]).returncode != 0:
@@ -361,7 +373,7 @@ def main():
                     packed_undo=args.packed_undo, undo_raw_fallback=args.undo_raw_fallback,
                     strength_reconstruct=args.strength_reconstruct,
                     smooth_multiscale=args.smooth_multiscale,
-                    scale_study=args.scale_study,
+                    scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -422,6 +434,14 @@ def main():
             flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0")
+        if args.subdiv_compare:
+            flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
+                         BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
+                         BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
+                         BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
+                         BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route == "TILED" else "0")
+            if phase == "SUBDIV_CHECK":
+                flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
@@ -442,6 +462,23 @@ def main():
             row["peak_working_set_bytes"] = native_report.get("peak_working_set_bytes")
             row["result"] = ("COMPLETE_REVIEW_REQUIRED" if row["exit"] == 0 and
                              native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
+            if phase in ("SUBDIV_CHECK", "SUBDIV_TIMING"):
+                cycles = native_report["subdiv_cycles"]
+                if len(cycles) != count:
+                    raise RuntimeError("Incomplete Subdiv entry cycles")
+                row["subdiv_cycles"] = cycles
+                if phase == "SUBDIV_CHECK":
+                    cold = (d / "cold.log").read_text(encoding="utf-8", errors="replace")
+                    log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
+                    routes_seen = re.findall(r"event=CCG_EVAL_ROUTE_T11 route=(\S+)", cold)
+                    tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
+                    row["ccg_evidence"] = dict(routes=routes_seen,
+                        builds=cold.count("event=CCG_BUILD "), tiled=tiled,
+                        face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
+                else:
+                    row["warm_median_ms"] = {
+                        k: statistics.median(c[k] for c in cycles[1:])
+                        for k in ("enter_ms", "enter_update_ms", "exit_ms", "exit_update_ms")}
             if phase == "CHECK":
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
@@ -482,6 +519,43 @@ def main():
         raise SystemExit("Fixture preparation failed: " + str(out))
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
+    if args.subdiv_compare:
+        routes = ("SCALAR", "FACE_BATCH", "TILED")
+        for route in routes:
+            invoke("SUBDIV_CHECK", route, 3)
+            invoke("SUBDIV_TIMING", route, args.repeats)
+        checks = [results[r + "_SUBDIV_CHECK"] for r in routes]
+        timing = [results[r + "_SUBDIV_TIMING"] for r in routes]
+        complete = all(r["result"] == "COMPLETE_REVIEW_REQUIRED" for r in checks + timing)
+        parity = {}
+        evidence = {}
+        if complete:
+            reference = checks[0]["subdiv_cycles"][0]["channels"]
+            for route, row in zip(routes, checks):
+                parity[route] = [sorted(k for k in reference if cycle["channels"][k] != reference[k])
+                                 for cycle in row["subdiv_cycles"]]
+                e = row["ccg_evidence"]
+                seen = e["routes"]
+                if route == "SCALAR":
+                    evidence[route] = bool(seen) and all(v == "SCALAR" for v in seen)
+                elif route == "TILED":
+                    evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
+                        v == "FULL_BATCH" for v in seen) and all(
+                        int(points) > 0 and int(chunks) > 0 and int(lanes) > 0 and
+                        0 < int(scratch_bytes) <= 16 * 1024 * 1024
+                        for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"])
+                else:
+                    evidence[route] = ("FULL_BATCH" in seen or
+                                       bool(seen and e["face_fallback_reasons"]))
+            complete = all(evidence.values()) and not any(
+                diffs for rows in parity.values() for diffs in rows)
+        write(out / "subdiv_comparison.json", dict(
+            result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
+            parity=parity, route_evidence=evidence, production_authority=False))
+        print("SUBDIV S04 REPORT:", out, flush=True)
+        if not complete:
+            raise SystemExit(2)
+        return
     routes = (("BASE_OFF", "BASE_SPARSE") if args.base_sparse else
               ("GLOBAL", "STAGED", "REJECT") if args.candidate_ab else ("GLOBAL",))
     for route in routes:
