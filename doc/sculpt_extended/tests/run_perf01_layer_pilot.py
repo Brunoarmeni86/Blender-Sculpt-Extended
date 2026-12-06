@@ -167,12 +167,16 @@ def main():
     p.add_argument("--repeats", type=int, default=11, choices=range(2, 33))
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--candidate-ab", action="store_true")
+    p.add_argument("--keep-ccg", action="store_true",
+                   help="Explicitly request existing retained-view layer commit policy")
     p.add_argument("--base-sparse", action="store_true", help="Native-base independent sparse diagnostic")
     p.add_argument("--reconstruction", action="store_true",
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.keep_ccg and not args.candidate_ab:
+        p.error("--keep-ccg requires --candidate-ab")
     if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
         p.error("Base sparse pilot is separate, restricted to L4/grid17")
     if args.reconstruction and (args.level != 4 or args.grid != 17):
@@ -205,7 +209,8 @@ def main():
                     executable=str(exe), native_script_sha256=sha(native),
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
-                    base_sparse=args.base_sparse, production_authority=False)
+                    base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
+                    production_authority=False)
     write(out / "identity.json", identity)
     results = {}
 
@@ -227,6 +232,9 @@ def main():
                      BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0",
                      BSE_PERF01_RECONSTRUCTION="1" if args.reconstruction else "0",
                      BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
+        if args.keep_ccg:
+            flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG="1",
+                         BLENDER_SCULPT_COMMIT_DEFER_SYNC="1")
         if args.base_sparse:
             flags.update(BSE_PERF01_BASE="1",
                          BLENDER_MULTIRES_GEOMETRY_PROBE_T151="1",
