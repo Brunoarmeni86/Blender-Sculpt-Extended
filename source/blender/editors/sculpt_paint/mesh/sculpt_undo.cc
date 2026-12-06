@@ -3364,6 +3364,13 @@ static bool prepare_mask_restore_view(bContext *C, Depsgraph *depsgraph,
       }
       if (master_grids && master_grids[grid].data) {
         const auto &stored = master_grids[grid];
+        /* A10.19: a uniform retained-level snapshot cannot reversibly
+         * exchange a finer independent Mask lattice. Refuse before any
+         * live or master swap instead of downsampling its Redo payload.
+         * Per-grid level-aware snapshots are a separate required change. */
+        if (stored.level > node->mask_master_level) {
+          return false;
+        }
         const int64_t side = bke::subdiv::grid_size_from_level(stored.level);
         if (MEM_allocN_len(stored.data) < size_t(side * side) * sizeof(float)) {
           return false;
