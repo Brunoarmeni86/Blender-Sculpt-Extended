@@ -18,9 +18,10 @@ $Build = 'C:\BlenderDev\build-t15-20261202_215951'
 $OldExe = 'C:\BlenderDev\install-audit17-a1017-20261206_091329_412\blender.exe'
 $Branch = 'audit/t1539-recovery-screening'
 Set-Location $Source
-$CurrentBranch = [string](git branch --show-current)
+$BranchLines = @(git branch --show-current)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify checkout' }
-if ($CurrentBranch.Trim() -and $CurrentBranch.Trim() -ne $Branch) { throw 'Wrong branch; inspect checkout' }
+$CurrentBranch = $BranchLines -join ''
+if ($CurrentBranch -and $CurrentBranch -ne $Branch) { throw 'Wrong branch; inspect checkout' }
 if (@(git status --porcelain).Count) { throw 'Local changes present; preserve and inspect' }
 git pull --ff-only origin $Branch
 if ($LASTEXITCODE -ne 0) { throw 'Git update failed' }
@@ -71,9 +72,10 @@ B2 implementation checkpoint 0c439985c97d7602ae8c4e4ecc57860b38572365: CI 476365
 $Source = 'C:\BlenderDev\blender-t15-20261202_215757'
 $Branch = 'audit/t1539-recovery-screening'
 Set-Location $Source
-$CurrentBranch = [string](git branch --show-current)
+$BranchLines = @(git branch --show-current)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify checkout' }
-if ($CurrentBranch.Trim() -and $CurrentBranch.Trim() -ne $Branch) { throw 'Wrong branch; inspect checkout' }
+$CurrentBranch = $BranchLines -join ''
+if ($CurrentBranch -and $CurrentBranch -ne $Branch) { throw 'Wrong branch; inspect checkout' }
 if (@(git status --porcelain --untracked-files=no).Count) { throw 'Tracked local changes; preserve them' }
 git pull --ff-only origin $Branch
 if ($LASTEXITCODE -ne 0) { throw 'Git update failed' }
@@ -82,3 +84,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Git update failed' }
 
 ## Detached checkout fix
 The Windows checkout was observed to return no branch name while fast-forwarding cleanly from 3f4cf98dc0c to 799cc6f09a9. The original launcher called Trim() on null. Commit 6d2621cc177790958b2d2dcec56ed17f328d082e accepts a detached HEAD only when it exactly matches the fetched origin development branch, still checks tracked changes and minimum checkpoint, and pins source identity throughout the campaign. Do not switch branches or reset the worktree merely to fix this. CI at 799cc6f09a98596f3083aacd712b5bba05064b44 SUCCESS (47637563807); this script-only correction has not yet been executed on the Windows PC.
+
+Second detached-checkout fix: 8ed1f26138b08e60eacc7ba6fdfa32c556ac3c0f replaces all launcher Trim() calls on Git output with explicit array capture and join, checks native exit status and validates the HEAD hash. Previous string-cast fix still failed on Windows PowerShell when Git returned no branch name. Source identity and clean tracked-worktree checks remain mandatory. No native build or benchmark has started in the reported attempt.
