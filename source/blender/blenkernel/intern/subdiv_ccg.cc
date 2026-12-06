@@ -1805,10 +1805,19 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
     LimitBuildS08 limit_build;
     const char *limit_env = std::getenv("BLENDER_SUBDIV_LIMIT_CACHE_S08");
     const char *cache_env = std::getenv("BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02");
+    const auto flag_enabled = [](const char *name) {
+      const char *value = std::getenv(name);
+      return value && std::strcmp(value, "1") == 0;
+    };
+    const bool batch_enabled = flag_enabled("BLENDER_MULTIRES_CCG_AUTO_BATCH_S05") ||
+                               flag_enabled("BLENDER_MULTIRES_CCG_FULL_BATCH") ||
+                               flag_enabled("BLENDER_MULTIRES_CCG_TILED_BATCH_S04");
     const int side = subdiv_ccg->grid_size;
-    const bool enabled = allow_limit_cache_s08 && limit_env && std::strcmp(limit_env, "1") == 0 &&
+    const bool enabled = allow_limit_cache_s08 && batch_enabled &&
+                         limit_env && std::strcmp(limit_env, "1") == 0 &&
                          cache_env && std::strcmp(cache_env, "1") == 0 &&
-                         subdiv.evaluator && subdiv.evaluator->prepared_assets &&
+                         subdiv.evaluator && subdiv.evaluator->type == OPENSUBDIV_EVALUATOR_CPU &&
+                         subdiv.evaluator->prepared_assets &&
                          subdiv.displacement_evaluator && side >= 5 && side <= 129 &&
                          ((side - 1) & (side - 2)) == 0 &&
                          subdiv_ccg->positions.size() <= std::numeric_limits<int>::max();
