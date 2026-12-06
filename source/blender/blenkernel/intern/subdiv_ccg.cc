@@ -1911,6 +1911,25 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
       [&]() { return Array<float3>(grid_size_1 * grid_size_1); });
 
   const OffsetIndices<int> faces = subdiv_ccg.faces;
+  const char *normal_env = std::getenv("BLENDER_SUBDIV_NORMAL_GRAIN_S08");
+  const bool adaptive = normal_env && normal_env[0] == '1' && normal_env[1] == '\0';
+  const int threads = std::max(1, BLI_system_thread_count());
+  /* A face mask may be regional. Estimate its workload using the global
+   * average corners per face without enumerating the mask again.
+   * Each task still owns whole faces; no change to within-face arithmetic
+   * or to the subsequent cross-face boundary/corner barrier. */
+  const int64_t selected_faces = face_mask.size();
+  const int64_t estimated_grids = faces.is_empty() ? 0 :
+      (selected_faces * subdiv_ccg.grids_num + faces.size() - 1) / faces.size();
+  const int grain = adaptive ?
+      std::min(512, bke::subdiv_ccg_t11::scalar_face_grain(
+          int(selected_faces), int(estimated_grids), subdiv_ccg.grid_area, threads)) : 512;
+  if (adaptive) {
+    bke::sculpt_cold_v01::event("CCG_NORMAL_GRAIN_S08",
+                               "faces=%lld estimated_grids=%lld grain=%d threads=%d",
+                               static_cast<long long>(selected_faces),
+                               static_cast<long long>(estimated_grids), grain, threads);
+  }
   face_mask.foreach_segment(
       [&](const IndexMaskSegment segment) {
         MutableSpan<float3> face_normals = face_normals_tls.local();
@@ -1923,7 +1942,7 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
           subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face, writes, update_masks);
         }
       },
-      exec_mode::grain_size(512));
+      exec_mode::grain_size(grain));
 }
 
 #endif
