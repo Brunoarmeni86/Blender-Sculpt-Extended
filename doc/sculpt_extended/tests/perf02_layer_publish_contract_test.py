@@ -40,5 +40,24 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("if (staged_publish && (ccg.level != mmd.totlvl", self.source)
 
 
+    def test_untracked_restore_revokes_before_mutable_span(self):
+        root = SOURCE.parents[2]
+        header = (root / "blenkernel/BKE_subdiv_ccg.hh").read_text()
+        start = header.index("MutableSpan<float3> positions_for_untracked_sculpt_write(")
+        end = header.index("return positions.as_mutable_span();", start)
+        accessor = header[start:end]
+        for token in ("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02",
+                      "sculpt_sparse_prewrite.unknown_before_write()",
+                      "sculpt_seam_footprint_invalid = true",
+                      "sculpt_region_covered_window = 0"):
+            self.assertIn(token, accessor)
+        sculpt = (root / "editors/sculpt_paint/mesh/sculpt.cc").read_text()
+        undo = (root / "editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        self.assertIn("subdiv_ccg.positions_for_untracked_sculpt_write(", sculpt)
+        self.assertEqual(undo.count("positions_for_untracked_sculpt_write("), 2)
+        self.assertIn("*recorded_layer, storage, &grid, restore_positions, modified_grids", undo)
+        self.assertIn("restore_positions, key, *step_data.position_step_storage", undo)
+
+
 if __name__ == "__main__":
     unittest.main()
