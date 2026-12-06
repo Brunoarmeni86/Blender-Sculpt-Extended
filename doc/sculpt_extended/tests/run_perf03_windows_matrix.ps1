@@ -5,6 +5,7 @@ param(
     [string]$Root = 'C:\BlenderDev',
     [string]$Python = 'python',
     [switch]$ScaleOnly,
+    [switch]$IsolationMatrix,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -31,6 +32,7 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
+if ($ScaleOnly -and $IsolationMatrix) { throw 'IsolationMatrix and ScaleOnly are separate campaigns' }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
@@ -90,6 +92,17 @@ try {
         Invoke-Cell 'L4_FIVE_SMOOTH' ($Common + @('--layers','5','--brush','Smooth','--lifecycle'))
         Invoke-Cell 'L4_THREE_CLAY' ($Common + @('--layers','3','--brush','Clay Strips'))
         Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        if ($IsolationMatrix) {
+            # Explicit comparison of isolation policy, using the same build.
+            # Separate toggle cell so its failure cannot suppress the brush A/B.
+            Invoke-Cell 'L4_CLAY_ISOLATION_ON' ($Common + @('--layers','3','--brush','Clay Strips','--isolation','on'))
+            Invoke-Cell 'L4_CLAY_ISOLATION_OFF' ($Common + @('--layers','3','--brush','Clay Strips','--isolation','off'))
+            Invoke-Cell 'L4_SMOOTH_ISOLATION_ON' ($Common + @('--layers','5','--brush','Smooth','--isolation','on'))
+            Invoke-Cell 'L4_SMOOTH_ISOLATION_OFF' ($Common + @('--layers','5','--brush','Smooth','--isolation','off'))
+            Invoke-Cell 'L4_DRAW_TOGGLE' ($Common + @('--layers','3','--brush','Draw','--toggle-probe'))
+            Invoke-Cell 'L4_CLAY_TOGGLE' ($Common + @('--layers','3','--brush','Clay Strips','--toggle-probe'))
+            Invoke-Cell 'L4_SMOOTH_TOGGLE' ($Common + @('--layers','5','--brush','Smooth','--toggle-probe'))
+        }
     }
     $State.status = 'complete_review_required'
     if (@($State.cells.Values | Where-Object { $_ -ne 0 }).Count) {
