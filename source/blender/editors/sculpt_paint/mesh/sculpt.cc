@@ -1483,18 +1483,10 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
       SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
       const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
-      MutableSpan<float3> positions = subdiv_ccg.positions;
-      if (!node_mask.is_empty() &&
-          (bke::multires_journal::runtime_enabled() ||
-           bke::multires_journal::sparse_prewrite_shadow_enabled())) {
-        std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
-        if (bke::multires_journal::runtime_enabled()) {
-          subdiv_ccg.sculpt_journal_observation.record(bke::multires_journal::Writer::Untracked);
-        }
-        if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
-          subdiv_ccg.sculpt_sparse_prewrite.unknown_before_write();
-        }
-      }
+      MutableSpan<float3> positions = node_mask.is_empty() ?
+                                          MutableSpan<float3>() :
+                                          subdiv_ccg.positions_for_untracked_sculpt_write(
+                                              bke::multires_journal::Writer::Untracked);
       node_mask.foreach_index(
           [&](const int i) {
             const OrigPositionData orig_data = *orig_position_data_lookup_grids(object, nodes[i]);
