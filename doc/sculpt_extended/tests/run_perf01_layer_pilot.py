@@ -443,6 +443,19 @@ def main():
                 initial_to_final=layer_grid_compare(snap.get("INITIAL"), snap.get("AFTER_2")),
                 save=layer_grid_compare(snap.get("BEFORE_SAVE"), snap.get("AFTER_SAVE")),
                 reopen=layer_grid_compare(snap.get("AFTER_SAVE"), reopened.get("REOPEN")))
+            if args.lifecycle:
+                # Evidence only: compare canonical and exact expanded hashes
+                # independently of allocation. Never waive the raw hash gate.
+                pairs = {
+                    "undo_vs_previous_commit": ("AFTER_1", "LIFECYCLE_UNDO"),
+                    "redo_vs_initial": ("LIFECYCLE_INITIAL", "LIFECYCLE_REDO"),
+                    "fine_vs_initial": ("LIFECYCLE_INITIAL", "LIFECYCLE_FINE"),
+                    "weight_restored_vs_fine": ("LIFECYCLE_FINE", "LIFECYCLE_WEIGHT_RESTORED"),
+                }
+                reports[route]["lifecycle"] = {
+                    name: layer_grid_compare(snap.get(first), snap.get(second))
+                    for name, (first, second) in pairs.items()
+                }
         for route in routes:
             if route != "GLOBAL":
                 reports[route]["vs_global_reopen"] = layer_grid_compare(
@@ -464,6 +477,17 @@ def main():
             measure(route + "_save", d / "BEFORE_SAVE.mrgeo", d / "AFTER_SAVE.mrgeo")
             measure(route + "_reopen", d / "AFTER_SAVE.mrgeo", reopened / "REOPEN.mrgeo")
             measure(route + "_roundtrip", d / "BEFORE_SAVE.mrgeo", reopened / "REOPEN.mrgeo")
+            # Separate lifecycle diagnostics from reconstruction admission.
+            # Missing snapshots (e.g. after failed Redo) remain NOT_AVAILABLE.
+            if args.lifecycle:
+                for name, first, second in (
+                    ("undo_vs_previous_commit", "AFTER_1", "LIFECYCLE_UNDO"),
+                    ("redo_vs_initial", "LIFECYCLE_INITIAL", "LIFECYCLE_REDO"),
+                    ("fine_vs_initial", "LIFECYCLE_INITIAL", "LIFECYCLE_FINE"),
+                    ("weight_restored_vs_fine", "LIFECYCLE_FINE", "LIFECYCLE_WEIGHT_RESTORED"),
+                ):
+                    measure(route + "_lifecycle_" + name,
+                            d / (first + ".mrgeo"), d / (second + ".mrgeo"))
             if route != "GLOBAL":
                 control = out / "GLOBAL_CHECK"
                 measure(route + "_initial_vs_global", control / "INITIAL.mrgeo", d / "INITIAL.mrgeo")
@@ -495,7 +519,8 @@ def main():
                 persistence[route] = dict(result="NOT_AVAILABLE", error=str(exc))
         exact_channels = all(row["result"] == "EXACT_CAPTURED_CHANNELS"
                              for row in persistence.values())
-        hard_invariants = reconstruction_integrity(comparisons) and exact_channels
+        hard_invariants = reconstruction_integrity({k: v for k, v in comparisons.items()
+                                                       if "_lifecycle_" not in k}) and exact_channels
         input_equivalence = {}
         for route in routes:
             if route == "GLOBAL":
