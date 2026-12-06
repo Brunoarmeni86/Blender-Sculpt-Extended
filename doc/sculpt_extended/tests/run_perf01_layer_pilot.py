@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "10140f06eae88a10bbc54553d548ab64f3c9941c", args.binary_commit]).returncode != 0:
+         "e3f71e95d016b1b3b766a6055942cbb60b93fde1", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -445,7 +445,8 @@ def main():
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
-                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route in ("AUTO", "AUTO_CACHE") else "0",
+                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS") else "0",
+                         BLENDER_SUBDIV_NORMAL_GRAIN_S08="1" if route == "AUTO_NORMALS" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
@@ -504,7 +505,16 @@ def main():
                             interior=int(interior), border=int(border), interior_pos_diff=int(ip),
                             border_pos_diff=int(bp), interior_mask_diff=int(im), border_mask_diff=int(bm),
                             mask_samples=int(masks), nonfinite=int(nf), max_position_delta=float(delta)))
+                    incremental = re.findall(
+                        r"\[SUBDIV_S08_INCREMENTAL\] level=(\d+) grids=(\d+) up_reused=(\d+) "
+                        r"up_evaluated=(\d+) down_reused=(\d+) down_evaluated=(\d+) "
+                        r"up_diff=(\d+) down_diff=(\d+) repeated_diff=(\d+)", log)
+                    incremental_rows = [dict(zip(("level", "grids", "up_reused", "up_evaluated",
+                        "down_reused", "down_evaluated", "up_diff", "down_diff", "repeated_diff"),
+                        map(int, values))) for values in incremental]
                     row["ccg_evidence"] = dict(routes=routes_seen, nested_samples=nested_rows,
+                        incremental_samples=incremental_rows,
+                        normal_grains=re.findall(r"event=CCG_NORMAL_GRAIN_S08 faces=(\d+) estimated_grids=(\d+) grain=(\d+) threads=(\d+)", cold),
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
                         auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
@@ -564,7 +574,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE", "AUTO_NORMALS")
         if args.subdiv_fixture == "cube-mask":
             # Extraordinary-heavy closed cage may contain no uniform root.
             # Root lookup has its own positive-evidence grid test.
@@ -605,7 +615,7 @@ def main():
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
-                elif route in ("AUTO", "AUTO_CACHE"):
+                elif route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS"):
                     choices = e["auto_choices"]
                     face_count = sum(choice == "FACE" for choice, points, budget, threads in choices)
                     tile_count = len(choices) - face_count
@@ -618,6 +628,11 @@ def main():
                             for choice, points, budget, threads in choices) and
                         all(0 < int(scratch_bytes) <= 16 * 1024 * 1024
                             for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"]))
+                    if route == "AUTO_NORMALS":
+                        normal_grains = e["normal_grains"]
+                        evidence[route] = evidence[route] and bool(normal_grains) and all(
+                            0 < int(grain) <= 512 and int(threads) > 0
+                            for faces, grids, grain, threads in normal_grains)
                     if route == "AUTO_CACHE":
                         cache_events = e["topology_cache"]
                         e["topology_cache_hits"] = cache_events.count("HIT")
@@ -681,6 +696,21 @@ def main():
             post_interior_exact=bool(post) and all(not (v["nonfinite"] or v["interior_pos_diff"] or
                 v["interior_mask_diff"]) for v in post),
             raw=raw, post=post, cross_build_authority=False)
+        incremental = results["AUTO_SUBDIV_CHECK"].get("ccg_evidence", {}).get(
+            "incremental_samples", [])
+        def complete_incremental(v):
+            side = (1 << (v["level"] - 1)) + 1
+            coarse = (side + 1) // 2
+            grids = v["grids"]
+            return (v["up_reused"] == v["down_reused"] == grids * (coarse - 2) ** 2 and
+                    v["up_reused"] + v["up_evaluated"] == grids * side ** 2 and
+                    v["down_reused"] + v["down_evaluated"] == grids * coarse ** 2 and
+                    not (v["up_diff"] or v["down_diff"] or v["repeated_diff"]))
+        nested_report["incremental"] = dict(
+            result=("PASS" if len(incremental) == len(raw) and all(
+                complete_incremental(v) for v in incremental) else "FAIL_OR_INCOMPLETE")
+                if incremental else "NOT_EXERCISED",
+            rows=incremental, cross_build_authority=False)
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
             parity=parity, level_parity=level_parity, route_evidence=evidence,
