@@ -23,6 +23,7 @@ BRUSH = os.environ.get("BSE_PERF03_BRUSH", "Draw")
 LIFECYCLE = os.environ.get("BSE_PERF03_LIFECYCLE") == "1"
 ISOLATION = os.environ.get("BSE_PERF04_ISOLATION", "default")
 TOGGLE_PROBE = os.environ.get("BSE_PERF04_TOGGLE_PROBE") == "1"
+SUBDIV_FIXTURE = os.environ.get("BSE_SUBDIV_FIXTURE", "grid")
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -185,10 +186,25 @@ def prepare(area, region):
         finished(bpy.ops.object.mode_set(mode="OBJECT"), "object mode")
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
-    finished(bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=2),
-             "factory grid")
+    if SUBDIV_FIXTURE == "cube-mask":
+        finished(bpy.ops.mesh.primitive_cube_add(size=2), "factory irregular cube")
+    else:
+        require(SUBDIV_FIXTURE == "grid", "Unknown factory geometry")
+        finished(bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=2),
+                 "factory grid")
     ob = obj()
     ob.name = "PERF01_FACTORY"
+    if SUBDIV_FIXTURE == "cube-mask":
+        # Non-planar cage with extraordinary vertices, native UVs and
+        # deliberately nonuniform base-domain Mask and Face Sets.
+        ob.data.vertices[0].co.z += 0.125
+        mask = ob.data.attributes.new(".sculpt_mask", "FLOAT", "POINT")
+        for i, value in enumerate(mask.data):
+            value.value = (i % 5) * 0.125
+        facesets = ob.data.attributes.new(".sculpt_face_set", "INT", "FACE")
+        for i, value in enumerate(facesets.data):
+            value.value = 1 + i % 3
+        ob.data.update()
     m = ob.modifiers.new(name="PERF01 Multires", type="MULTIRES")
     for _ in range(LEVEL):
         finished(bpy.ops.object.multires_subdivide(modifier=m.name), "subdivide")
@@ -511,6 +527,15 @@ def subdiv_trial():
     require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == LAYERS,
             "Wrong Subdiv layout")
     REPORT["subdiv_cycles"] = []
+    REPORT["subdiv_fixture"] = SUBDIV_FIXTURE
+    if SUBDIV_FIXTURE == "cube-mask":
+        require(len(obj().data.vertices) == 8 and len(obj().data.polygons) == 6,
+                "Unexpected cube cage")
+        mask = obj().data.attributes.get(".sculpt_mask")
+        require(mask is not None and mask.domain == "POINT", "Missing base Mask")
+        values = [float(v.value) for v in mask.data]
+        require(len(set(values)) > 1, "Nonuniform base Mask not retained")
+        REPORT["base_mask_range"] = [min(values), max(values)]
     # Keep entry-only warm samples separate from the level-transition phase.
     for i in range(REPEATS):
         row = dict(index=i)
