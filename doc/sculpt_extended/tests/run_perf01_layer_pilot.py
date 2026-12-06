@@ -383,8 +383,12 @@ def main():
     write(out / "identity.json", identity)
     results = {}
 
-    def invoke(phase, route, count, input_file=None):
+    def invoke(phase, route, count, input_file=None, prepare_retry=0):
         name = route + "_" + phase
+        if prepare_retry:
+            if phase != "PREPARE":
+                raise RuntimeError("Only fixture preparation may be retried")
+            name += "_RETRY" + str(prepare_retry)
         d = out / name
         d.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith(
@@ -461,6 +465,8 @@ def main():
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
+        if prepare_retry:
+            flags["BSE_PERF01_PREPARE_RETRY"] = str(prepare_retry)
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
@@ -478,6 +484,13 @@ def main():
                                                timeout=args.timeout).returncode
             native_report = json.loads((d / "native.json").read_text(encoding="utf-8"))
             row["native_result"] = native_report["result"]
+            if phase == "PREPARE" and native_report["result"] == "FAIL":
+                row["native_error"] = native_report.get("error", "")
+                prepare_log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
+                row["transient_asset_prepare_failure"] = (
+                    row["exit"] == 1 and not fixture.exists() and
+                    "Warning: Asset loading is unfinished" in prepare_log and
+                    "RuntimeError: Draw: {'CANCELLED'}" in row["native_error"])
             row["peak_working_set_bytes"] = native_report.get("peak_working_set_bytes")
             row["result"] = ("COMPLETE_REVIEW_REQUIRED" if row["exit"] == 0 and
                              native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
@@ -579,6 +592,12 @@ def main():
         return row
 
     prep = invoke("PREPARE", "GLOBAL", 1)
+    # Retry only the identified asynchronous asset-startup failure, with a
+    # fresh process, distinct logs, no existing fixture and bounded attempts.
+    for attempt in (1, 2):
+        if not (prep.get("transient_asset_prepare_failure") and not fixture.exists()):
+            break
+        prep = invoke("PREPARE", "GLOBAL", 1, prepare_retry=attempt)
     if prep["result"] != "COMPLETE_REVIEW_REQUIRED" or not fixture.is_file():
         raise SystemExit("Fixture preparation failed: " + str(out))
     identity["fixture_sha256"] = sha(fixture)
