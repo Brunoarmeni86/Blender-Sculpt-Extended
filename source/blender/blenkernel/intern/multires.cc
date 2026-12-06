@@ -21,6 +21,7 @@
 #include "DNA_texture_types.h"
 
 #include "BLI_bitmap.h"
+#include "BLI_bit_span.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_listbase.h"
 #include "BLI_math_matrix.h"
@@ -1686,13 +1687,26 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     if (ccg->sculpt_dirty_position_sample_flags.size() == ccg->positions.size() &&
         ccg->grid_area > 0)
     {
+      /* XP01-B5a: exact same grid intervals as the existing clear. The
+       * bit-span primitive masks partial boundary words, and clears aligned
+       * interior words in bulk. Keep the legacy path for native A/B. */
+      static const bool xperf_word_clear = [] {
+        const char *value = std::getenv("BLENDER_MULTIRES_XPERF_WORD_CLEAR");
+        return value && value[0] == '1' && value[1] == '\0';
+      }();
+      MutableBitSpan sample_flags = ccg->sculpt_dirty_position_sample_flags;
       for (const int grid : ccg->sculpt_dirty_position_grids) {
         if (grid < 0 || grid >= ccg->grids_num) {
           continue;
         }
         const int64_t sample_base = int64_t(grid) * int64_t(ccg->grid_area);
-        for (int i = 0; i < ccg->grid_area; i++) {
-          ccg->sculpt_dirty_position_sample_flags[sample_base + i].reset();
+        if (xperf_word_clear) {
+          sample_flags.slice(IndexRange(sample_base, ccg->grid_area)).reset_all();
+        }
+        else {
+          for (int i = 0; i < ccg->grid_area; i++) {
+            ccg->sculpt_dirty_position_sample_flags[sample_base + i].reset();
+          }
         }
       }
     }
