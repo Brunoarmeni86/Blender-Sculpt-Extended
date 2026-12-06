@@ -105,9 +105,15 @@ def main():
     p.add_argument("--repeats", type=int, default=11, choices=range(2, 33))
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--candidate-ab", action="store_true")
+    p.add_argument("--reconstruction", action="store_true",
+                   help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.reconstruction and (args.level != 4 or args.grid != 17):
+        p.error("Numeric reconstruction currently restricted to L4/grid17")
+    if args.reconstruction:
+        from audit03_surface_compare import compare
     if args.candidate_ab and (args.level != 4 or args.grid != 17):
         p.error("Candidate A/B remains restricted to small L4 disposable fixture")
     source = Path(__file__).resolve().parents[3]
@@ -134,27 +140,35 @@ def main():
     write(out / "identity.json", identity)
     results = {}
 
-    def invoke(phase, route, count):
+    def invoke(phase, route, count, input_file=None):
         name = route + "_" + phase
         d = out / name
         d.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith(
             ("BLENDER_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_", "BSE_"))}
-        flags = dict(BSE_PERF01_OUT=str(d), BSE_PERF01_FIXTURE=str(fixture),
+        input_file = fixture if input_file is None else input_file
+        input_hash = sha(input_file) if phase != "PREPARE" else None
+        flags = dict(BSE_PERF01_OUT=str(d), BSE_PERF01_FIXTURE=str(input_file),
                      BSE_PERF01_PHASE=phase, BSE_PERF01_LEVEL=str(args.level),
                      BSE_PERF01_GRID=str(args.grid), BSE_PERF01_REPEATS=str(count),
                      BSE_PERF01_SIZE=str(args.size), BSE_PERF01_BINARY_COMMIT=args.binary_commit,
                      BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0" if route == "GLOBAL" else "1",
                      BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0" if route == "GLOBAL" else "1",
                      BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="1" if route == "REJECT" else "0",
-                     BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0")
+                     BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0",
+                     BSE_PERF01_RECONSTRUCTION="1" if args.reconstruction else "0",
+                     BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
+        if phase == "REOPEN":
+            flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
+                         BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
+                         BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0")
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
         if phase != "PREPARE":
             if sha(fixture) != identity["fixture_sha256"]:
                 raise RuntimeError("Input fixture modified")
-            command.append(str(fixture))
+            command.append(str(input_file))
         command += ["--python-exit-code", "1", "--python", str(native)]
         row = dict(result="INCOMPLETE")
         try:
@@ -174,7 +188,8 @@ def main():
             if phase == "TIMING":
                 row["timing"] = timing_summary(native_report["steps"])
                 row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
-            if phase != "PREPARE" and sha(fixture) != identity["fixture_sha256"]:
+            if phase != "PREPARE" and (sha(fixture) != identity["fixture_sha256"] or
+                                       sha(input_file) != input_hash):
                 raise RuntimeError("Input fixture modified")
         except Exception as exc:
             row.update(result="FAIL", error=str(exc))
@@ -191,10 +206,39 @@ def main():
     routes = ("GLOBAL", "STAGED", "REJECT") if args.candidate_ab else ("GLOBAL",)
     for route in routes:
         checked = invoke("CHECK", route, 3)
+        if args.reconstruction and checked["result"] == "COMPLETE_REVIEW_REQUIRED":
+            invoke("REOPEN", route, 1, out / (route + "_CHECK") / "published.blend")
         if (checked["result"] == "COMPLETE_REVIEW_REQUIRED" and
             checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
             and route != "REJECT"):
             invoke("TIMING", route, args.repeats)
+    if args.reconstruction:
+        comparisons = {}
+        def measure(name, a, b):
+            try:
+                comparisons[name] = dict(status="MEASURED", **compare(a, b))
+            except Exception as exc:
+                comparisons[name] = dict(status="NOT_AVAILABLE", error=str(exc))
+        for route in routes:
+            d = out / (route + "_CHECK")
+            reopened = out / (route + "_REOPEN")
+            for i in range(3):
+                measure(route + "_commit_" + str(i), d / ("EDITED_" + str(i) + ".mrgeo"),
+                        d / ("AFTER_" + str(i) + ".mrgeo"))
+            measure(route + "_save", d / "BEFORE_SAVE.mrgeo", d / "AFTER_SAVE.mrgeo")
+            measure(route + "_reopen", d / "AFTER_SAVE.mrgeo", reopened / "REOPEN.mrgeo")
+            measure(route + "_roundtrip", d / "BEFORE_SAVE.mrgeo", reopened / "REOPEN.mrgeo")
+            if route != "GLOBAL":
+                control = out / "GLOBAL_CHECK"
+                measure(route + "_initial_vs_global", control / "INITIAL.mrgeo", d / "INITIAL.mrgeo")
+                for i in range(3):
+                    measure(route + "_input_vs_global_" + str(i),
+                            control / ("EDITED_" + str(i) + ".mrgeo"),
+                            d / ("EDITED_" + str(i) + ".mrgeo"))
+                measure(route + "_reopened_vs_global", out / "GLOBAL_REOPEN" / "REOPEN.mrgeo",
+                        reopened / "REOPEN.mrgeo")
+        write(out / "reconstruction.json", dict(comparisons=comparisons,
+              result="REVIEW_REQUIRED", production_authority=False))
     print("PERF01 REPORT:", out, flush=True)
     print("Pilot only; inspect route evidence and correctness before comparing timings.", flush=True)
     complete = all(results.get(route + "_CHECK", {}).get("result")
@@ -203,6 +247,10 @@ def main():
                    == "OBSERVED_REVIEW_REQUIRED" and
                    (route == "REJECT" or results.get(route + "_TIMING", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED") for route in routes)
+    if args.reconstruction:
+        complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
+                    == "COMPLETE_REVIEW_REQUIRED" for route in routes) and all(
+                    row["status"] == "MEASURED" for row in comparisons.values())
     if not complete:
         raise SystemExit(2)
 
