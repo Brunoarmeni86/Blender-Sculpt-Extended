@@ -2022,6 +2022,55 @@ static void subdiv_ccg_average_inner_face_normals(SubdivCCG &subdiv_ccg,
   }
 }
 
+/* S06-A: two alternating rows of quad normals, with the original
+ * normal_quad_v3 input order and vertex accumulation order. Each grid
+ * is still processed before its enclosing face is stitched. */
+static void subdiv_ccg_normals_two_rows_s06(SubdivCCG &ccg,
+                                           MutableSpan<float3> rows,
+                                           const int corner)
+{
+  const int side = ccg.grid_size;
+  const int width = side - 1;
+  const Span<float3> p = ccg.positions.as_span().slice(grid_range(ccg.grid_area, corner));
+  MutableSpan<float3> n = ccg.normals.as_mutable_span().slice(grid_range(ccg.grid_area, corner));
+  for (int y = 0; y < side; ++y) {
+    MutableSpan<float3> current = rows.slice((y & 1) * width, width);
+    const Span<float3> previous = rows.slice(((y + 1) & 1) * width, width);
+    if (y < width) {
+      for (int x = 0; x < width; ++x) {
+        normal_quad_v3(current[x],
+                       p[CCG_grid_xy_to_index(side, x, y + 1)],
+                       p[CCG_grid_xy_to_index(side, x + 1, y + 1)],
+                       p[CCG_grid_xy_to_index(side, x + 1, y)],
+                       p[CCG_grid_xy_to_index(side, x, y)]);
+      }
+    }
+    for (int x = 0; x < side; ++x) {
+      float acc[3] = {0.0f, 0.0f, 0.0f};
+      int count = 0;
+      if (x < width && y < width) {
+        add_v3_v3(acc, current[x]);
+        ++count;
+      }
+      if (x >= 1) {
+        if (y < width) {
+          add_v3_v3(acc, current[x - 1]);
+          ++count;
+        }
+        if (y >= 1) {
+          add_v3_v3(acc, previous[x - 1]);
+          ++count;
+        }
+      }
+      if (y >= 1 && x < width) {
+        add_v3_v3(acc, previous[x]);
+        ++count;
+      }
+      mul_v3_v3fl(n[CCG_grid_xy_to_index(side, x, y)], acc, 1.0f / count);
+    }
+  }
+}
+
 /* Recalculate normals which corresponds to non-boundaries elements of grids. */
 static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
                                                   const IndexMask &face_mask,
@@ -2031,13 +2080,24 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
   const int grid_size_1 = subdiv_ccg.grid_size - 1;
+  const char *row_env = std::getenv("BLENDER_SUBDIV_NORMAL_ROWS_S06");
+  const bool two_rows = row_env && row_env[0] == '1' && row_env[1] == '\0' &&
+                        grid_size_1 >= 2;
+  const int64_t scratch_elements = two_rows ? 2LL * grid_size_1 :
+                                               int64_t(grid_size_1) * grid_size_1;
   threading::EnumerableThreadSpecific<Array<float3>> face_normals_tls(
-      [&]() { return Array<float3>(grid_size_1 * grid_size_1); });
+      [&]() { return Array<float3>(scratch_elements); });
+  if (two_rows) {
+    bke::sculpt_cold_v01::event("CCG_NORMAL_ROWS_S06",
+                              "side=%d scratch_elements=%lld legacy_elements=%lld",
+                              subdiv_ccg.grid_size, static_cast<long long>(scratch_elements),
+                              static_cast<long long>(int64_t(grid_size_1) * grid_size_1));
+  }
 
   const OffsetIndices<int> faces = subdiv_ccg.faces;
   const char *normal_env = std::getenv("BLENDER_SUBDIV_NORMAL_GRAIN_S08");
   const int threads = std::max(1, BLI_system_thread_count());
-  const int64_t scratch_per_worker = int64_t(grid_size_1) * grid_size_1 * sizeof(float3);
+  const int64_t scratch_per_worker = scratch_elements * sizeof(float3);
   /* Finer tasks may activate more TLS scratch buffers. Limit the new
    * scheduling path at extreme levels; the legacy path remains unchanged. */
   const bool adaptive = normal_env && normal_env[0] == '1' && normal_env[1] == '\0' &&
@@ -2064,8 +2124,13 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
         for (const int face_index : segment) {
           const IndexRange face = faces[face_index];
           for (const int grid_index : face) {
-            subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid_index);
-            subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
+            if (two_rows) {
+              subdiv_ccg_normals_two_rows_s06(subdiv_ccg, face_normals, grid_index);
+            }
+            else {
+              subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid_index);
+              subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
+            }
           }
           subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face, writes, update_masks);
         }
