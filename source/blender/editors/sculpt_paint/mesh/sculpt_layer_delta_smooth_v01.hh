@@ -375,6 +375,7 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports, const
    * consecutive strokes, without publishing a full-resolution reshape here.
    * Keep dirty flags and the change journal intact for normal commit/Undo. */
   if (!coarse_reference && pending) {
+    bke::sculpt_cold_v01::Scope profile("smooth.pending_commit", &object);
     bool preserved = false;
     if (!bke::multires_layers::commit(object, &preserved)) {
       BKE_report(reports, RPT_ERROR, "Cannot commit pending sculpt before Delta Smooth");
@@ -384,6 +385,7 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports, const
       BKE_report(reports, RPT_ERROR, "Delta Smooth surface changed while committing pending sculpt");
       return false;
     }
+    profile.mark(preserved ? "commit_retained_ccg" : "commit_requires_refresh");
     if (pending && !preserved) {
       /* Lower-level edits use native detail-preserving reshape at Commit. Reattach
        * its newly stored layer data and refresh the current CCG before capturing
@@ -395,6 +397,7 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports, const
         BKE_report(reports, RPT_ERROR, "Cannot refresh Multires after sculpt Commit");
         return false;
       }
+      profile.mark("refresh_ccg");
     }
   }
   layer = bke::multires_layers::active(*mmd);
