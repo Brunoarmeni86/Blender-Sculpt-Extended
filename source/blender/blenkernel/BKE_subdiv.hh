@@ -189,6 +189,7 @@ struct LimitSampleS08 {
 struct LimitSampleCacheS08 {
   Array<float3> cage;
   Array<int> corner_verts, face_offsets;
+  const void *prepared_identity = nullptr; /* Identity only, never dereferenced. */
   int side = 0, grids = 0, total_grids = 0;
   Array<LimitSampleS08> samples;
 };
