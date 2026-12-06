@@ -1556,7 +1556,36 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
   }
   read(*reference, observed);
   if (!equal(baseline, observed)) { return report("INDEPENDENT_PARITY"); }
+  /* Separate lifetime proof, using the independent disposable descriptor.
+   * Neither the original CCG nor its borrowed siblings change ownership. */
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> retained(
+      retain_cpu_topology_s02(*reference), bke::subdiv::free);
+  if (!retained || retained->evaluator || retained->displacement_evaluator ||
+      !retained->shared_cpu_topology_s02) {
+    return report("RETAIN_FAILURE");
+  }
+  const auto *retained_refiner = reference->topology_refiner;
+  const auto *retained_assets = reference->evaluator->prepared_assets.get();
   reference.reset();
+  Settings mismatch = original.settings;
+  mismatch.is_simple = !mismatch.is_simple;
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> rejected(
+      new_from_retained_cpu_topology_s02(*retained, mismatch, mesh), bke::subdiv::free);
+  if (rejected) { return report("SETTINGS_REJECTION_FAILURE"); }
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> recreated(
+      new_from_retained_cpu_topology_s02(*retained, original.settings, mesh),
+      bke::subdiv::free);
+  if (!recreated || recreated->topology_refiner != retained_refiner ||
+      recreated->evaluator || recreated->displacement_evaluator ||
+      !eval_begin_from_mesh(recreated.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU) ||
+      recreated->evaluator->prepared_assets.get() != retained_assets) {
+    return report("RECREATE_FAILURE");
+  }
+  retained.reset();
+  read(*recreated, observed);
+  if (!equal(baseline, observed)) { return report("RETAINED_PARITY"); }
+  recreated.reset();
+  std::printf("[SUBDIV_S02B_LIFETIME] result=PASS\n");
   Array<float3> shifted(mesh.vert_positions());
   for (float3 &p : shifted) { p.x += 0.125f; }
   if (!eval_refine_from_mesh(&candidate, &mesh, shifted.as_span())) {
