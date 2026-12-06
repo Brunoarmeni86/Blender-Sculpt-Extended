@@ -22,11 +22,18 @@ def check_cache(obj):
     copy = obj.split("static void copy_ccg_data(", 1)[1].split("static bool object_update_from_subsurf_ccg", 1)[0]
     require_order(copy, "if (mesh_dst == mesh_src)", "return;", "CustomData_free_layer(")
     flush = obj.split("static bool object_update_from_subsurf_ccg(", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
+    layout = obj.split("static bool ccg_copy_layout_matches(",1)[1].split(
+        "static bool ccg_cache_sync_probe_enabled",1)[0]
+    for field in ("verts_num","edges_num","corners_num","faces_num","faces()",
+                  "corner_verts()","corner_edges()","edges()"):
+        assert field in layout, field
     require_order(flush, "md_eval.persistent_uid == md.persistent_uid",
-                  "if (mmd_eval && multires_flush_sculpt_updates(object_orig))",
+                  "if (mmd_eval)", "mmd_eval = nullptr;",
+                  "const bool mesh_admitted", "ccg_copy_layout_matches(*mesh_cow, *mesh_orig)",
+                  "if (mmd_eval && mesh_admitted && multires_flush_sculpt_updates(object_orig))",
                   "bke::multires_layers::copy(*mmd_eval, mmd)")
-    require_order(flush, "if (!mesh_orig || !data_orig", "return false;", "mesh_cow->corners_num != mesh_orig->corners_num",
-                  "mesh_cow->faces_num != mesh_orig->faces_num", "mesh_cow->corner_verts().begin()",
+    require_order(flush, "if (!mesh_orig || !data_orig", "return false;",
+                  "if (!ccg_copy_layout_matches(*mesh_cow, *mesh_orig))",
                   "return false;", "multires_flush_mask_updates(", "if (!multiresModifier_reshapeFromCCG(",
                   'report_refusal("Multires cache reshape failed")', "return false;",
                   "copy_ccg_data(mesh_cow, mesh_orig, CD_MDISPS)", "subdiv_ccg->dirty.coords = false")
