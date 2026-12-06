@@ -21,6 +21,8 @@ BASE = os.environ.get("BSE_PERF01_BASE") == "1"
 LAYERS = 0 if BASE else int(os.environ.get("BSE_PERF03_LAYERS", "1"))
 BRUSH = os.environ.get("BSE_PERF03_BRUSH", "Draw")
 LIFECYCLE = os.environ.get("BSE_PERF03_LIFECYCLE") == "1"
+ISOLATION = os.environ.get("BSE_PERF04_ISOLATION", "default")
+TOGGLE_PROBE = os.environ.get("BSE_PERF04_TOGGLE_PROBE") == "1"
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -235,6 +237,54 @@ def prepare(area, region):
     require(FIXTURE.is_file() and FIXTURE.stat().st_size > 0, "Fixture save missing")
 
 
+def isolation_probe():
+    """Opt-in diagnostic: setter vs synchronous dependency update.
+    This is not a measurement of UI event-loop or GPU redraw latency."""
+    if BASE or (ISOLATION == "default" and not TOGGLE_PROBE):
+        return
+    require(ISOLATION in ("default", "on", "off"), "Invalid isolation setting")
+    owner = obj() if BRUSH == "Smooth" else bpy.context.tool_settings.sculpt.brush
+    prop = ("sculpt_smooth_preserve_other_layers" if BRUSH == "Smooth"
+            else "sculpt_preserve_other_layers")
+    require(owner is not None and hasattr(owner, prop), "Isolation property unavailable")
+    original = bool(getattr(owner, prop))
+    target = original if ISOLATION == "default" else ISOLATION == "on"
+    probe = dict(property=prop, original=original, target=target, transitions=[],
+                 scope="RNA setter and synchronous view_layer.update; excludes UI/redraw")
+    REPORT["isolation"] = probe
+    if TOGGLE_PROBE and PHASE == "CHECK":
+        before = channels("toggle_before")
+        for i, value in enumerate((not original, original, not original, original)):
+            setter_ms = timed(lambda: setattr(owner, prop, value), "toggle setter")
+            update_ms = timed(bpy.context.view_layer.update, "toggle dependency update")
+            require(bool(getattr(owner, prop)) == value, "Isolation toggle rejected")
+            after = channels("toggle_after_" + str(i))
+            changed = [key for key in before if before[key] != after[key]]
+            probe["transitions"].append(dict(value=value, setter_ms=setter_ms,
+                                               update_ms=update_ms, changed_channels=changed))
+            dump()
+        # Even if the property update unexpectedly changes payloads, keep
+        # the evidence and refuse to interpret later strokes as equivalent.
+        require(not any(row["changed_channels"] for row in probe["transitions"]),
+                "Isolation toggle changed captured channels")
+        before_commit = channels("noop_commit_before")
+        probe["prestroke_commit_ms"] = timed(
+            lambda: bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"), "prestroke commit")
+        probe["prestroke_update_ms"] = timed(bpy.context.view_layer.update, "prestroke update")
+        after_commit = channels("noop_commit_after")
+        probe["prestroke_commit_changed_channels"] = [
+            key for key in before_commit if before_commit[key] != after_commit[key]]
+        dump()
+        require(not probe["prestroke_commit_changed_channels"],
+                "Prestroke commit changed captured channels")
+    if bool(getattr(owner, prop)) != target:
+        setattr(owner, prop, target)
+        bpy.context.view_layer.update()
+    require(bool(getattr(owner, prop)) == target, "Requested isolation mode rejected")
+    probe["effective"] = bool(getattr(owner, prop))
+    dump()
+
+
 def run_trial(area, region):
     require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong input fixture")
     require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and not obj().data.shape_keys,
@@ -262,6 +312,7 @@ def run_trial(area, region):
              "clear mask")
     finished(bpy.ops.ed.undo_push(message="PERF01 baseline"), "baseline Undo")
     bpy.context.view_layer.update()
+    isolation_probe()
     initial = channels("initial")
     REPORT["initial"] = initial
     if PHASE == "CHECK":
