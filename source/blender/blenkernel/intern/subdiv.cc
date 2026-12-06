@@ -233,7 +233,97 @@ Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *m
   return update_from_converter(subdiv, settings, &converter);
 }
 
+/* S02-B: only CPU descriptors participate. The holder pins immutable
+ * prepared assets but never owns the numeric evaluator or the CCG. */
+#ifdef WITH_OPENSUBDIV
+struct SharedCpuTopologyS02 {
+  std::unique_ptr<opensubdiv::TopologyRefinerImpl> refiner;
+  std::shared_ptr<const opensubdiv::PreparedEvaluatorAssetsS02> prepared;
+};
+
+static Subdiv *cpu_topology_only_descriptor_s02(const Subdiv &source)
+{
+  Subdiv *result = MEM_new<Subdiv>(__func__);
+  result->settings = source.settings;
+  result->topology_refiner = source.topology_refiner;
+  result->evaluator = nullptr;
+  result->displacement_evaluator = nullptr;
+  result->shared_cpu_topology_s02 = source.shared_cpu_topology_s02;
+  stats_init(&result->stats);
+  return result;
+}
+#endif
+
+Subdiv *retain_cpu_topology_s02(Subdiv &source)
+{
+#ifdef WITH_OPENSUBDIV
+  if (!source.topology_refiner || !source.evaluator ||
+      source.evaluator->type != OPENSUBDIV_EVALUATOR_CPU ||
+      !source.evaluator->prepared_assets) {
+    return nullptr;
+  }
+  const auto &far = *source.topology_refiner->topology_refiner;
+  /* Narrow experimental admission. Bounds on topology counts are not a
+   * byte-accurate memory cap; prepared stencil payload is separately capped. */
+  if (far.GetNumLevels() <= 1 || far.GetLevel(0).GetNumFaces() > 4096 ||
+      far.GetNumVerticesTotal() > 65536 || far.GetNumFVarChannels() > 4) {
+    return nullptr;
+  }
+  if (!source.shared_cpu_topology_s02) {
+    /* Allocate the control block before adopting the raw owning pointer.
+     * If allocation fails the original descriptor remains unchanged. */
+    auto owner = std::make_shared<SharedCpuTopologyS02>();
+    owner->prepared = source.evaluator->prepared_assets;
+    owner->refiner.reset(source.topology_refiner);
+    source.shared_cpu_topology_s02 = std::move(owner);
+  }
+  if (source.shared_cpu_topology_s02->refiner.get() != source.topology_refiner ||
+      source.shared_cpu_topology_s02->prepared != source.evaluator->prepared_assets) {
+    return nullptr;
+  }
+  return cpu_topology_only_descriptor_s02(source);
+#else
+  UNUSED_VARS(source);
+  return nullptr;
+#endif
+}
+
+Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,
+                                          const Settings &settings,
+                                          const Mesh &mesh)
+{
+#ifdef WITH_OPENSUBDIV
+  if (!retained.shared_cpu_topology_s02 || retained.evaluator ||
+      retained.displacement_evaluator ||
+      retained.shared_cpu_topology_s02->refiner.get() != retained.topology_refiner ||
+      !retained.shared_cpu_topology_s02->prepared ||
+      !topology_matches_mesh(retained, settings, mesh)) {
+    return nullptr;
+  }
+  return cpu_topology_only_descriptor_s02(retained);
+#else
+  UNUSED_VARS(retained, settings, mesh);
+  return nullptr;
+#endif
+}
+
 /* Memory release. */
+
+void release_topology(Subdiv &subdiv)
+{
+#ifdef WITH_OPENSUBDIV
+  if (subdiv.shared_cpu_topology_s02) {
+    BLI_assert(subdiv.shared_cpu_topology_s02->refiner.get() == subdiv.topology_refiner);
+    subdiv.shared_cpu_topology_s02.reset();
+  }
+  else {
+    delete subdiv.topology_refiner;
+  }
+  subdiv.topology_refiner = nullptr;
+#else
+  UNUSED_VARS(subdiv);
+#endif
+}
 
 void free(Subdiv *subdiv)
 {
@@ -253,7 +343,7 @@ void free(Subdiv *subdiv)
     }
     delete subdiv->evaluator;
   }
-  delete subdiv->topology_refiner;
+  release_topology(*subdiv);
   displacement_detach(subdiv);
   MEM_delete(subdiv);
 #else
