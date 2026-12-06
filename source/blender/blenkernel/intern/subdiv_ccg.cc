@@ -35,6 +35,7 @@
 #include "BLI_vector_set.hh"
 
 #include "BKE_ccg.hh"
+#include "BKE_attribute.hh"
 #include "BKE_mesh.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_subdiv.hh"
@@ -1755,6 +1756,27 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> rejected(
       new_from_retained_cpu_topology_s02(*retained, mismatch, mesh), bke::subdiv::free);
   if (rejected) { return report("SETTINGS_REJECTION_FAILURE"); }
+  /* Modify only a disposable cage; the retained refiner must reject new
+   * face-varying topology and crease tags even when counts are unchanged. */
+  const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
+  std::unique_ptr<Mesh, decltype(free_mesh)> changed(BKE_mesh_copy_for_eval(mesh), free_mesh);
+  auto uv = changed->attributes_for_write().lookup_or_add_for_write_span<float2>(
+      "S02B_probe_extra_uv", bke::AttrDomain::Corner);
+  if (!uv || uv.span.is_empty()) { return report("UV_PROBE_SETUP"); }
+  uv.span.fill(float2(0.125f, 0.25f));
+  uv.finish();
+  rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
+  if (rejected) { return report("UV_REJECTION_FAILURE"); }
+  changed.reset(BKE_mesh_copy_for_eval(mesh));
+  auto crease = changed->attributes_for_write().lookup_or_add_for_write_span<float>(
+      "crease_edge", bke::AttrDomain::Edge);
+  if (!crease || crease.span.is_empty()) { return report("CREASE_PROBE_SETUP"); }
+  crease.span.fill(0.375f);
+  crease.finish();
+  rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
+  if (rejected) { return report("CREASE_REJECTION_FAILURE"); }
+  changed.reset();
+  std::printf("[SUBDIV_S02B_INVALIDATION] result=PASS\n");
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> recreated(
       new_from_retained_cpu_topology_s02(*retained, original.settings, mesh),
       bke::subdiv::free);
@@ -2005,8 +2027,12 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
 
   const OffsetIndices<int> faces = subdiv_ccg.faces;
   const char *normal_env = std::getenv("BLENDER_SUBDIV_NORMAL_GRAIN_S08");
-  const bool adaptive = normal_env && normal_env[0] == '1' && normal_env[1] == '\0';
   const int threads = std::max(1, BLI_system_thread_count());
+  const int64_t scratch_per_worker = int64_t(grid_size_1) * grid_size_1 * sizeof(float3);
+  /* Finer tasks may activate more TLS scratch buffers. Limit the new
+   * scheduling path at extreme levels; the legacy path remains unchanged. */
+  const bool adaptive = normal_env && normal_env[0] == '1' && normal_env[1] == '\0' &&
+                        scratch_per_worker <= (16 * 1024 * 1024) / threads;
   /* A face mask may be regional. Estimate its workload using the global
    * average corners per face without enumerating the mask again.
    * Each task still owns whole faces; no change to within-face arithmetic
