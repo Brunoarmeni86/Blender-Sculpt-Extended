@@ -68,6 +68,7 @@
 #include "DNA_action_types.h"
 #include "BLI_math_matrix.hh"
 
+#include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_query.hh"
 
 #include "RE_texture.h"
