@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "BKE_subdiv.hh"
+#include "BKE_sculpt_cold_start_profile.hh"
 #include "BLI_assert.h"
 
 #include "DNA_mesh_types.h"
@@ -157,27 +158,39 @@ Subdiv *update_from_converter(Subdiv *subdiv,
                               OpenSubdiv_Converter *converter)
 {
 #ifdef WITH_OPENSUBDIV
+  sculpt_cold_v01::Scope profile("subdiv.descriptor_update", subdiv);
   /* Check if the existing descriptor can be re-used. */
+  const char *reason = "NO_DESCRIPTOR";
   bool can_reuse_subdiv = true;
   if (subdiv != nullptr && subdiv->topology_refiner != nullptr) {
     if (!settings_equal(&subdiv->settings, settings)) {
+      reason = "SETTINGS_CHANGED";
       can_reuse_subdiv = false;
     }
     else {
       stats_begin(&subdiv->stats, SUBDIV_STATS_TOPOLOGY_COMPARE);
       can_reuse_subdiv = subdiv->topology_refiner->isEqualToConverter(converter);
       stats_end(&subdiv->stats, SUBDIV_STATS_TOPOLOGY_COMPARE);
+      reason = can_reuse_subdiv ? "TOPOLOGY_MATCH" : "TOPOLOGY_CHANGED";
+      profile.mark("topology_compare");
     }
   }
   else {
     can_reuse_subdiv = false;
   }
   if (can_reuse_subdiv) {
+    sculpt_cold_v01::event("SUBDIV_DESCRIPTOR_DECISION", "route=REUSE reason=%s descriptor=%p",
+                          reason, static_cast<void *>(subdiv));
     return subdiv;
   }
   /* Prepare the replacement before releasing the cached descriptor.
    * If allocation throws, its caller still owns the original Subdiv. */
   Subdiv *replacement = new_from_converter(settings, converter);
+  profile.mark("create_replacement");
+  sculpt_cold_v01::event("SUBDIV_DESCRIPTOR_DECISION",
+                        "route=%s reason=%s old=%p new=%p",
+                        replacement ? "CREATE" : "FAILED", reason,
+                        static_cast<void *>(subdiv), static_cast<void *>(replacement));
   if (subdiv != nullptr) {
     free(subdiv);
   }
@@ -210,8 +223,10 @@ bool topology_matches_mesh(const Subdiv &subdiv, const Settings &settings, const
 
 Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *mesh)
 {
+  sculpt_cold_v01::Scope profile("subdiv.converter_update", mesh);
   OpenSubdiv_Converter converter;
   converter_init_for_mesh(&converter, settings, mesh);
+  profile.mark("converter_init");
   const auto release_converter = [](OpenSubdiv_Converter *value) { converter_free(value); };
   std::unique_ptr<OpenSubdiv_Converter, decltype(release_converter)> owner(
       &converter, release_converter);
