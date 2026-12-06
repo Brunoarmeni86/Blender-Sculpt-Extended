@@ -55,3 +55,12 @@ Use disposable factory and representative project copies; pin source, binary and
 
 ## Immediate execution order
 A10.19 and A10.20 first (independent preparation but coordinated owner contract); A10.21 after recipe inventory; A10.22 and A10.23 after revision/lifetime authority proven; A10.24 progressively at each native checkpoint. Prioritize a correct, usable build over speculative new subsystems. Do not enable all experiments together or treat one passing uniform fixture as release certification.
+
+## A10.19–A10.20 first implementation increment
+- 3e346c5d87b28214b3bfae7a6513815ada612d64: fixture-gated early-global selection at the actual RNA admission point, before shape_key_fast_update; normal global flush/rebuild and canonical tags remain. Existing deferred ticket can be submitted on this experimental global route.
+- 86203004c673910b9b2cfa7b4f24a9c1667925cc and a9e1766b81968affc89090027dc7b3b884b5a995: exact-level successful original-owner Mask brush publication sync experiment. Main-thread, single-user, original local IDs, no mixed pending coordinates/visibility; tag after dirty bookkeeping. No generic worker/scratch writer tag.
+- 1f494a5d6757584bd7a33cb0ce9c03aedb86e0ac: --mask-publish-sync --owner-sync-ab extends the six-route matrix with ALL_VERIFY_OWNER_SYNC, ALL_VERIFY_EARLY_GLOBAL_DEFERRED_SYNC and ALL_VERIFY_EARLY_GLOBAL_OWNER_SYNC. Reopen disables new flags. Explicit owner and early-global exercise evidence, local/prepared build counts, parity and timings. Binary floor a9e1766b81968affc89090027dc7b3b884b5a995.
+- 7efeb5942a8330e727c821cf0a53a63078ff3871: retained-level Mask Undo refuses before swaps when existing grid is finer than the saved snapshot. Prevents irreversible downgrade; this is a conservative refusal, not full support of per-grid snapshot levels. Capture still uses uniform retained geometry level. Full staged reversible exchange and status propagation remain required.
+- Source tests added in 3bf60db79a49ec2e7cfb8715f5750a463e0e4210 and 085da02897f25d3135508128ba1df0f925f776a3.
+
+Both experimental switches default off. No proof of complete writer coverage, consumed revision acknowledgement, dependency closure or cache retention. Owner-sync immediate tag cost must be measured on actual strokes; early-global is an A/B route, not a measured improvement. Native compile/reopen and new route exercise remain pending. A10.21–24 not yet implemented.
