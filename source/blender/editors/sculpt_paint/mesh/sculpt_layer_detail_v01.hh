@@ -109,14 +109,14 @@ inline bool begin(Object &object, const Brush &brush, ReportList *reports,
       reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers: invalid L0 payload extent");
       return false;
     }
-    if (layer.base_deltas) {
+    /* This scan only guards preceding modifiers. When Multires is first,
+     * no result of the scan can affect admission. Directory extents above
+     * and protected L0 numeric evaluation below remain unchanged. */
+    if (layer.base_deltas && mmd->modifier.prev != nullptr) {
       for (int i=0; i<layer.base_verts_num; i++) {
         if (!is_zero_v3(layer.base_deltas[i])) {
-          if (mmd->modifier.prev != nullptr) {
-            reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers with L0 edits requires Multires first in the modifier stack");
-            return false;
-          }
-          break;
+          reset(); BKE_report(reports, RPT_ERROR, "Preserve Other Layers with L0 edits requires Multires first in the modifier stack");
+          return false;
         }
       }
     }
