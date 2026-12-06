@@ -52,7 +52,8 @@ def analyze_route(root, route, snapshots, grid_compare):
         return r
     ca, cb = report(a), report(b)
     require(ca["build_hash"] == cb["build_hash"], "Replay binary mismatch")
-    require(Path(ca["fixture"]) == Path(cb["fixture"]) == check / "published.blend",
+    require(Path(ca["fixture"]).resolve() == Path(cb["fixture"]).resolve() ==
+            (check / "published.blend").resolve(),
             "Reopen source mismatch")
     rep = compare(a / "REOPEN.mrgeo", b / "REOPEN.mrgeo")
     fine = compare(check / "LIFECYCLE_FINE.mrgeo", a / "REOPEN.mrgeo")
@@ -70,7 +71,23 @@ def analyze_route(root, route, snapshots, grid_compare):
     # Net cumulative edited support is not the certified dirty/seam footprint.
     # Do not equate spatial overlap with correctness or waive existing failures.
     repeat_exact = rep["exact_geometry"] and rep["exact_protection"] and same_channels
-    return dict(result="REPEATABLE_CANONICAL" if repeat_exact else "REPLAY_MISMATCH",
+    def equal_payload(row):
+        return row.get("result") == "MEASURED" and not row["logical_changed"] and not row["exact_changed"]
+    repeat_payload = equal_payload(grids["repeat"])
+    fine_payload = equal_payload(grids["fine"])
+    saved_payload = equal_payload(grids["saved"])
+    if not repeat_exact or not repeat_payload:
+        status = "REPLAY_MISMATCH_OR_INCOMPLETE"
+    elif not fine_payload or not saved_payload:
+        status = "PERSISTENT_PAYLOAD_MISMATCH_OR_INCOMPLETE"
+    elif not fine["exact_geometry"] or not fine["exact_protection"]:
+        status = "FINE_RECONSTRUCTION_MISMATCH"
+    else:
+        status = "REPEATABLE_CANONICAL"
+    return dict(result=status,
                 published_sha256=file_sha256(check / "published.blend"),
                 canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
-                grids=grids, support=support, diagnostic_only=True, production_authority=False)
+                grids=grids, support=support,
+                repeat_payload_exact=repeat_payload, fine_payload_exact=fine_payload,
+                saved_payload_exact=saved_payload,
+                diagnostic_only=True, production_authority=False)
