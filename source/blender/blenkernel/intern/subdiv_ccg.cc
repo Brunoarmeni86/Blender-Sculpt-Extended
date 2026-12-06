@@ -1767,16 +1767,23 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
   uv.finish();
   rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
   if (rejected) { return report("UV_REJECTION_FAILURE"); }
-  changed.reset(BKE_mesh_copy_for_eval(mesh));
-  auto crease = changed->attributes_for_write().lookup_or_add_for_write_span<float>(
-      "crease_edge", bke::AttrDomain::Edge);
-  if (!crease || crease.span.is_empty()) { return report("CREASE_PROBE_SETUP"); }
-  crease.span.fill(0.375f);
-  crease.finish();
-  rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
-  if (rejected) { return report("CREASE_REJECTION_FAILURE"); }
+  Settings crease_toggle = original.settings;
+  crease_toggle.use_creases = !crease_toggle.use_creases;
+  rejected.reset(new_from_retained_cpu_topology_s02(*retained, crease_toggle, mesh));
+  if (rejected) { return report("CREASE_SETTINGS_REJECTION_FAILURE"); }
+  if (original.settings.use_creases) {
+    changed.reset(BKE_mesh_copy_for_eval(mesh));
+    auto crease = changed->attributes_for_write().lookup_or_add_for_write_span<float>(
+        "crease_edge", bke::AttrDomain::Edge);
+    if (!crease || crease.span.is_empty()) { return report("CREASE_PROBE_SETUP"); }
+    crease.span.fill(0.375f);
+    crease.finish();
+    rejected.reset(new_from_retained_cpu_topology_s02(*retained, original.settings, *changed));
+    if (rejected) { return report("CREASE_REJECTION_FAILURE"); }
+  }
   changed.reset();
-  std::printf("[SUBDIV_S02B_INVALIDATION] result=PASS\n");
+  std::printf("[SUBDIV_S02B_INVALIDATION] result=PASS crease_payload=%d\n",
+              int(original.settings.use_creases));
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> recreated(
       new_from_retained_cpu_topology_s02(*retained, original.settings, mesh),
       bke::subdiv::free);
