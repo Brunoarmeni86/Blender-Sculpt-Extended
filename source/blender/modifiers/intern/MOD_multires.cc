@@ -819,7 +819,15 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   Mesh *cage_copy = nullptr;
   bool use_base_deltas = false;
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    use_base_deltas |= layer.base_deltas && (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE);
+    /* Match base_deltas_apply's admission exactly. A visible layer with
+     * ineffective strength does not require a private evaluated cage.
+     * Keep malformed effective descriptors in the validation path instead
+     * of silently treating them as absent. */
+    if ((layer.base_deltas || layer.base_verts_num != 0) &&
+        bke::multires_layers::is_effective(layer)) {
+      use_base_deltas = true;
+      break;
+    }
   }
   if (use_base_deltas && !((ctx->object->mode & OB_MODE_SCULPT) &&
                           (mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh))) {
