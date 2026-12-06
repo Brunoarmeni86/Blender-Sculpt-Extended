@@ -8,6 +8,7 @@ param(
     [switch]$IsolationMatrix,
     [switch]$PackedUndoMatrix,
     [switch]$StrengthSmoothMatrix,
+    [switch]$SubdivMatrix,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -34,7 +35,7 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
-if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
+if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
@@ -94,6 +95,11 @@ try {
         Invoke-Cell 'L4_FIVE_SMOOTH' ($Common + @('--layers','5','--brush','Smooth','--lifecycle'))
         Invoke-Cell 'L4_THREE_CLAY' ($Common + @('--layers','3','--brush','Clay Strips'))
         Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        if ($SubdivMatrix) {
+            Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+            Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
+            Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
+        }
         if ($StrengthSmoothMatrix) {
             Invoke-Cell 'L4_DRAW_STRENGTH_RECONSTRUCT' ($Common + @('--layers','3','--lifecycle','--strength-reconstruct'))
             Invoke-Cell 'L4_SMOOTH_STRENGTH_RECONSTRUCT' ($Common + @('--layers','5','--brush','Smooth','--lifecycle','--strength-reconstruct'))
