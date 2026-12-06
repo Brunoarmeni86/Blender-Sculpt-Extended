@@ -181,6 +181,17 @@ struct Displacement {
  */
 struct SharedCpuTopologyS02;
 
+/* S08-E: immutable raw limit-surface samples only. No displacement, mask,
+ * normal, stitched position, Mesh pointer or master/view authority. */
+struct LimitSampleS08 {
+  float3 p, du, dv;
+};
+struct LimitSampleCacheS08 {
+  Array<float3> cage;
+  int side = 0, grids = 0, total_grids = 0;
+  Array<LimitSampleS08> samples;
+};
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -226,6 +237,9 @@ struct Subdiv {
    * owner makes topology_refiner an alias, never a separately deleted pointer.
    * Does not own an evaluator, displacement, Mesh or CCG. */
   std::shared_ptr<const SharedCpuTopologyS02> shared_cpu_topology_s02;
+  /* Transferred through the topology-only runtime entry; never consulted
+   * by ordinary existing-CCG reevaluation or regional sculpt writers. */
+  std::shared_ptr<const LimitSampleCacheS08> limit_samples_s08;
 };
 
 /* -------------------------------------------------------------------- */
