@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <unordered_map>
@@ -21,11 +22,11 @@ struct Group {
 };
 
 class Plan {
-  static constexpr size_t max_slots = 65536;
-  static constexpr size_t max_visits = 2000000;
-  static constexpr size_t max_members = 64;
+  static constexpr std::size_t max_slots = 65536;
+  static constexpr std::size_t max_visits = 2000000;
+  static constexpr std::size_t max_members = 64;
   Slot extent_;
-  size_t visits_ = 0;
+  std::size_t visits_ = 0;
   std::unordered_set<Slot> needed_;
   std::vector<std::vector<Group>> reverse_;
   bool valid_ = true;
@@ -83,8 +84,8 @@ class Plan {
     return true;
   }
 
-  size_t raw_slots() const { return needed_.size(); }
-  size_t visits() const { return visits_; }
+  std::size_t raw_slots() const { return needed_.size(); }
+  std::size_t visits() const { return visits_; }
 
   template<typename Query, typename Consume> bool replay(Query query, Consume consume) const
   {

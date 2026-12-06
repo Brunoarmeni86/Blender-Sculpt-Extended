@@ -3731,23 +3731,31 @@ static void multires_perf06_canonical_seam_probe(
   };
   Plan plan(uint64_t(ccg.positions.size()));
   std::vector<Slot> targets;
+  const auto target = [&](int grid, int x, int y) {
+    const Slot id = slot(grid, x, y);
+    if (!plan.target(id)) {
+      return false;
+    }
+    targets.push_back(id);
+    return true;
+  };
   for (int grid : grids) {
-    for (int y = 0; y < side; ++y) {
-      for (int x = 0; x < side; ++x) {
-        if (x != 0 && y != 0 && x != side - 1 && y != side - 1) {
-          continue;
-        }
-        const Slot id = slot(grid, x, y);
-        if (!plan.target(id)) {
-          reject("target_budget");
-          return;
-        }
-        targets.push_back(id);
+    for (int x = 0; x < side; ++x) {
+      if (!target(grid, x, 0) || !target(grid, x, side - 1)) {
+        reject("target_budget");
+        return;
+      }
+    }
+    for (int y = 1; y < side - 1; ++y) {
+      if (!target(grid, 0, y) || !target(grid, side - 1, y)) {
+        reject("target_budget");
+        return;
       }
     }
   }
   const auto inner = [&](const auto &add) {
-    for (const IndexRange face : faces) {
+    for (const int face_i : faces.index_range()) {
+      const IndexRange face = faces[face_i];
       if (face.is_empty() || face.size() > 64) {
         return false;
       }
