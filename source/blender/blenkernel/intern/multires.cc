@@ -5967,8 +5967,16 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     }
     Array<int> extract_ok(mesh->corners_num, 1);
+    /* PERF06-C02: do not materialize previously implicit grids when the
+     * complete extracted candidate is bit-equivalent to implicit +0.
+     * Preserve negative zero and every nonzero value. Opt-in diagnostic A/B;
+     * never compact an existing allocation or change descriptor metadata. */
+    const char *zero_env = BLI_getenv("BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06");
+    const bool keep_implicit_zero = zero_env && std::strcmp(zero_env, "1") == 0;
+    Array<uint8_t> keep_null(keep_implicit_zero ? mesh->corners_num : 0, uint8_t(0));
     const auto extract_range = [&](const IndexRange range) {
       for (const int corner : range) {
+        bool implicit_zero = keep_implicit_zero && layer->disps[corner].disps == nullptr;
         for (int i = 0; i < result[corner].totdisp; i++) {
           float3 delta = float3(result[corner].disps[i]) - float3(base[corner].disps[i]);
           for (const MultiresSculptLayer *other : effective_other_layers) {
@@ -5989,6 +5997,17 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             break;
           }
           copy_v3_v3(result[corner].disps[i], delta);
+          if (implicit_zero) {
+            for (int axis = 0; axis < 3; ++axis) {
+              if (delta[axis] != 0.0f || std::signbit(delta[axis])) {
+                implicit_zero = false;
+                break;
+              }
+            }
+          }
+        }
+        if (keep_implicit_zero) {
+          keep_null[corner] = uint8_t(implicit_zero && extract_ok[corner]);
         }
       }
     };
@@ -6055,7 +6074,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     trace_phase("validate_masks");
     /* All participating storage was acquired and validated above. */
     mesh->runtime->multires_master_writes.before_layer_payload_write();
+    int kept_implicit_grids = 0;
     for (int corner = 0; corner < mesh->corners_num; corner++) {
+      if (keep_implicit_zero && keep_null[corner]) {
+        /* Scratch retains ownership of its full candidate; no pointer exchange. */
+        ++kept_implicit_grids;
+        continue;
+      }
       /* Both buffers are exclusively owned and have identical dimensions.
        * Transfer the validated result; scratch destruction releases the old
        * layer buffer. Keep each grid's hidden bitmap and metadata in place. */
@@ -6066,6 +6091,10 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         std::swap(dst[corner].data, masks[corner].data);
         std::swap(dst[corner].level, masks[corner].level);
       }
+    }
+    if (keep_implicit_zero && commit_route_trace) {
+      std::printf("[PERF06_KEEP_IMPLICIT_ZERO] grids=%d authority=0\n", kept_implicit_grids);
+      std::fflush(stdout);
     }
     trace_phase("publish");
     if (commit_route_trace) {

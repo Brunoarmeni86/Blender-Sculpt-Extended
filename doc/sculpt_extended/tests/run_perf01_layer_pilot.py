@@ -904,6 +904,43 @@ def main():
                             d / ("EDITED_" + str(i) + ".mrgeo"))
                 measure(route + "_reopened_vs_global", out / "GLOBAL_REOPEN" / "REOPEN.mrgeo",
                         reopened / "REOPEN.mrgeo")
+        # PERF06-A01: isolate the first observed route divergence. Later stroke
+        # inputs may already differ; do not attribute such output differences
+        # to the current commit without equal inputs.
+        route_boundaries = {}
+        for route in routes:
+            if route == "GLOBAL" or "GLOBAL" not in routes:
+                continue
+            control, candidate = out / "GLOBAL_CHECK", out / (route + "_CHECK")
+            def boundary(label):
+                try:
+                    return dict(status="MEASURED", **compare(
+                        control / (label + ".mrgeo"), candidate / (label + ".mrgeo")))
+                except Exception as exc:
+                    return dict(status="NOT_AVAILABLE", error=str(exc))
+            def exact(row):
+                return (row.get("status") == "MEASURED" and
+                        row.get("exact_geometry") is True and
+                        row.get("exact_protection") is True and
+                        row.get("nonfinite_samples") == 0)
+            initial = boundary("INITIAL")
+            rows = []
+            for i in range(3):
+                edited, after = boundary("EDITED_" + str(i)), boundary("AFTER_" + str(i))
+                if edited["status"] != "MEASURED" or after["status"] != "MEASURED":
+                    classification = "INCOMPLETE"
+                elif not exact(edited):
+                    classification = "INPUT_ALREADY_DIFFERENT"
+                elif not exact(after):
+                    classification = "OUTPUT_DIVERGENCE_WITH_EQUAL_OBSERVED_INPUT"
+                else:
+                    classification = "OBSERVED_BOUNDARIES_MATCH"
+                rows.append(dict(index=i, edited=edited, after=after,
+                                 classification=classification))
+            route_boundaries[route] = dict(initial=initial, initial_exact=exact(initial),
+                                          strokes=rows, diagnostic_only=True)
+        write(out / "route_boundaries_perf06.json",
+              dict(routes=route_boundaries, production_authority=False))
         # Measure actual visible brush motion independently of commit drift.
         # These are descriptive metrics, not release thresholds or a proof of
         # active-layer payload attenuation under different protected surfaces.
