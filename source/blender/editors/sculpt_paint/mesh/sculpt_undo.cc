@@ -2704,8 +2704,38 @@ try
       undo_data.account_recompressed_size(old_size, new_size);
     }
   }
+  const auto trace_presence = [&]() {
+    const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
+    if (!trace || !trace[0] || trace[0] == '0') { return; }
+    int64_t retained_sparse = 0, retained_allocated = 0, allocated = 0, detached = 0;
+    int64_t raw_nodes = 0;
+    for (const int node_i : staged.index_range()) {
+      raw_nodes += undo_data.raw_node(node_i) != nullptr;
+      const StagedNode &stage = staged[node_i];
+      /* After the exchange, stage owns the incoming presence witness and
+       * Undo owns the outgoing one. */
+      for (const int j : stage.grids.index_range()) {
+        const bool before = undo_data.layer_grid_presence[node_i][j] != 0;
+        const bool after = stage.redo_presence[j] != 0;
+        if (before && after) { ++retained_allocated; }
+        else if (!before && !after) { ++retained_sparse; }
+        else if (after) { ++allocated; }
+        else { ++detached; }
+      }
+    }
+    std::printf("[LAYER_UNDO_PRESENCE] result=COMMITTED sparse=%lld allocated_kept=%lld "
+                "allocated_new=%lld detached=%lld raw_nodes=%lld nodes=%lld refresh=%d\n",
+                static_cast<long long>(retained_sparse),
+                static_cast<long long>(retained_allocated),
+                static_cast<long long>(allocated),
+                static_cast<long long>(detached),
+                static_cast<long long>(raw_nodes),
+                static_cast<long long>(staged.size()), int(refresh_object != nullptr));
+    std::fflush(stdout);
+  };
   if (!refresh_object) {
     bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
+    trace_presence();
     return true;
   }
   /* Refresh must use the newly exchanged persistent payload. Keep both
@@ -2721,7 +2751,10 @@ try
   }
   catch (const std::length_error &) {
   }
-  if (refreshed) { return true; }
+  if (refreshed) {
+    trace_presence();
+    return true;
+  }
 
   /* Resolve membership without dereferencing a stale modifier or layer.
    * The original payload may only be restored to the same live owner. */
