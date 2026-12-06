@@ -5628,6 +5628,28 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       ccg->dirty.hidden = false;
       ccg->dirty.masks = false;
       multires_sculpt_changes_clear(ss, *pbvh);
+      /* PERF03-A: start a diagnostic layer observation window after successful
+       * staged publication, not from a dirty flag or a legacy coarse write.
+       * The first commit is still the existing explicit legacy control.
+       * Dense oracle and independent sparse modes are mutually exclusive.
+       * Neither mode grants native layer authority or a native-base permit. */
+      const char *layer_coverage = BLI_getenv("BLENDER_MULTIRES_LAYER_COVERAGE_PERF03");
+      if (perf02_requested && layer_coverage && std::strcmp(layer_coverage, "1") == 0 &&
+          r_local_surface_preserved &&
+          ss.multires_owner.key() == bke::multires_owner::Key{
+              object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid})
+      {
+        if (bke::multires_journal::baseline_enabled()) {
+          multires_journal_capture_baseline(ss, *ccg);
+        }
+        else {
+          multires_perf02_sparse_arm(ss, *ccg);
+        }
+        std::printf("[PERF03_LAYER_COVERAGE_BOUNDARY] dense=%d sparse=%d authority=0\n",
+                    int(bke::multires_journal::baseline_enabled()),
+                    int(multires_perf02_independent_shadow_enabled()));
+        std::fflush(stdout);
+      }
       /* COMMIT_KEEP_CCG_V1: the local solver only publishes persistent layer
        * deltas. Positions, normals, masks and topology in the live CCG are
        * already the current sculpt result. Certify this path explicitly;
