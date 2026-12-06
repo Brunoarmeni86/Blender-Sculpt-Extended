@@ -7,6 +7,7 @@ param(
     [switch]$ScaleOnly,
     [switch]$IsolationMatrix,
     [switch]$PackedUndoMatrix,
+    [switch]$StrengthSmoothMatrix,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -33,7 +34,7 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
-if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
+if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
@@ -93,6 +94,13 @@ try {
         Invoke-Cell 'L4_FIVE_SMOOTH' ($Common + @('--layers','5','--brush','Smooth','--lifecycle'))
         Invoke-Cell 'L4_THREE_CLAY' ($Common + @('--layers','3','--brush','Clay Strips'))
         Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        if ($StrengthSmoothMatrix) {
+            Invoke-Cell 'L4_DRAW_STRENGTH_RECONSTRUCT' ($Common + @('--layers','3','--lifecycle','--strength-reconstruct'))
+            Invoke-Cell 'L4_SMOOTH_STRENGTH_RECONSTRUCT' ($Common + @('--layers','5','--brush','Smooth','--lifecycle','--strength-reconstruct'))
+            $SmoothAB = @('--level','5','--candidate-ab','--keep-ccg','--reconstruction','--layers','3','--brush','Smooth','--isolation','on','--repeats','11')
+            Invoke-Cell 'L5_SMOOTH_MULTISCALE_OFF' ($SmoothAB + @('--smooth-multiscale','off'))
+            Invoke-Cell 'L5_SMOOTH_MULTISCALE_ON' ($SmoothAB + @('--smooth-multiscale','on'))
+        }
         if ($PackedUndoMatrix) {
             Invoke-Cell 'L4_DRAW_PACKED_UNDO' ($Common + @('--layers','3','--lifecycle','--packed-undo'))
             Invoke-Cell 'L4_DRAW_PACKED_UNDO_RAW' ($Common + @('--layers','3','--lifecycle','--packed-undo','--undo-raw-fallback'))
