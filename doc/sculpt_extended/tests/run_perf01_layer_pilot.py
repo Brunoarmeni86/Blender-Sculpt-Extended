@@ -254,6 +254,10 @@ def main():
     p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
+    p.add_argument("--strength-reconstruct", action="store_true",
+                   help="Reconstruct Strength changes from persistent composition")
+    p.add_argument("--smooth-multiscale", choices=("default", "off", "on"), default="default",
+                   help="L5 numeric A/B of the experimental isolated two-scale stencil")
     p.add_argument("--packed-undo", action="store_true",
                    help="Opt-in PERF04 layer payload packing; requires new native binary")
     p.add_argument("--undo-raw-fallback", action="store_true",
@@ -290,8 +294,16 @@ def main():
         p.error("--keep-ccg requires --candidate-ab")
     if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
         p.error("Base sparse pilot is separate, restricted to L4/grid17")
-    if args.reconstruction and (args.level != 4 or args.grid != 17):
-        p.error("Numeric reconstruction currently restricted to L4/grid17")
+    smooth_ab = args.smooth_multiscale != "default"
+    if args.strength_reconstruct and not args.lifecycle:
+        p.error("Strength reconstruction requires lifecycle diagnostics")
+    if smooth_ab and not (args.brush == "Smooth" and args.layers in (3, 5) and
+                          args.level == 5 and args.grid == 17 and args.reconstruction and
+                          args.candidate_ab and args.keep_ccg and args.isolation == "on" and
+                          not args.lifecycle and not args.scale_study):
+        p.error("Multiscale A/B requires isolated Smooth L5/grid17, 3/5 layers, numeric candidate A/B")
+    if args.reconstruction and (args.level != 4 or args.grid != 17) and not smooth_ab:
+        p.error("Numeric reconstruction restricted to L4/grid17 or explicit L5 Smooth A/B")
     if args.reconstruction:
         from audit03_surface_compare import compare
     if args.scale_study and not (args.candidate_ab and args.keep_ccg and
@@ -300,13 +312,21 @@ def main():
                                  not args.reconstruction and not args.lifecycle and
                                  not args.layer_grid_audit and args.layer_oracle == "off"):
         p.error("Scale study is one-layer Draw L5-L7/grid17 only, no dense diagnostics")
-    if args.candidate_ab and (args.level != 4 or args.grid != 17) and not args.scale_study:
+    if args.candidate_ab and (args.level != 4 or args.grid != 17) and not (args.scale_study or smooth_ab):
         p.error("Candidate A/B requires small L4 or explicit scale study")
     source = Path(__file__).resolve().parents[3]
     native = Path(__file__).with_name("perf01_layer_native.py").resolve()
     exe = args.blender.resolve()
     if not exe.is_file():
         p.error("Blender executable missing")
+    for enabled, minimum, label in (
+        (args.strength_reconstruct, "c077d7ddda8aa2bb524b371bd9762cc54cdccdca", "Strength reconstruction"),
+        (smooth_ab, "8ec9499a0f3350625e9daf3efa7ca7759f7ccec6", "Multiscale Smooth A/B"),
+    ):
+        if enabled and subprocess.run(
+            ["git", "-C", str(source), "merge-base", "--is-ancestor", minimum,
+             args.binary_commit]).returncode != 0:
+            p.error(label + " requires PERF04 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "76f2cbfb3f1ed0989f3a8cc8267f640d2b96f2ed", args.binary_commit]).returncode != 0:
@@ -339,6 +359,8 @@ def main():
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
                     isolation=args.isolation, toggle_probe=args.toggle_probe,
                     packed_undo=args.packed_undo, undo_raw_fallback=args.undo_raw_fallback,
+                    strength_reconstruct=args.strength_reconstruct,
+                    smooth_multiscale=args.smooth_multiscale,
                     scale_study=args.scale_study,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -365,6 +387,8 @@ def main():
         flags.update(BSE_PERF03_LAYERS=str(args.layers), BSE_PERF03_BRUSH=args.brush,
                      BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0",
                      BLENDER_SCULPT_UNDO_SPARSE_PAYLOAD_PERF04="1" if args.packed_undo else "0",
+                     BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04="1" if args.strength_reconstruct else "0",
+                     BLENDER_SCULPT_DELTA_MULTISCALE_PERF04="1" if args.smooth_multiscale == "on" else "0",
                      BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE="0" if args.undo_raw_fallback else "-1",
                      BSE_PERF04_ISOLATION=args.isolation,
                      BSE_PERF04_TOGGLE_PROBE="1" if args.toggle_probe and phase == "CHECK" else "0")
@@ -422,6 +446,14 @@ def main():
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
                                          if args.base_sparse else evidence(log, route, count))
+            if phase == "CHECK" and smooth_ab:
+                markers = re.findall(r"(?m)^\[PERF04_DELTA_MULTISCALE\] level=(\d+) step=(\d+) nodes=(\d+)", log)
+                positive = sum(int(level) == args.level and int(step) == 2 and int(nodes) > 0
+                               for level, step, nodes in markers)
+                row["multiscale_dispatch"] = dict(markers=len(markers), positive=positive,
+                    observed=(positive > 0 if args.smooth_multiscale == "on" else not markers))
+                if not row["multiscale_dispatch"]["observed"]:
+                    row["result"] = "FAIL"
             if phase == "CHECK" and args.toggle_probe:
                 row["isolation"] = native_report.get("isolation", dict(result="NOT_AVAILABLE"))
             if phase == "CHECK" and args.lifecycle:
@@ -547,7 +579,8 @@ def main():
                 effects["cumulative"] = dict(status="NOT_AVAILABLE", error=str(exc))
             brush_effects[route] = effects
         write(out / "brush_effects.json", dict(
-            brush=args.brush, isolation=args.isolation, routes=brush_effects,
+            brush=args.brush, isolation=args.isolation, smooth_multiscale=args.smooth_multiscale,
+            routes=brush_effects,
             diagnostic_only=True, production_authority=False))
         persistence = {}
         for route in routes:
