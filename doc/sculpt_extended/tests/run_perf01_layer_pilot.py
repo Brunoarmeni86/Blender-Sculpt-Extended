@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "e3f71e95d016b1b3b766a6055942cbb60b93fde1", args.binary_commit]).returncode != 0:
+         "4abcf84098a9a2643ccfdbd825a5b3b48b63c517", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -520,6 +520,8 @@ def main():
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
                         asset_probes=re.findall(r"\[SUBDIV_S02_PROBE\] result=(\S+)", log),
                         retained_lifetime_passes=log.count("[SUBDIV_S02B_LIFETIME] result=PASS"),
+                        retained_invalidation=re.findall(
+                            r"\[SUBDIV_S02B_INVALIDATION\] result=PASS crease_payload=(\d+)", log),
                         asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
                         topology_cache=re.findall(r"event=CCG_TOPOLOGY_CACHE_S02 result=(\S+)", cold),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
@@ -673,7 +675,10 @@ def main():
             probe_pass = (row["result"] == "COMPLETE_REVIEW_REQUIRED" and bool(markers) and
                           all(v == "PASS" for v in markers) and
                           ev.get("asset_reuse", 0) >= 3 * len(markers) and
-                          ev.get("retained_lifetime_passes", 0) == len(markers))
+                          ev.get("retained_lifetime_passes", 0) == len(markers) and
+                          len(ev.get("retained_invalidation", [])) == len(markers) and
+                          (args.subdiv_fixture != "cube-mask" or
+                           all(v == "1" for v in ev.get("retained_invalidation", []))))
             if probe_pass and checks[0]["result"] == "COMPLETE_REVIEW_REQUIRED":
                 reference = checks[0]["subdiv_cycles"][0]["channels"]
                 coarse_reference = checks[0]["subdiv_level_cycles"][0]["coarse"]
@@ -682,7 +687,8 @@ def main():
                                   c["coarse"] == coarse_reference for c in row["subdiv_level_cycles"]))
             asset_probe = dict(result="PASS" if probe_pass else "FAIL_OR_INCOMPLETE",
                                markers=markers, reuse=ev.get("asset_reuse", 0),
-                               retained_lifetime_passes=ev.get("retained_lifetime_passes", 0))
+                               retained_lifetime_passes=ev.get("retained_lifetime_passes", 0),
+                               invalidation=ev.get("retained_invalidation", []))
             complete = complete and probe_pass
         # S08 is an independent research gate, not evidence that inputs
         # are unchanged across builds. Preserve raw and stitched differences.
