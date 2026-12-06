@@ -254,6 +254,10 @@ def main():
     p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
+    p.add_argument("--isolation", choices=("default", "on", "off"), default="default",
+                   help="Explicit Preserve Other Layers policy for the selected brush")
+    p.add_argument("--toggle-probe", action="store_true",
+                   help="Measure four pre-stroke RNA toggles and a separate pre-stroke commit in CHECK")
     p.add_argument("--scale-study", action="store_true",
                    help="Explicit disposable L5-L7 one-layer Draw diagnostic without raw dumps")
     p.add_argument("--reconstruction", action="store_true",
@@ -264,6 +268,10 @@ def main():
     if args.base_sparse and (args.layers != 1 or args.brush != "Draw" or
                              args.layer_oracle != "off" or args.layer_grid_audit or args.lifecycle):
         p.error("Base pilot is a separate diagnostic")
+    if (args.isolation != "default" or args.toggle_probe) and args.base_sparse:
+        p.error("Layer isolation probe requires Sculpt Layers")
+    if args.toggle_probe and args.layers < 3:
+        p.error("Toggle probe requires populated multilayer fixture")
     if args.brush == "Smooth" and args.layers == 1:
         p.error("Isolated Smooth requires a populated multilayer fixture")
     if args.layer_oracle != "off" and not (args.candidate_ab and args.keep_ccg):
@@ -319,6 +327,7 @@ def main():
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
+                    isolation=args.isolation, toggle_probe=args.toggle_probe,
                     scale_study=args.scale_study,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -343,7 +352,9 @@ def main():
                      BSE_PERF01_RECONSTRUCTION="1" if args.reconstruction else "0",
                      BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
         flags.update(BSE_PERF03_LAYERS=str(args.layers), BSE_PERF03_BRUSH=args.brush,
-                     BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0")
+                     BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0",
+                     BSE_PERF04_ISOLATION=args.isolation,
+                     BSE_PERF04_TOGGLE_PROBE="1" if args.toggle_probe and phase == "CHECK" else "0")
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
