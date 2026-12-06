@@ -1198,7 +1198,7 @@ static void multires_journal_compare_baseline(const SculptSession &ss,
      * experiment. Sparse parity is diagnostic only; it cannot grant writes. */
   }
   if (result.status == CompareStatus::Covered && result.sample_checked &&
-      result.changed_samples && ccg.dirty.coords) {
+      result.changed_samples && ccg.dirty.coords && !ccg.sculpt_layer_observation.window) {
     ccg.sculpt_region_covered_window = scope.publication;
     ccg.sculpt_region_changed_samples = result.changed_samples;
   }
@@ -1355,6 +1355,94 @@ static void multires_perf02_sparse_observe(const SculptSession &ss,
               static_cast<unsigned long long>(sparse.metadata_bytes()),
               int(sparse.failure()));
   std::fflush(stdout);
+}
+
+/* PERF03 observation only: metadata and observed writer epochs revoke a
+ * diagnostic window. Equality is not a storage/lifetime guarantee. */
+static uint64_t multires_perf03_layer_recipe(const MultiresModifierData &mmd)
+{
+  uint64_t hash = UINT64_C(14695981039346656037);
+  const auto word = [&](uint64_t value) { hash = (hash ^ value) * UINT64_C(1099511628211); };
+  word(uint64_t(mmd.modifier.persistent_uid));
+  word(uint64_t(mmd.sculpt_layer_active));
+  word(uint64_t(mmd.sculpt_layer_recording));
+  word(uint64_t(mmd.sculptlvl));
+  word(uint64_t(mmd.totlvl));
+  word(uint64_t(mmd.flags));
+  word(uint64_t(mmd.sculpt_displacement_enabled));
+  word(uint64_t(mmd.sculpt_shrinkwrap_enabled));
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    uint32_t strength_bits;
+    std::memcpy(&strength_bits, &layer.strength, sizeof(strength_bits));
+    word(uintptr_t(&layer));
+    word(uintptr_t(layer.disps));
+    word(uintptr_t(layer.base_deltas));
+    word(uint64_t(layer.flag));
+    word(uint64_t(layer.level));
+    word(uint64_t(layer.grids_num));
+    word(uint64_t(layer.base_verts_num));
+    word(strength_bits);
+  }
+  return hash;
+}
+
+static void multires_perf03_bind_layer_observation(const Mesh &mesh,
+                                                   const MultiresModifierData &mmd,
+                                                   SubdivCCG &ccg)
+{
+  std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+  const auto &epochs = mesh.runtime->multires_master_writes;
+  const uint64_t window = ccg.sculpt_journal_baseline.active() ?
+                              ccg.sculpt_journal_baseline.scope().publication :
+                              ccg.sculpt_sparse_prewrite.state() ==
+                                      bke::multires_journal::PrewriteState::Armed ?
+                                  ccg.sculpt_sparse_prewrite.scope().publication : 0;
+  if (!window || !epochs.layer_payload.read()) {
+    ccg.sculpt_journal_baseline.retire();
+    ccg.sculpt_sparse_prewrite.unknown_before_write();
+    return;
+  }
+  ccg.sculpt_layer_observation = {window, multires_perf03_layer_recipe(mmd),
+                                  epochs.layout.read(), epochs.displacement.read(),
+                                  epochs.layer_payload.read()};
+}
+
+static void multires_perf03_validate_layer_observation(const Object &object,
+                                                       const SculptSession &ss,
+                                                       SubdivCCG &ccg)
+{
+  std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+  const auto &witness = ccg.sculpt_layer_observation;
+  if (!witness.window) {
+    return;
+  }
+  const MultiresModifierData *mmd = nullptr;
+  for (const ModifierData &md : object.modifiers) {
+    if (md.type == eModifierType_Multires &&
+        reinterpret_cast<const MultiresModifierData *>(&md) == ss.multires_modifier)
+    {
+      mmd = reinterpret_cast<const MultiresModifierData *>(&md);
+      break;
+    }
+  }
+  const Mesh *mesh = id_cast<const Mesh *>(object.data);
+  const auto &epochs = mesh->runtime->multires_master_writes;
+  if (!mmd || ccg.dirty.masks || ccg.dirty.hidden ||
+      !(ss.multires_owner.key() == bke::multires_owner::Key{
+            object.id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid}) ||
+      witness.recipe != multires_perf03_layer_recipe(*mmd) ||
+      witness.layout != epochs.layout.read() ||
+      witness.displacement != epochs.displacement.read() ||
+      witness.layer_payload != epochs.layer_payload.read())
+  {
+    std::printf("[PERF03_LAYER_OBSERVATION] result=REFUSED reason=recipe_or_master_changed authority=0\n");
+    std::fflush(stdout);
+    ccg.sculpt_journal_baseline.retire();
+    ccg.sculpt_sparse_prewrite.unknown_before_write();
+    ccg.sculpt_region_covered_window = 0;
+    ccg.sculpt_region_changed_samples = 0;
+    /* Keep the marker until clear; never turn a layer oracle into base evidence. */
+  }
 }
 
 static void multires_sculpt_changes_sync(SculptSession &ss,
@@ -1573,6 +1661,7 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     /* Any native journal clear ends this diagnostic window, even attribute-only.
      * Sparse arming still requires a subsequent independent clean baseline. */
     ccg->sculpt_journal_baseline.retire();
+    ccg->sculpt_layer_observation = {};
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
       if (ccg->dirty.coords) {
         ccg->sculpt_sparse_prewrite.unknown_before_write();
@@ -5173,6 +5262,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   if (!pbvh || pbvh->type() != bke::pbvh::Type::Grids || !ss.multires_modifier) {
     return false;
   }
+  if (ccg->sculpt_layer_observation.window) {
+    multires_perf03_validate_layer_observation(*object, ss, *ccg);
+  }
   multires_sculpt_changes_sync(ss, *pbvh, *ccg);
   t15_trace.mark("sync_footprints");
   SculptChangeSet &changes = ss.change_set;
@@ -5636,6 +5728,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       const char *layer_coverage = BLI_getenv("BLENDER_MULTIRES_LAYER_COVERAGE_PERF03");
       if (perf02_requested && layer_coverage && std::strcmp(layer_coverage, "1") == 0 &&
           r_local_surface_preserved &&
+          bke::multires_owner::master_generation_probe_enabled() &&
           ss.multires_owner.key() == bke::multires_owner::Key{
               object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid})
       {
@@ -5645,6 +5738,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         else {
           multires_perf02_sparse_arm(ss, *ccg);
         }
+        multires_perf03_bind_layer_observation(*mesh, *mmd, *ccg);
         std::printf("[PERF03_LAYER_COVERAGE_BOUNDARY] dense=%d sparse=%d authority=0\n",
                     int(bke::multires_journal::baseline_enabled()),
                     int(multires_perf02_independent_shadow_enabled()));
