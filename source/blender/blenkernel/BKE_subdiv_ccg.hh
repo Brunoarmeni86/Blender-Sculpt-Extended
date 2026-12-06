@@ -391,7 +391,8 @@ struct SubdivCCG : NonCopyable {
 std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(bke::subdiv::Subdiv &subdiv,
                                              const SubdivToCCGSettings &settings,
                                              const Mesh &coarse_mesh,
-                                             SubdivCCGMaskEvaluator *mask_evaluator = nullptr);
+                                             SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
+                                             bool allow_limit_cache_s08 = false);
 
 /**
  * Helper function, creates Mesh structure which is properly setup to use
