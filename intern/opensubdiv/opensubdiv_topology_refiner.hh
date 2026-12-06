@@ -11,6 +11,8 @@
 #  include <iso646.h>
 #endif
 
+#include <memory>
+#include <mutex>
 #include <opensubdiv/far/topologyRefiner.h>
 
 #include "internal/topology/mesh_topology.h"
@@ -28,6 +30,8 @@ struct OpenSubdiv_TopologyRefinerSettings {
 struct OpenSubdiv_Converter;
 
 namespace blender::opensubdiv {
+
+struct PreparedEvaluatorAssetsS02;
 
 class TopologyRefinerImpl {
  public:
@@ -50,6 +54,11 @@ class TopologyRefinerImpl {
   bool isEqualToConverter(const OpenSubdiv_Converter *converter) const;
 
   OpenSubdiv::Far::TopologyRefiner *topology_refiner;
+
+  /* S02: weak publication only; live CPU evaluators own prepared assets.
+   * Serialize factory/refinement on this exact refiner. No global cache. */
+  std::mutex evaluator_creation_mutex;
+  std::weak_ptr<const PreparedEvaluatorAssetsS02> prepared_cpu_assets;
 
   // Subdivision settingsa this refiner is created for.
   OpenSubdiv_TopologyRefinerSettings settings;
