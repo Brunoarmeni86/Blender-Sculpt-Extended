@@ -6450,6 +6450,7 @@ static void multires_retire_sculpt_view_after_flush(Object *object)
     {
       std::lock_guard lock(ccg->sculpt_dirty_position_grids_mutex);
       ccg->sculpt_journal_baseline.retire();
+      ccg->sculpt_layer_observation = {};
       ccg->sculpt_region_publication.reset();
       ccg->sculpt_region_covered_window = 0;
       ccg->sculpt_region_changed_samples = 0;
