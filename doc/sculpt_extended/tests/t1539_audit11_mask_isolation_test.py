@@ -315,6 +315,14 @@ class Contract(unittest.TestCase):
         for flag in ("BLENDER_MULTIRES_MASK_OWNER_SYNC_AUDIT17","BLENDER_SHAPEKEY_EARLY_GLOBAL_AUDIT17"):
             self.assertIn(f'reopen_flags.pop("{flag}",None)',runner)
 
+    def test_a1019_finer_mask_undo_refuses_before_swap(self):
+        undo=(ROOT / "editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        prepare=body(undo,"prepare_mask_restore_view")
+        self.assertIn("if (stored.level > node->mask_master_level)",prepare)
+        self.assertLess(prepare.index("stored.level > node->mask_master_level"),
+                        prepare.index("BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17"))
+        self.assertNotIn("restore_mask_master(object",prepare)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
