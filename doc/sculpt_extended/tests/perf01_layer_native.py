@@ -440,18 +440,38 @@ def lifecycle_check():
             dump()
         active = mod().active_sculpt_layer_index
         strength = mod().sculpt_layers[active].strength
-        mod().sculpt_layers[active].strength = -0.5 if strength != -0.5 else 0.75
-        bpy.context.view_layer.update()
+        alternate = -0.5 if strength != -0.5 else 0.75
+        result["weight_timings"] = []
+        def change_weight(value):
+            setter_ms = timed(lambda: setattr(mod().sculpt_layers[active], "strength", value),
+                              "Strength setter")
+            update_ms = timed(bpy.context.view_layer.update, "Strength dependency update")
+            require(mod().sculpt_layers[active].strength == value, "Strength rejected")
+            result["weight_timings"].append(dict(value=value, setter_ms=setter_ms, update_ms=update_ms))
+            dump()
+        change_weight(alternate)
         changed = capture("WEIGHT_CHANGED")
         require(changed["positions_hash"] != restored["positions_hash"], "Weight had no effect")
-        mod().sculpt_layers[active].strength = strength
-        bpy.context.view_layer.update()
+        change_weight(strength)
         end = capture("WEIGHT_RESTORED")
         if end["layer_hash"] != restored["layer_hash"]:
             result["invariant_failures"].append("Weight cycle changed layer hash")
         if end["positions_hash"] != restored["positions_hash"]:
             result["invariant_failures"].append("Weight cycle changed surface hash")
         dump()
+        if os.environ.get("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04") == "1":
+            # Distinguish the first reconstruction from subsequent cycles.
+            # Do not waive any discrepancy with the original Fine state.
+            require(end["layer_hash"] == restored["layer_hash"], "Unsafe Strength payload change")
+            change_weight(alternate)
+            again = capture("WEIGHT_CHANGED_REPEAT")
+            change_weight(strength)
+            final_weight = capture("WEIGHT_RESTORED_REPEAT")
+            for label, first, second in (
+                ("alternate", changed, again), ("restored", end, final_weight)):
+                for key in ("positions_hash", "layer_hash"):
+                    if first[key] != second[key]:
+                        result["invariant_failures"].append("Repeat Strength " + label + " changed " + key)
         for label, row in result["steps"].items():
             for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
                           "hidden_samples", "sample_count", "level", "master_level"):
