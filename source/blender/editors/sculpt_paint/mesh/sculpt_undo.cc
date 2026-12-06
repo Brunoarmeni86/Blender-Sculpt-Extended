@@ -221,6 +221,8 @@ struct Node {
    * Pre-stroke persistent, unweighted displacement of the active Sculpt Layer for these grids.
    * The layer can be stored at the Multires top level even when the live CCG is lower level. */
   Array<float3, 0> sculpt_layer_disps;
+  /* Capture physical allocation identity independently of expanded values. */
+  Array<uint8_t, 0> sculpt_layer_presence;
   int sculpt_layer_grid_area = 0;
 
   /* Sculpt Face Sets */
@@ -611,6 +613,9 @@ struct PositionUndoStorage : NonMovable {
   /* Persistent Sculpt Layer payload paired with compressed_indices. Unlike compressed_positions,
    * this is always the unweighted top-level layer delta, independent of Strength. */
   Array<Array<std::byte>> compressed_layer_disps;
+  /* One byte per recorded grid, independent of raw/compressed node ownership.
+   * Fixed size across Undo/Redo, populated before transferring nodes. */
+  Array<Array<uint8_t>> layer_grid_presence;
   bool sculpt_layer_undo = false;
   int sculpt_layer_grid_area = 0;
 
@@ -733,6 +738,7 @@ struct PositionUndoStorage : NonMovable {
       bool valid_layer_payload = area > 0;
       for (const std::unique_ptr<Node> &node : step_data.nodes) {
         valid_layer_payload &= node->sculpt_layer_grid_area == area &&
+                               node->sculpt_layer_presence.size() == node->grids.size() &&
                                node->sculpt_layer_disps.size() ==
                                    int64_t(node->grids.size()) * int64_t(area);
       }
@@ -756,6 +762,16 @@ struct PositionUndoStorage : NonMovable {
         persistent_memory_size,
         size_t(step_data.nodes.size()) * sizeof(Array<std::byte>) *
             (sculpt_layer_undo ? 3 : 2));
+    if (sculpt_layer_undo) {
+      layer_grid_presence.reinitialize(step_data.nodes.size());
+      persistent_memory_size = undo_memory_add(
+          persistent_memory_size, layer_grid_presence.as_span().size_in_bytes());
+      for (const int i : step_data.nodes.index_range()) {
+        layer_grid_presence[i] = step_data.nodes[i]->sculpt_layer_presence.as_span();
+        persistent_memory_size = undo_memory_add(
+            persistent_memory_size, layer_grid_presence[i].as_span().size_in_bytes());
+      }
+    }
     size_t reservation = persistent_memory_size;
     size_t largest_input = 0;
     for (const std::unique_ptr<Node> &node : step_data.nodes) {
@@ -2506,6 +2522,7 @@ try
   undo_data.ensure_compression_complete();
   if (!undo_data.sculpt_layer_undo || undo_data.sculpt_layer_grid_area <= 0 ||
       undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size() ||
+      undo_data.layer_grid_presence.size() != undo_data.compressed_indices.size() ||
       layer.level < 1 || layer.level > 13 || !layer.disps || layer.grids_num <= 0 ||
       MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps)) {
     return false;
@@ -2523,12 +2540,16 @@ try
     Array<std::byte> compressed_redo;
     Array<float (*)[3]> missing;
     Array<float (*)[3]> published;
+    /* Detached old allocated pages stay owned until publication/refresh succeeds. */
+    Array<float (*)[3]> retired;
+    Array<uint8_t> redo_presence;
     BitVector<> originally_sparse;
   };
   Array<StagedNode> staged(undo_data.compressed_indices.size());
   BLI_SCOPED_DEFER([&]() {
     for (StagedNode &stage : staged) {
       for (auto *grid : stage.missing) { if (grid) { MEM_delete(grid); } }
+      for (auto *grid : stage.retired) { if (grid) { MEM_delete(grid); } }
     }
   });
   size_t largest_bytes = 0, touched_bytes = 0;
@@ -2564,9 +2585,13 @@ try
     StagedNode &stage = staged[node_i];
     const Span<int> grids = stage.grids;
     undo_data.read_layer(node_i, scratch, deltas);
-    if (deltas.size() != int64_t(grids.size()) * area) { return false; }
+    const Span<uint8_t> presence = undo_data.layer_grid_presence[node_i];
+    if (deltas.size() != int64_t(grids.size()) * area ||
+        presence.size() != grids.size()) { return false; }
     stage.incoming = deltas.as_span();
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
+    stage.retired = Array<float (*)[3]>(grids.size(), nullptr);
+    stage.redo_presence = Array<uint8_t>(grids.size());
     if (refresh_object) {
       stage.published = Array<float (*)[3]>(grids.size(), nullptr);
       stage.originally_sparse = BitVector<>(grids.size(), false);
@@ -2576,19 +2601,21 @@ try
       const int g = grids[grid_i];
       const MDisps &live = layer.disps[g];
       const int64_t offset = int64_t(grid_i) * area;
-      /* An absent grid already represents all positive-zero samples. Do not
-       * materialize it just because the Undo node covers a larger PBVH region.
-       * Negative zero remains explicit to preserve exact expanded bytes. */
-      bool incoming_implicit_zero = !live.disps;
+      if (presence[grid_i] > 1) { return false; }
+      const bool incoming_sparse = presence[grid_i] == 0;
+      stage.redo_presence[grid_i] = uint8_t(live.disps != nullptr);
+      /* An absent captured page must have exact positive-zero expanded bytes.
+       * An allocated zero page remains allocated; never infer identity from value. */
       for (int j = 0; j < area; ++j) {
         const float3 value = deltas[offset + j];
         if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
           return false;
         }
-        incoming_implicit_zero = incoming_implicit_zero &&
-                                 value.x == 0.0f && value.y == 0.0f && value.z == 0.0f &&
-                                 !std::signbit(value.x) && !std::signbit(value.y) &&
-                                 !std::signbit(value.z);
+        if (incoming_sparse &&
+            (value.x != 0.0f || value.y != 0.0f || value.z != 0.0f ||
+             std::signbit(value.x) || std::signbit(value.y) || std::signbit(value.z))) {
+          return false;
+        }
       }
       if (live.disps) {
         std::memcpy(outgoing.data() + offset, live.disps, size_t(area) * sizeof(float3));
@@ -2598,7 +2625,7 @@ try
       }
       if (!live.disps) {
         if (refresh_object) { stage.originally_sparse[grid_i].set(true); }
-        if (!incoming_implicit_zero) {
+        if (!incoming_sparse) {
           stage.missing[grid_i] = MEM_new_array<float[3]>(area, "Undo staged sparse layer grid");
           if (!stage.missing[grid_i]) { return false; }
         }
@@ -2633,14 +2660,18 @@ try
     for (const int grid_i : stage.grids.index_range()) {
       const int g = stage.grids[grid_i];
       MDisps &live = layer.disps[g];
+      if (undo_data.layer_grid_presence[node_i][grid_i] == 0) {
+        /* Detach, not free: a failed refresh may need this exact page back. */
+        std::swap(live.disps, stage.retired[grid_i]);
+      }
       if (stage.missing[grid_i]) {
         live.disps = stage.missing[grid_i];
         stage.missing[grid_i] = nullptr;
       }
       const int64_t offset = int64_t(grid_i) * area;
       if (refresh_object) { stage.published[grid_i] = live.disps; }
-      /* No allocation was needed for an absent positive-zero incoming grid.
-       * Its redo bytes were still prepared, and rollback retains null. */
+      /* A captured absent page needs no write. Its outgoing allocation and
+       * redo bytes are retained independently for reversal. */
       if (!live.disps) { continue; }
       if (refresh_object && !stage.originally_sparse[grid_i].test()) {
         /* Retain the exact pre-exchange live values in the existing stage. */
@@ -2654,6 +2685,7 @@ try
         std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
       }
     }
+    std::swap(undo_data.layer_grid_presence[node_i], stage.redo_presence);
     if (Node *raw = undo_data.raw_node(node_i)) {
       if (refresh_object) {
         for (const int j : stage.raw_redo.index_range()) {
@@ -2729,7 +2761,11 @@ try
     StagedNode &stage = staged[node_i];
     for (const int j : stage.grids.index_range()) {
       MDisps &live = bound_directory[stage.grids[j]];
-      if (stage.originally_sparse[j].test()) {
+      if (stage.retired[j]) {
+        /* Original allocated page was detached, not overwritten. */
+        std::swap(live.disps, stage.retired[j]);
+      }
+      else if (stage.originally_sparse[j].test()) {
         std::swap(live.disps, stage.missing[j]);
       }
       else {
@@ -2737,6 +2773,7 @@ try
         std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
       }
     }
+    std::swap(undo_data.layer_grid_presence[node_i], stage.redo_presence);
     if (Node *raw = undo_data.raw_node(node_i)) {
       std::memcpy(raw->sculpt_layer_disps.data(), stage.raw_redo.data(),
                   stage.raw_redo.as_span().size_in_bytes());
@@ -4554,7 +4591,9 @@ static void store_sculpt_layer_disps(const Object &object,
   }
   const MultiresSculptLayer *layer = bke::multires_layers::active(mmd);
   if (!layer || !layer->disps || layer->level != mmd.totlvl ||
-      layer->grids_num != id_cast<const Mesh *>(object.data)->corners_num)
+      layer->grids_num != id_cast<const Mesh *>(object.data)->corners_num ||
+      layer->grids_num <= 0 ||
+      MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps))
   {
     return;
   }
@@ -4569,12 +4608,15 @@ static void store_sculpt_layer_disps(const Object &object,
    * and represent an implicit all-zero grid. */
   for (const int grid : unode.grids) {
     if (grid < 0 || grid >= layer->grids_num || layer->disps[grid].level != layer->level ||
-        layer->disps[grid].totdisp != area)
+        layer->disps[grid].totdisp != area ||
+        (layer->disps[grid].disps &&
+         MEM_allocN_len(layer->disps[grid].disps) < size_t(area) * sizeof(float[3])))
     {
       return;
     }
   }
 
+  unode.sculpt_layer_presence.reinitialize(unode.grids.size());
   unode.sculpt_layer_grid_area = area;
   unode.sculpt_layer_disps.reinitialize(int64_t(unode.grids.size()) * int64_t(area));
   for (const int grid_i : unode.grids.index_range()) {
@@ -4582,6 +4624,7 @@ static void store_sculpt_layer_disps(const Object &object,
     MutableSpan<float3> dst = unode.sculpt_layer_disps.as_mutable_span().slice(
         int64_t(grid_i) * area, area);
     const float (*src)[3] = layer->disps[grid].disps;
+    unode.sculpt_layer_presence[grid_i] = uint8_t(src != nullptr);
     if (src == nullptr) {
       dst.fill(float3(0.0f, 0.0f, 0.0f));
       continue;
@@ -5509,6 +5552,7 @@ static size_t node_size_in_bytes(const Node &node)
   /* MULTIRES_FACESETS_DRAW_V01: count retained HR IDs in Blender's Undo budget. */
   size += node.grid_face_sets.as_span().size_in_bytes();
   size += node.sculpt_layer_disps.as_span().size_in_bytes();
+  size += node.sculpt_layer_presence.as_span().size_in_bytes();
   size += node.face_indices.as_span().size_in_bytes();
   return size;
 }
