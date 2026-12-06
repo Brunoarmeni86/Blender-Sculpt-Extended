@@ -417,9 +417,16 @@ inline IndexMask extend_shared_region(Object &object, const Brush &brush,
     const IndexMask leaves=bke::pbvh::all_leaf_nodes(pbvh,memory);
     leaves.foreach_index([&](int n){for(int grid:nodes[n].grids()){s.grid_owners[grid]=n;}});
   }
-  BitVector<> included(nodes.size(),false);
+  /* PERF04: closure membership and output are proportional to the reached
+   * nodes. Do not initialize a full PBVH bitset and scan all nodes per dab. */
+  Set<int> included;
+  Vector<int> included_nodes;
   Vector<int> frontier;
-  initial.foreach_index([&](int n){included[n].set();frontier.append(n);});
+  initial.foreach_index([&](int n){
+    included.add(n);
+    included_nodes.append(n);
+    frontier.append(n);
+  });
   const auto &cache=*object.runtime->sculpt_session->cache;
   const bool plane_footprint=ELEM(brush.sculpt_brush_type,SCULPT_BRUSH_TYPE_CLAY_STRIPS,
                                   SCULPT_BRUSH_TYPE_CLAY_THUMB,SCULPT_BRUSH_TYPE_PLANE);
@@ -441,7 +448,11 @@ inline IndexMask extend_shared_region(Object &object, const Brush &brush,
       SubdivCCGNeighbors neighbors;BKE_subdiv_ccg_neighbor_coords_get(*s.ccg,coord,true,neighbors);
       for(const auto duplicate:neighbors.duplicates()) {
         const int owner=s.grid_owners[duplicate.grid_index];
-        if(owner>=0 && !included[owner]) {included[owner].set();next.append(owner);}
+        if(owner>=0 && !included.contains(owner)) {
+          included.add(owner);
+          included_nodes.append(owner);
+          next.append(owner);
+        }
       }
     };
     for (const int n:frontier) {
@@ -462,7 +473,8 @@ inline IndexMask extend_shared_region(Object &object, const Brush &brush,
     }
     frontier=std::move(next);
   }
-  return IndexMask::from_predicate(nodes.index_range(),memory,[&](int n){return included[n];},exec_mode::serial);
+  std::sort(included_nodes.begin(),included_nodes.end());
+  return IndexMask::from_indices(included_nodes.as_span(),memory);
 }
 inline bool sampling_offset_needed(const Brush &brush)
 {
