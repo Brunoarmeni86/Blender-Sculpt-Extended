@@ -438,8 +438,7 @@ static void draw_subdiv_invalidate_evaluator_for_orco(bke::subdiv::Subdiv *subdi
     delete subdiv->evaluator;
     subdiv->evaluator = nullptr;
 
-    delete subdiv->topology_refiner;
-    subdiv->topology_refiner = nullptr;
+    bke::subdiv::release_topology(*subdiv);
   }
 }
 
