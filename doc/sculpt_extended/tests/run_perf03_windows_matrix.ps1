@@ -9,6 +9,7 @@ param(
     [switch]$PackedUndoMatrix,
     [switch]$StrengthSmoothMatrix,
     [switch]$SubdivMatrix,
+    [switch]$SubdivOnly,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -35,13 +36,16 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
+if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'SubdivOnly cannot be combined with layer/scale campaigns' }
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
+if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly) { throw 'ExistingExe requires ScaleOnly or SubdivOnly' }
+if ($SubdivOnly) { $SubdivMatrix = $true }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -56,9 +60,94 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
 }
 Save-State
 try {
+    if ($ScaleOnly -or ($SubdivOnly -and $ExistingExe)) {
+        if (!$ExistingExe -or $BinaryCommit -notmatch '^[0-9a-f]{40}
+        $Exe = (Resolve-Path -LiteralPath $ExistingExe).Path
+        & git -C $Source merge-base --is-ancestor $Minimum $BinaryCommit
+        if ($LASTEXITCODE -ne 0) { throw 'Binary predates PERF03 checkpoint' }
+        & git -C $Source merge-base --is-ancestor $BinaryCommit $Head
+        if ($LASTEXITCODE -ne 0) { throw 'Binary source not in selected history' }
+        $State.install = Split-Path -Parent $Exe
+    } else {
+        $Build = (Resolve-Path -LiteralPath $Build).Path
+        $Install = Join-Path $Root "install-perf03-$Stamp"
+        $State.build = $Build
+        $State.install = $Install
+        Save-State
+        & (Join-Path $PSScriptRoot 'build_and_run_t12_candidate.ps1') -Root $Campaign -BuildDirectory $Build -InstallDirectory $Install -BuildOnly -SkipWintab
+        $Exe = Join-Path $Install 'blender.exe'
+        $BinaryCommit = $Head
+    }
+    if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw 'Missing executable' }
+    $State.executable = $Exe
+    $State.binary_commit = $BinaryCommit
+    $State.binary_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+    Save-State
     if ($ScaleOnly) {
-        if (!$ExistingExe -or $BinaryCommit -notmatch '^[0-9a-f]{40}$') {
-            throw 'ScaleOnly requires reviewed existing executable and full embedded source commit'
+        foreach ($Level in 5,6,7) {
+            $Cell = 'L{0}_SCALE' -f $Level
+            Invoke-Cell $Cell @('--level',"$Level",'--candidate-ab','--keep-ccg','--scale-study','--repeats','11')
+            if ($State.cells[$Cell] -ne 0) { break }
+        }
+    } elseif ($SubdivOnly) {
+        Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+        Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
+        Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
+    } else {
+        $Common = @('--level','4','--candidate-ab','--keep-ccg','--reconstruction','--layer-grid-audit','--repeats','11')
+        Invoke-Cell 'L4_SINGLE_DENSE' ($Common + @('--layer-oracle','dense'))
+        Invoke-Cell 'L4_SINGLE_SPARSE' ($Common + @('--layer-oracle','sparse'))
+        Invoke-Cell 'L4_THREE_DRAW' ($Common + @('--layers','3','--lifecycle'))
+        Invoke-Cell 'L4_FIVE_SMOOTH' ($Common + @('--layers','5','--brush','Smooth','--lifecycle'))
+        Invoke-Cell 'L4_THREE_CLAY' ($Common + @('--layers','3','--brush','Clay Strips'))
+        Invoke-Cell 'L4_BASE_SPARSE' @('--level','4','--base-sparse')
+        if ($SubdivMatrix) {
+            Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+            Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
+            Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
+        }
+        if ($StrengthSmoothMatrix) {
+            Invoke-Cell 'L4_DRAW_STRENGTH_RECONSTRUCT' ($Common + @('--layers','3','--lifecycle','--strength-reconstruct'))
+            Invoke-Cell 'L4_SMOOTH_STRENGTH_RECONSTRUCT' ($Common + @('--layers','5','--brush','Smooth','--lifecycle','--strength-reconstruct'))
+            $SmoothAB = @('--level','5','--candidate-ab','--keep-ccg','--reconstruction','--layers','3','--brush','Smooth','--isolation','on','--repeats','11')
+            Invoke-Cell 'L5_SMOOTH_MULTISCALE_OFF' ($SmoothAB + @('--smooth-multiscale','off'))
+            Invoke-Cell 'L5_SMOOTH_MULTISCALE_ON' ($SmoothAB + @('--smooth-multiscale','on'))
+        }
+        if ($PackedUndoMatrix) {
+            Invoke-Cell 'L4_DRAW_PACKED_UNDO' ($Common + @('--layers','3','--lifecycle','--packed-undo'))
+            Invoke-Cell 'L4_DRAW_PACKED_UNDO_RAW' ($Common + @('--layers','3','--lifecycle','--packed-undo','--undo-raw-fallback'))
+            Invoke-Cell 'L4_DRAW_DENSE_UNDO_RAW' ($Common + @('--layers','3','--lifecycle','--undo-raw-fallback'))
+        }
+        if ($IsolationMatrix) {
+            # Explicit comparison of isolation policy, using the same build.
+            # Separate toggle cell so its failure cannot suppress the brush A/B.
+            Invoke-Cell 'L4_CLAY_ISOLATION_ON' ($Common + @('--layers','3','--brush','Clay Strips','--isolation','on'))
+            Invoke-Cell 'L4_CLAY_ISOLATION_OFF' ($Common + @('--layers','3','--brush','Clay Strips','--isolation','off'))
+            Invoke-Cell 'L4_SMOOTH_ISOLATION_ON' ($Common + @('--layers','5','--brush','Smooth','--isolation','on'))
+            Invoke-Cell 'L4_SMOOTH_ISOLATION_OFF' ($Common + @('--layers','5','--brush','Smooth','--isolation','off'))
+            Invoke-Cell 'L4_DRAW_TOGGLE' ($Common + @('--layers','3','--brush','Draw','--toggle-probe'))
+            Invoke-Cell 'L4_CLAY_TOGGLE' ($Common + @('--layers','3','--brush','Clay Strips','--toggle-probe'))
+            Invoke-Cell 'L4_SMOOTH_TOGGLE' ($Common + @('--layers','5','--brush','Smooth','--toggle-probe'))
+        }
+    }
+    $State.status = 'complete_review_required'
+    if (@($State.cells.Values | Where-Object { $_ -ne 0 }).Count) {
+        $State.status = 'diagnostics_incomplete_or_failed'
+    }
+} catch {
+    $State.status = 'failed'
+    $State.error = $_.ToString()
+    throw
+} finally {
+    Save-State
+    Write-Host "INSTALLAZIONE: $($State.install)"
+    Write-Host "BINARY COMMIT: $($State.binary_commit)"
+    Write-Host "RISULTATI: $Campaign"
+    Write-Host "STATO: $($State.status)"
+}
+if ($State.status -ne 'complete_review_required') { exit 2 }
+) {
+            throw 'Existing binary campaign requires reviewed executable and full embedded source commit'
         }
         $Exe = (Resolve-Path -LiteralPath $ExistingExe).Path
         & git -C $Source merge-base --is-ancestor $Minimum $BinaryCommit
@@ -87,6 +176,10 @@ try {
             Invoke-Cell $Cell @('--level',"$Level",'--candidate-ab','--keep-ccg','--scale-study','--repeats','11')
             if ($State.cells[$Cell] -ne 0) { break }
         }
+    } elseif ($SubdivOnly) {
+        Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+        Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
+        Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
     } else {
         $Common = @('--level','4','--candidate-ab','--keep-ccg','--reconstruction','--layer-grid-audit','--repeats','11')
         Invoke-Cell 'L4_SINGLE_DENSE' ($Common + @('--layer-oracle','dense'))
