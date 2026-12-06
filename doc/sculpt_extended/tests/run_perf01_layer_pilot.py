@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "53f6207d35e89d2d2e258e6df2c32561d583539c", args.binary_commit]).returncode != 0:
+         "8c34601addc344772643d5de2b1f62304ecdee62", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -445,12 +445,13 @@ def main():
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
-                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route == "AUTO" else "0",
+                         BLENDER_MULTIRES_CCG_AUTO_BATCH_S05="1" if route in ("AUTO", "AUTO_CACHE") else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0",
-                         BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route == "ASSETS_PROBE" else "0",
+                         BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route in ("ASSETS_PROBE", "AUTO_CACHE") else "0",
+                         BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02="1" if route == "AUTO_CACHE" else "0",
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
@@ -499,6 +500,7 @@ def main():
                         asset_probes=re.findall(r"\[SUBDIV_S02_PROBE\] result=(\S+)", log),
                         retained_lifetime_passes=log.count("[SUBDIV_S02B_LIFETIME] result=PASS"),
                         asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
+                        topology_cache=re.findall(r"event=CCG_TOPOLOGY_CACHE_S02 result=(\S+)", cold),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
                         grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
                         face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
@@ -551,7 +553,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE")
         if args.subdiv_fixture == "cube-mask":
             # Extraordinary-heavy closed cage may contain no uniform root.
             # Root lookup has its own positive-evidence grid test.
@@ -592,7 +594,7 @@ def main():
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
-                elif route == "AUTO":
+                elif route in ("AUTO", "AUTO_CACHE"):
                     choices = e["auto_choices"]
                     face_count = sum(choice == "FACE" for choice, points, budget, threads in choices)
                     tile_count = len(choices) - face_count
@@ -605,6 +607,17 @@ def main():
                             for choice, points, budget, threads in choices) and
                         all(0 < int(scratch_bytes) <= 16 * 1024 * 1024
                             for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"]))
+                    if route == "AUTO_CACHE":
+                        cache_events = e["topology_cache"]
+                        e["topology_cache_hits"] = cache_events.count("HIT")
+                        e["topology_cache_stores"] = cache_events.count("STORE")
+                        # A runtime that does not survive rebuilds is not proof
+                        # of successful reuse; preserve this as a separate gate.
+                        e["topology_cache_exercised"] = (
+                            e["topology_cache_hits"] > 0 and
+                            e["asset_reuse"] >= e["topology_cache_hits"])
+                        evidence[route] = (evidence[route] and
+                            e["topology_cache_stores"] > 0 and e["topology_cache_exercised"])
                 elif route in ("TILED", "TILED_ROOT"):
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
