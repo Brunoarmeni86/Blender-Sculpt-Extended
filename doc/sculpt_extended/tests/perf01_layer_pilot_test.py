@@ -57,5 +57,16 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(row["stroke_ms"]["p95"], 3)
 
 
+    def test_reconstruction_hard_invariants(self):
+        from run_perf01_layer_pilot import reconstruction_integrity
+        valid = dict(status="MEASURED", exact_protection=True, nonfinite_samples=0)
+        self.assertTrue(reconstruction_integrity({"a": valid}))
+        self.assertFalse(reconstruction_integrity({}))
+        for invalid in (dict(valid, status="NOT_AVAILABLE"),
+                        dict(valid, exact_protection=False),
+                        dict(valid, nonfinite_samples=1)):
+            self.assertFalse(reconstruction_integrity({"a": valid, "b": invalid}))
+
+
 if __name__ == "__main__":
     unittest.main()
