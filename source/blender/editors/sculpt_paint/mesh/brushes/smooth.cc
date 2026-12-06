@@ -406,7 +406,12 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
   const char *multiscale_env = std::getenv("BLENDER_SCULPT_DELTA_MULTISCALE_PERF04");
   const bool multiscale = multiscale_env && multiscale_env[0] == '1' &&
                           multiscale_env[1] == '\0' && ccg.level >= 5;
-  const int wide_step = multiscale ? (1 << std::min(ccg.level - 4, 3)) : 1;
+  const int wide_step = multiscale ? (1 << std::min(int(ccg.level) - 4, 3)) : 1;
+  const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
+  if (multiscale && trace && trace[0] == '1' && trace[1] == '\0') {
+    std::printf("[PERF04_DELTA_MULTISCALE] level=%d step=%d nodes=%lld\n",
+                int(ccg.level), wide_step, static_cast<long long>(node_mask.size()));
+  }
   const auto read_delta = [&](const SubdivCCGCoord coord) -> float3 {
     const int index = coord.to_index(key);
     return ccg.positions[index] - reference.lookup(index);
