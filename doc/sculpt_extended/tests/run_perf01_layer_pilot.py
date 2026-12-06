@@ -256,6 +256,7 @@ def main():
     p.add_argument("--lifecycle", action="store_true")
     p.add_argument("--subdiv-compare", action="store_true",
                    help="Compare scalar, adaptive scalar, face batch and tiled CCG entry on one immutable fixture")
+    p.add_argument("--subdiv-fixture", choices=("grid", "cube-mask"), default="grid")
     p.add_argument("--strength-reconstruct", action="store_true",
                    help="Reconstruct Strength changes from persistent composition")
     p.add_argument("--smooth-multiscale", choices=("default", "off", "on"), default="default",
@@ -275,6 +276,9 @@ def main():
     args = p.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
+    if args.subdiv_fixture != "grid" and not (
+            args.subdiv_compare and args.layers == 1 and args.level == 4):
+        p.error("cube-mask requires a separate L4 one-layer Subdiv comparison")
     if args.subdiv_compare and (args.base_sparse or args.candidate_ab or args.keep_ccg or
                                 args.reconstruction or args.lifecycle or args.layer_grid_audit or
                                 args.layer_oracle != "off" or args.scale_study or args.toggle_probe or
@@ -374,6 +378,7 @@ def main():
                     strength_reconstruct=args.strength_reconstruct,
                     smooth_multiscale=args.smooth_multiscale,
                     scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
+                    subdiv_fixture=args.subdiv_fixture,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -435,7 +440,8 @@ def main():
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0")
         if args.subdiv_compare:
-            flags.update(BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
+            flags.update(BSE_SUBDIV_FIXTURE=args.subdiv_fixture,
+                         BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
                          BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0",
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
@@ -475,6 +481,12 @@ def main():
                     raise RuntimeError("Incomplete Subdiv entry/level cycles")
                 row["subdiv_cycles"] = cycles
                 row["subdiv_level_cycles"] = level_cycles
+                if native_report.get("subdiv_fixture") != args.subdiv_fixture:
+                    raise RuntimeError("Subdiv fixture identity mismatch")
+                if args.subdiv_fixture == "cube-mask":
+                    row["base_mask_range"] = native_report["base_mask_range"]
+                    if not row["base_mask_range"][0] < row["base_mask_range"][1]:
+                        raise RuntimeError("Nonuniform base Mask not exercised")
                 if phase == "SUBDIV_CHECK":
                     cold = (d / "cold.log").read_text(encoding="utf-8", errors="replace")
                     log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
@@ -539,6 +551,10 @@ def main():
     write(out / "identity.json", identity)
     if args.subdiv_compare:
         routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO")
+        if args.subdiv_fixture == "cube-mask":
+            # Extraordinary-heavy closed cage may contain no uniform root.
+            # Root lookup has its own positive-evidence grid test.
+            routes = tuple(r for r in routes if r != "TILED_ROOT")
         for route in routes:
             invoke("SUBDIV_CHECK", route, 3)
             invoke("SUBDIV_TIMING", route, args.repeats)
