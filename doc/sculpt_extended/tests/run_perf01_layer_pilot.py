@@ -273,7 +273,11 @@ def main():
                    help="Explicit disposable L5-L7 one-layer Draw diagnostic without raw dumps")
     p.add_argument("--reconstruction", action="store_true",
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
+    p.add_argument("--canonical-replay", action="store_true",
+                   help="PERF05-A: two independent opens of the same published fixture; strict residual localization")
     args = p.parse_args()
+    if args.canonical_replay and not (args.reconstruction and args.lifecycle and args.layer_grid_audit):
+        p.error("Canonical replay requires reconstruction, lifecycle and layer grid audit")
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
         p.error("Full binary commit SHA required")
     if args.subdiv_fixture != "grid" and not (
@@ -379,16 +383,21 @@ def main():
                     smooth_multiscale=args.smooth_multiscale,
                     scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
                     subdiv_fixture=args.subdiv_fixture,
+                    canonical_replay=args.canonical_replay,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
 
-    def invoke(phase, route, count, input_file=None, prepare_retry=0):
+    def invoke(phase, route, count, input_file=None, prepare_retry=0, replay=False):
         name = route + "_" + phase
         if prepare_retry:
             if phase != "PREPARE":
                 raise RuntimeError("Only fixture preparation may be retried")
             name += "_RETRY" + str(prepare_retry)
+        if replay:
+            if phase != "REOPEN" or input_file is None:
+                raise RuntimeError("Canonical replay must reopen the published fixture")
+            name += "_REPLAY"
         d = out / name
         d.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith(
@@ -792,7 +801,10 @@ def main():
     for route in routes:
         checked = invoke("CHECK", route, 3)
         if args.reconstruction and checked["result"] == "COMPLETE_REVIEW_REQUIRED":
-            invoke("REOPEN", route, 1, out / (route + "_CHECK") / "published.blend")
+            published = out / (route + "_CHECK") / "published.blend"
+            reopened = invoke("REOPEN", route, 1, published)
+            if args.canonical_replay and reopened["result"] == "COMPLETE_REVIEW_REQUIRED":
+                invoke("REOPEN", route, 1, published, replay=True)
         if (checked["result"] == "COMPLETE_REVIEW_REQUIRED" and
             checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
             and route != "REJECT" and not args.base_sparse):
@@ -924,6 +936,15 @@ def main():
             input_equivalence[route] = all(
                 comparisons[k].get("exact_geometry") is True and
                 comparisons[k].get("exact_protection") is True for k in keys)
+        if args.canonical_replay:
+            from perf05_canonical_replay import analyze_route
+            canonical = {}
+            for route in routes:
+                try:
+                    canonical[route] = analyze_route(out, route, layer_grid_snapshots, layer_grid_compare)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    canonical[route] = dict(result="NOT_AVAILABLE", error=str(exc))
+            write(out / "canonical_replay.json", dict(routes=canonical, production_authority=False))
         write(out / "reconstruction.json", dict(comparisons=comparisons,
               persistence=persistence, hard_invariants=hard_invariants,
               exact_cumulative_edited_inputs=input_equivalence,
