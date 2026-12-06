@@ -1,0 +1,202 @@
+"""Same-binary PERF01 pilot; creates and uses only a disposable factory fixture."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import time
+
+CANDIDATE_FLOOR = "e0f259b52ceab2fe2e58afc478dd8dc0a4be37d2"
+
+
+def sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def timing_summary(rows):
+    if not rows:
+        return None
+    warm = rows[1:]
+    result = dict(first=rows[0], warm_count=len(warm))
+    for k in ("stroke_ms", "commit_ms", "update_ms", "total_ms"):
+        values = sorted(float(row[k]) for row in warm)
+        result[k] = (dict(median=statistics.median(values),
+                          p95=values[math.ceil(0.95 * len(values)) - 1],
+                          raw=values) if values else None)
+    return result
+
+
+def evidence(log, route, repeat):
+    bases = {}
+    layers = {}
+    pending_layers = []
+    for line in log.splitlines():
+        if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
+            pending_layers = []
+        elif line.startswith("[MULTIRES_LAYER_AUDIT] "):
+            pending_layers.append(json.loads(line.split("] ", 1)[1]))
+        elif line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row = json.loads(line.split("] ", 1)[1])
+            bases[row["label"]] = row
+            layers[row["label"]] = pending_layers
+    protected = ("native_hash", "cage_hash", "mask_base_hash", "mask_master_hash",
+                 "visibility_base_hash", "visibility_master_hash")
+    if "INITIAL" not in bases:
+        return dict(result="NOT_EXERCISED", reason="missing fingerprint")
+    initial = bases["INITIAL"]
+    checks = []
+    for i in range(repeat):
+        edit, after = "EDITED_" + str(i), "AFTER_" + str(i)
+        before = "INITIAL" if i == 0 else "AFTER_" + str(i - 1)
+        if any(k not in bases for k in (before, edit, after)):
+            return dict(result="INCOMPLETE", checks=checks)
+        begin = re.search(r"(?m)^PERF01_COMMIT_BEGIN " + str(i) + r"\s*$", log)
+        end = re.search(r"(?m)^PERF01_COMMIT_END " + str(i) + r"\s*$", log)
+        interval = log[begin.end():end.start()] if begin and end and begin.end() < end.start() else ""
+        local = "[PERF02_LAYER_PUBLISH] result=COMMITTED" in interval
+        refusal = "[PERF02_LAYER_PUBLISH] result=REFUSED" in interval
+        global_route = "[LAYER_COMMIT_ROUTE] route=GLOBAL" in interval
+        exact_protected = all(bases[k][p] == initial[p]
+                              for k in (edit, after) for p in protected)
+        previous_layer = layers[before]
+        after_layer = layers[after]
+        active_changed = (len(previous_layer) == len(after_layer) == 1 and
+                          previous_layer[0]["grids_hash"] != after_layer[0]["grids_hash"])
+        checks.append(dict(index=i, pending_before_commit=bool(bases[edit]["pending_coords"]),
+                           clean_after=not bases[after]["pending_coords"],
+                           local=local, refusal=refusal, global_route=global_route,
+                           protected=exact_protected, active_changed=active_changed,
+                           invalid=sum(bases[k]["invalid"] for k in (before, edit, after))))
+    exercised = sum(c["pending_before_commit"] and
+                    (c["local"] if route == "STAGED" else
+                     (c["refusal"] and c["global_route"]) if route == "REJECT" else
+                     c["global_route"] and not c["local"] and not c["refusal"])
+                    for c in checks)
+    safe = all(c["protected"] and c["active_changed"] and c["clean_after"] and
+               not c["invalid"] for c in checks)
+    return dict(result="OBSERVED_REVIEW_REQUIRED" if exercised and safe else
+                "FAIL" if not safe else "NOT_EXERCISED", checks=checks,
+                explicit_route_exercised=exercised, requested_route=route,
+                full_surface_parity_verified=False, production_authority=False)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--blender", required=True, type=Path)
+    p.add_argument("--binary-commit", required=True)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--level", type=int, default=4, choices=range(3, 8))
+    p.add_argument("--grid", type=int, default=17, choices=(17, 39))
+    p.add_argument("--size", type=int, default=35, choices=(20, 35, 75, 120))
+    p.add_argument("--repeats", type=int, default=11, choices=range(2, 33))
+    p.add_argument("--timeout", type=int, default=1800)
+    p.add_argument("--candidate-ab", action="store_true")
+    args = p.parse_args()
+    if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
+        p.error("Full binary commit SHA required")
+    if args.candidate_ab and (args.level != 4 or args.grid != 17):
+        p.error("Candidate A/B remains restricted to small L4 disposable fixture")
+    source = Path(__file__).resolve().parents[3]
+    native = Path(__file__).with_name("perf01_layer_native.py").resolve()
+    exe = args.blender.resolve()
+    if not exe.is_file():
+        p.error("Blender executable missing")
+    if args.candidate_ab and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor", CANDIDATE_FLOOR,
+         args.binary_commit]).returncode != 0:
+        p.error("Candidate A/B requires PERF02-A1 native binary or descendant")
+    head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
+                                   text=True).strip()
+    out = args.root.resolve() / time.strftime("PERF01_LAYER_%Y%m%d_%H%M%S")
+    out.mkdir(parents=True, exist_ok=False)
+    fixture = out / "factory_layer.blend"
+    binary_hash = sha(exe)
+    identity = dict(source_head=head, source_directory=str(source),
+                    binary_commit=args.binary_commit, binary_sha256=binary_hash,
+                    executable=str(exe), native_script_sha256=sha(native),
+                    runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
+                    size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
+                    production_authority=False)
+    write(out / "identity.json", identity)
+    results = {}
+
+    def invoke(phase, route, count):
+        name = route + "_" + phase
+        d = out / name
+        d.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(
+            ("BLENDER_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_", "BSE_"))}
+        flags = dict(BSE_PERF01_OUT=str(d), BSE_PERF01_FIXTURE=str(fixture),
+                     BSE_PERF01_PHASE=phase, BSE_PERF01_LEVEL=str(args.level),
+                     BSE_PERF01_GRID=str(args.grid), BSE_PERF01_REPEATS=str(count),
+                     BSE_PERF01_SIZE=str(args.size), BSE_PERF01_BINARY_COMMIT=args.binary_commit,
+                     BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0" if route == "GLOBAL" else "1",
+                     BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02="0" if route == "GLOBAL" else "1",
+                     BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="1" if route == "REJECT" else "0",
+                     BLENDER_LAYER_RESP_TRACE="1" if phase == "CHECK" else "0")
+        env.update(flags)
+        write(d / "flags.json", flags)
+        command = [str(exe), "--factory-startup", "--disable-autoexec"]
+        if phase != "PREPARE":
+            if sha(fixture) != identity["fixture_sha256"]:
+                raise RuntimeError("Input fixture modified")
+            command.append(str(fixture))
+        command += ["--python-exit-code", "1", "--python", str(native)]
+        row = dict(result="INCOMPLETE")
+        try:
+            if sha(exe) != binary_hash:
+                raise RuntimeError("Executable changed")
+            with (d / "stdout.log").open("wb") as stdout, (d / "stderr.log").open("wb") as stderr:
+                row["exit"] = subprocess.run(command, env=env, stdout=stdout, stderr=stderr,
+                                               timeout=args.timeout).returncode
+            native_report = json.loads((d / "native.json").read_text(encoding="utf-8"))
+            row["native_result"] = native_report["result"]
+            row["result"] = ("COMPLETE_REVIEW_REQUIRED" if row["exit"] == 0 and
+                             native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
+            if phase == "CHECK":
+                log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
+                row["route_evidence"] = evidence(log, route, count)
+            if phase == "TIMING":
+                row["timing"] = timing_summary(native_report["steps"])
+                row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
+            if phase != "PREPARE" and sha(fixture) != identity["fixture_sha256"]:
+                raise RuntimeError("Input fixture modified")
+        except Exception as exc:
+            row.update(result="FAIL", error=str(exc))
+        results[name] = row
+        write(out / "results.json", results)
+        print(name, row["result"], flush=True)
+        return row
+
+    prep = invoke("PREPARE", "GLOBAL", 1)
+    if prep["result"] != "COMPLETE_REVIEW_REQUIRED" or not fixture.is_file():
+        raise SystemExit("Fixture preparation failed: " + str(out))
+    identity["fixture_sha256"] = sha(fixture)
+    write(out / "identity.json", identity)
+    routes = ("GLOBAL", "STAGED", "REJECT") if args.candidate_ab else ("GLOBAL",)
+    for route in routes:
+        checked = invoke("CHECK", route, 3)
+        if (checked["result"] == "COMPLETE_REVIEW_REQUIRED" and
+            checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
+            and route != "REJECT"):
+            invoke("TIMING", route, args.repeats)
+    print("PERF01 REPORT:", out, flush=True)
+    print("Pilot only; inspect route evidence and correctness before comparing timings.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
