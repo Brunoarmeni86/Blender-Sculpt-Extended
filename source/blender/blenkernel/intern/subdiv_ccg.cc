@@ -7,6 +7,7 @@
  */
 
 #include <atomic>
+#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -280,7 +281,7 @@ static void subdiv_ccg_eval_special_grid(Subdiv &subdiv,
 struct LimitBuildS08 {
   std::shared_ptr<const LimitSampleCacheS08> source;
   std::shared_ptr<LimitSampleCacheS08> destination;
-  std::atomic<int64_t> reused{0}, captured{0};
+  std::atomic<int64_t> reused{0}, captured{0}, nonfinite{0};
 };
 
 static int64_t limit_sample_index_s08(const LimitSampleCacheS08 &cache,
@@ -603,6 +604,7 @@ struct SubdivCCGFaceBatchScratch {
   Array<int> elements;
   Array<OpenSubdiv_PatchCoord> missing_coords;
   Array<int> missing_indices;
+  bool limit_compaction_declined = false;
   Array<float3> positions;
   Array<float3> dPdu;
   Array<float3> dPdv;
@@ -792,12 +794,27 @@ static void subdiv_ccg_eval_prepared_batch(
     return first_element >= 0 ? first_element + i : scratch.elements[i];
   };
   const auto *source = limit_build ? limit_build->source.get() : nullptr;
+  /* Both full-batch callers enumerate increasing destination indices.
+   * Skip cache bookkeeping entirely outside the bounded grid prefix. */
+  if (source && (scratch.limit_compaction_declined ||
+                 int64_t(element_at(0)) >= int64_t(source->grids) * subdiv_ccg.grid_area)) {
+    source = nullptr;
+  }
+  if (source) {
+    try {
+      if (scratch.missing_coords.size() < points_num ||
+          scratch.missing_indices.size() < points_num) {
+        scratch.missing_coords.reinitialize(points_num);
+        scratch.missing_indices.reinitialize(points_num);
+      }
+    }
+    catch (const std::bad_alloc &) {
+      scratch.limit_compaction_declined = true;
+      source = nullptr;
+    }
+  }
   int misses = points_num;
   if (source) {
-    if (scratch.missing_coords.size() < points_num) {
-      scratch.missing_coords.reinitialize(points_num);
-      scratch.missing_indices.reinitialize(points_num);
-    }
     misses = 0;
     for (const int i : IndexRange(points_num)) {
       if (limit_sample_index_s08(*source, subdiv_ccg, element_at(i)) < 0) {
@@ -834,17 +851,24 @@ static void subdiv_ccg_eval_prepared_batch(
     }
     limit_build->reused.fetch_add(points_num - misses, std::memory_order_relaxed);
   }
-  if (limit_build && limit_build->destination) {
+  if (limit_build && limit_build->destination &&
+      int64_t(element_at(0)) < int64_t(limit_build->destination->grids) * subdiv_ccg.grid_area) {
     auto &dst = *limit_build->destination;
-    int64_t captured = 0;
+    int64_t captured = 0, nonfinite = 0;
     for (const int i : IndexRange(points_num)) {
       const int64_t index = limit_sample_index_s08(dst, subdiv_ccg, element_at(i));
       if (index >= 0) {
         dst.samples[index] = {scratch.positions[i], scratch.dPdu[i], scratch.dPdv[i]};
+        const auto finite = [](const float3 &v) {
+          return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        nonfinite += !(finite(scratch.positions[i]) && finite(scratch.dPdu[i]) &&
+                       finite(scratch.dPdv[i]));
         ++captured;
       }
     }
     limit_build->captured.fetch_add(captured, std::memory_order_relaxed);
+    limit_build->nonfinite.fetch_add(nonfinite, std::memory_order_relaxed);
   }
   if (profile) {
     subdiv_ccg_profile_add_ns(
@@ -1039,10 +1063,6 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
     local.positions.reinitialize(tile_points);
     local.dPdu.reinitialize(tile_points);
     local.dPdv.reinitialize(tile_points);
-    if (limit_build && limit_build->source) {
-      local.missing_coords.reinitialize(tile_points);
-      local.missing_indices.reinitialize(tile_points);
-    }
   }
   const int side = ccg.grid_size;
   const int area = ccg.grid_area;
@@ -1830,7 +1850,8 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
       const int64_t captured = limit_build.captured.load(std::memory_order_relaxed);
       const int64_t reused = limit_build.reused.load(std::memory_order_relaxed);
       const bool complete = limit_build.destination &&
-                            captured == limit_build.destination->samples.size();
+                            captured == limit_build.destination->samples.size() &&
+                            limit_build.nonfinite.load(std::memory_order_relaxed) == 0;
       if (complete) {
         subdiv.limit_samples_s08 = std::move(limit_build.destination);
       }
