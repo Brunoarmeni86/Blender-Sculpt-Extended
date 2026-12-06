@@ -165,6 +165,7 @@ def main():
                                                timeout=args.timeout).returncode
             native_report = json.loads((d / "native.json").read_text(encoding="utf-8"))
             row["native_result"] = native_report["result"]
+            row["peak_working_set_bytes"] = native_report.get("peak_working_set_bytes")
             row["result"] = ("COMPLETE_REVIEW_REQUIRED" if row["exit"] == 0 and
                              native_report["result"] == "COMPLETE_REVIEW_REQUIRED" else "FAIL")
             if phase == "CHECK":
@@ -196,6 +197,12 @@ def main():
             invoke("TIMING", route, args.repeats)
     print("PERF01 REPORT:", out, flush=True)
     print("Pilot only; inspect route evidence and correctness before comparing timings.", flush=True)
+    complete = all(results.get(route + "_CHECK", {}).get("route_evidence", {}).get("result")
+                   == "OBSERVED_REVIEW_REQUIRED" and
+                   (route == "REJECT" or results.get(route + "_TIMING", {}).get("result")
+                    == "COMPLETE_REVIEW_REQUIRED") for route in routes)
+    if not complete:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":
