@@ -1453,6 +1453,82 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
 #endif
 }
 
+#ifdef WITH_OPENSUBDIV
+/* Opt-in disposable native probe: two numeric evaluators on the exact same
+ * refiner, same inputs first, then change only the candidate's cage. Never
+ * publish the candidate or let it own the borrowed refiner. */
+static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
+{
+  const auto report = [](const char *result) {
+    std::printf("[SUBDIV_S02_PROBE] result=%s\n", result);
+    return std::strcmp(result, "PASS") == 0;
+  };
+  if (!original.evaluator || !original.evaluator->prepared_assets) {
+    return report("NOT_EXERCISED");
+  }
+  Subdiv candidate{};
+  candidate.settings = original.settings;
+  candidate.topology_refiner = original.topology_refiner;
+  const auto release_candidate = [](Subdiv *value) { delete value->evaluator; };
+  std::unique_ptr<Subdiv, decltype(release_candidate)> owner(&candidate, release_candidate);
+  if (!eval_begin_from_mesh(&candidate, &mesh, SUBDIV_EVALUATOR_TYPE_CPU) ||
+      !candidate.evaluator ||
+      candidate.evaluator->prepared_assets != original.evaluator->prepared_assets ||
+      candidate.evaluator->eval_output == original.evaluator->eval_output ||
+      candidate.evaluator->patch_table != original.evaluator->patch_table ||
+      candidate.evaluator->patch_map != original.evaluator->patch_map) {
+    return report("SHARING_FAILURE");
+  }
+  const Span<int> offsets = face_ptex_offset_get(&original);
+  if (offsets.size() < 2 || offsets.last() <= 0 || mesh.verts_num <= 0) {
+    return report("EMPTY");
+  }
+  const int ptex[3] = {0, offsets.last() / 2, offsets.last() - 1};
+  const float uv[3] = {0.125f, 0.5f, 0.875f};
+  struct Sample {
+    float3 p, du, dv;
+  };
+  Array<Sample> baseline(27);
+  const auto read = [&](Subdiv &target, MutableSpan<Sample> samples) {
+    int index = 0;
+    for (const int face : ptex) {
+      for (const float u : uv) {
+        for (const float v : uv) {
+          Sample &sample = samples[index++];
+          eval_limit_point_and_derivatives(&target, face, u, v, sample.p, sample.du, sample.dv);
+        }
+      }
+    }
+  };
+  const auto equal = [](const Span<Sample> a, const Span<Sample> b) {
+    for (const int i : a.index_range()) {
+      if (std::memcmp(&a[i].p, &b[i].p, sizeof(float3)) ||
+          std::memcmp(&a[i].du, &b[i].du, sizeof(float3)) ||
+          std::memcmp(&a[i].dv, &b[i].dv, sizeof(float3))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  read(original, baseline);
+  Array<Sample> observed(27);
+  read(candidate, observed);
+  if (!equal(baseline, observed)) { return report("INITIAL_PARITY"); }
+  Array<float3> shifted(mesh.vert_positions());
+  for (float3 &p : shifted) { p.x += 0.125f; }
+  if (!eval_refine_from_mesh(&candidate, &mesh, shifted.as_span())) {
+    return report("REFINE_FAILURE");
+  }
+  read(candidate, observed);
+  if (equal(baseline, observed)) { return report("INEFFECTIVE_CHANGE"); }
+  read(original, observed);
+  if (!equal(baseline, observed)) { return report("NUMERIC_ALIAS"); }
+  owner.reset();
+  read(original, observed);
+  return report(equal(baseline, observed) ? "PASS" : "RETIRE_FAILURE");
+}
+#endif
+
 Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
                              const SubdivToCCGSettings &settings,
                              const Mesh &coarse_mesh)
@@ -1473,6 +1549,14 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
     return nullptr;
   }
   cold_trace.mark("evaluator_begin_from_mesh");
+#ifdef WITH_OPENSUBDIV
+  const char *probe = std::getenv("BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02");
+  if (probe && probe[0] == '1' && probe[1] == '\0' && evaluator_ready) {
+    if (!subdiv_prepared_assets_probe_s02(subdiv, coarse_mesh)) {
+      return nullptr;
+    }
+  }
+#endif
   SubdivCCGMaskEvaluator mask_evaluator{};
   const bool has_mask = BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator, &coarse_mesh);
   const auto free_mask = [](SubdivCCGMaskEvaluator *evaluator) { evaluator->free(evaluator); };
