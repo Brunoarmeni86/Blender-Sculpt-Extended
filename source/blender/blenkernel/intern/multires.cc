@@ -3702,6 +3702,130 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   return MultiresLocalCommitResult::Success;
 }
 
+/* PERF06-A02: independent scalar interior evaluation from the published
+ * original master. No live evaluator rebinding, CCG allocation or geometry
+ * writes. This is diagnostic only; boundaries need ordered seam replay. */
+static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
+                                                     const MultiresModifierData &mmd,
+                                                     const SubdivCCG &ccg,
+                                                     const Span<int> grids,
+                                                     const bool admitted)
+{
+  const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06");
+  if (!env || std::strcmp(env, "1") != 0) {
+    return;
+  }
+  const auto reject = [](const char *reason) {
+    std::printf("[PERF06_CANONICAL_INTERIOR] result=INCONCLUSIVE reason=%s authority=0\n", reason);
+    std::fflush(stdout);
+  };
+  using namespace bke::subdiv;
+  constexpr int64_t sample_budget = 65536;
+  const int side = ccg.grid_size;
+  const int64_t inner = int64_t(side) - 2;
+  if (!admitted || ccg.level != mmd.totlvl || side < 3 || side > 257 ||
+      ccg.grid_area != int64_t(side) * side || ccg.grids_num != mesh.corners_num ||
+      ccg.grid_to_face_map.size() != ccg.grids_num ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      ccg.faces.size() != mesh.faces_num || grids.is_empty() ||
+      grids.size() > sample_budget / (inner * inner) ||
+      mesh.corners_num > 65536 || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled)
+  {
+    reject("scope_or_budget");
+    return;
+  }
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.base_deltas || layer.base_verts_num != 0) {
+      reject("base_delta_cage");
+      return;
+    }
+  }
+  const OffsetIndices faces = mesh.faces();
+  for (const int grid : grids) {
+    if (grid < 0 || grid >= ccg.grids_num) {
+      reject("grid");
+      return;
+    }
+    const int face = ccg.grid_to_face_map[grid];
+    if (!faces.index_range().contains(face) || !faces[face].contains(grid) ||
+        faces[face].start() != ccg.faces[face].start() ||
+        faces[face].size() != ccg.faces[face].size())
+    {
+      reject("face_layout");
+      return;
+    }
+  }
+  const double start = BLI_time_now_seconds();
+  Settings settings;
+  BKE_multires_subdiv_settings_init(&settings, &mmd);
+  Subdiv *subdiv = new_from_mesh(&settings, &mesh);
+  if (!subdiv) {
+    reject("subdiv");
+    return;
+  }
+  BLI_SCOPED_DEFER([&]() { bke::subdiv::free(subdiv); });
+  displacement_attach_from_multires(subdiv, &mesh, &mmd, float4x4::identity());
+  if (!subdiv->displacement_evaluator ||
+      !eval_begin_from_mesh(subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+  {
+    reject("evaluator");
+    return;
+  }
+  eval_init_displacement(subdiv);
+  const Span<int> offsets = face_ptex_offset_get(subdiv);
+  if (offsets.size() != faces.size() + 1) {
+    reject("ptex_layout");
+    return;
+  }
+  for (const int grid : grids) {
+    const int face_i = ccg.grid_to_face_map[grid];
+    const IndexRange face = faces[face_i];
+    const int expected = face.size() == 4 ? 1 : int(face.size());
+    if (offsets[face_i] < 0 || offsets[face_i + 1] - offsets[face_i] != expected) {
+      reject("ptex_range");
+      return;
+    }
+  }
+  const double ready = BLI_time_now_seconds();
+  bke::multires_reconstruction_audit::Metrics metrics;
+  const float inv = 1.0f / float(side - 1);
+  for (const int grid : grids) {
+    const int face_i = ccg.grid_to_face_map[grid];
+    const IndexRange face = faces[face_i];
+    const int corner = int(grid - face.start());
+    const bool regular = face.size() == 4;
+    const int ptex = offsets[face_i] + (regular ? 0 : corner);
+    for (int y = 1; y < side - 1; ++y) {
+      for (int x = 1; x < side - 1; ++x) {
+        const float gu = x * inv, gv = y * inv;
+        float u, v;
+        if (regular) {
+          rotate_grid_to_quad(corner, gu, gv, &u, &v);
+        }
+        else {
+          u = 1.0f - gv;
+          v = 1.0f - gu;
+        }
+        const int64_t index = int64_t(grid) * ccg.grid_area + y * side + x;
+        const float3 canonical = eval_final_point(subdiv, ptex, u, v);
+        metrics.add(ccg.positions[index], canonical);
+      }
+    }
+  }
+  std::printf("[PERF06_CANONICAL_INTERIOR] result=%s grids=%lld samples=%llu "
+              "bit_changed=%llu nonfinite=%llu max=%.12g rms=%.12g "
+              "prepare_ms=%.3f query_ms=%.3f seam=excluded authority=0\n",
+              metrics.comparable() ? "OBSERVED" : "INCONCLUSIVE",
+              static_cast<long long>(grids.size()),
+              static_cast<unsigned long long>(metrics.samples),
+              static_cast<unsigned long long>(metrics.bit_changed),
+              static_cast<unsigned long long>(metrics.nonfinite),
+              metrics.maximum(), metrics.rms(), (ready - start) * 1000.0,
+              (BLI_time_now_seconds() - ready) * 1000.0);
+  std::fflush(stdout);
+}
+
 /* T15 shadow only. Compare the staged candidate to the actual full native
  * writer on the selected grids. This tests tangent arithmetic, not journal
  * completeness or the unchanged-grid storage policy. */
@@ -5716,6 +5840,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             (BLI_time_now_seconds() - commit_route_start) * 1000.0);
         std::fflush(stdout);
       }
+      multires_perf06_canonical_interior_probe(
+          *mesh, *mmd, *ccg, changes.position_grids.as_span(), perf02_requested && perf02_scope);
       ccg->dirty.coords = false;
       ccg->dirty.hidden = false;
       ccg->dirty.masks = false;
