@@ -197,7 +197,9 @@ def main():
             invoke("TIMING", route, args.repeats)
     print("PERF01 REPORT:", out, flush=True)
     print("Pilot only; inspect route evidence and correctness before comparing timings.", flush=True)
-    complete = all(results.get(route + "_CHECK", {}).get("route_evidence", {}).get("result")
+    complete = all(results.get(route + "_CHECK", {}).get("result")
+                   == "COMPLETE_REVIEW_REQUIRED" and
+                   results.get(route + "_CHECK", {}).get("route_evidence", {}).get("result")
                    == "OBSERVED_REVIEW_REQUIRED" and
                    (route == "REJECT" or results.get(route + "_TIMING", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED") for route in routes)
