@@ -41,6 +41,55 @@ def residual_support(initial, edited, live, fine, reopen, replay):
     return totals
 
 
+def stroke_footprint(check, snapshots, grid_compare):
+    """Independent bitwise observed writes; not the native admission footprint."""
+    rows = []
+    for i in range(3):
+        before = "INITIAL" if i == 0 else "AFTER_" + str(i - 1)
+        edited, after = "EDITED_" + str(i), "AFTER_" + str(i)
+        labels = (before, edited, after)
+        layouts, data = zip(*(load_surface(check / (v + ".mrgeo")) for v in labels))
+        require(all(v == layouts[0] for v in layouts), "Stroke surface layout mismatch")
+        _, grids, area, count = layouts[0]
+        side = int(area ** 0.5)
+        index = np.arange(area)
+        border = (index % side == 0) | (index % side == side-1) | (index // side == 0) | (index // side == side-1)
+        brush_grids, commit_grids = set(), set()
+        totals = dict(brush_samples=0, commit_samples=0, commit_outside_brush=0,
+                      commit_outside_brush_interior=0, commit_protected=0,
+                      brush_protected=0, protected_sites=0)
+        for start in range(0, grids, 32):
+            a,b,c = (v[start:start+32] for v in data)
+            pa,pb,pc = (v["positions"] for v in (a,b,c))
+            require(all(np.isfinite(p).all() for p in (pa,pb,pc)), "Nonfinite position")
+            brush, commit = changed(pa,pb), changed(pb,pc)
+            protected = (a["masks"] >= 1) | (a["hidden"] != 0)
+            for x,y in ((a,b),(b,c)):
+                require(np.array_equal(x["masks"].view("<u4"), y["masks"].view("<u4")) and
+                        np.array_equal(x["hidden"], y["hidden"]), "Protection channel changed")
+            brush_grids.update(start+int(j) for j in np.flatnonzero(brush.any(axis=1)))
+            commit_grids.update(start+int(j) for j in np.flatnonzero(commit.any(axis=1)))
+            masks = dict(brush_samples=brush, commit_samples=commit,
+                         commit_outside_brush=commit & ~brush,
+                         commit_outside_brush_interior=commit & ~brush & ~border,
+                         commit_protected=commit & protected, brush_protected=brush & protected,
+                         protected_sites=protected)
+            for key, value in masks.items():
+                totals[key] += int(np.count_nonzero(value))
+        payload = grid_compare(snapshots.get(before), snapshots.get(after))
+        require(payload.get("result") == "MEASURED", "Missing per-grid payload evidence")
+        payload_grids = {g for _,g in payload["exact_changed"]}
+        rows.append(dict(index=i, samples=count, **totals,
+                         brush_grids=sorted(brush_grids), commit_grids=sorted(commit_grids),
+                         payload_grids=sorted(payload_grids),
+                         payload_outside_brush_grids=sorted(payload_grids-brush_grids),
+                         commit_outside_brush_grids=sorted(commit_grids-brush_grids),
+                         allocation_changed=payload["allocation_changed"],
+                         protected_sites_exercised=totals["protected_sites"] > 0,
+                         native_footprint_certified=False))
+    return rows
+
+
 def analyze_route(root, route, snapshots, grid_compare):
     root = Path(root)
     check = root / (route + "_CHECK")
@@ -88,6 +137,7 @@ def analyze_route(root, route, snapshots, grid_compare):
                 published_sha256=file_sha256(check / "published.blend"),
                 canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
                 grids=grids, support=support,
+                strokes=stroke_footprint(check, cs, grid_compare),
                 repeat_payload_exact=repeat_payload, fine_payload_exact=fine_payload,
                 saved_payload_exact=saved_payload,
                 diagnostic_only=True, production_authority=False)
