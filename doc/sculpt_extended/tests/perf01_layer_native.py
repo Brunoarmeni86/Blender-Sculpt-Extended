@@ -392,7 +392,7 @@ def run_trial(area, region):
 def lifecycle_check():
     # Run only AFTER the comparison .blend has been saved. Do not write
     # the fixture again; leave all evidence intact if Undo or a setter fails.
-    result = dict(result="INCOMPLETE", steps={})
+    result = dict(result="INCOMPLETE", steps={}, invariant_failures=[])
     REPORT["lifecycle"] = result
     def capture(label):
         row = channels("lifecycle_" + label.lower())
@@ -410,7 +410,19 @@ def lifecycle_check():
         finished(bpy.ops.ed.redo(), "Redo last stroke")
         bpy.context.view_layer.update()
         redone = capture("REDO")
-        require(redone["layer_hash"] == initial["layer_hash"], "Redo layer hash mismatch")
+        if redone["layer_hash"] != initial["layer_hash"]:
+            result["invariant_failures"].append("Redo layer hash mismatch")
+            dump()
+        # A visible or protected-domain mismatch makes subsequent lifecycle
+        # operations ambiguous. Keep the failure; do not exercise more writes.
+        require(redone["positions_hash"] == initial["positions_hash"],
+                "Redo surface hash mismatch")
+        for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
+                      "hidden_samples", "sample_count", "level", "master_level"):
+            require(redone[field] == initial[field], "Redo changed " + field)
+        # When only the raw layer hash differs, collect downstream evidence
+        # against the actual post-Redo state, never waive the earlier failure.
+        result["cycle_baseline"] = "REDO"
         # Level changes must not rewrite persistent fine layer data.
         mod().sculpt_levels = LEVEL - 1
         bpy.context.view_layer.update()
@@ -420,7 +432,12 @@ def lifecycle_check():
         bpy.context.view_layer.update()
         require(mod().sculpt_levels == LEVEL, "Fine level rejected")
         restored = capture("FINE")
-        require(restored["layer_hash"] == initial["layer_hash"], "Level cycle changed layer hash")
+        if restored["layer_hash"] != redone["layer_hash"]:
+            result["invariant_failures"].append("Level cycle changed layer hash")
+            dump()
+        if restored["positions_hash"] != redone["positions_hash"]:
+            result["invariant_failures"].append("Level cycle changed surface hash")
+            dump()
         active = mod().active_sculpt_layer_index
         strength = mod().sculpt_layers[active].strength
         mod().sculpt_layers[active].strength = -0.5 if strength != -0.5 else 0.75
@@ -430,7 +447,11 @@ def lifecycle_check():
         mod().sculpt_layers[active].strength = strength
         bpy.context.view_layer.update()
         end = capture("WEIGHT_RESTORED")
-        require(end["layer_hash"] == initial["layer_hash"], "Weight cycle changed layer hash")
+        if end["layer_hash"] != restored["layer_hash"]:
+            result["invariant_failures"].append("Weight cycle changed layer hash")
+        if end["positions_hash"] != restored["positions_hash"]:
+            result["invariant_failures"].append("Weight cycle changed surface hash")
+        dump()
         for label, row in result["steps"].items():
             for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
                           "hidden_samples", "sample_count", "level", "master_level"):
@@ -438,7 +459,11 @@ def lifecycle_check():
         result["geometry_exact"] = {label: row["positions_hash"] == initial["positions_hash"]
                                     for label, row in result["steps"].items()
                                     if label in ("REDO", "FINE", "WEIGHT_RESTORED")}
-        result["result"] = "COMPLETE_REVIEW_REQUIRED"
+        result["cycle_geometry_exact"] = {
+            "fine_vs_redo": restored["positions_hash"] == redone["positions_hash"],
+            "weight_restored_vs_fine": end["positions_hash"] == restored["positions_hash"]}
+        result["result"] = ("FAIL" if result["invariant_failures"]
+                            else "COMPLETE_REVIEW_REQUIRED")
     except Exception:
         result.update(result="FAIL", error=traceback.format_exc())
     dump()
