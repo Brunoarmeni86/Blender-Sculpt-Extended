@@ -11,6 +11,7 @@
 #  include <iso646.h>
 #endif
 
+#include <memory>
 #include <opensubdiv/far/patchMap.h>
 #include <opensubdiv/far/patchTable.h>
 
@@ -28,6 +29,7 @@ namespace blender::opensubdiv {
 
 class TopologyRefinerImpl;
 class PatchMap;
+struct PreparedEvaluatorAssetsS02;
 
 // Wrapper around implementation, which defines API which we are capable to
 // provide over the implementation.
@@ -184,6 +186,9 @@ struct OpenSubdiv_Evaluator {
   blender::opensubdiv::EvalOutputAPI *eval_output;
   const blender::opensubdiv::PatchMap *patch_map;
   const OpenSubdiv::Far::PatchTable *patch_table;
+  /* Non-null only for opt-in CPU prepared assets. Raw fields above are
+   * borrowed from this owner; numeric eval_output remains exclusive. */
+  std::shared_ptr<const blender::opensubdiv::PreparedEvaluatorAssetsS02> prepared_assets;
 
   eOpenSubdivEvaluator type;
 
