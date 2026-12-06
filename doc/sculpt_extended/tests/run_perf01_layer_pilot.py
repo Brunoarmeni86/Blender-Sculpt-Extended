@@ -259,6 +259,27 @@ def canonical_oracle_evidence(log, repeat):
             preview = re.findall(r"(?m)^\[PERF06_CANONICAL_PREVIEW\] ([^\r\n]+)$", interval)
             row["preview"] = None
             row["position_preview_exact"] = False
+            # B02 evidence is a separate gate; no implicit grant of publication.
+            for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW"):
+                found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
+                                   r"\] ([^\r\n]+)$", interval)
+                row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
+                                    if len(found) == 1 else None)
+            def exact_fields(tag, positive, zero):
+                data = row.get(tag)
+                try:
+                    return (data is not None and data["result"] == "EXACT" and
+                            all(int(data[k]) > 0 for k in positive) and
+                            all(int(data[k]) == 0 for k in zero))
+                except (KeyError, ValueError):
+                    return False
+            row["normal_oracle_exact"] = exact_fields(
+                "normal_oracle", ("samples", "excluded"), ("bit_changed", "nonfinite"))
+            row["normal_preview_exact"] = exact_fields(
+                "normal_preview", ("targets", "samples"),
+                ("bit_changed", "nonfinite", "live_stores"))
+            row["pbvh_preview_exact"] = exact_fields(
+                "pbvh_preview", ("grids", "nodes"), ("live_stores",))
             if len(preview) == 1:
                 fields = dict(re.findall(r"(\w+)=([^\s]+)", preview[0]))
                 try:
@@ -284,6 +305,13 @@ def canonical_oracle_evidence(log, repeat):
     return dict(result=result, commits=rows,
                 position_preview_exact=(result == "EXACT" and all(
                     v.get("position_preview_exact") is True for v in rows)),
+                normal_oracle_exact=(result == "EXACT" and all(
+                    v.get("normal_oracle_exact") is True for v in rows)),
+                derived_preview_exact=(result == "EXACT" and all(
+                    v.get("position_preview_exact") is True and
+                    v.get("normal_oracle_exact") is True and
+                    v.get("normal_preview_exact") is True and
+                    v.get("pbvh_preview_exact") is True for v in rows)),
                 production_authority=False)
 
 

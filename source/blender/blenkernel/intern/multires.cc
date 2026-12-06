@@ -3828,6 +3828,134 @@ static void multires_perf06_review_preview(
   std::fflush(stdout);
 }
 
+/* B02: compute normals from RAW evaluator positions, not from already
+ * stitched positions. Reproduce native quad input and accumulator order.
+ * The same six-stage stitch schedule applies to the resulting normals.
+ * Bounded diagnostic; not a hot-path cache and no live stores. */
+template<typename RawQuery, typename Lookup>
+static bool multires_perf06_normal_preview(
+    const SubdivCCG &ccg,
+    const std::vector<int> &seed_grids,
+    const RawQuery &raw_query,
+    const Lookup &lookup,
+    Perf06PositionPreview &normal_preview)
+{
+  using namespace bke::multires_canonical_seam;
+  const int side = ccg.grid_size, area = ccg.grid_area;
+  const Slot extent = uint64_t(ccg.positions.size());
+  std::unordered_set<Slot> targets;
+  if (seed_grids.empty() || uint64_t(seed_grids.size()) * uint64_t(area) > 65536) {
+    return false;
+  }
+  for (int grid : seed_grids) {
+    if (grid < 0 || grid >= ccg.grids_num) return false;
+    for (int i = 0; i < area; ++i) targets.insert(uint64_t(grid) * area + i);
+  }
+  if (!Plan::forward_closure(extent, targets, lookup)) return false;
+  Plan plan(extent);
+  for (Slot slot : targets) if (!plan.target(slot)) return false;
+  for (int stage = 5; stage >= 0; --stage) {
+    if (!plan.reverse_stage_local(stage, lookup)) return false;
+  }
+  Perf06PositionPreview raw;
+  const auto read = [&](Slot slot, Position &value) {
+    const auto it = raw.find(slot);
+    if (it != raw.end()) {
+      value = it->second;
+      return true;
+    }
+    if (slot >= extent || raw.size() >= 131072 || !raw_query(slot, value)) return false;
+    for (float v : value) if (!std::isfinite(v)) return false;
+    raw.emplace(slot, value);
+    return true;
+  };
+  Perf06PositionPreview quads;
+  const auto quad = [&](Slot base, int x, int y, Position &out) {
+    const Slot id = base + uint64_t(y) * side + x;
+    const auto it = quads.find(id);
+    if (it != quads.end()) {
+      out = it->second;
+      return true;
+    }
+    Position a, b, c, d;
+    if (quads.size() >= 131072 ||
+        !read(id + side, a) || !read(id + side + 1, b) ||
+        !read(id + 1, c) || !read(id, d)) return false;
+    normal_quad_v3(out.data(), a.data(), b.data(), c.data(), d.data());
+    for (float v : out) if (!std::isfinite(v)) return false;
+    quads.emplace(id, out);
+    return true;
+  };
+  const auto query_normal = [&](Slot slot, Position &value) {
+    const Slot base = (slot / area) * area;
+    const int local = int(slot % area), x = local % side, y = local / side;
+    const int width = side - 1;
+    float acc[3] = {0.0f, 0.0f, 0.0f};
+    int count = 0;
+    const auto add = [&](int a, int b) {
+      Position n;
+      if (!quad(base, a, b, n)) return false;
+      add_v3_v3(acc, n.data());
+      ++count;
+      return true;
+    };
+    if (x < width && y < width && !add(x, y)) return false;
+    if (x >= 1) {
+      if (y < width && !add(x - 1, y)) return false;
+      if (y >= 1 && !add(x - 1, y - 1)) return false;
+    }
+    if (y >= 1 && x < width && !add(x, y - 1)) return false;
+    if (count == 0) return false;
+    mul_v3_v3fl(value.data(), acc, 1.0f / count);
+    return true;
+  };
+  return plan.replay(query_normal, [&](const auto &values) {
+    for (Slot slot : targets) {
+      if (!normal_preview.emplace(slot, values.at(slot)).second) return false;
+    }
+    return normal_preview.size() == targets.size();
+  });
+}
+
+/* B01-C preparation only: build a PBVH node footprint for sparse positions
+ * AND normals; do not mutate any live node, tag or journal. Compare grid
+ * ownership with native node ranges, including missing/duplicate ownership.
+ * Full scan is restricted to diagnostic small meshes. */
+static bool multires_perf06_preview_nodes(
+    const bke::pbvh::Tree &pbvh,
+    const SubdivCCG &ccg,
+    const Perf06PositionPreview &positions,
+    const Perf06PositionPreview &normals)
+{
+  const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+  if (nodes.is_empty() || ccg.grids_num <= 0) return false;
+  std::unordered_set<int> grids;
+  for (const auto *preview : {&positions, &normals}) {
+    for (const auto &entry : *preview) {
+      if (entry.first >= uint64_t(ccg.positions.size())) return false;
+      grids.insert(int(entry.first / ccg.grid_area));
+    }
+  }
+  std::unordered_set<int> seen, selected_nodes;
+  for (int i : nodes.index_range()) {
+    for (int grid : nodes[i].grids()) {
+      if (grid < 0 || grid >= ccg.grids_num) return false;
+      if (grids.count(grid)) {
+        if (!seen.insert(grid).second) return false;
+        selected_nodes.insert(i);
+      }
+    }
+  }
+  const bool exact = !grids.empty() && seen.size() == grids.size();
+  std::printf("[PERF06_CANONICAL_PBVH_PREVIEW] result=%s grids=%llu nodes=%llu "
+              "total_nodes=%lld live_stores=0 authority=0\n",
+              exact ? "EXACT" : "MISMATCH_OR_INCOMPLETE",
+              static_cast<unsigned long long>(grids.size()),
+              static_cast<unsigned long long>(selected_nodes.size()),
+              static_cast<long long>(nodes.size()));
+  return exact;
+}
+
 /* A03/A04: bounded sparse replay of the full position stitch schedule.
  * Whole topology seam enumeration is a diagnostic cost, not the future
  * regional index. Refuse ambiguous membership and do not write live data. */
@@ -3839,7 +3967,8 @@ static void multires_perf06_canonical_seam_probe(
     const Span<int> offsets,
     const SubdivCCG *reference,
     const Perf06CanonicalBefore &before,
-    Perf06PositionPreview &preview)
+    Perf06PositionPreview &preview,
+    const bke::pbvh::Tree &pbvh)
 {
   using namespace bke::multires_canonical_seam;
   const auto reject = [](const char *reason) {
@@ -4133,6 +4262,46 @@ static void multires_perf06_canonical_seam_probe(
   }
   if (local && reference) {
     multires_perf06_review_preview(ccg, *reference, before, preview);
+    Perf06PositionPreview normals;
+    if (!multires_perf06_normal_preview(ccg, seed_grids, query, lookup, normals) ||
+        before.normals.size() != reference->normals.size())
+    {
+      std::printf("[PERF06_CANONICAL_NORMAL_ORACLE] result=INCONCLUSIVE samples=0 bit_changed=0 nonfinite=0 authority=0\n");
+    }
+    else {
+      using bke::multires_reconstruction_audit::Metrics;
+      Metrics direct, excluded, simulated;
+      for (const int64_t i : ccg.normals.index_range()) {
+        const auto it = normals.find(uint64_t(i));
+        if (it == normals.end()) {
+          excluded.add(before.normals[i], reference->normals[i]);
+          simulated.add(ccg.normals[i], reference->normals[i]);
+        }
+        else {
+          direct.add(it->second, reference->normals[i]);
+          simulated.add(it->second, reference->normals[i]);
+        }
+      }
+      const bool exact = direct.comparable() && direct.samples == normals.size() &&
+                         direct.bit_changed == 0 && excluded.samples > 0 &&
+                         excluded.bit_changed == 0 && excluded.nonfinite == 0;
+      std::printf("[PERF06_CANONICAL_NORMAL_ORACLE] result=%s samples=%llu bit_changed=%llu "
+                  "nonfinite=%llu excluded=%llu authority=0\n",
+                  exact ? "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                  static_cast<unsigned long long>(direct.samples),
+                  static_cast<unsigned long long>(direct.bit_changed + excluded.bit_changed),
+                  static_cast<unsigned long long>(direct.nonfinite + excluded.nonfinite),
+                  static_cast<unsigned long long>(excluded.samples));
+      std::printf("[PERF06_CANONICAL_NORMAL_PREVIEW] result=%s targets=%llu samples=%llu "
+                  "bit_changed=%llu nonfinite=%llu live_stores=0 authority=0\n",
+                  simulated.comparable() && simulated.bit_changed == 0 ?
+                      "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                  static_cast<unsigned long long>(normals.size()),
+                  static_cast<unsigned long long>(simulated.samples),
+                  static_cast<unsigned long long>(simulated.bit_changed),
+                  static_cast<unsigned long long>(simulated.nonfinite));
+      multires_perf06_preview_nodes(pbvh, ccg, preview, normals);
+    }
   }
   std::fflush(stdout);
 }
@@ -4145,7 +4314,8 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
                                                      const SubdivCCG &ccg,
                                                      const Span<int> grids,
                                                      const bool admitted,
-                                                     const Perf06CanonicalBefore &before)
+                                                     const Perf06CanonicalBefore &before,
+                                                     const bke::pbvh::Tree &pbvh)
 {
   const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06");
   if (!env || std::strcmp(env, "1") != 0) {
@@ -4293,7 +4463,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   }
   std::fflush(stdout);
   multires_perf06_canonical_seam_probe(
-      ccg, grids, *subdiv, faces, offsets, reference.get(), before, preview);
+      ccg, grids, *subdiv, faces, offsets, reference.get(), before, preview, pbvh);
 }
 
 /* T15 shadow only. Compare the staged candidate to the actual full native
@@ -6334,7 +6504,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       try {
         multires_perf06_canonical_interior_probe(
             *mesh, *mmd, *ccg, changes.position_grids.as_span(),
-            perf02_requested && perf02_scope, canonical_before);
+            perf02_requested && perf02_scope, canonical_before, *pbvh);
       }
       catch (const std::bad_alloc &) {
         std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=allocation authority=0\n");
