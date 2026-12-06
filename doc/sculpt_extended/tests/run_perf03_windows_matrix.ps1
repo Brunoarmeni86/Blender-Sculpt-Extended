@@ -10,6 +10,7 @@ param(
     [switch]$StrengthSmoothMatrix,
     [switch]$SubdivMatrix,
     [switch]$SubdivOnly,
+    [switch]$RemainingOnly,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -38,14 +39,21 @@ function Confirm-Source {
 Confirm-Source
 if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'SubdivOnly cannot be combined with layer/scale campaigns' }
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
-if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly) { throw 'ExistingExe requires ScaleOnly or SubdivOnly' }
+if ($RemainingOnly) {
+    if ($ScaleOnly -or $SubdivOnly -or $SubdivMatrix) { throw 'RemainingOnly selects its own matrix' }
+    if (!$ExistingExe -or !$BinaryCommit) { throw 'RemainingOnly requires reviewed existing binary' }
+    $IsolationMatrix = $true
+    $PackedUndoMatrix = $true
+    $StrengthSmoothMatrix = $true
+}
+if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly -and !$RemainingOnly) { throw 'ExistingExe requires ScaleOnly, SubdivOnly or RemainingOnly' }
 if ($SubdivOnly) { $SubdivMatrix = $true }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -60,7 +68,7 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
 }
 Save-State
 try {
-    if ($ScaleOnly -or ($SubdivOnly -and $ExistingExe)) {
+    if ($ScaleOnly -or $RemainingOnly -or ($SubdivOnly -and $ExistingExe)) {
         if (!$ExistingExe -or $BinaryCommit -notmatch '^[0-9a-f]{40}$') {
             throw 'Existing binary campaign requires reviewed executable and full embedded source commit'
         }
@@ -97,6 +105,9 @@ try {
         Invoke-Cell 'L6_SUBDIV_COMPARE' @('--level','6','--subdiv-compare','--repeats','5')
         Invoke-Cell 'L7_SUBDIV_COMPARE' @('--level','7','--subdiv-compare','--repeats','5')
     } else {
+        if ($RemainingOnly) {
+            Invoke-Cell 'L4_SUBDIV_COMPARE' @('--level','4','--layers','3','--subdiv-compare','--repeats','5')
+        }
         $Common = @('--level','4','--candidate-ab','--keep-ccg','--reconstruction','--layer-grid-audit','--repeats','11')
         Invoke-Cell 'L4_SINGLE_DENSE' ($Common + @('--layer-oracle','dense'))
         Invoke-Cell 'L4_SINGLE_SPARSE' ($Common + @('--layer-oracle','sparse'))
