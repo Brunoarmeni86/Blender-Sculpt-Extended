@@ -1592,8 +1592,16 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   const bool new_sampled = std::abs(value) >= 1e-6f;
   const float effective_delta = (new_sampled ? value : 0.0f) -
                                 (old_sampled ? old_value : 0.0f);
+  /* PERF04: the incremental path adds/subtracts float displacements from
+   * an already rounded surface and stitches seams again. A Strength cycle
+   * need not return bitwise to its starting positions. Test reconstruction
+   * from the persistent composition instead, using the existing regional
+   * evaluator transaction and conservative global fallback. */
+  const char *reconstruct_env = std::getenv("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04");
+  const bool reconstruct_strength = reconstruct_env && reconstruct_env[0] == '1' &&
+                                    reconstruct_env[1] == '\0' && effective_delta != 0.0f;
   const bool local_ok=rna_multires_visible_fast_refresh(
-      *ob,*layer,effective_delta,old_sampled != new_sampled,
+      *ob,*layer,effective_delta,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
 
