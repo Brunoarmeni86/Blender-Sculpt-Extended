@@ -337,8 +337,8 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "842cd0d76ca5609942353b2b1c60eab9100c538", args.binary_commit]).returncode != 0:
-        p.error("Subdiv comparison requires S04 native binary or descendant")
+         "918ada27d186c15ac73d2de7f348e714c5e70b22", args.binary_commit]).returncode != 0:
+        p.error("Subdiv comparison requires S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "76f2cbfb3f1ed0989f3a8cc8267f640d2b96f2ed", args.binary_commit]).returncode != 0:
@@ -440,7 +440,9 @@ def main():
                          BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02="0",
                          BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11="1" if route == "SCALAR_ADAPTIVE" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
-                         BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route == "TILED" else "0")
+                         BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
+                         BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
+                         BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
         env.update(flags)
@@ -475,6 +477,7 @@ def main():
                     tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
                     row["ccg_evidence"] = dict(routes=routes_seen,
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
+                        root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
                         grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
                         face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
                 else:
@@ -522,7 +525,7 @@ def main():
     identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
-        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED")
+        routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT")
         for route in routes:
             invoke("SUBDIV_CHECK", route, 3)
             invoke("SUBDIV_TIMING", route, args.repeats)
@@ -544,12 +547,21 @@ def main():
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
-                elif route == "TILED":
+                elif route in ("TILED", "TILED_ROOT"):
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
                         int(points) > 0 and int(chunks) > 0 and int(lanes) > 0 and
                         0 < int(scratch_bytes) <= 16 * 1024 * 1024
                         for points, chunks, lanes, tile_points, scratch_bytes in e["tiled"])
+                    if route == "TILED_ROOT":
+                        batches = e["root_batches"]
+                        evidence[route] = evidence[route] and bool(batches) and all(
+                            0 <= int(hits) <= int(points) and int(points) > 0
+                            for points, hits, ms in batches)
+                        e["root_hits_total"] = sum(int(hits) for points, hits, ms in batches)
+                        e["root_points_total"] = sum(int(points) for points, hits, ms in batches)
+                        # No hit is NOT_EXERCISED, not a successful fast-path test.
+                        evidence[route] = evidence[route] and e["root_hits_total"] > 0
                 else:
                     evidence[route] = ("FULL_BATCH" in seen or
                                        bool(seen and e["face_fallback_reasons"]))
