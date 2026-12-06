@@ -321,7 +321,7 @@ def main():
         p.error("Blender executable missing")
     for enabled, minimum, label in (
         (args.strength_reconstruct, "c077d7ddda8aa2bb524b371bd9762cc54cdccdca", "Strength reconstruction"),
-        (smooth_ab, "8ec9499a0f3350625e9daf3efa7ca7759f7ccec6", "Multiscale Smooth A/B"),
+        (smooth_ab, "3ba73abf101679dbe5c9bb0004f17b38d26aa5c1", "Multiscale Smooth A/B"),
     ):
         if enabled and subprocess.run(
             ["git", "-C", str(source), "merge-base", "--is-ancestor", minimum,
@@ -450,8 +450,12 @@ def main():
                 markers = re.findall(r"(?m)^\[PERF04_DELTA_MULTISCALE\] level=(\d+) step=(\d+) nodes=(\d+)", log)
                 positive = sum(int(level) == args.level and int(step) == 2 and int(nodes) > 0
                                for level, step, nodes in markers)
+                effects = re.findall(r"(?m)^\[PERF04_DELTA_MULTISCALE_EFFECT\] level=(\d+) wide_samples=(\d+)", log)
+                applied = sum(int(count) for level, count in effects if int(level) == args.level)
                 row["multiscale_dispatch"] = dict(markers=len(markers), positive=positive,
-                    observed=(positive > 0 if args.smooth_multiscale == "on" else not markers))
+                    effect_markers=len(effects), wide_samples=applied,
+                    observed=(positive > 0 and applied > 0 if args.smooth_multiscale == "on"
+                              else not markers and not effects))
                 if not row["multiscale_dispatch"]["observed"]:
                     row["result"] = "FAIL"
             if phase == "CHECK" and args.toggle_probe:
