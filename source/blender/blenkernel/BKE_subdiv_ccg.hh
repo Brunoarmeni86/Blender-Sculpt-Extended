@@ -236,6 +236,14 @@ struct SubdivCCG : NonCopyable {
    * Neither the journal nor an unchanged pointer is sufficient on its own. */
   mutable uint64_t sculpt_region_covered_window = 0;
   mutable uint64_t sculpt_region_changed_samples = 0;
+  /* PERF03: diagnostic active-layer window, separate from native-base
+   * publication evidence. Recipe hashes and master observations can revoke
+   * the observation but cannot establish persistent write authority. */
+  struct SculptLayerObservation {
+    uint64_t window = 0, recipe = 0;
+    uint64_t layout = 0, displacement = 0, layer_payload = 0;
+  };
+  mutable SculptLayerObservation sculpt_layer_observation;
   struct SculptRegionPublication {
     uint64_t window = 0;
     uintptr_t layer_data = 0, sharing = 0;
