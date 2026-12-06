@@ -177,10 +177,46 @@ static void convertPatchCoordsToArray(const OpenSubdiv_PatchCoord *patch_coords,
                                       StackOrHeapPatchCoordArray *array)
 {
   array->resize(num_patch_coords);
+  const char *root_env = std::getenv("BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05");
+  const bool root_fast = root_env && root_env[0] == '1' && root_env[1] == '\0';
+  if (!root_fast) {
+    for (int i = 0; i < num_patch_coords; ++i) {
+      const PatchTable::PatchHandle *handle = patch_map->FindPatch(
+          patch_coords[i].ptex_face, patch_coords[i].u, patch_coords[i].v);
+      (array->data())[i] = PatchCoord(*handle, patch_coords[i].u, patch_coords[i].v);
+    }
+    return;
+  }
+  /* Reuse only a root whose four children are the same leaf. Adaptive
+   * faces still use the original quadtree query. This cache is local to
+   * one conversion; it never survives a batch or evaluator replacement. */
+  const char *trace_env = std::getenv("BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05");
+  const bool trace = trace_env && trace_env[0] == '1' && trace_env[1] == '\0';
+  const auto start = trace ? std::chrono::steady_clock::now() :
+                             std::chrono::steady_clock::time_point{};
+  int previous_face = -1;
+  bool have_face = false;
+  const PatchTable::PatchHandle *root = nullptr;
+  int root_hits = 0;
   for (int i = 0; i < num_patch_coords; ++i) {
-    const PatchTable::PatchHandle *handle = patch_map->FindPatch(
-        patch_coords[i].ptex_face, patch_coords[i].u, patch_coords[i].v);
-    (array->data())[i] = PatchCoord(*handle, patch_coords[i].u, patch_coords[i].v);
+    const OpenSubdiv_PatchCoord &coord = patch_coords[i];
+    if (!have_face || previous_face != coord.ptex_face) {
+      previous_face = coord.ptex_face;
+      have_face = true;
+      root = patch_map->FindUniformFacePatch(previous_face);
+    }
+    const bool hit = root && coord.u >= 0.0f && coord.u <= 1.0f &&
+                     coord.v >= 0.0f && coord.v <= 1.0f;
+    const PatchTable::PatchHandle *handle = hit ?
+        root : patch_map->FindPatch(coord.ptex_face, coord.u, coord.v);
+    (array->data())[i] = PatchCoord(*handle, coord.u, coord.v);
+    if (trace && hit) { ++root_hits; }
+  }
+  if (trace) {
+    std::printf("[OPENSUBDIV_S05_ROOT] points=%d root_hits=%d conversion_ms=%.3f\n",
+                num_patch_coords, root_hits,
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start).count());
   }
 }
 
