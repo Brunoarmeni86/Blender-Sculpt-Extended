@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "5b316b3317db9cc8498b1b868a39d3d646556114", args.binary_commit]).returncode != 0:
+         "53f6207d35e89d2d2e258e6df2c32561d583539c", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -497,6 +497,7 @@ def main():
                         auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
                         asset_probes=re.findall(r"\[SUBDIV_S02_PROBE\] result=(\S+)", log),
+                        retained_lifetime_passes=log.count("[SUBDIV_S02B_LIFETIME] result=PASS"),
                         asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
                         grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
@@ -632,7 +633,8 @@ def main():
             markers = ev.get("asset_probes", [])
             probe_pass = (row["result"] == "COMPLETE_REVIEW_REQUIRED" and bool(markers) and
                           all(v == "PASS" for v in markers) and
-                          ev.get("asset_reuse", 0) >= 2 * len(markers))
+                          ev.get("asset_reuse", 0) >= 3 * len(markers) and
+                          ev.get("retained_lifetime_passes", 0) == len(markers))
             if probe_pass and checks[0]["result"] == "COMPLETE_REVIEW_REQUIRED":
                 reference = checks[0]["subdiv_cycles"][0]["channels"]
                 coarse_reference = checks[0]["subdiv_level_cycles"][0]["coarse"]
@@ -640,7 +642,8 @@ def main():
                               all(c["before"] == reference and c["fine"] == reference and
                                   c["coarse"] == coarse_reference for c in row["subdiv_level_cycles"]))
             asset_probe = dict(result="PASS" if probe_pass else "FAIL_OR_INCOMPLETE",
-                               markers=markers, reuse=ev.get("asset_reuse", 0))
+                               markers=markers, reuse=ev.get("asset_reuse", 0),
+                               retained_lifetime_passes=ev.get("retained_lifetime_passes", 0))
             complete = complete and probe_pass
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
