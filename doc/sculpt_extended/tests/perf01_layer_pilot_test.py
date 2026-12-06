@@ -186,11 +186,14 @@ class PilotTests(unittest.TestCase):
 [PERF06_CANONICAL_PBVH_RESTITCH] result=EXACT faces=4 samples=125 position_changed=0 normal_changed=0 nonfinite=0 authority=0
 [PERF06_CANONICAL_PROTECTION] result=EXACT_EXERCISED protected=8 selected_protected=2 fully_masked=5 hidden=3 partial=10 live_changed=0 master_changed=0 mask_changed=0 hidden_changed=0 nonfinite=0 invalid_masks=0 authority=0
 [PERF06_CANONICAL_LIVE_BINDING] result=OBSERVED_MATCH authority=0
+[PERF06_CANONICAL_QUEUE_PLAN] result=OBSERVED normal_pending=2 fully_covered=2 partial=0 outside=0 bounds_pending=1 planned_bounds=3 consumed=0 authority=0
+[PERF06_CANONICAL_BOUNDS_PREVIEW] result=EXACT leaves=3 ancestors=2 samples=18 bit_changed=0 nonfinite=0 untouched_changed=0 live_stores=0 authority=0
 PERF01_COMMIT_END 0
 """
         report = canonical_oracle_evidence(log, 1)
         for key in ("derived_preview_exact", "pbvh_restitch_exact",
-                    "protection_exercised_exact", "live_binding_observed_match"):
+                    "protection_exercised_exact", "live_binding_observed_match",
+                    "bounds_preview_exact", "normal_queue_fully_covered"):
             self.assertTrue(report[key], key)
         self.assertFalse(report["production_authority"])
         for old, new, key in (
@@ -200,6 +203,11 @@ PERF01_COMMIT_END 0
             ("total_nodes=10", "total_nodes=1", "derived_preview_exact"),
             ("NORMAL_PREVIEW] result=EXACT targets=25", "NORMAL_PREVIEW] result=EXACT targets=126", "derived_preview_exact"),
             ("OBSERVED_MATCH", "NOT_ADMITTED", "live_binding_observed_match"),
+            ("fully_covered=2", "fully_covered=1", "normal_queue_fully_covered"),
+            ("partial=0 outside=0", "partial=0 outside=1", "normal_queue_fully_covered"),
+            ("consumed=0", "consumed=1", "normal_queue_fully_covered"),
+            ("untouched_changed=0", "untouched_changed=1", "bounds_preview_exact"),
+            ("BOUNDS_PREVIEW] result=EXACT", "BOUNDS_PREVIEW] result=INCONCLUSIVE", "bounds_preview_exact"),
         ):
             self.assertFalse(canonical_oracle_evidence(log.replace(old, new), 1)[key], key)
 
