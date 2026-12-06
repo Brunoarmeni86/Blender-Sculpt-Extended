@@ -2,8 +2,8 @@
 Run through run_perf01_layer_pilot.py. No artist file is opened or overwritten.
 The check lane uses native read-only fingerprints; timing lane excludes them per stroke.
 """
+import ctypes
 import json
-import math
 import os
 from pathlib import Path
 import time
@@ -36,6 +36,27 @@ def finished(result, name):
 def dump():
     (OUT / "native.json").write_text(json.dumps(REPORT, indent=2, allow_nan=False),
                                     encoding="utf-8")
+
+
+def peak_rss():
+    # Same Windows counter used by the existing F2G native probe.
+    if os.name != "nt":
+        return None
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [
+            (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize",
+            "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(Counters), ctypes.c_ulong]
+    psapi.GetProcessMemoryInfo.restype = ctypes.c_int
+    c = Counters()
+    c.cb = ctypes.sizeof(c)
+    if not psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(c), c.cb):
+        return None
+    return int(c.PeakWorkingSetSize)
 
 
 def obj():
@@ -233,6 +254,8 @@ def execute():
             else:
                 require(PHASE in ("CHECK", "TIMING"), "Unknown phase")
                 run_trial(area, region)
+        REPORT["peak_working_set_bytes"] = peak_rss()
+        REPORT["memory_scope"] = "Entire process including startup, fixture and snapshots"
         REPORT["result"] = "COMPLETE_REVIEW_REQUIRED"
         dump()
         print("PERF01_NATIVE_COMPLETE", PHASE, flush=True)
