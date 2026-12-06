@@ -588,15 +588,23 @@ inline bool prepare_region(Object &object, const IndexMask &node_mask)
       for (int j = 0; j < key.grid_area; j++) {
         if (!capture(grid * key.grid_area + j)) { ok = false; return; }
       }
+      /* Only perimeter samples can require a neighbor outside this grid.
+       * Keep the original row-major visitation order, without scanning the
+       * entire interior a second time. At L7 this is 256 vs 4225 candidates. */
+      const auto capture_border = [&](const int x, const int y) {
+        const SubdivCCGCoord coord{grid, short(x), short(y)};
+        SubdivCCGNeighbors neighbors;
+        BKE_subdiv_ccg_neighbor_coords_get(*s.ccg, coord, false, neighbors);
+        for (const SubdivCCGCoord neighbor : neighbors.coords) {
+          if (!capture(neighbor.to_index(key))) { return false; }
+        }
+        return true;
+      };
+      const int last = key.grid_size - 1;
       for (int y = 0; y < key.grid_size; y++) {
-        for (int x = 0; x < key.grid_size; x++) {
-          if (x != 0 && y != 0 && x != key.grid_size - 1 && y != key.grid_size - 1) { continue; }
-          const SubdivCCGCoord coord{grid, short(x), short(y)};
-          SubdivCCGNeighbors neighbors;
-          BKE_subdiv_ccg_neighbor_coords_get(*s.ccg, coord, false, neighbors);
-          for (const SubdivCCGCoord neighbor : neighbors.coords) {
-            if (!capture(neighbor.to_index(key))) { ok = false; return; }
-          }
+        const int stride = (y == 0 || y == last) ? 1 : last;
+        for (int x = 0; x < key.grid_size; x += stride) {
+          if (!capture_border(x, y)) { ok = false; return; }
         }
       }
       if (ok && s.reuse_prepared) { s.prepared_grids.add(grid); }
