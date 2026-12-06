@@ -349,6 +349,9 @@ void GPU_vertbuf_update_sub(gpu::VertBuf *verts, uint start, uint len, const voi
 
 /* Metrics */
 uint GPU_vertbuf_get_memory_usage();
+/** Full-width tracked vertex-buffer bytes. Not physical VRAM residency.
+ * Same synchronization contract as the legacy metric. */
+size_t GPU_vertbuf_get_memory_usage_size();
 
 /* Macros */
 #define GPU_VERTBUF_DISCARD_SAFE(verts) \

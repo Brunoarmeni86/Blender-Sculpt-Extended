@@ -292,6 +292,11 @@ uint GPU_vertbuf_get_memory_usage()
   return VertBuf::memory_usage;
 }
 
+size_t GPU_vertbuf_get_memory_usage_size()
+{
+  return VertBuf::memory_usage;
+}
+
 void GPU_vertbuf_use(VertBuf *verts)
 {
   verts->upload();

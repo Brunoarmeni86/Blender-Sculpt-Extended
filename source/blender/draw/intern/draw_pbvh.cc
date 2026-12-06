@@ -3251,11 +3251,12 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_tris_batches_legacy(const Object &objec
     multires_draw_profile_v01::log(
         "[MULTIRES_DRAW_LEDGER_S300] geometry_vbo_bytes=%llu attribute_vbo_bytes=%llu "
         "triangle_range_bytes=%llu line_range_bytes=%llu shared_owner_bytes=%llu "
-        "requested_nodes=%lld total_nodes=%lld\n",
+        "requested_nodes=%lld total_nodes=%lld tracked_global_vbo_bytes=%llu\n",
         static_cast<unsigned long long>(geometry), static_cast<unsigned long long>(attributes),
         static_cast<unsigned long long>(tri_ranges), static_cast<unsigned long long>(line_ranges),
         static_cast<unsigned long long>(shared_owners),
-        static_cast<long long>(nodes_to_update.size()), static_cast<long long>(pbvh.nodes_num()));
+        static_cast<long long>(nodes_to_update.size()), static_cast<long long>(pbvh.nodes_num()),
+        static_cast<unsigned long long>(GPU_vertbuf_get_memory_usage_size()));
   }
   if (multires_draw_probe) {
     const double end = BLI_time_now_seconds();

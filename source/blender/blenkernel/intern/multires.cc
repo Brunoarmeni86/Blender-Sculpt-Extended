@@ -4254,6 +4254,8 @@ static void multires_perf06_canonical_seam_probe(
     SubdivCCG *reference,
     const Perf06CanonicalBefore &before,
     Perf06PositionPreview &preview,
+    Perf06PositionPreview &raw_cache,
+    const bool shared_raw,
     const bke::pbvh::Tree &pbvh)
 {
   using namespace bke::multires_canonical_seam;
@@ -4462,7 +4464,17 @@ static void multires_perf06_canonical_seam_probe(
               static_cast<unsigned long long>(targets.size()),
               static_cast<unsigned long long>(plan.raw_slots()));
   const float inv = 1.0f / float(side - 1);
+  uint64_t raw_hits = 0, raw_evaluations = 0;
   const auto query = [&](Slot id, Position &out) {
+    if (id >= uint64_t(ccg.positions.size())) return false;
+    if (shared_raw) {
+      const auto it = raw_cache.find(id);
+      if (it != raw_cache.end()) {
+        out = it->second;
+        ++raw_hits;
+        return true;
+      }
+    }
     const int grid = int(id / area), local = int(id % area);
     const int face_i = ccg.grid_to_face_map[grid];
     if (!faces.index_range().contains(face_i) || !faces[face_i].contains(grid) ||
@@ -4491,6 +4503,12 @@ static void multires_perf06_canonical_seam_probe(
     const float3 p = bke::subdiv::eval_final_point(
         &subdiv, offsets[face_i] + (regular ? 0 : corner), u, v);
     out = {p.x, p.y, p.z};
+    ++raw_evaluations;
+    /* Cache saturation changes work only, never the numerical result. */
+    if (shared_raw && raw_cache.size() < 131072 &&
+        std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+      raw_cache.emplace(id, out);
+    }
     return true;
   };
   bke::multires_reconstruction_audit::Metrics metrics, reference_metrics;
@@ -4590,6 +4608,11 @@ static void multires_perf06_canonical_seam_probe(
       multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference);
     }
   }
+  std::printf("[PERF06_CANONICAL_RAW_CACHE] enabled=%d hits=%llu evaluator_queries=%llu "
+              "entries=%llu authority=0\n",
+              int(shared_raw), static_cast<unsigned long long>(raw_hits),
+              static_cast<unsigned long long>(raw_evaluations),
+              static_cast<unsigned long long>(raw_cache.size()));
   std::fflush(stdout);
 }
 
@@ -4692,7 +4715,9 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
     }
   }
   const double ready = BLI_time_now_seconds();
-  Perf06PositionPreview preview;
+  Perf06PositionPreview preview, raw_cache;
+  const char *raw_env = BLI_getenv("BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06");
+  const bool shared_raw = raw_env && std::strcmp(raw_env, "1") == 0;
   bke::multires_reconstruction_audit::Metrics metrics, reference_metrics;
   const float inv = 1.0f / float(side - 1);
   for (const int grid : grids) {
@@ -4714,6 +4739,12 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
         }
         const int64_t index = int64_t(grid) * ccg.grid_area + y * side + x;
         const float3 canonical = eval_final_point(subdiv, ptex, u, v);
+        if (shared_raw && raw_cache.size() < 131072 &&
+            std::isfinite(canonical.x) && std::isfinite(canonical.y) && std::isfinite(canonical.z))
+        {
+          raw_cache.emplace(uint64_t(index), bke::multires_canonical_seam::Position{
+              canonical.x, canonical.y, canonical.z});
+        }
         metrics.add(ccg.positions[index], canonical);
         if (reference) {
           reference_metrics.add(reference->positions[index], canonical);
@@ -4750,7 +4781,8 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   }
   std::fflush(stdout);
   multires_perf06_canonical_seam_probe(
-      ccg, grids, *subdiv, faces, offsets, reference.get(), before, preview, pbvh);
+      ccg, grids, *subdiv, faces, offsets, reference.get(), before, preview,
+      raw_cache, shared_raw, pbvh);
 }
 
 /* T15 shadow only. Compare the staged candidate to the actual full native

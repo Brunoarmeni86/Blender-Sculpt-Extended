@@ -1,0 +1,7 @@
+# PERF06-D01 / S300-M1B
+
+Opt-in BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06=1, only within the existing canonical diagnostic. Cache raw finite scalar evaluator positions by uint64 slot, shared between interior, seam and normal queries, scoped to one detached evaluator and one post-publication master. Do not cache stitched coordinates as raw. 131072 entry cap; on saturation query directly, no numerical change or refusal due to this cache alone. Normal reconstruction retains its own existing raw/quad cache for now (additional hash storage; no memory savings claimed). Emit hits, actual evaluator queries after interior, and entries; interior queries not included in query counter. Default off. Compare exact oracles with OFF/ON before enabling, no native timings or compile yet.
+
+S300-M1B: add size_t GPU_vertbuf_get_memory_usage_size alongside unchanged legacy uint API, use only in opt-in draw ledger. Global tracked VBO bytes separate from per-PBVH logical allocations and index ranges; not physical VRAM residency. Do not sum metrics. No ABI change for legacy callers. Existing accounting/thread synchronization not changed; consumer audit and backend accounting remain open.
+
+Live evaluator reuse remains blocked by pointer binding not proving refined coarse cage/topology/settings. Prefer verified read-only comparison against fresh evaluator before substituting. No live writes, no journal consumption, no new authority.
