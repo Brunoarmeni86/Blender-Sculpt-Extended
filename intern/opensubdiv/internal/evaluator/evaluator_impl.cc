@@ -492,6 +492,75 @@ bool EvalOutputAPI::hasVertexData() const
   return implementation_->hasVertexData();
 }
 
+/* S02: immutable Far assets for one exact, already refined descriptor.
+ * Backend buffer ownership remains inside each individual EvalOutput.
+ * The weak refiner entry cannot prolong these assets after all evaluators die. */
+struct PreparedStencilDeleteS02 {
+  void operator()(const StencilTable *table) const
+  {
+    static_assert(std::is_base_of_v<StencilTableReal<float>, StencilTable>);
+    delete reinterpret_cast<const StencilTableReal<float> *>(table);
+  }
+};
+using PreparedStencilOwnerS02 = std::unique_ptr<const StencilTable, PreparedStencilDeleteS02>;
+
+struct PreparedEvaluatorAssetsS02 {
+  const TopologyRefiner *refiner = nullptr;
+  int level = 0;
+  bool adaptive = false;
+  int refined_levels = 0;
+  PreparedStencilOwnerS02 vertex, varying;
+  std::vector<PreparedStencilOwnerS02> face_varying;
+  std::vector<const StencilTable *> face_varying_views;
+  std::unique_ptr<const PatchTable> patches;
+  std::unique_ptr<PatchMap> map;
+};
+
+/* Logical additional Far stencil payload only, not a process memory cap.
+ * Stop accumulating before overflow and decline retention of large tables. */
+static bool can_retain_far_stencils_s02(const StencilTable *vertex,
+                                         const StencilTable *varying,
+                                         const std::vector<const StencilTable *> &channels)
+{
+  constexpr size_t budget = 16 * 1024 * 1024;
+  size_t remaining = budget;
+  const auto consume = [&](const StencilTable *table) {
+    if (!table) { return true; }
+    const auto charge = [&](const size_t count, const size_t element_size) {
+      if (count > remaining / element_size) { return false; }
+      remaining -= count * element_size;
+      return true;
+    };
+    return charge(table->GetSizes().size(), sizeof(int)) &&
+           charge(table->GetOffsets().size(), sizeof(int)) &&
+           charge(table->GetControlIndices().size(), sizeof(int)) &&
+           charge(table->GetWeights().size(), sizeof(float));
+  };
+  if (!consume(vertex) || !consume(varying)) { return false; }
+  for (const StencilTable *channel : channels) {
+    if (!consume(channel)) { return false; }
+  }
+  return true;
+}
+
+static std::unique_ptr<EvalOutputAPI::EvalOutput> make_backend_s02(
+    const StencilTable *vertex,
+    const StencilTable *varying,
+    const std::vector<const StencilTable *> &channels,
+    const PatchTable *patches,
+    const eOpenSubdivEvaluator type,
+    OpenSubdiv_EvaluatorCache *cache)
+{
+  if (type == OPENSUBDIV_EVALUATOR_GPU) {
+    GpuEvalOutput::EvaluatorCache *gpu_cache = nullptr;
+    if (cache) {
+      gpu_cache = static_cast<GpuEvalOutput::EvaluatorCache *>(cache->impl->eval_cache);
+    }
+    return std::make_unique<GpuEvalOutput>(vertex, varying, channels, 2, patches, gpu_cache);
+  }
+  return std::make_unique<CpuEvalOutput>(vertex, varying, channels, 2, patches);
+}
+
 }  // namespace blender::opensubdiv
 
 OpenSubdiv_Evaluator::OpenSubdiv_Evaluator()
@@ -502,8 +571,11 @@ OpenSubdiv_Evaluator::OpenSubdiv_Evaluator()
 OpenSubdiv_Evaluator::~OpenSubdiv_Evaluator()
 {
   delete eval_output;
-  delete patch_map;
-  delete patch_table;
+  if (!prepared_assets) {
+    delete patch_map;
+    delete patch_table;
+  }
+  /* The shared owner is released after the numeric wrapper is destroyed. */
 }
 
 OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
@@ -511,7 +583,9 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     eOpenSubdivEvaluator evaluator_type,
     OpenSubdiv_EvaluatorCache *evaluator_cache_descr)
 {
+  using namespace blender::opensubdiv;
   blender::opensubdiv::trace_v01::Scope eval_trace(topology_refiner);
+  std::lock_guard creation_lock(topology_refiner->evaluator_creation_mutex);
   TopologyRefiner *refiner = topology_refiner->topology_refiner;
   if (refiner == nullptr) {
     // Happens on bad topology.
@@ -570,13 +644,31 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     return nullptr;
   }
   eval_trace.mark(already_refined ? "topology_reuse" : "topology_refine");
+  const char *prepared_env = std::getenv("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02");
+  const bool use_prepared = evaluator_type == OPENSUBDIV_EVALUATOR_CPU &&
+                            prepared_env && prepared_env[0] == '1' && prepared_env[1] == '\0';
+  if (use_prepared && already_refined) {
+    auto assets = topology_refiner->prepared_cpu_assets.lock();
+    if (assets && assets->refiner == refiner && assets->level == level &&
+        assets->adaptive == is_adaptive && assets->refined_levels == refiner->GetNumLevels() &&
+        assets->face_varying_views.size() == size_t(num_face_varying_channels)) {
+      auto output = make_backend_s02(assets->vertex.get(), assets->varying.get(),
+                                     assets->face_varying_views, assets->patches.get(),
+                                     evaluator_type, evaluator_cache_descr);
+      auto evaluator = std::make_unique<OpenSubdiv_Evaluator>();
+      evaluator->type = evaluator_type;
+      evaluator->eval_output = new EvalOutputAPI(output.get(), assets->map.get());
+      output.release();
+      evaluator->prepared_assets = std::move(assets);
+      evaluator->patch_map = evaluator->prepared_assets->map.get();
+      evaluator->patch_table = evaluator->prepared_assets->patches.get();
+      eval_trace.mark("prepared_assets_reused");
+      std::printf("[OPENSUBDIV_S02_ASSETS] result=REUSE\n");
+      return evaluator.release();
+    }
+  }
 
-  // Work around ASAN warnings, due to OpenSubdiv pretending to have an actual StencilTable
-  // instance while it's really its base class.
-  auto delete_stencil_table = [](const StencilTable *table) {
-    static_assert(std::is_base_of_v<StencilTableReal<float>, StencilTable>);
-    delete reinterpret_cast<const StencilTableReal<float> *>(table);
-  };
+  /* Keep the established ASAN-safe stencil deletion contract. */
 
   // Generate stencil table to update the bi-cubic patches control vertices
   // after they have been re-posed (both for vertex & varying interpolation).
@@ -585,9 +677,8 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   StencilTableFactory::Options vertex_stencil_options;
   vertex_stencil_options.generateOffsets = stencil_generate_offsets;
   vertex_stencil_options.generateIntermediateLevels = stencil_generate_intermediate_levels;
-  using StencilOwner = std::unique_ptr<const StencilTable, decltype(delete_stencil_table)>;
-  StencilOwner vertex_owner(StencilTableFactory::Create(*refiner, vertex_stencil_options),
-                            delete_stencil_table);
+  using StencilOwner = PreparedStencilOwnerS02;
+  StencilOwner vertex_owner(StencilTableFactory::Create(*refiner, vertex_stencil_options));
   if (!vertex_owner) {
     return nullptr;
   }
@@ -597,7 +688,7 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   //
   // TODO(sergey): Seems currently varying stencils are always required in
   // OpenSubdiv itself.
-  StencilOwner varying_owner(nullptr, delete_stencil_table);
+  StencilOwner varying_owner;
   const StencilTable *varying_stencils = nullptr;
   if (has_varying_data) {
     StencilTableFactory::Options varying_stencil_options;
@@ -624,8 +715,7 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     face_varying_stencil_options.generateIntermediateLevels = stencil_generate_intermediate_levels;
     face_varying_stencil_options.interpolationMode = StencilTableFactory::INTERPOLATE_FACE_VARYING;
     face_varying_stencil_options.fvarChannel = face_varying_channel;
-    StencilOwner owner(StencilTableFactory::Create(*refiner, face_varying_stencil_options),
-                       delete_stencil_table);
+    StencilOwner owner(StencilTableFactory::Create(*refiner, face_varying_stencil_options));
     if (!owner) {
       return nullptr;
     }
@@ -710,35 +800,49 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     }
   }
   eval_trace.mark("append_local_stencils");
-  // Create OpenSubdiv's CPU side evaluator.
-  std::unique_ptr<blender::opensubdiv::EvalOutputAPI::EvalOutput> eval_output;
-
-  const bool use_gpu_evaluator = evaluator_type == OPENSUBDIV_EVALUATOR_GPU;
-  if (use_gpu_evaluator) {
-    blender::opensubdiv::GpuEvalOutput::EvaluatorCache *evaluator_cache = nullptr;
-    if (evaluator_cache_descr) {
-      evaluator_cache = static_cast<blender::opensubdiv::GpuEvalOutput::EvaluatorCache *>(
-          evaluator_cache_descr->impl->eval_cache);
-    }
-
-    eval_output = std::make_unique<blender::opensubdiv::GpuEvalOutput>(
-        vertex_stencils, varying_stencils, all_face_varying_stencils, 2, patch_table, evaluator_cache);
-  }
-  else {
-    eval_output = std::make_unique<blender::opensubdiv::CpuEvalOutput>(
-        vertex_stencils, varying_stencils, all_face_varying_stencils, 2, patch_table);
-  }
+  auto eval_output = make_backend_s02(vertex_stencils, varying_stencils,
+                                      all_face_varying_stencils, patch_table,
+                                      evaluator_type, evaluator_cache_descr);
 
   eval_trace.mark("backend_buffers");
   auto patch_map = std::make_unique<blender::opensubdiv::PatchMap>(*patch_table);
   eval_trace.mark("patch_map");
+  /* Allocate the shared owner before binding the wrapper, while all
+   * factory results are still protected by their local RAII owners. */
+  std::shared_ptr<PreparedEvaluatorAssetsS02> prepared;
+  if (use_prepared && can_retain_far_stencils_s02(
+                          vertex_stencils, varying_stencils, all_face_varying_stencils)) {
+    prepared = std::make_shared<PreparedEvaluatorAssetsS02>();
+  }
   auto evaluator = std::make_unique<OpenSubdiv_Evaluator>();
   evaluator->type = evaluator_type;
   evaluator->eval_output = new blender::opensubdiv::EvalOutputAPI(eval_output.get(), patch_map.get());
   /* Transfer ownership only after the wrapper allocation has succeeded. */
   eval_output.release();
-  evaluator->patch_map = patch_map.release();
-  evaluator->patch_table = patch_owner.release();
+  if (prepared) {
+    prepared->refiner = refiner;
+    prepared->level = level;
+    prepared->adaptive = is_adaptive;
+    prepared->refined_levels = refiner->GetNumLevels();
+    prepared->vertex = std::move(vertex_owner);
+    prepared->varying = std::move(varying_owner);
+    prepared->face_varying = std::move(face_varying_owners);
+    prepared->face_varying_views = std::move(all_face_varying_stencils);
+    prepared->patches = std::move(patch_owner);
+    prepared->map = std::move(patch_map);
+    evaluator->prepared_assets = prepared;
+    evaluator->patch_map = prepared->map.get();
+    evaluator->patch_table = prepared->patches.get();
+    topology_refiner->prepared_cpu_assets = prepared;
+    std::printf("[OPENSUBDIV_S02_ASSETS] result=CREATE\n");
+  }
+  else {
+    evaluator->patch_map = patch_map.release();
+    evaluator->patch_table = patch_owner.release();
+    if (use_prepared) {
+      std::printf("[OPENSUBDIV_S02_ASSETS] result=BUDGET_FALLBACK\n");
+    }
+  }
   eval_trace.mark("wrap_and_cleanup");
   return evaluator.release();
 }
