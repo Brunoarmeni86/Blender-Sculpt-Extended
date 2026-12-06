@@ -56,6 +56,10 @@ int main()
   /* A queued tag is not proof of consumption. Later observed writes, including
    * failed attempts, must invalidate the old committed ticket. */
   MaskPublicationTicket ticket;
+  check(!ticket.publish(0,std::numeric_limits<uint64_t>::max()));
+  check(!ticket.committed(std::numeric_limits<uint64_t>::max()));
+  check(!ticket.note_queued(std::numeric_limits<uint64_t>::max(),
+                            std::numeric_limits<uint64_t>::max()));
   check(!ticket.publish(0,0) && !ticket.publish(5,5) && !ticket.publish(8,7));
   check(ticket.publish(0,10));
   check(ticket.committed(10)==10 && ticket.candidate(10)==10);
