@@ -80,6 +80,7 @@
 #include <new>
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
+#include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
@@ -3702,6 +3703,181 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   return MultiresLocalCommitResult::Success;
 }
 
+/* A03/A04: bounded sparse replay of the full position stitch schedule.
+ * Whole topology seam enumeration is a diagnostic cost, not the future
+ * regional index. Refuse ambiguous membership and do not write live data. */
+static void multires_perf06_canonical_seam_probe(
+    const SubdivCCG &ccg,
+    const Span<int> grids,
+    bke::subdiv::Subdiv &subdiv,
+    const OffsetIndices<int> faces,
+    const Span<int> offsets)
+{
+  using namespace bke::multires_canonical_seam;
+  const auto reject = [](const char *reason) {
+    std::printf("[PERF06_CANONICAL_SEAM] result=INCONCLUSIVE reason=%s authority=0\n", reason);
+    std::fflush(stdout);
+  };
+  if (ccg.normals.size() != ccg.positions.size()) {
+    reject("normal_layout");
+    return;
+  }
+  const int side = ccg.grid_size, area = ccg.grid_area;
+  const auto slot = [&](int grid, int x, int y) -> Slot {
+    if (grid < 0 || grid >= ccg.grids_num || x < 0 || x >= side || y < 0 || y >= side) {
+      return uint64_t(ccg.positions.size());
+    }
+    return uint64_t(grid) * area + uint64_t(y) * side + x;
+  };
+  Plan plan(uint64_t(ccg.positions.size()));
+  std::vector<Slot> targets;
+  for (int grid : grids) {
+    for (int y = 0; y < side; ++y) {
+      for (int x = 0; x < side; ++x) {
+        if (x != 0 && y != 0 && x != side - 1 && y != side - 1) {
+          continue;
+        }
+        const Slot id = slot(grid, x, y);
+        if (!plan.target(id)) {
+          reject("target_budget");
+          return;
+        }
+        targets.push_back(id);
+      }
+    }
+  }
+  const auto inner = [&](const auto &add) {
+    for (const IndexRange face : faces) {
+      if (face.is_empty() || face.size() > 64) {
+        return false;
+      }
+      int prev = int(face.last());
+      std::vector<Slot> center;
+      for (int grid : face) {
+        for (int i = 1; i < side; ++i) {
+          if (!add(Kind::Pair, {slot(prev, i, 0), slot(grid, 0, i)})) {
+            return false;
+          }
+        }
+        center.push_back(slot(grid, 0, 0));
+        prev = grid;
+      }
+      if (!add(Kind::Accumulate, center)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto edges = [&](const auto &add) {
+    for (const auto &edge : ccg.adjacent_edges) {
+      const auto &rows = edge.boundary_coords;
+      if (rows.size() <= 1) {
+        continue;
+      }
+      if (rows.size() > 64) {
+        return false;
+      }
+      for (const auto &row : rows) {
+        if (row.size() != int64_t(side) * 2) {
+          return false;
+        }
+      }
+      for (int i = 1; i < side * 2 - 1; ++i) {
+        std::vector<Slot> group;
+        for (const auto &row : rows) {
+          const auto &c = row[i];
+          group.push_back(slot(c.grid_index, c.x, c.y));
+        }
+        if (!add(Kind::Accumulate, group)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  const auto verts = [&](const auto &add) {
+    for (const auto &vert : ccg.adjacent_verts) {
+      const auto &coords = vert.corner_coords;
+      if (coords.size() <= 1) {
+        continue;
+      }
+      if (coords.size() > 64) {
+        return false;
+      }
+      std::vector<Slot> group;
+      for (const auto &c : coords) {
+        group.push_back(slot(c.grid_index, c.x, c.y));
+      }
+      if (!add(Kind::Accumulate, group)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  /* Native full: inner (normal recalculation), inner, edges, verts,
+   * edges, verts. Backward liveness then forward replay. */
+  if (!plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
+      !plan.reverse_stage(verts) || !plan.reverse_stage(edges) ||
+      !plan.reverse_stage(inner) || !plan.reverse_stage(inner))
+  {
+    reject("dependency_layout_or_budget");
+    return;
+  }
+  const float inv = 1.0f / float(side - 1);
+  const auto query = [&](Slot id, Position &out) {
+    const int grid = int(id / area), local = int(id % area);
+    const int face_i = ccg.grid_to_face_map[grid];
+    if (!faces.index_range().contains(face_i) || !faces[face_i].contains(grid) ||
+        faces[face_i].start() != ccg.faces[face_i].start() ||
+        faces[face_i].size() != ccg.faces[face_i].size())
+    {
+      return false;
+    }
+    const IndexRange face = faces[face_i];
+    const bool regular = face.size() == 4;
+    if (offsets[face_i] < 0 ||
+        offsets[face_i + 1] - offsets[face_i] != (regular ? 1 : face.size()))
+    {
+      return false;
+    }
+    const int corner = int(grid - face.start());
+    const float gu = (local % side) * inv, gv = (local / side) * inv;
+    float u, v;
+    if (regular) {
+      bke::subdiv::rotate_grid_to_quad(corner, gu, gv, &u, &v);
+    }
+    else {
+      u = 1.0f - gv;
+      v = 1.0f - gu;
+    }
+    const float3 p = bke::subdiv::eval_final_point(
+        &subdiv, offsets[face_i] + (regular ? 0 : corner), u, v);
+    out = {p.x, p.y, p.z};
+    return true;
+  };
+  bke::multires_reconstruction_audit::Metrics metrics;
+  if (!plan.replay(query, [&](const auto &values) {
+        for (Slot id : targets) {
+          metrics.add(ccg.positions[int64_t(id)], values.at(id));
+        }
+        return true;
+      }))
+  {
+    reject("query_or_nonfinite");
+    return;
+  }
+  std::printf("[PERF06_CANONICAL_SEAM] result=%s targets=%llu raw_slots=%llu "
+              "visits=%llu bit_changed=%llu nonfinite=%llu max=%.12g rms=%.12g authority=0\n",
+              metrics.comparable() ? "OBSERVED" : "INCONCLUSIVE",
+              static_cast<unsigned long long>(metrics.samples),
+              static_cast<unsigned long long>(plan.raw_slots()),
+              static_cast<unsigned long long>(plan.visits()),
+              static_cast<unsigned long long>(metrics.bit_changed),
+              static_cast<unsigned long long>(metrics.nonfinite),
+              metrics.maximum(), metrics.rms());
+  std::fflush(stdout);
+}
+
 /* PERF06-A02: independent scalar interior evaluation from the published
  * original master. No live evaluator rebinding, CCG allocation or geometry
  * writes. This is diagnostic only; boundaries need ordered seam replay. */
@@ -3824,6 +4000,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
               metrics.maximum(), metrics.rms(), (ready - start) * 1000.0,
               (BLI_time_now_seconds() - ready) * 1000.0);
   std::fflush(stdout);
+  multires_perf06_canonical_seam_probe(ccg, grids, *subdiv, faces, offsets);
 }
 
 /* T15 shadow only. Compare the staged candidate to the actual full native
