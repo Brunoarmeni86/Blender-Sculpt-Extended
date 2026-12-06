@@ -96,9 +96,11 @@ def channels(label):
     return result
 
 
-def fingerprint(label):
-    finished(bpy.ops.sculpt.multires_base_fingerprint(
-        label=label, include_layer_payloads=True, include_surface=True), label)
+def fingerprint(label, capture_surface=False):
+    kwargs = dict(label=label, include_layer_payloads=True, include_surface=True)
+    if capture_surface:
+        kwargs["audit03_dump_path"] = str(OUT / (label + ".mrgeo"))
+    finished(bpy.ops.sculpt.multires_base_fingerprint(**kwargs), label)
 
 
 def prepare():
@@ -182,7 +184,7 @@ def run_trial(area, region):
     initial = channels("initial")
     REPORT["initial"] = initial
     if PHASE == "CHECK":
-        fingerprint("INITIAL")
+        fingerprint("INITIAL", capture_surface=True)
     previous = initial
     cx, cy = region.width / 2, region.height / 2
     length = min(50, region.width / 8)
@@ -209,7 +211,7 @@ def run_trial(area, region):
             edited = channels("edited_" + str(i))
             require(edited["positions_hash"] != previous["positions_hash"],
                     "Stroke did not change surface")
-            fingerprint("EDITED_" + str(i))
+            fingerprint("EDITED_" + str(i), capture_surface=True)
         print("PERF01_COMMIT_BEGIN", i, flush=True)
         commit_ms = timed(lambda: bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"),
                           "explicit layer commit")
@@ -219,7 +221,7 @@ def run_trial(area, region):
                    update_ms=update_ms, total_ms=stroke_ms + commit_ms + update_ms)
         if PHASE == "CHECK":
             after = channels("after_" + str(i))
-            fingerprint("AFTER_" + str(i))
+            fingerprint("AFTER_" + str(i), capture_surface=True)
             for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
                           "hidden_samples", "sample_count", "level", "master_level"):
                 require(after[field] == initial[field] == edited[field],
@@ -234,10 +236,33 @@ def run_trial(area, region):
     require(final["positions_hash"] != initial["positions_hash"], "No net sculpt change")
     require(final["layer_hash"] != initial["layer_hash"], "No net recorded layer change")
     REPORT["final"] = final
+    if PHASE == "CHECK":
+        # Save/reopen uses fresh evaluation, not the live retained view.
+        fingerprint("BEFORE_SAVE", capture_surface=True)
+        target = OUT / "published.blend"
+        require(not target.exists(), "Refuse to overwrite published fixture")
+        finished(bpy.ops.wm.save_as_mainfile(filepath=str(target), copy=True,
+                                           check_existing=False), "save published fixture")
+        require(target.is_file() and target.stat().st_size > 0, "Published fixture missing")
+        fingerprint("AFTER_SAVE", capture_surface=True)
+        REPORT["after_save"] = channels("saved_channels")
     REPORT["timing_scope"] = (
         "CPU wall times: brush operator incl. undo, explicit layer commit, view_layer.update; "
         "excludes raycasts, snapshots, fixture creation, startup and GPU completion")
     REPORT["per_stroke_effect_verified"] = PHASE == "CHECK"
+
+
+def reopen():
+    require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong reopen input")
+    require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and
+            not obj().data.shape_keys, "Wrong reopened owner")
+    if obj().mode != "SCULPT":
+        finished(bpy.ops.object.mode_set(mode="SCULPT"), "reopen Sculpt")
+    bpy.context.view_layer.update()
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == 1,
+            "Reopen layer/layout mismatch")
+    REPORT["reopened"] = channels("reopened_channels")
+    fingerprint("REOPEN", capture_surface=True)
 
 
 def execute():
@@ -251,6 +276,8 @@ def execute():
         with bpy.context.temp_override(window=window, area=area, region=region):
             if PHASE == "PREPARE":
                 prepare()
+            elif PHASE == "REOPEN":
+                reopen()
             else:
                 require(PHASE in ("CHECK", "TIMING"), "Unknown phase")
                 run_trial(area, region)
