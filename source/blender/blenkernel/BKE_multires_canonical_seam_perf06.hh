@@ -173,6 +173,41 @@ class Plan {
     return true;
   }
 
+  /* Independent full-stage enumeration for small diagnostic fixtures.
+   * Keep it separate from lookup-based traversal. */
+  template<typename Enumerate>
+  static bool forward_closure_global(Slot extent, std::unordered_set<Slot> &slots,
+                                     Enumerate enumerate)
+  {
+    if (slots.empty() || slots.size() > max_slots) return false;
+    for (Slot slot : slots) if (slot >= extent) return false;
+    std::size_t visits = 0;
+    for (int stage = 0; stage < 6; ++stage) {
+      auto next = slots;
+      std::unordered_set<Slot> seen;
+      bool valid = true;
+      const auto add = [&](Kind kind, const std::vector<Slot> &members) {
+        if (!valid || members.empty() || members.size() > max_members ||
+            (kind == Kind::Pair && members.size() != 2) ||
+            members.size() > max_visits - visits) return valid = false;
+        visits += members.size();
+        bool hit = false;
+        for (Slot slot : members) {
+          if (slot >= extent || !seen.insert(slot).second) return valid = false;
+          hit |= slots.count(slot) != 0;
+        }
+        if (hit) {
+          next.insert(members.begin(), members.end());
+          if (next.size() > max_slots) return valid = false;
+        }
+        return true;
+      };
+      if (!enumerate(stage, add) || !valid) return false;
+      slots = std::move(next);
+    }
+    return true;
+  }
+
   std::size_t raw_slots() const { return needed_.size(); }
   std::size_t visits() const { return visits_; }
 

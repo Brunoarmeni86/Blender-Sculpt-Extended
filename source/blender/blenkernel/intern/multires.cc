@@ -3792,6 +3792,12 @@ static void multires_perf06_canonical_seam_probe(
     }
   }
   const size_t seed_count = raw_boundary.size();
+  /* Only full-oracle CHECK keeps a second seed set for the independent
+   * global enumerator. No global scan in the local-only route. */
+  std::unordered_set<Slot> global_boundary;
+  if (local && reference) {
+    global_boundary = raw_boundary;
+  }
   if (local) {
     if (!Plan::forward_closure(uint64_t(ccg.positions.size()), raw_boundary, lookup)) {
       reject("forward_closure");
@@ -3877,6 +3883,22 @@ static void multires_perf06_canonical_seam_probe(
   };
   /* Native full: inner (normal recalculation), inner, edges, verts,
    * edges, verts. Backward liveness then forward replay. */
+  if (local && reference) {
+    const bool closure_ok = Plan::forward_closure_global(
+        uint64_t(ccg.positions.size()), global_boundary, [&](int stage, const auto &add) {
+          return stage <= 1 ? inner(add) :
+                 (stage == 2 || stage == 4) ? edges(add) : verts(add);
+        });
+    const bool exact = closure_ok && raw_boundary == global_boundary;
+    std::printf("[PERF06_CANONICAL_CLOSURE_ORACLE] result=%s local=%llu global=%llu authority=0\n",
+                exact ? "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                static_cast<unsigned long long>(raw_boundary.size()),
+                static_cast<unsigned long long>(global_boundary.size()));
+    if (!exact) {
+      reject("closure_oracle");
+      return;
+    }
+  }
   if (local) {
     for (int stage = 5; stage >= 0; --stage) {
       if (!plan.reverse_stage_local(stage, lookup)) {
@@ -3952,6 +3974,22 @@ static void multires_perf06_canonical_seam_probe(
               static_cast<unsigned long long>(metrics.bit_changed),
               static_cast<unsigned long long>(metrics.nonfinite),
               metrics.maximum(), metrics.rms());
+  if (local && reference) {
+    /* Diagnostic: an excluded live mismatch can predate this commit. This
+     * is not a pre/post master-change oracle or an authorization to write. */
+    const std::unordered_set<int> edited_grids(grids.begin(), grids.end());
+    bke::multires_reconstruction_audit::Metrics excluded;
+    for (const int64_t i : ccg.positions.index_range()) {
+      if (!edited_grids.count(int(i / area)) && !raw_boundary.count(uint64_t(i))) {
+        excluded.add(ccg.positions[i], reference->positions[i]);
+      }
+    }
+    std::printf("[PERF06_CANONICAL_EXCLUDED_LIVE] samples=%llu bit_changed=%llu "
+                "nonfinite=%llu max=%.12g authority=0\n",
+                static_cast<unsigned long long>(excluded.samples),
+                static_cast<unsigned long long>(excluded.bit_changed),
+                static_cast<unsigned long long>(excluded.nonfinite), excluded.maximum());
+  }
   if (reference) {
     std::printf("[PERF06_CANONICAL_SEAM_ORACLE] result=%s samples=%llu bit_changed=%llu "
                 "nonfinite=%llu authority=0\n",
