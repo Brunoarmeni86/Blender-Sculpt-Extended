@@ -89,6 +89,7 @@ bool settings_equal(const Settings *settings_a, const Settings *settings_b)
   return (settings_a->is_simple == settings_b->is_simple &&
           settings_a->is_adaptive == settings_b->is_adaptive &&
           settings_a->level == settings_b->level &&
+          settings_a->use_creases == settings_b->use_creases &&
           settings_a->vtx_boundary_interpolation == settings_b->vtx_boundary_interpolation &&
           settings_a->fvar_linear_interpolation == settings_b->fvar_linear_interpolation);
 }
