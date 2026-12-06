@@ -64,3 +64,6 @@ A10.19 and A10.20 first (independent preparation but coordinated owner contract)
 - Source tests added in 3bf60db79a49ec2e7cfb8715f5750a463e0e4210 and 085da02897f25d3135508128ba1df0f925f776a3.
 
 Both experimental switches default off. No proof of complete writer coverage, consumed revision acknowledgement, dependency closure or cache retention. Owner-sync immediate tag cost must be measured on actual strokes; early-global is an A/B route, not a measured improvement. Native compile/reopen and new route exercise remain pending. A10.21–24 not yet implemented.
+
+## Roadmap priority update (2026-12-06)
+The active execution order is now [performance-first roadmap](PERFORMANCE_ROADMAP_20261206.md). PERF01/02 take precedence over a Shape-Key-centered A10.21 expansion. Existing A10 correctness obligations and evidence remain valid; complete them as part of the relevant operational block. Audits verify performance work, not replace it.
