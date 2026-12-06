@@ -228,7 +228,7 @@ def layer_grid_compare(before, after):
 def canonical_oracle_evidence(log, repeat):
     """Only explicit commit windows; never grant authority for missing evidence."""
     rows = []
-    kinds = ("INTERIOR", "SEAM")
+    kinds = ("INTERIOR", "SEAM", "COVERAGE")
     for i in range(repeat):
         begins = list(re.finditer(r"(?m)^PERF01_COMMIT_BEGIN " + str(i) + r"[ \t]*\r?$", log))
         ends = list(re.finditer(r"(?m)^PERF01_COMMIT_END " + str(i) + r"[ \t]*\r?$", log))
@@ -249,7 +249,13 @@ def canonical_oracle_evidence(log, repeat):
                 except (KeyError, ValueError):
                     continue
             row["probes"] = details
-            if len(details) == 2:
+            closure = re.findall(r"(?m)^\[PERF06_CANONICAL_CLOSURE_ORACLE\] result=(\S+) local=(\d+) global=(\d+) authority=0\r?$", interval)
+            closure_exact = (len(closure) == 1 and closure[0][0] == "EXACT" and
+                             int(closure[0][1]) == int(closure[0][2]) > 0)
+            row["closure_exact"] = closure_exact
+            preview = re.findall(r"(?m)^\[PERF06_CANONICAL_PREVIEW\] ([^\r\n]+)$", interval)
+            row["preview"] = preview[0] if len(preview) == 1 else None
+            if len(details) == len(kinds) and closure_exact:
                 exact = all(v["result"] == "EXACT" and v["samples"] > 0 and
                             v["bit_changed"] == v["nonfinite"] == 0 for v in details.values())
                 row["result"] = "EXACT" if exact else "MISMATCH_OR_INCOMPLETE"
