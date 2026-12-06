@@ -1281,6 +1281,79 @@ static void multires_journal_capture_baseline(const SculptSession &ss, const Sub
   std::fflush(stdout);
 }
 
+/* PERF02-B2: measure sparse capture without allocating a dense baseline.
+ * Only arm after the existing native BASE retained-view publication below.
+ * No comparison here proves that unobserved grids were unchanged. */
+static bool multires_perf02_independent_shadow_enabled()
+{
+  using namespace bke::multires_journal;
+  return sparse_prewrite_independent_requested() && !baseline_enabled();
+}
+
+static void multires_perf02_sparse_arm(const SculptSession &ss, const SubdivCCG &ccg)
+{
+  using namespace bke::multires_journal;
+  if (!multires_perf02_independent_shadow_enabled()) {
+    return;
+  }
+  std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+  if (ss.multires_owner.notifications().exhausted || !ss.multires_owner.epoch() ||
+      !ss.multires_owner.view() || ccg.dirty.coords || ccg.dirty.masks ||
+      ccg.dirty.hidden || ccg.sculpt_seam_footprint_invalid ||
+      !ccg.sculpt_dirty_position_grids.is_empty() || ccg.grid_area <= 0 ||
+      ccg.grids_num <= 0 || ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area)
+  {
+    return;
+  }
+  const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
+                    bke::multires_owner::allocate_epoch(), ccg.level, ccg.grids_num, ccg.grid_area};
+  const bool armed = ccg.sculpt_sparse_prewrite.arm_clean(scope);
+  std::printf("[PERF02_SPARSE_ARM] result=%s window=%llu dense_baseline=0 authority=0\n",
+              armed ? "ARMED" : "REFUSED",
+              static_cast<unsigned long long>(scope.publication));
+  std::fflush(stdout);
+}
+
+static void multires_perf02_sparse_observe(const SculptSession &ss, const SubdivCCG &ccg)
+{
+  using namespace bke::multires_journal;
+  if (!multires_perf02_independent_shadow_enabled()) {
+    return;
+  }
+  std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+  auto &sparse = ccg.sculpt_sparse_prewrite;
+  if (sparse.state() == PrewriteState::Idle) {
+    return;
+  }
+  const Scope scope{ss.multires_owner.epoch(), ss.multires_owner.view(),
+                    sparse.scope().publication, ccg.level, ccg.grids_num, ccg.grid_area};
+  const bool layout_valid = ccg.grid_area > 0 && ccg.grids_num > 0 &&
+      ccg.positions.size() == int64_t(ccg.grids_num) * ccg.grid_area &&
+      !ss.multires_owner.notifications().exhausted && !ccg.sculpt_seam_footprint_invalid;
+  if (!layout_valid) {
+    sparse.unknown_before_write();
+  }
+  const auto delta = sparse.compare_captured(
+      scope,
+      [&](int grid) -> const float3 * {
+        return layout_valid && grid >= 0 && grid < ccg.grids_num ?
+                   ccg.positions.data() + int64_t(grid) * ccg.grid_area : nullptr;
+      },
+      [](int, int) {});
+  std::printf("[PERF02_SPARSE_OBSERVE] result=%s window=%llu captured=%llu "
+              "changed_grids=%llu changed_samples=%llu bytes=%llu metadata=%llu "
+              "reason=%d dense_baseline=0 authority=0\n",
+              delta.valid ? "OBSERVED_UNVERIFIED" : "REFUSED",
+              static_cast<unsigned long long>(scope.publication),
+              static_cast<unsigned long long>(delta.captured_grids),
+              static_cast<unsigned long long>(delta.changed_grids),
+              static_cast<unsigned long long>(delta.changed_samples),
+              static_cast<unsigned long long>(delta.bytes),
+              static_cast<unsigned long long>(sparse.metadata_bytes()),
+              int(sparse.failure()));
+  std::fflush(stdout);
+}
+
 static void multires_sculpt_changes_sync(SculptSession &ss,
                                          bke::pbvh::Tree &pbvh,
                                          const SubdivCCG &ccg)
@@ -1393,6 +1466,9 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   if (bke::multires_journal::baseline_enabled()) {
     multires_journal_compare_baseline(
         ss, ccg, position_nodes, nodes, owner_observed && topology_nodes.is_empty());
+  }
+  if (ccg.dirty.coords) {
+    multires_perf02_sparse_observe(ss, ccg);
   }
   if (bke::multires_journal::runtime_enabled()) {
     std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
@@ -5202,6 +5278,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
   }
   bool t15_capture_candidate = false;
+  bool perf02_sparse_capture_candidate = false;
   /* Hidden layers contribute neither grid nor L0 deltas to the CCG. Use native
    * reshape for that base surface without touching any stored layer payload. */
   if (!bke::multires_layers::base_has_visible_layers(*mmd)) {
@@ -5470,6 +5547,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       t15_trace.mark("rebind_evaluator");
       *r_local_surface_preserved = true;
       t15_capture_candidate = bke::multires_journal::baseline_enabled() &&
+          ss.multires_owner.key() == bke::multires_owner::Key{
+              object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid};
+      perf02_sparse_capture_candidate = multires_perf02_independent_shadow_enabled() &&
           ss.multires_owner.key() == bke::multires_owner::Key{
               object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid};
       std::printf("[T12_NATIVE_BASE_KEEP_CCG] level=%d grids=%d authority=0\n",
@@ -5882,6 +5962,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   ccg->dirty.hidden = false;
   ccg->dirty.masks = false;
   multires_sculpt_changes_clear(ss, *pbvh);
+  if (perf02_sparse_capture_candidate) {
+    multires_perf02_sparse_arm(ss, *ccg);
+  }
   if (t15_capture_candidate) {
     multires_journal_capture_baseline(ss, *ccg);
     t1534_capture_publication(*mesh, *ccg);
