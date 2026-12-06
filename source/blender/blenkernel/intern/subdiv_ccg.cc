@@ -534,7 +534,8 @@ static void subdiv_ccg_eval_prepared_batch(
     const int points_num,
     SubdivCCGBatchProfile *profile,
     const bool preserve_native_derivatives,
-    const bool update_masks)
+    const bool update_masks,
+    const int first_element = -1)
 {
   const double profile_osd_start = profile ? BLI_time_now_seconds() : 0.0;
   subdiv.evaluator->eval_output->evaluatePatchesLimit(
@@ -574,7 +575,8 @@ static void subdiv_ccg_eval_prepared_batch(
                       scratch.dPdu[i],
                       scratch.dPdv[i],
                       displacement);
-    subdiv_ccg.positions[scratch.elements[i]] = scratch.positions[i] + displacement;
+    const int element = first_element >= 0 ? first_element + i : scratch.elements[i];
+    subdiv_ccg.positions[element] = scratch.positions[i] + displacement;
   }
   if (profile) {
     subdiv_ccg_profile_add_ns(
@@ -590,7 +592,7 @@ static void subdiv_ccg_eval_prepared_batch(
                                         coord.ptex_face,
                                         coord.u,
                                         coord.v,
-                                        scratch.elements[i]);
+                                        first_element >= 0 ? first_element + i : scratch.elements[i]);
     }
     if (profile) {
       subdiv_ccg_profile_add_ns(
@@ -714,8 +716,9 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   }
   constexpr int64_t total_budget = 16 * 1024 * 1024;
   constexpr int64_t worker_budget = 1024 * 1024;
-  constexpr int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + sizeof(int) +
-                                     3 * sizeof(float3);
+  /* Tiled destination indices are contiguous; only the face-batch path
+   * needs an explicit scatter directory. */
+  constexpr int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + 3 * sizeof(float3);
   const int threads = std::max(1, BLI_system_thread_count());
   const int64_t budget = std::min(worker_budget, total_budget / threads);
   const int tile_points = int(std::min(total, budget / bytes_per_point));
@@ -727,7 +730,6 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   Array<SubdivCCGFaceBatchScratch> scratch(lanes);
   for (SubdivCCGFaceBatchScratch &local : scratch) {
     local.patch_coords.reinitialize(tile_points);
-    local.elements.reinitialize(tile_points);
     local.positions.reinitialize(tile_points);
     local.dPdu.reinitialize(tile_points);
     local.dPdv.reinitialize(tile_points);
@@ -735,12 +737,16 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   const int side = ccg.grid_size;
   const int area = ccg.grid_area;
   const float inv = 1.0f / float(side - 1);
+  static_assert(sizeof(int) >= 4);
+  SubdivCCGBatchProfile profile_data;
+  SubdivCCGBatchProfile *profile = bke::sculpt_cold_v01::path() ? &profile_data : nullptr;
   threading::parallel_for(IndexRange(lanes), 1, [&](const IndexRange lane_range) {
     for (const int lane : lane_range) {
       SubdivCCGFaceBatchScratch &local = scratch[lane];
       for (int64_t chunk = lane; chunk < chunks; chunk += lanes) {
         const int64_t start = chunk * tile_points;
         const int count = int(std::min<int64_t>(tile_points, total - start));
+        const double coord_start = profile ? BLI_time_now_seconds() : 0.0;
         int batch_i = 0;
         while (batch_i < count) {
           const int64_t flat = start + batch_i;
@@ -752,9 +758,11 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
           const int corner = int(grid - face.start());
           const bool regular = face.size() == 4;
           const int ptex = face_ptex_offset[face_i] + (regular ? 0 : corner);
-          const IndexRange range = grid_range(area, grid);
-          for (int j = first; j < first + span; ++j, ++batch_i) {
-            const int x = j % side, y = j / side;
+          /* Compute division/remainder once at the grid-span boundary.
+           * Advance exact integer row/column coordinates thereafter; still
+           * multiply by inv for each coordinate (no accumulated float step). */
+          int x = first % side, y = first / side;
+          for (int j = 0; j < span; ++j, ++batch_i) {
             const float grid_u = x * inv, grid_v = y * inv;
             float u, v;
             if (regular) {
@@ -765,14 +773,26 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
               v = 1.0f - grid_u;
             }
             local.patch_coords[batch_i] = {ptex, u, v};
-            local.elements[batch_i] = range[CCG_grid_xy_to_index(side, x, y)];
+            if (++x == side) { x = 0; ++y; }
           }
         }
+        if (profile) {
+          profile->points.fetch_add(count, std::memory_order_relaxed);
+          subdiv_ccg_profile_add_ns(profile->coord_ns, BLI_time_now_seconds() - coord_start);
+        }
         subdiv_ccg_eval_prepared_batch(subdiv, ccg, mask_evaluator, local, count,
-                                       nullptr, true, update_masks);
+                                       profile, true, update_masks, int(start));
       }
     }
   });
+  if (profile) {
+    bke::sculpt_cold_v01::event(
+        "CCG_TILED_PROFILE_S05",
+        "points=%llu coord_worker_ms=%.3f osd_worker_ms=%.3f displacement_worker_ms=%.3f mask_worker_ms=%.3f",
+        profile->points.load(), double(profile->coord_ns.load()) / 1e6,
+        double(profile->osd_ns.load()) / 1e6, double(profile->displacement_ns.load()) / 1e6,
+        double(profile->mask_ns.load()) / 1e6);
+  }
   std::printf("[SUBDIV_S04_TILED_BATCH] mode=TILED points=%lld chunks=%lld lanes=%d "
               "tile_points=%d scratch_bytes=%lld\n",
               static_cast<long long>(total), static_cast<long long>(chunks), lanes, tile_points,
