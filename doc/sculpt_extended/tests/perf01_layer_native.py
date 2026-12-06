@@ -503,6 +503,28 @@ def reopen():
     fingerprint("REOPEN", capture_surface=True)
 
 
+def subdiv_trial():
+    """Repeated Sculpt entry on a single immutable fixture; no strokes."""
+    require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong Subdiv fixture")
+    require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and
+            not obj().data.shape_keys and obj().mode == "OBJECT", "Wrong Subdiv owner/mode")
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == LAYERS,
+            "Wrong Subdiv layout")
+    REPORT["subdiv_cycles"] = []
+    for i in range(REPEATS):
+        row = dict(index=i)
+        row["enter_ms"] = timed(lambda: bpy.ops.object.mode_set(
+            "EXEC_DEFAULT", True, mode="SCULPT"), "Subdiv enter Sculpt")
+        row["enter_update_ms"] = timed(bpy.context.view_layer.update, "Subdiv enter update")
+        if PHASE == "SUBDIV_CHECK":
+            row["channels"] = channels("subdiv_enter_" + str(i))
+        row["exit_ms"] = timed(lambda: bpy.ops.object.mode_set(
+            "EXEC_DEFAULT", True, mode="OBJECT"), "Subdiv exit Sculpt")
+        row["exit_update_ms"] = timed(bpy.context.view_layer.update, "Subdiv exit update")
+        REPORT["subdiv_cycles"].append(row)
+        dump()
+
+
 def execute():
     try:
         actual = bpy.app.build_hash.decode("ascii", "replace")
@@ -517,6 +539,8 @@ def execute():
                 prepare(area, region)
             elif PHASE == "REOPEN":
                 reopen()
+            elif PHASE in ("SUBDIV_CHECK", "SUBDIV_TIMING"):
+                subdiv_trial()
             else:
                 require(PHASE in ("CHECK", "TIMING"), "Unknown phase")
                 run_trial(area, region)
