@@ -608,4 +608,8 @@ def execute():
     return None
 
 
-bpy.app.timers.register(execute, first_interval=3.0)
+# Retry startup only: let Blender's event loop finish loading the asset
+# library rather than sleeping inside the main-thread callback.
+prepare_retry = os.environ.get("BSE_PERF01_PREPARE_RETRY", "")
+first_interval = {"1": 8.0, "2": 15.0}.get(prepare_retry, 3.0) if PHASE == "PREPARE" else 3.0
+bpy.app.timers.register(execute, first_interval=first_interval)
