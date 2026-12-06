@@ -409,6 +409,8 @@ def main():
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
                                          if args.base_sparse else evidence(log, route, count))
+            if phase == "CHECK" and args.toggle_probe:
+                row["isolation"] = native_report.get("isolation", dict(result="NOT_AVAILABLE"))
             if phase == "CHECK" and args.lifecycle:
                 row["lifecycle"] = native_report.get("lifecycle", dict(result="NOT_AVAILABLE"))
             if phase == "CHECK" and route == "STAGED" and args.layer_oracle != "off":
