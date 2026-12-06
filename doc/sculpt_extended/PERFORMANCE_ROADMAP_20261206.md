@@ -237,3 +237,21 @@ Archive PERF03_NATIVE_20261206_141725_760.rar SHA256 0e79a0cfe7558c6eed61e73f557
 **Brush effects:** STAGED Clay ON/OFF warm stroke 4.090/1.953 ms; cumulative max .001139889/.001232473, RMS .00001856835/.00001986205, 144 changed samples both, descriptive only because initial positions hashes differ. Smooth isolated ON/OFF warm stroke 2.7285/1.9658 ms; cumulative max .000415497/.000810453, RMS .00000599728/.0000124412, 140 changed samples, initial positions hash equal; not an active-layer attenuation oracle because normal smooth includes other-layer/base curvature. Actual isolation flags verified in native report isolation.effective, brush snapshot before setter may misleadingly show True. L5 multiscale ON markers=36 and wide_samples=870 per route vs zero OFF. STAGED cumulative RMS ~1.14% greater (1.80863e-6 vs 1.78823e-6), peak near identical; initial positions hash differs despite same layer hash, so not controlled effect comparison. Need exact shared fixture, matched stroke rays, active detail attenuation and wider mask/hidden/seam cases; no claim of meaningful strength improvement. Do not promote prototype.
 
 **Next PERF05:** first audit canonical reconstructed surface versus retained CCG, independent sample/grid oracle and global save compaction; keep fast commit, don't force full rebuild or arbitrarily relax hashes. Test packed Undo allocation/deallocation and refresh rejection; real UI toggle dirty/HR and shared-fixture brush A/B; complete L6/L7 and legacy validation. No new code changes or native execution in this review.
+
+## SUBDIV-PERF — coordinated track with PERF05 (2026-12-06)
+
+Goal: improve cold/warm Sculpt entry, level transitions, legacy projects, memory and evaluation throughput without weakening the persistent master/view contract. This is a continuation of T11/T12 and A10.21/22 evaluator retention, not a second subdivision authority. PERF05-A/B remain mandatory correctness gates for retained CCG and regional publication. Do not equate fast commit with fast full subdivision.
+
+| Work item | Scope | Dependency |
+|---|---|---|
+| S01 | Instrument construction, retirement and repeated CCG/evaluator evaluation; identify duplicate requests and exact rebuild reasons | Existing cold-start profile, native baseline |
+| S02 | Reuse Topology Refiner/patch topology only under verified cage topology and subdivision settings identity | S01; owner/lifetime contract |
+| S03 | Reuse numeric evaluator buffers with explicit cage/recipe revisions and invalidation | S02; independent evaluation parity |
+| S04 | Audit existing full CCG batch and scalar grain paths; benchmark positions, derivatives, displacement, masks, seams and normals | S01 |
+| S05 | Tune CPU scheduling, SIMD and data layout based on measured hotspots | S04 |
+| S06 | Selective allocation/copy and peak memory, including retained Undo/PBVH/GPU buffers | S01; PERF05-E |
+| S07 | Study GPU evaluation/transfer costs against native CPU/OpenSubdiv; no GPU rewrite commitment | S04/S05 |
+| S08 | Nested-level incremental evaluation preserving native seam and displacement semantics | S02/S03; PERF05-A |
+| S09 | Adaptive CCG as separate long-term research, not a release prerequisite | Stable uniform CCG contract |
+
+Measure first/warm transitions L4–L7, fresh and legacy files, base and 3/5 populated layers, Sculpt/Object mode, same-level re-entry, Strength/Visibility, shape keys and topology/settings edits. Count actual builds/refiner creations/evaluator attachments, elapsed time per phase, peak/resident memory, and explicit fallback reasons. Pair exact payload and protected-channel checks with independent reconstructed surface comparison; distinguish cold caches, CPU wall time and actual viewport responsiveness. Historical duplicate CCG construction observation must be reverified from logs before attributing it to a particular current call site. No blanket depsgraph bypass, pointer-only lifetime authorization, or default promotion of experimental flags. Start with S01/S04 source census and minimal measured changes; maintain single cumulative test/build discipline.
