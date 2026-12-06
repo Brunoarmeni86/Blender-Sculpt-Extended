@@ -68,5 +68,33 @@ class PilotTests(unittest.TestCase):
             self.assertFalse(reconstruction_integrity({"a": valid, "b": invalid}))
 
 
+    def test_base_sparse_observation_is_not_coverage(self):
+        from run_perf01_layer_pilot import base_sparse_evidence
+        rows = []
+        def fp(label, native, pending):
+            rows.append("[MULTIRES_BASE_AUDIT] " + json.dumps(dict(
+                label=label, native_hash=native, cage_hash="cage",
+                mask_base_hash="mb", mask_master_hash="mm",
+                visibility_base_hash="vb", visibility_master_hash="vm",
+                pending_coords=int(pending), invalid=0)))
+        fp("INITIAL", "before", False)
+        fp("EDITED_0", "before", True)
+        rows.extend(("PERF01_COMMIT_BEGIN 0",
+                     "[PERF02_SPARSE_ARM] result=ARMED window=1 dense_baseline=0 authority=0",
+                     "[PERF02_SPARSE_OBSERVE] result=OBSERVED_UNVERIFIED changed_samples=2 dense_baseline=0 authority=0",
+                     "[T151_GEOMETRY_PROBE] result=OBSERVED",
+                     "PERF01_COMMIT_END 0"))
+        fp("AFTER_0", "after", False)
+        result = base_sparse_evidence("\n".join(rows), "BASE_SPARSE", 1)
+        self.assertEqual(result["result"], "OBSERVED_REVIEW_REQUIRED")
+        self.assertFalse(result["coverage_verified"])
+        self.assertFalse(result["production_authority"])
+        off = "\n".join(row for row in rows if not row.startswith("[PERF02_"))
+        self.assertEqual(base_sparse_evidence(off, "BASE_OFF", 1)["result"],
+                         "OBSERVED_REVIEW_REQUIRED")
+        self.assertEqual(base_sparse_evidence(off, "BASE_SPARSE", 1)["result"],
+                         "NOT_EXERCISED")
+
+
 if __name__ == "__main__":
     unittest.main()
