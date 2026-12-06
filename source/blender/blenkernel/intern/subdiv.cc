@@ -305,7 +305,9 @@ Subdiv *retain_cpu_topology_s02(Subdiv &source)
       source.shared_cpu_topology_s02->prepared != source.evaluator->prepared_assets) {
     return nullptr;
   }
-  return cpu_topology_only_descriptor_s02(source);
+  Subdiv *retained = cpu_topology_only_descriptor_s02(source);
+  retained->limit_samples_s08 = std::move(source.limit_samples_s08);
+  return retained;
 #else
   UNUSED_VARS(source);
   return nullptr;
@@ -324,7 +326,9 @@ Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,
       !topology_matches_mesh(retained, settings, mesh)) {
     return nullptr;
   }
-  return cpu_topology_only_descriptor_s02(retained);
+  Subdiv *result = cpu_topology_only_descriptor_s02(retained);
+  result->limit_samples_s08 = retained.limit_samples_s08;
+  return result;
 #else
   UNUSED_VARS(retained, settings, mesh);
   return nullptr;
