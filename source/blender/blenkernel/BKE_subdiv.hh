@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include "BLI_array.hh"
 #include "BLI_compiler_compat.h"
 #include "BLI_math_vector_types.hh"
@@ -177,6 +179,8 @@ struct Displacement {
  * buffers, GPU subdivision mesh, CPU side fully qualified mesh) from the same
  * Subdiv structure.
  */
+struct SharedCpuTopologyS02;
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -217,6 +221,11 @@ struct Subdiv {
    * Shape Key preparation overwrites all coarse inputs before using it.
    * Never aliases the published evaluator and never owns the topology refiner. */
   OpenSubdiv_Evaluator *shape_key_spare_evaluator = nullptr;
+
+  /** Optional owner of CPU-only topology and prepared Far assets. A non-null
+   * owner makes topology_refiner an alias, never a separately deleted pointer.
+   * Does not own an evaluator, displacement, Mesh or CCG. */
+  std::shared_ptr<const SharedCpuTopologyS02> shared_cpu_topology_s02;
 };
 
 /* -------------------------------------------------------------------- */
@@ -294,6 +303,18 @@ bool topology_matches_mesh(const Subdiv &subdiv, const Settings &settings, const
 Subdiv *update_from_mesh(Subdiv *subdiv, const Settings *settings, const Mesh *mesh);
 
 void free(Subdiv *subdiv);
+
+/** Release an owning descriptor's topology after its evaluators are retired. */
+void release_topology(Subdiv &subdiv);
+
+/** Experimental CPU-only topology retention. Returned descriptor owns no
+ * numeric evaluator or displacement. Caller owns it through subdiv::free. */
+Subdiv *retain_cpu_topology_s02(Subdiv &source);
+/** Validate current settings and converter topology before creating a new
+ * independently evaluated CPU descriptor from a retained topology. */
+Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,
+                                          const Settings &settings,
+                                          const Mesh &mesh);
 
 /** \} */
 
