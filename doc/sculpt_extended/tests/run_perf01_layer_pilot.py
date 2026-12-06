@@ -259,16 +259,29 @@ def main():
                 saved = live["after_save"]
                 final = reopened["reopened"]
                 fields = [k for k in saved if k != "positions_hash"]
-                changed = [k for k in fields if saved[k] != final[k]]
-                persistence[route] = dict(result="EXACT_CAPTURED_CHANNELS" if not changed else
-                                          "CHANNEL_MISMATCH", changed=changed)
+                changed_save = [k for k in fields if live["final"][k] != saved[k]]
+                changed_reopen = [k for k in fields if saved[k] != final[k]]
+                persistence[route] = dict(result="EXACT_CAPTURED_CHANNELS"
+                                          if not changed_save and not changed_reopen else
+                                          "CHANNEL_MISMATCH", changed_save=changed_save,
+                                          changed_reopen=changed_reopen)
             except Exception as exc:
                 persistence[route] = dict(result="NOT_AVAILABLE", error=str(exc))
         exact_channels = all(row["result"] == "EXACT_CAPTURED_CHANNELS"
                              for row in persistence.values())
         hard_invariants = reconstruction_integrity(comparisons) and exact_channels
+        input_equivalence = {}
+        for route in routes:
+            if route == "GLOBAL":
+                continue
+            keys = [route + "_initial_vs_global"] + [
+                route + "_input_vs_global_" + str(i) for i in range(3)]
+            input_equivalence[route] = all(
+                comparisons[k].get("exact_geometry") is True and
+                comparisons[k].get("exact_protection") is True for k in keys)
         write(out / "reconstruction.json", dict(comparisons=comparisons,
               persistence=persistence, hard_invariants=hard_invariants,
+              exact_cumulative_edited_inputs=input_equivalence,
               result="REVIEW_REQUIRED" if hard_invariants else "FAIL_OR_INCOMPLETE",
               numeric_acceptance=False, production_authority=False))
     print("PERF01 REPORT:", out, flush=True)
