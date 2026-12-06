@@ -268,6 +268,20 @@ class Contract(unittest.TestCase):
         self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr)",copied)
         self.assertIn("AUDIT17_LAYER_COPY",copied)
 
+    def test_a10_missing_dirty_mask_is_refused(self):
+        multires=(ROOT / "blenkernel/intern/multires.cc").read_text()
+        writer=body(multires,"multires_flush_mask_updates_impl")
+        absent=writer.split("if (ccg.masks.is_empty())",1)[1].split("if (level <",1)[0]
+        self.assertIn("return !ccg.dirty.masks;",absent)
+        self.assertNotIn("return true;",absent)
+        commit=body(multires,"multires_flush_sculpt_updates_impl")
+        mask=commit.split("/* Masks are an independent persistent domain.",1)[1].split(
+            "MultiresSculptLayer *layer",1)[0]
+        self.assertLess(mask.index("if (!multires_flush_mask_updates_impl"),
+                        mask.index("ccg->dirty.masks = false;"))
+        self.assertIn("changes.mask_grids.fill(false);",mask)
+        self.assertNotIn("changes.mask_grids.clear();",mask)
+
     def test_idle_pbvh_and_shrinkwrap_preserve_clean_mask(self):
         pbvh=(ROOT / "blenkernel/intern/pbvh.cc").read_text()
         normal=pbvh.split("void Tree::update_normals(",1)[1].split(
