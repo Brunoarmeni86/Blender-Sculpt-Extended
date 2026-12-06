@@ -61,3 +61,17 @@ The runner compares GLOBAL, STAGED and REJECT, checks route exercise, reports nu
 - If STAGED is unexercised, inspect scope revocation, actual commit boundary, pending geometry and solver fallback reasons; never loosen authority just to hit fast path.
 - PERF02-B1: finish actual mutable writer inventory and prewrite revocation for direct brushes, filters, cloth and evaluator/seam routes. Current three migrated paths are partial. Then B2 independent sparse arming with dense diagnostic oracle, followed by guarded C. No production activation until correctness and real performance evidence.
 - Keep ordinary sculpt responsiveness, layer composition and memory/copy traffic primary. Shape Key A10 follow-up remains secondary; maintain previous correctness obligations.
+
+## Current cumulative launcher (supersedes the manual execution sequence above)
+B2 implementation checkpoint 0c439985c97d7602ae8c4e4ecc57860b38572365: CI 47636528253 SUCCESS. Prior A2/B1 CI also SUCCESS. New test preparation: 93692fefcd9ca100618dac02cd353b1f78b76402 corrects Polypaint master-level assertion (unpainted master level can be zero); 960eda43550131389e3fc986fb72c51ca5869196 and 91a4d821b17151a44fdcf464e9c85a0b3ed1c300 add native-base mode reusing Draw, T15.1 retained-view publication and independent sparse telemetry. Host parser test 81f9901d53a7a690a2a8cb8400553245162a5dab. Launcher c5682f9b47a133b134c1b9382ef7d48b903c6dc5: tests/run_perf02_windows_checkpoint.ps1. Run from a clean correct-branch checkout after fast-forward update and latest CI verification. It preserves the previous install, verifies the source identity, reuses the configured VS2022 build and creates a fresh install and PERF02_NATIVE timestamped campaign. Baseline failure is recorded, not silently discarded; subsequent candidate build and diagnostic cells remain useful for diagnosis. BASE_OFF/BASE_SPARSE are separate small L4 diagnostic checks, not clean timings and not coverage authority; the existing T15.1 operator must actually retain a clean CCG. No full Linux build; no native test executed here. Retain checkpoint.json, build logs, results.json, reconstruction.json and child logs. Keep MRGEO and disposable blends locally for comparison.
+
+```powershell
+$Source = 'C:\BlenderDev\blender-t15-20261202_215757'
+$Branch = 'audit/t1539-recovery-screening'
+Set-Location $Source
+if ((git branch --show-current).Trim() -ne $Branch) { throw 'Wrong branch; inspect checkout' }
+if (@(git status --porcelain --untracked-files=no).Count) { throw 'Tracked local changes; preserve them' }
+git pull --ff-only origin $Branch
+if ($LASTEXITCODE -ne 0) { throw 'Git update failed' }
+& '.\doc\sculpt_extended\tests\run_perf02_windows_checkpoint.ps1'
+```
