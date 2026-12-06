@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "8c34601addc344772643d5de2b1f62304ecdee62", args.binary_commit]).returncode != 0:
+         "10140f06eae88a10bbc54553d548ab64f3c9941c", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -452,6 +452,7 @@ def main():
                          BLENDER_OPENSUBDIV_PATCH_ROOT_TRACE_S05="1" if route == "TILED_ROOT" and phase == "SUBDIV_CHECK" else "0",
                          BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1" if route in ("ASSETS_PROBE", "AUTO_CACHE") else "0",
                          BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02="1" if route == "AUTO_CACHE" else "0",
+                         BLENDER_SUBDIV_NESTED_PROBE_S08="1" if route == "AUTO" and phase == "SUBDIV_CHECK" else "0",
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
@@ -493,7 +494,17 @@ def main():
                     log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                     routes_seen = re.findall(r"event=CCG_EVAL_ROUTE_T11 route=(\S+)", cold)
                     tiled = re.findall(r"\[SUBDIV_S04_TILED_BATCH\] mode=TILED points=(\d+) chunks=(\d+) lanes=(\d+) tile_points=(\d+) scratch_bytes=(\d+)", log)
-                    row["ccg_evidence"] = dict(routes=routes_seen,
+                    nested = re.findall(
+                        r"\[SUBDIV_S08_NESTED\] phase=(RAW|POST) level=(\d+) interior=(\d+) border=(\d+) "
+                        r"interior_pos_diff=(\d+) border_pos_diff=(\d+) interior_mask_diff=(\d+) "
+                        r"border_mask_diff=(\d+) mask_samples=(\d+) nonfinite=(\d+) max_position_delta=(\S+)", log)
+                    nested_rows = []
+                    for phase_name, level, interior, border, ip, bp, im, bm, masks, nf, delta in nested:
+                        nested_rows.append(dict(phase=phase_name, level=int(level),
+                            interior=int(interior), border=int(border), interior_pos_diff=int(ip),
+                            border_pos_diff=int(bp), interior_mask_diff=int(im), border_mask_diff=int(bm),
+                            mask_samples=int(masks), nonfinite=int(nf), max_position_delta=float(delta)))
+                    row["ccg_evidence"] = dict(routes=routes_seen, nested_samples=nested_rows,
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
                         auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
@@ -658,10 +669,22 @@ def main():
                                markers=markers, reuse=ev.get("asset_reuse", 0),
                                retained_lifetime_passes=ev.get("retained_lifetime_passes", 0))
             complete = complete and probe_pass
+        # S08 is an independent research gate, not evidence that inputs
+        # are unchanged across builds. Preserve raw and stitched differences.
+        nested = results["AUTO_SUBDIV_CHECK"].get("ccg_evidence", {}).get("nested_samples", [])
+        raw = [v for v in nested if v["phase"] == "RAW"]
+        post = [v for v in nested if v["phase"] == "POST"]
+        nested_report = dict(
+            result="REVIEW_REQUIRED" if raw and len(raw) == len(post) else "NOT_EXERCISED",
+            raw_exact=bool(raw) and all(not (v["nonfinite"] or v["interior_pos_diff"] or
+                v["border_pos_diff"] or v["interior_mask_diff"] or v["border_mask_diff"]) for v in raw),
+            post_interior_exact=bool(post) and all(not (v["nonfinite"] or v["interior_pos_diff"] or
+                v["interior_mask_diff"]) for v in post),
+            raw=raw, post=post, cross_build_authority=False)
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
             parity=parity, level_parity=level_parity, route_evidence=evidence,
-            prepared_assets_probe=asset_probe,
+            prepared_assets_probe=asset_probe, nested_probe=nested_report,
             production_authority=False))
         print("SUBDIV S04 REPORT:", out, flush=True)
         if not complete:
