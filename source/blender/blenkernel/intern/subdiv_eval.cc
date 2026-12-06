@@ -64,6 +64,10 @@ bool eval_begin(Subdiv *subdiv,
 #ifdef WITH_OPENSUBDIV
   sculpt_cold_v01::Scope profile("subdiv.evaluator_begin", subdiv);
   stats_reset(&subdiv->stats, SUBDIV_STATS_EVALUATOR_CREATE);
+  if (subdiv->shared_cpu_topology_s02 &&
+      evaluator_type != SUBDIV_EVALUATOR_TYPE_CPU) {
+    return false;
+  }
   if (subdiv->topology_refiner == nullptr) {
     /* Happens on input mesh with just loose geometry,
      * or when OpenSubdiv is disabled */
