@@ -151,15 +151,21 @@ class PilotTests(unittest.TestCase):
             return ("PERF01_COMMIT_BEGIN %d\n" % i +
                     "[PERF06_CANONICAL_INTERIOR_ORACLE] result=EXACT samples=9 bit_changed=0 nonfinite=0 authority=0\n" +
                     "[PERF06_CANONICAL_SEAM_ORACLE] result=EXACT samples=16 bit_changed=0 nonfinite=0 authority=0\n" +
-                    "[PERF06_CANONICAL_COVERAGE_ORACLE] result=EXACT samples=100 bit_changed=0 nonfinite=0 authority=0\n" +
+                    "[PERF06_CANONICAL_COVERAGE_ORACLE] result=EXACT samples=100 bit_changed=0 nonfinite=0 changed_inside=7 authority=0\n" +
                     "[PERF06_CANONICAL_CLOSURE_ORACLE] result=EXACT local=16 global=16 authority=0\n" +
+                    "[PERF06_CANONICAL_PREVIEW] result=EXACT targets=25 samples=125 bit_changed=0 nonfinite=0 live_stores=0 authority=0\n" +
                     "PERF01_COMMIT_END %d\n" % i)
         log = window(0) + window(1) + window(2)
         self.assertEqual(canonical_oracle_evidence(log, 3)["result"], "EXACT")
+        self.assertTrue(canonical_oracle_evidence(log, 3)["position_preview_exact"])
+        bad_preview = log.replace("live_stores=0", "live_stores=1")
+        self.assertEqual(canonical_oracle_evidence(bad_preview, 3)["result"], "EXACT")
+        self.assertFalse(canonical_oracle_evidence(bad_preview, 3)["position_preview_exact"])
         for invalid in ("", window(0), log + window(0),
                         log.replace("bit_changed=0", "bit_changed=1"),
                         log.replace("samples=16", "samples=0"),
                         log.replace("global=16", "global=15"),
+                        log.replace("changed_inside=7", "changed_inside=0"),
                         log.replace("COVERAGE_ORACLE", "MISSING_ORACLE"),
                         log.replace("nonfinite=0", "nonfinite=1"),
                         log.replace("PERF01_COMMIT_END 1", "PERF01_COMMIT_END 7")):

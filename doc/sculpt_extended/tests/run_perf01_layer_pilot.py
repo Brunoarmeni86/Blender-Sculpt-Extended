@@ -243,9 +243,12 @@ def canonical_oracle_evidence(log, repeat):
                     continue
                 fields = dict(re.findall(r"(\w+)=([^\s]+)", matches[0]))
                 try:
-                    details[kind] = dict(result=fields["result"], samples=int(fields["samples"]),
-                                         bit_changed=int(fields["bit_changed"]),
-                                         nonfinite=int(fields["nonfinite"]))
+                    detail = dict(result=fields["result"], samples=int(fields["samples"]),
+                                  bit_changed=int(fields["bit_changed"]),
+                                  nonfinite=int(fields["nonfinite"]))
+                    if kind == "COVERAGE":
+                        detail["changed_inside"] = int(fields["changed_inside"])
+                    details[kind] = detail
                 except (KeyError, ValueError):
                     continue
             row["probes"] = details
@@ -254,17 +257,34 @@ def canonical_oracle_evidence(log, repeat):
                              int(closure[0][1]) == int(closure[0][2]) > 0)
             row["closure_exact"] = closure_exact
             preview = re.findall(r"(?m)^\[PERF06_CANONICAL_PREVIEW\] ([^\r\n]+)$", interval)
-            row["preview"] = preview[0] if len(preview) == 1 else None
+            row["preview"] = None
+            row["position_preview_exact"] = False
+            if len(preview) == 1:
+                fields = dict(re.findall(r"(\w+)=([^\s]+)", preview[0]))
+                try:
+                    row["preview"] = dict(result=fields["result"], **{
+                        k: int(fields[k]) for k in ("targets", "samples", "bit_changed",
+                                                   "nonfinite", "live_stores")})
+                    v = row["preview"]
+                    row["position_preview_exact"] = (
+                        v["result"] == "EXACT" and 0 < v["targets"] <= v["samples"] and
+                        v["bit_changed"] == v["nonfinite"] == v["live_stores"] == 0)
+                except (KeyError, ValueError):
+                    pass
             if len(details) == len(kinds) and closure_exact:
                 exact = all(v["result"] == "EXACT" and v["samples"] > 0 and
                             v["bit_changed"] == v["nonfinite"] == 0 for v in details.values())
+                exact = exact and details["COVERAGE"]["changed_inside"] > 0
                 row["result"] = "EXACT" if exact else "MISMATCH_OR_INCOMPLETE"
             if "[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE" in interval:
                 row["result"] = "INCOMPLETE"
         rows.append(row)
     result = ("EXACT" if repeat > 0 and all(v["result"] == "EXACT" for v in rows)
               else "MISMATCH_OR_INCOMPLETE")
-    return dict(result=result, commits=rows, production_authority=False)
+    return dict(result=result, commits=rows,
+                position_preview_exact=(result == "EXACT" and all(
+                    v.get("position_preview_exact") is True for v in rows)),
+                production_authority=False)
 
 
 def classify_layer_persistence(changed_channels, grid_evidence):
@@ -420,6 +440,10 @@ def main():
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "e4dbc132e8f247265036eb30fdf16c89ffa78d81", args.binary_commit]).returncode != 0:
         p.error("PERF06 audit requires the audited native binary or descendant")
+    if args.canonical_oracle_perf06 and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "66d71f97202bf4d48e7187915bf942987e256b3f", args.binary_commit]).returncode != 0:
+        p.error("PERF06 coverage requires B01-A native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "07fa28ea8adbf2b9009b4da523447a3d0a6b88e2", args.binary_commit]).returncode != 0:
