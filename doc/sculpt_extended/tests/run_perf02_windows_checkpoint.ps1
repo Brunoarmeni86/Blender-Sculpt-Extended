@@ -16,9 +16,11 @@ $ScriptSource = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 if ($ScriptSource -ne $Source) { throw 'Launcher must belong to selected source checkout' }
 # Historical native builds use a pinned detached HEAD. Accept it only
 # when the source is exactly the fetched development branch tip.
-$CurrentBranch = [string](& git -C $Source branch --show-current)
+# Empty native output is valid for detached HEAD. Join an array rather
+# than invoking a method on a potentially null pipeline result.
+$BranchLines = @(& git -C $Source branch --show-current)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify checkout branch' }
-$CurrentBranch = $CurrentBranch.Trim()
+$CurrentBranch = $BranchLines -join ''
 if ($CurrentBranch -and $CurrentBranch -ne $Branch) {
     throw 'Wrong branch; inspect checkout without discarding local work'
 }
@@ -26,11 +28,14 @@ $Dirty = @(& git -C $Source status --porcelain --untracked-files=no)
 if ($LASTEXITCODE -ne 0 -or $Dirty.Count) {
     throw 'Cannot verify clean tracked source; preserve and inspect'
 }
-$Commit = [string](& git -C $Source rev-parse --verify HEAD)
-if ($LASTEXITCODE -ne 0 -or !$Commit) { throw 'Cannot identify source HEAD' }
-$Commit = $Commit.Trim()
-$RemoteTip = [string](& git -C $Source rev-parse --verify "refs/remotes/origin/$Branch")
-if ($LASTEXITCODE -ne 0 -or !$RemoteTip -or $Commit -ne $RemoteTip.Trim()) {
+$HeadLines = @(& git -C $Source rev-parse --verify HEAD)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source HEAD' }
+$Commit = $HeadLines -join ''
+if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Invalid source HEAD' }
+$RemoteLines = @(& git -C $Source rev-parse --verify "refs/remotes/origin/$Branch")
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify fetched development branch' }
+$RemoteTip = $RemoteLines -join ''
+if ($Commit -ne $RemoteTip) {
     throw 'HEAD does not match fetched development branch; inspect or fast-forward first'
 }
 $CheckoutMode = if ($CurrentBranch) { $CurrentBranch } else { 'detached HEAD' }
@@ -56,8 +61,8 @@ function Save-State {
     $State | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
 function Confirm-Source {
-    $Now = [string](& git -C $Source rev-parse --verify HEAD)
-    if ($LASTEXITCODE -ne 0 -or $Now.Trim() -ne $Commit) {
+    $NowLines = @(& git -C $Source rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0 -or ($NowLines -join '') -ne $Commit) {
         throw 'Source HEAD changed or cannot be verified'
     }
     $DirtyNow = @(& git -C $Source status --porcelain --untracked-files=no)
