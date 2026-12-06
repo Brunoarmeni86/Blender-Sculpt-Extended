@@ -455,9 +455,22 @@ static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
   MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
   /* Never feed a retained CPU descriptor to mesh/render/deform paths. */
   const bool use_cache = for_cpu_ccg && multires_topology_cache_s02_enabled();
+  if (!for_cpu_ccg && runtime_data->subdiv &&
+      runtime_data->subdiv->shared_cpu_topology_s02) {
+    /* A prior CCG request may have stopped before transferring the slot.
+     * Never carry that CPU-only descriptor into a later mesh evaluation. */
+    bke::subdiv::free(runtime_data->subdiv);
+    runtime_data->subdiv = nullptr;
+  }
   if (use_cache && !runtime_data->subdiv && runtime_data->retained_cpu_topology) {
-    auto *candidate = bke::subdiv::new_from_retained_cpu_topology_s02(
-        *runtime_data->retained_cpu_topology, *subdiv_settings, *mesh);
+    bke::subdiv::Subdiv *candidate = nullptr;
+    try {
+      candidate = bke::subdiv::new_from_retained_cpu_topology_s02(
+          *runtime_data->retained_cpu_topology, *subdiv_settings, *mesh);
+    }
+    catch (const std::bad_alloc &) {
+      /* Optional retention must not replace the ordinary creation path. */
+    }
     if (candidate) {
       runtime_data->subdiv = candidate;
       bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=HIT runtime=%p",
