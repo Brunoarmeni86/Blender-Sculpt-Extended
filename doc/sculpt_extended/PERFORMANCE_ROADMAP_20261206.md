@@ -32,3 +32,6 @@ Actual Draw/Clay Strips/Smooth (small and large brush, matched footprint), layer
 
 ## Working method
 Audit is verification, not the project goal. For each block: find actual hot path, measure, make smallest native improvement, test safety, measure again, consolidate. Avoid accumulating diagnostics that never admit a useful path. No speculative performance percentages. Immediate priority PERF01 and PERF02; do not turn all experimental switches on at once. A10.19–20 native acceptance remains necessary before shipping those changes. This document supersedes the earlier A10.21-first execution order, not its safety requirements or historical results.
+
+## Detailed execution notes
+See [PERF01/PERF02 source deep dive](PERF01_PERF02_SOURCE_DEEP_DIVE_20261206.md) for precise publication, coverage and benchmarking work orders. The first implementation priorities are PERF01-A (native baseline) and PERF02-A (no-fail regional publication), followed by coverage enforcement and guarded native admission. The top-level active-layer solver must not be re-enabled by a flag alone. Coarse-to-fine publication is a separate subsequent gate.
