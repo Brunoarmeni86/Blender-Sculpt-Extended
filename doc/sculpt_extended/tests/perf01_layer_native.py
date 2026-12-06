@@ -88,7 +88,7 @@ def timed(fn, label):
     return elapsed
 
 
-def channels(label):
+def channels(label, expected_level=LEVEL):
     path = OUT / (label + ".json")
     require(not path.exists(), "Duplicate snapshot")
     finished(bpy.ops.sculpt.polypaint_blur_probe_v01(
@@ -99,7 +99,7 @@ def channels(label):
               "sample_count", "level", "master_level")
     result = {k: raw[k] for k in fields}
     # master_level is the independent color master, not the geometry level.
-    require(result["level"] == LEVEL, "Unexpected geometry level")
+    require(result["level"] == expected_level, "Unexpected geometry level")
     require(0 <= result["master_level"] <= mod().total_levels, "Invalid color master level")
     require(result["sample_count"] > 0, "Empty CCG")
     return result
@@ -511,6 +511,7 @@ def subdiv_trial():
     require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == LAYERS,
             "Wrong Subdiv layout")
     REPORT["subdiv_cycles"] = []
+    # Keep entry-only warm samples separate from the level-transition phase.
     for i in range(REPEATS):
         row = dict(index=i)
         row["enter_ms"] = timed(lambda: bpy.ops.object.mode_set(
@@ -523,6 +524,27 @@ def subdiv_trial():
         row["exit_update_ms"] = timed(bpy.context.view_layer.update, "Subdiv exit update")
         REPORT["subdiv_cycles"].append(row)
         dump()
+    REPORT["subdiv_level_cycles"] = []
+    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT"),
+             "Subdiv level-cycle enter")
+    bpy.context.view_layer.update()
+    for i in range(REPEATS):
+        row = dict(index=i)
+        if PHASE == "SUBDIV_CHECK":
+            row["before"] = channels("subdiv_level_before_" + str(i))
+        for name, target in (("coarse", LEVEL - 1), ("fine", LEVEL)):
+            row[name + "_setter_ms"] = timed(
+                lambda: setattr(mod(), "sculpt_levels", target), "Subdiv level setter")
+            row[name + "_update_ms"] = timed(bpy.context.view_layer.update, "Subdiv level update")
+            require(mod().sculpt_levels == target and obj().mode == "SCULPT",
+                    "Subdiv level transition rejected")
+            if PHASE == "SUBDIV_CHECK":
+                row[name] = channels("subdiv_level_" + name + "_" + str(i), target)
+        REPORT["subdiv_level_cycles"].append(row)
+        dump()
+    finished(bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="OBJECT"),
+             "Subdiv level-cycle exit")
+    bpy.context.view_layer.update()
 
 
 def execute():
