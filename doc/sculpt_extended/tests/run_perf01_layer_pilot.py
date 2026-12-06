@@ -508,6 +508,30 @@ def main():
                             d / ("EDITED_" + str(i) + ".mrgeo"))
                 measure(route + "_reopened_vs_global", out / "GLOBAL_REOPEN" / "REOPEN.mrgeo",
                         reopened / "REOPEN.mrgeo")
+        # Measure actual visible brush motion independently of commit drift.
+        # These are descriptive metrics, not release thresholds or a proof of
+        # active-layer payload attenuation under different protected surfaces.
+        brush_effects = {}
+        for route in routes:
+            d = out / (route + "_CHECK")
+            effects = {}
+            for i in range(3):
+                before = "INITIAL" if i == 0 else "AFTER_" + str(i - 1)
+                try:
+                    effects["stroke_" + str(i)] = dict(
+                        status="MEASURED",
+                        **compare(d / (before + ".mrgeo"), d / ("EDITED_" + str(i) + ".mrgeo")))
+                except Exception as exc:
+                    effects["stroke_" + str(i)] = dict(status="NOT_AVAILABLE", error=str(exc))
+            try:
+                effects["cumulative"] = dict(
+                    status="MEASURED", **compare(d / "INITIAL.mrgeo", d / "AFTER_2.mrgeo"))
+            except Exception as exc:
+                effects["cumulative"] = dict(status="NOT_AVAILABLE", error=str(exc))
+            brush_effects[route] = effects
+        write(out / "brush_effects.json", dict(
+            brush=args.brush, isolation=args.isolation, routes=brush_effects,
+            diagnostic_only=True, production_authority=False))
         persistence = {}
         for route in routes:
             try:
