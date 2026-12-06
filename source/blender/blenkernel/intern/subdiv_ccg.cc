@@ -7,6 +7,7 @@
  */
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1484,11 +1485,13 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
     return report("EMPTY");
   }
   const int ptex[3] = {0, offsets.last() / 2, offsets.last() - 1};
-  const float uv[3] = {0.125f, 0.5f, 0.875f};
+  /* Include actual patch edges and corners, not only interior samples. */
+  const float uv[5] = {0.0f, 0.125f, 0.5f, 0.875f, 1.0f};
   struct Sample {
     float3 p, du, dv;
   };
-  Array<Sample> baseline(27);
+  constexpr int samples_num = 3 * 5 * 5;
+  Array<Sample> baseline(samples_num);
   const auto read = [&](Subdiv &target, MutableSpan<Sample> samples) {
     int index = 0;
     for (const int face : ptex) {
@@ -1502,6 +1505,13 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
   };
   const auto equal = [](const Span<Sample> a, const Span<Sample> b) {
     for (const int i : a.index_range()) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(a[i].p[axis]) || !std::isfinite(a[i].du[axis]) ||
+            !std::isfinite(a[i].dv[axis]) || !std::isfinite(b[i].p[axis]) ||
+            !std::isfinite(b[i].du[axis]) || !std::isfinite(b[i].dv[axis])) {
+          return false;
+        }
+      }
       if (std::memcmp(&a[i].p, &b[i].p, sizeof(float3)) ||
           std::memcmp(&a[i].du, &b[i].du, sizeof(float3)) ||
           std::memcmp(&a[i].dv, &b[i].dv, sizeof(float3))) {
@@ -1511,9 +1521,21 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
     return true;
   };
   read(original, baseline);
-  Array<Sample> observed(27);
+  Array<Sample> observed(samples_num);
   read(candidate, observed);
   if (!equal(baseline, observed)) { return report("INITIAL_PARITY"); }
+  /* Independent fresh refiner/evaluator is the control, not a second
+   * reader of the same prepared tables. No displacement is evaluated here. */
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> reference(
+      new_from_mesh(&original.settings, &mesh), bke::subdiv::free);
+  if (!reference || !eval_begin_from_mesh(reference.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU) ||
+      reference->topology_refiner == original.topology_refiner ||
+      reference->evaluator->prepared_assets == original.evaluator->prepared_assets) {
+    return report("INDEPENDENT_REFERENCE_FAILURE");
+  }
+  read(*reference, observed);
+  if (!equal(baseline, observed)) { return report("INDEPENDENT_PARITY"); }
+  reference.reset();
   Array<float3> shifted(mesh.vert_positions());
   for (float3 &p : shifted) { p.x += 0.125f; }
   if (!eval_refine_from_mesh(&candidate, &mesh, shifted.as_span())) {
@@ -1523,7 +1545,21 @@ static bool subdiv_prepared_assets_probe_s02(Subdiv &original, const Mesh &mesh)
   if (equal(baseline, observed)) { return report("INEFFECTIVE_CHANGE"); }
   read(original, observed);
   if (!equal(baseline, observed)) { return report("NUMERIC_ALIAS"); }
+  /* Keep a later-created sibling alive while the earlier candidate dies.
+   * Check both survivors before and after releasing it. */
+  Subdiv sibling{};
+  sibling.settings = original.settings;
+  sibling.topology_refiner = original.topology_refiner;
+  std::unique_ptr<Subdiv, decltype(release_candidate)> sibling_owner(&sibling, release_candidate);
+  if (!eval_begin_from_mesh(&sibling, &mesh, SUBDIV_EVALUATOR_TYPE_CPU) ||
+      sibling.evaluator->prepared_assets != original.evaluator->prepared_assets ||
+      sibling.evaluator->eval_output == original.evaluator->eval_output) {
+    return report("SIBLING_FAILURE");
+  }
   owner.reset();
+  read(sibling, observed);
+  if (!equal(baseline, observed)) { return report("SIBLING_RETIRE_FAILURE"); }
+  sibling_owner.reset();
   read(original, observed);
   return report(equal(baseline, observed) ? "PASS" : "RETIRE_FAILURE");
 }
