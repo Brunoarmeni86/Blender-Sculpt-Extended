@@ -260,7 +260,8 @@ def canonical_oracle_evidence(log, repeat):
             row["preview"] = None
             row["position_preview_exact"] = False
             # B02 evidence is a separate gate; no implicit grant of publication.
-            for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW"):
+            for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
+                        "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING"):
                 found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
                                    r"\] ([^\r\n]+)$", interval)
                 row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
@@ -280,6 +281,19 @@ def canonical_oracle_evidence(log, repeat):
                 ("bit_changed", "nonfinite", "live_stores"))
             row["pbvh_preview_exact"] = exact_fields(
                 "pbvh_preview", ("grids", "nodes"), ("live_stores",))
+            row["pbvh_restitch_exact"] = exact_fields(
+                "pbvh_restitch", ("faces", "samples"),
+                ("position_changed", "normal_changed", "nonfinite"))
+            protection = row["protection"]
+            try:
+                row["protection_exercised_exact"] = (
+                    protection is not None and protection["result"] == "EXACT_EXERCISED" and
+                    0 < int(protection["selected_protected"]) <= int(protection["protected"]) and
+                    all(int(protection[k]) == 0 for k in (
+                        "live_changed", "master_changed", "mask_changed", "hidden_changed",
+                        "nonfinite", "invalid_masks")))
+            except (KeyError, ValueError):
+                row["protection_exercised_exact"] = False
             if len(preview) == 1:
                 fields = dict(re.findall(r"(\w+)=([^\s]+)", preview[0]))
                 try:
@@ -312,6 +326,10 @@ def canonical_oracle_evidence(log, repeat):
                     v.get("normal_oracle_exact") is True and
                     v.get("normal_preview_exact") is True and
                     v.get("pbvh_preview_exact") is True for v in rows)),
+                protection_exercised_exact=(result == "EXACT" and all(
+                    v.get("protection_exercised_exact") is True for v in rows)),
+                pbvh_restitch_exact=(result == "EXACT" and all(
+                    v.get("pbvh_restitch_exact") is True for v in rows)),
                 production_authority=False)
 
 

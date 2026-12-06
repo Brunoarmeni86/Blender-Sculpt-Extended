@@ -3707,7 +3707,38 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
  * retains numeric arrays only, not borrowed master/evaluator pointers. */
 struct Perf06CanonicalBefore {
   Array<float3> positions, normals;
+  Array<float> live_masks;
+  Array<uint8_t> live_hidden;
+  bool channels_captured = false;
 };
+
+/* Snapshot the independent protection channels before any master store.
+ * A missing channel represents zero, not missing diagnostic evidence. */
+static bool multires_perf06_capture_protection(const SubdivCCG &ccg,
+                                              Perf06CanonicalBefore &before)
+{
+  const int64_t count = ccg.positions.size();
+  if (count <= 0 || count > 1048576 || ccg.grid_area <= 0 ||
+      count != int64_t(ccg.grids_num) * ccg.grid_area ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != count) ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != ccg.grid_area)))
+  {
+    return false;
+  }
+  before.live_masks = Array<float>(count, 0.0f);
+  before.live_hidden = Array<uint8_t>(count, uint8_t(0));
+  for (const int64_t i : ccg.positions.index_range()) {
+    if (!ccg.masks.is_empty()) before.live_masks[i] = ccg.masks[i];
+    if (!ccg.grid_hidden.is_empty()) {
+      before.live_hidden[i] = uint8_t(bool(ccg.grid_hidden[i / ccg.grid_area][i % ccg.grid_area]));
+    }
+    if (!std::isfinite(before.live_masks[i]) ||
+        before.live_masks[i] < 0.0f || before.live_masks[i] > 1.0f) return false;
+  }
+  return true;
+}
 
 static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg)
@@ -3762,6 +3793,73 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
 
 using Perf06PositionPreview = std::unordered_map<
     bke::multires_canonical_seam::Slot, bke::multires_canonical_seam::Position>;
+
+/* AUDIT02: independent protected coordinates, channel equality and
+ * actual exercise. Compare candidate against live edited view AND old
+ * canonical master; these are distinct baselines. */
+static void multires_perf06_review_protection(
+    const SubdivCCG &ccg, const SubdivCCG &after,
+    const Perf06CanonicalBefore &before, const Perf06PositionPreview &preview)
+{
+  using bke::multires_reconstruction_audit::Metrics;
+  const int64_t n = ccg.positions.size();
+  if (!before.channels_captured || before.live_masks.size() != n ||
+      before.live_hidden.size() != n || before.positions.size() != n ||
+      after.positions.size() != n ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != n) ||
+      (!ccg.grid_hidden.is_empty() &&
+       (ccg.grid_hidden.size() != ccg.grids_num ||
+        ccg.grid_hidden.group_size() != ccg.grid_area)))
+  {
+    std::printf("[PERF06_CANONICAL_PROTECTION] result=INCONCLUSIVE reason=layout authority=0\n");
+    return;
+  }
+  Metrics live, master;
+  uint64_t hidden_changed = 0, mask_changed = 0, invalid_masks = 0, selected_protected = 0;
+  uint64_t fully_masked = 0, hidden_count = 0, partially_masked = 0;
+  for (int64_t i = 0; i < n; ++i) {
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[i];
+    const bool hidden = !ccg.grid_hidden.is_empty() &&
+                        bool(ccg.grid_hidden[i / ccg.grid_area][i % ccg.grid_area]);
+    const float old_mask = before.live_masks[i];
+    const bool old_hidden = before.live_hidden[i] != 0;
+    mask_changed += std::memcmp(&old_mask, &mask, sizeof(float)) != 0;
+    hidden_changed += old_hidden != hidden;
+    invalid_masks += !std::isfinite(mask) || mask < 0.0f || mask > 1.0f;
+    fully_masked += old_mask >= 1.0f;
+    hidden_count += old_hidden;
+    partially_masked += old_mask > 0.0f && old_mask < 1.0f;
+    if (old_mask < 1.0f && !old_hidden) continue;
+    const auto it = preview.find(uint64_t(i));
+    if (it != preview.end()) {
+      ++selected_protected;
+      live.add(ccg.positions[i], it->second);
+    }
+    else {
+      live.add(ccg.positions[i], ccg.positions[i]);
+    }
+    master.add(before.positions[i], after.positions[i]);
+  }
+  const bool exact = live.bit_changed == 0 && master.bit_changed == 0 &&
+                     live.nonfinite == 0 && master.nonfinite == 0 &&
+                     mask_changed == 0 && hidden_changed == 0 && invalid_masks == 0;
+  std::printf("[PERF06_CANONICAL_PROTECTION] result=%s protected=%llu selected_protected=%llu "
+              "fully_masked=%llu hidden=%llu partial=%llu live_changed=%llu master_changed=%llu "
+              "mask_changed=%llu hidden_changed=%llu nonfinite=%llu invalid_masks=%llu authority=0\n",
+              !exact ? "MISMATCH_OR_INCOMPLETE" :
+                  selected_protected ? "EXACT_EXERCISED" : "NOT_EXERCISED",
+              static_cast<unsigned long long>(live.samples),
+              static_cast<unsigned long long>(selected_protected),
+              static_cast<unsigned long long>(fully_masked),
+              static_cast<unsigned long long>(hidden_count),
+              static_cast<unsigned long long>(partially_masked),
+              static_cast<unsigned long long>(live.bit_changed),
+              static_cast<unsigned long long>(master.bit_changed),
+              static_cast<unsigned long long>(mask_changed),
+              static_cast<unsigned long long>(hidden_changed),
+              static_cast<unsigned long long>(live.nonfinite + master.nonfinite),
+              static_cast<unsigned long long>(invalid_masks));
+}
 
 /* No stores to the live view: simulate the entire post-commit coordinate
  * array with a sparse overlay. Distinguish missing master-change coverage
@@ -3925,8 +4023,10 @@ static bool multires_perf06_preview_nodes(
     const bke::pbvh::Tree &pbvh,
     const SubdivCCG &ccg,
     const Perf06PositionPreview &positions,
-    const Perf06PositionPreview &normals)
+    const Perf06PositionPreview &normals,
+    SubdivCCG &reference)
 {
+  if (pbvh.type() != bke::pbvh::Tree::Type::Grids || ccg.grid_area <= 0) return false;
   const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
   if (nodes.is_empty() || ccg.grids_num <= 0) return false;
   std::unordered_set<int> grids;
@@ -3947,6 +4047,40 @@ static bool multires_perf06_preview_nodes(
     }
   }
   const bool exact = !grids.empty() && seen.size() == grids.size();
+  if (exact) {
+    /* Simulate the geometry/normal dirtiness caused by tag_positions_changed.
+     * Native update_normals maps the tagged nodes to whole coarse faces and
+     * re-stitches positions as well as normals. Run on disposable reference
+     * only, after all other reference comparisons have completed. Existing
+     * unrelated dirty nodes are NOT included in this counterfactual. */
+    Vector<int> selected;
+    for (int i : selected_nodes) selected.append(i);
+    std::sort(selected.begin(), selected.end());
+    IndexMaskMemory node_memory, face_memory;
+    const IndexMask node_mask = IndexMask::from_indices(selected.as_span(), node_memory);
+    const IndexMask face_mask = bke::pbvh::nodes_to_face_selection_grids(
+        reference, nodes, node_mask, face_memory);
+    if (!face_mask.is_empty()) {
+      Array<float3> before_pos(reference.positions.as_span());
+      Array<float3> before_no(reference.normals.as_span());
+      BKE_subdiv_ccg_update_normals(reference, face_mask, nullptr, false);
+      bke::multires_reconstruction_audit::Metrics pos, no;
+      for (const int64_t i : before_pos.index_range()) {
+        pos.add(before_pos[i], reference.positions[i]);
+        no.add(before_no[i], reference.normals[i]);
+      }
+      std::printf("[PERF06_CANONICAL_PBVH_RESTITCH] result=%s faces=%lld samples=%llu "
+                  "position_changed=%llu normal_changed=%llu nonfinite=%llu authority=0\n",
+                  pos.comparable() && no.comparable() &&
+                          pos.bit_changed == 0 && no.bit_changed == 0 ?
+                      "EXACT" : "MISMATCH_OR_INCOMPLETE",
+                  static_cast<long long>(face_mask.size()),
+                  static_cast<unsigned long long>(pos.samples),
+                  static_cast<unsigned long long>(pos.bit_changed),
+                  static_cast<unsigned long long>(no.bit_changed),
+                  static_cast<unsigned long long>(pos.nonfinite + no.nonfinite));
+    }
+  }
   std::printf("[PERF06_CANONICAL_PBVH_PREVIEW] result=%s grids=%llu nodes=%llu "
               "total_nodes=%lld live_stores=0 authority=0\n",
               exact ? "EXACT" : "MISMATCH_OR_INCOMPLETE",
@@ -3965,7 +4099,7 @@ static void multires_perf06_canonical_seam_probe(
     bke::subdiv::Subdiv &subdiv,
     const OffsetIndices<int> faces,
     const Span<int> offsets,
-    const SubdivCCG *reference,
+    SubdivCCG *reference,
     const Perf06CanonicalBefore &before,
     Perf06PositionPreview &preview,
     const bke::pbvh::Tree &pbvh)
@@ -4262,6 +4396,7 @@ static void multires_perf06_canonical_seam_probe(
   }
   if (local && reference) {
     multires_perf06_review_preview(ccg, *reference, before, preview);
+    multires_perf06_review_protection(ccg, *reference, before, preview);
     Perf06PositionPreview normals;
     if (!multires_perf06_normal_preview(ccg, seed_grids, query, lookup, normals) ||
         before.normals.size() != reference->normals.size())
@@ -4300,7 +4435,7 @@ static void multires_perf06_canonical_seam_probe(
                   static_cast<unsigned long long>(simulated.samples),
                   static_cast<unsigned long long>(simulated.bit_changed),
                   static_cast<unsigned long long>(simulated.nonfinite));
-      multires_perf06_preview_nodes(pbvh, ccg, preview, normals);
+      multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference);
     }
   }
   std::fflush(stdout);
@@ -6474,6 +6609,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
            * publishing master. Keep memory ledger truthful at destruction. */
           canonical_before.positions = Array<float3>(before->positions.as_span());
           canonical_before.normals = Array<float3>(before->normals.as_span());
+          canonical_before.channels_captured = multires_perf06_capture_protection(
+              *ccg, canonical_before);
         }
       }
       catch (const std::bad_alloc &) {
@@ -6502,6 +6639,15 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       /* Optional post-publication diagnostics must not turn a successfully
        * published master into a retryable commit on STL allocation failure. */
       try {
+        if (before_env && std::strcmp(before_env, "1") == 0) {
+          /* Pointer/stack binding observation only. Does not prove cage,
+           * evaluator numeric refinement, concurrency or reusable ownership. */
+          const bool bound = ccg->subdiv &&
+              bke::subdiv::displacement_matches_shape_key_binding(
+                  *ccg->subdiv, *mesh, *mmd, multires_texture_mapping_matrix(*mmd, *object));
+          std::printf("[PERF06_CANONICAL_LIVE_BINDING] result=%s authority=0\n",
+                      bound ? "OBSERVED_MATCH" : "NOT_ADMITTED");
+        }
         multires_perf06_canonical_interior_probe(
             *mesh, *mmd, *ccg, changes.position_grids.as_span(),
             perf02_requested && perf02_scope, canonical_before, *pbvh);
