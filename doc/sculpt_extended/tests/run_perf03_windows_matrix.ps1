@@ -13,6 +13,8 @@ param(
     [switch]$RemainingOnly,
     [switch]$LayerRetryOnly,
     [switch]$CanonicalReplay,
+    [switch]$Perf06Oracle,
+    [switch]$KeepImplicitZero,
     [string]$ExistingExe = '',
     [string]$BinaryCommit = ''
 )
@@ -43,6 +45,8 @@ if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or 
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
 if ($LayerRetryOnly -and ($RemainingOnly -or $ScaleOnly -or $SubdivOnly -or $SubdivMatrix)) { throw 'LayerRetryOnly selects its own matrix' }
 if ($CanonicalReplay -and !$LayerRetryOnly -and !$RemainingOnly) { throw 'CanonicalReplay requires a remaining layer campaign' }
+if ($Perf06Oracle -and !$CanonicalReplay) { throw 'Perf06Oracle requires CanonicalReplay' }
+if ($KeepImplicitZero -and !$LayerRetryOnly -and !$RemainingOnly) { throw 'KeepImplicitZero requires remaining layer campaign' }
 if ($LayerRetryOnly) { $RemainingOnly = $true }
 if ($RemainingOnly) {
     if ($ScaleOnly -or $SubdivOnly -or $SubdivMatrix) { throw 'RemainingOnly selects its own matrix' }
@@ -58,7 +62,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -68,6 +72,10 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
     Write-Host "PERF03 CELL $Name"
     if ($CanonicalReplay -and ($Extra -contains '--lifecycle')) {
         $Extra += '--canonical-replay'
+        if ($Perf06Oracle) { $Extra += '--canonical-oracle-perf06' }
+    }
+    if ($KeepImplicitZero -and ($Extra -contains '--layer-grid-audit') -and ($Extra -contains '--candidate-ab')) {
+        $Extra += '--keep-implicit-zero'
     }
     & $Python -B $Pilot --blender $Exe --binary-commit $BinaryCommit --root (Join-Path $Campaign $Name) --grid 17 @Extra
     $State.cells[$Name] = $LASTEXITCODE

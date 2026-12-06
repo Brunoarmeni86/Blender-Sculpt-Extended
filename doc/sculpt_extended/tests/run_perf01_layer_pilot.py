@@ -334,7 +334,15 @@ def main():
                    help="Small L4 numeric parity and fresh-process reopen (requires numpy)")
     p.add_argument("--canonical-replay", action="store_true",
                    help="PERF05-A: two independent opens of the same published fixture; strict residual localization")
+    p.add_argument("--canonical-oracle-perf06", action="store_true",
+                   help="Require independent interior/seam reference for every staged commit")
+    p.add_argument("--keep-implicit-zero", action="store_true",
+                   help="Opt-in C02 on global/fallback CHECK and TIMING; separate A/B")
     args = p.parse_args()
+    if args.canonical_oracle_perf06 and not (args.canonical_replay and args.candidate_ab):
+        p.error("PERF06 oracle requires canonical replay and staged candidate A/B")
+    if args.keep_implicit_zero and not (args.reconstruction and args.candidate_ab and args.layer_grid_audit):
+        p.error("C02 requires numeric candidate A/B and per-grid evidence")
     if args.canonical_replay and not (args.reconstruction and args.lifecycle and args.layer_grid_audit):
         p.error("Canonical replay requires reconstruction, lifecycle and layer grid audit")
     if not re.fullmatch(r"[a-f0-9]{40}", args.binary_commit):
@@ -402,6 +410,10 @@ def main():
             ["git", "-C", str(source), "merge-base", "--is-ancestor", minimum,
              args.binary_commit]).returncode != 0:
             p.error(label + " requires PERF04 native binary or descendant")
+    if (args.canonical_oracle_perf06 or args.keep_implicit_zero) and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "e4dbc132e8f247265036eb30fdf16c89ffa78d81", args.binary_commit]).returncode != 0:
+        p.error("PERF06 audit requires the audited native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "07fa28ea8adbf2b9009b4da523447a3d0a6b88e2", args.binary_commit]).returncode != 0:
@@ -443,6 +455,8 @@ def main():
                     scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
                     subdiv_fixture=args.subdiv_fixture,
                     canonical_replay=args.canonical_replay,
+                    canonical_oracle_perf06=args.canonical_oracle_perf06,
+                    keep_implicit_zero=args.keep_implicit_zero,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -533,9 +547,11 @@ def main():
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
-        if args.canonical_replay and phase == "CHECK" and route == "STAGED":
+        if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
+        if args.keep_implicit_zero and phase in ("CHECK", "TIMING") and route in ("GLOBAL", "REJECT"):
+            flags["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] = "1"
         if args.canonical_replay and phase in ("CHECK", "REOPEN"):
             flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
             flags["BLENDER_PP09_MEMORY_AUDIT"] = "1"
@@ -1047,7 +1063,7 @@ def main():
                 comparisons[k].get("exact_geometry") is True and
                 comparisons[k].get("exact_protection") is True for k in keys)
         canonical_oracle = None
-        if args.canonical_replay and "STAGED" in routes:
+        if args.canonical_oracle_perf06 and "STAGED" in routes:
             path = out / "STAGED_CHECK" / "stdout.log"
             canonical_oracle = canonical_oracle_evidence(
                 path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "", 3)
@@ -1088,7 +1104,7 @@ def main():
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
-    if args.canonical_replay and "STAGED" in routes:
+    if args.canonical_oracle_perf06 and "STAGED" in routes:
         complete = complete and canonical_oracle["result"] == "EXACT"
     if args.lifecycle:
         complete = complete and all(results.get(route + "_CHECK", {}).get("lifecycle", {}).get("result")

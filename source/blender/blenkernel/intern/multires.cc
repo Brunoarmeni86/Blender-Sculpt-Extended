@@ -3991,19 +3991,17 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   const char *oracle_env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06");
   if (oracle_env && std::strcmp(oracle_env, "1") == 0) {
     if (ccg.positions.size() <= 1048576 && ccg.normals.size() == ccg.positions.size()) {
-      Subdiv *oracle_subdiv = new_from_mesh(&settings, &mesh);
+      std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> oracle_subdiv(
+          new_from_mesh(&settings, &mesh), bke::subdiv::free);
       if (oracle_subdiv) {
-        displacement_attach_from_multires(oracle_subdiv, &mesh, &mmd, float4x4::identity());
+        displacement_attach_from_multires(oracle_subdiv.get(), &mesh, &mmd, float4x4::identity());
         if (oracle_subdiv->displacement_evaluator &&
-            eval_begin_from_mesh(oracle_subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+            eval_begin_from_mesh(oracle_subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
         {
-          eval_init_displacement(oracle_subdiv);
+          eval_init_displacement(oracle_subdiv.get());
           const SubdivToCCGSettings oracle_settings{2 * side - 1, true, false};
           /* BKE_subdiv_to_ccg takes ownership even on failure. */
-          reference = BKE_subdiv_to_ccg(*oracle_subdiv, oracle_settings, mesh, nullptr, false);
-        }
-        else {
-          bke::subdiv::free(oracle_subdiv);
+          reference = BKE_subdiv_to_ccg(*oracle_subdiv.release(), oracle_settings, mesh, nullptr, false);
         }
       }
       if (reference &&
