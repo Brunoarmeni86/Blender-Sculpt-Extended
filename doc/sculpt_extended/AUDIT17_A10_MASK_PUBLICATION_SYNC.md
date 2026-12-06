@@ -71,3 +71,24 @@ A10.12 adds fixture-only AUDIT17_LAYER_COPY telemetry in the actual modifier cop
 A10.13 identifies a gap in the layer-aware cache release route: the modifier-owned stack is refreshed after flush, but original-Mesh Mask/Visibility/native displacement may also have changed. A disposable fixture flag BLENDER_MULTIRES_LAYER_CACHE_MESH_SYNC_AUDIT17 exercises the existing evaluated Mesh copy helper for the relevant domains after successful flush; recipient layout checked before writeback. It introduces no new original-Mesh writer and no graph tag. Existing worker writeback remains a legacy risk, and absent layers/clean-but-obsolete channels are not solved by this dirty-channel experiment.
 
 Runner --layer-cache-sync-probe requires --mask-publish-sync and binary containing 4a7d0e3e16e40cc07541546c4102d441a3bcd92a or descendant. Use same disposable representative input for separate control and probe campaigns. Record layer copy bytes/time, layer-cache-sync exercise count, mixed visibility exercise count and mandatory discard refusal count from stderr. Zero sync events means NOT_EXERCISED. The factory Mask fixture may not exercise layer-aware eviction; use a suitable layer-bearing project and genuinely pending edits. The six Mask routes alone are not proof of cache-retirement or mixed-layer correctness. Disable experimental flags on fresh-process persistence checks. A10.14 remains screening, not native certification. Native compilation, real-project workload and benchmark remain pending; no full Linux build requested.
+
+## A10.15–A10.17 — pre-build consolidation (2026-12-06)
+
+A10.14 admission/lifetime source-contract tests were updated for the new topology preflight and mandatory-discard status. The corrected checkpoint bab6667690d384598e8f509655e4f17bf58b99fa passed CI (47624707038). No native build is implied by these checks.
+
+A10.15: multires_flush_mask_updates_impl now refuses an empty live Mask when dirty.masks is set; an absent clean channel remains a valid no-op. The independent Mask commit preserves the extent of the regional grid footprint via fill(false), rather than clearing its storage while position tracking may remain pending. This does not solve mandatory graph retirement after refusal. Optional cache release remains status-bearing; mandatory discard still reports loss risk.
+
+A10.16: deferred Mask ticket probe requires the disposable fixture and an exact SYNC or GEOMETRY mode. Exhausted/invalid UINT64_MAX revisions cannot become committed or queued tickets. Standalone negative tests added. Targeted source census at 4682ad7ec725daf7b05d984e519d279c662db1f3 (lexical hook sites, NOT complete writer coverage):
+
+| File | Explicit pre-write observation sites |
+| --- | --- |
+| multires.cc | layout 5; grid mask 4; base mask 1; layer 2; displacement 2 |
+| multires_reshape.cc | displacement 3; grid mask 2; layout 4; face set 1; layer 1 |
+| multires_sculpt_layers.cc | displacement 1; layer 2 |
+| sculpt_undo.cc | color 1; grid mask 1; face set 1 |
+| BKE_sculpt_facesets_visibility_rc2.hh | visibility 6 |
+| object.cc | none (evaluated copy path, not original master observation) |
+
+Important remaining gap: restore_mask_master in sculpt_undo.cc has a void per-node exchange path for retained fine snapshots, while the caller may consider all master snapshots exchanged. prepare_mask_restore_view validates the whole sparse index set and allocation extents before exchange; this does not stage all promotion allocations or acknowledge completion across the whole step. Do not add a blanket ticket on this route until step-wide publication is status-bearing. Likewise pre-write counters are not consumed-view proof, and object.cc's evaluated copy is not authority for original-master revisions. CCG/PBVH retention and selective native copy remain disabled/unimplemented. Complete writer and consumer census must include Undo, mesh copies, level/topology changes, file loading and all direct native attribute writers.
+
+A10.17: stop speculative changes before native compilation. Use existing build_and_run_t12_candidate.ps1 with -BuildOnly -SkipWintab and a fresh install directory, then run run_audit17_same_binary.py --mask-publish-sync --level 4 against the exact built SHA. This isolates build failure from the full old L7 suite. Only after L4 review run L6/L7 and representative project copies; separate --layer-cache-sync-probe experiment, and require actual branch exercise markers. Preserve existing source/build/installation and never overwrite artist files. No Linux full build or native Windows run performed here. Source CI does not certify native compilation, memory behavior, or performance.
