@@ -280,6 +280,86 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           SubdivCCGMaskEvaluator *mask_evaluator,
                                           bool update_masks);
 
+/* S08 diagnostic only: evaluate the coarser dyadic lattice independently
+ * through the current scalar evaluator and compare its coincident fine
+ * samples before and after stitching. Never retain or publish sample data.
+ * This intentionally says nothing about unchanged inputs across builds. */
+static void subdiv_ccg_nested_probe_s08(Subdiv &subdiv,
+                                        const SubdivCCG &ccg,
+                                        const Span<int> offsets,
+                                        SubdivCCGMaskEvaluator *mask_evaluator,
+                                        const bool update_masks,
+                                        const bool post_stitch)
+{
+  const int side = ccg.grid_size;
+  if (!subdiv.displacement_evaluator || side < 5 || side > 65 ||
+      (side - 1) % 2 != 0 || ccg.grids_num <= 0 ||
+      ccg.grid_to_face_map.size() != ccg.grids_num ||
+      offsets.size() != ccg.faces.size() + 1 ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area) {
+    return;
+  }
+  const int coarse_side = (side + 1) / 2;
+  const float inv = 1.0f / float(coarse_side - 1);
+  const int grids = std::min(8, ccg.grids_num);
+  int interior = 0, border = 0, interior_pos_diff = 0, border_pos_diff = 0;
+  int interior_mask_diff = 0, border_mask_diff = 0, mask_samples = 0, nonfinite = 0;
+  float max_position_delta = 0.0f;
+  for (int k = 0; k < grids; ++k) {
+    const int grid = grids == 1 ? 0 : int(int64_t(k) * (ccg.grids_num - 1) / (grids - 1));
+    const int face_i = ccg.grid_to_face_map[grid];
+    const IndexRange face = ccg.faces[face_i];
+    const int corner = int(grid - face.start());
+    const bool regular = face.size() == 4;
+    const int ptex = offsets[face_i] + (regular ? 0 : corner);
+    for (int y = 0; y < coarse_side; ++y) {
+      for (int x = 0; x < coarse_side; ++x) {
+        const float gu = x * inv, gv = y * inv;
+        float u, v;
+        if (regular) {
+          rotate_grid_to_quad(corner, gu, gv, &u, &v);
+        }
+        else {
+          u = 1.0f - gv;
+          v = 1.0f - gu;
+        }
+        const int64_t index = int64_t(grid) * ccg.grid_area + (2 * y) * side + 2 * x;
+        const bool edge = x == 0 || y == 0 || x == coarse_side - 1 || y == coarse_side - 1;
+        const float3 expected = eval_final_point(&subdiv, ptex, u, v);
+        const float3 &actual = ccg.positions[index];
+        bool finite = true;
+        for (int axis = 0; axis < 3; ++axis) {
+          finite &= std::isfinite(expected[axis]) && std::isfinite(actual[axis]);
+          if (finite) {
+            max_position_delta = std::max(max_position_delta,
+                                          std::abs(expected[axis] - actual[axis]));
+          }
+        }
+        const bool pos_diff = std::memcmp(&expected, &actual, sizeof(float3)) != 0;
+        nonfinite += !finite;
+        if (edge) { ++border; border_pos_diff += pos_diff; }
+        else { ++interior; interior_pos_diff += pos_diff; }
+        if (update_masks && !ccg.masks.is_empty()) {
+          ++mask_samples;
+          const float expected_mask = mask_evaluator ?
+              mask_evaluator->eval_mask(mask_evaluator, ptex, u, v) : 0.0f;
+          const float actual_mask = ccg.masks[index];
+          nonfinite += !std::isfinite(expected_mask) || !std::isfinite(actual_mask);
+          const bool mask_diff = std::memcmp(&expected_mask, &actual_mask, sizeof(float)) != 0;
+          if (edge) { border_mask_diff += mask_diff; }
+          else { interior_mask_diff += mask_diff; }
+        }
+      }
+    }
+  }
+  std::printf("[SUBDIV_S08_NESTED] phase=%s level=%d interior=%d border=%d "
+              "interior_pos_diff=%d border_pos_diff=%d interior_mask_diff=%d "
+              "border_mask_diff=%d mask_samples=%d nonfinite=%d max_position_delta=%.9g\n",
+              post_stitch ? "POST" : "RAW", ccg.level, interior, border,
+              interior_pos_diff, border_pos_diff, interior_mask_diff, border_mask_diff,
+              mask_samples, nonfinite, double(max_position_delta));
+}
+
 bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
                                       SubdivCCGMaskEvaluator *mask_evaluator,
@@ -327,11 +407,21 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
     });
   }
   ccg_trace_lifecycle_t11("POSITIONS_DONE", subdiv_ccg);
+  const char *nested_env = std::getenv("BLENDER_SUBDIV_NESTED_PROBE_S08");
+  const bool nested_probe = nested_env && nested_env[0] == '1' && nested_env[1] == '\0';
+  if (nested_probe) {
+    subdiv_ccg_nested_probe_s08(subdiv, subdiv_ccg, face_ptex_offset,
+                                mask_evaluator, update_masks, false);
+  }
   const double layer_positions_end = layer_trace ? BLI_time_now_seconds() : 0.0;
   /* If displacement is used, need to calculate normals after all final
    * coordinates are known. */
   if (subdiv.displacement_evaluator != nullptr) {
     BKE_subdiv_ccg_recalc_normals(subdiv_ccg, update_masks);
+  }
+  if (nested_probe) {
+    subdiv_ccg_nested_probe_s08(subdiv, subdiv_ccg, face_ptex_offset,
+                                mask_evaluator, update_masks, true);
   }
   ccg_trace_lifecycle_t11("EVAL_END", subdiv_ccg);
   if (layer_trace) {
