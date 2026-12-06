@@ -450,11 +450,6 @@ inline bool raw_offset(State &s, const int index, float3 &out,
   s.raw_offsets.configure(s.ccg->grid_area);
   if (const float3 *p = s.raw_offsets.lookup_or_promote(index)) { out = *p; return true; }
   const MDisps &grid = s.grid_directory[coord.grid_index];
-  const int face_index = BKE_subdiv_ccg_grid_to_face_index(ccg, coord.grid_index);
-  const IndexRange face = ccg.faces[face_index];
-  const int corner = coord.grid_index - face.start();
-  const float gu = float(coord.x) / float(key.grid_size - 1);
-  const float gv = float(coord.y) / float(key.grid_size - 1);
   /* Multires grids are nested dyadic lattices. Every current-level sample is
    * exactly a stored-level sample: use an integer stride, no layer resampling,
    * no bilinear rounding and no downsampling of persistent high detail. */
@@ -466,6 +461,19 @@ inline bool raw_offset(State &s, const int index, float3 &out,
     delta = float3(sample[0], sample[1], sample[2]) * s.layer->strength;
     if (!finite(delta)) { return invalid("nonfinite_layer_sample"); }
   }
+  /* PERF03: implicit-zero or numerically zero weighted delta and no L0
+   * reference already imply the exact old positive-zero base offset.
+   * Keep validation and the cache write; skip only unused UV/face mapping. */
+  if (delta == float3(0.0f) && !s.base_delta_reference) {
+    out = float3(0.0f);
+    s.raw_offsets.add(index, out);
+    return true;
+  }
+  const int face_index = BKE_subdiv_ccg_grid_to_face_index(ccg, coord.grid_index);
+  const IndexRange face = ccg.faces[face_index];
+  const int corner = coord.grid_index - face.start();
+  const float gu = float(coord.x) / float(key.grid_size - 1);
+  const float gv = float(coord.y) / float(key.grid_size - 1);
   const bool quad = face.size() == 4;
   const int ptex = s.ptex[face_index] + (quad ? 0 : corner);
   float u, v;
