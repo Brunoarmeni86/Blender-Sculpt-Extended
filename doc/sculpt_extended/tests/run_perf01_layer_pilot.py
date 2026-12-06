@@ -94,6 +94,16 @@ def evidence(log, route, repeat):
                 full_surface_parity_verified=False, production_authority=False)
 
 
+def reconstruction_integrity(comparisons):
+    """Hard invariants only. Numeric displacement tolerances remain reviewable.
+    Cross-route cumulative drift is not attributable to the writer unless
+    the edited inputs are equivalent."""
+    return all(row.get("status") == "MEASURED" and
+               row.get("exact_protection") is True and
+               row.get("nonfinite_samples") == 0
+               for row in comparisons.values()) and bool(comparisons)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blender", required=True, type=Path)
@@ -237,8 +247,30 @@ def main():
                             d / ("EDITED_" + str(i) + ".mrgeo"))
                 measure(route + "_reopened_vs_global", out / "GLOBAL_REOPEN" / "REOPEN.mrgeo",
                         reopened / "REOPEN.mrgeo")
+        persistence = {}
+        for route in routes:
+            try:
+                live = json.loads((out / (route + "_CHECK") / "native.json").read_text(
+                    encoding="utf-8"))
+                reopened = json.loads((out / (route + "_REOPEN") / "native.json").read_text(
+                    encoding="utf-8"))
+                # Positions can differ by roundoff during reconstruction.
+                # All other captured channel hashes must remain exact.
+                saved = live["after_save"]
+                final = reopened["reopened"]
+                fields = [k for k in saved if k != "positions_hash"]
+                changed = [k for k in fields if saved[k] != final[k]]
+                persistence[route] = dict(result="EXACT_CAPTURED_CHANNELS" if not changed else
+                                          "CHANNEL_MISMATCH", changed=changed)
+            except Exception as exc:
+                persistence[route] = dict(result="NOT_AVAILABLE", error=str(exc))
+        exact_channels = all(row["result"] == "EXACT_CAPTURED_CHANNELS"
+                             for row in persistence.values())
+        hard_invariants = reconstruction_integrity(comparisons) and exact_channels
         write(out / "reconstruction.json", dict(comparisons=comparisons,
-              result="REVIEW_REQUIRED", production_authority=False))
+              persistence=persistence, hard_invariants=hard_invariants,
+              result="REVIEW_REQUIRED" if hard_invariants else "FAIL_OR_INCOMPLETE",
+              numeric_acceptance=False, production_authority=False))
     print("PERF01 REPORT:", out, flush=True)
     print("Pilot only; inspect route evidence and correctness before comparing timings.", flush=True)
     complete = all(results.get(route + "_CHECK", {}).get("result")
@@ -249,8 +281,7 @@ def main():
                     == "COMPLETE_REVIEW_REQUIRED") for route in routes)
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
-                    == "COMPLETE_REVIEW_REQUIRED" for route in routes) and all(
-                    row["status"] == "MEASURED" for row in comparisons.values())
+                    == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
     if not complete:
         raise SystemExit(2)
 
