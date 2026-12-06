@@ -13,6 +13,7 @@
 #include <cmath>
 #include <atomic>
 #include <string>
+#include <new>
 
 #include "MEM_guardedalloc.h"
 
@@ -70,6 +71,8 @@ namespace blender {
 struct MultiresRuntimeData {
   /* Cached subdivision surface descriptor, with topology and settings. */
   bke::subdiv::Subdiv *subdiv;
+  /* S02-C: one topology-only entry, never a dense CCG or numeric evaluator. */
+  bke::subdiv::Subdiv *retained_cpu_topology;
 };
 
 static void init_data(ModifierData *md)
@@ -161,6 +164,9 @@ static void free_runtime_data(void *runtime_data_v)
   MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(runtime_data_v);
   if (runtime_data->subdiv != nullptr) {
     bke::subdiv::free(runtime_data->subdiv);
+  }
+  if (runtime_data->retained_cpu_topology) {
+    bke::subdiv::free(runtime_data->retained_cpu_topology);
   }
   MEM_delete(runtime_data);
 }
@@ -431,13 +437,38 @@ static MultiresRuntimeData *multires_ensure_runtime(MultiresModifierData *mmd)
   return runtime_data;
 }
 
+static bool multires_topology_cache_s02_enabled()
+{
+  const char *cache = std::getenv("BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02");
+  const char *assets = std::getenv("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02");
+  return cache && cache[0] == '1' && cache[1] == '\0' &&
+         assets && assets[0] == '1' && assets[1] == '\0';
+}
+
 /* Main goal of this function is to give usable subdivision surface descriptor
  * which matches settings and topology. */
 static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
                                                      const bke::subdiv::Settings *subdiv_settings,
-                                                     const Mesh *mesh)
+                                                     const Mesh *mesh,
+                                                     const bool for_cpu_ccg = false)
 {
   MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
+  /* Never feed a retained CPU descriptor to mesh/render/deform paths. */
+  const bool use_cache = for_cpu_ccg && multires_topology_cache_s02_enabled();
+  if (use_cache && !runtime_data->subdiv && runtime_data->retained_cpu_topology) {
+    auto *candidate = bke::subdiv::new_from_retained_cpu_topology_s02(
+        *runtime_data->retained_cpu_topology, *subdiv_settings, *mesh);
+    if (candidate) {
+      runtime_data->subdiv = candidate;
+      bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=HIT runtime=%p",
+                                 static_cast<void *>(runtime_data));
+      return candidate;
+    }
+    bke::subdiv::free(runtime_data->retained_cpu_topology);
+    runtime_data->retained_cpu_topology = nullptr;
+    bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=INVALIDATE runtime=%p",
+                               static_cast<void *>(runtime_data));
+  }
   bke::subdiv::Subdiv *subdiv = bke::subdiv::update_from_mesh(
       runtime_data->subdiv, subdiv_settings, mesh);
   runtime_data->subdiv = subdiv;
@@ -775,6 +806,24 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   }
   if (result && result->runtime->subdiv_ccg) {
     SubdivCCG &ccg = *result->runtime->subdiv_ccg;
+    if (multires_topology_cache_s02_enabled() && ccg.subdiv) {
+      /* Publish only after a successful CCG build. Retention is optional;
+       * failure to allocate a cache entry cannot fail the completed build. */
+      bke::subdiv::Subdiv *replacement = nullptr;
+      try {
+        replacement = bke::subdiv::retain_cpu_topology_s02(*ccg.subdiv);
+      }
+      catch (const std::bad_alloc &) {
+        replacement = nullptr;
+      }
+      if (runtime_data->retained_cpu_topology) {
+        bke::subdiv::free(runtime_data->retained_cpu_topology);
+      }
+      runtime_data->retained_cpu_topology = replacement;
+      bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=%s runtime=%p",
+                                 replacement ? "STORE" : "DECLINE",
+                                 static_cast<void *>(runtime_data));
+    }
     blender::bke::sculpt_cold_v01::event("CCG_BUILD", "object=%p modifier=%p mesh_in=%p mesh_out=%p ccg=%p subdiv=%p level=%d grids=%d area=%d",
       static_cast<void *>(ctx->object), static_cast<void *>(mmd), static_cast<void *>(mesh),
       static_cast<void *>(result), static_cast<void *>(&ccg), static_cast<void *>(subdiv),
@@ -875,7 +924,11 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   const double descriptor_start = layer_trace ? BLI_time_now_seconds() : 0.0;
   blender::bke::sculpt_cold_v01::event("SUBDIV_DESCRIPTOR", "modifier=%p cached=%p", static_cast<void *>(md),
     static_cast<void *>(runtime_data->subdiv));
-  bke::subdiv::Subdiv *subdiv = subdiv_descriptor_ensure(mmd, &subdiv_settings, mesh);
+  const bool for_cpu_ccg = (ctx->object->mode & OB_MODE_SCULPT) &&
+                           !(ctx->flag & (MOD_APPLY_ORCO | MOD_APPLY_RENDER)) &&
+                           !(mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh);
+  bke::subdiv::Subdiv *subdiv = subdiv_descriptor_ensure(
+      mmd, &subdiv_settings, mesh, for_cpu_ccg);
   cold_trace.mark("descriptor_and_input_setup");
   if (layer_trace) {
     std::printf("[MULTIRES_DESCRIPTOR] faces=%d corners=%d total=%.3fms\n",
