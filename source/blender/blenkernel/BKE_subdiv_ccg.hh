@@ -10,6 +10,8 @@
 
 #include <mutex>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 #include <memory>
 
@@ -251,6 +253,36 @@ struct SubdivCCG : NonCopyable {
    * stored in contiguous chunks of size #grid_area in the same order.
    */
   Array<float3> positions;
+  /* PERF02-B1: migrate known unrestricted sculpt writers here. This is
+   * not a closed access boundary yet: positions remains public. Keep the
+   * historical observation behavior; only the staged diagnostic additionally
+   * revokes the exact footprint before granting unrestricted write access.
+   * Caller must hold the native mutation/lifetime boundary, not the journal
+   * mutex. Returned span must not survive the operation. */
+  MutableSpan<float3> positions_for_untracked_sculpt_write(
+      const bke::multires_journal::Writer writer)
+  {
+    using namespace bke::multires_journal;
+    const char *perf02 = std::getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
+    const bool revoke = perf02 && std::strcmp(perf02, "1") == 0;
+    const bool observe = runtime_enabled();
+    const bool shadow = sparse_prewrite_shadow_enabled();
+    if (revoke || observe || shadow) {
+      std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+      if (observe) {
+        sculpt_journal_observation.record(writer);
+      }
+      if (shadow || revoke) {
+        sculpt_sparse_prewrite.unknown_before_write();
+      }
+      if (revoke) {
+        sculpt_seam_footprint_invalid = true;
+        sculpt_region_covered_window = 0;
+        sculpt_region_changed_samples = 0;
+      }
+    }
+    return positions.as_mutable_span();
+  }
   /* Caller holds the metadata mutex and, in parallel shadow mode, the
    * destination shard lease across capture and the instrumented mutation.
    * Shadow never changes the legacy writer outcome. */
