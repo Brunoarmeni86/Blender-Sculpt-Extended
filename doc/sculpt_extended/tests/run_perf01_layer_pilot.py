@@ -254,6 +254,10 @@ def main():
     p.add_argument("--layer-oracle", choices=("off", "dense", "sparse"), default="off")
     p.add_argument("--layer-grid-audit", action="store_true")
     p.add_argument("--lifecycle", action="store_true")
+    p.add_argument("--packed-undo", action="store_true",
+                   help="Opt-in PERF04 layer payload packing; requires new native binary")
+    p.add_argument("--undo-raw-fallback", action="store_true",
+                   help="Inject compression failure for node zero to exercise native Undo storage")
     p.add_argument("--isolation", choices=("default", "on", "off"), default="default",
                    help="Explicit Preserve Other Layers policy for the selected brush")
     p.add_argument("--toggle-probe", action="store_true",
@@ -280,6 +284,8 @@ def main():
         p.error("Per-grid layer audit requires L4 candidate reconstruction")
     if args.lifecycle and not args.reconstruction:
         p.error("Lifecycle check requires reconstruction")
+    if (args.packed_undo or args.undo_raw_fallback) and not args.lifecycle:
+        p.error("Packed Undo and raw fallback require lifecycle diagnostics")
     if args.keep_ccg and not args.candidate_ab:
         p.error("--keep-ccg requires --candidate-ab")
     if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
@@ -301,6 +307,10 @@ def main():
     exe = args.blender.resolve()
     if not exe.is_file():
         p.error("Blender executable missing")
+    if args.packed_undo and subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor",
+         "76f2cbfb3f1ed0989f3a8cc8267f640d2b96f2ed", args.binary_commit]).returncode != 0:
+        p.error("Packed Undo requires PERF04 native binary or descendant")
     if args.base_sparse and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "2d467d1544c80105dd5f42b3cd447ec5da70ef1b", args.binary_commit]).returncode != 0:
@@ -328,6 +338,7 @@ def main():
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
                     isolation=args.isolation, toggle_probe=args.toggle_probe,
+                    packed_undo=args.packed_undo, undo_raw_fallback=args.undo_raw_fallback,
                     scale_study=args.scale_study,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -353,6 +364,8 @@ def main():
                      BLENDER_MULTIRES_SURFACE_AUDIT03="1" if args.reconstruction else "0")
         flags.update(BSE_PERF03_LAYERS=str(args.layers), BSE_PERF03_BRUSH=args.brush,
                      BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0",
+                     BLENDER_SCULPT_UNDO_SPARSE_PAYLOAD_PERF04="1" if args.packed_undo else "0",
+                     BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE="0" if args.undo_raw_fallback else "-1",
                      BSE_PERF04_ISOLATION=args.isolation,
                      BSE_PERF04_TOGGLE_PROBE="1" if args.toggle_probe and phase == "CHECK" else "0")
         if args.brush == "Smooth":
