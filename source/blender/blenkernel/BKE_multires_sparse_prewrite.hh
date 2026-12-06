@@ -52,6 +52,18 @@ inline bool sparse_prewrite_shadow_enabled()
   return enabled;
 }
 
+/* PERF02-B2: request only independent shadow capture, never publication
+ * authority. The native caller excludes dense baseline mode and requires a
+ * successful retained-view boundary. Existing writers use the same leases. */
+inline bool sparse_prewrite_independent_requested()
+{
+  static const bool enabled = []() {
+    const char *v = std::getenv("BLENDER_MULTIRES_SPARSE_INDEPENDENT_PERF02");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  return enabled && sparse_prewrite_shadow_enabled();
+}
+
 struct PrewriteDelta {
   bool valid = false;
   uint64_t captured_grids = 0, changed_grids = 0, changed_samples = 0;
