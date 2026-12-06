@@ -230,6 +230,7 @@ def main():
         if args.base_sparse:
             flags.update(BSE_PERF01_BASE="1",
                          BLENDER_MULTIRES_GEOMETRY_PROBE_T151="1",
+                         BLENDER_MULTIRES_SHARED_AUDIT="1",
                          BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12="1",
                          BLENDER_MULTIRES_JOURNAL_BASELINE_T15="0",
                          BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04="0",
