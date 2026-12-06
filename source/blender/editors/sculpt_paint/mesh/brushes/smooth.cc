@@ -399,6 +399,14 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
   const auto &reference = delta::state().reference;
   const char *grid_read_env = std::getenv("BLENDER_SCULPT_DELTA_GRID_READ_V01");
   const bool use_grid_read = grid_read_env && grid_read_env[0] == '1' && grid_read_env[1] == '\0';
+  /* PERF04 experimental two-scale stencil. Work on the active delta only.
+   * Keep the original one-ring stencil at seams and fade the wider stencil
+   * out near grid boundaries. All wide reads are inside prepared grids.
+   * Do not change the default solver before native comparison. */
+  const char *multiscale_env = std::getenv("BLENDER_SCULPT_DELTA_MULTISCALE_PERF04");
+  const bool multiscale = multiscale_env && multiscale_env[0] == '1' &&
+                          multiscale_env[1] == '\0' && ccg.level >= 5;
+  const int wide_step = multiscale ? (1 << std::min(ccg.level - 4, 3)) : 1;
   const auto read_delta = [&](const SubdivCCGCoord coord) -> float3 {
     const int index = coord.to_index(key);
     return ccg.positions[index] - reference.lookup(index);
@@ -449,6 +457,22 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
               translation += read_grid_delta(neighbor) - center;
             }
             translation /= float(neighbors.coords.size());
+            if (multiscale) {
+              const int edge_distance = std::min(std::min(x, y),
+                  std::min(key.grid_size - 1 - x, key.grid_size - 1 - y));
+              /* At least one sample of clearance for every wide read.
+               * Continuous ramp avoids a hard transition to the seam path. */
+              if (edge_distance > wide_step && neighbors.coords.size() == 4) {
+                const float blend = 0.5f * std::min(
+                    1.0f, float(edge_distance - wide_step) / float(wide_step));
+                const float3 wide =
+                    ((read_grid_delta({grid, short(x - wide_step), short(y)}) - center) +
+                     (read_grid_delta({grid, short(x + wide_step), short(y)}) - center) +
+                     (read_grid_delta({grid, short(x), short(y - wide_step)}) - center) +
+                     (read_grid_delta({grid, short(x), short(y + wide_step)}) - center)) * 0.25f;
+                translation = translation * (1.0f - blend) + wide * blend;
+              }
+            }
             if (brush.flag2 & BRUSH_SCULPT_SMOOTH_SHAPE_PRESERVE) {
               smooth_preserve_shape_translation(translation, ccg.normals[coord.to_index(key)]);
             }
