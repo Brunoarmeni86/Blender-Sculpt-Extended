@@ -341,7 +341,7 @@ def main():
             p.error(label + " requires PERF04 native binary or descendant")
     if args.subdiv_compare and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
-         "a401be8fc038812a686e810ef3dec7754372da8b", args.binary_commit]).returncode != 0:
+         "92494cb072e127330d078bcff3b6cda73e2e8833", args.binary_commit]).returncode != 0:
         p.error("Subdiv comparison requires S02/S05 native binary or descendant")
     if args.packed_undo and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
@@ -450,6 +450,7 @@ def main():
                          BLENDER_SUBDIV_NORMAL_ROWS_S06="1" if route in ("AUTO_ROWS", "AUTO_LIMIT") else "0",
                          BLENDER_SUBDIV_NORMAL_HASH_S06="1" if phase == "SUBDIV_CHECK" else "0",
                          BLENDER_SUBDIV_LIMIT_CACHE_S08="1" if route == "AUTO_LIMIT" else "0",
+                         BLENDER_SUBDIV_LIMIT_VERIFY_S08="1" if route == "AUTO_LIMIT" and phase == "SUBDIV_CHECK" else "0",
                          BLENDER_MULTIRES_CCG_FULL_BATCH="1" if route == "FACE_BATCH" else "0",
                          BLENDER_MULTIRES_CCG_TILED_BATCH_S04="1" if route in ("TILED", "TILED_ROOT") else "0",
                          BLENDER_OPENSUBDIV_PATCH_ROOT_FAST_S05="1" if route == "TILED_ROOT" else "0",
@@ -521,6 +522,7 @@ def main():
                         normal_rows=re.findall(r"event=CCG_NORMAL_ROWS_S06 side=(\d+) scratch_elements=(\d+) legacy_elements=(\d+)", cold),
                         normal_hashes=re.findall(r"event=CCG_NORMAL_HASH_S06 level=(\d+) count=(\d+) hash=([0-9a-f]+) nonfinite=(\d+)", cold),
                         limit_cache=re.findall(r"event=CCG_LIMIT_CACHE_S08 level=(\d+) source_level=(-?\d+) source_side=(\d+) reused=(\d+) captured=(\d+) stored=(\d+)", cold),
+                        limit_verify=re.findall(r"event=CCG_LIMIT_VERIFY_S08 level=(\d+) checked=(\d+) mismatched=(\d+)", cold),
                         builds=cold.count("event=CCG_BUILD "), tiled=tiled,
                         auto_choices=re.findall(r"event=CCG_AUTO_BATCH_S05 choice=(FACE|TILED) face_points=(\d+) budget=(\d+) threads=(\d+)", cold),
                         face_batches=log.count("[MULTIRES_CCG_FULL_BATCH_V01] mode=BATCH"),
@@ -667,6 +669,14 @@ def main():
                         evidence[route] = (evidence[route] and len(limits) == len(seen) and
                             all(captured > 0 and stored == 1 for level, previous, side, hits, captured, stored in limits) and
                             e["limit_up_reuse"] > 0 and e["limit_down_reuse"] > 0)
+                        verify = [tuple(map(int, v)) for v in e["limit_verify"]]
+                        e["limit_verified_hits"] = sum(checked for level, checked, mismatched in verify)
+                        evidence[route] = (evidence[route] and len(verify) == len(limits) and
+                            all(level == vlevel and mismatched == 0 and
+                                (0 < checked <= hits if hits else checked == 0)
+                                for (level, previous, side, hits, captured, stored),
+                                    (vlevel, checked, mismatched) in zip(limits, verify)) and
+                            e["limit_verified_hits"] > 0)
                 elif route in ("TILED", "TILED_ROOT"):
                     evidence[route] = bool(e["tiled"]) and len(e["tiled"]) == len(seen) and all(
                         v == "FULL_BATCH" for v in seen) and all(
