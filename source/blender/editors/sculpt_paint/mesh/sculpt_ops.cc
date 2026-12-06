@@ -219,6 +219,53 @@ static MultiresAuditHash multires_audit_disps(const MDisps *data, const int coun
   return hash;
 }
 
+/* PERF03: opt-in, read-only per-grid diagnostic. Compare logical zero
+ * contributions separately from allocation state and signed-zero bits.
+ * No storage mutation, no production authority, no per-dab use. */
+static void multires_perf03_layer_grid_audit(const MultiresSculptLayer &layer,
+                                             const int layer_index,
+                                             const int expected_grids)
+{
+  const char *enabled = BLI_getenv("BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03");
+  if (!enabled || std::strcmp(enabled, "1") != 0) {
+    return;
+  }
+  /* Bound this first validation lane to small exact-level fixtures. */
+  if (layer.level < 1 || layer.level > 4 || layer.grids_num != expected_grids ||
+      expected_grids <= 0 || expected_grids > 8192 || !layer.disps)
+  {
+    std::printf("[PERF03_LAYER_GRID_INVALID] layer=%d reason=layout\n", layer_index);
+    return;
+  }
+  const int side = (1 << (layer.level - 1)) + 1;
+  const int area = side * side;
+  for (int grid = 0; grid < expected_grids; grid++) {
+    const MDisps &item = layer.disps[grid];
+    MultiresAuditHash exact, logical;
+    uint64_t nonzero = 0, negative_zero = 0;
+    const bool valid = item.level == layer.level && item.totdisp == area;
+    if (valid) {
+      for (int sample = 0; sample < area; sample++) {
+        for (int axis = 0; axis < 3; axis++) {
+          const float value = item.disps ? item.disps[sample][axis] : 0.0f;
+          exact.scalar(value);
+          logical.scalar(value == 0.0f ? 0.0f : value);
+          nonzero += value != 0.0f;
+          negative_zero += value == 0.0f && std::signbit(value);
+        }
+      }
+    }
+    std::printf("[PERF03_LAYER_GRID] layer=%d grid=%d allocated=%d valid=%d "
+                "exact=%016llx logical=%016llx nonzero=%llu negative_zero=%llu invalid=%llu\n",
+                layer_index, grid, int(item.disps != nullptr), int(valid),
+                static_cast<unsigned long long>(exact.value),
+                static_cast<unsigned long long>(logical.value),
+                static_cast<unsigned long long>(nonzero),
+                static_cast<unsigned long long>(negative_zero),
+                static_cast<unsigned long long>(exact.invalid));
+  }
+}
+
 static void multires_audit_json_string(const char *text)
 {
   std::putchar('"');
@@ -826,6 +873,9 @@ static wmOperatorStatus sculpt_multires_base_fingerprint_exec(bContext *C, wmOpe
       else {
         l0.invalid += layer.base_verts_num != 0;
       }
+    }
+    if (payloads) {
+      multires_perf03_layer_grid_audit(layer, index, mesh.corners_num);
     }
     layer_invalid += grids.invalid + l0.invalid;
     std::printf("[MULTIRES_LAYER_AUDIT] {\"index\":%d,\"name\":", index++);
