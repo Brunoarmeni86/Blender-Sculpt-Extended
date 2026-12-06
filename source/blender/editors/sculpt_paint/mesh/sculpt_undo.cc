@@ -681,14 +681,38 @@ struct PositionUndoStorage : NonMovable {
     }
   }
 
-  void read_layer(const int i, Vector<std::byte> &scratch, Vector<float3> &dst) const
+  bool read_layer(const int i,
+                  const int64_t expected_count,
+                  Vector<std::byte> &scratch,
+                  Vector<float3> &dst) const
   {
+    if (expected_count < 0 ||
+        uint64_t(expected_count) > std::numeric_limits<size_t>::max() / sizeof(float3)) {
+      return false;
+    }
+    const size_t expected_bytes = size_t(expected_count) * sizeof(float3);
     if (const Node *node = raw_node(i)) {
+      if (node->sculpt_layer_disps.size() != expected_count) { return false; }
       copy_raw<float3>(node->sculpt_layer_disps.as_span(), dst);
+      return true;
+    }
+    const Span<std::byte> encoded = compressed_layer_disps[i];
+    /* Empty packed nodes are valid, but malformed frames also decode to an
+     * empty vector. Admit only the exact empty raw marker in that case.
+     * Bound frame size before allocating decoder scratch for any node. */
+    const size_t prefix = sizeof(compression::raw_undo_magic);
+    if (encoded.size() >= prefix &&
+        std::memcmp(encoded.data(), compression::raw_undo_magic, prefix) == 0) {
+      if (size_t(encoded.size()) - prefix != expected_bytes) { return false; }
     }
     else {
-      compression::filter_decompress<float3>(compressed_layer_disps[i], scratch, dst);
+      if (expected_count == 0 || encoded.is_empty() ||
+          ZSTD_getFrameContentSize(encoded.data(), encoded.size()) != expected_bytes) {
+        return false;
+      }
     }
+    compression::filter_decompress<float3>(encoded, scratch, dst);
+    return dst.size() == expected_count;
   }
 
   void replace_positions(const int i,
@@ -2538,6 +2562,7 @@ try
   if (!undo_data.sculpt_layer_undo || undo_data.sculpt_layer_grid_area <= 0 ||
       undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size() ||
       undo_data.layer_grid_presence.size() != undo_data.compressed_indices.size() ||
+      undo_data.nodes_to_compress.size() != undo_data.compressed_indices.size() ||
       layer.level < 1 || layer.level > 13 || !layer.disps || layer.grids_num <= 0 ||
       MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps)) {
     return false;
@@ -2608,7 +2633,6 @@ try
                                 Vector<float3> &outgoing) -> bool {
     StagedNode &stage = staged[node_i];
     const Span<int> grids = stage.grids;
-    undo_data.read_layer(node_i, scratch, deltas);
     const Span<uint8_t> presence = undo_data.layer_grid_presence[node_i];
     if (presence.size() != grids.size()) { return false; }
     const bool packed = undo_data.sculpt_layer_packed;
@@ -2622,7 +2646,7 @@ try
       }
       if (!packed || layer.disps[grids[j]].disps) { outgoing_count += area; }
     }
-    if (deltas.size() != incoming_count) { return false; }
+    if (!undo_data.read_layer(node_i, incoming_count, scratch, deltas)) { return false; }
     stage.incoming = deltas.as_span();
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
     stage.retired = Array<float (*)[3]>(grids.size(), nullptr);
