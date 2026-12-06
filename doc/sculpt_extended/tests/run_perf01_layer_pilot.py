@@ -225,6 +225,29 @@ def layer_grid_compare(before, after):
                     for k in a), hash_evidence_only=True)
 
 
+def classify_layer_persistence(changed_channels, grid_evidence):
+    """Classify observed hash discrepancies without granting production authority."""
+    changed = set(changed_channels)
+    if not grid_evidence or grid_evidence.get("result") != "MEASURED":
+        return "GRID_EVIDENCE_INCOMPLETE"
+    if grid_evidence["logical_changed"]:
+        return "LOGICAL_GRID_HASH_MISMATCH"
+    if grid_evidence["exact_changed"]:
+        return "EXACT_GRID_HASH_MISMATCH"
+    if changed - {"layer_hash"}:
+        return "OTHER_CAPTURED_CHANNEL_MISMATCH"
+    if changed:
+        allocation = grid_evidence["allocation_changed"]
+        if allocation and grid_evidence["allocated_zero_compactions"] == len(allocation):
+            return "RAW_HASH_WITH_ZERO_COMPACTION_OBSERVED"
+        if allocation:
+            return "RAW_HASH_WITH_ALLOCATION_CHANGE_OBSERVED"
+        return "RAW_HASH_UNEXPLAINED"
+    if grid_evidence["allocation_changed"]:
+        return "ALLOCATION_CHANGED_WITHOUT_RAW_HASH_CHANGE"
+    return "OBSERVED_HASHES_MATCH"
+
+
 def reconstruction_integrity(comparisons):
     """Hard invariants only. Numeric displacement tolerances remain reviewable.
     Cross-route cumulative drift is not attributable to the writer unless
@@ -920,10 +943,18 @@ def main():
                 fields = [k for k in saved if k != "positions_hash"]
                 changed_save = [k for k in fields if live["final"][k] != saved[k]]
                 changed_reopen = [k for k in fields if saved[k] != final[k]]
+                # Keep the existing hard gate. Grid hash classification is
+                # explanatory evidence, never a substitute for raw channel parity.
+                route_grids = reports.get(route, {}) if args.layer_grid_audit else {}
                 persistence[route] = dict(result="EXACT_CAPTURED_CHANNELS"
                                           if not changed_save and not changed_reopen else
                                           "CHANNEL_MISMATCH", changed_save=changed_save,
-                                          changed_reopen=changed_reopen)
+                                          changed_reopen=changed_reopen,
+                                          save_classification=classify_layer_persistence(
+                                              changed_save, route_grids.get("save")),
+                                          reopen_classification=classify_layer_persistence(
+                                              changed_reopen, route_grids.get("reopen")),
+                                          classification_diagnostic_only=True)
             except Exception as exc:
                 persistence[route] = dict(result="NOT_AVAILABLE", error=str(exc))
         exact_channels = all(row["result"] == "EXACT_CAPTURED_CHANNELS"

@@ -125,5 +125,25 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(layer_grid_compare(None, None)["result"], "NOT_AVAILABLE")
 
 
+    def test_persistence_classification_does_not_conflate_hashes(self):
+        from run_perf01_layer_pilot import classify_layer_persistence as classify
+        base = dict(result="MEASURED", logical_changed=[], exact_changed=[],
+                    allocation_changed=[[0, 0]], allocated_zero_compactions=1)
+        self.assertEqual(classify(["layer_hash"], base),
+                         "RAW_HASH_WITH_ZERO_COMPACTION_OBSERVED")
+        self.assertEqual(classify(["layer_hash"], dict(base, exact_changed=[[0, 0]])),
+                         "EXACT_GRID_HASH_MISMATCH")
+        self.assertEqual(classify(["layer_hash"], dict(base, logical_changed=[[0, 0]])),
+                         "LOGICAL_GRID_HASH_MISMATCH")
+        self.assertEqual(classify(["layer_hash", "colors_hash"], base),
+                         "OTHER_CAPTURED_CHANNEL_MISMATCH")
+        self.assertEqual(classify(["layer_hash"], None), "GRID_EVIDENCE_INCOMPLETE")
+        self.assertEqual(classify(["layer_hash"], dict(base, allocation_changed=[])),
+                         "RAW_HASH_UNEXPLAINED")
+        self.assertEqual(classify([], base), "ALLOCATION_CHANGED_WITHOUT_RAW_HASH_CHANGE")
+        self.assertEqual(classify([], dict(base, allocation_changed=[])),
+                         "OBSERVED_HASHES_MATCH")
+
+
 if __name__ == "__main__":
     unittest.main()
