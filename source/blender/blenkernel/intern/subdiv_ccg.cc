@@ -302,7 +302,9 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
       full_batch ? "FULL_BATCH" : "SCALAR", num_faces, subdiv_ccg.grids_num, subdiv_ccg.grid_area);
   if (!full_batch) {
     const char *grain_env = std::getenv("BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11");
-    const bool adaptive_grain = grain_env && grain_env[0] == '1' && grain_env[1] == '\0';
+    const char *auto_env = std::getenv("BLENDER_MULTIRES_CCG_AUTO_BATCH_S05");
+    const bool adaptive_grain = (grain_env && grain_env[0] == '1' && grain_env[1] == '\0') ||
+                                (auto_env && auto_env[0] == '1' && auto_env[1] == '\0');
     const int threads = std::max(1, BLI_system_thread_count());
     const int grain = adaptive_grain ?
                           blender::bke::subdiv_ccg_t11::scalar_face_grain(
@@ -810,7 +812,11 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
   const char *env = std::getenv("BLENDER_MULTIRES_CCG_FULL_BATCH");
   const char *tiled_env = std::getenv("BLENDER_MULTIRES_CCG_TILED_BATCH_S04");
   const bool tiled = tiled_env && tiled_env[0] == '1' && tiled_env[1] == '\0';
-  if (!tiled && (!env || env[0] != '1' || env[1] != '\0')) {
+  const bool face_forced = env && env[0] == '1' && env[1] == '\0';
+  const char *auto_env = std::getenv("BLENDER_MULTIRES_CCG_AUTO_BATCH_S05");
+  const bool automatic = !tiled && !face_forced && auto_env &&
+                         auto_env[0] == '1' && auto_env[1] == '\0';
+  if (!tiled && !face_forced && !automatic) {
     return false;
   }
   const auto reject = [](const char *reason) {
@@ -850,10 +856,25 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                                    (16 * 1024 * 1024) / threads);
   const int64_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + sizeof(int) +
                                   3 * sizeof(float3);
-  const int64_t bytes_per_face = int64_t(max_corners) * subdiv_ccg.grid_area * bytes_per_point;
-  if (bytes_per_face > scratch_budget) {
+  const int64_t face_points = int64_t(max_corners) * subdiv_ccg.grid_area;
+  /* Compare before multiplication. The automatic route does not attempt
+   * the face batch when its largest face cannot fit, and does not change
+   * the arithmetic of either native kernel. */
+  const bool fits = face_points <= scratch_budget / bytes_per_point;
+  if (automatic) {
+    bke::sculpt_cold_v01::event(
+        "CCG_AUTO_BATCH_S05", "choice=%s face_points=%lld budget=%lld threads=%d",
+        fits ? "FACE" : "TILED", static_cast<long long>(face_points),
+        static_cast<long long>(scratch_budget), threads);
+    if (!fits) {
+      return subdiv_ccg_eval_tiled_batch_s04(subdiv_ccg, subdiv, face_ptex_offset,
+                                            mask_evaluator, update_masks);
+    }
+  }
+  if (!fits) {
     return reject("SCRATCH_LIMIT");
   }
+  const int64_t bytes_per_face = face_points * bytes_per_point;
   const int batch_faces = int(std::min<int64_t>(8, scratch_budget / bytes_per_face));
   const int chunks = int((int64_t(num_faces) + batch_faces - 1) / batch_faces);
   threading::EnumerableThreadSpecific<SubdivCCGFaceBatchScratch> scratch;
