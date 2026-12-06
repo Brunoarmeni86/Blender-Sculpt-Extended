@@ -17,6 +17,7 @@ OUT = Path(os.environ["BSE_PERF01_OUT"])
 FIXTURE = Path(os.environ["BSE_PERF01_FIXTURE"])
 PHASE = os.environ["BSE_PERF01_PHASE"]
 RECONSTRUCTION = os.environ.get("BSE_PERF01_RECONSTRUCTION") == "1"
+BASE = os.environ.get("BSE_PERF01_BASE") == "1"
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -121,11 +122,14 @@ def prepare():
         finished(bpy.ops.object.multires_subdivide(modifier=m.name), "subdivide")
     m.sculpt_levels = LEVEL
     finished(bpy.ops.object.mode_set(mode="SCULPT"), "sculpt mode")
-    finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "add sparse layer")
-    bpy.context.view_layer.update()
-    mod().sculpt_layer_recording = True
-    require(len(mod().sculpt_layers) == 1 and mod().sculpt_layer_recording,
-            "Recording layer not established")
+    if not BASE:
+        finished(bpy.ops.sculpt.multires_layer_add("EXEC_DEFAULT", True), "add sparse layer")
+        bpy.context.view_layer.update()
+        mod().sculpt_layer_recording = True
+        require(len(mod().sculpt_layers) == 1 and mod().sculpt_layer_recording,
+                "Recording layer not established")
+    else:
+        require(not len(mod().sculpt_layers), "Base fixture must not have layers")
     fingerprint("PREPARED")
     finished(bpy.ops.object.mode_set(mode="OBJECT"), "prepare object mode")
     finished(bpy.ops.wm.save_as_mainfile(filepath=str(FIXTURE), copy=True,
@@ -137,14 +141,15 @@ def run_trial(area, region):
     require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong input fixture")
     require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and not obj().data.shape_keys,
             "Wrong owner")
-    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == 1,
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == (0 if BASE else 1),
             "Wrong layer/layout")
     bpy.context.preferences.edit.use_global_undo = True
     bpy.context.preferences.edit.undo_steps = min(32, REPEATS + 8)
     REPORT["enter_sculpt_ms"] = timed(lambda: bpy.ops.object.mode_set(
         "EXEC_DEFAULT", True, mode="SCULPT"), "enter Sculpt")
-    require(mod().sculpt_layer_recording and mod().sculpt_layers[0].visible and
-            abs(mod().sculpt_layers[0].strength) > 1e-6, "Layer not recordable")
+    if not BASE:
+        require(mod().sculpt_layer_recording and mod().sculpt_layers[0].visible and
+                abs(mod().sculpt_layers[0].strength) > 1e-6, "Layer not recordable")
     for axis in ("x", "y", "z"):
         setattr(obj().data, "use_mirror_" + axis, False)
     finished(bpy.ops.wm.tool_set_by_id(name="builtin.brush", space_type="VIEW_3D"),
@@ -216,8 +221,12 @@ def run_trial(area, region):
                     "Stroke did not change surface")
             fingerprint("EDITED_" + str(i), capture_surface=True)
         print("PERF01_COMMIT_BEGIN", i, flush=True)
-        commit_ms = timed(lambda: bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"),
-                          "explicit layer commit")
+        if BASE:
+            commit_ms = timed(lambda: bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"),
+                              "native base retained-view publication")
+        else:
+            commit_ms = timed(lambda: bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"),
+                              "explicit layer commit")
         print("PERF01_COMMIT_END", i, flush=True)
         update_ms = timed(bpy.context.view_layer.update, "dependency update")
         row = dict(index=i, first=i == 0, stroke_ms=stroke_ms, commit_ms=commit_ms,
@@ -237,7 +246,10 @@ def run_trial(area, region):
         dump()
     final = channels("final")
     require(final["positions_hash"] != initial["positions_hash"], "No net sculpt change")
-    require(final["layer_hash"] != initial["layer_hash"], "No net recorded layer change")
+    if BASE:
+        require(final["layer_hash"] == initial["layer_hash"], "Base fixture acquired layer data")
+    else:
+        require(final["layer_hash"] != initial["layer_hash"], "No net recorded layer change")
     REPORT["final"] = final
     if PHASE == "CHECK" and RECONSTRUCTION:
         # Save/reopen uses fresh evaluation, not the live retained view.
@@ -263,7 +275,7 @@ def reopen():
     if obj().mode != "SCULPT":
         finished(bpy.ops.object.mode_set(mode="SCULPT"), "reopen Sculpt")
     bpy.context.view_layer.update()
-    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == 1,
+    require(mod().total_levels == LEVEL and len(mod().sculpt_layers) == (0 if BASE else 1),
             "Reopen layer/layout mismatch")
     REPORT["reopened"] = channels("reopened_channels")
     fingerprint("REOPEN", capture_surface=True)
