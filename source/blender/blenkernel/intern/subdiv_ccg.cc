@@ -545,6 +545,30 @@ static bool subdiv_ccg_evaluate_existing_impl(SubdivCCG &subdiv_ccg,
     subdiv_ccg_nested_probe_s08(subdiv, subdiv_ccg, face_ptex_offset,
                                 mask_evaluator, update_masks, true);
   }
+  const char *normal_hash_env = std::getenv("BLENDER_SUBDIV_NORMAL_HASH_S06");
+  if (normal_hash_env && std::strcmp(normal_hash_env, "1") == 0 &&
+      !subdiv_ccg.normals.is_empty()) {
+    /* Diagnostic full-array fingerprint after native stitching, not a
+     * production validity token. Timing processes never enable this. */
+    uint64_t hash = UINT64_C(14695981039346656037);
+    int64_t nonfinite = 0;
+    for (const float3 &normal : subdiv_ccg.normals) {
+      for (int axis = 0; axis < 3; ++axis) {
+        uint32_t bits;
+        std::memcpy(&bits, &normal[axis], sizeof(bits));
+        nonfinite += !std::isfinite(normal[axis]);
+        for (int byte = 0; byte < 4; ++byte) {
+          hash = (hash ^ ((bits >> (8 * byte)) & 255)) * UINT64_C(1099511628211);
+        }
+      }
+    }
+    bke::sculpt_cold_v01::event("CCG_NORMAL_HASH_S06",
+                              "level=%d count=%lld hash=%016llx nonfinite=%lld",
+                              subdiv_ccg.level,
+                              static_cast<long long>(subdiv_ccg.normals.size()),
+                              static_cast<unsigned long long>(hash),
+                              static_cast<long long>(nonfinite));
+  }
   ccg_trace_lifecycle_t11("EVAL_END", subdiv_ccg);
   if (layer_trace) {
     const double end = BLI_time_now_seconds();
@@ -1787,6 +1811,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
           next->side = cache_side;
           next->grids = grids;
           next->total_grids = subdiv_ccg->grids_num;
+          next->built_level = subdiv_ccg->level;
           next->samples.reinitialize(int64_t(grids) * (cache_side - 2) * (cache_side - 2));
           limit_build.destination = std::move(next);
         }
@@ -1810,8 +1835,9 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
         subdiv.limit_samples_s08 = std::move(limit_build.destination);
       }
       bke::sculpt_cold_v01::event("CCG_LIMIT_CACHE_S08",
-          "level=%d source_side=%d reused=%lld captured=%lld stored=%d",
-          subdiv_ccg->level, limit_build.source ? limit_build.source->side : 0,
+          "level=%d source_level=%d source_side=%d reused=%lld captured=%lld stored=%d",
+          subdiv_ccg->level, limit_build.source ? limit_build.source->built_level : -1,
+          limit_build.source ? limit_build.source->side : 0,
           static_cast<long long>(reused), static_cast<long long>(captured), int(complete));
     }
     memory_trace.mark("evaluate_existing");
