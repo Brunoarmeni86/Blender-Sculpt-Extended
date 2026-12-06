@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BKE_multires_lifetime_witness.hh"
+#include <cstring>
 
 namespace blender::bke::multires_owner {
 
@@ -61,9 +62,10 @@ inline bool mask_publication_ticket_probe_enabled()
 {
   static const bool enabled = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+    const bool disposable = fixture && std::strcmp(fixture, "1") == 0;
     const char *probe = std::getenv("BLENDER_MULTIRES_MASK_DEFERRED_SYNC_AUDIT17");
-    return fixture && fixture[0] == '1' && fixture[1] == '\0' &&
-           probe && probe[0] != '\0';
+    return disposable && probe &&
+           (std::strcmp(probe, "SYNC") == 0 || std::strcmp(probe, "GEOMETRY") == 0);
   }();
   return enabled;
 }
@@ -74,7 +76,9 @@ class MaskPublicationTicket {
  public:
   bool publish(uint64_t before, uint64_t after)
   {
-    if (!after || after <= before) { return false; }
+    if (!after || after <= before || after == std::numeric_limits<uint64_t>::max()) {
+      return false;
+    }
     uint64_t old = committed_.load(std::memory_order_relaxed);
     while (old < after) {
       if (committed_.compare_exchange_weak(old, after, std::memory_order_release,
@@ -87,7 +91,8 @@ class MaskPublicationTicket {
   uint64_t committed(uint64_t observed) const
   {
     const uint64_t published = committed_.load(std::memory_order_acquire);
-    return observed && observed == published ? published : 0;
+    return observed && observed != std::numeric_limits<uint64_t>::max() &&
+                   observed == published ? published : 0;
   }
   uint64_t candidate(uint64_t observed) const
   {
