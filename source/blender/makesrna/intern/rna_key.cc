@@ -902,9 +902,19 @@ bool rna_shape_key_control_transaction(Main *bmain,
   const char *force_global = std::getenv("BLENDER_SHAPEKEY_FORCE_GLOBAL");
   const bool allow_local = users == 1 && single_user == sculpt_owner && key->adt == nullptr &&
                            !(force_global && force_global[0] == '1');
+  /* A10.20 controlled A/B: take the established global transaction before
+   * attempting local preparation when the graph will rebuild the surface.
+   * This fixture switch is not a dependency-closure proof or a production
+   * policy. Preserve the flush, rebuild, and canonical Key/Object tags. */
+  const char *early_fixture = std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *early_probe = std::getenv("BLENDER_SHAPEKEY_EARLY_GLOBAL_AUDIT17");
+  const bool early_global = allow_local && changed && STREQ(identifier, "value") &&
+                            early_fixture && STREQ(early_fixture, "1") &&
+                            early_probe && STREQ(early_probe, "1");
   Outcome outcome = Outcome::Unchanged;
   if (sculpt_owner) {
-    outcome = multires_try_set_shape_key_value(*sculpt_owner, *key, *key_block, target, allow_local);
+    outcome = multires_try_set_shape_key_value(
+        *sculpt_owner, *key, *key_block, target, allow_local && !early_global);
   }
   else if (changed) {
     key_block->curval = target;
@@ -917,10 +927,11 @@ bool rna_shape_key_control_transaction(Main *bmain,
   key_block->slidermin = minimum;
   key_block->slidermax = maximum;
   if (changed || range_changed) {
-    if (outcome == Outcome::Global) {
-      rna_Key_update_data(bmain, nullptr, ptr);
+    if (early_global && outcome == Outcome::Global) {
+      std::printf("[AUDIT17_EARLY_GLOBAL] local_skipped=1 authority=0\n");
+      std::fflush(stdout);
     }
-    else if (outcome == Outcome::Local) {
+    if (outcome == Outcome::Local || (early_global && outcome == Outcome::Global)) {
       /* A10.5 native experiment: coalesce observed successful Mask publications
        * at the next local scalar transaction, before tagging the Key. Do not
        * clear any synchronization obligation or authorize cache reuse here.
@@ -943,6 +954,11 @@ bool rna_shape_key_control_transaction(Main *bmain,
           std::fflush(stdout);
         }
       }
+    }
+    if (outcome == Outcome::Global) {
+      rna_Key_update_data(bmain, nullptr, ptr);
+    }
+    else if (outcome == Outcome::Local) {
       WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, sculpt_owner);
     }
     /* The canonical Key owns these values, including object-rooted RNA
