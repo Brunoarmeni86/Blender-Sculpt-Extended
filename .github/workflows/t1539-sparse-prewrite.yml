@@ -53,6 +53,8 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/perf02_layer_stage_test.cc -o /tmp/perf02_layer_stage
           /tmp/perf02_layer_stage
           python doc/sculpt_extended/tests/perf02_layer_publish_contract_test.py
+          python -m py_compile doc/sculpt_extended/tests/perf01_layer_native.py doc/sculpt_extended/tests/run_perf01_layer_pilot.py
+          python doc/sculpt_extended/tests/perf01_layer_pilot_test.py
       - name: Existing exact-grid coverage and transaction tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal
