@@ -4764,12 +4764,20 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   if (retain_requested) {
     reason = "no_retained_assets";
     if (before.retained_topology) {
-      owner.reset(new_from_retained_cpu_topology_s02(
-          *before.retained_topology, settings, mesh));
-      reason = "topology_or_factory";
-      if (initialize(owner)) {
-        reused = uses_retained_cpu_assets_perf06(*owner, *before.retained_topology);
-        reason = reused ? "asset_identity" : "asset_identity_mismatch";
+      try {
+        reason = "topology_or_factory";
+        owner.reset(new_from_retained_cpu_topology_s02(
+            *before.retained_topology, settings, mesh));
+        if (initialize(owner)) {
+          reused = uses_retained_cpu_assets_perf06(*owner, *before.retained_topology);
+          reason = reused ? "asset_identity" : "asset_identity_mismatch";
+        }
+      }
+      catch (const std::bad_alloc &) {
+        /* Retention is optional. Release any partially prepared candidate
+         * before attempting the established independent reconstruction. */
+        reused = false;
+        reason = "retained_allocation_failure";
       }
       if (!reused) owner.reset();
     }
@@ -6918,8 +6926,15 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           if (retain_env && std::strcmp(retain_env, "1") == 0 && before->subdiv) {
             /* Ownership conversion affects this disposable reference only.
              * Its numeric and displacement evaluators die before the writer. */
-            canonical_before.retained_topology.reset(
-                bke::subdiv::retain_cpu_topology_s02(*before->subdiv));
+            try {
+              canonical_before.retained_topology.reset(
+                  bke::subdiv::retain_cpu_topology_s02(*before->subdiv));
+            }
+            catch (const std::bad_alloc &) {
+              /* The already captured independent numeric/protection evidence
+               * remains valid when optional topology retention fails. */
+              canonical_before.retained_topology.reset();
+            }
           }
         }
       }

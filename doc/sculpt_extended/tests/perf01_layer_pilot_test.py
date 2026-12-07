@@ -208,6 +208,21 @@ class PilotTests(unittest.TestCase):
             self.assertFalse(report["production_authority"])
 
 
+    def test_retained_allocation_fallback_keeps_position_evidence_separate(self):
+        from run_perf01_layer_pilot import canonical_oracle_evidence
+        log = """PERF01_COMMIT_BEGIN 0
+[PERF06_CANONICAL_INTERIOR_ORACLE] result=EXACT samples=9 bit_changed=0 nonfinite=0 authority=0
+[PERF06_CANONICAL_SEAM_ORACLE] result=EXACT samples=16 bit_changed=0 nonfinite=0 authority=0
+[PERF06_CANONICAL_COVERAGE_ORACLE] result=EXACT samples=100 bit_changed=0 nonfinite=0 changed_inside=7 authority=0
+[PERF06_CANONICAL_CLOSURE_ORACLE] result=EXACT local=16 global=16 authority=0
+[PERF06_CANONICAL_RETAINED_ASSETS] result=FRESH_FALLBACK reason=retained_allocation_failure prepare_ms=0.1 authority=0
+PERF01_COMMIT_END 0
+"""
+        report = canonical_oracle_evidence(log, 1)
+        self.assertEqual(report["result"], "EXACT")
+        self.assertFalse(report["retained_assets_observed"])
+        self.assertFalse(report["production_authority"])
+
     def test_perf06_audit02_independent_gates(self):
         from run_perf01_layer_pilot import canonical_oracle_evidence
         log = """PERF01_COMMIT_BEGIN 0
