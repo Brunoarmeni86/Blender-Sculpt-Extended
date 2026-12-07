@@ -697,9 +697,13 @@ def main():
                    help="Independent regional S04 tiled evaluation candidate")
     p.add_argument("--protected-fixture-perf06", action="store_true",
                    help="L4 Draw: native full/partial Mask and Hide bands plus base Face Sets")
+    p.add_argument("--stable-protected-repair", action="store_true",
+                   help="S03 exact scratch repair on protected GLOBAL/REJECT CHECK only")
     p.add_argument("--stable-fixture-origin", type=Path,
                    help="Reuse a verified neutral LEGACY run fixture; no artist files")
     args = p.parse_args()
+    if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
+        p.error("S03 repair requires protected canonical C02 A/B")
     if args.stable_fixture_origin and args.stable_profile not in ("default", "optimized"):
         p.error("Shared fixture reuse requires DEFAULT or OPTIMIZED stable profile")
     if args.stable_profile and (
@@ -890,6 +894,7 @@ def main():
                     timing_path=args.timing_path,
                     verify_timing_effects=args.verify_timing_effects,
                     protected_fixture_perf06=args.protected_fixture_perf06,
+                    stable_protected_repair=args.stable_protected_repair,
                     regional_native_derivatives_perf06=args.regional_native_derivatives_perf06,
                     regional_tiled_perf06=args.regional_tiled_perf06,
                     production_authority=False)
@@ -945,6 +950,8 @@ def main():
             flags["BSE_PERF06_PROTECTED_FIXTURE"] = "1"
             if phase == "CHECK":
                 flags["BLENDER_MULTIRES_LAYER_F22_GLOBAL_PROTECTION"] = "1"
+                if args.stable_protected_repair and route in ("GLOBAL", "REJECT"):
+                    flags["BLENDER_MULTIRES_LAYER_PROTECTED_REPAIR_STABLE01"] = "1"
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):

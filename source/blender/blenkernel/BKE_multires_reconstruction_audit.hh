@@ -72,6 +72,27 @@ struct Metrics {
   }
 };
 
+/* S03: repair may only restore protected slots that were unchanged before
+ * publication. At every other slot the independently reconstructed original
+ * fallback must remain bit-identical. No tolerance or aggregate cancellation. */
+template<typename A, typename B>
+bool finite_exact(const A &a, const B &b)
+{
+  Metrics m;
+  m.add(a, b);
+  return m.comparable() && m.bit_changed == 0;
+}
+template<typename Value>
+bool protected_repair_slot_valid(const Value &old, const Value &live,
+                                 const Value &baseline, const Value &repaired,
+                                 bool protected_slot)
+{
+  if (protected_slot) {
+    return finite_exact(old, live) && finite_exact(old, repaired);
+  }
+  return finite_exact(baseline, repaired);
+}
+
 /* B3: three exact comparisons of the same protected slot. A transition
  * describes observed state, not permission to preserve or write a payload. */
 enum class ProtectionTransition : uint8_t {

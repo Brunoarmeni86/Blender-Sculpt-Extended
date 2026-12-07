@@ -22,7 +22,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
-        "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS")
+        "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR")
 
 def matrix(suite):
     rows = []
@@ -77,6 +77,10 @@ def matrix(suite):
                              ("--candidate-ab", "--keep-ccg", "--scale-study", "--level", str(level),
                               "--grid", "17", "--layers", "1", "--verify-timing-effects",
                               "--timing-path", path)))
+    if suite == "stable01-repair":
+        control = next(opts for name, opts in matrix("f22") if name == "protected_f22_c02on_11")
+        rows += [("protected_s03_control", control),
+                 ("protected_s03_repair", control + ("--stable-protected-repair",))]
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -313,7 +317,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -398,6 +402,7 @@ def main():
                 row["refresh"]={}
                 row["c02"]={}
                 row["global_protection"]={}
+                row["protected_repair"]={}
                 for route in ("GLOBAL","STAGED","REJECT"):
                     logpath=run/(route+"_CHECK")/"stdout.log"
                     log=logpath.read_text(encoding="utf-8",errors="replace") if logpath.is_file() else ""
@@ -405,6 +410,7 @@ def main():
                     parsed = parse_evidence(log)
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
+                    row["protected_repair"][route]=parsed["STABLE01_S03_REPAIR"]
                 if args.suite in ("f21", "f22", "stable01-all"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")

@@ -318,3 +318,19 @@ candidate counts. No candidate installs to persistent storage. Boundary
 closure and actual writer admission remain separate. A local exact hit is
 not proof of an independent exact reconstruction, and a bounded miss does
 not prove impossibility. A5 native archive still pending.
+
+### AUDIT-S03a exact scratch repair candidate
+A5 F22 established protected old/live exact but old/new divergence in the
+global fallback. S03 restores protected old payloads in isolated scratch
+only after confirming old/live equality, bounded scope and valid descriptors.
+Rebuild original fallback candidate (including actual C02 omissions) and
+repaired candidate independently with the existing ordered stack evaluator.
+Require exact old coordinates at EVERY protected slot and exact baseline
+coordinates at EVERY other slot. Roll back all scratch stores on refusal or
+allocation failure; normal global transaction owns publication. No regional
+authority or tolerance. Max 4096 corrections, 64 MiB numeric estimate.
+Opt-in --stable-protected-repair, separate --suite stable01-repair, protected
+C02 CHECK GLOBAL/REJECT only, no timing activation. Refusal leaves legacy
+behavior (including known protection defect), not a certification; native
+results are required before promotion. No guarantee of other channels or
+lower-level/mixed/procedural scope. Frozen A5 remains unchanged.

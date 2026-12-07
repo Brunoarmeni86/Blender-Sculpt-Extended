@@ -11,6 +11,15 @@ int main()
 {
   const Point zero{0, 0, 0};
   {
+    const Point one{1, 0, 0}, two{2, 0, 0};
+    assert(protected_repair_slot_valid(zero, zero, one, zero, true));
+    assert(!protected_repair_slot_valid(zero, one, one, zero, true));
+    assert(!protected_repair_slot_valid(zero, zero, one, one, true));
+    assert(protected_repair_slot_valid(zero, one, two, two, false));
+    assert(!protected_repair_slot_valid(zero, one, two, one, false));
+    assert(!protected_repair_slot_valid(zero, zero, zero, Point{-0.0f,0,0}, true));
+  }
+  {
     using T = ProtectionTransition;
     assert(protection_transition(false, false, false, true) == T::Unchanged);
     assert(protection_transition(true, true, false, true) == T::BeforePublication);
