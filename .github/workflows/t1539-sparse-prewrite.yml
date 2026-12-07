@@ -7,6 +7,7 @@ on:
       - audit/t1539-d4-batch
       - audit/t1539-recovery-screening
       - stable/stable01
+      - stable/stable01-next
   workflow_dispatch:
 permissions:
   contents: read
@@ -222,3 +223,6 @@ jobs:
           name: STABLE01_FLAGS
           path: /tmp/STABLE01_FLAGS.json
           if-no-files-found: warn
+
+      - name: STABLE01 offline native review self-test
+        run: python doc/sculpt_extended/tests/stable01_review_native.py --self-test

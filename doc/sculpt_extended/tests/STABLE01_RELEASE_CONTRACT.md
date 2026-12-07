@@ -133,3 +133,13 @@ is off. Mixed controls must record that legal route rather than classify it
 as missing execution. Fixed 00/11 controls retain exact expected sequences;
 NO_PENDING can only be removed at the known protected setup boundary.
 This is observation only, not a proof of numerical or lifecycle acceptance.
+
+### Parallel work while A5 native compilation is running
+Freeze stable/stable01 at A5 e5dd279c41d2d2f93c95365754392c7e75179b95; prepare separate
+stable/stable01-next without changing the running checkout or executable.
+Offline review uses relocated cell directories rather than original Windows
+paths. Compare identity, profile, timing completion and effective strokes,
+initial and per-stroke visible/channel hashes before reporting paired ratios.
+Layer payload hashes can differ under C02 and are not silently accepted as
+persistent equivalence. Numeric acceptance remains separate. No runtime
+changes or promotion before native evidence. Review tool runs without bpy.
