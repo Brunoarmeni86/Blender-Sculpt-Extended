@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_snapshot.hh"
+#include "BKE_multires_xperf_normal_borrowed.hh"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -95,6 +96,36 @@ int main()
     current[2*s+2][0]=1;
     positions[0][0]=std::numeric_limits<float>::quiet_NaN();
     assert(!read() && snapshot.bytes()==0);
+  }
+  {
+    constexpr int s=17;
+    V qvalue{1,2,3};
+    std::vector<V> dense(s*s,qvalue), out(s*s);
+    VerifiedBorrowedNormalGrid<V> a,b;
+    HybridReadStats stats;
+    bool retried=false;
+    const auto read=[&](VerifiedBorrowedNormalGrid<V> &c) {
+      return c.read(s,[&](int x,int y){return dense[y*s+x];},
+        [&](int,int){return qvalue;},combine,
+        [&](int x,int y,const V &v){out[y*s+x]=v;},stats,retried);
+    };
+    assert(read(a) && stats.misses==1 && !retried && out==dense);
+    assert(read(b) && stats.misses==1);
+    assert(read(a) && stats.hits==1 && !retried && out==dense);
+    /* Band history can change without invalidating the interior cache. */
+    dense[0][0]=-0.0f;
+    assert(read(a) && stats.hits==1 && !retried && bits(out[0])==bits(dense[0]));
+    /* Geometry producer change invalidates only this candidate on demand. */
+    qvalue={4,5,6};
+    for (int y=2;y<s-2;++y) for (int x=2;x<s-2;++x) dense[y*s+x]=qvalue;
+    assert(read(a) && retried && stats.misses==1 && out==dense);
+    qvalue={1,2,3};
+    for (int y=2;y<s-2;++y) for (int x=2;x<s-2;++x) dense[y*s+x]=qvalue;
+    assert(read(b) && stats.hits==1 && !retried && out==dense);
+    dense[2*s+2][0]=42;
+    assert(!read(b) && retried && b.bytes()==0);
+    dense[0][0]=std::numeric_limits<float>::quiet_NaN();
+    assert(!read(a) && a.bytes()==0);
   }
   std::cout << "PASS detached dense release, independent exact replay, cache hit, scope, budget, retirement\n";
 }

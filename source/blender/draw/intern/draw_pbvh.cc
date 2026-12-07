@@ -46,6 +46,7 @@
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_xperf_normal_provider.hh"
 #include "BKE_multires_xperf_normal_snapshot.hh"
+#include "BKE_multires_xperf_normal_borrowed.hh"
 #include <mutex>
 #include "BLI_math_vector.h"
 #include <new>
@@ -131,10 +132,24 @@ static bool multires_geometry_buffer_v01_enabled()
 struct XperfDrawNormalSnapshots {
   std::mutex mutex;
   std::array<bke::xperf::VerifiedHybridSnapshot<float3>, 8> slots;
-  void clear()
+  struct BorrowedSlot {
+    int grid = -1;
+    bke::xperf::VerifiedBorrowedNormalGrid<float3> candidate;
+  };
+  std::array<BorrowedSlot, 8> borrowed;
+  void clear(bool topology = false)
   {
     std::lock_guard lock(mutex);
     for (auto &slot : slots) slot.reset();
+    /* The borrowed candidates are untrusted after position tags; complete
+     * per-read validation catches stale normals and retains other grids.
+     * Topology changes discard all layout candidates. */
+    if (topology) {
+      for (auto &slot : borrowed) {
+        slot.candidate.reset();
+        slot.grid = -1;
+      }
+    }
   }
 };
 
@@ -337,7 +352,12 @@ void DrawCacheImpl::tag_topology_changed(const IndexMask &node_mask)
 {
   this->tag_compact_mesh_layout(node_mask);
   const char *hybrid_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
-  if (hybrid_env && std::strcmp(hybrid_env, "1") == 0) xperf_normal_snapshots_.clear();
+  const char *borrowed_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
+  if ((hybrid_env && std::strcmp(hybrid_env, "1") == 0) ||
+      (borrowed_env && std::strcmp(borrowed_env, "1") == 0))
+  {
+    xperf_normal_snapshots_.clear(true);
+  }
   /** Currently the only times where topology changes are for BMesh dynamic topology, where tagging
    * a visibility update deletes all the GPU data anyway. */
   this->tag_visibility_changed(node_mask);
@@ -562,8 +582,10 @@ static int xperf_normal_draw_quota()
 {
   const char *env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY");
   const char *hybrid = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
+  const char *borrowed = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
   return (env && std::strcmp(env, "1") == 0) ||
-         (hybrid && std::strcmp(hybrid, "1") == 0) ? 8 : 0;
+         (hybrid && std::strcmp(hybrid, "1") == 0) ||
+         (borrowed && std::strcmp(borrowed, "1") == 0) ? 8 : 0;
 }
 
 static Span<float3> xperf_normal_grid_for_draw(
@@ -607,6 +629,32 @@ static Span<float3> xperf_normal_grid_for_draw(
     mul_v3_fl(n, 0.25f);
     return n;
   };
+  const char *borrowed = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
+  if (borrowed && std::strcmp(borrowed, "1") == 0) {
+    std::lock_guard lock(snapshots.mutex);
+    auto &entry = snapshots.borrowed[size_t(grid) % snapshots.borrowed.size()];
+    if (entry.grid != grid) {
+      entry.candidate.reset();
+      entry.grid = grid;
+    }
+    bke::xperf::HybridReadStats stats;
+    bool retried = false;
+    const bool exact = entry.candidate.read(
+        side, [&](int x,int y) { return dense[index(x,y)]; }, quad, combine,
+        [&](int x,int y,const float3 &v) { scratch[index(x,y)] = v; }, stats, retried);
+    std::printf("[PERF06_F20_DRAW_BORROWED] result=%s grid=%d retried=%d hits=%llu "
+                "misses=%llu samples=%llu bytes=%llu position_copy_bytes=0 authority=0\n",
+                exact ? "EXACT_ALTERNATE" : "FALLBACK", grid, int(retried),
+                static_cast<unsigned long long>(stats.hits),
+                static_cast<unsigned long long>(stats.misses),
+                static_cast<unsigned long long>(stats.band + stats.interior),
+                static_cast<unsigned long long>(entry.candidate.bytes()));
+    if (!exact) {
+      scratch.reset();
+      return dense;
+    }
+    return Span<float3>(scratch.get(), ccg.grid_area);
+  }
   const char *hybrid = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
   if (hybrid && std::strcmp(hybrid, "1") == 0) {
     std::lock_guard lock(snapshots.mutex);

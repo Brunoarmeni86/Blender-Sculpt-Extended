@@ -9942,7 +9942,12 @@ void gather_grids_normals(const SubdivCCG &subdiv_ccg,
                           const MutableSpan<float3> normals)
 {
   PRF_scope(ProfileCategory::Editor);
-  gather_data_grids(subdiv_ccg, subdiv_ccg.normals.as_span(), grids, normals);
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  BLI_assert(grids.size() * key.grid_area == normals.size());
+  for (const int i : grids.index_range()) {
+    normals.slice(bke::ccg::grid_range(key, i)).copy_from(
+        subdiv_ccg.normal_grid_for_read(grids[i]));
+  }
 }
 
 void gather_bmesh_normals(const Set<BMVert *, 0> &verts, const MutableSpan<float3> normals)
@@ -10524,11 +10529,10 @@ void calc_front_face(const float3 &view_normal,
 {
   PRF_scope(ProfileCategory::Editor);
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
-  const Span<float3> normals = subdiv_ccg.normals;
   BLI_assert(grids.size() * key.grid_area == factors.size());
 
   for (const int i : grids.index_range()) {
-    const Span<float3> grid_normals = normals.slice(bke::ccg::grid_range(key, grids[i]));
+    const Span<float3> grid_normals = subdiv_ccg.normal_grid_for_read(grids[i]);
     MutableSpan<float> grid_factors = factors.slice(bke::ccg::grid_range(key, i));
     for (const int offset : grid_factors.index_range()) {
       const float dot = math::dot(view_normal, grid_normals[offset]);

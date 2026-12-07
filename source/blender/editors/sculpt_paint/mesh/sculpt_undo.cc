@@ -4407,8 +4407,7 @@ static void store_positions_grids(const SubdivCCG &subdiv_ccg, Node &unode)
   PRF_scope(ProfileCategory::Editor);
   gather_data_grids(
       subdiv_ccg, subdiv_ccg.positions.as_span(), unode.grids, unode.position.as_mutable_span());
-  gather_data_grids(
-      subdiv_ccg, subdiv_ccg.normals.as_span(), unode.grids, unode.normal.as_mutable_span());
+  gather_grids_normals(subdiv_ccg, unode.grids, unode.normal.as_mutable_span());
 }
 
 static void store_vert_visibility_mesh(const Mesh &mesh, const bke::pbvh::Node &node, Node &unode)

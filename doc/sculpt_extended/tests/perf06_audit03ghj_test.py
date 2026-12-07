@@ -375,10 +375,23 @@ class Audit(unittest.TestCase):
         self.assertIn("std::lock_guard lock(snapshots.mutex)", provider)
         self.assertIn("xperf_normal_snapshots_.clear()", src)
         self.assertIn("XperfDrawNormalSnapshots xperf_normal_snapshots_", src)
+        self.assertIn("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY", src)
+        self.assertIn("entry.candidate.read(", provider)
+        self.assertIn("position_copy_bytes=0", provider)
+        self.assertIn("xperf_normal_snapshots_.clear(true)", src)
         self.assertNotIn("ccg.normals.as_span().slice", src)
         self.assertNotIn("const Span<float3> normals = subdiv_ccg.normals;", src)
         self.assertIn("normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0])", src)
         self.assertIn("Quad duplication is a storage layout, not a flat-shading request.", src)
+
+    def test_f20_regional_sculpt_normal_facade(self):
+        root = ROOT / "source/blender/editors/sculpt_paint/mesh"
+        sculpt = (root / "sculpt.cc").read_text()
+        undo = (root / "sculpt_undo.cc").read_text()
+        automask = (root / "sculpt_automasking.cc").read_text()
+        self.assertIn("subdiv_ccg.normal_grid_for_read(grids[i])", sculpt)
+        self.assertIn("gather_grids_normals(subdiv_ccg, unode.grids, unode.normal.as_mutable_span());", undo)
+        self.assertIn("subdiv_ccg.normal_grid_for_read(grids[i])[offset]", automask)
 
     def test_f20_hybrid_release_is_terminal_and_detached(self):
         src = MULTIRES.read_text()

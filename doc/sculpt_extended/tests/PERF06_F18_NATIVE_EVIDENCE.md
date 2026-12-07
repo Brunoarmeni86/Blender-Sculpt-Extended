@@ -236,3 +236,31 @@ are extra overhead. Standalone test covers actual tile cache hit, changed
 positions, changed normal band and interior, nonfinite refusal and reset.
 Native interactive Draw and real producer revisions still pending. No live
 dense release, no change to Undo/Cloth/Anchor or master. No native build.
+
+## F20-B1b/B2a/B3a/C2 — single cumulative block, verified borrowed reads
+
+F20-A2/B1a CI 47862578585 passed. New separate opt-in
+BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY=1 uses a bounded speculative tile
+cache with no retained position copies or borrowed pointers. It reads current
+positions only during the existing Draw read interval; history-sensitive
+band values are read directly from the dense source. Every cached/rebuilt
+interior sample must match current dense finite bits, including signed zero.
+Stale hit retires this grid candidate and retries once using current positions;
+failed rebuild refuses and discards scratch. Other candidate slots survive.
+Position tags no longer clear the borrowed candidates, topology tags clear
+all. No claimed source revision or native read lease. Existing immutable
+snapshot and F19 modes remain available for A/B; borrowed mode takes priority
+if multiple flags are set. No dense retirement on live CCG; full comparison
+still costs O(grid area). This removes retained coordinate copies only from
+this new mode, not the existing immutable mode. Tests cover hits, band-only
+changes, stale interior replay, independent candidate survival, nonfinite
+and mismatching rebuild. All source access is caller-scoped.
+
+C2 migrates gather_grids_normals, grid front-face factors, regional normal
+selection in automasking and Undo capture to the existing dense read facade.
+Undo still owns its historical normals; no recomputation of historical data.
+Anchor Surface pointer identity and Cloth/global span consumers are not changed.
+Native revisions, actual exclusive/read lease and producer closure are not
+established by these changes. Live dense release remains blocked until all
+consumers/writers are migrated and native parity passes. No native build;
+no performance claim. Existing detached release experiment remains opt-in.
