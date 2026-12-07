@@ -218,6 +218,25 @@ class Audit(unittest.TestCase):
         self.assertIn("dirty_face_indices, system_threads, scratch_fit", block)
         self.assertNotIn("std::atoi(batch_env)", block)
 
+    def test_f15_regional_tiles_reuse_s04_before_writes_and_keep_numeric_control(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        block = src.split("static bool subdiv_ccg_eval_tiled_batch_s04(", 1)[1].split(
+            "static bool subdiv_ccg_eval_full_batch_v01(", 1)[0]
+        tokens = ("region->foreach_index", "append_tile_span(", "scratch.reinitialize(lanes)",
+                  "catch (const std::bad_alloc &)", "threading::parallel_for(",
+                  "tile_span_at(", "subdiv_ccg_eval_prepared_batch(")
+        offsets = [block.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("return reject(", block.split("threading::parallel_for(", 1)[1])
+        self.assertIn("profile, preserve_native_derivatives, update_masks", block)
+        local = src.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1].split(
+            "static void subdiv_ccg_allocate_adjacent_edges", 1)[0]
+        self.assertIn("&face_mask, native_derivatives", local)
+        self.assertIn("!tiled_done && can_batch_displaced", local)
+        self.assertIn("collect_batch_profile ? &batch_profile : nullptr, native_derivatives, update_masks", local)
+        self.assertIn("BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06", local)
+        self.assertIn("BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06", local)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

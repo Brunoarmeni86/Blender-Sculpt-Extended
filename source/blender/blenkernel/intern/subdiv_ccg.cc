@@ -1018,30 +1018,40 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
                                            const Span<int> face_ptex_offset,
                                            SubdivCCGMaskEvaluator *mask_evaluator,
                                            const bool update_masks,
-                                           LimitBuildS08 *limit_build)
+                                           LimitBuildS08 *limit_build,
+                                           const IndexMask *region = nullptr,
+                                           const bool preserve_native_derivatives = true)
 {
-  const auto reject = [](const char *reason) {
-    std::printf("[SUBDIV_S04_TILED_BATCH] mode=FALLBACK reason=%s\n", reason);
+  const auto reject = [&](const char *reason) {
+    std::printf("[SUBDIV_S04_TILED_BATCH] mode=FALLBACK reason=%s scope=%s\n",
+                reason, region ? "REGIONAL" : "FULL");
     return false;
   };
   const int64_t total = ccg.positions.size();
   if (total <= 0 || total > std::numeric_limits<int>::max() ||
-      ccg.grid_to_face_map.size() != ccg.grids_num) {
+      ccg.grid_to_face_map.size() != ccg.grids_num || ccg.grid_size < 2 ||
+      int64_t(ccg.grid_size) * ccg.grid_size != ccg.grid_area ||
+      total != int64_t(ccg.grids_num) * ccg.grid_area ||
+      face_ptex_offset.size() != ccg.faces.size() + 1) {
     return reject("INDEX_RANGE");
   }
-  /* Validate the mapping before any destination write. Each flattened
-   * interval then owns distinct destination samples, even inside a face. */
-  for (const int face_i : ccg.faces.index_range()) {
+  /* Validate only the selected layout for a regional operation, not
+   * the whole CCG. Full construction retains the full validation. */
+  const auto valid_face = [&](const int face_i) {
+    if (!ccg.faces.index_range().contains(face_i)) {
+      return false;
+    }
     const IndexRange face = ccg.faces[face_i];
     if (face.is_empty() || face.start() < 0 || face.one_after_last() > ccg.grids_num ||
         int64_t(face_ptex_offset[face_i + 1]) - face_ptex_offset[face_i] !=
             (face.size() == 4 ? 1 : face.size()) || face_ptex_offset[face_i] < 0) {
-      return reject("FACE_LAYOUT");
+      return false;
     }
     for (const int grid : face) {
-      if (ccg.grid_to_face_map[grid] != face_i) { return reject("GRID_FACE_MAP"); }
+      if (ccg.grid_to_face_map[grid] != face_i) { return false; }
     }
-  }
+    return true;
+  };
   constexpr int64_t total_budget = 16 * 1024 * 1024;
   constexpr int64_t worker_budget = 1024 * 1024;
   /* Tiled destination indices are contiguous; only the face-batch path
@@ -1052,16 +1062,54 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   const int64_t budget = std::min(worker_budget, total_budget / threads);
   const int tile_points = int(std::min(total, budget / bytes_per_point));
   if (tile_points <= 0) { return reject("SCRATCH_LIMIT"); }
-  const int64_t chunks = (total + tile_points - 1) / tile_points;
-  const int lanes = int(std::min<int64_t>(threads, chunks));
-  /* Allocate fixed-capacity scratch before the first write. The last short
-   * chunk uses only the leading count; no resize or extra TLS allocation. */
-  Array<SubdivCCGFaceBatchScratch> scratch(lanes);
-  for (SubdivCCGFaceBatchScratch &local : scratch) {
-    local.patch_coords.reinitialize(tile_points);
-    local.positions.reinitialize(tile_points);
-    local.dPdu.reinitialize(tile_points);
-    local.dPdv.reinitialize(tile_points);
+  std::vector<bke::subdiv_ccg_t11::TileSpan> spans;
+  int64_t selected_points = total;
+  int64_t chunks = (total + tile_points - 1) / tile_points;
+  int lanes = 0;
+  Array<SubdivCCGFaceBatchScratch> scratch;
+  /* All potentially refusing range validation and explicit scratch
+   * allocations precede any destination write. Never retry after a worker
+   * has started publishing samples. */
+  try {
+    if (region) {
+      bool valid = true;
+      selected_points = 0;
+      region->foreach_index([&](const int face_i) {
+        if (!valid || !valid_face(face_i)) {
+          valid = false;
+          return;
+        }
+        const IndexRange face = ccg.faces[face_i];
+        const int64_t start = face.start() * int64_t(ccg.grid_area);
+        const int64_t count = face.size() * int64_t(ccg.grid_area);
+        valid = bke::subdiv_ccg_t11::append_tile_span(spans, start, count, total, tile_points);
+        if (valid) {
+          selected_points += count;
+        }
+      });
+      if (!valid || spans.empty()) {
+        return reject("REGIONAL_LAYOUT");
+      }
+      chunks = spans.back().end_chunk;
+    }
+    else {
+      for (const int face_i : ccg.faces.index_range()) {
+        if (!valid_face(face_i)) {
+          return reject("FACE_LAYOUT");
+        }
+      }
+    }
+    lanes = int(std::min<int64_t>(threads, chunks));
+    scratch.reinitialize(lanes);
+    for (SubdivCCGFaceBatchScratch &local : scratch) {
+      local.patch_coords.reinitialize(tile_points);
+      local.positions.reinitialize(tile_points);
+      local.dPdu.reinitialize(tile_points);
+      local.dPdv.reinitialize(tile_points);
+    }
+  }
+  catch (const std::bad_alloc &) {
+    return reject("SCRATCH_ALLOCATION");
   }
   const int side = ccg.grid_size;
   const int area = ccg.grid_area;
@@ -1073,8 +1121,15 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
     for (const int lane : lane_range) {
       SubdivCCGFaceBatchScratch &local = scratch[lane];
       for (int64_t chunk = lane; chunk < chunks; chunk += lanes) {
-        const int64_t start = chunk * tile_points;
-        const int count = int(std::min<int64_t>(tile_points, total - start));
+        int64_t start = chunk * tile_points;
+        int count = int(std::min<int64_t>(tile_points, total - start));
+        if (region) {
+          /* The preflight built an ordered, disjoint, complete chunk plan.
+           * Every chunk index below chunks has exactly one valid span. */
+          const bool mapped = bke::subdiv_ccg_t11::tile_span_at(spans, chunk, tile_points, start, count);
+          BLI_assert(mapped);
+          UNUSED_VARS(mapped);
+        }
         const double coord_start = profile ? BLI_time_now_seconds() : 0.0;
         int batch_i = 0;
         while (batch_i < count) {
@@ -1110,7 +1165,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
           subdiv_ccg_profile_add_ns(profile->coord_ns, BLI_time_now_seconds() - coord_start);
         }
         subdiv_ccg_eval_prepared_batch(subdiv, ccg, mask_evaluator, local, count,
-                                       profile, true, update_masks, int(start), limit_build);
+                                       profile, preserve_native_derivatives, update_masks,
+                                       int(start), limit_build);
       }
     }
   });
@@ -1123,9 +1179,10 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
         double(profile->mask_ns.load()) / 1e6);
   }
   std::printf("[SUBDIV_S04_TILED_BATCH] mode=TILED points=%lld chunks=%lld lanes=%d "
-              "tile_points=%d scratch_bytes=%lld\n",
-              static_cast<long long>(total), static_cast<long long>(chunks), lanes, tile_points,
-              static_cast<long long>(int64_t(lanes) * tile_points * bytes_per_point));
+              "tile_points=%d scratch_bytes=%lld scope=%s native_derivatives=%d\n",
+              static_cast<long long>(selected_points), static_cast<long long>(chunks), lanes, tile_points,
+              static_cast<long long>(int64_t(lanes) * tile_points * bytes_per_point),
+              region ? "REGIONAL" : "FULL", int(preserve_native_derivatives));
   return true;
 }
 
@@ -1438,12 +1495,27 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
                 "oversized_single_face=%d\n",
                 forced_batch, batch_faces, scratch_fit, int(scratch_fit == 0));
   }
+  /* Independent opt-in controls for numeric correction and S04 regional
+   * tiling. Keep prior local FP policy as the A/B control until native proof. */
+  const char *derivative_env = std::getenv("BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06");
+  const bool native_derivatives = derivative_env && std::strcmp(derivative_env, "1") == 0;
+  const char *tile_env = std::getenv("BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06");
+  const bool tile_requested = tile_env && std::strcmp(tile_env, "1") == 0;
+  const double profile_eval_start = BLI_time_now_seconds();
+  const bool tiled_done = can_batch_displaced && tile_requested &&
+      subdiv_ccg_eval_tiled_batch_s04(subdiv_ccg, subdiv, face_ptex_offset,
+                                      mask_evaluator, update_masks, nullptr,
+                                      &face_mask, native_derivatives);
+  if (shape_key_trace && can_batch_displaced) {
+    std::printf("[PERF06_REGIONAL_EVAL] route=%s native_derivatives=%d requested_tiles=%d\n",
+                tiled_done ? "TILED" : "FACE_BATCH", int(native_derivatives), int(tile_requested));
+  }
   int max_auto_batch = 1;
   ShapeKeyBatchTuneState *tune_state = nullptr;
   bool tune_warmup = false;
   bool tune_trial = false;
 
-  if (can_batch_displaced && forced_batch == 0 && !dirty_face_indices.is_empty()) {
+  if (!tiled_done && can_batch_displaced && forced_batch == 0 && !dirty_face_indices.is_empty()) {
     max_auto_batch = shape_key_batch_memory_cap(
         dirty_face_indices, system_threads, scratch_fit);
     const int face_bucket = shape_key_batch_face_bucket(int(dirty_face_indices.size()));
@@ -1470,8 +1542,11 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
       shape_key_trace &&
       (forced_batch > 0 || (tune_state != nullptr && tune_state->complete));
 
-  const double profile_eval_start = BLI_time_now_seconds();
-  if (can_batch_displaced) {
+  if (tiled_done) {
+    /* S04 has already evaluated the selected samples. Shared stitching and
+     * normals below remain the sole post-evaluation stages. */
+  }
+  else if (can_batch_displaced) {
     const int chunks_num = int(
         (int64_t(dirty_face_indices.size()) + batch_faces - 1) / batch_faces);
 
@@ -1490,7 +1565,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
                 mask_evaluator,
                 dirty_face_indices.as_span().slice(start, size),
                 face_batch_scratch.local(),
-                collect_batch_profile ? &batch_profile : nullptr, false, update_masks);
+                collect_batch_profile ? &batch_profile : nullptr, native_derivatives, update_masks);
           }
         });
   }
@@ -1550,7 +1625,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     }
   }
 
-  if (shape_key_trace && can_batch_displaced) {
+  if (shape_key_trace && can_batch_displaced && !tiled_done) {
     if (collect_batch_profile) {
       const double ns_to_ms = 1.0e-6;
       std::printf(

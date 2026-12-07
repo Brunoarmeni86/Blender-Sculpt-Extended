@@ -610,9 +610,17 @@ def main():
                    help="Read-only live evaluator A/B with native lifetime and mutation probes")
     p.add_argument("--retained-assets-perf06", action="store_true",
                    help="Reuse detached pre-commit S02 topology/assets in candidate CHECK only")
+    p.add_argument("--regional-native-derivatives-perf06", action="store_true",
+                   help="Independent local native derivative repair candidate")
+    p.add_argument("--regional-tiled-perf06", action="store_true",
+                   help="Independent regional S04 tiled evaluation candidate")
     p.add_argument("--protected-fixture-perf06", action="store_true",
                    help="L4 Draw: native full/partial Mask and Hide bands plus base Face Sets")
     args = p.parse_args()
+    if (args.regional_native_derivatives_perf06 or args.regional_tiled_perf06) and not (
+            args.lifecycle and args.reconstruction and args.candidate_ab and
+            not args.strength_direct_control):
+        p.error("Regional S04/derivative A/B requires reconstructed Strength lifecycle")
     if args.protected_fixture_perf06 and not (
             args.canonical_oracle_perf06 and args.level == 4 and args.grid == 17 and
             args.brush == "Draw" and args.layers == 3 and not args.base_sparse):
@@ -736,6 +744,9 @@ def main():
         p.error("Candidate A/B requires PERF02-A1 native binary or descendant")
     head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
                                    text=True).strip()
+    if (args.regional_native_derivatives_perf06 or args.regional_tiled_perf06) and (
+            args.binary_commit != head):
+        p.error("Regional candidate requires exact source HEAD binary")
     out = args.root.resolve() / time.strftime("PERF01_LAYER_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     fixture = out / ("factory_base.blend" if args.base_sparse else "factory_layer.blend")
@@ -764,6 +775,8 @@ def main():
                     retained_assets_perf06=args.retained_assets_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
                     protected_fixture_perf06=args.protected_fixture_perf06,
+                    regional_native_derivatives_perf06=args.regional_native_derivatives_perf06,
+                    regional_tiled_perf06=args.regional_tiled_perf06,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -806,6 +819,13 @@ def main():
         if args.strength_reconstruct or args.strength_direct_control:
             flags["BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04"] = (
                 "1" if args.strength_reconstruct else "0")
+        if args.regional_native_derivatives_perf06 or args.regional_tiled_perf06:
+            flags.update(
+                BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06=(
+                    "1" if args.regional_native_derivatives_perf06 else "0"),
+                BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06=(
+                    "1" if args.regional_tiled_perf06 else "0"),
+                BLENDER_SHAPEKEY_LOCAL_TRACE="1" if phase == "CHECK" else "0")
         if args.protected_fixture_perf06:
             flags["BSE_PERF06_PROTECTED_FIXTURE"] = "1"
         if args.brush == "Smooth":

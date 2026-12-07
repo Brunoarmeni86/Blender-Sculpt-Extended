@@ -78,5 +78,42 @@ int main()
       assert(fit == std::min<int64_t>(32, budget / (4LL * area * 52)));
     }
   }
+  using blender::bke::subdiv_ccg_t11::TileSpan;
+  using blender::bke::subdiv_ccg_t11::append_tile_span;
+  using blender::bke::subdiv_ccg_t11::tile_span_at;
+  for (const int tile : {1, 3, 8, 17, 100}) {
+    std::vector<TileSpan> spans;
+    assert(append_tile_span(spans, 2, 5, 100, tile));
+    assert(append_tile_span(spans, 7, 9, 100, tile));
+    assert(append_tile_span(spans, 24, 21, 100, tile));
+    assert(append_tile_span(spans, 99, 1, 100, tile));
+    assert(spans.size() == 3);
+    assert(!append_tile_span(spans, 99, 1, 100, tile));
+    assert(!append_tile_span(spans, 100, 1, 100, tile));
+    assert(!append_tile_span(spans, -1, 1, 100, tile));
+    int seen[100] = {};
+    for (int64_t chunk = 0; chunk < spans.back().end_chunk; ++chunk) {
+      int64_t start = -1;
+      int count = 0;
+      assert(tile_span_at(spans, chunk, tile, start, count));
+      assert(count > 0 && count <= tile && start >= 0 && start + count <= 100);
+      for (int64_t i = start; i < start + count; ++i) {
+        ++seen[i];
+      }
+    }
+    for (int i = 0; i < 100; ++i) {
+      assert(seen[i] == int((i >= 2 && i < 16) || (i >= 24 && i < 45) || i == 99));
+    }
+    int64_t start = 0;
+    int count = 0;
+    assert(!tile_span_at(spans, spans.back().end_chunk, tile, start, count));
+  }
+  std::vector<TileSpan> huge;
+  assert(append_tile_span(huge, 0, max, max, 1));
+  assert(huge.back().end_chunk == max);
+  int64_t last = 0;
+  int count = 0;
+  assert(tile_span_at(huge, max - 1, 1, last, count));
+  assert(last == max - 1 && count == 1);
   std::puts("SUBDIV_CCG_LAYOUT_S300_PASS");
 }

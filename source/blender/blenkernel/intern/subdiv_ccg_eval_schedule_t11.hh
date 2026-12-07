@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace blender::bke::subdiv_ccg_t11 {
 
@@ -61,6 +62,60 @@ inline constexpr int forced_face_batch(const char *text)
     value = std::min(32, value * 10 + (*text - '0'));
   }
   return value;
+}
+
+/* Compact, ordered sample ranges for the existing S04 tiled evaluator.
+ * Keep gaps untouched; adjacent ranges merge. All coordinates fit the
+ * existing signed CCG sample domain, checked by the caller. */
+struct TileSpan {
+  int64_t start = 0, count = 0, end_chunk = 0;
+};
+
+inline bool append_tile_span(std::vector<TileSpan> &spans,
+                             const int64_t start,
+                             const int64_t count,
+                             const int64_t extent,
+                             const int tile_points)
+{
+  if (start < 0 || count <= 0 || extent <= 0 || start >= extent ||
+      count > extent - start || tile_points <= 0) {
+    return false;
+  }
+  if (!spans.empty()) {
+    TileSpan &last = spans.back();
+    const int64_t end = last.start + last.count;
+    if (start < end) {
+      return false;
+    }
+    if (start == end) {
+      const int64_t previous = spans.size() == 1 ? 0 : spans[spans.size() - 2].end_chunk;
+      last.count += count;
+      last.end_chunk = previous + 1 + (last.count - 1) / tile_points;
+      return true;
+    }
+  }
+  const int64_t previous = spans.empty() ? 0 : spans.back().end_chunk;
+  spans.push_back({start, count, previous + 1 + (count - 1) / tile_points});
+  return true;
+}
+
+inline bool tile_span_at(const std::vector<TileSpan> &spans,
+                         const int64_t chunk,
+                         const int tile_points,
+                         int64_t &start,
+                         int &count)
+{
+  if (chunk < 0 || tile_points <= 0 || spans.empty() || chunk >= spans.back().end_chunk) {
+    return false;
+  }
+  const auto it = std::upper_bound(
+      spans.begin(), spans.end(), chunk,
+      [](int64_t index, const TileSpan &span) { return index < span.end_chunk; });
+  const int64_t previous = it == spans.begin() ? 0 : (it - 1)->end_chunk;
+  const int64_t offset = (chunk - previous) * tile_points;
+  start = it->start + offset;
+  count = int(std::min<int64_t>(tile_points, it->count - offset));
+  return count > 0;
 }
 
 static_assert(scalar_face_grain(1536,6144,4225,16)==7);
