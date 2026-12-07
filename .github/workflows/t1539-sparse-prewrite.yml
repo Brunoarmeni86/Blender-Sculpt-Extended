@@ -6,6 +6,7 @@ on:
       - audit/t1539-d3-fix01-smooth
       - audit/t1539-d4-batch
       - audit/t1539-recovery-screening
+      - stable/stable01
   workflow_dispatch:
 permissions:
   contents: read

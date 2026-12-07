@@ -85,3 +85,8 @@ and allocation size checks for old and candidate grids. On refusal retain
 legacy transaction semantics, report incomplete evidence. Add positive and
 negative synthetic completeness tests; a mismatch/fallback may be complete
 evidence but never numerical acceptance. No native solver or defaults changed.
+
+### CI branch coverage
+STABLE01 uses the existing T1539 sparse prewrite shadow checks workflow;
+only the push branch selector is extended. Passing standalone CI is a
+prebuild gate, not a native release certificate.
