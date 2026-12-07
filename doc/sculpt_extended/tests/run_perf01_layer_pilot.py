@@ -367,7 +367,8 @@ def canonical_oracle_evidence(log, repeat):
                 normal_queue_fully_covered=(repeat > 0 and all(
                     v.get("normal_queue_fully_covered") is True for v in rows)),
                 retained_assets_observed=(result == "EXACT" and all(
-                    (v.get("retained_assets") or {}).get("result") == "REUSED"
+                    (v.get("retained_assets") or {}).get("result") == "REUSED" and
+                    (v.get("retained_assets") or {}).get("reason") == "asset_identity"
                     for v in rows)),
                 live_evaluator_exact_observed=(result == "EXACT" and all(
                     v.get("live_evaluator_exact_observed") is True for v in rows)),
@@ -546,6 +547,14 @@ def main():
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "66d71f97202bf4d48e7187915bf942987e256b3f", args.binary_commit]).returncode != 0:
         p.error("PERF06 coverage requires B01-A native binary or descendant")
+    for enabled, minimum, label in (
+        (args.live_compare_perf06, "d3460a0cf690baf5163706fa9a9572a1c9191388", "D02 live comparison"),
+        (args.retained_assets_perf06, "3b66f45e821bfc5a076cc2bd3d47657940614ff0", "D03 retained assets"),
+    ):
+        if enabled and subprocess.run(
+                ["git", "-C", str(source), "merge-base", "--is-ancestor",
+                 minimum, args.binary_commit]).returncode != 0:
+            p.error(label + " requires its native binary or descendant")
     if args.shared_raw_perf06 and subprocess.run(
         ["git", "-C", str(source), "merge-base", "--is-ancestor",
          "70da82137e693c18128357c931ed5f06d1682e5e", args.binary_commit]).returncode != 0:
