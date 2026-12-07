@@ -393,6 +393,24 @@ class Audit(unittest.TestCase):
         self.assertIn("gather_grids_normals(subdiv_ccg, unode.grids, unode.normal.as_mutable_span());", undo)
         self.assertIn("subdiv_ccg.normal_grid_for_read(grids[i])[offset]", automask)
 
+    def test_f20_anchor_cloth_and_producer_observation(self):
+        root = ROOT / "source/blender/editors/sculpt_paint/mesh"
+        sculpt = (root / "sculpt.cc").read_text()
+        cloth = (root / "sculpt_cloth.cc").read_text()
+        anchor = sculpt.split("static bool anchor_v5_build(", 1)[1].split(
+            "static void do_brush_action(", 1)[0]
+        self.assertNotIn("ccg.normals.as_span()", anchor)
+        self.assertIn("ccg.normal_sample_for_read(", anchor)
+        self.assertIn("ccg.normal_storage_identity_for_read()", anchor)
+        self.assertIn("subdiv_ccg.normal_grid_for_read(grid)", cloth)
+        self.assertNotIn("normals.copy_from(subdiv_ccg.normals)", cloth)
+        source = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        for route in ("FULL_EVAL", "REGIONAL_EVAL", "RAW_GRID_NORMALS", "FULL_STITCH",
+                      "EDGE_CORNER_STITCH", "REGIONAL_STITCH", "REUSED_ADJACENCY_STITCH"):
+            self.assertIn('xperf_normal_producer_observe(subdiv_ccg, "' + route + '"', source)
+        self.assertIn("authority=0", source.split("static void xperf_normal_producer_observe(", 1)[1].split(
+            "Various forward declarations", 1)[0])
+
     def test_f20_hybrid_release_is_terminal_and_detached(self):
         src = MULTIRES.read_text()
         block = src.split("static void multires_perf06_detached_hybrid_normals(", 1)[1].split(

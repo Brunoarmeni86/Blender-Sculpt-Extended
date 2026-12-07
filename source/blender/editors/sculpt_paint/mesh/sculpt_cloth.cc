@@ -1833,7 +1833,14 @@ static void copy_normals_to_array(const Depsgraph &depsgraph,
       break;
     case bke::pbvh::Type::Grids: {
       const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
-      normals.copy_from(subdiv_ccg.normals);
+      /* Preserve the original full simulation snapshot, but do not expose
+       * the CCG backing array to Cloth. */
+      const int area = subdiv_ccg.grid_area;
+      BLI_assert(normals.size() == subdiv_ccg.normal_count_for_read());
+      for (int grid = 0; grid < subdiv_ccg.grids_num; ++grid) {
+        normals.slice(int64_t(grid) * area, area).copy_from(
+            subdiv_ccg.normal_grid_for_read(grid));
+      }
       break;
     }
     case bke::pbvh::Type::BMesh:

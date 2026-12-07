@@ -271,7 +271,8 @@ struct AnchorSurfacePathCache {
   int preferred_stride = 0, seed_count = 1, source_grid = -1;
   float source_u = 0.0f, source_v = 0.0f, source_error = 0.0f;
   std::array<int, 4> root_controls = {-1, -1, -1, -1};
-  const float3 *position_buffer = nullptr, *normal_buffer = nullptr;
+  const float3 *position_buffer = nullptr;
+  const void *normal_buffer = nullptr; /* Legacy storage witness, not a content revision. */
   int64_t position_count = 0, normal_count = 0;
   int blocks_per_row = 0, stride_shift = 0, last_control = 0;
   float inverse_stride = 1.0f;
@@ -4513,9 +4514,11 @@ static bool anchor_v52_point(const SubdivCCG &ccg, const CCGKey &key,
   if (du) { *du = (1.0f-ty)*(p10-p00) + ty*(p11-p01); }
   if (dv) { *dv = (1.0f-tx)*(p01-p00) + tx*(p11-p10); }
   if (normal) {
-    const auto n = ccg.normals.as_span();
-    *normal = (1.0f-ty)*((1.0f-tx)*n[i] + tx*n[i+1]) +
-               ty*((1.0f-tx)*n[i+key.grid_size] + tx*n[i+key.grid_size+1]);
+    if (ccg.normal_count_for_read() != p.size()) return false;
+    const auto n = ccg.normal_grid_for_read(grid);
+    const int local = y * key.grid_size + x;
+    *normal = (1.0f-ty)*((1.0f-tx)*n[local] + tx*n[local+1]) +
+               ty*((1.0f-tx)*n[local+key.grid_size] + tx*n[local+key.grid_size+1]);
     if (!anchor_safe_normalize(*normal)) { return false; }
   }
   return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
@@ -4629,15 +4632,14 @@ static bool anchor_v5_build(const SubdivCCG &ccg,
                             AnchorProjectionDiagnostics *diag)
 {
   const Span<float3> positions = ccg.positions.as_span();
-  const Span<float3> normals = ccg.normals.as_span();
-  if (normals.size() != positions.size()) { return false; }
+  if (ccg.normal_count_for_read() != positions.size()) { return false; }
   const bool quality52 = anchor_quality_v52_enabled();
   AnchorV52Source source;
   const bool virtual_source = quality52 &&
       anchor_v52_source(ccg, key, hit, stroke.location_symm, source) &&
       source.error <= stroke.radius * 0.01f;
   /* A remote symmetry/tile origin must not be dragged onto a nearby surface. */
-  float3 n = virtual_source ? source.normal : normals[hit.to_index(key)];
+  float3 n = virtual_source ? source.normal : ccg.normal_sample_for_read(hit.to_index(key));
   if (!anchor_safe_normalize(n)) { return false; }
   float3 axis = reference_axis - math::dot(reference_axis, n) * n;
   if (!anchor_safe_normalize(axis)) { return false; }
@@ -4648,8 +4650,8 @@ static bool anchor_v5_build(const SubdivCCG &ccg,
   path.handedness = math::dot(math::cross(n, axis), reference_y) < 0.0f ? -1.0f : 1.0f;
   path.grid_size = key.grid_size;
   path.grid_area = key.grid_area;
-  path.position_count = positions.size(); path.normal_count = normals.size();
-  path.position_buffer = positions.data(); path.normal_buffer = normals.data();
+  path.position_count = positions.size(); path.normal_count = ccg.normal_count_for_read();
+  path.position_buffer = positions.data(); path.normal_buffer = ccg.normal_storage_identity_for_read();
   path.projection_v5 = true;
   path.projection_v52 = quality52;
   path.source_grid = virtual_source ? source.grid : -1;
@@ -4727,7 +4729,7 @@ static bool anchor_v5_build(const SubdivCCG &ccg,
       seed.x = short(std::min(((int(hit.x) + stride / 2) / stride) * stride, key.grid_size - 1));
       seed.y = short(std::min(((int(hit.y) + stride / 2) / stride) * stride, key.grid_size - 1));
       seed_index = anchor_v5_canonical(ccg, key, path, seed.to_index(key));
-      float3 seed_n = normals[seed_index];
+      float3 seed_n = ccg.normal_sample_for_read(seed_index);
       if (!anchor_safe_normalize(seed_n)) {
         if (stride > 1) { stride /= 2; ++path.refinements; continue; }
         return false;
@@ -4797,9 +4799,9 @@ static bool anchor_v5_build(const SubdivCCG &ccg,
           const auto parent = path.frames.find(item.index);
           float3 next_axis;
           if (parent != path.frames.end() && anchor_transport_tangent_x(
-              parent->second.tangent_x, normals[item.index], normals[next], next_axis))
+              parent->second.tangent_x, ccg.normal_sample_for_read(item.index), ccg.normal_sample_for_read(next), next_axis))
           {
-            float3 n0 = normals[item.index], n1 = normals[next];
+            float3 n0 = ccg.normal_sample_for_read(item.index), n1 = ccg.normal_sample_for_read(next);
             normalize_v3(n0); normalize_v3(n1);
             const float3 y0 = path.handedness * math::cross(n0, parent->second.tangent_x);
             const float3 y1 = path.handedness * math::cross(n1, next_axis);
@@ -4901,7 +4903,7 @@ static bool anchor_v5_build(const SubdivCCG &ccg,
         }
       }
       for (const auto &frame : path.frames) {
-        float3 normal = normals[frame.first];
+        float3 normal = ccg.normal_sample_for_read(frame.first);
         if (normalize_v3(normal) > 1.0e-6f) {
           diag->tangent_error_max = std::max(diag->tangent_error_max,
               fabsf(math::dot(normal, frame.second.tangent_x)));
@@ -5000,9 +5002,9 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
     diag->cache_event = previous.geometry != &ccg ? "geometry_changed" :
         previous.grid_size != layout.grid_size || previous.grid_area != layout.grid_area ||
         previous.position_count != ccg.positions.as_span().size() ||
-        previous.normal_count != ccg.normals.as_span().size() ||
+        previous.normal_count != ccg.normal_count_for_read() ||
         previous.position_buffer != ccg.positions.as_span().data() ||
-        previous.normal_buffer != ccg.normals.as_span().data() ? "layout_changed" :
+        previous.normal_buffer != ccg.normal_storage_identity_for_read() ? "layout_changed" :
         previous.coverage_radius < cache.radius * 1.05f ? "radius_growth" :
         previous.mirror_pass != int(cache.mirror_symmetry_pass) ||
         previous.radial_pass != cache.radial_symmetry_pass ||
@@ -5019,9 +5021,9 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
       cache.anchor_surface_path->grid_size == layout.grid_size &&
       cache.anchor_surface_path->grid_area == layout.grid_area &&
       cache.anchor_surface_path->position_count == ccg.positions.as_span().size() &&
-      cache.anchor_surface_path->normal_count == ccg.normals.as_span().size() &&
+      cache.anchor_surface_path->normal_count == ccg.normal_count_for_read() &&
       cache.anchor_surface_path->position_buffer == ccg.positions.as_span().data() &&
-      cache.anchor_surface_path->normal_buffer == ccg.normals.as_span().data() &&
+      cache.anchor_surface_path->normal_buffer == ccg.normal_storage_identity_for_read() &&
       cache.anchor_surface_path->coverage_radius >= cache.radius * 1.05f &&
       cache.anchor_surface_path->mirror_pass == int(cache.mirror_symmetry_pass) &&
       cache.anchor_surface_path->radial_pass == cache.radial_symmetry_pass &&
@@ -5082,8 +5084,8 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
   path->radial_pass = cache.radial_symmetry_pass;
   path->tile_pass = cache.tile_pass;
   path->grid_size = key.grid_size; path->grid_area = key.grid_area;
-  path->position_count = positions.size(); path->normal_count = ccg.normals.as_span().size();
-  path->position_buffer = positions.data(); path->normal_buffer = ccg.normals.as_span().data();
+  path->position_count = positions.size(); path->normal_count = ccg.normal_count_for_read();
+  path->position_buffer = positions.data(); path->normal_buffer = ccg.normal_storage_identity_for_read();
 
   path->preferred_stride=preferred_stride;
   if (wants_v5 && reference_valid) {
@@ -5119,20 +5121,19 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
     path->mirror_pass = int(cache.mirror_symmetry_pass);
     path->radial_pass = cache.radial_symmetry_pass; path->tile_pass = cache.tile_pass;
     path->grid_size = key.grid_size; path->grid_area = key.grid_area;
-    path->position_count = positions.size(); path->normal_count = ccg.normals.as_span().size();
-    path->position_buffer = positions.data(); path->normal_buffer = ccg.normals.as_span().data();
+    path->position_count = positions.size(); path->normal_count = ccg.normal_count_for_read();
+    path->position_buffer = positions.data(); path->normal_buffer = ccg.normal_storage_identity_for_read();
   }
-  const Span<float3> normals = ccg.normals.as_span();
   bool build_transport = transport_requested && reference_valid &&
                          (!wants_v5 || (cache.mirror_symmetry_pass == 0 &&
                           cache.radial_symmetry_pass == 0 && cache.tile_pass == 0)) &&
-                         normals.size() == positions.size();
+                         ccg.normal_count_for_read() == positions.size();
   if (diag && transport_requested) {
     diag->transport_reason = !reference_valid ? "invalid_reference_axis" :
-        normals.size() != positions.size() ? "missing_normals" : "eligible";
+        ccg.normal_count_for_read() != positions.size() ? "missing_normals" : "eligible";
   }
   if (build_transport) {
-    const float3 &seed_normal = normals[seed->to_index(key)];
+    const float3 &seed_normal = ccg.normal_sample_for_read(seed->to_index(key));
     float3 n = seed_normal;
     if (!anchor_safe_normalize(n)) {
       if (diag) { diag->transport_reason = "invalid_seed_normal"; }
@@ -5231,8 +5232,8 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
       if (build_transport) {
         const auto parent = path->frames.find(item.index);
         float3 transported_axis;
-        float3 normal0 = normals[item.index];
-        float3 normal1 = normals[next];
+        float3 normal0 = ccg.normal_sample_for_read(item.index);
+        float3 normal1 = ccg.normal_sample_for_read(next);
         if (parent != path->frames.end() &&
             anchor_transport_tangent_x(
                 parent->second.tangent_x, normal0, normal1, transported_axis))
@@ -5311,7 +5312,7 @@ static void anchor_surface_path_prepare(const Brush &brush, Object &ob)
     const double audit_start = BLI_time_now_seconds();
     for (const auto &entry : path->frames) {
       const int index = entry.first;
-      float3 n = normals[index];
+      float3 n = ccg.normal_sample_for_read(index);
       if (normalize_v3(n) > 1.0e-6f) {
         diag->tangent_error_max = std::max(diag->tangent_error_max,
             fabsf(math::dot(n, entry.second.tangent_x)));

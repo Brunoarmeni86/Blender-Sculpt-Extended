@@ -329,6 +329,22 @@ struct SubdivCCG : NonCopyable {
   {
     return normals.as_span().slice(int64_t(grid) * grid_area, grid_area);
   }
+
+  /* F20-C3: logical indexing/count, with an explicit legacy storage
+   * witness for clients that still require allocation identity.
+   * Neither the count nor pointer certifies a producer revision. */
+  int64_t normal_count_for_read() const
+  {
+    return normals.size();
+  }
+  float3 normal_sample_for_read(const int64_t index) const
+  {
+    return normals[index];
+  }
+  const void *normal_storage_identity_for_read() const
+  {
+    return normals.as_span().data();
+  }
   /** Optional mask values with the same indexing as #positions. */
   Array<float> masks;
 

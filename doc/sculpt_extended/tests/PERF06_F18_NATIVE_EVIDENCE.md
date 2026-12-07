@@ -264,3 +264,23 @@ Native revisions, actual exclusive/read lease and producer closure are not
 established by these changes. Live dense release remains blocked until all
 consumers/writers are migrated and native parity passes. No native build;
 no performance claim. Existing detached release experiment remains opt-in.
+
+## F20-C3/D1a — Anchor/Cloth read migration and native producer census
+
+F20-B/C CI 47863271284 passed. Anchor V52 bilinear sampling now uses the
+regional normal facade and rejects unavailable normal data. V5/V4/V3 anchor
+transport reads via logical sample/count accessors. Storage identity is
+encapsulated but still exactly the old dense pointer comparison; no change
+to cache reuse semantics or invented logical revision. Cloth copies the
+full existing simulation normal snapshot grid by grid through the facade.
+It must retain historical normals; no current-normal substitution.
+
+New opt-in BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS=1 reports seven known
+native producer boundaries (full/region evaluation, raw normals, full/
+regional/edge-corner/reused-adjacency stitch), face count, layout and optional
+existing lifetime generation (zero when unavailable). Observational only;
+nesting is expected, no closure/lease/revision authority. Full source-tree
+textual normal access inventory in CI, including brush subdirectories and
+other modules; not a C++ alias analysis. Remaining direct reads and unknown
+writers are not assumed absent. Native compilation still pending. No live
+dense release and no trusted cache attachment before full native evidence.

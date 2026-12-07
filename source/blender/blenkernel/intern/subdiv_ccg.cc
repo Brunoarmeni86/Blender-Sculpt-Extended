@@ -71,6 +71,27 @@ static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
       static_cast<unsigned long long>(ccg.masks.size()) * sizeof(float));
 }
 
+/* F20-D1a: opt-in native producer boundary census. These records are
+ * observations only: no revision authority, no read lease, no claim of
+ * completeness or permission to retire dense storage. Outer calls can nest. */
+static void xperf_normal_producer_observe(const SubdivCCG &ccg,
+                                         const char *route,
+                                         const int64_t faces)
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS");
+    return v && std::strcmp(v, "1") == 0;
+  }();
+  if (!enabled) return;
+  const auto witness = ccg.sculpt_lifetime_witness.observe().lock();
+  std::printf("[PERF06_F20_NORMAL_PRODUCER] route=%s generation=%llu faces=%lld "
+              "grids=%d side=%d normals=%lld authority=0\n",
+              route, static_cast<unsigned long long>(witness ? witness->generation : 0),
+              static_cast<long long>(faces), ccg.grids_num, ccg.grid_size,
+              static_cast<long long>(ccg.normals.size()));
+  std::fflush(stdout);
+}
+
 /* -------------------------------------------------------------------- */
 /** \name Various forward declarations
  * \{ */
@@ -496,6 +517,7 @@ static bool subdiv_ccg_evaluate_existing_impl(SubdivCCG &subdiv_ccg,
                                                 const bool update_masks,
                                                 LimitBuildS08 *limit_build)
 {
+  xperf_normal_producer_observe(subdiv_ccg, "FULL_EVAL", subdiv_ccg.faces.size());
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
@@ -1501,6 +1523,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   }
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
 
+  xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_EVAL", face_mask.size());
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
 
   /* SHAPEKEY_LOCAL_CCG_V261
@@ -2481,6 +2504,7 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
 {
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
+  xperf_normal_producer_observe(subdiv_ccg, "RAW_GRID_NORMALS", face_mask.size());
   const int grid_size_1 = subdiv_ccg.grid_size - 1;
   const char *row_env = std::getenv("BLENDER_SUBDIV_NORMAL_ROWS_S06");
   const bool two_rows = row_env && row_env[0] == '1' && row_env[1] == '\0' &&
@@ -2898,6 +2922,7 @@ void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, const bool update_masks
 {
 #ifdef WITH_OPENSUBDIV
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  xperf_normal_producer_observe(subdiv_ccg, "FULL_STITCH", subdiv_ccg.faces.size());
   /* Average inner boundaries of grids (within one face), across faces
    * from different face-corners. */
   BKE_subdiv_ccg_average_stitch_faces(
@@ -2940,6 +2965,7 @@ void subdiv_ccg_average_faces_boundaries_and_corners(SubdivCCG &subdiv_ccg,
 {
   Set<int> adjacent_vert_set;
   Set<int> adjacent_edge_set;
+  xperf_normal_producer_observe(subdiv_ccg, "EDGE_CORNER_STITCH", face_mask.size());
   subdiv_ccg_affected_face_adjacency(subdiv_ccg, face_mask, adjacent_vert_set, adjacent_edge_set);
 
   Vector<int> adjacent_verts(adjacent_vert_set.begin(), adjacent_vert_set.end());
@@ -2964,6 +2990,7 @@ void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
     const bool update_masks)
 {
 #ifdef WITH_OPENSUBDIV
+  xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_STITCH", face_mask.size());
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   face_mask.foreach_index(
       [&](const int face_index) {
@@ -3814,6 +3841,7 @@ static void shape_key_ccg_stitch_update_normals(SubdivCCG &subdiv_ccg,
 {
   Set<int> adjacent_vert_set;
   Set<int> adjacent_edge_set;
+  xperf_normal_producer_observe(subdiv_ccg, "REUSED_ADJACENCY_STITCH", face_mask.size());
   subdiv_ccg_affected_face_adjacency(
       subdiv_ccg, face_mask, adjacent_vert_set, adjacent_edge_set);
 
