@@ -327,7 +327,17 @@ class Audit(unittest.TestCase):
 
     def test_f18_tangent_and_history_are_diagnostic_only(self):
         src = (ROOT / "source/blender/blenkernel/intern/multires.cc").read_text()
-        probe = src.split("/* F18-B2:", 1)[1].split("    int allocated = 0;", 1)[0]
+        probe = src.split("/* F18-B2:", 1)[1].split("/* STABLE01-S02:", 1)[0]
+        # S02 is a separate private-page preview; its store helper may write
+        # detached pages only. Keep the original F18 no-store restriction.
+        detached = src.split("/* STABLE01-S02:", 1)[1].split("    int allocated = 0;", 1)[0]
+        self.assertIn("Grid *page = MEM_new_array_zeroed<Grid>", detached)
+        self.assertIn("copy_v3_v3(page[i], staged[int64_t(src)])", detached)
+        self.assertIn("directory[g].disps = page", detached)
+        self.assertIn("stack[k].disps = directory.data()", detached)
+        self.assertNotIn("layer.disps[g].disps =", detached)
+        self.assertNotIn("before_layer_payload_write", detached)
+        self.assertNotIn("staged[int64_t(source)] =", detached)
         self.assertIn("math::transform_direction(math::invert(tangent), D)", probe)
         self.assertIn("const float3 &candidate = staged[int64_t(source)]", probe)
         self.assertIn("compact_staging ? packed++ : offset(dirty_i) + i", probe)
