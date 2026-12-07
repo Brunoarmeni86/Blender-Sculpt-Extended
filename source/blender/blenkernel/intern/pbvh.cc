@@ -691,7 +691,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
       int64_t max_grids = 0;
       int oversized = 0;
       for (const GridsNode &node : nodes) {
-        max_grids = std::max(max_grids, node.grids().size());
+        max_grids = std::max(max_grids, int64_t(node.grids().size()));
         oversized += grid_budget > 0 && node.grids().size() > grid_budget;
       }
       std::printf("[STABLE01_C5B_PARTITION] requested=1 applied=%d grid_budget=%d "

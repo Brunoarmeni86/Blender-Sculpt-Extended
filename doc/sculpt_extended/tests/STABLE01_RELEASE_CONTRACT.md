@@ -376,3 +376,13 @@ protected KEEP with S03 repair. Three groups, not full release campaign.
 Freeze further solver expansion until native MSVC compilation and this
 focused diagnostic campaign. Seam solving, actual authority and default
 promotion remain open; the next build is an evidence build, not RC0 release.
+
+### RC0 probe prebuild screening
+S02f standalone CI 47922178813 passed. Use brace initialization for the
+float3 candidate to eliminate ambiguous C++ declaration parsing; explicit
+int64_t conversion in PBVH max calculation. Focused runner checks presence
+and consistency of independent preview, correction and iteration records,
+and both GLOBAL/REJECT repair evidence when requested. Missing or malformed
+records do not count as complete. Evidence completeness is not numerical
+acceptance, and standalone CI does not compile native Blender translation
+units. Freeze after this prebuild review; retain logs even for exit 2.

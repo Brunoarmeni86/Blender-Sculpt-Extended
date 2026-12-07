@@ -3614,7 +3614,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       for (double value : v) {
                         if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) return -1;
                       }
-                      const float3 value(float(v[0]), float(v[1]), float(v[2]));
+                      const float3 value{float(v[0]), float(v[1]), float(v[2])};
                       const bool hit = exact_replay(value);
                       choice.offer(value, route, hit);
                       return int(hit);

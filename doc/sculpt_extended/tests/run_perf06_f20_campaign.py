@@ -122,6 +122,53 @@ def parse_evidence(log):
         result[m[1]].append(row)
     return result
 
+def rc0_probe_evidence(evidence, repair, repair_requested):
+    previews = evidence.get("STABLE01_S02_PREPUBLICATION", [])
+    choices = evidence.get("STABLE01_S02_CORRECTIONS", [])
+    anchored = evidence.get("STABLE01_S02_ANCHORED_COUNTS", [])
+    corrected = evidence.get("STABLE01_S02_CORRECTED", [])
+    anchored_preview = evidence.get("STABLE01_S02_ANCHORED", [])
+    iterations = evidence.get("STABLE01_S02_ITERATION", [])
+    def measured(row):
+        try:
+            return (row.get("result") in ("EXACT", "MISMATCH") and
+                    row.get("authority") == "0" and row.get("master_stores") == "0" and
+                    int(row["samples"]) > 0 and int(row["invalid_masks"]) == 0 and
+                    int(row["nonfinite"]) == 0 and
+                    int(row["target_changed"]) == int(row["interior"]) + int(row["boundary"]))
+        except (KeyError, ValueError, TypeError):
+            return False
+    try:
+        complete = (len(previews) == len(choices) == len(anchored) == 3 and
+                    all(measured(r) for r in previews) and
+                    all(r.get("authority") == "0" and 0 <= int(r["selected"]) <= 128 and
+                        int(r["selected"]) == sum(int(r[k]) for k in
+                            ("reverse","double","double_reverse","neighbor")) for r in choices) and
+                    all(r.get("authority") == "0" and
+                        0 <= int(r["candidates"]) <= int(r["attempted"]) <= 128 and
+                        int(r["attempted"]) <= int(r["eligible"]) for r in anchored) and
+                    len(corrected) == sum(int(r["selected"]) > 0 for r in choices) and
+                    len(anchored_preview) == sum(int(r["candidates"]) > 0 for r in anchored) and
+                    all(measured(r) for r in corrected + anchored_preview) and
+                    3 <= len(iterations) <= 27 and
+                    all(r.get("authority") == "0" and r.get("result") in
+                        ("STALLED","SKIP_SCOPE","ACCEPTED_PRIVATE","ROLLED_BACK") for r in iterations))
+        if repair_requested:
+            complete = complete and all(
+                len(repair.get(route, [])) == 3 and all(
+                    r.get("authority") == "0" and r.get("master_stores") == "0" and
+                    r.get("result") in ("ACCEPTED_SCRATCH","REFUSED_LEGACY") and
+                    (r["result"] != "ACCEPTED_SCRATCH" or
+                     (int(r["selected"]) > 0 and int(r["protected"]) > 0 and
+                      int(r["repaired_changed"]) == int(r["other_changed"]) == 0))
+                    for r in repair[route]) for route in ("GLOBAL","REJECT"))
+    except (KeyError, TypeError, ValueError):
+        complete = False
+    return dict(complete=bool(complete), preview_count=len(previews),
+                corrected_count=len(corrected), anchored_count=len(anchored_preview),
+                iteration_rows=len(iterations), repair_requested=repair_requested,
+                production_authority=False)
+
 def hybrid_state(rows, expected_mode):
     if not rows:
         return "NOT_EXERCISED"
@@ -287,6 +334,7 @@ def self_test():
     assert not f22_observation(observation, {"GLOBAL": protection["GLOBAL"]}, True)["complete"]
     observation["PERF06_F22_SHADOW_GRID"].pop()
     assert not f22_observation(observation, protection, True)["complete"]
+    assert not rc0_probe_evidence({}, {}, True)["complete"]
     probe = matrix("stable01-rc0-probe")
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
@@ -433,6 +481,9 @@ def main():
                 if args.suite in ("f22", "stable01-all", "stable01-rc0-probe"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
+                if args.suite == "stable01-rc0-probe":
+                    row["rc0_probe"] = rc0_probe_evidence(evidence, row["protected_repair"],
+                        "--stable-protected-repair" in options)
                 write(cell/"xperf_evidence.json",evidence)
             elif name.startswith("stable_"):
                 profile = options[options.index("--stable-profile")+1]
@@ -500,6 +551,8 @@ def main():
                 row["status"]="REFRESH_CONTROL_NOT_EXERCISED"
             elif row.get("f22_observation", {}).get("complete") is False:
                 row["status"]="F22_OBSERVATION_INCOMPLETE"
+            if row.get("rc0_probe", {}).get("complete") is False:
+                row["status"]="RC0_PROBE_INCOMPLETE"
         else:
             row["status"] = "INCOMPLETE"
         report["cells"].append(row)
