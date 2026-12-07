@@ -9,6 +9,7 @@
  * Embeds GPU meshes inside of bke::pbvh::Tree nodes, used by mesh sculpt mode.
  */
 
+#include <algorithm>
 #include <memory>
 #include <cstring>
 #include "BLI_bit_span_ops.hh"

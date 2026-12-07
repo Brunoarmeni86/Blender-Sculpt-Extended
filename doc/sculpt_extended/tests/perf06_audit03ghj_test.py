@@ -23,6 +23,18 @@ class Audit(unittest.TestCase):
         self.assertIn("eval_begin_from_mesh", ref)
         self.assertNotIn("eval_init_displacement(", ref)
 
+    def test_snapshot_retired_before_baseline_or_global_fallback(self):
+        src = MULTIRES.read_text()
+        block = src.split("const MultiresLocalCommitResult local_result =", 1)[1]
+        block = block.split("const bool live_displacement_active", 1)[0]
+        success, fallback = block.split("/* The independent precommit reference", 1)
+        self.assertLess(success.index("multires_perf06_canonical_interior_probe("),
+                        success.index("canonical_before = {};"))
+        self.assertLess(success.index("canonical_before = {};"),
+                        success.index("multires_journal_capture_baseline("))
+        self.assertLess(fallback.index("canonical_before = {};"),
+                        fallback.index("[LAYER_COMMIT_ROUTE] route=GLOBAL"))
+
     def test_ledger_separates_transfer(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "cold.log"
@@ -50,7 +62,8 @@ class Audit(unittest.TestCase):
         self.assertIn("GPU_indexbuf_build_ex(&builder, 0, max_index, false)", src)
 
     def test_extract_committed_mask_not_replayed(self):
-        block = MULTIRES.read_text().split("static bool multires_flush_visibility_for_extract_impl(", 1)[1]
+        block = MULTIRES.read_text().split(
+            "static bool multires_flush_visibility_for_extract_impl(Object &object)\n{", 1)[1]
         block = block.split("bool multires_flush_visibility_for_extract(Object", 1)[0]
         tokens = ("multires_flush_mask_updates_impl(", "ccg.dirty.masks = false;",
                   "ss->change_set.mask_grids.fill(false);",

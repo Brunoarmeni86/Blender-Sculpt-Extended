@@ -81,6 +81,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
@@ -6993,6 +6994,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=allocation authority=0\n");
         std::fflush(stdout);
       }
+      /* All canonical probes finished. Do not retain diagnostic arrays or
+       * topology while arming the next (potentially dense) baseline. */
+      canonical_before = {};
       ccg->dirty.coords = false;
       ccg->dirty.hidden = false;
       ccg->dirty.masks = false;
@@ -7030,6 +7034,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
       return true;
     }
+    /* The independent precommit reference is only consumed by the local
+     * oracle. Release it before the potentially dense global scratch path. */
+    canonical_before = {};
     if (commit_route_trace) {
       std::printf(
           "[LAYER_COMMIT_ROUTE] route=GLOBAL reason=%s local_result=%s level=%d top=%d "
