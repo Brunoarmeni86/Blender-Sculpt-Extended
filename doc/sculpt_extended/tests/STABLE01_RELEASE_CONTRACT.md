@@ -241,3 +241,32 @@ and depth-limit exceptions are reported rather than silently dropping data.
 No guarantee of GPU residency, index representability for indivisible faces,
 or unchanged brush/Undo behavior across partitions. Native A/B must compare
 coverage, channels, bounds, PBVH and draw buffers before promotion.
+
+## STABLE01 stabilization objective — cumulative audit decision
+
+Priority: deliver a genuinely usable stable build with the already
+implemented optimizations admitted by default where independently proven.
+Freeze architectural expansion; XPERF/300M, live normal virtualization and
+new PBVH subdivision designs are deferred until the release gates pass.
+A5 remains frozen at e5dd279c41d2d2f93c95365754392c7e75179b95; NEXT audit
+baseline is 3108f12ff71cbe3300faf7471a10a6f62d7840d0 (standalone CI 46/46).
+The following backlog is ordered by dependency, not feature count:
+
+| ID | Work | Gate |
+|---|---|---|
+| S06/S07 | Common initial fixture and offline raw-evidence review | Reproducible comparable profiles; missing evidence fails closed |
+| S02/S03 | Numerical reconstruction and protected fallback | Exact protected/persistence contracts; no tolerance relaxation |
+| S01 | Regional publication admission | Complete writer/seam closure, original owner/layout, independent reconstruction, transactional refusal |
+| S04 | Effective native timing | All requested strokes verified; no partial benchmark promotion |
+| S05 | Retained view and channel lifecycle | Undo/Redo, levels, save/reopen, Mask/Hide and other masters consistent |
+| S08/S09 | Existing CCG/PBVH/batch optimization review | Demonstrated benefit; bounded scratch or explicit exceptions; no redundant redesign |
+| S10 | GPU and legacy validation | Actual native interactive measurements and representative old project roundtrips |
+
+RC0: geometry and regional admission. RC1: cumulative optimization and
+multichannel lifecycle. RC2: legacy, sustained mixed workloads and GPU.
+These are proposed validation milestones, not guaranteed build counts.
+Do not treat standalone CI, diagnostic observations, or theoretical memory
+savings as native certification. No default changes until the relevant
+promotion gate passes. Reassess on A5 archive arrival; never modify the
+running source or overwrite its executable. Work on NEXT may address
+confirmed harness/source flaws independently of the ongoing campaign.
