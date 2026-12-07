@@ -203,3 +203,9 @@ jobs:
           name: AUDIT04_WRITER_CENSUS
           path: /tmp/AUDIT04_WRITER_CENSUS.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PERF06_NORMAL_ACCESS_INVENTORY
+          path: /tmp/perf06-normal-access-inventory.json
+          if-no-files-found: warn

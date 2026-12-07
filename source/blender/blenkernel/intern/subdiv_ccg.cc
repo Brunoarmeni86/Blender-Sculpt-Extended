@@ -74,7 +74,7 @@ static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
 /* F20-D1a: opt-in native producer boundary census. These records are
  * observations only: no revision authority, no read lease, no claim of
  * completeness or permission to retire dense storage. Outer calls can nest. */
-static void xperf_normal_producer_observe(const SubdivCCG &ccg,
+[[maybe_unused]] static void xperf_normal_producer_observe(const SubdivCCG &ccg,
                                          const char *route,
                                          const int64_t faces)
 {
