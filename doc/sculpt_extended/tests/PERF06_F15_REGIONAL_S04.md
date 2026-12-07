@@ -25,8 +25,11 @@ keep-ccg, reconstruction, layer-grid-audit, lifecycle and canonical replay
 as applicable. Isolate --regional-native-derivatives-perf06 from
 --regional-tiled-perf06, then combine only after exact parity. The pilot requires
 source HEAD == binary SHA, records controls and enables Shape Key trace in
-CHECK. Manually require actual [PERF06_REGIONAL_EVAL] route and matching
-native_derivatives flag for a meaningful run; fallback is not acceptance.
+CHECK. The host now requires actual [PERF06_REGIONAL_EVAL] route and matching
+native_derivatives flag for all observed batch calls in every CHECK lane;
+fallback or missing route evidence fails acceptance. The repair counter
+records invocations of the existing scalar repair helper (not exact parity);
+zero repairs means the degenerate branch was not exercised.
 Degenerate topology (Suzanne nose or equivalent), irregular faces, gaps,
 single very large face, Mask/Hide, cross-level/legacy and untouched sample
 oracles still need native fixtures. L4 pilot is not a high-resolution benchmark.

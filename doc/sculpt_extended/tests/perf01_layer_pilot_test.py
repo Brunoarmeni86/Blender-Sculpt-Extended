@@ -30,6 +30,18 @@ def fixture_log(route="GLOBAL", changed=True, protected=True, pending=True):
 
 
 class PilotTests(unittest.TestCase):
+    def test_regional_route_evidence(self):
+        from run_perf01_layer_pilot import regional_eval_evidence
+        tiled = "[PERF06_REGIONAL_EVAL] route=TILED native_derivatives=1 requested_tiles=1 repairs=3"
+        baseline = "[PERF06_REGIONAL_EVAL] route=FACE_BATCH native_derivatives=1 requested_tiles=0 repairs=0"
+        self.assertEqual(regional_eval_evidence(tiled, True, True)["result"], "OBSERVED_REVIEW_REQUIRED")
+        self.assertTrue(regional_eval_evidence(tiled, True, True)["repair_exercised"])
+        self.assertFalse(regional_eval_evidence(baseline, False, True)["repair_exercised"])
+        self.assertEqual(regional_eval_evidence(baseline, False, True)["result"], "OBSERVED_REVIEW_REQUIRED")
+        for log in ("", tiled.replace("TILED", "FACE_BATCH"), tiled.replace("native_derivatives=1", "native_derivatives=0"),
+                    tiled + "\n" + baseline):
+            self.assertEqual(regional_eval_evidence(log, True, True)["result"], "NOT_EXERCISED_OR_MISMATCH")
+
     def test_routes(self):
         for route in ("GLOBAL", "STAGED", "REJECT"):
             with self.subTest(route=route):

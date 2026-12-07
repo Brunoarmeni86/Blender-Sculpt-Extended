@@ -766,7 +766,8 @@ static void subdiv_ccg_eval_prepared_batch(
     const bool preserve_native_derivatives,
     const bool update_masks,
     const int first_element = -1,
-    LimitBuildS08 *limit_build = nullptr)
+    LimitBuildS08 *limit_build = nullptr,
+    std::atomic<int64_t> *derivative_repairs = nullptr)
 {
   const double profile_osd_start = profile ? BLI_time_now_seconds() : 0.0;
   const auto element_at = [&](const int i) {
@@ -875,6 +876,7 @@ static void subdiv_ccg_eval_prepared_batch(
   }
 
   const double profile_displacement_start = profile ? BLI_time_now_seconds() : 0.0;
+  int64_t repairs = 0;
   for (const int i : IndexRange(points_num)) {
     const OpenSubdiv_PatchCoord &coord = scratch.patch_coords[i];
     /* The native scalar path repairs zero/equal tangents near singularities.
@@ -884,6 +886,7 @@ static void subdiv_ccg_eval_prepared_batch(
         (math::is_zero(scratch.dPdu[i]) || math::is_zero(scratch.dPdv[i]) ||
          math::is_equal(scratch.dPdu[i], scratch.dPdv[i])))
     {
+      ++repairs;
       eval_limit_point_and_derivatives(&subdiv,
                                       coord.ptex_face,
                                       coord.u,
@@ -902,6 +905,9 @@ static void subdiv_ccg_eval_prepared_batch(
                       displacement);
     const int element = first_element >= 0 ? first_element + i : scratch.elements[i];
     subdiv_ccg.positions[element] = scratch.positions[i] + displacement;
+  }
+  if (derivative_repairs && repairs) {
+    derivative_repairs->fetch_add(repairs, std::memory_order_relaxed);
   }
   if (profile) {
     subdiv_ccg_profile_add_ns(
@@ -936,7 +942,8 @@ static void subdiv_ccg_eval_displaced_faces_batch(
     SubdivCCGBatchProfile *profile,
     const bool preserve_native_derivatives = false,
     const bool update_masks = true,
-    LimitBuildS08 *limit_build = nullptr)
+    LimitBuildS08 *limit_build = nullptr,
+    std::atomic<int64_t> *derivative_repairs = nullptr)
 {
   const int grid_size = subdiv_ccg.grid_size;
   const int grid_area = subdiv_ccg.grid_area;
@@ -1006,7 +1013,7 @@ static void subdiv_ccg_eval_displaced_faces_batch(
 
   subdiv_ccg_eval_prepared_batch(subdiv, subdiv_ccg, mask_evaluator, scratch,
                                  points_num, profile, preserve_native_derivatives, update_masks,
-                                 -1, limit_build);
+                                 -1, limit_build, derivative_repairs);
 }
 
 /* SUBDIV-PERF S04: partition the flattened CCG sample lattice rather than
@@ -1020,7 +1027,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
                                            const bool update_masks,
                                            LimitBuildS08 *limit_build,
                                            const IndexMask *region = nullptr,
-                                           const bool preserve_native_derivatives = true)
+                                           const bool preserve_native_derivatives = true,
+                                           std::atomic<int64_t> *derivative_repairs = nullptr)
 {
   const auto reject = [&](const char *reason) {
     std::printf("[SUBDIV_S04_TILED_BATCH] mode=FALLBACK reason=%s scope=%s\n",
@@ -1166,7 +1174,7 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
         }
         subdiv_ccg_eval_prepared_batch(subdiv, ccg, mask_evaluator, local, count,
                                        profile, preserve_native_derivatives, update_masks,
-                                       int(start), limit_build);
+                                       int(start), limit_build, derivative_repairs);
       }
     }
   });
@@ -1501,15 +1509,13 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   const bool native_derivatives = derivative_env && std::strcmp(derivative_env, "1") == 0;
   const char *tile_env = std::getenv("BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06");
   const bool tile_requested = tile_env && std::strcmp(tile_env, "1") == 0;
+  std::atomic<int64_t> derivative_repairs{0};
+  auto *repair_count = shape_key_trace ? &derivative_repairs : nullptr;
   const double profile_eval_start = BLI_time_now_seconds();
   const bool tiled_done = can_batch_displaced && tile_requested &&
       subdiv_ccg_eval_tiled_batch_s04(subdiv_ccg, subdiv, face_ptex_offset,
                                       mask_evaluator, update_masks, nullptr,
-                                      &face_mask, native_derivatives);
-  if (shape_key_trace && can_batch_displaced) {
-    std::printf("[PERF06_REGIONAL_EVAL] route=%s native_derivatives=%d requested_tiles=%d\n",
-                tiled_done ? "TILED" : "FACE_BATCH", int(native_derivatives), int(tile_requested));
-  }
+                                      &face_mask, native_derivatives, repair_count);
   int max_auto_batch = 1;
   ShapeKeyBatchTuneState *tune_state = nullptr;
   bool tune_warmup = false;
@@ -1565,7 +1571,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
                 mask_evaluator,
                 dirty_face_indices.as_span().slice(start, size),
                 face_batch_scratch.local(),
-                collect_batch_profile ? &batch_profile : nullptr, native_derivatives, update_masks);
+                collect_batch_profile ? &batch_profile : nullptr, native_derivatives, update_masks,
+                nullptr, repair_count);
           }
         });
   }
@@ -1584,6 +1591,11 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
         exec_mode::grain_size(8));
   }
   const double profile_eval_ms = (BLI_time_now_seconds() - profile_eval_start) * 1000.0;
+  if (shape_key_trace && can_batch_displaced) {
+    std::printf("[PERF06_REGIONAL_EVAL] route=%s native_derivatives=%d requested_tiles=%d repairs=%lld\n",
+                tiled_done ? "TILED" : "FACE_BATCH", int(native_derivatives), int(tile_requested),
+                static_cast<long long>(derivative_repairs.load(std::memory_order_relaxed)));
+  }
 
   if (tune_state != nullptr) {
     if (tune_warmup) {

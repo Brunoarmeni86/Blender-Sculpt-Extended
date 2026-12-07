@@ -557,6 +557,22 @@ def reconstruction_integrity(comparisons):
                for row in comparisons.values()) and bool(comparisons)
 
 
+def regional_eval_evidence(log, tiled, native_derivatives):
+    """Route and scalar-repair observations; not numerical parity."""
+    rows = re.findall(
+        r"(?m)^\[PERF06_REGIONAL_EVAL\] route=(TILED|FACE_BATCH) "
+        r"native_derivatives=([01]) requested_tiles=([01]) repairs=(\d+)\s*$", log)
+    expected_route = "TILED" if tiled else "FACE_BATCH"
+    exact_route = bool(rows) and all(
+        route == expected_route and int(native) == int(native_derivatives) and
+        int(requested) == int(tiled) and (native_derivatives or int(repairs) == 0)
+        for route, native, requested, repairs in rows)
+    repairs = sum(int(row[3]) for row in rows)
+    return dict(result="OBSERVED_REVIEW_REQUIRED" if exact_route else "NOT_EXERCISED_OR_MISMATCH",
+                calls=len(rows), repairs=repairs, repair_exercised=repairs > 0,
+                production_authority=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blender", required=True, type=Path)
@@ -997,6 +1013,9 @@ def main():
                 log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["route_evidence"] = (base_sparse_evidence(log, route, count)
                                          if args.base_sparse else layer_commit_evidence(log, route, count))
+                if args.regional_native_derivatives_perf06 or args.regional_tiled_perf06:
+                    row["regional_eval"] = regional_eval_evidence(
+                        log, args.regional_tiled_perf06, args.regional_native_derivatives_perf06)
             if phase == "CHECK" and smooth_ab:
                 markers = re.findall(r"(?m)^\[PERF04_DELTA_MULTISCALE\] level=(\d+) step=(\d+) nodes=(\d+)", log)
                 positive = sum(int(level) == args.level and int(step) == 2 and int(nodes) > 0
@@ -1500,6 +1519,10 @@ def main():
                 row.get("protection_exercised_exact") is True and
                 row.get("protection_classes_exercised") is True
                 for row in canonical_oracle["commits"])
+    if args.regional_native_derivatives_perf06 or args.regional_tiled_perf06:
+        complete = complete and all(
+            results.get(route + "_CHECK", {}).get("regional_eval", {}).get("result") ==
+            "OBSERVED_REVIEW_REQUIRED" for route in routes)
     if args.lifecycle:
         complete = complete and all(results.get(route + "_CHECK", {}).get("lifecycle", {}).get("result")
                                     == "COMPLETE_REVIEW_REQUIRED" for route in routes)
