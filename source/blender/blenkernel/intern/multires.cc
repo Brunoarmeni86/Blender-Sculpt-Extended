@@ -5208,10 +5208,6 @@ static void multires_perf06_canonical_seam_probe(
   std::fflush(stdout);
 }
 
-/* F20-A1: terminal experiment on an exclusively owned disposable reference.
- * All existing canonical consumers must have finished. The live CCG is not
- * passed in. Snapshot scope is local to this object, never a native revision.
- * Full exact comparison is mandatory before releasing its dense normals. */
 /* F22-I1: replay previous bounded candidates against the current live
  * dense normal reference at an existing local commit boundary. This is
  * not a new native read lease. No output is passed to PBVH or sculpt. */
@@ -5315,6 +5311,10 @@ static void multires_perf06_shadow_normal_history(SubdivCCG &ccg,
   std::fflush(stdout);
 }
 
+/* F20-A1: terminal experiment on an exclusively owned disposable reference.
+ * All existing canonical consumers must have finished. The live CCG is not
+ * passed in. Snapshot scope is local to this object, never a native revision.
+ * Full exact comparison is mandatory before releasing its dense normals. */
 static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference,
                                                      const Span<int> dirty_grids)
 {
@@ -8270,7 +8270,24 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
      * An implicit descriptor and a zero allocation are distinct; count
      * payload components only here, not descriptor equivalence. */
     uint64_t protected_payload_changed = 0;
-    const bool global_observed = global_probe && global_layout && global_before.size() == global_count;
+    bool global_observed = global_probe && global_layout && global_before.size() == global_count;
+    /* STABLE01-A1: diagnostic indexing must independently establish the
+     * active payload extent. Refusal does not alter the legacy transaction. */
+    if (global_observed) {
+      for (int g = 0; g < ccg->grids_num; ++g) {
+        const MDisps &old = layer->disps[g];
+        const MDisps &candidate = result[g];
+        if (old.level != mmd->totlvl || old.totdisp != ccg->grid_area ||
+            candidate.level != mmd->totlvl || candidate.totdisp != ccg->grid_area ||
+            (old.disps && MEM_allocN_len(old.disps) < size_t(ccg->grid_area) * sizeof(float3)) ||
+            !candidate.disps ||
+            MEM_allocN_len(candidate.disps) < size_t(ccg->grid_area) * sizeof(float3))
+        {
+          global_observed = false;
+          break;
+        }
+      }
+    }
     if (global_observed) {
       for (int g = 0; g < ccg->grids_num; ++g) {
         for (int i = 0; i < ccg->grid_area; ++i) {

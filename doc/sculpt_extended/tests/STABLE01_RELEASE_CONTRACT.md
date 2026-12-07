@@ -78,3 +78,10 @@ Do not cherry-pick unrelated XPERF features into STABLE01. Review cumulative
 diff before building, do not overwrite a validated installation, preserve
 native reports even on failures. A release candidate requires a separate
 explicit decision after the gates above.
+
+### A1 prebuild review
+Guard F22-F1 protected payload observation with independent descriptor extent
+and allocation size checks for old and candidate grids. On refusal retain
+legacy transaction semantics, report incomplete evidence. Add positive and
+negative synthetic completeness tests; a mismatch/fallback may be complete
+evidence but never numerical acceptance. No native solver or defaults changed.

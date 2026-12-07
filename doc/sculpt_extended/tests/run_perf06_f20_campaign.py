@@ -226,6 +226,28 @@ def self_test():
     assert len(matrix("f22")) == 14
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
     assert not f22_observation(parse_evidence("[PERF06_F22_FORWARD] result=EXACT authority=0"), {}, False)["complete"]
+    # Complete evidence can contain numeric mismatches and safe fallbacks.
+    observation = parse_evidence("")
+    observation["PERF06_F22_FORWARD"] = [
+        dict(authority="0", result="MISMATCH", samples="10", skipped="0",
+             nonfinite="0", neighbor_exact="1", neighbor_tested="1",
+             changed="1", neighbor_omitted="0") for _ in range(3)]
+    observation["PERF06_F22_FORWARD_SAMPLE"] = [
+        dict(authority="0", neighbor_exact="1", reverse_exact="0",
+             double_exact="-1", double_reverse_exact="1") for _ in range(3)]
+    observation["PERF06_F22_SHADOW_NORMALS"] = [
+        dict(result="OBSERVED", authority="0", dense_stores="0", generation="7",
+             replayed="1", primed="1", exact="1", failed="1", retried="1")
+        for _ in range(3)]
+    observation["PERF06_F22_SHADOW_GRID"] = [
+        dict(authority="0", result=result, phase=phase)
+        for _ in range(3) for result, phase in (("EXACT", "REPLAY"), ("FALLBACK", "PRIME"))]
+    protection = {route: [dict(authority="0", result="MISMATCH", samples="2")
+                          for _ in range(3)] for route in ("GLOBAL", "REJECT")}
+    assert f22_observation(observation, protection, True)["complete"]
+    assert not f22_observation(observation, {"GLOBAL": protection["GLOBAL"]}, True)["complete"]
+    observation["PERF06_F22_SHADOW_GRID"].pop()
+    assert not f22_observation(observation, protection, True)["complete"]
     assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
     assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
     assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6
