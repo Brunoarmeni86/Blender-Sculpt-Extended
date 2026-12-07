@@ -306,3 +306,15 @@ and production defaults unchanged. No promotion or candidate substitution.
 Native compilation and exact replay remain mandatory. A mismatch in this
 probe can locate the persistent divergence before publication, not authorize
 a different payload or assert writer closure.
+
+### AUDIT-S02b first-exact candidate A/B on detached pages
+Retain at most 128 strict-interior local forward witnesses per commit, in
+deterministic order reverse, double legacy, double ordered, adjacent float.
+Exclude fully masked/hidden or invalid-mask samples from correction selection.
+Preserve the original F22 diagnostic comparisons and stage. Reuse private
+S02a pages after the original evaluator has been destroyed, evaluate the
+corrected variant independently, and record both whole-surface results and
+candidate counts. No candidate installs to persistent storage. Boundary
+closure and actual writer admission remain separate. A local exact hit is
+not proof of an independent exact reconstruction, and a bounded miss does
+not prove impossibility. A5 native archive still pending.

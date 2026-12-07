@@ -74,6 +74,16 @@ int main()
         });
     assert(!impossible.found);
   }
+  {
+    using blender::bke::multires_layers::ExactCandidateChoice;
+    ExactCandidateChoice<Triple> choice;
+    assert(!choice.offer(Triple{1,2,3}, 1, false));
+    assert(!choice.offer(Triple{NAN,0,0}, 2, true));
+    assert(!choice.found);
+    assert(choice.offer(Triple{4,5,6}, 3, true));
+    assert(!choice.offer(Triple{7,8,9}, 4, true));
+    assert(choice.found && choice.route == 3 && choice.value == (Triple{4,5,6}));
+  }
   constexpr int area = 4;
   const auto selected = [](int i) { return i == 1 || i == 3; };
   const auto all = [](int) { return true; };

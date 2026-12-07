@@ -3447,6 +3447,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       return failure("perf02_stage_extent");
     }
 
+    /* S02b: bounded candidate witnesses, never a writable stage alias.
+     * Only the independent private-page comparison consumes these values. */
+    struct DetachedCorrection {
+      int dirty_i, sample;
+      float3 value;
+      unsigned route;
+    };
+    std::array<DetachedCorrection, 128> corrections{};
+    size_t correction_count = 0;
+    const char *preview_env = BLI_getenv("BLENDER_MULTIRES_LAYER_PREPUBLICATION_STABLE01");
+    const bool preview_requested = preview_env && std::strcmp(preview_env, "1") == 0;
+    const bool correction_channels_valid =
+        preview_requested &&
+        (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size()) &&
+        (ccg.grid_hidden.is_empty() ||
+         (ccg.grid_hidden.size() == ccg.grids_num && ccg.grid_hidden.group_size() == area));
+
     /* F18-B2: compare the actual validated packed/dense stage with the
      * arithmetic used by the equal-level native reshape. No replacement of
      * staged values, no extra persistent allocation, no publication authority.
@@ -3555,6 +3572,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   reverse -= prefix;
                   reverse /= layer.strength;
                   const bool reverse_hit = exact_replay(reverse);
+                  bke::multires_layers::ExactCandidateChoice<float3> choice;
+                  choice.offer(reverse, 1, reverse_hit);
                   using D3 = std::array<double, 3>;
                   const auto to_double = [](const float3 &v) { return D3{v.x, v.y, v.z}; };
                   const auto det = [](const D3 &a, const D3 &b, const D3 &c) {
@@ -3591,14 +3610,17 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       legacy[axis] /= double(layer.strength);
                       ordered[axis] /= double(layer.strength);
                     }
-                    const auto test_double = [&](const D3 &v) -> int {
+                    const auto test_double = [&](const D3 &v, unsigned route) -> int {
                       for (double value : v) {
                         if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) return -1;
                       }
-                      return int(exact_replay(float3(float(v[0]), float(v[1]), float(v[2]))));
+                      const float3 value(float(v[0]), float(v[1]), float(v[2]));
+                      const bool hit = exact_replay(value);
+                      choice.offer(value, route, hit);
+                      return int(hit);
                     };
-                    double_hit = test_double(legacy);
-                    double_reverse_hit = test_double(ordered);
+                    double_hit = test_double(legacy, 2);
+                    double_reverse_hit = test_double(ordered, 3);
                   }
                   /* B2a: same bounded search, sharing the standalone testable
                    * witness helper. The native oracle remains exact_replay.
@@ -3610,6 +3632,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       });
                   const bool found = witness.found;
                   neighbor_exact += uint64_t(found);
+                  if (found) {
+                    choice.offer(float3(witness.value[0], witness.value[1], witness.value[2]), 4, true);
+                  }
+                  if (choice.found && correction_channels_valid &&
+                      correction_count < corrections.size())
+                  {
+                    const int64_t slot = int64_t(g) * area + i;
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                    if (!hidden && std::isfinite(mask) && mask >= 0.0f && mask < 1.0f) {
+                      corrections[correction_count++] = {dirty_i, i, choice.value, choice.route};
+                    }
+                  }
                   std::printf("[PERF06_F22_FORWARD_SAMPLE] grid=%d offset=%d neighbor_exact=%d "
                               "reverse_exact=%d double_exact=%d double_reverse_exact=%d authority=0\n",
                               g, i, int(found), int(reverse_hit), double_hit, double_reverse_hit);
@@ -3675,8 +3710,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
      * layer stack, with only the selected active pages replaced. Never
      * temporarily swap live pointers, even for this bounded CHECK probe.
      * This observation is not permission to publish or retain the live CCG. */
-    const char *preview_env = BLI_getenv("BLENDER_MULTIRES_LAYER_PREPUBLICATION_STABLE01");
-    if (preview_env && std::strcmp(preview_env, "1") == 0) {
+    if (preview_requested) {
       using bke::multires_reconstruction_audit::Metrics;
       const auto review = [&]() -> bool {
         const int64_t n = ccg.positions.size();
@@ -3734,6 +3768,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         if (active_count != 1 || k != stack.size()) return false;
         candidate_mmd.sculpt_layers.first = &stack.first();
         candidate_mmd.sculpt_layers.last = &stack.last();
+        const auto measure_candidate = [&](bool corrected) -> bool {
         auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!candidate_view || candidate_view->positions.size() != n) return false;
         Metrics target, unchanged, protected_slots;
@@ -3766,10 +3801,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             !protected_slots.nonfinite && !invalid_masks;
         const bool exact = finite && !target.bit_changed && !unchanged.bit_changed &&
                            !protected_slots.bit_changed;
-        std::printf("[STABLE01_S02_PREPUBLICATION] result=%s samples=%llu edited=%llu "
+        std::printf("[%s] result=%s samples=%llu edited=%llu "
                     "target_changed=%llu unchanged_samples=%llu unchanged_changed=%llu "
                     "protected_samples=%llu protected_changed=%llu interior=%llu boundary=%llu "
                     "nonfinite=%llu invalid_masks=%llu master_stores=0 authority=0\n",
+                    corrected ? "STABLE01_S02_CORRECTED" : "STABLE01_S02_PREPUBLICATION",
                     !finite ? "INCONCLUSIVE" : exact ? "EXACT" : "MISMATCH",
                     static_cast<unsigned long long>(target.samples),
                     static_cast<unsigned long long>(edited),
@@ -3782,6 +3818,24 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(boundary),
                     static_cast<unsigned long long>(target.nonfinite),
                     static_cast<unsigned long long>(invalid_masks));
+        return true;
+        };
+        if (!measure_candidate(false)) return false;
+        /* First evaluator has been destroyed. Reuse exactly the same private
+         * pages for the corrected variant; persistent stage is untouched. */
+        std::array<unsigned, 5> choices{};
+        for (size_t j = 0; j < correction_count; ++j) {
+          const DetachedCorrection &c = corrections[j];
+          copy_v3_v3(pages[c.dirty_i][c.sample], c.value);
+          ++choices[c.route];
+        }
+        std::printf("[STABLE01_S02_CORRECTIONS] selected=%llu reverse=%u double=%u "
+                    "double_reverse=%u neighbor=%u authority=0\n",
+                    static_cast<unsigned long long>(correction_count),
+                    choices[1], choices[2], choices[3], choices[4]);
+        if (correction_count && !measure_candidate(true)) {
+          std::printf("[STABLE01_S02_CORRECTED] result=INCONCLUSIVE authority=0\n");
+        }
         return true;
       };
       bool observed = false;

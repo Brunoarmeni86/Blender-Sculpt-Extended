@@ -74,6 +74,26 @@ AdjacentFloatWitness find_adjacent_float_witness(const std::array<float, 3> &cen
   return result;
 }
 
+/* S02b: deterministic first exact candidate. Callers offer candidates in
+ * priority order, including their original value if it has not been tested.
+ * This only records an exact witness against the supplied oracle. */
+template<typename Value> struct ExactCandidateChoice {
+  bool found = false;
+  unsigned route = 0;
+  Value value{};
+  bool offer(const Value &candidate, unsigned candidate_route, bool exact)
+  {
+    if (found || !exact) return false;
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(candidate[axis])) return false;
+    }
+    value = candidate;
+    route = candidate_route;
+    found = true;
+    return true;
+  }
+};
+
 /* PERF02-A1: validate only the samples the exact-level publisher will store.
  * Dense staging can contain intentionally uninitialized, unselected entries.
  * This is a layout/value check, not a proof of complete writer coverage. */
