@@ -48,6 +48,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_coverage_test.cc -o /tmp/sparse_coverage
           /tmp/sparse_coverage
+      - name: S300 CCG signed index and resolution boundaries
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel/intern doc/sculpt_extended/tests/subdiv_ccg_layout_s300_test.cc -o /tmp/ccg_layout_s300
+          /tmp/ccg_layout_s300
       - name: PERF02 exact-layer stage validation and sparse exchange
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/perf02_layer_stage_test.cc -o /tmp/perf02_layer_stage

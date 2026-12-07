@@ -21,6 +21,7 @@
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "subdiv_ccg_eval_schedule_t11.hh"
+#include "subdiv_ccg_layout_s300.hh"
 
 #include "MEM_guardedalloc.h"
 
@@ -126,11 +127,11 @@ static void shape_key_ccg_stitch_update_normals(SubdivCCG &subdiv_ccg,
  * \{ */
 
 /* TODO(sergey): Make it more accessible function. */
-static int topology_refiner_count_face_corners(
+static int64_t topology_refiner_count_face_corners(
     const opensubdiv::TopologyRefinerImpl *topology_refiner)
 {
   const int num_faces = topology_refiner->base_level().GetNumFaces();
-  int num_corners = 0;
+  int64_t num_corners = 0;
   for (int face_index = 0; face_index < num_faces; face_index++) {
     num_corners += topology_refiner->base_level().GetFaceVertices(face_index).size();
   }
@@ -139,23 +140,28 @@ static int topology_refiner_count_face_corners(
 
 /* NOTE: Grid size and layer flags are to be filled in before calling this
  * function. */
-static void subdiv_ccg_alloc_elements(SubdivCCG &subdiv_ccg,
+static bool subdiv_ccg_alloc_elements(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
                                       const SubdivToCCGSettings &settings)
 {
   const opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv.topology_refiner;
   /* Allocate memory for surface grids. */
-  const int64_t num_grids = topology_refiner_count_face_corners(topology_refiner);
-  const int64_t grid_size = grid_size_from_level(subdiv_ccg.level);
-  const int64_t grid_area = grid_size * grid_size;
-  subdiv_ccg.positions.reinitialize(num_grids * grid_area);
+  if (!topology_refiner ||
+      topology_refiner_count_face_corners(topology_refiner) != subdiv_ccg.grids_num)
+  {
+    return false;
+  }
+  /* The builder checked the signed sample-index domain before allocation. */
+  const int64_t samples = int64_t(subdiv_ccg.grids_num) * subdiv_ccg.grid_area;
+  subdiv_ccg.positions.reinitialize(samples);
   if (settings.need_normal) {
-    subdiv_ccg.normals.reinitialize(num_grids * grid_area);
+    subdiv_ccg.normals.reinitialize(samples);
   }
   if (settings.need_mask) {
-    subdiv_ccg.masks.reinitialize(num_grids * grid_area);
+    subdiv_ccg.masks.reinitialize(samples);
   }
   /* TODO(sergey): Allocate memory for loose elements. */
+  return true;
 }
 
 /** \} */
@@ -1773,6 +1779,13 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
 {
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
 #ifdef WITH_OPENSUBDIV
+  const auto layout = bke::subdiv_ccg_s300::checked_layout(
+      settings.resolution, coarse_mesh.corners_num);
+  if (!layout.valid) {
+    std::fprintf(stderr, "[SUBDIV_CCG_LAYOUT_S300] result=REFUSED resolution=%d corners=%d reason=index_domain\n",
+                 settings.resolution, coarse_mesh.corners_num);
+    return {};
+  }
   blender::bke::sculpt_cold_v01::Scope memory_trace("subdiv.ccg_storage", &coarse_mesh);
   /* LAYER_VISIBLE_CCG_BUILD_TRACE_V2 */
   const char *layer_trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
@@ -1783,17 +1796,22 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   std::unique_ptr<SubdivCCG> subdiv_ccg = std::make_unique<SubdivCCG>();
   subdiv_ccg->subdiv = owned_subdiv.release();
   subdiv_ccg->level = bitscan_forward_i(settings.resolution - 1);
-  subdiv_ccg->grid_size = grid_size_from_level(subdiv_ccg->level);
-  subdiv_ccg->grid_area = subdiv_ccg->grid_size * subdiv_ccg->grid_size;
+  subdiv_ccg->grid_size = layout.side;
+  subdiv_ccg->grid_area = layout.area;
   subdiv_ccg->coarse_face_offsets_storage = Array<int>(coarse_mesh.faces().data());
   subdiv_ccg->coarse_grid_to_face_storage = Array<int>(coarse_mesh.corner_to_face_map());
   subdiv_ccg->faces = OffsetIndices<int>(subdiv_ccg->coarse_face_offsets_storage.as_span());
   subdiv_ccg->grids_num = subdiv_ccg->faces.total_size();
   subdiv_ccg->grid_to_face_map = subdiv_ccg->coarse_grid_to_face_storage.as_span();
   if (coarse_mesh.corners_num) {
-    BLI_assert(subdiv.topology_refiner);
     const double alloc_start = layer_trace ? BLI_time_now_seconds() : 0.0;
-    subdiv_ccg_alloc_elements(*subdiv_ccg, subdiv, settings);
+    if (subdiv_ccg->grids_num != coarse_mesh.corners_num ||
+        !subdiv_ccg_alloc_elements(*subdiv_ccg, subdiv, settings))
+    {
+      stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);
+      std::fprintf(stderr, "[SUBDIV_CCG_LAYOUT_S300] result=REFUSED reason=topology_layout\n");
+      return {};
+    }
     ccg_trace_lifecycle_t11("ALLOCATED", *subdiv_ccg, &coarse_mesh);
     memory_trace.mark("allocate_elements");
     const double alloc_end = layer_trace ? BLI_time_now_seconds() : 0.0;
