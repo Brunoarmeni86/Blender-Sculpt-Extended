@@ -3,6 +3,7 @@
 
 #include "BKE_multires_xperf_normal_band.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
+#include "BKE_multires_mutation_batch.hh"
 #include <algorithm>
 #include <memory>
 #include <new>
@@ -195,6 +196,100 @@ class NormalTileCache {
     entries_.reset();
     revisions_.reset();
     bytes_ = 0;
+  }
+};
+
+/* F22-H2/H4/H5: gate-bound cache adapter for the independently certified
+ * source contract. The gate must outlive the adapter and all calls. No
+ * mutable cache operation is allowed from a shared Read group. Exclusive
+ * operations are serialized by their caller, not shared with worker tasks.
+ * Neither a matching token nor a 'complete' flag proves native allocation
+ * lifetime, all-writer participation or the geometry/normal dependency
+ * closure. This adapter is standalone until those facts are established.
+ * On refusal the caller continues the native writer/dense read path. */
+class BoundNormalRevisionCache {
+  using Gate = multires_journal::MutationBatchGate;
+  using Binding = multires_journal::MutationBinding;
+  const Gate &gate_;
+  Binding binding_{};
+  NormalCacheScope scope_{};
+  NormalTileCache cache_;
+  uint64_t revision_ = 0;
+  bool active_ = false;
+
+ public:
+  explicit BoundNormalRevisionCache(const Gate &gate) : gate_(gate) {}
+  BoundNormalRevisionCache(const BoundNormalRevisionCache &) = delete;
+  BoundNormalRevisionCache &operator=(const BoundNormalRevisionCache &) = delete;
+
+  bool bind(const Gate::Exclusive &lease, const Binding &binding, uint64_t producer,
+            uint64_t grids, int side, uint64_t slots, uint64_t budget)
+  {
+    if (active_ || !gate_.owns_exclusive(lease, binding) || !producer) return false;
+    const NormalCacheScope scope{binding.owner, binding.view, binding.layout,
+                                 producer, binding.generation};
+    if (!cache_.bind(scope, grids, side, slots, budget)) return false;
+    for (uint64_t g = 0; g < grids; ++g) {
+      if (!cache_.advance(scope, g, 1)) {
+        cache_.retire();
+        return false;
+      }
+    }
+    binding_ = binding;
+    scope_ = scope;
+    revision_ = 1;
+    active_ = true;
+    return true;
+  }
+
+  /* Copy values only. Concurrent readers never insert/evict cache entries. */
+  bool get(const Gate::Read &lease, const Binding &binding, uint64_t producer,
+           NormalTileKey key, int &w, int &h, NormalTileBits &out) const
+  {
+    if (!gate_.owns_read(lease, binding)) return false;
+    return active_ && binding == binding_ && producer == scope_.producer &&
+           cache_.get(scope_, key, w, h, out);
+  }
+
+  /* A delayed fill must carry its original per-grid revision in the key. */
+  bool put(const Gate::Exclusive &lease, const Binding &binding, uint64_t producer,
+           NormalTileKey key, int w, int h, const NormalTileBits &data)
+  {
+    if (!gate_.owns_exclusive(lease, binding)) return false;
+    return active_ && binding == binding_ && producer == scope_.producer &&
+           cache_.put(scope_, key, w, h, data);
+  }
+
+  /* Caller must hold the actual writer boundary and independently certify
+   * the full affected normal footprint (including halo/stitch). Revoke
+   * before any source write. Unknown closure retires, never suppresses a
+   * legacy write. A completed invalidation assigns one non-reused revision
+   * to the selected grids; clean grids keep their previous revision. */
+  bool before_write(const Gate::Exclusive &lease, const Binding &binding,
+                    uint64_t producer, const uint64_t *closed_grids,
+                    uint64_t count, bool complete, uint64_t &new_revision)
+  {
+    new_revision = 0;
+    if (!gate_.owns_exclusive(lease, binding)) return false;
+    if (!active_) return false;
+    if (!(binding == binding_) || producer != scope_.producer || !complete ||
+        revision_ == std::numeric_limits<uint64_t>::max() ||
+        !cache_.advance_complete(scope_, closed_grids, count, revision_ + 1, complete))
+    {
+      cache_.retire();
+      active_ = false;
+      return false;
+    }
+    new_revision = ++revision_;
+    return true;
+  }
+
+  bool retire(const Gate::Exclusive &lease, const Binding &binding)
+  {
+    if (!gate_.owns_exclusive(lease, binding)) return false;
+    cache_.retire();
+    active_ = false;
+    return true;
   }
 };
 

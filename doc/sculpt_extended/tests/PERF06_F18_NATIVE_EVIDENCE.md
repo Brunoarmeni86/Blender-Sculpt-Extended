@@ -476,3 +476,18 @@ are observational, not native allocation pins or exhaustive writer closure.
 Do not connect live normal cache or claim native read safety yet. F22-F1
 source-contract regression fixed by retaining audit boundary and adding
 bounded fallback observation checks.
+
+F22-H2/H4/H5: standalone gate-bound revision-cache adapter, not native
+admission. Gate ownership checks compare reservation control-block identity
+as well as binding values. Read group only copies existing tiles; exclusive
+caller serializes fills/invalidation. One monotonic write revision for the
+independently closed grid list; clean grids retain revision; unknown closure
+or producer/storage/layout rebind retires/refuses old cache. Stale fills
+refused. Tests cover foreign gate with same numeric IDs, reader exclusion,
+selective invalidation, old fill, unknown footprint and storage replacement.
+F22-H3 audit: subdiv_ccg.cc has full and regional evaluation, raw-grid
+normal production, seam boundary/corner writes and reused adjacency stitch;
+draw_pbvh uses a borrowed dense adapter. Census is not alias closure. Existing
+MasterWriteObservations and LifetimeWitness are observational and native
+MutationBatchGate adapters still use unbound reservations. No native pin,
+all-writer certificate, persistent live cache, or dense removal claimed.

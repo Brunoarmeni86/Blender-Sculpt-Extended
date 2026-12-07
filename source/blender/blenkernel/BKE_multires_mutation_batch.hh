@@ -236,6 +236,27 @@ class MutationBatchGate {
     return state_->mode == Mode::Exclusive;
   }
 
+  /* F22-H2: identity equality is insufficient: a reservation from another
+   * gate with identical numeric binding cannot protect this gate's data.
+   * Callers retain the supplied token through the complete operation. */
+  bool owns_read(const Read &token, const MutationBinding &expected) const
+  {
+    if (!token.lease_ || token.lease_->state != state_ || !token.matches(expected)) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Read && state_->binding == expected;
+  }
+
+  bool owns_exclusive(const Exclusive &token, const MutationBinding &expected) const
+  {
+    if (!token.lease_ || token.lease_->state != state_ || !expected.valid()) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Exclusive && state_->binding == expected;
+  }
+
   /* No unbound read mode or implicit upgrade. A caller that cannot prove
    * binding identities must continue using the existing dense read path. */
   Read try_read(const MutationBinding &expected)

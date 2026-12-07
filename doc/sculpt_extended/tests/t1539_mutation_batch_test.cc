@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_mutation_batch.hh"
+#include "BKE_multires_xperf_normal_cache.hh"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -247,6 +248,72 @@ int main()
     exclusive = {};
     check(!g.try_read(initial) && bool(g.try_read(next)));
   }
+  /* F22-H2/H4/H5: same numeric IDs on a foreign gate do not authorize
+   * reads or invalidation. Dirty revisions cannot accept stale fills. */
+  {
+    using namespace blender::bke::xperf;
+    Gate g, foreign; bind(g); bind(foreign);
+    BoundNormalRevisionCache cache(g);
+    NormalTileBits a{}, b{}, out{};
+    a[0] = {1,2,3}; b[0] = {4,5,6};
+    const NormalTileKey dirty{0,1,2,2}, clean{1,1,2,2};
+    constexpr uint64_t producer = 27;
+    int w = 0, h = 0;
+    uint64_t revision = 0;
+    auto wrong = foreign.try_exclusive(initial);
+    check(!cache.bind(wrong,initial,producer,3,33,16,1000000));
+    auto e = g.try_exclusive(initial);
+    check(cache.bind(e,initial,producer,3,33,16,1000000));
+    check(cache.put(e,initial,producer,dirty,16,16,a));
+    check(cache.put(e,initial,producer,clean,16,16,b));
+    const uint64_t changed[] = {0};
+    check(!cache.before_write(wrong,initial,producer,changed,1,true,revision) && !revision);
+    e = {}; wrong = {};
+    auto reader = g.try_read(initial);
+    auto impostor = foreign.try_read(initial);
+    check(!cache.get(impostor,initial,producer,dirty,w,h,out));
+    check(!cache.get(reader,initial,producer+1,dirty,w,h,out));
+    check(cache.get(reader,initial,producer,dirty,w,h,out) && out == a);
+    check(!g.try_exclusive(initial));
+    reader = {}; impostor = {};
+    e = g.try_exclusive(initial);
+    check(cache.before_write(e,initial,producer,changed,1,true,revision) && revision == 2);
+    check(!cache.put(e,initial,producer,dirty,16,16,a));
+    check(cache.put(e,initial,producer,{0,revision,2,2},16,16,b));
+    e = {};
+    reader = g.try_read(initial);
+    check(!cache.get(reader,initial,producer,dirty,w,h,out));
+    check(cache.get(reader,initial,producer,clean,w,h,out) && out == b);
+    check(cache.get(reader,initial,producer,{0,revision,2,2},w,h,out) && out == b);
+    reader = {};
+    e = g.try_exclusive(initial);
+    check(!cache.before_write(e,initial,producer,nullptr,0,false,revision) && !revision);
+    e = {};
+    reader = g.try_read(initial);
+    check(!cache.get(reader,initial,producer,clean,w,h,out));
+  }
+  {
+    using namespace blender::bke::xperf;
+    Gate g; bind(g);
+    BoundNormalRevisionCache cache(g);
+    auto e = g.try_exclusive(initial);
+    check(cache.bind(e,initial,27,2,33,16,1000000));
+    NormalTileBits data{}, out{};
+    const NormalTileKey key{0,1,2,2};
+    check(cache.put(e,initial,27,key,16,16,data));
+    Binding next = initial; ++next.generation; ++next.storage;
+    check(e.rebind(next));
+    check(!cache.put(e,initial,27,key,16,16,data));
+    check(!cache.put(e,next,27,key,16,16,data));
+    e = {};
+    auto reader = g.try_read(next);
+    int w = 0, h = 0;
+    check(!cache.get(reader,next,27,key,w,h,out));
+    reader = {};
+    e = g.try_exclusive(next);
+    check(cache.retire(e,next));
+    check(!cache.bind(e,next,27,2,33,16,1000000));
+  }
   if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
     for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {
       native_batch_record("FLUSH_BUSY", true);
@@ -254,5 +321,5 @@ int main()
       native_batch_record(stage, true);
     }
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=18");
+  std::puts("T1539_MUTATION_BATCH_PASS cases=20");
 }
