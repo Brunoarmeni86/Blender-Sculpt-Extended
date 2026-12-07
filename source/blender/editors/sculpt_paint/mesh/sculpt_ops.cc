@@ -2072,6 +2072,12 @@ static wmOperatorStatus sculpt_multires_layer_commit_exec(bContext *C, wmOperato
   const SculptSession *ss_before = ob->runtime->sculpt_session;
   const bool had_pending_coords = ss_before && ss_before->subdiv_ccg &&
                                   ss_before->subdiv_ccg->dirty.coords;
+  /* B5a: capture channel flags before commit can replace the CCG.
+   * Observation only; no new retained-view permission. */
+  const bool had_pending_masks = ss_before && ss_before->subdiv_ccg &&
+                                 ss_before->subdiv_ccg->dirty.masks;
+  const bool had_pending_hidden = ss_before && ss_before->subdiv_ccg &&
+                                  ss_before->subdiv_ccg->dirty.hidden;
   bool local_surface_preserved = false;
   if (!sculpt_multires_layer_commit(*ob, *op, &local_surface_preserved)) {
     return OPERATOR_CANCELLED;
@@ -2124,6 +2130,11 @@ static wmOperatorStatus sculpt_multires_layer_commit_exec(bContext *C, wmOperato
                 int(had_pending_coords),
                 int(local_surface_preserved),
                 (BLI_time_now_seconds() - request_start) * 1000.0);
+    std::printf("[STABLE01_B5_REFRESH] coords=%d masks=%d hidden=%d keep_ccg=%d "
+                "defer_sync=%d geometry_tag=%d sync_tag=%d authority=0\n",
+                int(had_pending_coords), int(had_pending_masks), int(had_pending_hidden),
+                int(keep_ccg), int(defer_sync), int(!defer_sync && !keep_ccg),
+                int(!defer_sync && keep_ccg));
     std::fflush(stdout);
   }
   /* ND_MODIFIER schedules a complete Multires evaluation even without a

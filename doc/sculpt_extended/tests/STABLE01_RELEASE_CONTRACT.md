@@ -180,3 +180,24 @@ all-distinct or invalid. Add bounded per-slot records and boundary/interior
 counts without changing old F22 aggregates or persistent state. Invalid
 patterns and nonfinite inputs cannot certify protection. Standalone tests
 cover all eight equality patterns and nonfinite input. No solver promotion.
+
+### B4 local route admission review
+The current native call passes false as layer authorization; the explicit
+legacy test control and scope do not grant production admission. Existing
+PERF02 source contract tests already guard pre-store preparation, refusal,
+unknown writer revocation and separation from the native base permit.
+Do not add another independent authority system or replace false with a
+coverage observation. A future admitted route must bind original owner,
+view, layout and active layer, close all writers and seam dependencies,
+validate candidate before stores, and independently reconstruct persistent
+geometry. Until native evidence, keep this existing guard unchanged.
+
+### B5a refresh observation
+Explicit commit currently keys the no-pending decision on coordinates, not
+Mask/Hide. Capture these two dirty flags before commit and report them
+with the actual tag/defer decision under existing trace control. This is
+not evidence of a Mask/Hide bug by itself: independent channel publication
+may already synchronize correctly. Preserve the existing refresh policy
+and F22 marker. The trace has no authority; source test checks order and
+absence of additional tag/retention writes. B3 observation now additionally
+checks grid side/area and detached reference dimensions before indexing.

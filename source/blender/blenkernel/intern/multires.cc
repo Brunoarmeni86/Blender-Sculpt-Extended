@@ -7887,7 +7887,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     const char *global_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F22_GLOBAL_PROTECTION");
     const bool global_probe = global_env && std::strcmp(global_env, "1") == 0;
     const int64_t global_count = ccg->positions.size();
-    const bool global_layout = ccg->grid_area > 0 && global_count > 0 && global_count <= 1048576 &&
+    const bool global_layout = ccg->grid_size > 1 &&
+        int64_t(ccg->grid_size) * ccg->grid_size == ccg->grid_area &&
+        ccg->grid_area > 0 && global_count > 0 && global_count <= 1048576 &&
         global_count == int64_t(ccg->grids_num) * ccg->grid_area &&
         ccg->level == mmd->totlvl && !ccg->dirty.masks && !ccg->dirty.hidden &&
         (ccg->masks.is_empty() || ccg->masks.size() == global_count) &&
@@ -8317,7 +8319,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       try {
         std::unique_ptr<SubdivCCG> fresh;
         if (global_observed) fresh = multires_perf06_full_reference(*mesh, *mmd, *ccg);
-        if (!fresh) {
+        if (!fresh || fresh->positions.size() != global_count ||
+            fresh->grid_size != ccg->grid_size || fresh->grids_num != ccg->grids_num) {
           std::printf("[PERF06_F22_GLOBAL_PROTECTION] result=INCONCLUSIVE reason=scope authority=0\n");
         }
         else {

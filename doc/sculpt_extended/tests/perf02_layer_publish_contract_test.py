@@ -40,6 +40,21 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("if (staged_publish && (ccg.level != mmd.totlvl", self.source)
 
 
+    def test_stable_refresh_observation_does_not_authorize_retention(self):
+        path = SOURCE.parents[2] / "editors/sculpt_paint/mesh/sculpt_ops.cc"
+        src = path.read_text(encoding="utf-8")
+        block = src.split("static wmOperatorStatus sculpt_multires_layer_commit_exec(", 1)[1]
+        block = block.split("return OPERATOR_FINISHED;", 1)[0]
+        commit = block.index("if (!sculpt_multires_layer_commit(")
+        for token in ("had_pending_coords =", "had_pending_masks =", "had_pending_hidden ="):
+            self.assertLess(block.index(token), commit)
+        self.assertIn("(!had_pending_coords || keep_ccg)", block)
+        trace = block.split('std::printf("[STABLE01_B5_REFRESH]', 1)[1]
+        trace = trace.split("std::fflush(stdout);", 1)[0]
+        self.assertIn("authority=0", trace)
+        self.assertNotIn("DEG_id_tag_update(", trace)
+        self.assertNotIn("keep_ccg =", trace)
+
     def test_untracked_restore_revokes_before_mutable_span(self):
         root = SOURCE.parents[2]
         header = (root / "blenkernel/BKE_subdiv_ccg.hh").read_text()
