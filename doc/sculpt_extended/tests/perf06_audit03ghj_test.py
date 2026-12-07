@@ -35,6 +35,27 @@ class Audit(unittest.TestCase):
         self.assertLess(fallback.index("canonical_before = {};"),
                         fallback.index("[LAYER_COMMIT_ROUTE] route=GLOBAL"))
 
+    def test_global_protection_observation_is_bounded_and_non_authoritative(self):
+        src = MULTIRES.read_text()
+        block = src.split("/* The independent precommit reference", 1)[1]
+        setup = block.split("const bool live_displacement_active", 1)[0]
+        self.assertIn("global_count <= 1048576", setup)
+        self.assertIn("ccg->level == mmd->totlvl", setup)
+        self.assertIn("!ccg->dirty.masks && !ccg->dirty.hidden", setup)
+        self.assertIn("canonical_before = {};", setup)
+        publication = block.split('trace_phase("validate_masks");', 1)[1].split(
+            "ccg->dirty.coords = false;", 1)[0]
+        self.assertLess(publication.index("protected_payload_changed +="),
+                        publication.index("before_layer_payload_write()"))
+        after = publication.split('trace_phase("publish");', 1)[1]
+        self.assertIn("multires_perf06_full_reference", after)
+        self.assertIn("old_live.add", after)
+        self.assertIn("old_new.add", after)
+        self.assertIn("live_new.add", after)
+        self.assertIn("catch (const std::bad_alloc &)", after)
+        self.assertNotIn("return fail()", after)
+        self.assertNotIn("return false;", after)
+
     def test_ledger_separates_transfer(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "cold.log"

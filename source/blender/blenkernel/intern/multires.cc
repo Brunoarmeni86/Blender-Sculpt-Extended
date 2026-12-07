@@ -7784,7 +7784,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
       return true;
     }
-    /* F22-F1: keep only old canonical positions in a separately requested
+    /* The independent precommit reference is normally retired here.
+     * F22-F1: keep only old canonical positions in a separately requested
      * bounded fallback observation. No publication permission. */
     Array<float3> global_before;
     const char *global_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F22_GLOBAL_PROTECTION");
