@@ -72,6 +72,28 @@ struct Metrics {
   }
 };
 
+/* B3: three exact comparisons of the same protected slot. A transition
+ * describes observed state, not permission to preserve or write a payload. */
+enum class ProtectionTransition : uint8_t {
+  Unchanged, BeforePublication, PublicationOnly, Restored, AllDistinct, Invalid, Count
+};
+inline ProtectionTransition protection_transition(bool old_live,
+                                                  bool old_new,
+                                                  bool live_new,
+                                                  bool finite)
+{
+  if (!finite) return ProtectionTransition::Invalid;
+  const unsigned pattern = unsigned(old_live) * 4 + unsigned(old_new) * 2 + unsigned(live_new);
+  switch (pattern) {
+    case 0: return ProtectionTransition::Unchanged;
+    case 6: return ProtectionTransition::BeforePublication;
+    case 3: return ProtectionTransition::PublicationOnly;
+    case 5: return ProtectionTransition::Restored;
+    case 7: return ProtectionTransition::AllDistinct;
+    default: return ProtectionTransition::Invalid;
+  }
+}
+
 struct Partition {
   Metrics selected_interior, selected_boundary, excluded_interior, excluded_boundary;
 

@@ -172,3 +172,11 @@ old payload in a changed grid. Do not copy protected positions back into the
 live CCG after commit as a substitute for master correctness. Refuse an
 unproved local candidate before stores; keep the A5 conservative fallback
 unchanged until evidence identifies an admissible correction.
+
+### B3a protected slot transition classification
+The existing bounded F22 global diagnostic now classifies all protected
+slots into unchanged, before-publication, publication-only, restored,
+all-distinct or invalid. Add bounded per-slot records and boundary/interior
+counts without changing old F22 aggregates or persistent state. Invalid
+patterns and nonfinite inputs cannot certify protection. Standalone tests
+cover all eight equality patterns and nonfinite input. No solver promotion.

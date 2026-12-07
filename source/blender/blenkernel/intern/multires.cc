@@ -8323,17 +8323,42 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         else {
           using bke::multires_reconstruction_audit::Metrics;
           Metrics old_live, old_new, live_new;
-          uint64_t invalid_masks = 0, reported = 0;
+          using bke::multires_reconstruction_audit::ProtectionTransition;
+          std::array<uint64_t, size_t(ProtectionTransition::Count)> transitions{};
+          uint64_t invalid_masks = 0, reported = 0, transition_reported = 0;
+          uint64_t changed_boundary = 0, changed_interior = 0;
           for (int64_t slot = 0; slot < global_count; ++slot) {
             const int g = int(slot / ccg->grid_area), i = int(slot % ccg->grid_area);
             const float mask = ccg->masks.is_empty() ? 0.0f : ccg->masks[slot];
             const bool hidden = !ccg->grid_hidden.is_empty() && bool(ccg->grid_hidden[g][i]);
             if (!std::isfinite(mask) || mask < 0.0f || mask > 1.0f) ++invalid_masks;
             if (mask != 1.0f && !hidden) continue;
+            const uint64_t previous_old_live = old_live.bit_changed;
+            const uint64_t previous_old_new = old_new.bit_changed;
+            const uint64_t previous_nonfinite = old_live.nonfinite + old_new.nonfinite + live_new.nonfinite;
             old_live.add(global_before[slot], ccg->positions[slot]);
             old_new.add(global_before[slot], fresh->positions[slot]);
             const uint64_t previous = live_new.bit_changed;
             live_new.add(ccg->positions[slot], fresh->positions[slot]);
+            const auto transition = bke::multires_reconstruction_audit::protection_transition(
+                old_live.bit_changed != previous_old_live,
+                old_new.bit_changed != previous_old_new,
+                live_new.bit_changed != previous,
+                previous_nonfinite == old_live.nonfinite + old_new.nonfinite + live_new.nonfinite);
+            ++transitions[size_t(transition)];
+            if (transition != ProtectionTransition::Unchanged) {
+              const int x = i % ccg->grid_size, y = i / ccg->grid_size;
+              const bool boundary = x == 0 || y == 0 ||
+                                    x == ccg->grid_size - 1 || y == ccg->grid_size - 1;
+              changed_boundary += uint64_t(boundary);
+              changed_interior += uint64_t(!boundary);
+              if (transition_reported < 128) {
+                ++transition_reported;
+                std::printf("[STABLE01_B3_PROTECTED_SLOT] grid=%d offset=%d transition=%u "
+                            "boundary=%d hidden=%d mask=%.9g authority=0\n",
+                            g, i, unsigned(transition), int(boundary), int(hidden), double(mask));
+              }
+            }
             if (live_new.bit_changed != previous && reported < 128) {
               ++reported;
               std::printf("[PERF06_F22_GLOBAL_PROTECTION_SAMPLE] grid=%d offset=%d hidden=%d mask=%.9g authority=0\n",
@@ -8341,6 +8366,19 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             }
           }
           const bool valid = old_live.comparable() && old_new.comparable() && live_new.comparable() && !invalid_masks;
+          std::printf("[STABLE01_B3_PROTECTION] samples=%llu unchanged=%llu before_publication=%llu "
+                      "publication_only=%llu restored=%llu all_distinct=%llu invalid=%llu "
+                      "boundary=%llu interior=%llu omitted=%llu authority=0\n",
+                      static_cast<unsigned long long>(live_new.samples),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::Unchanged)]),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::BeforePublication)]),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::PublicationOnly)]),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::Restored)]),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::AllDistinct)]),
+                      static_cast<unsigned long long>(transitions[size_t(ProtectionTransition::Invalid)]),
+                      static_cast<unsigned long long>(changed_boundary),
+                      static_cast<unsigned long long>(changed_interior),
+                      static_cast<unsigned long long>(changed_boundary + changed_interior - transition_reported));
           std::printf("[PERF06_F22_GLOBAL_PROTECTION] result=%s samples=%llu old_live_changed=%llu "
                       "old_new_changed=%llu live_new_changed=%llu payload_changed=%llu omitted=%llu authority=0\n",
                       !valid ? "INCONCLUSIVE" : (old_live.bit_changed || old_new.bit_changed || live_new.bit_changed) ? "MISMATCH" : "EXACT",

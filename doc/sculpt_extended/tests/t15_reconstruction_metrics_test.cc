@@ -11,6 +11,18 @@ int main()
 {
   const Point zero{0, 0, 0};
   {
+    using T = ProtectionTransition;
+    assert(protection_transition(false, false, false, true) == T::Unchanged);
+    assert(protection_transition(true, true, false, true) == T::BeforePublication);
+    assert(protection_transition(false, true, true, true) == T::PublicationOnly);
+    assert(protection_transition(true, false, true, true) == T::Restored);
+    assert(protection_transition(true, true, true, true) == T::AllDistinct);
+    assert(protection_transition(false, false, true, true) == T::Invalid);
+    assert(protection_transition(false, true, false, true) == T::Invalid);
+    assert(protection_transition(true, false, false, true) == T::Invalid);
+    assert(protection_transition(false, false, false, false) == T::Invalid);
+  }
+  {
     Metrics m;
     assert(!m.comparable() && std::isnan(m.rms()));
     m.add(zero, zero);
