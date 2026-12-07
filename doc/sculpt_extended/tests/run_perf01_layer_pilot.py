@@ -620,6 +620,10 @@ def main():
                    help="Require independent interior/seam reference for every staged commit")
     p.add_argument("--xperf-normal-mode", choices=("strict", "adaptive"), default="adaptive",
                    help="Detached F20 comparison in STAGED CHECK only; no timing override")
+    p.add_argument("--xperf-rebuild-ccg", action="store_true",
+                   help="F21 control: explicitly disable retained CCG and deferred sync")
+    p.add_argument("--verify-timing-effects", action="store_true",
+                   help="F21 separate timing lane: hash each edited/published state outside timers")
     p.add_argument("--xperf-producer-census", action="store_true",
                    help="Observe native normal producers in STAGED CHECK only")
     p.add_argument("--keep-implicit-zero", action="store_true",
@@ -651,6 +655,10 @@ def main():
         p.error("Live evaluator comparison requires PERF06 canonical oracle")
     if args.shared_raw_perf06 and not args.canonical_oracle_perf06:
         p.error("Shared raw cache requires PERF06 canonical oracle")
+    if args.xperf_rebuild_ccg and (args.keep_ccg or not args.canonical_oracle_perf06):
+        p.error("F21 rebuild control requires canonical oracle and no --keep-ccg")
+    if args.verify_timing_effects and (args.subdiv_compare or args.base_sparse):
+        p.error("F21 timing effect lane is for layer commits")
     if args.xperf_producer_census and not args.canonical_oracle_perf06:
         p.error("XPERF producer census requires canonical oracle")
     if args.canonical_oracle_perf06 and not (args.canonical_replay and args.candidate_ab):
@@ -798,6 +806,8 @@ def main():
                     keep_implicit_zero=args.keep_implicit_zero,
                     xperf_normal_mode=args.xperf_normal_mode,
                     xperf_producer_census=args.xperf_producer_census,
+                    xperf_rebuild_ccg=args.xperf_rebuild_ccg,
+                    verify_timing_effects=args.verify_timing_effects,
                     protected_fixture_perf06=args.protected_fixture_perf06,
                     regional_native_derivatives_perf06=args.regional_native_derivatives_perf06,
                     regional_tiled_perf06=args.regional_tiled_perf06,
@@ -867,6 +877,10 @@ def main():
         if args.keep_ccg:
             flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG="1",
                          BLENDER_SCULPT_COMMIT_DEFER_SYNC="1")
+        if args.xperf_rebuild_ccg:
+            flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG="0",
+                         BLENDER_SCULPT_COMMIT_DEFER_SYNC="0")
+        flags["BSE_PERF21_VERIFY_TIMING"] = "1" if args.verify_timing_effects and phase == "TIMING" else "0"
         if args.base_sparse:
             flags.update(BSE_PERF01_BASE="1",
                          BLENDER_MULTIRES_GEOMETRY_PROBE_T151="1",
@@ -1055,6 +1069,9 @@ def main():
             if phase == "TIMING":
                 row["timing"] = timing_summary(native_report["steps"])
                 row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
+                row["timing_effect_probe"] = native_report.get("timing_effect_probe", "OFF")
+                if args.verify_timing_effects and row["per_stroke_effect_verified"] is not True:
+                    row["result"] = "FAIL"
             if phase != "PREPARE" and (sha(fixture) != identity["fixture_sha256"] or
                                        sha(input_file) != input_hash):
                 raise RuntimeError("Input fixture modified")

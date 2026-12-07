@@ -17,7 +17,8 @@ CHECK = ("--candidate-ab", "--keep-ccg", "--reconstruction",
          "--canonical-oracle-perf06")
 TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F19_RAW_TILE", "PERF06_F19_STITCHED_INTERIOR",
-        "PERF06_F20_HYBRID", "PERF06_F20_NORMAL_PRODUCER")
+        "PERF06_F20_HYBRID", "PERF06_F20_NORMAL_PRODUCER",
+        "PERF06_F21_HOT_NORMALS", "PERF06_KEEP_IMPLICIT_ZERO")
 
 def matrix(suite):
     rows = []
@@ -35,6 +36,24 @@ def matrix(suite):
             rows.append(("scale_L" + str(level),
                          ("--candidate-ab", "--keep-ccg", "--scale-study",
                           "--level", str(level), "--grid", "17", "--layers", "1")))
+    if suite == "f21":
+        for protected in (False, True):
+            for c02 in (False, True):
+                for rebuild in (False, True):
+                    name = ("protected" if protected else "ordinary") + "_adaptive_c02" + str(int(c02)) + ("_rebuild" if rebuild else "_keep")
+                    opts = tuple(x for x in CHECK if x != "--keep-ccg") + (
+                        "--level","4","--grid","17","--layers","3",
+                        "--xperf-normal-mode","adaptive","--xperf-producer-census",
+                        "--xperf-rebuild-ccg" if rebuild else "--keep-ccg")
+                    if c02:
+                        opts += ("--keep-implicit-zero",)
+                    if protected:
+                        opts += ("--protected-fixture-perf06",)
+                    rows.append((name,opts))
+        for level in (5,6,7):
+            rows.append(("verified_scale_L"+str(level),("--candidate-ab","--keep-ccg",
+                         "--scale-study","--level",str(level),"--grid","17","--layers","1",
+                         "--verify-timing-effects")))
     return rows
 
 def parse_evidence(log):
@@ -75,6 +94,30 @@ def hybrid_state(rows, expected_mode):
         return "REFUSED_OR_SKIPPED"
     return "OBSERVED_EXACT_WITH_REFUSALS" if refused else "OBSERVED_EXACT"
 
+def residual_summary(comparisons):
+    out = {}
+    for key in ("STAGED_commit_0","STAGED_commit_1","STAGED_commit_2",
+                "STAGED_save","STAGED_reopen","STAGED_roundtrip",
+                "GLOBAL_commit_0","REJECT_commit_0"):
+        row = comparisons.get(key)
+        if not isinstance(row,dict):
+            out[key]={"status":"NOT_AVAILABLE"}
+            continue
+        detail=row.get("sample_detail",{})
+        records=detail.get("records",[])
+        counts={}
+        for sample in records:
+            grid=str(sample["grid"])
+            counts[grid]=counts.get(grid,0)+1
+        out[key]={"changed_samples":row.get("changed_samples"),
+                  "protected_changed":row.get("protected_changed"),
+                  "changed_boundary":row.get("changed_boundary"),
+                  "changed_interior":row.get("changed_interior"),
+                  "max_distance":row.get("max_distance"),
+                  "grid_counts":counts,"detail_complete":detail.get("omitted")==0 and
+                    len(records)==row.get("changed_samples")}
+    return out
+
 def load(path):
     if not path.is_file():
         return None
@@ -98,6 +141,13 @@ def git(*args):
 def self_test():
     assert len(matrix("all")) == 7
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
+    assert len(matrix("f21")) == 11
+    checks=[o for n,o in matrix("f21") if not n.startswith("verified_scale")]
+    assert len(checks)==8 and sum("--keep-implicit-zero" in o for o in checks)==4
+    assert sum("--xperf-rebuild-ccg" in o for o in checks)==4
+    assert all(("--keep-ccg" in o) != ("--xperf-rebuild-ccg" in o) for o in checks)
+    assert all("--verify-timing-effects" in o for n,o in matrix("f21") if n.startswith("verified_scale"))
+    assert residual_summary({})["STAGED_roundtrip"]["status"]=="NOT_AVAILABLE"
     assert all("--reconstruction" not in o for _,o in matrix("scale"))
     assert all("--xperf-producer-census" in o for _,o in matrix("check"))
     log = ("[PERF06_F20_HYBRID] result=EXACT_PRECHECK_REPLAY samples=1000 "
@@ -118,7 +168,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -180,13 +230,27 @@ def main():
                 path = run/"STAGED_CHECK"/"stdout.log"
                 evidence = parse_evidence(path.read_text(encoding="utf-8",errors="replace")
                                           if path.is_file() else "")
-                row["hybrid_state"] = hybrid_state(evidence["PERF06_F20_HYBRID"],
-                                                   name.rsplit("_",1)[1])
+                mode=options[options.index("--xperf-normal-mode")+1]
+                row["hybrid_state"] = hybrid_state(evidence["PERF06_F20_HYBRID"],mode)
+                row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
+                row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
+                row["refresh"]={}
+                row["c02"]={}
+                for route in ("GLOBAL","STAGED","REJECT"):
+                    logpath=run/(route+"_CHECK")/"stdout.log"
+                    log=logpath.read_text(encoding="utf-8",errors="replace") if logpath.is_file() else ""
+                    row["refresh"][route]=re.findall(r"\[LAYER_COMMIT_REFRESH\] request=(\w+)",log)
+                    row["c02"][route]=parse_evidence(log)["PERF06_KEEP_IMPLICIT_ZERO"]
+                if args.suite=="f21":
+                    expected="GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED"
+                    row["refresh_control_observed"]=row["refresh"]["STAGED"]==[expected]*3
                 write(cell/"xperf_evidence.json",evidence)
             # Existing pilot owns timing extraction and integrity semantics.
             # Do not label exit 2 or absent evidence PASS.
             row["status"] = ("COMPLETE_REVIEW_REQUIRED" if code==0 and row["identity_matches"]
                              and row["results_available"] else "FAIL_OR_REVIEW_REQUIRED")
+            if row.get("refresh_control_observed") is False:
+                row["status"]="REFRESH_CONTROL_NOT_EXERCISED"
         else:
             row["status"] = "INCOMPLETE"
         report["cells"].append(row)

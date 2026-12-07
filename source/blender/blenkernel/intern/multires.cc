@@ -5058,7 +5058,8 @@ static void multires_perf06_canonical_seam_probe(
  * All existing canonical consumers must have finished. The live CCG is not
  * passed in. Snapshot scope is local to this object, never a native revision.
  * Full exact comparison is mandatory before releasing its dense normals. */
-static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
+static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference,
+                                                     const Span<int> dirty_grids)
 {
   using namespace bke::xperf;
   using Position = std::array<float, 3>;
@@ -5136,7 +5137,7 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
             }
             exact.add(reference.normals[slot(g,x,y)], value);
             mix(first_hash, bits);
-          }, initial))
+          }, initial, false))
     {
       std::printf("[PERF06_F20_HYBRID] result=INCONCLUSIVE reason=initial_read authority=0\n");
       return;
@@ -5156,6 +5157,31 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
    * expects this array. Free its actual allocation, not a second copy.
    * Positions stay immutable. Never perform this on the live CCG. */
   const double verify_ms = (BLI_time_now_seconds() - verify_start) * 1000.0;
+  /* F21-D: test the actual dirty footprint separately from sequential
+   * full scans. Never prime the cache with unrelated grids. A bounded
+   * subset is explicitly identified; this is not cross-stroke reuse. */
+  std::vector<int> hot(dirty_grids.begin(), dirty_grids.end());
+  std::sort(hot.begin(),hot.end());
+  hot.erase(std::unique(hot.begin(),hot.end()),hot.end());
+  const size_t requested_hot=hot.size();
+  if (hot.size()>8) hot.resize(8);
+  bool hot_ok=!hot.empty();
+  uint64_t hot_hash=UINT64_C(14695981039346656037);
+  HybridReadStats hot_first;
+  Metrics hot_exact;
+  for (int g:hot) {
+    if (g<0 || g>=grids) { hot_ok=false; break; }
+    hot_ok &= view.read_grid<Position>(snapshot,uint64_t(g),quad,combine,
+        [&](int x,int y,const NormalBits &bits) {
+          Position v;
+          for (int k=0;k<3;++k) std::memcpy(&v[k],&bits[k],sizeof(float));
+          hot_exact.add(reference.normals[slot(g,x,y)],v);
+          mix(hot_hash,bits);
+        },hot_first);
+    if (!hot_ok) break;
+  }
+  hot_ok &= hot_exact.comparable() && !hot_exact.bit_changed &&
+            hot_exact.samples==uint64_t(hot.size())*uint64_t(area);
   reference.normals = Array<float3>();
   const double replay_start = BLI_time_now_seconds();
   HybridReadStats repeat;
@@ -5163,14 +5189,14 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   bool ok = reference.normals.is_empty();
   for (int g = 0; ok && g < grids; ++g) {
     ok = view.read_grid<Position>(snapshot, uint64_t(g), quad, combine,
-           [&](int, int, const NormalBits &bits) { mix(repeat_hash, bits); }, repeat);
+           [&](int, int, const NormalBits &bits) { mix(repeat_hash, bits); }, repeat, false);
   }
   const bool complete = ok && repeat.band + repeat.interior == uint64_t(samples) &&
                         first_hash == repeat_hash;
   std::printf("[PERF06_F20_HYBRID] result=%s samples=%llu dense_bytes=%llu "
               "hybrid_bytes=%llu dense_released=%d repeat_hits=%llu repeat_misses=%llu "
               "digest_match=%d adaptive=%d explicit_samples=%llu explicit_tiles=%llu "
-              "classify_ms=%.6f verify_ms=%.6f replay_ms=%.6f "
+              "classify_ms=%.6f verify_ms=%.6f replay_ms=%.6f streamed_tiles=%llu "
               "live_stores=0 authority=0\n",
               complete ? "EXACT_PRECHECK_REPLAY" : "INCOMPLETE_REPLAY",
               static_cast<unsigned long long>(samples),
@@ -5182,7 +5208,33 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
               int(first_hash == repeat_hash), int(adaptive),
               static_cast<unsigned long long>(repeat.explicit_samples),
               static_cast<unsigned long long>(repeat.explicit_tiles),
-              classify_ms, verify_ms, (BLI_time_now_seconds() - replay_start) * 1000.0);
+              classify_ms, verify_ms, (BLI_time_now_seconds() - replay_start) * 1000.0,
+              static_cast<unsigned long long>(repeat.streamed_tiles));
+  HybridReadStats hot_repeat;
+  uint64_t hot_repeat_hash=UINT64_C(14695981039346656037);
+  const double hot_start=BLI_time_now_seconds();
+  if (complete && hot_ok) {
+    for (int g:hot) {
+      hot_ok &= view.read_grid<Position>(snapshot,uint64_t(g),quad,combine,
+          [&](int,int,const NormalBits &bits){mix(hot_repeat_hash,bits);},hot_repeat);
+      if (!hot_ok) break;
+    }
+  }
+  const bool hot_complete=complete && hot_ok &&
+      hot_repeat.band+hot_repeat.interior==uint64_t(hot.size())*uint64_t(area) &&
+      hot_hash==hot_repeat_hash;
+  std::printf("[PERF06_F21_HOT_NORMALS] result=%s requested_grids=%llu tested_grids=%llu "
+              "samples=%llu warm_misses=%llu repeat_hits=%llu repeat_misses=%llu "
+              "streamed_tiles=%llu digest_match=%d ms=%.6f authority=0\n",
+              hot_complete ? "EXACT_PRECHECK_REPLAY" : "INCOMPLETE_OR_EMPTY",
+              static_cast<unsigned long long>(requested_hot),
+              static_cast<unsigned long long>(hot.size()),
+              static_cast<unsigned long long>(hot_repeat.band+hot_repeat.interior),
+              static_cast<unsigned long long>(hot_first.misses),
+              static_cast<unsigned long long>(hot_repeat.hits),
+              static_cast<unsigned long long>(hot_repeat.misses),
+              static_cast<unsigned long long>(repeat.streamed_tiles),
+              int(hot_hash==hot_repeat_hash),(BLI_time_now_seconds()-hot_start)*1000.0);
   std::fflush(stdout);
 }
 
@@ -5435,7 +5487,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   /* All existing reference consumers are finished, including the optional
    * queue-union restitch. The detached experiment must remain terminal. */
   if (reference) {
-    multires_perf06_detached_hybrid_normals(*reference);
+    multires_perf06_detached_hybrid_normals(*reference, grids);
   }
 }
 

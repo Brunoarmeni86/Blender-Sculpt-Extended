@@ -445,12 +445,17 @@ class Audit(unittest.TestCase):
         self.assertIn("classify_ms", block)
         self.assertIn("verify_ms", block)
         self.assertIn("replay_ms", block)
+        self.assertIn("initial, false", block)
+        self.assertIn("repeat, false", block)
+        self.assertIn("PERF06_F21_HOT_NORMALS", block)
+        self.assertIn("BLENDER_SCULPT_COMMIT_KEEP_CCG=\"0\"", pilot)
+        self.assertIn("BSE_PERF21_VERIFY_TIMING", pilot)
         self.assertNotIn("ccg.normals", block)
         tail = src.split("multires_perf06_canonical_seam_probe(\n      ccg,", 1)[1].split(
             "/* T15 shadow only.", 1)[0]
-        self.assertIn("multires_perf06_detached_hybrid_normals(*reference);", tail)
+        self.assertIn("multires_perf06_detached_hybrid_normals(*reference, grids);", tail)
         self.assertLess(tail.index("live_audit.report();"),
-                        tail.index("multires_perf06_detached_hybrid_normals(*reference);"))
+                        tail.index("multires_perf06_detached_hybrid_normals(*reference, grids);"))
 
     def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
         src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()

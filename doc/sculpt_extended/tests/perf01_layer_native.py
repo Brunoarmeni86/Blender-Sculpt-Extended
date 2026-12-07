@@ -17,6 +17,7 @@ OUT = Path(os.environ["BSE_PERF01_OUT"])
 FIXTURE = Path(os.environ["BSE_PERF01_FIXTURE"])
 PHASE = os.environ["BSE_PERF01_PHASE"]
 RECONSTRUCTION = os.environ.get("BSE_PERF01_RECONSTRUCTION") == "1"
+VERIFY_TIMING = PHASE == "TIMING" and os.environ.get("BSE_PERF21_VERIFY_TIMING") == "1"
 BASE = os.environ.get("BSE_PERF01_BASE") == "1"
 LAYERS = 0 if BASE else int(os.environ.get("BSE_PERF03_LAYERS", "1"))
 BRUSH = os.environ.get("BSE_PERF03_BRUSH", "Draw")
@@ -397,11 +398,12 @@ def run_trial(area, region):
             "EXEC_DEFAULT", True, stroke=points, mode="NORMAL",
             ignore_background_click=False, override_location=False), BRUSH)
         print("PERF01_STROKE_END", i, flush=True)
-        if PHASE == "CHECK":
+        if PHASE == "CHECK" or VERIFY_TIMING:
             edited = channels("edited_" + str(i))
             require(edited["positions_hash"] != previous["positions_hash"],
                     "Stroke did not change surface")
-            fingerprint("EDITED_" + str(i), capture_surface=True)
+            if PHASE == "CHECK":
+                fingerprint("EDITED_" + str(i), capture_surface=True)
         print("PERF01_COMMIT_BEGIN", i, flush=True)
         if BASE:
             commit_ms = timed(lambda: bpy.ops.sculpt.multires_geometry_probe_t151("EXEC_DEFAULT"),
@@ -413,9 +415,10 @@ def run_trial(area, region):
         update_ms = timed(bpy.context.view_layer.update, "dependency update")
         row = dict(index=i, first=i == 0, stroke_ms=stroke_ms, commit_ms=commit_ms,
                    update_ms=update_ms, total_ms=stroke_ms + commit_ms + update_ms)
-        if PHASE == "CHECK":
+        if PHASE == "CHECK" or VERIFY_TIMING:
             after = channels("after_" + str(i))
-            fingerprint("AFTER_" + str(i), capture_surface=True)
+            if PHASE == "CHECK":
+                fingerprint("AFTER_" + str(i), capture_surface=True)
             for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
                           "hidden_samples", "sample_count", "level", "master_level"):
                 require(after[field] == initial[field] == edited[field],
@@ -448,7 +451,9 @@ def run_trial(area, region):
     REPORT["timing_scope"] = (
         "CPU wall times: brush operator incl. undo, explicit layer commit, view_layer.update; "
         "excludes raycasts, snapshots, fixture creation, startup and GPU completion")
-    REPORT["per_stroke_effect_verified"] = PHASE == "CHECK"
+    REPORT["per_stroke_effect_verified"] = (PHASE == "CHECK" or VERIFY_TIMING) and all(
+        row.get("effective") is True for row in REPORT["steps"]) and len(REPORT["steps"]) == REPEATS
+    REPORT["timing_effect_probe"] = "CHANNEL_HASHES_OUTSIDE_TIMERS" if VERIFY_TIMING else "OFF"
 
 
 def lifecycle_check():

@@ -373,3 +373,38 @@ python doc/sculpt_extended/tests/run_perf06_f20_campaign.py --blender $exe --bin
 Set $exe to the actual new installation's blender.exe, not an earlier build.
 Run requires numpy for canonical comparisons. Keep default operational
 buffer dense until native validation, closure and read lifetime work passes.
+
+## F21-A/B/C/D/E — native evidence and controlled correction campaign
+
+Reopened original PERF06_F20_FULL_20261207_173114_113.rar (build 6259dbce95fca8397d5def516a7e01f7d3ac3221).
+Ordinary/adaptive and protected/adaptive reconstruction reports show zero
+STAGED commit/save changes, then 43/34 roundtrip changes in exactly six grids:
+576 (6/6),577 (9/7),578 (13/12),579 (13/7),580 (1/1),583 (1/1).
+Ordinary boundary/interior=22/21; protected=26/8; no protected STAGED
+roundtrip changes. GLOBAL/REJECT layer_hash changes after reopen; C02 was
+not requested in F20. GLOBAL protected first commit changes two protected
+positions. All canonical position/normal and queue-union restitch previews
+exact. Existing local tangent comparison exact on tested selected samples;
+this does not certify forward reconstruction or all producers.
+
+F21 campaign (--suite f21): ordinary/protected x C02 off/on x keep/rebuild
+= eight L4 cells using adaptive reference. Reuses existing C02 policy and
+explicitly disables BOTH KEEP_CCG and DEFER_SYNC in rebuild control (default
+on otherwise). Observe actual LAYER_COMMIT_REFRESH requests. This is a
+conservative existing geometry reconstruction control, not a new local
+publication repair. Report per-grid residual details, raw persistence and
+C02 route evidence; no acceptance relaxation. Three additional scale cells
+L5/L6/L7 verify per-stroke edits/published changes and protection-channel
+hashes outside measured intervals. This instrumented timing lane changes
+cache state/overhead and must not be conflated with prior uninstrumented
+measurements. It does not certify raw protected position parity on scale.
+
+F21-D: full hybrid reference scans bypass derived cache (still recompute all
+normal tiles and compare exact initial bits); actual dirty grids, sorted
+and limited to eight, are primed before release and reread after streaming
+replay. Report streamed tiles and hot hits/misses separately; compare hot
+initial dense bits and post-release digest. Standalone one-slot test proves
+streaming another grid does not evict a hot tile. No cross-stroke lease or
+native revision inferred. No live normal buffer release. F21-F remains
+blocked by actual writer closure and read lifetime. Native build and GPU
+interactive S300 still separate.

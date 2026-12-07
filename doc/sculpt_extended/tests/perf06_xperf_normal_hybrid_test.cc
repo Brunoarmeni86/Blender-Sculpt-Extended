@@ -72,6 +72,18 @@ int main()
   assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
   assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
   assert(reuse.hits==1 && reuse.misses==1);
+  /* A streaming scan must not evict a resident hot tile. With one slot,
+   * a normal cached read of grid 1 would otherwise evict grid 0. */
+  {
+    HybridNormalView streaming;
+    assert(streaming.bind(scope,2,17,1,100000,[](uint64_t,int,int){return NormalBits{};}));
+    HybridReadStats first, scan, repeat;
+    assert(streaming.read_grid<V>(scope,0,quad,combine,emit,first));
+    assert(streaming.read_grid<V>(scope,1,quad,combine,emit,scan,false));
+    assert(scan.streamed_tiles==1 && scan.hits==0 && scan.misses==0);
+    assert(streaming.read_grid<V>(scope,0,quad,combine,emit,repeat));
+    assert(first.misses==1 && repeat.hits==1 && repeat.misses==0);
+  }
   {
     constexpr int s = 17;
     std::vector<V> positions(s*s,V{1,2,3}), current(s*s,V{1,2,3}), out(s*s);

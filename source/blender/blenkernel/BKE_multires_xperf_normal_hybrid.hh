@@ -14,6 +14,7 @@ namespace blender::bke::xperf {
 struct HybridReadStats {
   uint64_t band = 0, interior = 0, hits = 0, misses = 0;
   uint64_t explicit_samples = 0, explicit_tiles = 0;
+  uint64_t streamed_tiles = 0;
 };
 
 class HybridNormalView {
@@ -164,7 +165,7 @@ class HybridNormalView {
    * tiles of this particular detached snapshot. No normal source callback. */
   template<class Value, class Quad, class Combine, class Emit>
   bool read_grid(NormalCacheScope scope, uint64_t grid, Quad quad, Combine combine,
-                 Emit emit, HybridReadStats &stats)
+                 Emit emit, HybridReadStats &stats, bool cache_derived = true)
   {
     if (!band_ || !(scope == scope_) || grid >= grids_) return false;
     if (!layout_.visit([&](uint64_t x, uint64_t y, uint64_t i) {
@@ -196,12 +197,13 @@ class HybridNormalView {
         const NormalTileKey key{grid, 1, x, y};
         NormalTileBits tile{};
         int cw = 0, ch = 0;
-        if (cache_.get(scope, key, cw, ch, tile)) {
+        if (cache_derived && cache_.get(scope, key, cw, ch, tile)) {
           if (cw != w || ch != h) return false;
           ++stats.hits;
         }
         else {
-          ++stats.misses;
+          if (cache_derived) ++stats.misses;
+          else ++stats.streamed_tiles;
           if (!normal_tile<Value>(side, x, y, w, h,
                   [&](int a, int b) { return quad(grid, a, b); }, combine,
                   [&](int a, int b, const Value &v) {
@@ -210,7 +212,7 @@ class HybridNormalView {
                       const float component = v[axis];
                       std::memcpy(&bits[axis], &component, sizeof(float));
                     }
-                  }) || !cache_.put(scope, key, w, h, tile)) return false;
+                  }) || (cache_derived && !cache_.put(scope, key, w, h, tile))) return false;
         }
         for (int j = 0; j < h; ++j) {
           for (int i = 0; i < w; ++i) {
