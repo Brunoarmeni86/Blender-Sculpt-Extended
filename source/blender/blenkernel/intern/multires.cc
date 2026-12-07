@@ -85,6 +85,7 @@
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 #include "BKE_multires_xperf_normal_band.hh"
+#include "BKE_multires_xperf_native_normals.hh"
 #include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
@@ -6448,16 +6449,11 @@ static void multires_perf06_shadow_normal_history(SubdivCCG &ccg,
   const auto observe = [&](int g, bool replay) {
     const auto index = [&](int x, int y) { return int64_t(g) * area + y * side + x; };
     const auto quad = [&](int x, int y) {
-      float3 n;
-      normal_quad_v3(n, ccg.positions[index(x,y+1)], ccg.positions[index(x+1,y+1)],
-                     ccg.positions[index(x+1,y)], ccg.positions[index(x,y)]);
-      return n;
+      return native_quad_normal(ccg.positions[index(x,y+1)],ccg.positions[index(x+1,y+1)],
+                                ccg.positions[index(x+1,y)],ccg.positions[index(x,y)]);
     };
     const auto combine = [](const float3 &a, const float3 &b, const float3 &c, const float3 &d) {
-      float3 n(0.0f);
-      add_v3_v3(n,a); add_v3_v3(n,b); add_v3_v3(n,c); add_v3_v3(n,d);
-      mul_v3_fl(n,0.25f);
-      return n;
+      return native_average_four(a,b,c,d);
     };
     HybridReadStats stats;
     bool retried = false;

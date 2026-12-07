@@ -44,6 +44,14 @@ ANCHORS = {
     "region_prepare": (K+"multires.cc", "tx.prepare(ccg.grids_num", "call"),
     "receipt_observed_delta": (S+"sculpt_ops.cc", "observed_payload_delta(observed_before", "diagnostic_call"),
     "receipt_selective_copy_shadow": (S+"sculpt_ops.cc", "selective_copy_shadow(EvaluatedPayloadProof{},false)", "diagnostic_call"),
+    "native_recovery_quarantine": (K+"multires.cc", "multires_recovery_registry.require_recovery(recovery_identity.mesh_uid)", "call"),
+    "native_recovery_evidence": (K+"multires.cc", "tx.take_fatal_evidence()", "call"),
+    "native_recovery_sidecar": (K+"multires.cc", "write_recovery_sidecar(std::filesystem::u8path(recovery_dir)", "call"),
+    "draw_normal_verification": (D+"draw_pbvh.cc", "bke::xperf::verified_normal_grid<float3>(", "diagnostic_call"),
+    "draw_borrowed_verification": (D+"draw_pbvh.cc", "entry.candidate.read(", "diagnostic_call"),
+    "ccg_normal_history": (K+"multires.cc", "ccg.xperf_normal_history->begin(", "diagnostic_call"),
+    "draw_shared_normal_math": (D+"draw_pbvh.cc", "bke::xperf::native_average_four(a,b,c,d)", "call"),
+    "ccg_shared_normal_math": (K+"multires.cc", "return native_average_four(a,b,c,d)", "call"),
 }
 # Existing components that still need explicit lifecycle/caller review.
 PENDING = (

@@ -46,6 +46,7 @@
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_xperf_normal_provider.hh"
+#include "BKE_multires_xperf_native_normals.hh"
 #include "BKE_multires_xperf_normal_snapshot.hh"
 #include "BKE_multires_xperf_normal_borrowed.hh"
 #include <mutex>
@@ -620,19 +621,11 @@ static Span<float3> xperf_normal_grid_for_draw(
   }
   const auto index = [&](int x, int y) { return y * side + x; };
   const auto quad = [&](int x, int y) {
-    float3 n;
-    normal_quad_v3(n, positions[index(x, y + 1)], positions[index(x + 1, y + 1)],
-                   positions[index(x + 1, y)], positions[index(x, y)]);
-    return n;
+    return bke::xperf::native_quad_normal(positions[index(x,y+1)],positions[index(x+1,y+1)],
+                                          positions[index(x+1,y)],positions[index(x,y)]);
   };
   const auto combine = [](const float3 &a, const float3 &b, const float3 &c, const float3 &d) {
-    float3 n(0.0f);
-    add_v3_v3(n, a);
-    add_v3_v3(n, b);
-    add_v3_v3(n, c);
-    add_v3_v3(n, d);
-    mul_v3_fl(n, 0.25f);
-    return n;
+    return bke::xperf::native_average_four(a,b,c,d);
   };
   if (use_borrowed) {
     std::lock_guard lock(snapshots.mutex);
@@ -668,9 +661,8 @@ static Span<float3> xperf_normal_grid_for_draw(
     const bool exact = candidate.read(side,
         [&](int i) { return positions[i]; }, [&](int i) { return dense[i]; },
         [](const float3 *p, int s, int x, int y) {
-          float3 n;
-          normal_quad_v3(n,p[(y+1)*s+x],p[(y+1)*s+x+1],p[y*s+x+1],p[y*s+x]);
-          return n;
+          return bke::xperf::native_quad_normal(
+              p[(y+1)*s+x],p[(y+1)*s+x+1],p[y*s+x+1],p[y*s+x]);
         }, combine, [&](int i, const float3 &v) { scratch[i] = v; }, stats, reused);
     std::printf("[PERF06_F20_DRAW_HYBRID] result=%s grid=%d reused=%d hits=%llu "
                 "misses=%llu samples=%llu bytes=%llu authority=0\n",

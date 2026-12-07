@@ -612,3 +612,14 @@ historical-root restore are tested. This is scratch storage integration,
 not native DNA ownership, native Undo promotion or a new saved format.
 The existing native T1534/T1538 fatal evidence/quarantine remains separate
 until all native page ownership, generation and closure gates are proven.
+
+### AUDIT-UNIFY06 common CCG/Draw verification producer
+Factor the same native-order quad-normal and four-normal accumulation
+arithmetic from F22 CCG normal history and F19/F20 Draw provider into one
+native header. Preserve input order, float operations, quotas, dense
+comparison and fallback. No shared mutable cache or new lifetime claim.
+The existing BoundNormalRevisionCache remains standalone: no complete
+native read pin or writer/halo coverage certificate. Add eight audited
+source anchors (40 total) for actual native recovery quarantine/evidence
+and the CCG/Draw verification calls. No dense-buffer removal or default
+promotion. Native build and parity still required.
