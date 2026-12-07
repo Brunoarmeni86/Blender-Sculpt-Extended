@@ -457,3 +457,11 @@ contributions. Each candidate is rounded to float32 before unchanged
 forward replay. Per-sample exact flags, -1 means invalid double candidate.
 No solver change or extrapolation to seam or native evaluator parity.
 Fix E1 literal backslash-n log delimiters before native runs.
+
+F22-F1: protected CHECK enables bounded global fallback observation on
+all routes, using detached old/new master positions and edited live view;
+count protected active payload bit changes before exchange separately.
+Mask 1 or hidden only, clean mask/hidden channels, equal-level oracle scope.
+Keep old/live, old/new and live/new comparisons distinct. Post-store
+allocation failure never makes a committed transaction retryable. No payload
+preservation policy yet; a mask alone is not writer closure evidence.

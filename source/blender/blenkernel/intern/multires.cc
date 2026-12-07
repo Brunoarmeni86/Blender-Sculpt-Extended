@@ -7784,8 +7784,31 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
       return true;
     }
-    /* The independent precommit reference is only consumed by the local
-     * oracle. Release it before the potentially dense global scratch path. */
+    /* F22-F1: keep only old canonical positions in a separately requested
+     * bounded fallback observation. No publication permission. */
+    Array<float3> global_before;
+    const char *global_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F22_GLOBAL_PROTECTION");
+    const bool global_probe = global_env && std::strcmp(global_env, "1") == 0;
+    const int64_t global_count = ccg->positions.size();
+    const bool global_layout = ccg->grid_area > 0 && global_count > 0 && global_count <= 1048576 &&
+        global_count == int64_t(ccg->grids_num) * ccg->grid_area &&
+        ccg->level == mmd->totlvl && !ccg->dirty.masks && !ccg->dirty.hidden &&
+        (ccg->masks.is_empty() || ccg->masks.size() == global_count) &&
+        (ccg->grid_hidden.is_empty() || (ccg->grid_hidden.size() == ccg->grids_num &&
+                                       ccg->grid_hidden.group_size() == ccg->grid_area));
+    if (global_probe && global_layout) {
+      try {
+        if (canonical_before.positions.size() == global_count) {
+          global_before = std::move(canonical_before.positions);
+        }
+        else if (auto old = multires_perf06_full_reference(*mesh, *mmd, *ccg)) {
+          global_before = std::move(old->positions);
+        }
+      }
+      catch (const std::bad_alloc &) {
+        global_before = {};
+      }
+    }
     canonical_before = {};
     if (commit_route_trace) {
       std::printf(
@@ -8133,6 +8156,28 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     }
     trace_phase("validate_masks");
+    /* Compare protected extracted payload bits before swapping pointers.
+     * An implicit descriptor and a zero allocation are distinct; count
+     * payload components only here, not descriptor equivalence. */
+    uint64_t protected_payload_changed = 0;
+    const bool global_observed = global_probe && global_layout && global_before.size() == global_count;
+    if (global_observed) {
+      for (int g = 0; g < ccg->grids_num; ++g) {
+        for (int i = 0; i < ccg->grid_area; ++i) {
+          const int64_t slot = int64_t(g) * ccg->grid_area + i;
+          const float mask = ccg->masks.is_empty() ? 0.0f : ccg->masks[slot];
+          const bool hidden = !ccg->grid_hidden.is_empty() && bool(ccg->grid_hidden[g][i]);
+          if (mask != 1.0f && !hidden) continue;
+          const float3 old = layer->disps[g].disps ? float3(layer->disps[g].disps[i]) : float3(0.0f);
+          const float3 candidate = keep_implicit_zero && keep_null[g] ? old : float3(result[g].disps[i]);
+          bool changed = false;
+          for (int axis = 0; axis < 3; ++axis) {
+            changed |= std::memcmp(&old[axis], &candidate[axis], sizeof(float)) != 0;
+          }
+          protected_payload_changed += uint64_t(changed);
+        }
+      }
+    }
     /* All participating storage was acquired and validated above. */
     mesh->runtime->multires_master_writes.before_layer_payload_write();
     int kept_implicit_grids = 0;
@@ -8158,6 +8203,52 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       std::fflush(stdout);
     }
     trace_phase("publish");
+    if (global_probe) {
+      /* A failed post-store diagnostic must not turn a committed master into
+       * a retryable failure. The detached reference cannot alter live CCG. */
+      try {
+        std::unique_ptr<SubdivCCG> fresh;
+        if (global_observed) fresh = multires_perf06_full_reference(*mesh, *mmd, *ccg);
+        if (!fresh) {
+          std::printf("[PERF06_F22_GLOBAL_PROTECTION] result=INCONCLUSIVE reason=scope authority=0\n");
+        }
+        else {
+          using bke::multires_reconstruction_audit::Metrics;
+          Metrics old_live, old_new, live_new;
+          uint64_t invalid_masks = 0, reported = 0;
+          for (int64_t slot = 0; slot < global_count; ++slot) {
+            const int g = int(slot / ccg->grid_area), i = int(slot % ccg->grid_area);
+            const float mask = ccg->masks.is_empty() ? 0.0f : ccg->masks[slot];
+            const bool hidden = !ccg->grid_hidden.is_empty() && bool(ccg->grid_hidden[g][i]);
+            if (!std::isfinite(mask) || mask < 0.0f || mask > 1.0f) ++invalid_masks;
+            if (mask != 1.0f && !hidden) continue;
+            old_live.add(global_before[slot], ccg->positions[slot]);
+            old_new.add(global_before[slot], fresh->positions[slot]);
+            const uint64_t previous = live_new.bit_changed;
+            live_new.add(ccg->positions[slot], fresh->positions[slot]);
+            if (live_new.bit_changed != previous && reported < 128) {
+              ++reported;
+              std::printf("[PERF06_F22_GLOBAL_PROTECTION_SAMPLE] grid=%d offset=%d hidden=%d mask=%.9g authority=0\n",
+                          g, i, int(hidden), double(mask));
+            }
+          }
+          const bool valid = old_live.comparable() && old_new.comparable() && live_new.comparable() && !invalid_masks;
+          std::printf("[PERF06_F22_GLOBAL_PROTECTION] result=%s samples=%llu old_live_changed=%llu "
+                      "old_new_changed=%llu live_new_changed=%llu payload_changed=%llu omitted=%llu authority=0\n",
+                      !valid ? "INCONCLUSIVE" : (old_live.bit_changed || old_new.bit_changed || live_new.bit_changed) ? "MISMATCH" : "EXACT",
+                      static_cast<unsigned long long>(live_new.samples),
+                      static_cast<unsigned long long>(old_live.bit_changed),
+                      static_cast<unsigned long long>(old_new.bit_changed),
+                      static_cast<unsigned long long>(live_new.bit_changed),
+                      static_cast<unsigned long long>(protected_payload_changed),
+                      static_cast<unsigned long long>(live_new.bit_changed - reported));
+        }
+      }
+      catch (const std::bad_alloc &) {
+        std::printf("[PERF06_F22_GLOBAL_PROTECTION] result=INCONCLUSIVE reason=allocation authority=0\n");
+      }
+      std::fflush(stdout);
+    }
     if (commit_route_trace) {
       std::printf("[LAYER_COMMIT_GLOBAL_TOTAL] reason=%s level=%d top=%d total_ms=%.3f\n",
                   commit_route_reason,

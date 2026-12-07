@@ -19,7 +19,8 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F19_RAW_TILE", "PERF06_F19_STITCHED_INTERIOR",
         "PERF06_F20_HYBRID", "PERF06_F20_NORMAL_PRODUCER",
         "PERF06_F21_HOT_NORMALS", "PERF06_KEEP_IMPLICIT_ZERO",
-        "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE")
+        "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE",
+        "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE")
 
 def matrix(suite):
     rows = []
@@ -271,11 +272,14 @@ def main():
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
                 row["c02"]={}
+                row["global_protection"]={}
                 for route in ("GLOBAL","STAGED","REJECT"):
                     logpath=run/(route+"_CHECK")/"stdout.log"
                     log=logpath.read_text(encoding="utf-8",errors="replace") if logpath.is_file() else ""
                     row["refresh"][route]=re.findall(r"\[LAYER_COMMIT_REFRESH\] request=(\w+)",log)
-                    row["c02"][route]=parse_evidence(log)["PERF06_KEEP_IMPLICIT_ZERO"]
+                    parsed = parse_evidence(log)
+                    row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
+                    row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
                 if args.suite in ("f21", "f22"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")

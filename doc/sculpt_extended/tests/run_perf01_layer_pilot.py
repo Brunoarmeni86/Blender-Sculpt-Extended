@@ -872,6 +872,8 @@ def main():
                 BLENDER_SHAPEKEY_LOCAL_TRACE="1" if phase == "CHECK" else "0")
         if args.protected_fixture_perf06:
             flags["BSE_PERF06_PROTECTED_FIXTURE"] = "1"
+            if phase == "CHECK":
+                flags["BLENDER_MULTIRES_LAYER_F22_GLOBAL_PROTECTION"] = "1"
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
