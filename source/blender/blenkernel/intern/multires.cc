@@ -84,6 +84,8 @@
 #include <utility>
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
+#include "BKE_multires_xperf_normal_band.hh"
+#include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -4150,12 +4152,179 @@ static bool multires_perf06_normal_preview(
     mul_v3_v3fl(value.data(), acc, 1.0f / count);
     return true;
   };
-  return plan.replay(query_normal, [&](const auto &values) {
+  const bool complete = plan.replay(query_normal, [&](const auto &values) {
     for (Slot slot : targets) {
       if (!normal_preview.emplace(slot, values.at(slot)).second) return false;
     }
     return normal_preview.size() == targets.size();
   });
+  /* F19-A1: XPERF's actual tile kernel, compared to the existing scalar
+   * RAW normal query. Same raw coordinates/quad provider, no seam replay
+   * substitution and no extra live stores. Bound work independently. */
+  const char *tile_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
+  if (complete && tile_env && std::strcmp(tile_env, "1") == 0 && side >= 5) {
+    try {
+      using bke::multires_reconstruction_audit::Metrics;
+      using bke::xperf::normal_tile;
+      using bke::xperf::normal_tile_side;
+      Metrics metrics;
+      int tiles = 0, failed = 0, visited_grids = 0;
+      for (int grid : seed_grids) {
+        if (visited_grids++ == 8) break;
+        const Slot base = uint64_t(grid) * area;
+        int per_grid = 0;
+        for (int y = 2; y < side - 2 && per_grid < 4; y += normal_tile_side) {
+          for (int x = 2; x < side - 2 && per_grid < 4; x += normal_tile_side) {
+            const int w = std::min(normal_tile_side, side - 2 - x);
+            const int h = std::min(normal_tile_side, side - 2 - y);
+            bool valid = true;
+            const auto tile_quad = [&](int qx, int qy) {
+              Position n{};
+              if (valid && !quad(base, qx, qy, n)) valid = false;
+              return n;
+            };
+            const auto combine = [](const Position &a, const Position &b,
+                                    const Position &c, const Position &d) {
+              Position n{};
+              add_v3_v3(n.data(), a.data());
+              add_v3_v3(n.data(), b.data());
+              add_v3_v3(n.data(), c.data());
+              add_v3_v3(n.data(), d.data());
+              mul_v3_fl(n.data(), 0.25f);
+              return n;
+            };
+            const bool accepted = normal_tile<Position>(side, x, y, w, h, tile_quad, combine,
+                [&](int sx, int sy, const Position &v) {
+                  if (!valid) return;
+                  Position scalar;
+                  if (!query_normal(base + uint64_t(sy) * side + sx, scalar)) {
+                    valid = false;
+                    return;
+                  }
+                  metrics.add(scalar, v);
+                });
+            ++tiles;
+            ++per_grid;
+            failed += !accepted || !valid;
+          }
+        }
+      }
+      std::printf("[PERF06_F19_RAW_TILE] result=%s tiles=%d failed=%d samples=%llu "
+                  "bit_changed=%llu nonfinite=%llu authority=0\n",
+                  failed || !metrics.comparable() ? "INCONCLUSIVE" :
+                      metrics.bit_changed ? "MISMATCH" : "MATCH_SAMPLED",
+                  tiles, failed, static_cast<unsigned long long>(metrics.samples),
+                  static_cast<unsigned long long>(metrics.bit_changed),
+                  static_cast<unsigned long long>(metrics.nonfinite));
+    }
+    catch (const std::bad_alloc &) {
+      std::printf("[PERF06_F19_RAW_TILE] result=INCONCLUSIVE reason=allocation authority=0\n");
+    }
+    std::fflush(stdout);
+  }
+  return complete;
+}
+
+/* F18-D2: detached packed representation of CURRENT live normal bands.
+ * This is not a cache across strokes: pending normal work may still affect
+ * the band. Compare retained and canonically patched copies independently.
+ * No dense retirement, no mutation or consumption of operational queues. */
+static void multires_perf06_review_normal_band(
+    const SubdivCCG &ccg,
+    const SubdivCCG &reference,
+    const Perf06PositionPreview &normals)
+{
+  using bke::multires_reconstruction_audit::Metrics;
+  using bke::xperf::NormalBandLayout;
+  using bke::xperf::NormalBits;
+  const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
+  if (!env || std::strcmp(env, "1") != 0) return;
+  NormalBandLayout layout;
+  uint64_t count = 0;
+  constexpr uint64_t budget = 8 * 1024 * 1024;
+  if (ccg.grid_size <= 0 || ccg.grid_area <= 0 || ccg.grids_num <= 0 ||
+      !layout.init(uint64_t(ccg.grid_size)) || layout.area != uint64_t(ccg.grid_area) ||
+      ccg.normals.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      reference.normals.size() != ccg.normals.size() ||
+      !layout.payload_count(uint64_t(ccg.grids_num), budget, count))
+  {
+    std::printf("[PERF06_F18_NORMAL_BAND] result=INCONCLUSIVE reason=layout_or_budget authority=0\n");
+    return;
+  }
+  std::unique_ptr<NormalBits[]> band(new (std::nothrow) NormalBits[size_t(count)]);
+  if (!band) {
+    std::printf("[PERF06_F18_NORMAL_BAND] result=INCONCLUSIVE reason=allocation authority=0\n");
+    return;
+  }
+  for (int g = 0; g < ccg.grids_num; ++g) {
+    if (!layout.visit([&](uint64_t x, uint64_t y, uint64_t i) {
+          NormalBits &dst = band[uint64_t(g) * layout.band + i];
+          const float3 &v = ccg.normals[int64_t(g) * ccg.grid_area + y * layout.side + x];
+          for (int axis = 0; axis < 3; ++axis) {
+            std::memcpy(&dst[axis], &v[axis], sizeof(float));
+          }
+        }))
+    {
+      std::printf("[PERF06_F18_NORMAL_BAND] result=INCONCLUSIVE reason=pack authority=0\n");
+      return;
+    }
+  }
+  Metrics copy, retained, patched, interior;
+  uint64_t band_overlay = 0, interior_overlay = 0;
+  for (int64_t slot : ccg.normals.index_range()) {
+    const uint64_t g = uint64_t(slot) / layout.area, local = uint64_t(slot) % layout.area;
+    uint64_t i = 0;
+    const auto it = normals.find(uint64_t(slot));
+    const auto &live = ccg.normals[slot];
+    const auto &ref = reference.normals[slot];
+    if (layout.index(local % layout.side, local / layout.side, i)) {
+      NormalBits &bits = band[g * layout.band + i];
+      std::array<float, 3> v;
+      for (int axis = 0; axis < 3; ++axis) {
+        std::memcpy(&v[axis], &bits[axis], sizeof(float));
+      }
+      copy.add(live, v);
+      retained.add(ref, v);
+      if (it != normals.end()) {
+        ++band_overlay;
+        for (int axis = 0; axis < 3; ++axis) {
+          std::memcpy(&bits[axis], &it->second[axis], sizeof(float));
+          std::memcpy(&v[axis], &bits[axis], sizeof(float));
+        }
+      }
+      patched.add(ref, v);
+    }
+    else if (it != normals.end()) {
+      ++interior_overlay;
+      interior.add(ref, it->second);
+    }
+    else {
+      interior.add(ref, live);
+    }
+  }
+  const uint64_t nonfinite = copy.nonfinite + retained.nonfinite + patched.nonfinite +
+                             interior.nonfinite;
+  const bool complete = copy.samples == count && retained.samples == count &&
+                        patched.samples == count &&
+                        count + interior.samples == uint64_t(ccg.normals.size()) &&
+                        band_overlay + interior_overlay == uint64_t(normals.size());
+  std::printf("[PERF06_F18_NORMAL_BAND] result=%s band=%llu interior=%llu bytes=%llu "
+              "copy_changed=%llu retained_changed=%llu patched_changed=%llu "
+              "interior_changed=%llu band_overlay=%llu interior_overlay=%llu "
+              "nonfinite=%llu live_stores=0 authority=0\n",
+              !complete || nonfinite || copy.bit_changed ? "INCONCLUSIVE" :
+                  patched.bit_changed || interior.bit_changed ? "MISMATCH" : "EXACT_SHADOW",
+              static_cast<unsigned long long>(count),
+              static_cast<unsigned long long>(interior.samples),
+              static_cast<unsigned long long>(count * sizeof(NormalBits)),
+              static_cast<unsigned long long>(copy.bit_changed),
+              static_cast<unsigned long long>(retained.bit_changed),
+              static_cast<unsigned long long>(patched.bit_changed),
+              static_cast<unsigned long long>(interior.bit_changed),
+              static_cast<unsigned long long>(band_overlay),
+              static_cast<unsigned long long>(interior_overlay),
+              static_cast<unsigned long long>(nonfinite));
+  std::fflush(stdout);
 }
 
 /* B02-C: simulate leaf bounds and ancestors without consuming existing
@@ -4844,6 +5013,7 @@ static void multires_perf06_canonical_seam_probe(
                   static_cast<unsigned long long>(simulated.samples),
                   static_cast<unsigned long long>(simulated.bit_changed),
                   static_cast<unsigned long long>(simulated.nonfinite));
+      multires_perf06_review_normal_band(ccg, *reference, normals);
       /* Terminal consumer: all precommit position, protection and normal
        * comparisons above are complete before the snapshot is reused. */
       multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference, before);

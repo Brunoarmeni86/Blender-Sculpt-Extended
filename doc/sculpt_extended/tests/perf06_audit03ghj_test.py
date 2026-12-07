@@ -327,6 +327,26 @@ class Audit(unittest.TestCase):
         self.assertIn('flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "0"', pilot)
         self.assertIn('if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":\n            flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"', pilot)
 
+    def test_f18_xperf_normal_shadow(self):
+        src = MULTIRES.read_text()
+        tile = src.split("/* F19-A1:", 1)[1].split("/* F18-D2:", 1)[0]
+        self.assertIn("normal_tile<Position>", tile)
+        self.assertIn("query_normal(base +", tile)
+        self.assertIn("metrics.add(scalar, v)", tile)
+        self.assertIn("return complete;", tile)
+        band = src.split("static void multires_perf06_review_normal_band(", 1)[1].split(
+            "/* B02-C:", 1)[0]
+        for marker in ("const SubdivCCG &ccg", "const SubdivCCG &reference",
+                       "layout.payload_count", "copy.add(live, v)",
+                       "retained.add(ref, v)", "patched.add(ref, v)",
+                       "band_overlay + interior_overlay == uint64_t(normals.size())",
+                       "live_stores=0 authority=0"):
+            self.assertIn(marker, band)
+        self.assertNotIn("ccg.normals[slot] =", band)
+        self.assertNotIn("update_normals(", band)
+        self.assertLess(src.index("multires_perf06_review_normal_band(ccg, *reference, normals);"),
+                        src.index("multires_perf06_preview_nodes(pbvh, ccg, preview, normals"))
+
     def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
         src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
         block = src.split("bool displacement_matches_shape_key_binding(", 1)[1].split(

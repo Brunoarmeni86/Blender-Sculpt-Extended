@@ -77,3 +77,27 @@ normals. Ring correlation alone does not establish cause. No native normal
 reconstruction or queue consumption. Both probes enabled only in canonical
 STAGED CHECK by pilot; explicitly disabled elsewhere, including timing.
 Native build/run still required; no C02 promotion or native performance claim.
+
+## F18-D2/F19-A1 — detached normal band and shared tile kernel
+
+XPERF pin d8d94caaf727de3d5f13da8366179163d9a1fe60. Extract N3A's exact two-ring Layout into a bounded
+shared-style header (no Store, scope, revision or lease imported). N3B tile
+kernel imported unchanged, blob 16a7c9f83733a32049d84210a381d306635ce3be.
+Existing PERF06 independent scalar raw normal/stitch oracle is unchanged.
+Tile verifies at most eight seed grids and four 16x16 strict-interior tiles
+per grid against scalar RAW normals from the same raw quad provider, after
+the established preview is complete. Same-provider comparison isolates
+kernel arithmetic, not evaluator correctness or native speed. Optional
+allocation failure cannot change the prior preview result.
+
+Band packs current live normals bitwise in two-ring layout under 8 MiB
+payload cap, checks independent unpack mapping, compares retained and
+canonical-overlay-patched band to full independent reference, and counts
+interior mismatches and overlay coverage separately. No persistent band
+cache, no new generation/ownership claims, no dense retirement, no PBVH
+queue mutation. Interior outside the preview still reads dense live data;
+EXACT_SHADOW is therefore not virtualized full reconstruction. Actual
+post-stitch history across producer changes and native scope/lease remain
+open. Both probes inherit F18 diagnostic CHECK-only flag, not timing.
+Standalone combined band/tile mapping and budget tests added to CI.
+F18-B2/D1 CI 47856168199 passed; native compile/run remains pending.
