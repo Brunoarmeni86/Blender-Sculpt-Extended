@@ -28,6 +28,18 @@ ANCHORS = {
     "shape_key_transaction": (K+"multires.cc", '#include "BKE_shape_key_value_transaction.hh"', "include"),
     "polypaint_l0_draw": (D+"draw_pbvh.cc", "multires_polypaint_l0_v04d::restrict_grid(", "call"),
     "xperf_draw_provider": (D+"draw_pbvh.cc", '#include "BKE_multires_xperf_normal_provider.hh"', "include"),
+    "mutation_session_gate": ("source/blender/blenkernel/BKE_paint.hh", "MutationBatchGate multires_mutation_probe", "declaration"),
+    "stroke_batch": (S+"sculpt.cc", "multires_mutation_probe.try_begin_unbound_probe()", "diagnostic_call"),
+    "outer_boundary": (K+"multires.cc", "UnboundNativeBoundary boundary(multires_native_boundary_gate(", "diagnostic_call"),
+    "flush_busy": (K+"multires.cc", 'native_batch_record("FLUSH_BUSY"', "diagnostic_call"),
+    "mask_busy": (K+"multires.cc", 'native_batch_record("MASK_BUSY"', "diagnostic_call"),
+    "visibility_busy": (K+"multires.cc", 'native_batch_record("VISIBILITY_BUSY"', "diagnostic_call"),
+    "shape_key_busy": (K+"multires.cc", 'native_batch_record("SHAPEKEY_BUSY"', "diagnostic_call"),
+    "refresh_busy": (K+"multires.cc", 'native_batch_record("REFRESH_BUSY"', "diagnostic_call"),
+    "rebuild_busy": (K+"multires.cc", 'native_batch_record("REBUILD_BUSY"', "diagnostic_call"),
+    "external_reload_busy": (K+"multires.cc", 'native_batch_record("EXTERNAL_RELOAD_BUSY"', "diagnostic_call"),
+    "delete_higher_busy": (K+"multires.cc", 'native_batch_record("DELETE_HIGHER_BUSY"', "diagnostic_call"),
+    "stage_exclusive": (K+"multires.cc", "ss.multires_mutation_probe.exclusive_active()", "diagnostic_call"),
 }
 # Existing components that still need explicit lifecycle/caller review.
 PENDING = (
@@ -59,6 +71,11 @@ def scan(root, anchors=ANCHORS):
             missing.append(name)
     return dict(authority=0, production_authority=False, anchors=rows, missing=missing,
                 pending_lifecycle_review=list(PENDING),
+                mutation_coverage=dict(
+                    observed="opt-in outer stroke and boundary reservations",
+                    not_certified=["direct Polypaint and Face Set writers", "undo and redo writers",
+                                   "native read pin", "session destruction", "sparse writer leases"],
+                    authority=0),
                 method="reviewed literal source anchors only; no runtime reachability, lease, default or coverage proof")
 
 def self_test():

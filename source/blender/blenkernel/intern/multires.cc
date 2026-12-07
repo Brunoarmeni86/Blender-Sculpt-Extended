@@ -4115,6 +4115,32 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             std::vector<Slot> regional_ids;
             uint64_t regional_probes = 0, full_probes = 0, regional_raw = 0;
             bool perturbation_checked = false;
+            /* Analytic witness only: evaluate using the same native raw
+             * displacement address/averaging functions and seam plan.
+             * The measured numeric matrix remains the proposal authority. */
+            const auto analytic_query = [&](int writer_grid,int writer_sample,int axis,
+                                            std::vector<Position> &result) -> bool {
+              auto *subdiv=candidate_view->subdiv;
+              if (!subdiv) return false;
+              const auto faces=mesh.faces();
+              const Span<int> offsets=bke::subdiv::face_ptex_offset_get(subdiv);
+              result.clear();
+              result.reserve(regional_ids.size());
+              return regional_plan.replay([&](Slot slot,Position &out) {
+                int ptex;
+                float u,v;
+                if (!multires_perf06_raw_coordinates(ccg,faces,offsets,slot,ptex,u,v)) return false;
+                float3 response;
+                if (!bke::subdiv::displacement_raw_layer_response_stable01(
+                    *subdiv,directory.data(),ptex,u,v,writer_grid,writer_sample,axis,response))
+                  return false;
+                out={response.x,response.y,response.z};
+                return true;
+              },[&](const auto &values) {
+                for (Slot slot : regional_ids) result.push_back(values.at(slot));
+                return result.size()==regional_ids.size();
+              });
+            };
             const auto regional_query = [&](std::vector<Position> &result) -> bool {
               if (!retained) return false;
               using namespace bke::subdiv;
@@ -4187,6 +4213,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             for (size_t col = 0; col < system.columns; ++col) {
               const Write &w = writes[col/3];
               const int axis = int(col%3);
+              std::vector<Position> analytic_values;
+              bool analytic_ok=false;
+              if (regional_enabled) {
+                try {
+                  analytic_ok=analytic_query(grids[w.dirty_i],w.sample,axis,analytic_values);
+                }
+                catch (const std::bad_alloc &) {
+                  analytic_ok=false;
+                }
+              }
               float &value = pages[w.dirty_i][w.sample][axis];
               const float saved = value;
               const double h = std::max(1.0e-5,std::abs(double(saved))*1.0e-4);
@@ -4244,6 +4280,27 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 ++full_probes;
                 probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
                 if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
+              }
+              if (analytic_ok) {
+                solver::ResponseError error;
+                for (size_t j=0;j<regional_ids.size();++j) {
+                  const int64_t slot=int64_t(regional_ids[j]);
+                  for (int a=0;a<3;++a) {
+                    const float after=used_regional?regional_values[j][a]:probe->positions[slot][a];
+                    error.add(analytic_values[j][a],
+                              (double(after)-double(candidate_view->positions[slot][a]))/actual);
+                  }
+                }
+                std::printf("[STABLE01_S02_ANALYTIC_RESPONSE] result=%s col=%llu samples=%llu "
+                            "max_abs=%.12g squared_error=%.12g numeric_squared=%.12g authority=0\n",
+                            error.valid?"OBSERVED":"NONFINITE",
+                            static_cast<unsigned long long>(col),
+                            static_cast<unsigned long long>(error.samples),
+                            error.max_abs,error.sum_squared,error.numeric_squared);
+              }
+              else if (regional_requested) {
+                std::printf("[STABLE01_S02_ANALYTIC_RESPONSE] result=REFUSED col=%llu authority=0\n",
+                            static_cast<unsigned long long>(col));
               }
               const auto accumulate = [&](Slot slot,const auto &after_pos) -> bool {
                 const float3 &before_pos = candidate_view->positions[int64_t(slot)];

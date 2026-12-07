@@ -177,4 +177,25 @@ inline bool solve_constrained(const System &s,const Constraints &c,Step &out)
   out = x;
   return true;
 }
+
+/* Compare a continuous analytic response to a rounded finite difference.
+ * This is measurement, not an acceptance tolerance. */
+struct ResponseError {
+  std::size_t samples=0;
+  double max_abs=0.0, sum_squared=0.0, numeric_squared=0.0;
+  bool valid=true;
+  bool add(double analytic,double numeric)
+  {
+    if (!valid || !std::isfinite(analytic) || !std::isfinite(numeric)) return valid=false;
+    const double error=analytic-numeric;
+    const double next=sum_squared+error*error;
+    const double norm=numeric_squared+numeric*numeric;
+    if (!std::isfinite(next) || !std::isfinite(norm)) return valid=false;
+    ++samples;
+    max_abs=std::max(max_abs,std::abs(error));
+    sum_squared=next;
+    numeric_squared=norm;
+    return true;
+  }
+};
 }  // namespace blender::bke::multires_seam_solver

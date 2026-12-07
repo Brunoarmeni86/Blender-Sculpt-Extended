@@ -60,5 +60,12 @@ int main()
   assert(!solve_constrained(constrained,c,x));
   freeze[0]=std::numeric_limits<double>::quiet_NaN();
   assert(!c.add(freeze));
+  ResponseError error;
+  assert(error.add(0.5,0.25));
+  assert(error.add(-0.5,-0.5));
+  assert(error.samples==2 && error.max_abs==0.25 && error.sum_squared==0.0625 &&
+         error.numeric_squared==0.3125);
+  assert(!error.add(std::numeric_limits<double>::infinity(),0.0) && !error.valid);
+  assert(!error.add(0.0,0.0) && error.samples==2);
   std::puts("STABLE01_SEAM_SOLVER_PASS");
 }

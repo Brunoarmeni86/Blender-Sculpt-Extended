@@ -356,6 +356,19 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
                                        int grids_num);
 const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv);
 
+/* STABLE01: diagnostic derivative of a raw final point for one exact-level
+ * active-layer payload component. Quad-only for coupled reads; no stores,
+ * no derivative of floating-point rounding, no publication authority. */
+bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
+                                              const MDisps *active_directory,
+                                              int ptex_face_index,
+                                              float u,
+                                              float v,
+                                              int writer_grid,
+                                              int writer_sample,
+                                              int axis,
+                                              float3 &response);
+
 void displacement_detach(Subdiv *subdiv);
 
 /** Identity-only query at an existing live-owner boundary. Does not read

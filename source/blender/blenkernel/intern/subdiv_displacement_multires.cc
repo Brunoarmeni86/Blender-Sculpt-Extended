@@ -462,6 +462,95 @@ static void eval_displacement(Displacement *displacement,
   }
 }
 
+bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
+                                              const MDisps *active_directory,
+                                              int ptex_face_index,
+                                              float u,
+                                              float v,
+                                              int writer_grid,
+                                              int writer_sample,
+                                              int axis,
+                                              float3 &response)
+{
+  const Displacement *binding=subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement!=eval_displacement ||
+      !binding->user_data || !active_directory || axis<0 || axis>2 ||
+      !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1) return false;
+  const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (!data.is_initialized || data.subdiv!=&subdiv || data.texture.active ||
+      !data.mesh || !data.mdisps || !data.ptex_face_corner.index_range().contains(ptex_face_index) ||
+      writer_grid<0 || writer_grid>=data.mesh->corners_num ||
+      data.grid_size<2 || data.grid_size>257 || writer_sample<0 ||
+      writer_sample>=data.grid_size*data.grid_size) return false;
+  const MultiresSculptLayer *active=nullptr;
+  for (const MultiresSculptLayer *entry : data.sampled_layers) {
+    if (entry->disps==active_directory) {
+      if (active) return false;
+      active=entry;
+    }
+  }
+  if (!active || active->grids_num!=data.mesh->corners_num ||
+      active->level!=data.top_level) return false;
+  const auto &pc=data.ptex_face_corner[ptex_face_index];
+  if (!data.faces.index_range().contains(pc.face_index)) return false;
+  const IndexRange face=data.faces[pc.face_index];
+  response=float3(0.0f);
+  if (!face.contains(writer_grid)) return true;
+  /* Non-quad neighbor PTex/corner mapping requires separate certification. */
+  if (face.size()!=4) return false;
+  const MDisps *current=nullptr;
+  float gu,gv;
+  const int corner=displacement_get_grid_and_coord(*binding,ptex_face_index,u,v,&current,gu,gv);
+  if (!current || corner<0 || corner>=4) return false;
+  if (!current->disps) return true; /* native null-base read does not average */
+  const int side=data.grid_size;
+  const auto lattice=[&](float x,float y,int &index) {
+    if (!std::isfinite(x) || !std::isfinite(y) || x<0 || x>1 || y<0 || y>1) return false;
+    const int ix=int(roundf(x*(side-1))),iy=int(roundf(y*(side-1)));
+    index=iy*side+ix;
+    return index>=0 && index<side*side;
+  };
+  int index;
+  if (!lattice(gu,gv,index)) return false;
+  const int x=index%side,y=index/side;
+  const int count=(x==0 && y==0)?4:(x==0 || y==0)?2:1;
+  const auto add=[&](const MDisps &grid,float grid_u,float grid_v,int ptex,int c,
+                     float query_u,float query_v) {
+    const int g=int(&grid-data.mdisps);
+    int sample;
+    if (!lattice(grid_u,grid_v,sample)) return false;
+    if (g!=writer_grid || sample!=writer_sample || !grid.disps) return true;
+    const MDisps &layer_grid=active_directory[g];
+    if (!layer_grid.disps || grid.level!=data.top_level ||
+        grid.totdisp!=side*side || layer_grid.level!=grid.level ||
+        layer_grid.totdisp!=grid.totdisp) return false;
+    float3x3 tangent;
+    average_construct_tangent_matrix(subdiv,4,ptex,c,query_u,query_v,tangent);
+    const float3 basis=axis==0?tangent.x_axis():axis==1?tangent.y_axis():tangent.z_axis();
+    response+=basis*(active->strength/float(count));
+    return std::isfinite(response.x) && std::isfinite(response.y) && std::isfinite(response.z);
+  };
+  if (!add(*current,gu,gv,ptex_face_index,corner,u,v)) return false;
+  const auto other=[&](int delta,float other_u,float other_v) {
+    const MDisps *grid=displacement_get_other_grid(*binding,ptex_face_index,corner,delta);
+    int ptex,c;
+    average_get_other_ptex_and_corner(data,ptex_face_index,corner,delta,ptex,c);
+    float pu,pv;
+    average_convert_grid_coord_to_ptex(4,c,other_u,other_v,pu,pv);
+    return grid && add(*grid,other_u,other_v,ptex,c,pu,pv);
+  };
+  if (count==4) {
+    for (int delta=1;delta<4;++delta) if (!other(delta,0,0)) return false;
+  }
+  else if (x==0) {
+    if (!other(-1,gv,0)) return false;
+  }
+  else if (y==0) {
+    if (!other(1,0,gu)) return false;
+  }
+  return true;
+}
+
 static void free_displacement(Displacement *displacement)
 {
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(

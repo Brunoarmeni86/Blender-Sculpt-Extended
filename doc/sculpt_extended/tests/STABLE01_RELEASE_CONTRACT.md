@@ -533,3 +533,30 @@ CI exports a source-pinned inventory of 16 reviewed call/declaration/include
 anchors. Remaining lifecycle work includes explicit mutation lease coverage,
 publication receipts and recovery/page-store ownership; no automatic
 promotion from include presence. No runtime policy/defaults changed.
+
+### AUDIT-S02n raw analytic response witness
+For the exact-level active layer, use the native displacement binding's
+PTex/grid mapping, neighbor coordinates and tangent construction to
+measure a continuous derivative for one writer component. Restrict coupled
+reads to quads; refuse unsupported bindings, texture and mismatched
+storage. Other coarse faces yield zero. Propagate the response through the
+existing six-stage seam replay; compare all affected outputs with the
+rounded finite difference. Log absolute and squared errors, no numerical
+acceptance tolerance. Retained-assets CHECK only; the measured Jacobian
+and final independent global reconstruction remain the proposal and
+acceptance paths. No speedup claim; diagnostic work increases. Native
+compile and fixture validation are required before analytic substitution.
+
+### AUDIT-UNIFY02 mutation boundaries
+The existing SculptSession owns the opt-in MutationBatchGate. Sculpt stroke
+uses try_begin_unbound_probe; multires.cc wraps flush, visibility extract,
+mask brush flush, refresh, rebuild, Shape Key transaction, level change,
+external reload and higher-level deletion in the shared outer reservation.
+PERF02 staged admission already requires the exclusive observation. Add
+12 reviewed anchors to the existing inventory (28 total). These are not
+native lifetime pins. Direct Polypaint, Face Set and Undo writers have
+master-write observations but their participation in the shared outer
+reservation is not certified. SparseWriteCoordinator remains a standalone
+prototype, not a native grid lock. Do not blanket-wrap nested operations:
+map outer callers and reentrancy before adding leases. Keep the current
+runtime gate and defaults unchanged until native exclusion tests pass.
