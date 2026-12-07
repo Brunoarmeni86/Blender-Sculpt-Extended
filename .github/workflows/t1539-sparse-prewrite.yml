@@ -231,3 +231,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_draw_node_limits_test.cc -o /tmp/stable01_draw_node_limits
           /tmp/stable01_draw_node_limits
+
+      - name: STABLE01 bounded coupled seam solver and write admission
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_seam_solver_test.cc -o /tmp/stable01_seam_solver
+          /tmp/stable01_seam_solver

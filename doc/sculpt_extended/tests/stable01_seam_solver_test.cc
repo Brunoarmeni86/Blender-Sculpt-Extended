@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "BKE_multires_seam_solver_stable01.hh"
+#include "BKE_multires_reconstruction_audit.hh"
+#include <cassert>
+#include <limits>
+#include <cstdio>
+
+int main()
+{
+  using namespace blender::bke::multires_seam_solver;
+  using namespace blender::bke::multires_reconstruction_audit;
+  assert(writable(true,true,false,0.5f));
+  assert(!writable(false,true,false,0.0f));
+  assert(!writable(true,false,false,0.0f));
+  assert(!writable(true,true,true,0.0f));
+  assert(!writable(true,true,false,1.0f));
+  assert(!writable(true,true,false,-0.1f));
+  assert(!writable(true,true,false,std::numeric_limits<float>::quiet_NaN()));
+  System s;
+  s.rows=2; s.columns=2;
+  s.jacobian[0][0]=0.5; s.jacobian[0][1]=0.5;
+  s.jacobian[1][0]=0.5; s.jacobian[1][1]=0.5;
+  s.residual[0]=1.0; s.residual[1]=1.0;
+  s.limits[0]=2.0; s.limits[1]=2.0;
+  Step x{};
+  assert(solve(s,x));
+  assert(std::abs(x[0]-1.0)<1e-6 && std::abs(x[1]-1.0)<1e-6);
+  s.limits[0]=0.25;
+  assert(solve(s,x));
+  assert(std::abs(x[0]-0.25)<1e-9 && std::abs(x[1]-0.25)<1e-6);
+  const Step previous=x;
+  s.jacobian={};
+  assert(!solve(s,x) && x==previous);
+  s.jacobian[0][0]=std::numeric_limits<double>::infinity();
+  assert(!solve(s,x) && x==previous);
+  s.jacobian[0][0]=1.0; s.rows=max_rows+1;
+  assert(!solve(s,x) && x==previous);
+  s.rows=1; s.residual[0]=0.0;
+  assert(!solve(s,x) && x==previous);
+  s.residual[0]=1.0; s.limits[0]=0.0;
+  assert(!solve(s,x) && x==previous);
+  using P=std::array<float,3>;
+  const P target{1,0,0}, before{0,0,0}, after{0.5f,0,0};
+  assert(residual_progress(target,before,after,true)==ResidualProgress::Improved);
+  assert(residual_progress(target,before,after,false)==ResidualProgress::Rejected);
+  assert(residual_progress(target,target,after,true)==ResidualProgress::Rejected);
+  std::puts("STABLE01_SEAM_SOLVER_PASS");
+}

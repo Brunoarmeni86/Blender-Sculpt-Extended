@@ -419,3 +419,19 @@ protected outputs. Mark truncated targets PARTIAL and invalid index or
 budget INCONCLUSIVE. This is not a minimal inverse system and neither
 selection nor output closure proves permitted payload writes. No seam
 payload modification, no new persistent topology, no release authority.
+
+### AUDIT-S02c.2-c.4 bounded coupled seam trial
+The six-stage reverse read set and conservative forward impact set remain
+separate from write eligibility. Only an owned private page, exact stage
+selection, finite unmasked/non-hidden sample can be proposed. Up to two
+raw samples (six scalar probes) and 128 targets; no persistent topology or
+master writes. Use the actual rounded float probe increment and independent
+native full reconstruction to capture cross-grid displacement reads and
+stitching; reject any observed probe impact outside the conservative closure.
+Damped scaled normal equations propose a trust-bounded step, not a proof.
+Fresh independent reconstruction checks every output: protected/excluded/
+out-of-impact outputs must remain bit-identical, and admitted outputs may
+only improve or stay unchanged. Always restore detached pages, even if the
+trial improves. Skip incomplete target census, excessive memory or >262144
+positions. Native execution and combination with interior routes remain
+pending; standalone tests do not certify the native translation unit.

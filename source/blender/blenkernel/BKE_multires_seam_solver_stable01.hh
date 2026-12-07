@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+
+/* Bounded proposal generator for detached seam trials. Neither the matrix
+ * nor the result grants publication authority. Hard output constraints
+ * are checked by an independent reconstruction, not by this approximation. */
+namespace blender::bke::multires_seam_solver {
+constexpr std::size_t max_writes = 2;
+constexpr std::size_t max_columns = 3 * max_writes;
+constexpr std::size_t max_rows = 384;
+using Step = std::array<double, max_columns>;
+
+inline bool writable(bool owned_private_page, bool selected, bool hidden, float mask)
+{
+  return owned_private_page && selected && !hidden && std::isfinite(mask) &&
+         mask >= 0.0f && mask < 1.0f;
+}
+
+struct System {
+  std::size_t rows = 0, columns = 0;
+  std::array<Step, max_rows> jacobian{};
+  std::array<double, max_rows> residual{};
+  Step limits{};
+};
+
+/* Damped normal equations, scaled before accumulation. Rank-deficient
+ * nonzero responses are regularized; a zero/nonfinite system is refused.
+ * Scale the whole step to the trust bound instead of clipping components
+ * independently. Output is unchanged on refusal. */
+inline bool solve(const System &s, Step &out)
+{
+  if (!s.rows || s.rows > max_rows || !s.columns || s.columns > max_columns) {
+    return false;
+  }
+  double scale = 0.0;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    if (!std::isfinite(s.limits[j]) || s.limits[j] <= 0.0) return false;
+  }
+  for (std::size_t i = 0; i < s.rows; ++i) {
+    if (!std::isfinite(s.residual[i])) return false;
+    for (std::size_t j = 0; j < s.columns; ++j) {
+      const double v = s.jacobian[i][j];
+      if (!std::isfinite(v)) return false;
+      scale = std::max(scale, std::abs(v));
+    }
+  }
+  if (!(scale > 0.0)) return false;
+  std::array<Step, max_columns> a{};
+  Step b{};
+  double diagonal = 0.0;
+  for (std::size_t i = 0; i < s.rows; ++i) {
+    const double r = s.residual[i] / scale;
+    if (!std::isfinite(r)) return false;
+    for (std::size_t j = 0; j < s.columns; ++j) {
+      const double v = s.jacobian[i][j] / scale;
+      b[j] += v * r;
+      for (std::size_t k = 0; k <= j; ++k) {
+        a[j][k] += v * (s.jacobian[i][k] / scale);
+      }
+    }
+  }
+  for (std::size_t j = 0; j < s.columns; ++j) diagonal = std::max(diagonal, a[j][j]);
+  if (!(diagonal > 0.0) || !std::isfinite(diagonal)) return false;
+  const double damping = diagonal * 1.0e-8;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    if (!std::isfinite(b[j])) return false;
+    a[j][j] += damping;
+    for (std::size_t k = 0; k <= j; ++k) {
+      double v = a[j][k];
+      for (std::size_t l = 0; l < k; ++l) v -= a[j][l] * a[k][l];
+      if (!std::isfinite(v)) return false;
+      if (j == k) {
+        if (!(v > 0.0)) return false;
+        a[j][k] = std::sqrt(v);
+      }
+      else {
+        a[j][k] = v / a[k][k];
+      }
+    }
+  }
+  Step x{};
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    double v = b[j];
+    for (std::size_t k = 0; k < j; ++k) v -= a[j][k] * x[k];
+    x[j] = v / a[j][j];
+  }
+  for (std::size_t j = s.columns; j-- > 0;) {
+    double v = x[j];
+    for (std::size_t k = j + 1; k < s.columns; ++k) v -= a[k][j] * x[k];
+    x[j] = v / a[j][j];
+    if (!std::isfinite(x[j])) return false;
+  }
+  double factor = 1.0;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    if (std::abs(x[j]) > s.limits[j]) factor = std::min(factor, s.limits[j] / std::abs(x[j]));
+  }
+  bool changed = false;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    x[j] *= factor;
+    if (!std::isfinite(x[j]) || std::abs(x[j]) > s.limits[j]) return false;
+    changed |= x[j] != 0.0;
+  }
+  if (!changed) return false;
+  out = x;
+  return true;
+}
+}  // namespace blender::bke::multires_seam_solver

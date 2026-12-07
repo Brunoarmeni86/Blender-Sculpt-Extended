@@ -88,6 +88,7 @@
 #include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
+#include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
@@ -3912,6 +3913,153 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       static_cast<unsigned long long>(excluded),
                       static_cast<unsigned long long>(protected_outputs),
                       static_cast<unsigned long long>(available));
+          /* S02c.2-c.4: an explicitly bounded coupled trial. Reverse seam
+           * members are only read candidates; write eligibility additionally
+           * requires an owned detached page, the exact stage selection and
+           * an unprotected sample. The independent full evaluator measures
+           * raw cross-grid reads as well as all six stitching stages.
+           * Even accepted proposals are restored: no release authority. */
+          const auto seam_trial = [&]() -> const char * {
+            namespace solver = bke::multires_seam_solver;
+            using bke::multires_reconstruction_audit::finite_exact;
+            using bke::multires_reconstruction_audit::residual_progress;
+            using bke::multires_reconstruction_audit::ResidualProgress;
+            constexpr uint64_t budget = 64ULL * 1024 * 1024;
+            const uint64_t retained_bytes = uint64_t(n) * sizeof(float3) * 2;
+            if (!scope_ok || boundary != seam_targets.size()) return "INCOMPLETE_SCOPE";
+            if (seam_targets.empty()) return "NO_RESIDUAL";
+            if (n > 262144 || retained_bytes >= budget ||
+                !bke::multires_reconstruction_audit::rebuild_payload_fits(
+                    uint64_t(n), uint64_t(full_sample_count), sizeof(float3),
+                    budget - retained_bytes))
+            {
+              return "SKIP_BUDGET";
+            }
+            std::unordered_map<int,int> private_indices;
+            for (const int dirty_i : grids.index_range()) {
+              const int g = grids[dirty_i];
+              if (!private_indices.emplace(g,dirty_i).second) return "DUPLICATE_GRID";
+            }
+            const auto admitted = [&](Slot slot) -> bool {
+              if (slot >= uint64_t(n)) return false;
+              const int g = int(slot / area), i = int(slot % area);
+              const auto it = private_indices.find(g);
+              if (it == private_indices.end()) return false;
+              const int dirty_i = it->second;
+              const bool owned = pages[dirty_i] && directory[g].disps == pages[dirty_i] &&
+                                 directory[g].disps != layer.disps[g].disps;
+              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+              const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+              return solver::writable(owned,selected(g,i),hidden,mask);
+            };
+            struct Write {
+              Slot slot;
+              int dirty_i, sample;
+              float3 original;
+            };
+            std::array<Write,solver::max_writes> writes{};
+            size_t count = 0;
+            for (Slot slot : raw) {
+              if (!admitted(slot)) continue;
+              const int g = int(slot / area), i = int(slot % area);
+              const int dirty_i = private_indices.at(g);
+              const float3 original(pages[dirty_i][i]);
+              if (!std::isfinite(original.x) || !std::isfinite(original.y) ||
+                  !std::isfinite(original.z)) return "NONFINITE_PAYLOAD";
+              writes[count++] = {slot,dirty_i,i,original};
+              if (count == writes.size()) break;
+            }
+            if (!count) return "NO_WRITABLE_SAMPLE";
+            std::vector<Slot> targets;
+            for (Slot slot : seam_targets) {
+              if (admitted(slot) && affected.count(slot)) targets.push_back(slot);
+            }
+            if (targets.empty()) return "NO_ADMITTED_TARGET";
+            solver::System system;
+            system.rows = targets.size() * 3;
+            system.columns = count * 3;
+            if (system.rows > solver::max_rows) return "SKIP_BUDGET";
+            for (size_t t = 0; t < targets.size(); ++t) {
+              const int64_t slot = int64_t(targets[t]);
+              for (int axis = 0; axis < 3; ++axis) {
+                system.residual[t*3+axis] = double(ccg.positions[slot][axis]) -
+                                           double(candidate_view->positions[slot][axis]);
+              }
+            }
+            for (size_t col = 0; col < system.columns; ++col) {
+              const Write &w = writes[col/3];
+              const int axis = int(col%3);
+              float &value = pages[w.dirty_i][w.sample][axis];
+              const float saved = value;
+              const double h = std::max(1.0e-5,std::abs(double(saved))*1.0e-4);
+              const double proposed = double(saved)+h;
+              if (!std::isfinite(proposed) ||
+                  std::abs(proposed) > std::numeric_limits<float>::max()) return "PROBE_RANGE";
+              value = float(proposed);
+              BLI_SCOPED_DEFER([&]() { value = saved; });
+              const double actual = double(value)-double(saved);
+              if (!std::isfinite(actual) || actual == 0.0) return "PROBE_RANGE";
+              system.limits[col] = 4.0*std::abs(actual);
+              auto probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+              if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
+              for (int64_t slot = 0; slot < n; ++slot) {
+                if (!affected.count(Slot(slot)) &&
+                    !finite_exact(candidate_view->positions[slot],probe->positions[slot]))
+                {
+                  return "IMPACT_ESCAPE";
+                }
+              }
+              for (size_t t = 0; t < targets.size(); ++t) {
+                const int64_t slot = int64_t(targets[t]);
+                for (int a = 0; a < 3; ++a) {
+                  system.jacobian[t*3+a][col] =
+                      (double(probe->positions[slot][a]) -
+                       double(candidate_view->positions[slot][a])) / actual;
+                }
+              }
+            }
+            solver::Step step{};
+            if (!solver::solve(system,step)) return "DEGENERATE";
+            BLI_SCOPED_DEFER([&]() {
+              for (size_t j = 0; j < count; ++j) {
+                const Write &w = writes[j];
+                copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
+              }
+            });
+            bool changed = false;
+            for (size_t col = 0; col < system.columns; ++col) {
+              const Write &w = writes[col/3];
+              const int axis = int(col%3);
+              const double proposed = double(w.original[axis])+step[col];
+              if (!admitted(w.slot) || !std::isfinite(proposed) ||
+                  std::abs(proposed) > std::numeric_limits<float>::max()) return "TRIAL_RANGE";
+              const float next = float(proposed);
+              changed |= next != w.original[axis];
+              pages[w.dirty_i][w.sample][axis] = next;
+            }
+            if (!changed) return "QUANTIZED_ZERO";
+            auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+            if (!trial || trial->positions.size() != n) return "TRIAL_FAILED";
+            uint64_t improved = 0, rejected = 0;
+            for (int64_t slot = 0; slot < n; ++slot) {
+              const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
+              const auto progress = residual_progress(ccg.positions[slot],
+                  candidate_view->positions[slot],trial->positions[slot],allowed);
+              improved += progress == ResidualProgress::Improved;
+              rejected += progress == ResidualProgress::Rejected;
+            }
+            std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
+                        "improved=%llu rejected=%llu master_stores=0 authority=0\n",
+                        static_cast<unsigned long long>(count),
+                        static_cast<unsigned long long>(targets.size()),
+                        static_cast<unsigned long long>(system.columns),
+                        static_cast<unsigned long long>(improved),
+                        static_cast<unsigned long long>(rejected));
+            return improved && !rejected ? "ACCEPTED_PRIVATE_ROLLBACK" : "REJECTED_ROLLBACK";
+          };
+          const char *seam_result = seam_trial();
+          std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
+                      seam_result);
           using bke::multires_reconstruction_audit::finite_exact;
           for (const int dirty_i : grids.index_range()) {
             const int g = grids[dirty_i];
