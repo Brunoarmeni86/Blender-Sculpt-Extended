@@ -109,6 +109,34 @@ class Audit(unittest.TestCase):
         self.assertNotIn("return false;", handler)
         self.assertNotIn("return fail()", handler)
 
+    def test_layer_pbvh_sparse_coverage_retains_oracle_and_guards(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("/* PERF06-F12:", 1)[1].split("r_changed_nodes = int(changed_nodes.size());", 1)[0]
+        self.assertIn("sparse_coverage ? 0 : ccg->grids_num", block)
+        self.assertIn("!covered_sparse.add(grid)", block)
+        self.assertIn("!covered_sparse.contains(grid)", block)
+        self.assertIn("grid < 0 || grid >= ccg->grids_num", block)
+        self.assertIn("INVALID_PBVH_GRID", block)
+        self.assertIn("INCOMPLETE_PBVH_COVERAGE", block)
+        before = src.split("/* PERF06-F12:", 1)[0].rsplit("const Span<bke::pbvh::GridsNode> nodes", 1)[1]
+        self.assertIn("nodes.index_range()", before)
+        self.assertIn("write_grids.contains(grid)", before)
+
+    def test_strength_profile_keeps_reconstruction_transaction_order(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("const bool profile_reconstruction =", 1)[1].split('r_reason="V1_FALLBACK";', 1)[0]
+        tokens = ("subdiv->displacement_evaluator = nullptr;",
+                  "displacement_attach_from_multires(",
+                  "eval_init_displacement(subdiv)",
+                  "BKE_subdiv_ccg_evaluate_faces_existing(",
+                  "if (!evaluated)",
+                  "displacement_free_prepared(previous)",
+                  "PERF06_LAYER_RECONSTRUCT_PROFILE")
+        positions = [block.index(t) for t in tokens]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("subdiv->displacement_evaluator = previous;", block)
+        self.assertIn("return false;", block)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

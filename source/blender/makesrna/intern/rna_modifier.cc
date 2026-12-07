@@ -1888,7 +1888,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason = "NO_PBVH_NODES";
     return false;
   }
-  BitVector<> covered_grids(ccg->grids_num, false);
+  /* PERF06-F12: avoid a full grid-sized zero-fill for very sparse updates.
+   * Keep the full PBVH scan above as the ownership oracle until the inverse
+   * index lifetime is proved. Dense updates retain the compact bit vector. */
+  const bool sparse_coverage = int64_t(write_grids.size()) * 128 < ccg->grids_num;
+  Set<int> covered_sparse;
+  BitVector<> covered_grids(sparse_coverage ? 0 : ccg->grids_num, false);
   bool valid_nodes = true;
   changed_nodes.foreach_index([&](const int node_i) {
     for (const int grid : nodes[node_i].grids()) {
@@ -1897,10 +1902,17 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         continue;
       }
       if (write_grids.contains(grid)) {
-        if (covered_grids[grid]) {
-          valid_nodes = false;
+        if (sparse_coverage) {
+          if (!covered_sparse.add(grid)) {
+            valid_nodes = false;
+          }
         }
-        covered_grids[grid].set();
+        else {
+          if (covered_grids[grid]) {
+            valid_nodes = false;
+          }
+          covered_grids[grid].set();
+        }
       }
     }
   });
@@ -1909,7 +1921,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     return false;
   }
   for (const int grid : write_grids) {
-    if (!covered_grids[grid]) {
+    if (sparse_coverage ? !covered_sparse.contains(grid) : !covered_grids[grid]) {
       r_reason = "INCOMPLETE_PBVH_COVERAGE";
       return false;
     }
@@ -1917,6 +1929,11 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   r_changed_nodes = int(changed_nodes.size());
 
   if (rna_multires_visible_trace_enabled()) {
+    std::printf("[PERF06_LAYER_PBVH_COVERAGE] mode=%s requested_grids=%lld total_grids=%d "
+                "ownership=FULL_SCAN\n",
+                sparse_coverage ? "SPARSE" : "DENSE",
+                static_cast<long long>(write_grids.size()),
+                ccg->grids_num);
     std::printf("[LAYER_REGION_V01] mode=%s faces=%d support=%d affected=%d nodes=%d prep_ms=%.3f\n",
                 sparse_region ? "SPARSE" : "LEGACY", mesh->faces_num,
                 r_support_faces, r_updated_faces, r_changed_nodes,
@@ -1980,6 +1997,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
+    const bool profile_reconstruction = rna_multires_visible_trace_enabled();
+    const double attach_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     bke::subdiv::Displacement *previous = subdiv->displacement_evaluator;
     subdiv->displacement_evaluator = nullptr;
     bke::subdiv::displacement_attach_from_multires(
@@ -1989,9 +2008,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       r_reason = "CCG_EVALUATOR_ATTACH_FAILED";
       return false;
     }
+    const double init_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     bke::subdiv::eval_init_displacement(subdiv);
+    const double reconstruct_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
         *ccg,*subdiv,face_mask,nullptr,false);
+    const double reconstruct_end = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     r_eval_ms=(BLI_time_now_seconds()-eval_start)*1000.0;
     if (!evaluated) {
       bke::subdiv::displacement_free_prepared(subdiv->displacement_evaluator);
@@ -2000,6 +2022,15 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       return false;
     }
     bke::subdiv::displacement_free_prepared(previous);
+    if (profile_reconstruction) {
+      std::printf("[PERF06_LAYER_RECONSTRUCT_PROFILE] attach_ms=%.3f init_ms=%.3f "
+                  "regional_ms=%.3f retire_ms=%.3f faces=%d\n",
+                  (init_start - attach_start) * 1000.0,
+                  (reconstruct_start - init_start) * 1000.0,
+                  (reconstruct_end - reconstruct_start) * 1000.0,
+                  (BLI_time_now_seconds() - reconstruct_end) * 1000.0,
+                  r_updated_faces);
+    }
     r_reason="V1_FALLBACK";
   }
 
