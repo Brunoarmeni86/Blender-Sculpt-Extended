@@ -2536,6 +2536,44 @@ bool bke::multires_layers::visible_direct_delta(Object &object,
 static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg);
 
+/* Common raw coordinate mapping for the PERF06 canonical replay and the
+ * STABLE01 private solver. No evaluator, cache or write ownership here. */
+static bool multires_perf06_raw_coordinates(const SubdivCCG &ccg,
+                                           const OffsetIndices<int> faces,
+                                           const Span<int> offsets,
+                                           const uint64_t id,
+                                           int &ptex,
+                                           float &u,
+                                           float &v)
+{
+  const int side = ccg.grid_size, area = ccg.grid_area;
+  if (side < 2 || area != int64_t(side)*side ||
+      id >= uint64_t(ccg.positions.size()) ||
+      offsets.size() != faces.size()+1 ||
+      ccg.grid_to_face_map.size() != ccg.grids_num) return false;
+  const int grid = int(id/area), local = int(id%area);
+  if (grid < 0 || grid >= ccg.grids_num) return false;
+  const int face_i = ccg.grid_to_face_map[grid];
+  if (!faces.index_range().contains(face_i) || !ccg.faces.index_range().contains(face_i) ||
+      !faces[face_i].contains(grid) || faces[face_i].start() != ccg.faces[face_i].start() ||
+      faces[face_i].size() != ccg.faces[face_i].size()) return false;
+  const IndexRange face = faces[face_i];
+  const bool regular = face.size() == 4;
+  if (offsets[face_i] < 0 ||
+      int64_t(offsets[face_i+1])-offsets[face_i] != (regular ? 1 : face.size())) return false;
+  const int corner = int(grid-face.start());
+  const float inv = 1.0f/float(side-1);
+  const float gu = (local%side)*inv, gv = (local/side)*inv;
+  if (regular) bke::subdiv::rotate_grid_to_quad(corner,gu,gv,&u,&v);
+  else {
+    u = 1.0f-gv;
+    v = 1.0f-gu;
+  }
+  ptex = offsets[face_i]+(regular ? 0 : corner);
+  return true;
+}
+
+
 static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     Mesh &mesh,
     MultiresModifierData &mmd,
@@ -3933,7 +3971,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             using bke::multires_reconstruction_audit::residual_progress;
             using bke::multires_reconstruction_audit::ResidualProgress;
             constexpr uint64_t budget = 64ULL * 1024 * 1024;
-            const uint64_t retained_bytes = uint64_t(n) * sizeof(float3) * 2;
+            /* old positions plus the baseline CCG positions and normals. */
+            const uint64_t retained_bytes = uint64_t(n) * sizeof(float3) * 3;
             if (!scope_ok || boundary != seam_targets.size()) return "INCOMPLETE_SCOPE";
             if (seam_targets.empty()) return "NO_RESIDUAL";
             if (n > 262144 || retained_bytes >= budget ||
@@ -4018,6 +4057,89 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
              * All other outputs still participate in the final global gate. */
             std::unordered_map<Slot,std::array<solver::Step,3>> fixed_response;
             constexpr size_t max_fixed = 128;
+
+            /* S02j: reuse the existing PERF06 six-stage replay and S02
+             * topology assets on the same detached descriptor environment.
+             * Each probe gets a fresh numeric/displacement binding. Baseline
+             * parity is mandatory; the final independent full CCG gate is
+             * unchanged and catches escapes invisible to regional probes. */
+            using SubdivOwner = std::unique_ptr<bke::subdiv::Subdiv,
+                                               decltype(&bke::subdiv::free)>;
+            SubdivOwner retained(nullptr,bke::subdiv::free);
+            const char *retain_env = BLI_getenv("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06");
+            const bool regional_requested = retain_env && std::strcmp(retain_env,"1") == 0;
+            Plan regional_plan{uint64_t(n)};
+            std::vector<Slot> regional_ids;
+            uint64_t regional_probes = 0, full_probes = 0, regional_raw = 0;
+            const auto regional_query = [&](std::vector<Position> &result) -> bool {
+              if (!retained) return false;
+              using namespace bke::subdiv;
+              Settings settings;
+              BKE_multires_subdiv_settings_init(&settings,&candidate_mmd);
+              SubdivOwner owner(new_from_retained_cpu_topology_s02(*retained,settings,mesh),
+                                bke::subdiv::free);
+              if (!owner) return false;
+              displacement_attach_from_multires(owner.get(),&mesh,&candidate_mmd,
+                                                 float4x4::identity());
+              if (!owner->displacement_evaluator ||
+                  !eval_begin_from_mesh(owner.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU) ||
+                  !uses_retained_cpu_assets_perf06(*owner,*retained)) return false;
+              const auto faces = mesh.faces();
+              const Span<int> offsets = face_ptex_offset_get(owner.get());
+              result.clear();
+              result.reserve(regional_ids.size());
+              return regional_plan.replay([&](Slot slot,Position &out) {
+                int ptex;
+                float u,v;
+                if (!multires_perf06_raw_coordinates(ccg,faces,offsets,slot,ptex,u,v)) return false;
+                const float3 p = eval_final_point(owner.get(),ptex,u,v);
+                out = {p.x,p.y,p.z};
+                return true;
+              },[&](const auto &values) {
+                for (Slot slot : regional_ids) result.push_back(values.at(slot));
+                return result.size() == regional_ids.size();
+              });
+            };
+            const auto prepare_regional = [&]() -> bool {
+              if (!regional_requested || !candidate_view->subdiv ||
+                  affected.empty() || affected.size() > 4096) return false;
+              regional_ids.assign(affected.begin(),affected.end());
+              std::sort(regional_ids.begin(),regional_ids.end());
+              for (Slot slot : regional_ids) {
+                if (!regional_plan.target(slot)) return false;
+              }
+              for (int stage = 5; stage >= 0; --stage) {
+                if (!regional_plan.reverse_stage_local(stage,lookup)) return false;
+              }
+              regional_raw = regional_plan.raw_slots();
+              if (regional_raw > 16384) return false;
+              retained.reset(bke::subdiv::retain_cpu_topology_s02(*candidate_view->subdiv));
+              std::vector<Position> baseline;
+              if (!regional_query(baseline)) return false;
+              for (size_t j = 0; j < regional_ids.size(); ++j) {
+                if (!finite_exact(baseline[j],candidate_view->positions[int64_t(regional_ids[j])]))
+                  return false;
+              }
+              return true;
+            };
+            bool regional_enabled = false;
+            try {
+              regional_enabled = prepare_regional();
+            }
+            catch (const std::bad_alloc &) {
+              regional_enabled = false;
+            }
+            if (!regional_enabled) retained.reset();
+            std::printf("[STABLE01_S02_REGIONAL_BASELINE] result=%s targets=%llu raw=%llu authority=0\n",
+                        regional_enabled ? "EXACT" : regional_requested ? "FALLBACK" : "DISABLED",
+                        static_cast<unsigned long long>(regional_ids.size()),
+                        static_cast<unsigned long long>(regional_raw));
+            BLI_SCOPED_DEFER([&]() {
+              std::printf("[STABLE01_S02_REGIONAL_WORK] regional_probes=%llu full_probes=%llu "
+                          "master_stores=0 authority=0\n",
+                          static_cast<unsigned long long>(regional_probes),
+                          static_cast<unsigned long long>(full_probes));
+            });
             for (size_t col = 0; col < system.columns; ++col) {
               const Write &w = writes[col/3];
               const int axis = int(col%3);
@@ -4032,34 +4154,72 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const double actual = double(value)-double(saved);
               if (!std::isfinite(actual) || actual == 0.0) return "PROBE_RANGE";
               system.limits[col] = 4.0*std::abs(actual);
-              auto probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
-              if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
-              for (int64_t slot = 0; slot < n; ++slot) {
-                const float3 &before_pos = candidate_view->positions[slot];
-                const float3 &after_pos = probe->positions[slot];
-                if (!std::isfinite(after_pos.x) || !std::isfinite(after_pos.y) ||
-                    !std::isfinite(after_pos.z)) return "NONFINITE_PROBE";
-                if (finite_exact(before_pos,after_pos)) continue;
-                if (!affected.count(Slot(slot))) return "IMPACT_ESCAPE";
-                if (admitted(Slot(slot)) && !finite_exact(ccg.positions[slot],before_pos)) continue;
-                auto it = fixed_response.find(Slot(slot));
+              std::vector<Position> regional_values;
+              bool used_regional = false;
+              if (regional_enabled) {
+                try {
+                  used_regional = regional_query(regional_values);
+                }
+                catch (const std::bad_alloc &) {
+                  used_regional = false;
+                }
+                if (!used_regional) {
+                  regional_enabled = false;
+                  retained.reset();
+                }
+              }
+              std::unique_ptr<SubdivCCG> probe;
+              if (used_regional) ++regional_probes;
+              else {
+                ++full_probes;
+                probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+                if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
+              }
+              const auto accumulate = [&](Slot slot,const auto &after_pos) -> bool {
+                const float3 &before_pos = candidate_view->positions[int64_t(slot)];
+                for (int a = 0; a < 3; ++a) {
+                  if (!std::isfinite(after_pos[a])) return false;
+                }
+                if (finite_exact(before_pos,after_pos)) return true;
+                if (!affected.count(slot)) return false;
+                if (admitted(slot) && !finite_exact(ccg.positions[int64_t(slot)],before_pos)) return true;
+                auto it = fixed_response.find(slot);
                 if (it == fixed_response.end()) {
-                  if (fixed_response.size() == max_fixed) return "CONSTRAINT_BUDGET";
-                  it = fixed_response.emplace(Slot(slot),std::array<solver::Step,3>{}).first;
+                  if (fixed_response.size() == max_fixed) return false;
+                  it = fixed_response.emplace(slot,std::array<solver::Step,3>{}).first;
                 }
                 for (int a = 0; a < 3; ++a) {
                   it->second[a][col] = (double(after_pos[a])-double(before_pos[a])) / actual;
                 }
+                return true;
+              };
+              if (used_regional) {
+                for (size_t j = 0; j < regional_ids.size(); ++j) {
+                  if (!accumulate(regional_ids[j],regional_values[j])) return "REGIONAL_RESPONSE_REFUSED";
+                }
+              }
+              else {
+                for (int64_t slot = 0; slot < n; ++slot) {
+                  if (!accumulate(Slot(slot),probe->positions[slot])) return "FULL_RESPONSE_REFUSED";
+                }
               }
               for (size_t t = 0; t < targets.size(); ++t) {
-                const int64_t slot = int64_t(targets[t]);
+                const Slot slot = targets[t];
+                size_t index = 0;
+                if (used_regional) {
+                  const auto it = std::lower_bound(regional_ids.begin(),regional_ids.end(),slot);
+                  if (it == regional_ids.end() || *it != slot) return "REGIONAL_TARGET_MISSING";
+                  index = size_t(it-regional_ids.begin());
+                }
                 for (int a = 0; a < 3; ++a) {
+                  const float value_after = used_regional ? regional_values[index][a] :
+                                                            probe->positions[int64_t(slot)][a];
                   system.jacobian[t*3+a][col] =
-                      (double(probe->positions[slot][a]) -
-                       double(candidate_view->positions[slot][a])) / actual;
+                      (double(value_after)-double(candidate_view->positions[int64_t(slot)][a])) / actual;
                 }
               }
             }
+            retained.reset();
             solver::Constraints constraints;
             constraints.columns = system.columns;
             std::vector<Slot> fixed_ids;
@@ -5821,7 +5981,6 @@ static void multires_perf06_canonical_seam_probe(
               static_cast<unsigned long long>(local ? seed_count : targets.size()),
               static_cast<unsigned long long>(targets.size()),
               static_cast<unsigned long long>(plan.raw_slots()));
-  const float inv = 1.0f / float(side - 1);
   uint64_t raw_hits = 0, raw_evaluations = 0;
   const auto query = [&](Slot id, Position &out) {
     if (id >= uint64_t(ccg.positions.size())) return false;
@@ -5833,32 +5992,9 @@ static void multires_perf06_canonical_seam_probe(
         return true;
       }
     }
-    const int grid = int(id / area), local = int(id % area);
-    const int face_i = ccg.grid_to_face_map[grid];
-    if (!faces.index_range().contains(face_i) || !faces[face_i].contains(grid) ||
-        faces[face_i].start() != ccg.faces[face_i].start() ||
-        faces[face_i].size() != ccg.faces[face_i].size())
-    {
-      return false;
-    }
-    const IndexRange face = faces[face_i];
-    const bool regular = face.size() == 4;
-    if (offsets[face_i] < 0 ||
-        offsets[face_i + 1] - offsets[face_i] != (regular ? 1 : face.size()))
-    {
-      return false;
-    }
-    const int corner = int(grid - face.start());
-    const float gu = (local % side) * inv, gv = (local / side) * inv;
-    float u, v;
-    if (regular) {
-      bke::subdiv::rotate_grid_to_quad(corner, gu, gv, &u, &v);
-    }
-    else {
-      u = 1.0f - gv;
-      v = 1.0f - gu;
-    }
-    const int ptex = offsets[face_i] + (regular ? 0 : corner);
+    int ptex;
+    float u,v;
+    if (!multires_perf06_raw_coordinates(ccg,faces,offsets,id,ptex,u,v)) return false;
     const float3 p = bke::subdiv::eval_final_point(&subdiv, ptex, u, v);
     live_audit.observe(subdiv, ptex, u, v, p);
     out = {p.x, p.y, p.z};

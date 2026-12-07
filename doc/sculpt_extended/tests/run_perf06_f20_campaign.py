@@ -23,7 +23,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
         "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
-        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS")
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK")
 
 def matrix(suite):
     rows = []
@@ -88,6 +88,11 @@ def matrix(suite):
                  ("ordinary_f22_c02on_11", "protected_f22_c02on_11")]
         rows += [("protected_s03_repair", next(opts for name,opts in f22
                   if name == "protected_f22_c02on_11") + ("--stable-protected-repair",))]
+    if suite == "stable01-rc1-recovery":
+        for name, opts in matrix("f22"):
+            if name in ("ordinary_f22_c02on_11", "protected_f22_c02on_11"):
+                rows.append((name+"_full",opts))
+                rows.append((name+"_regional",opts+("--retained-assets-perf06",)))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -337,6 +342,8 @@ def self_test():
     assert not rc0_probe_evidence({}, {}, True)["complete"]
     probe = matrix("stable01-rc0-probe")
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
+    recovery = matrix("stable01-rc1-recovery")
+    assert len(recovery) == 4 and sum("--retained-assets-perf06" in o for _,o in recovery) == 2
     assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
     assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
     assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6
@@ -374,7 +381,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -464,6 +471,8 @@ def main():
                 row["seam_constraints"] = evidence["STABLE01_S02_SEAM_CONSTRAINT"]
                 row["combined_solver"] = evidence["STABLE01_S02_COMBINED"]
                 row["combined_metrics"] = evidence["STABLE01_S02_COMBINED_METRICS"]
+                row["regional_baseline"] = evidence["STABLE01_S02_REGIONAL_BASELINE"]
+                row["regional_work"] = evidence["STABLE01_S02_REGIONAL_WORK"]
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
@@ -478,14 +487,14 @@ def main():
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
                     row["protected_repair"][route]=parsed["STABLE01_S03_REPAIR"]
-                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe"):
+                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
                     row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
-                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe"):
+                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
                 if args.suite == "stable01-rc0-probe":

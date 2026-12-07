@@ -449,3 +449,22 @@ replay only after an accepted interior iteration and exact original-payload
 match. Compare every output against the interior reference, and protected
 outputs against the original pre-edit view. Always rollback the seam replay.
 No publication, no persistent topology, no evaluator reuse claim.
+
+### AUDIT-S02j recovery of the original shared environment
+The original A–G release contract remains the project authority: one stable
+build, guarded optimized defaults, geometry/lifecycle/multichannel/legacy
+and matched native performance. The seam solver is only a geometry gate.
+Do not fork a new Multires runtime or promote XPERF research by association.
+Reuse the PERF06 raw slot mapping in both canonical and private regional
+queries. With the existing retained-assets diagnostic flag only, build a
+bounded six-stage replay over <=4096 impact outputs and <=16384 raw slots.
+Retain immutable CPU topology/prepared assets from the disposable baseline;
+initialize fresh numeric and displacement bindings for every perturbation.
+Require bitwise regional baseline parity against independent full CCG before
+using regional probes. Fall back to the full probe route on failed preparation
+or query; never reuse a displacement evaluator across writes. Regional probes
+cannot observe out-of-domain effects: the fresh final global gate is mandatory
+and rejects all observed excluded/protected changes. No production authority.
+Count regional/full probes independently. Correct baseline retained payload
+accounting to include old positions and baseline positions plus normals;
+this is not a total RSS cap. The RC1 recovery A/B is diagnostic only.
