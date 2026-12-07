@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BKE_multires_multichannel_recovery_stage.hh"
+#include "BKE_multires_categorical_recovery_image.hh"
 #include <algorithm>
 #include <atomic>
 #include <limits>
@@ -33,10 +34,12 @@ struct PageImage {
       case RecoveryDomain::Visibility: break;
       default: return false;
     }
-    if (encoding==PageEncoding::Absent) return bytes.empty() && scalar==0;
+    if (encoding==PageEncoding::Absent)
+      return bytes.empty() && (domain==RecoveryDomain::Visibility?(scalar==0 || scalar==1):scalar==0);
     if (encoding==PageEncoding::Uniform)
       return domain==RecoveryDomain::FaceSet && bytes.empty();
-    if (encoding!=PageEncoding::Dense) return false;
+    if (encoding!=PageEncoding::Dense ||
+        (domain==RecoveryDomain::Visibility && scalar!=0 && scalar!=1)) return false;
     const uint64_t expected=stride?samples*stride:((samples+31)/32)*4;
     return expected<=64*1024*1024 && bytes.size()==expected;
   }
@@ -45,6 +48,42 @@ struct PageImage {
            scalar==b.scalar && bytes==b.bytes;
   }
 };
+/* Lossless detached adapter for the existing point categorical format.
+ * Preserve implicit coarse visibility, uniform Face Set metadata and
+ * exact materialized words (including padding). Unsupported storage
+ * versions and non-lattice page shapes are refused. No native allocator. */
+inline bool categorical_to_page(const CategoricalRecoveryImage &image,PageImage &out)
+{
+  if (!image.valid()) return false;
+  PageImage next;
+  next.encoding=image.encoding==RecoveryEncoding::Implicit?PageEncoding::Absent:
+      image.encoding==RecoveryEncoding::Uniform?PageEncoding::Uniform:PageEncoding::Dense;
+  next.samples=image.sites();
+  next.level=image.level;
+  next.scalar=image.scalar;
+  next.bytes=image.bytes;
+  if (!next.valid(image.domain)) return false;
+  out=std::move(next);
+  return true;
+}
+inline bool page_to_categorical(const PageImage &page,RecoveryDomain domain,
+                                CategoricalRecoveryImage &out)
+{
+  if (!page.valid(domain) ||
+      (domain!=RecoveryDomain::FaceSet && domain!=RecoveryDomain::Visibility)) return false;
+  CategoricalRecoveryImage image;
+  image.domain=domain;
+  image.encoding=page.encoding==PageEncoding::Absent?RecoveryEncoding::Implicit:
+      page.encoding==PageEncoding::Uniform?RecoveryEncoding::Uniform:RecoveryEncoding::Materialized;
+  image.level=page.level;
+  image.storage_version=0;
+  image.scalar=page.scalar;
+  image.bytes=page.bytes;
+  if (!image.valid() || image.sites()!=page.samples) return false;
+  out=std::move(image);
+  return true;
+}
+
 struct ImmutablePageEdit {
   RecoveryPageKey key;
   const PageImage *candidate=nullptr;

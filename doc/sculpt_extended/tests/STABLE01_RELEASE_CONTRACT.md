@@ -599,3 +599,16 @@ by the distinct alternative if needed. Each model gets at most three
 bounded line-search trials with exact independent full reconstruction.
 All writes remain private and rolled back. This increases worst-case
 trial work; it does not yet replace finite differences or save probe cost.
+
+### AUDIT-UNIFY04/05 shared recovery-domain and categorical storage adapters
+RecoveryObservationStamp now derives its domain epochs from the same
+MasterWriteObservations token snapshot as the receipt shadow. Explicit
+mapping guards differing enum order; exhausted/unknown epochs refuse.
+Add lossless detached adapters between categorical recovery images and
+immutable pages, preserving implicit visibility's coarse bit, uniform
+Face Set metadata and exact materialized bytes. Mixed-domain immutable
+snapshot, isolated visibility update, retained Face Set page identity and
+historical-root restore are tested. This is scratch storage integration,
+not native DNA ownership, native Undo promotion or a new saved format.
+The existing native T1534/T1538 fatal evidence/quarantine remains separate
+until all native page ownership, generation and closure gates are proven.

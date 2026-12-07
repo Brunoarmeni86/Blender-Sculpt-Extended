@@ -65,5 +65,20 @@ int main() {
       check(old[0]==1 && next[0]==5);
     }));
   }
+  {
+    Fixture f;
+    const auto tokens=f.master.observed_tokens();
+    const auto stamp=observe_recovery(f.scope,f.master,recovery_all_domains);
+    check(stamp.valid() && stamp.observed_layout==tokens[0]);
+    for(size_t i=0;i<recovery_domain_count;++i) {
+      check(stamp.epochs[i]==tokens[size_t(recovery_receipt_payloads[i])]);
+      check(recovery_dependencies_from_receipt(payload_bit(recovery_receipt_payloads[i]))==
+            (RecoveryDependencies(1)<<i));
+    }
+    check(recovery_dependencies_from_receipt(all_protected_payloads)==recovery_all_domains);
+    auto invalid=stamp;
+    invalid.epochs[0]=std::numeric_limits<uint64_t>::max();
+    check(!invalid.valid() && !stamp.matches(invalid));
+  }
   std::puts("AUDIT13_OBSERVATION_BRIDGE_PASS");
 }

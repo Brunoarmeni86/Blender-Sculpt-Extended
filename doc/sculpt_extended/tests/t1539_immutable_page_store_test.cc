@@ -65,5 +65,35 @@ int main() {
   auto latest=store.snapshot();
   check(bool(latest.page(key(3)))!=bool(latest.page(key(4))));
   check(!redone.page(key(3))&&!redone.page(key(4)));
+  {
+    ImmutablePageStore shared({10,20,30,40});
+    RecoveryPageKey vis_key{RecoveryDomain::Visibility,1,7};
+    RecoveryPageKey fs_key{RecoveryDomain::FaceSet,1,7};
+    CategoricalRecoveryImage vis{RecoveryDomain::Visibility,RecoveryEncoding::Implicit,2,0,1,{}};
+    CategoricalRecoveryImage fs{RecoveryDomain::FaceSet,RecoveryEncoding::Uniform,2,0,19,{}};
+    PageImage v,f;
+    check(categorical_to_page(vis,v) && categorical_to_page(fs,f));
+    auto vref=v,fref=f;
+    auto result=shared.publish(shared.snapshot(),{{vis_key,&v,&vref},{fs_key,&f,&fref}});
+    check(result.status==PagePublishResult::Published && result.copied_bytes==0);
+    const auto snapshot=shared.snapshot();
+    CategoricalRecoveryImage back;
+    check(page_to_categorical(*snapshot.page(vis_key),vis.domain,back) && back.exact(vis));
+    check(page_to_categorical(*snapshot.page(fs_key),fs.domain,back) && back.exact(fs));
+    vis.encoding=RecoveryEncoding::Materialized;
+    vis.bytes={0xff,0xff,0xff,0xff};
+    check(categorical_to_page(vis,v));
+    vref=v;
+    check(shared.publish(snapshot,{{vis_key,&v,&vref}}).status==PagePublishResult::Published);
+    const auto updated=shared.snapshot();
+    check(updated.page(fs_key)==snapshot.page(fs_key));
+    check(page_to_categorical(*updated.page(vis_key),vis.domain,back) && back.exact(vis));
+    auto wrong=v; wrong.samples=4;
+    check(!page_to_categorical(wrong,vis.domain,back));
+    fs.storage_version=1;
+    check(!categorical_to_page(fs,f));
+    check(shared.restore(updated,snapshot)==PagePublishResult::Published);
+    check(shared.snapshot().page(vis_key)==snapshot.page(vis_key));
+  }
   std::puts("AUDIT14_IMMUTABLE_PAGE_STORE_PASS");
 }

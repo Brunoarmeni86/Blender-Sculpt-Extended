@@ -2,6 +2,7 @@
 #pragma once
 #include "BKE_multires_multichannel_recovery_stage.hh"
 #include "BKE_multires_master_write_observations.hh"
+#include "BKE_multires_local_publication_receipt.hh"
 
 namespace blender::bke::multires_journal {
 
@@ -19,6 +20,21 @@ inline constexpr RecoveryDependencies recovery_domain_bit(RecoveryDomain domain)
 inline constexpr RecoveryDependencies recovery_all_domains =
     (RecoveryDependencies(1) << recovery_domain_count) - 1;
 
+/* The receipt uses layout + seven master payloads; recovery uses a
+ * different domain ordering. Share one explicit mapping, never a cast. */
+inline constexpr std::array<ProtectedPayload,recovery_domain_count> recovery_receipt_payloads{
+    ProtectedPayload::Displacement,ProtectedPayload::LayerPayload,ProtectedPayload::Colors,
+    ProtectedPayload::GridMask,ProtectedPayload::FaceSets,ProtectedPayload::Visibility,
+    ProtectedPayload::BaseMask};
+inline RecoveryDependencies recovery_dependencies_from_receipt(uint32_t payloads)
+{
+  RecoveryDependencies out=0;
+  for (size_t i=0;i<recovery_domain_count;++i) {
+    if (payloads & payload_bit(recovery_receipt_payloads[i])) out|=RecoveryDependencies(1)<<i;
+  }
+  return out;
+}
+
 struct RecoveryObservationStamp {
   RecoveryScope scope{};
   RecoveryDependencies dependencies = 0;
@@ -26,10 +42,12 @@ struct RecoveryObservationStamp {
   std::array<uint64_t, recovery_domain_count> epochs{};
 
   bool valid() const {
-    if (!scope.valid() || !observed_layout || !dependencies ||
+    if (!scope.valid() || !observed_layout ||
+        observed_layout==std::numeric_limits<uint64_t>::max() || !dependencies ||
         (dependencies & ~recovery_all_domains)) return false;
     for (size_t i=0;i<epochs.size();++i)
-      if ((dependencies & (RecoveryDependencies(1)<<i)) && !epochs[i]) return false;
+      if ((dependencies & (RecoveryDependencies(1)<<i)) &&
+          (!epochs[i] || epochs[i]==std::numeric_limits<uint64_t>::max())) return false;
     return true;
   }
   bool matches(const RecoveryObservationStamp &now) const {
@@ -52,10 +70,10 @@ inline RecoveryObservationStamp observe_recovery(
   RecoveryObservationStamp result;
   result.scope=scope;
   result.dependencies=dependencies;
-  result.observed_layout=master.layout.read();
-  result.epochs={master.displacement.read(),master.layer_payload.read(),
-                 master.colors.read(),master.grid_mask.read(),master.face_sets.read(),
-                 master.visibility.read(),master.base_mask.read()};
+  const auto tokens=master.observed_tokens();
+  result.observed_layout=tokens[size_t(ProtectedPayload::Layout)];
+  for (size_t i=0;i<recovery_domain_count;++i)
+    result.epochs[i]=tokens[size_t(recovery_receipt_payloads[i])];
   return result;
 }
 
