@@ -1120,6 +1120,8 @@ static Array<float3> shrinkwrap_grid_projection_positions(const SubdivCCG &ccg,
  * grids and sum contributions at logical seams. No high-resolution topology is allocated. */
 static void shrinkwrap_grid_mesh_normals(SubdivCCG &ccg)
 {
+  BKE_subdiv_ccg_xperf_normal_producer_observe(ccg, "SHRINKWRAP_ANGLE_WEIGHTED",
+                                            ccg.faces.size());
   const int side = ccg.grid_size;
   const int area = side * side;
   Array<float3> sums(ccg.positions.size(), float3(0.0f));
@@ -1190,6 +1192,8 @@ bool shrinkwrap_ccg(Depsgraph *depsgraph,
   }
   const Span<float3> reference = subdivided.is_empty() ? ccg.positions.as_span() : subdivided.as_span();
   const ModifierEvalContext ctx{depsgraph, &object, ModifierApplyFlag(0)};
+  BKE_subdiv_ccg_xperf_normal_producer_observe(ccg, "SHRINKWRAP_DEFORM",
+                                            ccg.faces.size());
   return shrinkwrap_samples_deform(ctx, smd, ccg.positions, ccg.normals, reference, weights);
 }
 

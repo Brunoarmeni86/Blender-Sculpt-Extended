@@ -10882,9 +10882,8 @@ void calc_brush_texture_factors(const SculptSession &ss,
   }
 
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
-  const Span<float3> normals = subdiv_ccg.normals.as_span();
   if (key.grid_area <= 0 || grids.size() * key.grid_area != positions.size() ||
-      normals.size() < subdiv_ccg.grids_num * key.grid_area)
+      subdiv_ccg.normal_count_for_read() < int64_t(subdiv_ccg.grids_num) * key.grid_area)
   {
     calc_brush_texture_factors(ss, brush, positions, factors);
     return;
@@ -10898,6 +10897,7 @@ void calc_brush_texture_factors(const SculptSession &ss,
     }
     const int local_offset = grid_i * key.grid_area;
     const int normal_offset = global_grid * key.grid_area;
+    const Span<float3> grid_normals = subdiv_ccg.normal_grid_for_read(global_grid);
     for (const int j : IndexRange(key.grid_area)) {
       const int local_i = local_offset + j;
       if (factors[local_i] == 0.0f) {
@@ -10905,7 +10905,7 @@ void calc_brush_texture_factors(const SculptSession &ss,
       }
       float texture_value;
       float4 texture_rgba;
-      const float3 &normal = normals[normal_offset + j];
+      const float3 &normal = grid_normals[j];
       sculpt_apply_texture(ss,
                            brush,
                            positions[local_i],

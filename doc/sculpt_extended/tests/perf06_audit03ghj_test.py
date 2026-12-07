@@ -411,6 +411,21 @@ class Audit(unittest.TestCase):
         self.assertIn("authority=0", source.split("static void xperf_normal_producer_observe(", 1)[1].split(
             "Various forward declarations", 1)[0])
 
+    def test_f20_s300_and_shrinkwrap_producer(self):
+        root = ROOT / "source/blender"
+        draw = DRAW.read_text()
+        borrowed = (root / "blenkernel/BKE_multires_xperf_normal_borrowed.hh").read_text()
+        layers = (root / "blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        self.assertIn("borrowed_normal_sample_limit = UINT64_C(257) * 257", borrowed)
+        self.assertIn("use_borrowed ? bke::xperf::borrowed_normal_sample_limit : 65536", draw)
+        for tag in ("SHRINKWRAP_ANGLE_WEIGHTED", "SHRINKWRAP_DEFORM"):
+            self.assertIn('BKE_subdiv_ccg_xperf_normal_producer_observe(ccg, "' + tag + '"', layers)
+        for path in ("brushes/smooth.cc", "sculpt_draw_transport_v01.hh",
+                     "sculpt_face_set.cc", "sculpt_polypaint_blur_v01.hh",
+                     "sculpt_polypaint_v04.hh"):
+            text = (root / "editors/sculpt_paint/mesh" / path).read_text()
+            self.assertIn("normal_sample_for_read(", text)
+
     def test_f20_hybrid_release_is_terminal_and_detached(self):
         src = MULTIRES.read_text()
         block = src.split("static void multires_perf06_detached_hybrid_normals(", 1)[1].split(

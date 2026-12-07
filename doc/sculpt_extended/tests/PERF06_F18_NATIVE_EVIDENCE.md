@@ -284,3 +284,30 @@ textual normal access inventory in CI, including brush subdirectories and
 other modules; not a C++ alias analysis. Remaining direct reads and unknown
 writers are not assumed absent. Native compilation still pending. No live
 dense release and no trusted cache attachment before full native evidence.
+
+## F20-D1b/C4 — actual inventory, Shrinkwrap and S300 scope
+
+Retrieved CI artifact PERF06_NORMAL_ACCESS_INVENTORY 16078294785 for run
+47864331626 (HEAD 619ccaa89f6dd5cbc43dc8ea27323b8aa5d63a29). 86 direct textual candidates and 34 facade
+candidates. 29 multires.cc diagnostic references, 23 subdiv_ccg.cc producer/
+layout/diagnostic references, two multires_sculpt_layers.cc references, and
+32 remaining candidates in editor and render files. This is not exhaustive
+alias analysis and includes non-writers. Crucial new producer: Shrinkwrap
+PROJECT along normals computes angle-weighted mesh normals, not the raw CCG
+quad-average rule; deform also receives a normal span. Added observation of
+both routes before writes/deform, no permission to reconstruct those results
+or assign a trusted revision. Existing dense fallback remains mandatory.
+
+C4 migrates scalar Smooth, Draw Transport, Face Set curvature/layout,
+Polypaint blur/smear/L0 and regional brush texture reads to logical facade.
+No arithmetic or historical storage changes. Other direct consumers (area
+sampling, automasking global, boundary, expand, hide/mask, persistent state,
+bake and diagnostics) remain. All existing dense allocations retained.
+
+S300 correction: 257^2=66049, so 65536 excluded the target L9 grid. Only
+borrowed Draw diagnostic now admits up to 66049 samples; other modes keep
+prior bound. Eight-grid quota unchanged; early zero-quota return avoids
+additional layout/environment checks in default path. Standalone test covers
+all 66049 slots (2040 band, 64009 interior) and oversized refusal. Native
+interactive validation and real read leases still pending; no claim of
+actual S300 speed or memory reduction. No native build executed.

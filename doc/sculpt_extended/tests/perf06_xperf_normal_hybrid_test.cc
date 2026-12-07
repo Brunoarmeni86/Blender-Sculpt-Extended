@@ -127,5 +127,24 @@ int main()
     dense[0][0]=std::numeric_limits<float>::quiet_NaN();
     assert(!read(a) && a.bytes()==0);
   }
+  {
+    constexpr int s=257;
+    static_assert(borrowed_normal_sample_limit==66049);
+    VerifiedBorrowedNormalGrid<V> candidate;
+    HybridReadStats stats;
+    bool retried=false;
+    const V v{1,2,3};
+    std::vector<uint8_t> seen(s*s,0);
+    assert(candidate.read(s,[&](int,int){return v;},
+        [&](int,int){return v;},combine,
+        [&](int x,int y,const V &n){assert(n==v && !seen[y*s+x]++);},
+        stats,retried));
+    assert(stats.band==2040 && stats.interior==64009 && !retried);
+    for (uint8_t n:seen) assert(n==1);
+    assert(!candidate.read(258,[&](int,int){return v;},
+        [&](int,int){return v;},combine,[](int,int,const V &){assert(false);},
+        stats,retried));
+    assert(candidate.bytes()==0);
+  }
   std::cout << "PASS detached dense release, independent exact replay, cache hit, scope, budget, retirement\n";
 }

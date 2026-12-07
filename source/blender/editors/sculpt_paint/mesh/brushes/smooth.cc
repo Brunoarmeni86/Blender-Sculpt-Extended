@@ -496,7 +496,7 @@ static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
               }
             }
             if (brush.flag2 & BRUSH_SCULPT_SMOOTH_SHAPE_PRESERVE) {
-              smooth_preserve_shape_translation(translation, ccg.normals[coord.to_index(key)]);
+              smooth_preserve_shape_translation(translation, ccg.normal_sample_for_read(coord.to_index(key)));
             }
             node_changes[local_index] = translation * tls.factors[local_index];
           }

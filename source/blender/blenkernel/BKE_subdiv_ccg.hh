@@ -456,6 +456,11 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
  * Requires the caller's existing serialized access. Preserves pending dirty footprints. */
 void BKE_subdiv_ccg_invalidate_sculpt_publication(SubdivCCG &subdiv_ccg);
 
+/** Diagnostic producer observation, not a revision or a read lease. */
+void BKE_subdiv_ccg_xperf_normal_producer_observe(const SubdivCCG &ccg,
+                                                const char *route,
+                                                int64_t faces);
+
 /** Collect evaluation and seam destinations at grid granularity. Includes possible
  * coordinate, normal and mask writes. Caller owns serialized access. */
 bool BKE_subdiv_ccg_region_grid_footprint(const SubdivCCG &ccg,

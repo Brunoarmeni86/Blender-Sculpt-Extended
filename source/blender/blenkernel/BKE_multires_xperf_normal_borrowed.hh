@@ -6,6 +6,10 @@
 
 namespace blender::bke::xperf {
 
+/* 257x257 is the S300 L9 grid: 65536 excludes it by 513 samples.
+ * Only the borrowed diagnostic raises its bound. */
+inline constexpr uint64_t borrowed_normal_sample_limit = UINT64_C(257) * 257;
+
 /* F20-B1b/B3a: speculative single-grid tile cache, NOT a native producer
  * revision or an immutable geometry snapshot. Never retain a source pointer
  * or coordinate copy. Every hit and every rebuilt sample is verified against
@@ -55,7 +59,7 @@ template<class Value> class VerifiedBorrowedNormalGrid {
     stats = {};
     retried = false;
     NormalBandLayout layout;
-    if (side < 5 || !layout.init(uint64_t(side)) || layout.area > 65536) {
+    if (side < 5 || !layout.init(uint64_t(side)) || layout.area > borrowed_normal_sample_limit) {
       reset();
       return false;
     }

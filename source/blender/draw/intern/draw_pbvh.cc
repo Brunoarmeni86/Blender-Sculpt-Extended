@@ -597,14 +597,18 @@ static Span<float3> xperf_normal_grid_for_draw(
     XperfDrawNormalSnapshots &snapshots)
 {
   const Span<float3> dense = ccg.normal_grid_for_read(grid);
+  int remaining = quota.load(std::memory_order_relaxed);
+  if (remaining <= 0) return dense;
+  const char *borrowed = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
+  const bool use_borrowed = borrowed && std::strcmp(borrowed, "1") == 0;
+  const uint64_t sample_limit = use_borrowed ? bke::xperf::borrowed_normal_sample_limit : 65536;
   const int side = ccg.grid_size;
-  if (side < 5 || ccg.grid_area <= 0 || ccg.grid_area > 65536 ||
+  if (side < 5 || ccg.grid_area <= 0 || uint64_t(ccg.grid_area) > sample_limit ||
       int64_t(side) * side != ccg.grid_area || positions.size() != ccg.grid_area ||
       dense.size() != ccg.grid_area)
   {
     return dense;
   }
-  int remaining = quota.load(std::memory_order_relaxed);
   while (remaining > 0 &&
          !quota.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed)) {}
   if (remaining <= 0) return dense;
@@ -629,8 +633,7 @@ static Span<float3> xperf_normal_grid_for_draw(
     mul_v3_fl(n, 0.25f);
     return n;
   };
-  const char *borrowed = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
-  if (borrowed && std::strcmp(borrowed, "1") == 0) {
+  if (use_borrowed) {
     std::lock_guard lock(snapshots.mutex);
     auto &entry = snapshots.borrowed[size_t(grid) % snapshots.borrowed.size()];
     if (entry.grid != grid) {

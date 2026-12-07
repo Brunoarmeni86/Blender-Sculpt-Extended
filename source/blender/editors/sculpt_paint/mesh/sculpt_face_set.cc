@@ -2482,7 +2482,7 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
           retained_disps[grid], retained_masks ? &retained_masks[grid] : nullptr, mmd.totlvl);
     }
   }
-  if (curvature && ccg.normals.size() != int64_t(ccg.grids_num) * area) {
+  if (curvature && ccg.normal_count_for_read() != int64_t(ccg.grids_num) * area) {
     BKE_report(op->reports, RPT_ERROR, "HR curvature expansion requires current CCG normals");
     return OPERATOR_CANCELLED;
   }
@@ -2528,8 +2528,8 @@ static wmOperatorStatus hr_boundary_edit_v17(bContext *C, wmOperator *op, const 
   };
   const auto can_cross = [&](const int grid, const int i, const int other, const int j) {
     if (!curvature) { return true; }
-    const float dot = math::dot(ccg.normals[int64_t(grid) * area + i],
-                                ccg.normals[int64_t(other) * area + j]);
+    const float dot = math::dot(ccg.normal_sample_for_read(int64_t(grid) * area + i),
+                                ccg.normal_sample_for_read(int64_t(other) * area + j));
     return std::isfinite(dot) && std::clamp(dot, -1.0f, 1.0f) >= min_dot;
   };
   if (use_frontier && int64_t(ccg.grids_num) * sizeof(int) >= budget) {
@@ -4032,7 +4032,7 @@ static bool hr_gesture_prepare(Object &object, wmOperator &op)
       ccg.grids_num != mesh.corners_num || samples <= 0 || samples > INT_MAX ||
       ccg.positions.size() != samples ||
       (!ccg.masks.is_empty() && ccg.masks.size() != samples) ||
-      (!ccg.normals.is_empty() && ccg.normals.size() != samples) ||
+      (ccg.normal_count_for_read() != 0 && ccg.normal_count_for_read() != samples) ||
       (!ccg.grid_hidden.is_empty() &&
        (ccg.grid_hidden.size() != ccg.grids_num ||
         ccg.grid_hidden.group_size() != key.grid_area))) {
@@ -4115,7 +4115,7 @@ static void gesture_apply_hr(gesture::GestureData &gesture_data, const IndexMask
       ed::sculpt_paint::fill_factor_from_hide_and_mask(ccg, grids, factors);
       filter_region_clip_factors(ss, positions, factors);
       tls.normals.resize(positions.size());
-      if (ccg.normals.is_empty()) {
+      if (ccg.normal_count_for_read() == 0) {
         tls.normals.as_mutable_span().fill(float3(0.0f));
       }
       else {
@@ -4532,7 +4532,7 @@ static bool init_operation(gesture::GestureData &gesture_data, wmOperator &op)
     return false;
   }
   if (high_resolution && gesture_data.front_faces_only &&
-      object.runtime->sculpt_session->subdiv_ccg->normals.is_empty()) {
+      object.runtime->sculpt_session->subdiv_ccg->normal_count_for_read() == 0) {
     BKE_report(op.reports, RPT_ERROR, "Front-face HR gesture requires evaluated grid normals");
     return false;
   }

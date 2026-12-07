@@ -120,7 +120,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const float strength=std::clamp(std::abs(ss.cache->bstrength),0.f,1.f);
  if(!std::isfinite(strength)||strength<=0)return;
  if(paint&&(!std::isfinite(ss.cache->paint_brush.flow)||ss.cache->paint_brush.flow<=0||BKE_brush_alpha_get(&sd.paint,&brush)<=0))return;
- if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normals.size()!=ccg->positions.size()))return;
+ if(!cage&&(ccg->grids_num!=mesh.corners_num||ccg->positions.size()!=int64_t(ccg->grids_num)*low_area||ccg->normal_count_for_read()!=ccg->positions.size()))return;
  if(!cage&&(ccg->grid_area!=low_area||(!ccg->grid_hidden.is_empty()&&
      (ccg->grid_hidden.size()!=ccg->grids_num||ccg->grid_hidden.group_size()!=low_area)))){
   color_v04_abort("invalid_grid_layout");return;
@@ -208,7 +208,7 @@ static void do_polypaint_all_v04(const Depsgraph &depsgraph,const Sculpt &sd,Obj
  const auto *mask_grids=static_cast<const GridPaintMask*>(CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
 
  auto position=[&](int i)->float3{return cage?mesh_positions[i]:ccg->positions[i];};
- auto normal=[&](int i)->float3{return cage?mesh_normals[i]:ccg->normals[i];};
+ auto normal=[&](int i)->float3{return cage?mesh_normals[i]:ccg->normal_sample_for_read(i);};
  const float density=std::clamp(ss.cache->paint_brush.density,0.f,1.f);
  float3 primary=ss.cache->toggle_settings.invert?BKE_brush_secondary_color_get(&sd.paint,&brush):BKE_brush_color_get(&sd.paint,&brush);
  const float paint_alpha=BKE_brush_alpha_get(&sd.paint,&brush)*ss.cache->paint_brush.flow;

@@ -92,6 +92,13 @@ static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
   std::fflush(stdout);
 }
 
+void BKE_subdiv_ccg_xperf_normal_producer_observe(const SubdivCCG &ccg,
+                                                const char *route,
+                                                const int64_t faces)
+{
+  xperf_normal_producer_observe(ccg, route, faces);
+}
+
 /* -------------------------------------------------------------------- */
 /** \name Various forward declarations
  * \{ */

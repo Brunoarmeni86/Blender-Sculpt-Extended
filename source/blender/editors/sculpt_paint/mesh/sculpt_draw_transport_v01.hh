@@ -265,7 +265,7 @@ inline bool grid_binding_valid(const SubdivCCG &ccg)
          int64_t(ccg.grid_size) * ccg.grid_size == ccg.grid_area &&
          int64_t(ccg.grids_num) * ccg.grid_area == ccg.positions.size() &&
          ccg.positions.size() <= std::numeric_limits<int>::max() &&
-         ccg.normals.size() == ccg.positions.size() &&
+         ccg.normal_count_for_read() == ccg.positions.size() &&
          (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size()) &&
          (ccg.grid_hidden.is_empty() ||
           (ccg.grid_hidden.size() == ccg.grids_num && ccg.grid_hidden.group_size() == ccg.grid_area));
@@ -467,12 +467,12 @@ inline bool move_reference(State &state, bContext *C, ViewContext &vc, const wmE
         const int index = grid*area+j;
         if (!state.ccg->grid_hidden.is_empty() && state.ccg->grid_hidden[grid][j]) { continue; }
         const float3 p = state.ccg->positions[index];
-        if (!finite(p) || !finite(state.ccg->normals[index]) ||
+        if (!finite(p) || !finite(state.ccg->normal_sample_for_read(index)) ||
             (!state.ccg->masks.is_empty() && !std::isfinite(state.ccg->masks[index]))) {
           invalid_delta = true; return;
         }
         if (math::distance_squared(p,hit->location) > support*support ||
-            math::dot(state.ccg->normals[index],normal) < .25f) { continue; }
+            math::dot(state.ccg->normal_sample_for_read(index),normal) < .25f) { continue; }
         const float3 unrotated = rotate(rotate_axis(p-hit->location,normal,-state.angle), normal, state.normal);
         const float3 query = state.center+footprint_inverse(unrotated,state.normal,state.footprint_scale);
         BVHTreeNearest nearest{};
@@ -894,7 +894,7 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
       for (const int64_t offset:range) {
         const int grid=state.region_grids[offset/area],local=int(offset%area),index=grid*area+local;
         ReferenceSample sample;
-        sample.index=index;sample.position=state.ccg->positions[index];sample.normal=state.ccg->normals[index];
+        sample.index=index;sample.position=state.ccg->positions[index];sample.normal=state.ccg->normal_sample_for_read(index);
         sample.mask_factor=state.ccg->masks.is_empty()?1.0f:std::clamp(1.0f-state.ccg->masks[index],0.0f,1.0f);
         sample.hidden=!state.ccg->grid_hidden.is_empty() && state.ccg->grid_hidden[grid][local];
         if (!finite(sample.position) || !finite(sample.normal) ||

@@ -83,7 +83,7 @@ static void do_polypaint_blur_grids_v01(const Depsgraph &depsgraph,const Sculpt 
   const CCGKey key=BKE_subdiv_ccg_key_top_level(ccg);
   const int area=key.grid_area,total=ccg.grids_num*area;
   const auto &brush=*BKE_paint_brush_for_read(&sd.paint);
-  if (smear && ccg.normals.size()!=ccg.positions.size()) { return; }
+  if (smear && ccg.normal_count_for_read()!=ccg.positions.size()) { return; }
   if (smear && brush.smear_deform_type!=BRUSH_SMEAR_DEFORM_DRAG &&
       brush.smear_deform_type!=BRUSH_SMEAR_DEFORM_PINCH &&
       brush.smear_deform_type!=BRUSH_SMEAR_DEFORM_EXPAND) { return; }
@@ -152,7 +152,7 @@ static void do_polypaint_blur_grids_v01(const Depsgraph &depsgraph,const Sculpt 
     else if (brush.smear_deform_type==BRUSH_SMEAR_DEFORM_EXPAND) { motion=ccg.positions[i]-ss.cache->location_symm; }
     if (ss.cache->toggle_settings.invert) { motion=-motion; }
     const float3 edge=ccg.positions[n]-ccg.positions[i];
-    const float3 normal=ccg.normals[i];
+    const float3 normal=ccg.normal_sample_for_read(i);
     return smear_v03_math::weight({double(motion.x),double(motion.y),double(motion.z)},
         {double(edge.x),double(edge.y),double(edge.z)},
         {double(normal.x),double(normal.y),double(normal.z)});
