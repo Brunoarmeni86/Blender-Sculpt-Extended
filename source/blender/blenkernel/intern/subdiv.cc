@@ -335,6 +335,23 @@ Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,
 #endif
 }
 
+bool uses_retained_cpu_assets_perf06(const Subdiv &candidate, const Subdiv &retained)
+{
+#ifdef WITH_OPENSUBDIV
+  return &candidate != &retained && retained.shared_cpu_topology_s02 &&
+         !retained.evaluator && !retained.displacement_evaluator &&
+         candidate.shared_cpu_topology_s02 == retained.shared_cpu_topology_s02 &&
+         candidate.topology_refiner == retained.topology_refiner &&
+         retained.shared_cpu_topology_s02->refiner.get() == retained.topology_refiner &&
+         candidate.evaluator && candidate.evaluator->type == OPENSUBDIV_EVALUATOR_CPU &&
+         candidate.evaluator->prepared_assets &&
+         candidate.evaluator->prepared_assets == retained.shared_cpu_topology_s02->prepared;
+#else
+  UNUSED_VARS(candidate, retained);
+  return false;
+#endif
+}
+
 /* Memory release. */
 
 void release_topology(Subdiv &subdiv)

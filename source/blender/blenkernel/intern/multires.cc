@@ -3713,6 +3713,10 @@ struct Perf06CanonicalBefore {
   Array<float> live_masks;
   Array<uint8_t> live_hidden;
   bool channels_captured = false;
+  /* Only detached pre-reference topology and immutable Far assets survive.
+   * No displacement binding, numeric evaluator or borrowed master arrays. */
+  std::unique_ptr<bke::subdiv::Subdiv, decltype(&bke::subdiv::free)> retained_topology{
+      nullptr, bke::subdiv::free};
 };
 
 /* Snapshot the independent protection channels before any master store.
@@ -3939,7 +3943,8 @@ static bool multires_perf06_normal_preview(
     const std::vector<int> &seed_grids,
     const RawQuery &raw_query,
     const Lookup &lookup,
-    Perf06PositionPreview &normal_preview)
+    Perf06PositionPreview &normal_preview,
+    const bool shared_raw)
 {
   using namespace bke::multires_canonical_seam;
   const int side = ccg.grid_size, area = ccg.grid_area;
@@ -3960,6 +3965,13 @@ static bool multires_perf06_normal_preview(
   }
   Perf06PositionPreview raw;
   const auto read = [&](Slot slot, Position &value) {
+    /* The upstream per-commit cache already stores the same raw coordinates.
+     * Retain the old bounded independent path when that cache is disabled. */
+    if (shared_raw) {
+      if (slot >= extent || !raw_query(slot, value)) return false;
+      for (float v : value) if (!std::isfinite(v)) return false;
+      return true;
+    }
     const auto it = raw.find(slot);
     if (it != raw.end()) {
       value = it->second;
@@ -4624,7 +4636,7 @@ static void multires_perf06_canonical_seam_probe(
     multires_perf06_review_preview(ccg, *reference, before, preview);
     multires_perf06_review_protection(ccg, *reference, before, preview);
     Perf06PositionPreview normals;
-    if (!multires_perf06_normal_preview(ccg, seed_grids, query, lookup, normals) ||
+    if (!multires_perf06_normal_preview(ccg, seed_grids, query, lookup, normals, shared_raw) ||
         before.normals.size() != reference->normals.size())
     {
       std::printf("[PERF06_CANONICAL_NORMAL_ORACLE] result=INCONCLUSIVE samples=0 bit_changed=0 nonfinite=0 authority=0\n");
@@ -4733,20 +4745,49 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   const double start = BLI_time_now_seconds();
   Settings settings;
   BKE_multires_subdiv_settings_init(&settings, &mmd);
-  Subdiv *subdiv = new_from_mesh(&settings, &mesh);
-  if (!subdiv) {
-    reject("subdiv");
-    return;
+  const char *retain_env = BLI_getenv("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06");
+  const bool retain_requested = retain_env && std::strcmp(retain_env, "1") == 0;
+  using SubdivOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto initialize = [&](SubdivOwner &owner) {
+    if (!owner) return false;
+    displacement_attach_from_multires(owner.get(), &mesh, &mmd, float4x4::identity());
+    if (!owner->displacement_evaluator ||
+        !eval_begin_from_mesh(owner.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+    {
+      return false;
+    }
+    return true; /* eval_begin initializes the displacement binding. */
+  };
+  SubdivOwner owner(nullptr, bke::subdiv::free);
+  bool reused = false;
+  const char *reason = "disabled";
+  if (retain_requested) {
+    reason = "no_retained_assets";
+    if (before.retained_topology) {
+      owner.reset(new_from_retained_cpu_topology_s02(
+          *before.retained_topology, settings, mesh));
+      reason = "topology_or_factory";
+      if (initialize(owner)) {
+        reused = uses_retained_cpu_assets_perf06(*owner, *before.retained_topology);
+        reason = reused ? "asset_identity" : "asset_identity_mismatch";
+      }
+      if (!reused) owner.reset();
+    }
   }
-  BLI_SCOPED_DEFER([&]() { bke::subdiv::free(subdiv); });
-  displacement_attach_from_multires(subdiv, &mesh, &mmd, float4x4::identity());
-  if (!subdiv->displacement_evaluator ||
-      !eval_begin_from_mesh(subdiv, &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
-  {
-    reject("evaluator");
-    return;
+  if (!owner) {
+    owner.reset(new_from_mesh(&settings, &mesh));
+    if (!initialize(owner)) {
+      reject("evaluator");
+      return;
+    }
   }
-  eval_init_displacement(subdiv);
+  Subdiv *subdiv = owner.get();
+  if (retain_requested) {
+    std::printf("[PERF06_CANONICAL_RETAINED_ASSETS] result=%s reason=%s prepare_ms=%.3f authority=0\n",
+                reused ? "REUSED" : "FRESH_FALLBACK", reason,
+                (BLI_time_now_seconds() - start) * 1000.0);
+    std::fflush(stdout);
+  }
   const Span<int> offsets = face_ptex_offset_get(subdiv);
   if (offsets.size() != faces.size() + 1) {
     reject("ptex_layout");
@@ -6873,6 +6914,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           canonical_before.normals = Array<float3>(before->normals.as_span());
           canonical_before.channels_captured = multires_perf06_capture_protection(
               *ccg, canonical_before);
+          const char *retain_env = BLI_getenv("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06");
+          if (retain_env && std::strcmp(retain_env, "1") == 0 && before->subdiv) {
+            /* Ownership conversion affects this disposable reference only.
+             * Its numeric and displacement evaluators die before the writer. */
+            canonical_before.retained_topology.reset(
+                bke::subdiv::retain_cpu_topology_s02(*before->subdiv));
+          }
         }
       }
       catch (const std::bad_alloc &) {

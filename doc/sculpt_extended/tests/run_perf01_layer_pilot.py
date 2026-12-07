@@ -262,7 +262,8 @@ def canonical_oracle_evidence(log, repeat):
             # B02 evidence is a separate gate; no implicit grant of publication.
             for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
                         "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
-                        "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE", "LIVE_EVALUATOR"):
+                        "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE", "LIVE_EVALUATOR",
+                        "RETAINED_ASSETS"):
                 found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
                                    r"\] ([^\r\n]+)$", interval)
                 row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
@@ -365,6 +366,9 @@ def canonical_oracle_evidence(log, repeat):
                     v.get("bounds_preview_exact") is True for v in rows)),
                 normal_queue_fully_covered=(repeat > 0 and all(
                     v.get("normal_queue_fully_covered") is True for v in rows)),
+                retained_assets_observed=(result == "EXACT" and all(
+                    (v.get("retained_assets") or {}).get("result") == "REUSED"
+                    for v in rows)),
                 live_evaluator_exact_observed=(result == "EXACT" and all(
                     v.get("live_evaluator_exact_observed") is True for v in rows)),
                 live_binding_observed_match=(repeat > 0 and all(
@@ -454,7 +458,11 @@ def main():
                    help="Enable per-commit raw position reuse in canonical CHECK only")
     p.add_argument("--live-compare-perf06", action="store_true",
                    help="Read-only live evaluator A/B with native lifetime and mutation probes")
+    p.add_argument("--retained-assets-perf06", action="store_true",
+                   help="Reuse detached pre-commit S02 topology/assets in candidate CHECK only")
     args = p.parse_args()
+    if args.retained_assets_perf06 and not args.canonical_oracle_perf06:
+        p.error("Retained assets require PERF06 canonical oracle")
     if args.live_compare_perf06 and not args.canonical_oracle_perf06:
         p.error("Live evaluator comparison requires PERF06 canonical oracle")
     if args.shared_raw_perf06 and not args.canonical_oracle_perf06:
@@ -586,6 +594,7 @@ def main():
                     canonical_oracle_perf06=args.canonical_oracle_perf06,
                     shared_raw_perf06=args.shared_raw_perf06,
                     live_compare_perf06=args.live_compare_perf06,
+                    retained_assets_perf06=args.retained_assets_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
                     production_authority=False)
     write(out / "identity.json", identity)
@@ -686,6 +695,9 @@ def main():
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06"] = "1" if args.shared_raw_perf06 else "0"
+            if args.retained_assets_perf06:
+                flags.update(BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1",
+                             BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1")
             if args.live_compare_perf06:
                 flags.update(BLENDER_MULTIRES_LAYER_LIVE_COMPARE_PERF06="1",
                              BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",

@@ -332,6 +332,10 @@ Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,
                                           const Settings &settings,
                                           const Mesh &mesh);
 
+/** True only if a separately initialized numeric evaluator actually
+ * acquired the retained immutable S02 assets, not merely the topology. */
+bool uses_retained_cpu_assets_perf06(const Subdiv &candidate, const Subdiv &retained);
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
