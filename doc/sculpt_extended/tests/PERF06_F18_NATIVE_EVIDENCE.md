@@ -51,3 +51,29 @@ This is observation only: not a tangent-space oracle, not PTEX identity proof,
 not permission to modify a live CCG sample or retire a queue. C02 remains opt-in;
 its same-binary A/B and actual residual localization require the native raw
 files. No new native binary is needed to analyze existing MRGeo files.
+
+## F18-B2/D1 — arithmetic and XPERF history convergence
+
+Pinned XPERF d8d94caaf727de3d5f13da8366179163d9a1fe60; EXTREME
+826d21843bd48ad7ba7ffa18f8359015c6cee214 (charter only). N2/N3 distinguish
+raw producer, strict interior and two-ring history-sensitive band. PERF06
+already has independent raw/stitch/queue oracle; do not import a competing
+producer, normal queue or master store. Use its existing pre/post snapshot.
+
+Equal-level global reshape assigns CCG positions, bypasses smooth detail
+propagation, then uses transform_direction(invert(tangent), D). Regional
+stage may use Gram, cached dual or matrix multiplication. The new bounded
+read-only comparison reconstructs the native arithmetic in the current
+context and compares actual validated selected staged values before stores.
+It checks packed/dense indexing, complete selected count, nonfinite/frame
+refusal, boundary/interior, and up to 128 exact differing triples. This is
+not a detached evaluator or proof of full global parity. Excluded grids and
+unselected samples are not tested by this probe. No arithmetic changed.
+
+F18_HISTORY partitions the existing full independent reference comparison
+into outer ring 0, second ring 1, and strict interior 2+; it reports live
+versus new master and old versus new master, separately for positions and
+normals. Ring correlation alone does not establish cause. No native normal
+reconstruction or queue consumption. Both probes enabled only in canonical
+STAGED CHECK by pilot; explicitly disabled elsewhere, including timing.
+Native build/run still required; no C02 promotion or native performance claim.

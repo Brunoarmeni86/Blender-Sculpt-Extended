@@ -3441,6 +3441,88 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       return failure("perf02_stage_extent");
     }
 
+    /* F18-B2: compare the actual validated packed/dense stage with the
+     * arithmetic used by the equal-level native reshape. No replacement of
+     * staged values, no extra persistent allocation, no publication authority.
+     * Both use the current evaluator; this is not an independent cage oracle. */
+    const char *f18_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
+    if (f18_env && std::strcmp(f18_env, "1") == 0) {
+      using bke::multires_reconstruction_audit::Metrics;
+      constexpr int64_t sample_budget = 131072;
+      if (full_sample_count > sample_budget || live_displacement_active) {
+        std::printf("[PERF06_F18_TANGENT] result=SKIP_SCOPE authority=0\n");
+      }
+      else {
+        Metrics interior, boundary;
+        uint64_t reported = 0, invalid_frame = 0;
+        for (const int dirty_i : grids.index_range()) {
+          const int g = grids[dirty_i];
+          uint64_t packed = offset(dirty_i);
+          for (int i = 0; i < area; ++i) {
+            if (!selected(g, i)) {
+              continue;
+            }
+            const uint64_t source = compact_staging ? packed++ : offset(dirty_i) + i;
+            const int x = i % side, y = i / side;
+            const bool edge = x == 0 || y == 0 || x == side - 1 || y == side - 1;
+            const GridCoord coord{g, float(x) * inv_side, float(y) * inv_side};
+            float3 P;
+            float3x3 tangent;
+            multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+            const float determinant = math::determinant(tangent);
+            if (!std::isfinite(determinant) || std::abs(determinant) < 1e-12f) {
+              ++invalid_frame;
+              continue;
+            }
+            const float3 D = ccg.positions[int64_t(g) * area + i] - P;
+            float3 native = math::transform_direction(math::invert(tangent), D);
+            native -= float3(base[g].disps[i]);
+            for (const MultiresSculptLayer *other : other_layers) {
+              if (other->disps[g].disps) {
+                native -= float3(other->disps[g].disps[i]) * other->strength;
+              }
+            }
+            native /= layer.strength;
+            const float3 &candidate = staged[int64_t(source)];
+            Metrics &metric = edge ? boundary : interior;
+            const uint64_t previous = metric.bit_changed;
+            metric.add(candidate, native);
+            if (metric.bit_changed != previous && reported < 128) {
+              uint32_t a[3], b[3];
+              for (int axis = 0; axis < 3; ++axis) {
+                std::memcpy(&a[axis], &candidate[axis], sizeof(float));
+                std::memcpy(&b[axis], &native[axis], sizeof(float));
+              }
+              std::printf("[PERF06_F18_TANGENT_SAMPLE] grid=%d offset=%d boundary=%d "
+                          "stage=%08x,%08x,%08x native=%08x,%08x,%08x authority=0\n",
+                          g, i, int(edge), unsigned(a[0]), unsigned(a[1]), unsigned(a[2]),
+                          unsigned(b[0]), unsigned(b[1]), unsigned(b[2]));
+              ++reported;
+            }
+          }
+        }
+        const uint64_t changed = interior.bit_changed + boundary.bit_changed;
+        const uint64_t nonfinite = interior.nonfinite + boundary.nonfinite;
+        const uint64_t samples = interior.samples + boundary.samples;
+        std::printf("[PERF06_F18_TANGENT] result=%s samples=%llu interior=%llu boundary=%llu "
+                    "interior_changed=%llu boundary_changed=%llu nonfinite=%llu invalid_frame=%llu "
+                    "omitted=%llu fast=%d frame_cache=%d compact=%d authority=0\n",
+                    samples != uint64_t(solved_sample_count) || nonfinite || invalid_frame ?
+                        "INCONCLUSIVE" : changed ? "MISMATCH" : "EXACT",
+                    static_cast<unsigned long long>(samples),
+                    static_cast<unsigned long long>(interior.samples),
+                    static_cast<unsigned long long>(boundary.samples),
+                    static_cast<unsigned long long>(interior.bit_changed),
+                    static_cast<unsigned long long>(boundary.bit_changed),
+                    static_cast<unsigned long long>(nonfinite),
+                    static_cast<unsigned long long>(invalid_frame),
+                    static_cast<unsigned long long>(changed - reported),
+                    int(use_fast_tangent_solve), int(commit_frame_cache_enabled),
+                    int(compact_staging));
+      }
+      std::fflush(stdout);
+    }
+
     int allocated = 0;
     for (const int dirty_i : grids.index_range()) {
       if (destinations[dirty_i]) {
@@ -3896,6 +3978,16 @@ static void multires_perf06_review_preview(
     return;
   }
   Metrics excluded, included, simulated, normals;
+  /* XPERF-N2 distinguishes the two outer rings from strict interior.
+   * Reuse the existing independent pre/post snapshot and traversal, not
+   * another normal producer or a second queue implementation. */
+  const char *history_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
+  const bool history = history_env && std::strcmp(history_env, "1") == 0 &&
+                       ccg.grid_size >= 2 && ccg.grid_area == ccg.grid_size * ccg.grid_size &&
+                       ccg.normals.size() == ccg.positions.size() &&
+                       after.positions.size() == ccg.positions.size() &&
+                       after.normals.size() == ccg.normals.size();
+  Metrics live_positions[3], live_normals[3], master_positions[3], master_normals[3];
   uint64_t changed_normals_outside_position_grids = 0;
   std::unordered_set<int> position_grids;
   for (const auto &entry : preview) {
@@ -3911,10 +4003,35 @@ static void multires_perf06_review_preview(
       included.add(before.positions[i], after.positions[i]);
       simulated.add(it->second, after.positions[i]);
     }
+    if (history) {
+      const int side = ccg.grid_size;
+      const int local = int(i % ccg.grid_area);
+      const int x = local % side, y = local / side;
+      const int ring = std::min({x, y, side - 1 - x, side - 1 - y, 2});
+      live_positions[ring].add(ccg.positions[i], after.positions[i]);
+      live_normals[ring].add(ccg.normals[i], after.normals[i]);
+      master_positions[ring].add(before.positions[i], after.positions[i]);
+      master_normals[ring].add(before.normals[i], after.normals[i]);
+    }
     const uint64_t previous = normals.bit_changed;
     normals.add(before.normals[i], after.normals[i]);
     if (normals.bit_changed != previous && !position_grids.count(int(i / ccg.grid_area))) {
       ++changed_normals_outside_position_grids;
+    }
+  }
+  if (history) {
+    for (int ring = 0; ring < 3; ++ring) {
+      std::printf("[PERF06_F18_HISTORY] ring=%d samples=%llu live_position_changed=%llu "
+                  "live_normal_changed=%llu master_position_changed=%llu master_normal_changed=%llu "
+                  "nonfinite=%llu authority=0\n",
+                  ring, static_cast<unsigned long long>(live_positions[ring].samples),
+                  static_cast<unsigned long long>(live_positions[ring].bit_changed),
+                  static_cast<unsigned long long>(live_normals[ring].bit_changed),
+                  static_cast<unsigned long long>(master_positions[ring].bit_changed),
+                  static_cast<unsigned long long>(master_normals[ring].bit_changed),
+                  static_cast<unsigned long long>(live_positions[ring].nonfinite +
+                      live_normals[ring].nonfinite + master_positions[ring].nonfinite +
+                      master_normals[ring].nonfinite));
     }
   }
   const bool covered = excluded.samples > 0 && included.samples == preview.size() &&

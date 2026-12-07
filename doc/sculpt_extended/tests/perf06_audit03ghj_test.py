@@ -304,6 +304,29 @@ class Audit(unittest.TestCase):
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("return", block)
 
+    def test_f18_tangent_and_history_are_diagnostic_only(self):
+        src = (ROOT / "source/blender/blenkernel/intern/multires.cc").read_text()
+        probe = src.split("/* F18-B2:", 1)[1].split("    int allocated = 0;", 1)[0]
+        self.assertIn("math::transform_direction(math::invert(tangent), D)", probe)
+        self.assertIn("const float3 &candidate = staged[int64_t(source)]", probe)
+        self.assertIn("compact_staging ? packed++ : offset(dirty_i) + i", probe)
+        self.assertIn("if (!selected(g, i))", probe)
+        self.assertIn("samples != uint64_t(solved_sample_count)", probe)
+        self.assertIn("full_sample_count > sample_budget", probe)
+        self.assertNotIn("exact_stage_slice_store", probe)
+        self.assertNotIn("return failure", probe)
+        self.assertNotIn("staged[int64_t(source)] =", probe)
+        review = src.split("static void multires_perf06_review_preview(", 1)[1].split(
+            "/* B02:", 1)[0]
+        self.assertIn("std::min({x, y, side - 1 - x, side - 1 - y, 2})", review)
+        for marker in ("live_positions[ring].add", "live_normals[ring].add",
+                       "master_positions[ring].add", "master_normals[ring].add"):
+            self.assertIn(marker, review)
+        self.assertNotIn("update_normals(", review)
+        pilot = Path(__file__).with_name("run_perf01_layer_pilot.py").read_text()
+        self.assertIn('flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "0"', pilot)
+        self.assertIn('if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":\n            flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"', pilot)
+
     def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
         src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
         block = src.split("bool displacement_matches_shape_key_binding(", 1)[1].split(
