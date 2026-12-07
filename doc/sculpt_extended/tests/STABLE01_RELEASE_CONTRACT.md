@@ -468,3 +468,17 @@ and rejects all observed excluded/protected changes. No production authority.
 Count regional/full probes independently. Correct baseline retained payload
 accounting to include old positions and baseline positions plus normals;
 this is not a total RSS cap. The RC1 recovery A/B is diagnostic only.
+
+### AUDIT-S02k shared frame and bounded adaptive response
+Prioritize the largest residual (deterministic slot tie-break), then derive
+actual-writer coarse-face and six-stage closure with the same helper as the
+census. Regional response first perturbation has an independent complete
+CCG parity and escape check; on mismatch use full queries. All final trials
+still use the independent global gate. Reuse Jacobian for up to three
+trust steps (1, 1/2, 1/4) without persisting payloads. Preserve zero-component
+bits. Use the existing leased ready Commit Frame Cache inverse rows as a
+proposal route; otherwise cache exact tangent columns only inside the
+review, shared between anchored and iterative proposals. The inverse-row
+float arithmetic is not claimed equivalent to Cramer in all cases. Both
+remain diagnostics; protection and monotonic acceptance remain mandatory.
+No second persistent frame cache, no default change, no measured speedup.

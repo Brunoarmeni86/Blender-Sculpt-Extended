@@ -99,31 +99,16 @@ template<typename Value> struct ExactCandidateChoice {
  * previous float bits, including signed zero. This is a candidate, not an
  * inverse of all rounded stack operations or a seam solution. */
 using ResidualTriple = std::array<double, 3>;
-inline bool anchored_displacement_candidate(
-    const std::array<float, 3> &old,
-    const ResidualTriple &change,
-    const ResidualTriple &x, const ResidualTriple &y, const ResidualTriple &z,
-    const double strength, std::array<float, 3> &result,
-    bool nudge_stalled = false)
+/* Shared rounded-payload proposal for both direct and cached-dual frames.
+ * A zero component keeps the original bits, including signed zero. */
+inline bool anchored_displacement_from_delta(
+    const std::array<float,3> &old, const ResidualTriple &delta,
+    double strength, std::array<float,3> &result, bool nudge_stalled = false)
 {
-  if (!std::isfinite(strength) || std::abs(strength) < 1e-6) return false;
-  for (int i = 0; i < 3; ++i) {
-    if (!std::isfinite(old[i]) || !std::isfinite(change[i]) ||
-        !std::isfinite(x[i]) || !std::isfinite(y[i]) || !std::isfinite(z[i])) return false;
+  if (!std::isfinite(strength) || std::abs(strength)<1e-6) return false;
+  for (int i=0;i<3;++i) {
+    if (!std::isfinite(old[i]) || !std::isfinite(delta[i])) return false;
   }
-  if (change[0] == 0 && change[1] == 0 && change[2] == 0) {
-    result = old;
-    return true;
-  }
-  const auto det = [](const ResidualTriple &a, const ResidualTriple &b,
-                      const ResidualTriple &c) {
-    return a[0]*(b[1]*c[2]-b[2]*c[1]) -
-           b[0]*(a[1]*c[2]-a[2]*c[1]) +
-           c[0]*(a[1]*b[2]-a[2]*b[1]);
-  };
-  const double d = det(x,y,z);
-  if (!std::isfinite(d) || std::abs(d) < 1e-12) return false;
-  const ResidualTriple delta{det(change,y,z)/d,det(x,change,z)/d,det(x,y,change)/d};
   std::array<float,3> candidate{};
   for (int i = 0; i < 3; ++i) {
     const double v = double(old[i]) + delta[i]/strength;
@@ -152,6 +137,53 @@ inline bool anchored_displacement_candidate(
   }
   result = candidate;
   return true;
+}
+
+/* Existing Commit Frame Cache stores inverse rows, not tangent columns.
+ * This is a separate proposal arithmetic route, never an exact inverse
+ * witness. The same independent float gate must accept the candidate. */
+inline bool anchored_displacement_candidate_dual(
+    const std::array<float,3> &old, const ResidualTriple &change,
+    const ResidualTriple &dx,const ResidualTriple &dy,const ResidualTriple &dz,
+    double strength,std::array<float,3> &result,bool nudge_stalled = false)
+{
+  const auto dot = [&](const ResidualTriple &v) {
+    return change[0]*v[0]+change[1]*v[1]+change[2]*v[2];
+  };
+  for (int i=0;i<3;++i) {
+    if (!std::isfinite(change[i]) || !std::isfinite(dx[i]) ||
+        !std::isfinite(dy[i]) || !std::isfinite(dz[i])) return false;
+  }
+  return anchored_displacement_from_delta(old,{dot(dx),dot(dy),dot(dz)},
+                                          strength,result,nudge_stalled);
+}
+
+inline bool anchored_displacement_candidate(
+    const std::array<float, 3> &old,
+    const ResidualTriple &change,
+    const ResidualTriple &x, const ResidualTriple &y, const ResidualTriple &z,
+    const double strength, std::array<float, 3> &result,
+    bool nudge_stalled = false)
+{
+  if (!std::isfinite(strength) || std::abs(strength) < 1e-6) return false;
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(old[i]) || !std::isfinite(change[i]) ||
+        !std::isfinite(x[i]) || !std::isfinite(y[i]) || !std::isfinite(z[i])) return false;
+  }
+  if (change[0] == 0 && change[1] == 0 && change[2] == 0) {
+    result = old;
+    return true;
+  }
+  const auto det = [](const ResidualTriple &a, const ResidualTriple &b,
+                      const ResidualTriple &c) {
+    return a[0]*(b[1]*c[2]-b[2]*c[1]) -
+           b[0]*(a[1]*c[2]-a[2]*c[1]) +
+           c[0]*(a[1]*b[2]-a[2]*b[1]);
+  };
+  const double d = det(x,y,z);
+  if (!std::isfinite(d) || std::abs(d) < 1e-12) return false;
+  const ResidualTriple delta{det(change,y,z)/d,det(x,change,z)/d,det(x,y,change)/d};
+  return anchored_displacement_from_delta(old,delta,strength,result,nudge_stalled);
 }
 
 /* PERF02-A1: validate only the samples the exact-level publisher will store.

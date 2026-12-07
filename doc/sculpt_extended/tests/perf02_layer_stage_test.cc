@@ -86,6 +86,7 @@ int main()
   }
   {
     using blender::bke::multires_layers::anchored_displacement_candidate;
+    using blender::bke::multires_layers::anchored_displacement_candidate_dual;
     using D = std::array<double,3>;
     const D x{1,0,0}, y{0,2,0}, z{0,0,4};
     const Triple old{-0.0f,1,2};
@@ -102,6 +103,12 @@ int main()
     assert(!anchored_displacement_candidate(old,D{1,0,0},x,y,z,0,result));
     assert(!anchored_displacement_candidate(old,D{1e300,0,0},x,y,z,1,result));
     assert(!anchored_displacement_candidate(old,D{NAN,0,0},x,y,z,1,result));
+    const D dx{1,0,0},dy{0,0.5,0},dz{0,0,0.25};
+    assert(anchored_displacement_candidate_dual(old,D{2,4,8},dx,dy,dz,2,result));
+    assert(result == (Triple{1,2,3}));
+    assert(anchored_displacement_candidate_dual(old,D{},dx,dy,dz,1,result,true));
+    assert(std::memcmp(old.data(),result.data(),sizeof(Triple)) == 0);
+    assert(!anchored_displacement_candidate_dual(old,D{1,0,0},D{NAN,0,0},dy,dz,1,result));
     const Triple high{1,2,3};
     assert(anchored_displacement_candidate(high,D{1e-10,0,0},x,y,z,1,result));
     assert(result == high);

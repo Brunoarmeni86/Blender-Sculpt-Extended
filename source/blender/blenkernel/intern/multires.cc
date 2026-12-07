@@ -3899,21 +3899,18 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             group.slots.assign(members.begin(),members.end());
             return true;
           };
-          const auto seam_scope = [&]() -> bool {
-            if (seam_targets.empty()) return boundary == 0;
-            Plan plan{uint64_t(n)};
-            for (Slot slot : seam_targets) {
-              if (!plan.target(slot)) return false;
-            }
-            for (int stage = 5; stage >= 0; --stage) {
-              if (!plan.reverse_stage_local(stage,lookup)) return false;
-            }
-            if (!plan.raw_members(raw)) return false;
+          /* The same conservative coarse-face closure is used for the
+           * census and the narrower actual-writer footprint. */
+          const auto close_raw = [&](const std::vector<Slot> &seed,
+                                     std::unordered_set<Slot> &output) -> bool {
+            output.clear();
             const auto faces = mesh.faces();
             if (ccg.grid_to_face_map.size() != ccg.grids_num) return false;
             std::unordered_set<int> touched_faces;
-            for (Slot slot : raw) {
+            for (Slot slot : seed) {
+              if (slot >= uint64_t(n)) return false;
               const int g = int(slot / area);
+              if (g < 0 || g >= ccg.grids_num) return false;
               const int face = ccg.grid_to_face_map[g];
               if (!faces.index_range().contains(face) || !faces[face].contains(g) ||
                   faces[face].size() > 64) return false;
@@ -3923,16 +3920,27 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               for (int g : faces[face]) {
                 if (g < 0 || g >= ccg.grids_num) return false;
                 for (int i = 0; i < side; ++i) {
-                  affected.insert(uint64_t(g)*area+i);
-                  affected.insert(uint64_t(g)*area+(side-1)*side+i);
-                  affected.insert(uint64_t(g)*area+i*side);
-                  affected.insert(uint64_t(g)*area+i*side+side-1);
-                  if (affected.size() > 65536) return false;
+                  output.insert(uint64_t(g)*area+i);
+                  output.insert(uint64_t(g)*area+(side-1)*side+i);
+                  output.insert(uint64_t(g)*area+i*side);
+                  output.insert(uint64_t(g)*area+i*side+side-1);
+                  if (output.size() > 65536) return false;
                 }
               }
             }
-            affected.insert(raw.begin(),raw.end());
-            if (!Plan::forward_closure(uint64_t(n),affected,lookup)) return false;
+            output.insert(seed.begin(),seed.end());
+            return Plan::forward_closure(uint64_t(n),output,lookup);
+          };
+          const auto seam_scope = [&]() -> bool {
+            if (seam_targets.empty()) return boundary == 0;
+            Plan plan{uint64_t(n)};
+            for (Slot slot : seam_targets) {
+              if (!plan.target(slot)) return false;
+            }
+            for (int stage = 5; stage >= 0; --stage) {
+              if (!plan.reverse_stage_local(stage,lookup)) return false;
+            }
+            if (!plan.raw_members(raw) || !close_raw(raw,affected)) return false;
             std::unordered_set<int> staged_grids(grids.begin(),grids.end());
             for (Slot slot : affected) {
               const int g = int(slot/area), i = int(slot%area);
@@ -4011,7 +4019,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
              * coarse-face cross-grid reads may couple separate groups. */
             std::vector<Slot> group_raw;
             bool seeded = false;
-            for (Slot target_slot : seam_targets) {
+            /* Deterministic largest object-space residual first; tie by
+             * native slot id. A seed is a heuristic, not write authority. */
+            auto ranked_targets = seam_targets;
+            const auto error2 = [&](Slot slot) {
+              Metrics m;
+              m.add(ccg.positions[int64_t(slot)],candidate_view->positions[int64_t(slot)]);
+              return m.squared_sum;
+            };
+            std::sort(ranked_targets.begin(),ranked_targets.end(),[&](Slot a,Slot b) {
+              const double ea = error2(a),eb = error2(b);
+              return ea == eb ? a < b : ea > eb;
+            });
+            for (Slot target_slot : ranked_targets) {
               if (!admitted(target_slot)) continue;
               Plan group_plan{uint64_t(n)};
               if (!group_plan.target(target_slot)) return "GROUP_FAILED";
@@ -4036,6 +4056,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               if (count == writes.size()) break;
             }
             if (!count) return "NO_WRITABLE_SAMPLE";
+            const size_t census_impact = affected.size();
+            std::vector<Slot> writer_seed;
+            for (size_t j=0;j<count;++j) writer_seed.push_back(writes[j].slot);
+            if (!close_raw(writer_seed,affected)) return "WRITER_CLOSURE_FAILED";
+            std::printf("[STABLE01_S02_WRITER_CLOSURE] census=%llu actual=%llu writes=%llu authority=0\n",
+                        static_cast<unsigned long long>(census_impact),
+                        static_cast<unsigned long long>(affected.size()),
+                        static_cast<unsigned long long>(count));
             std::vector<Slot> targets;
             for (Slot slot : seam_targets) {
               if (admitted(slot) && affected.count(slot)) targets.push_back(slot);
@@ -4071,6 +4099,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             Plan regional_plan{uint64_t(n)};
             std::vector<Slot> regional_ids;
             uint64_t regional_probes = 0, full_probes = 0, regional_raw = 0;
+            bool perturbation_checked = false;
             const auto regional_query = [&](std::vector<Position> &result) -> bool {
               if (!retained) return false;
               using namespace bke::subdiv;
@@ -4169,8 +4198,34 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 }
               }
               std::unique_ptr<SubdivCCG> probe;
+              if (used_regional && !perturbation_checked) {
+                /* Baseline parity alone does not establish a correct
+                 * displacement response. Cross-check the first nonzero
+                 * perturbation, including its whole-surface footprint. */
+                ++full_probes;
+                probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+                if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
+                bool parity = true;
+                for (size_t j=0;j<regional_ids.size();++j) {
+                  parity &= finite_exact(regional_values[j],
+                                         probe->positions[int64_t(regional_ids[j])]);
+                }
+                for (int64_t slot=0;slot<n;++slot) {
+                  if (!affected.count(Slot(slot)) &&
+                      !finite_exact(candidate_view->positions[slot],probe->positions[slot]))
+                    return "IMPACT_ESCAPE";
+                }
+                perturbation_checked = true;
+                std::printf("[STABLE01_S02_REGIONAL_PERTURBATION] result=%s authority=0\n",
+                            parity ? "EXACT" : "FALLBACK");
+                if (!parity) {
+                  used_regional = false;
+                  regional_enabled = false;
+                  retained.reset();
+                }
+              }
               if (used_regional) ++regional_probes;
-              else {
+              else if (!probe) {
                 ++full_probes;
                 probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
                 if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
@@ -4242,44 +4297,51 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
               }
             });
-            bool changed = false;
-            for (size_t col = 0; col < system.columns; ++col) {
-              const Write &w = writes[col/3];
-              const int axis = int(col%3);
-              const double proposed = double(w.original[axis])+step[col];
-              if (!admitted(w.slot) || !std::isfinite(proposed) ||
-                  std::abs(proposed) > std::numeric_limits<float>::max()) return "TRIAL_RANGE";
-              const float next = float(proposed);
-              changed |= next != w.original[axis];
-              pages[w.dirty_i][w.sample][axis] = next;
-            }
-            if (!changed) return "QUANTIZED_ZERO";
-            auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
-            if (!trial || trial->positions.size() != n) return "TRIAL_FAILED";
-            uint64_t improved = 0, rejected = 0;
-            for (int64_t slot = 0; slot < n; ++slot) {
-              const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
-              const auto progress = residual_progress(ccg.positions[slot],
-                  candidate_view->positions[slot],trial->positions[slot],allowed);
-              improved += progress == ResidualProgress::Improved;
-              rejected += progress == ResidualProgress::Rejected;
-            }
-            std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
-                        "improved=%llu rejected=%llu master_stores=0 authority=0\n",
-                        static_cast<unsigned long long>(count),
-                        static_cast<unsigned long long>(targets.size()),
-                        static_cast<unsigned long long>(system.columns),
-                        static_cast<unsigned long long>(improved),
-                        static_cast<unsigned long long>(rejected));
-            if (!improved || rejected) return "REJECTED_ROLLBACK";
-            for (size_t j = 0; j < count; ++j) {
-              const Write &w = writes[j];
-              seam_replay[j] = {w.slot,w.dirty_i,w.sample,w.original,
+            /* Reuse the same measured Jacobian for a bounded line search.
+             * Every representable trial is independently reconstructed. */
+            for (int attempt=0;attempt<3;++attempt) {
+              const double factor = std::ldexp(1.0,-attempt);
+              bool changed = false;
+              for (size_t col=0;col<system.columns;++col) {
+                const Write &w = writes[col/3];
+                const int axis = int(col%3);
+                const double delta = step[col]*factor;
+                const double proposed = double(w.original[axis])+delta;
+                if (!admitted(w.slot) || !std::isfinite(proposed) ||
+                    std::abs(proposed)>std::numeric_limits<float>::max()) return "TRIAL_RANGE";
+                const float next = delta == 0.0 ? w.original[axis] : float(proposed);
+                changed |= std::memcmp(&next,&w.original[axis],sizeof(float)) != 0;
+                pages[w.dirty_i][w.sample][axis] = next;
+              }
+              if (!changed) return "QUANTIZED_ZERO";
+              auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+              if (!trial || trial->positions.size()!=n) return "TRIAL_FAILED";
+              uint64_t improved=0,rejected=0;
+              for (int64_t slot=0;slot<n;++slot) {
+                const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
+                const auto progress = residual_progress(ccg.positions[slot],
+                    candidate_view->positions[slot],trial->positions[slot],allowed);
+                improved += progress == ResidualProgress::Improved;
+                rejected += progress == ResidualProgress::Rejected;
+              }
+              std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
+                          "attempt=%d improved=%llu rejected=%llu master_stores=0 authority=0\n",
+                          static_cast<unsigned long long>(count),
+                          static_cast<unsigned long long>(targets.size()),
+                          static_cast<unsigned long long>(system.columns),attempt,
+                          static_cast<unsigned long long>(improved),
+                          static_cast<unsigned long long>(rejected));
+              if (!improved || rejected) continue;
+              for (size_t j=0;j<count;++j) {
+                const Write &w=writes[j];
+                seam_replay[j]={w.slot,w.dirty_i,w.sample,w.original,
                                 float3(pages[w.dirty_i][w.sample])};
+              }
+              seam_replay_impact=std::move(affected);
+              seam_replay_count=count;
+              return "ACCEPTED_PRIVATE_ROLLBACK";
             }
-            seam_replay_impact = std::move(affected);
-            seam_replay_count = count;
-            return "ACCEPTED_PRIVATE_ROLLBACK";
+            return "REJECTED_ROLLBACK";
           };
           const char *seam_result = seam_trial();
           std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
@@ -4332,6 +4394,52 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 copy_v3_v3(pages[dirty_i][i], staged[int64_t(src)]);
               });
         }
+        /* Reuse the already leased commit Frame Cache when available.
+         * Otherwise memoize the exact tangent columns for this detached
+         * review only, shared by anchored and iterative routes. */
+        struct ReviewFrame {
+          bool ready=false;
+          float3x3 tangent{};
+        };
+        std::array<ReviewFrame,128> review_frames{};
+        uint64_t shared_frame_hits=0,local_frame_hits=0,frame_builds=0;
+        BLI_SCOPED_DEFER([&]() {
+          std::printf("[STABLE01_S02_SHARED_FRAMES] shared=%llu local=%llu builds=%llu authority=0\n",
+                      static_cast<unsigned long long>(shared_frame_hits),
+                      static_cast<unsigned long long>(local_frame_hits),
+                      static_cast<unsigned long long>(frame_builds));
+        });
+        const auto anchored_candidate = [&](size_t j,const float3 &old,
+                                            const std::array<double,3> &change,
+                                            std::array<float,3> &value,bool nudge) {
+          const auto r=residual_slots[j];
+          const int g=grids[r.dirty_i],i=r.sample;
+          const auto to_double=[](const float3 &v) {
+            return std::array<double,3>{v.x,v.y,v.z};
+          };
+          if (commit_frame_cache_lock.owns_lock() && !live_displacement_active &&
+              commit_frame_grids[r.dirty_i] && commit_frame_ready[r.dirty_i] &&
+              *commit_frame_ready[r.dirty_i]) {
+            const auto &f=commit_frame_grids[r.dirty_i][i];
+            ++shared_frame_hits;
+            if (bke::multires_layers::anchored_displacement_candidate_dual(
+                {old.x,old.y,old.z},change,to_double(f.dual_x),to_double(f.dual_y),
+                to_double(f.dual_z),layer.strength,value,nudge)) return true;
+          }
+          ReviewFrame &frame=review_frames[j];
+          if (!frame.ready) {
+            const GridCoord coord{g,float(i%side)*inv_side,float(i/side)*inv_side};
+            float3 P;
+            multires_reshape_evaluate_base_mesh_limit_at_grid(&context,&coord,P,frame.tangent);
+            frame.ready=true;
+            ++frame_builds;
+          }
+          else ++local_frame_hits;
+          return bke::multires_layers::anchored_displacement_candidate(
+              {old.x,old.y,old.z},change,to_double(frame.tangent.x_axis()),
+              to_double(frame.tangent.y_axis()),to_double(frame.tangent.z_axis()),
+              layer.strength,value,nudge);
+        };
         size_t anchored = 0, unchanged = 0;
         for (size_t j = 0; j < residual_count; ++j) {
           const auto r = residual_slots[j];
@@ -4343,18 +4451,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           const std::array<double,3> change{double(target.x)-previous.x,
                                            double(target.y)-previous.y,
                                            double(target.z)-previous.z};
-          const GridCoord coord{g, float(i%side)*inv_side, float(i/side)*inv_side};
-          float3 P;
-          float3x3 tangent;
-          multires_reshape_evaluate_base_mesh_limit_at_grid(&context,&coord,P,tangent);
-          const auto to_double = [](const float3 &v) {
-            return std::array<double,3>{v.x,v.y,v.z};
-          };
+          const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+          const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+          if (!bke::multires_seam_solver::writable(true,selected(g,i),hidden,mask)) continue;
           std::array<float,3> value{};
-          if (!bke::multires_layers::anchored_displacement_candidate(
-                  {old.x,old.y,old.z}, change, to_double(tangent.x_axis()),
-                  to_double(tangent.y_axis()), to_double(tangent.z_axis()),
-                  layer.strength, value)) continue;
+          if (!anchored_candidate(j,old,change,value,false)) continue;
           copy_v3_v3(pages[r.dirty_i][i], value.data());
           ++anchored;
           unchanged += change[0] == 0 && change[1] == 0 && change[2] == 0;
@@ -4422,18 +4523,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             const std::array<double,3> residual{double(target.x)-reconstructed.x,
                                                double(target.y)-reconstructed.y,
                                                double(target.z)-reconstructed.z};
-            const GridCoord coord{g, float(i%side)*inv_side, float(i/side)*inv_side};
-            float3 P;
-            float3x3 tangent;
-            multires_reshape_evaluate_base_mesh_limit_at_grid(&context,&coord,P,tangent);
-            const auto to_double = [](const float3 &v) {
-              return std::array<double,3>{v.x,v.y,v.z};
-            };
             std::array<float,3> next{};
-            if (!bke::multires_layers::anchored_displacement_candidate(
-                    {value.x,value.y,value.z}, residual, to_double(tangent.x_axis()),
-                    to_double(tangent.y_axis()), to_double(tangent.z_axis()),
-                    layer.strength, next, true)) continue;
+            if (!anchored_candidate(j,value,residual,next,true)) continue;
             const float3 proposed(next[0],next[1],next[2]);
             if (finite_exact(value,proposed)) continue;
             proposals[proposal_count++] = {slot,r.dirty_i,i,value,proposed};
