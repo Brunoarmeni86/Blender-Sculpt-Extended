@@ -184,27 +184,68 @@ def layer_observation_evidence(log, mode):
 
 
 def layer_grid_snapshots(log):
-    """Read bounded native per-grid diagnostics; do not infer missing rows as zero."""
+    """Read bounded native per-grid diagnostics; refuse partial/duplicate records."""
     snapshots = {}
     pending = {}
+    layer_records = {}
+    active = None
     invalid = False
     for line in log.splitlines():
-        if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
-            pending = {}
-            invalid = False
-        elif line.startswith("[PERF03_LAYER_GRID_INVALID]"):
+        try:
+            if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
+                # An unfinished previous block must never become valid evidence.
+                if isinstance(active, str):
+                    snapshots[active] = dict(complete=False)
+                active = json.loads(line.split("] ", 1)[1])
+                pending = {}
+                layer_records = {}
+                invalid = not isinstance(active, str)
+            elif line.startswith("[PERF03_LAYER_GRID_INVALID]"):
+                invalid = True
+            elif line.startswith("[PERF03_LAYER_GRID] "):
+                pairs = re.findall(r"(\w+)=([^\s]+)", line)
+                row = dict(pairs)
+                key = (int(row["layer"]), int(row["grid"]))
+                invalid |= (active is None or len(pairs) != len(row) or key in pending or
+                            min(key) < 0 or row["valid"] != "1" or row["invalid"] != "0" or
+                            row["allocated"] not in ("0", "1") or
+                            any(not re.fullmatch(r"[0-9a-f]{16}", row[k])
+                                for k in ("logical", "exact")) or
+                            any(int(row[k]) < 0 for k in ("nonzero", "negative_zero")) or
+                            (row["allocated"] == "0" and
+                             (int(row["nonzero"]) != 0 or int(row["negative_zero"]) != 0)))
+                pending[key] = row
+            elif line.startswith("[MULTIRES_LAYER_AUDIT] "):
+                row = json.loads(line.split("] ", 1)[1])
+                index = row["index"]
+                invalid |= (active is None or type(index) is not int or index < 0 or
+                            index in layer_records or row["payload_read"] != 1 or
+                            row["invalid"] != 0 or
+                            not re.fullmatch(r"[0-9a-f]{16}", row["l0_hash"]))
+                layer_records[index] = row
+            elif line.startswith("[MULTIRES_BASE_AUDIT] "):
+                base = json.loads(line.split("] ", 1)[1])
+                label = base["label"]
+                layers, corners = base["layers"], base["corners"]
+                # Bound host-side expected-key construction even for malformed logs.
+                valid_size = (type(layers) is int and type(corners) is int and
+                              0 < layers <= 64 and 0 < corners <= 8192)
+                expected = ({(layer, grid) for layer in range(layers)
+                             for grid in range(corners)} if valid_size else set())
+                complete = (not invalid and active == label and label not in snapshots and
+                            bool(expected) and set(pending) == expected and
+                            set(layer_records) == set(range(layers)) and
+                            base["invalid"] == 0 and
+                            bool(re.fullmatch(r"[0-9a-f]{16}", base["metadata_hash"])))
+                snapshots[label] = dict(rows=pending.copy(), complete=complete,
+                                        metadata_hash=base["metadata_hash"],
+                                        l0_hashes={k: v["l0_hash"] for k, v in layer_records.items()})
+                active = None
+                invalid = True
+        except (ValueError, KeyError, TypeError, AttributeError):
             invalid = True
-        elif line.startswith("[PERF03_LAYER_GRID] "):
-            row = dict(re.findall(r"(\w+)=([^\s]+)", line))
-            key = (int(row["layer"]), int(row["grid"]))
-            invalid |= key in pending or row["valid"] != "1" or row["invalid"] != "0"
-            pending[key] = row
-        elif line.startswith("[MULTIRES_BASE_AUDIT] "):
-            base = json.loads(line.split("] ", 1)[1])
-            expected = {(layer, grid) for layer in range(base["layers"])
-                        for grid in range(base["corners"])}
-            snapshots[base["label"]] = dict(rows=pending.copy(), complete=(
-                not invalid and bool(expected) and set(pending) == expected))
+    if isinstance(active, str):
+        snapshots[active] = dict(complete=False)
     return snapshots
 
 
@@ -217,8 +258,14 @@ def layer_grid_compare(before, after):
     logical_changed = [list(k) for k in a if a[k]["logical"] != b[k]["logical"]]
     exact_changed = [list(k) for k in a if a[k]["exact"] != b[k]["exact"]]
     allocation_changed = [list(k) for k in a if a[k]["allocated"] != b[k]["allocated"]]
+    metadata_available = all("metadata_hash" in snap and "l0_hashes" in snap
+                             for snap in (before, after))
+    metadata_equal = (before["metadata_hash"] == after["metadata_hash"]
+                      if metadata_available else None)
+    l0_equal = (before["l0_hashes"] == after["l0_hashes"] if metadata_available else None)
     return dict(result="MEASURED", logical_changed=logical_changed,
                 exact_changed=exact_changed, allocation_changed=allocation_changed,
+                metadata_equal=metadata_equal, l0_equal=l0_equal,
                 allocated_zero_compactions=sum(
                     a[k]["allocated"] == "1" and b[k]["allocated"] == "0" and
                     a[k]["nonzero"] == b[k]["nonzero"] == "0"
@@ -418,6 +465,22 @@ def classify_layer_persistence(changed_channels, grid_evidence):
     if grid_evidence["allocation_changed"]:
         return "ALLOCATION_CHANGED_WITHOUT_RAW_HASH_CHANGE"
     return "OBSERVED_HASHES_MATCH"
+
+
+def classify_layer_semantics(changed_channels, grid_evidence):
+    """Independent observed semantic evidence; never waive the raw hash gate."""
+    classification = classify_layer_persistence(changed_channels, grid_evidence)
+    if not grid_evidence or grid_evidence.get("result") != "MEASURED":
+        return "INCOMPLETE"
+    if grid_evidence.get("metadata_equal") is False or grid_evidence.get("l0_equal") is False:
+        return "METADATA_OR_L0_MISMATCH"
+    if grid_evidence.get("metadata_equal") is not True or grid_evidence.get("l0_equal") is not True:
+        return "INCOMPLETE"
+    if classification == "RAW_HASH_WITH_ZERO_COMPACTION_OBSERVED":
+        return "OBSERVED_ZERO_COMPACTION_EQUIVALENCE"
+    if classification == "OBSERVED_HASHES_MATCH":
+        return "OBSERVED_SEMANTIC_HASHES_MATCH"
+    return classification
 
 
 def reconstruction_integrity(comparisons):
@@ -1227,6 +1290,10 @@ def main():
                                               changed_save, route_grids.get("save")),
                                           reopen_classification=classify_layer_persistence(
                                               changed_reopen, route_grids.get("reopen")),
+                                          save_semantic_evidence=classify_layer_semantics(
+                                              changed_save, route_grids.get("save")),
+                                          reopen_semantic_evidence=classify_layer_semantics(
+                                              changed_reopen, route_grids.get("reopen")),
                                           classification_diagnostic_only=True)
             except Exception as exc:
                 persistence[route] = dict(result="NOT_AVAILABLE", error=str(exc))
@@ -1285,6 +1352,11 @@ def main():
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
+    if args.layer_grid_audit:
+        # A requested persistence audit is not optional, even when raw hashes match.
+        complete = complete and all(
+            reports[route][phase]["result"] == "MEASURED"
+            for route in routes for phase in ("save", "reopen"))
     if args.canonical_oracle_perf06 and "STAGED" in routes:
         complete = complete and canonical_oracle["result"] == "EXACT"
     if args.lifecycle:

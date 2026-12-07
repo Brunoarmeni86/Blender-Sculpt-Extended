@@ -181,7 +181,7 @@ try {
         if ($StrengthSmoothMatrix) {
             Invoke-Cell 'L4_DRAW_STRENGTH_RECONSTRUCT' ($Common + @('--layers','3','--lifecycle','--strength-reconstruct'))
             Invoke-Cell 'L4_SMOOTH_STRENGTH_RECONSTRUCT' ($Common + @('--layers','5','--brush','Smooth','--lifecycle','--strength-reconstruct'))
-            $SmoothAB = @('--level','5','--candidate-ab','--keep-ccg','--reconstruction','--layers','3','--brush','Smooth','--isolation','on','--repeats','11')
+            $SmoothAB = @('--level','5','--candidate-ab','--keep-ccg','--reconstruction','--layer-grid-audit','--layers','3','--brush','Smooth','--isolation','on','--repeats','11')
             Invoke-Cell 'L5_SMOOTH_MULTISCALE_OFF' ($SmoothAB + @('--smooth-multiscale','off'))
             Invoke-Cell 'L5_SMOOTH_MULTISCALE_ON' ($SmoothAB + @('--smooth-multiscale','on'))
         }

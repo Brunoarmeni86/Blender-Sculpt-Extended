@@ -230,8 +230,10 @@ static void multires_perf03_layer_grid_audit(const MultiresSculptLayer &layer,
   if (!enabled || std::strcmp(enabled, "1") != 0) {
     return;
   }
-  /* Bound this first validation lane to small exact-level fixtures. */
-  if (layer.level < 1 || layer.level > 4 || layer.grids_num != expected_grids ||
+  /* PERF06-F04: allow the exact L5 Smooth fixture without increasing the
+   * original L4 per-layer sample ceiling (8192 grids * 81 samples). */
+  constexpr size_t max_grid_samples = size_t(8192) * 81;
+  if (layer.level < 1 || layer.level > 5 || layer.grids_num != expected_grids ||
       expected_grids <= 0 || expected_grids > 8192 || !layer.disps ||
       MEM_allocN_len(layer.disps) < size_t(expected_grids) * sizeof(MDisps))
   {
@@ -240,6 +242,10 @@ static void multires_perf03_layer_grid_audit(const MultiresSculptLayer &layer,
   }
   const int side = (1 << (layer.level - 1)) + 1;
   const int area = side * side;
+  if (size_t(expected_grids) > max_grid_samples / size_t(area)) {
+    std::printf("[PERF03_LAYER_GRID_INVALID] layer=%d reason=sample_budget\n", layer_index);
+    return;
+  }
   for (int grid = 0; grid < expected_grids; grid++) {
     const MDisps &item = layer.disps[grid];
     MultiresAuditHash exact, logical;

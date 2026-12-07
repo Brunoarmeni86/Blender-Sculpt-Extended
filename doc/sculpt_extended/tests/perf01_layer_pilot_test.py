@@ -125,6 +125,44 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(layer_grid_compare(None, None)["result"], "NOT_AVAILABLE")
 
 
+    def test_semantic_classification_requires_metadata_and_l0(self):
+        from run_perf01_layer_pilot import classify_layer_semantics as classify
+        evidence = dict(result="MEASURED", logical_changed=[], exact_changed=[],
+                        allocation_changed=[[0, 0]], allocated_zero_compactions=1,
+                        metadata_equal=True, l0_equal=True)
+        self.assertEqual(classify(["layer_hash"], evidence),
+                         "OBSERVED_ZERO_COMPACTION_EQUIVALENCE")
+        for key in ("metadata_equal", "l0_equal"):
+            self.assertEqual(classify(["layer_hash"], dict(evidence, **{key: False})),
+                             "METADATA_OR_L0_MISMATCH")
+            self.assertEqual(classify(["layer_hash"], dict(evidence, **{key: None})),
+                             "INCOMPLETE")
+        self.assertEqual(classify(["layer_hash", "mask_hash"], evidence),
+                         "OTHER_CAPTURED_CHANNEL_MISMATCH")
+        self.assertEqual(classify(["layer_hash"], dict(evidence, exact_changed=[[0, 0]])),
+                         "EXACT_GRID_HASH_MISMATCH")
+
+    def test_grid_snapshot_refuses_duplicate_missing_and_invalid_records(self):
+        from run_perf01_layer_pilot import layer_grid_snapshots, layer_grid_compare
+        h = "0123456789abcdef"
+        begin = '[MULTIRES_AUDIT_BEGIN] "REOPEN"'
+        grid = ("[PERF03_LAYER_GRID] layer=0 grid=0 allocated=0 valid=1 "
+                f"exact={h} logical={h} nonzero=0 negative_zero=0 invalid=0")
+        layer = "[MULTIRES_LAYER_AUDIT] " + json.dumps(
+            dict(index=0, payload_read=1, invalid=0, l0_hash=h))
+        base = "[MULTIRES_BASE_AUDIT] " + json.dumps(
+            dict(label="REOPEN", layers=1, corners=1, invalid=0, metadata_hash=h))
+        records = [begin, grid, layer, base]
+        snap = layer_grid_snapshots("\n".join(records))["REOPEN"]
+        self.assertTrue(snap["complete"])
+        self.assertTrue(layer_grid_compare(snap, snap)["metadata_equal"])
+        self.assertTrue(layer_grid_compare(snap, snap)["l0_equal"])
+        for bad in ([begin, grid, grid, layer, base],
+                    [begin, grid, base], [grid, layer, base],
+                    records + records, [begin, grid + " allocated=0", layer, base],
+                    [begin, grid.replace("nonzero=0", "nonzero=1"), layer, base]):
+            self.assertFalse(layer_grid_snapshots("\n".join(bad))["REOPEN"]["complete"])
+
     def test_persistence_classification_does_not_conflate_hashes(self):
         from run_perf01_layer_pilot import classify_layer_persistence as classify
         base = dict(result="MEASURED", logical_changed=[], exact_changed=[],

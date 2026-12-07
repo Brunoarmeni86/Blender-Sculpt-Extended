@@ -32,5 +32,21 @@ class FreezeLauncher(unittest.TestCase):
             self.assertNotIn("'" + token + "'", block)
 
 
+    def test_l5_smooth_audit_and_implicit_zero_share_bounded_lane(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        line = next(line for line in source.splitlines() if "$SmoothAB = @(" in line)
+        self.assertIn("'--layer-grid-audit'", line)
+        self.assertIn("'--candidate-ab'", line)
+        self.assertIn("'--reconstruction'", line)
+        self.assertIn("$Extra -contains '--layer-grid-audit'", source)
+        native = (ROOT.parents[2] / "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc"
+                  ).read_text(encoding="utf-8")
+        block = native.split("static void multires_perf03_layer_grid_audit(", 1)[1].split(
+            "static void multires_audit_json_string", 1)[0]
+        self.assertIn("layer.level > 5", block)
+        self.assertIn("size_t(8192) * 81", block)
+        self.assertLess(block.index("max_grid_samples / size_t(area)"),
+                        block.index("for (int grid = 0; grid < expected_grids; grid++)"))
+
 if __name__ == "__main__":
     unittest.main()
