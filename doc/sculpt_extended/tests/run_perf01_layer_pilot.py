@@ -573,6 +573,26 @@ def regional_eval_evidence(log, tiled, native_derivatives):
                 production_authority=False)
 
 
+# STABLE01-A4: same-binary controls; never write production preferences.
+STABLE_PROFILES = {
+    "legacy": {"BLENDER_SCULPT_COMMIT_KEEP_CCG": "0",
+               "BLENDER_SCULPT_COMMIT_DEFER_SYNC": "0"},
+    "default": {},
+    "optimized": {"BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "1"},
+}
+
+def stable_profile_flags(flags, profile, phase, reconstruction):
+    # Keep only harness variables, not the existing pilot's operational
+    # overrides (including explicit zeroes). CHECK may trace; REOPEN may
+    # export fingerprints. Neither is an uninstrumented performance lane.
+    result = {k: v for k, v in flags.items() if not k.startswith("BLENDER_")}
+    result.update(STABLE_PROFILES[profile])
+    if phase == "CHECK":
+        result["BLENDER_LAYER_RESP_TRACE"] = "1"
+    if reconstruction and phase in ("CHECK", "REOPEN"):
+        result["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
+    return result
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blender", required=True, type=Path)
@@ -584,6 +604,8 @@ def main():
     p.add_argument("--repeats", type=int, default=11, choices=range(2, 33))
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--candidate-ab", action="store_true")
+    p.add_argument("--stable-profile", choices=tuple(STABLE_PROFILES),
+                   help="STABLE01 clean operational defaults / refresh-off control / C02-only candidate")
     p.add_argument("--keep-ccg", action="store_true",
                    help="Explicitly request existing retained-view layer commit policy")
     p.add_argument("--base-sparse", action="store_true", help="Native-base independent sparse diagnostic")
@@ -647,6 +669,18 @@ def main():
     p.add_argument("--protected-fixture-perf06", action="store_true",
                    help="L4 Draw: native full/partial Mask and Hide bands plus base Face Sets")
     args = p.parse_args()
+    if args.stable_profile and (
+            args.candidate_ab or args.base_sparse or args.subdiv_compare or
+            args.keep_ccg or args.keep_implicit_zero or args.xperf_rebuild_ccg or
+            args.xperf_refresh_pair or args.xperf_shadow_normals or args.xperf_producer_census or
+            args.canonical_oracle_perf06 or args.canonical_replay or args.layer_grid_audit or
+            args.layer_oracle != "off" or args.lifecycle or args.scale_study or args.toggle_probe or
+            args.regional_native_derivatives_perf06 or args.regional_tiled_perf06 or
+            args.strength_reconstruct or args.strength_direct_control or args.packed_undo or
+            args.undo_raw_fallback or args.protected_fixture_perf06 or
+            args.smooth_multiscale != "default" or args.isolation != "default" or
+            args.brush != "Draw" or not args.verify_timing_effects):
+        p.error("Stable profile is a separate verified single-route Draw campaign")
     if (args.regional_native_derivatives_perf06 or args.regional_tiled_perf06) and not (
             args.lifecycle and args.reconstruction and args.candidate_ab and
             not args.strength_direct_control):
@@ -796,6 +830,7 @@ def main():
                     executable=str(exe), native_script_sha256=sha(native),
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
+                    stable_profile=args.stable_profile,
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
@@ -839,7 +874,7 @@ def main():
             name += "_REPLAY"
         d = out / name
         d.mkdir()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
             ("BLENDER_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_", "BSE_"))}
         input_file = fixture if input_file is None else input_file
         input_hash = sha(input_file) if phase != "PREPARE" else None
@@ -975,6 +1010,8 @@ def main():
             flags["BLENDER_PP09_MEMORY_AUDIT"] = "1"
         if prepare_retry:
             flags["BSE_PERF01_PREPARE_RETRY"] = str(prepare_retry)
+        if args.stable_profile:
+            flags = stable_profile_flags(flags, args.stable_profile, phase, args.reconstruction)
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]

@@ -76,6 +76,17 @@ def matrix(suite):
                              ("--candidate-ab", "--keep-ccg", "--scale-study", "--level", str(level),
                               "--grid", "17", "--layers", "1", "--verify-timing-effects",
                               "--timing-path", path)))
+    if suite in ("stable01", "stable01-all"):
+        for level in (4, 5, 6, 7):
+            for profile in ("legacy", "default", "optimized"):
+                opts = ("--stable-profile", profile, "--level", str(level), "--grid", "17",
+                        "--layers", "3" if level == 4 else "1",
+                        "--verify-timing-effects", "--timing-path", "offset")
+                if level == 4:
+                    opts += ("--reconstruction",)
+                rows.append(("stable_" + profile + "_L" + str(level), opts))
+        if suite == "stable01-all":
+            rows += matrix("f22")
     return rows
 
 def refresh_sequence(events, protected, expected=None):
@@ -224,6 +235,16 @@ def self_test():
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
     assert len(matrix("f22")) == 14
+    assert len(matrix("stable01")) == 12 and len(matrix("stable01-all")) == 26
+    assert len({name for name, _ in matrix("stable01-all")}) == 26
+    from run_perf01_layer_pilot import stable_profile_flags
+    inherited = {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_LOCAL_COMMIT": "0",
+                 "BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02": "1"}
+    assert stable_profile_flags(inherited, "default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
+    assert stable_profile_flags(inherited, "legacy", "TIMING", True)["BLENDER_SCULPT_COMMIT_KEEP_CCG"] == "0"
+    assert stable_profile_flags(inherited, "optimized", "TIMING", True)["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] == "1"
+    assert stable_profile_flags(inherited, "default", "CHECK", True)["BLENDER_MULTIRES_SURFACE_AUDIT03"] == "1"
+    assert "BLENDER_LAYER_RESP_TRACE" not in stable_profile_flags(inherited, "default", "TIMING", True)
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
     assert not f22_observation(parse_evidence("[PERF06_F22_FORWARD] result=EXACT authority=0"), {}, False)["complete"]
     # Complete evidence can contain numeric mismatches and safe fallbacks.
@@ -282,7 +303,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -358,17 +379,42 @@ def main():
                     parsed = parse_evidence(log)
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
-                if args.suite in ("f21", "f22"):
+                if args.suite in ("f21", "f22", "stable01-all"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
                     row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
-                if args.suite == "f22":
+                if args.suite in ("f22", "stable01-all"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
                 write(cell/"xperf_evidence.json",evidence)
+            elif name.startswith("stable_"):
+                profile = options[options.index("--stable-profile")+1]
+                row["stable_profile"] = profile
+                row["profile_identity_matches"] = identity.get("stable_profile") == profile
+                row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
+                row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
+                flag_records = {}
+                for phase in ("PREPARE", "CHECK", "TIMING", "REOPEN"):
+                    flag_file = run / ("GLOBAL_" + phase) / "flags.json"
+                    actual = load(flag_file)
+                    if actual is not None:
+                        flag_records[phase] = {k:v for k,v in actual.items() if k.startswith("BLENDER_")}
+                from run_perf01_layer_pilot import stable_profile_flags
+                expected = {phase: {k:v for k,v in stable_profile_flags(
+                    {}, profile, phase, "--reconstruction" in options).items() if k.startswith("BLENDER_")}
+                    for phase in ("PREPARE", "CHECK", "TIMING", "REOPEN")}
+                required = ("PREPARE", "CHECK", "TIMING", "REOPEN") if "--reconstruction" in options else ("PREPARE", "CHECK", "TIMING")
+                row["profile_flags"] = flag_records
+                row["profile_flags_match"] = all(flag_records.get(p) == expected[p] for p in required)
+                if "--reconstruction" in options:
+                    reconstruction = load(run/"reconstruction.json") or {}
+                    row["hard_invariants"] = reconstruction.get("hard_invariants")
+                    row["numeric_acceptance"] = reconstruction.get("numeric_acceptance")
+                    row["residuals"] = reconstruction.get("comparisons", {})
+                    row["persistence"] = reconstruction.get("persistence", {})
             elif name.startswith("verified_scale") and results is not None:
                 row["timing_evidence"] = {route: {k: results.get(route+"_TIMING", {}).get(k)
                     for k in ("result", "timing", "completed_steps", "requested_steps", "timing_complete",
@@ -378,6 +424,10 @@ def main():
             # Do not label exit 2 or absent evidence PASS.
             row["status"] = ("COMPLETE_REVIEW_REQUIRED" if code==0 and row["identity_matches"]
                              and row["results_available"] else "FAIL_OR_REVIEW_REQUIRED")
+            if name.startswith("stable_") and not (
+                row.get("profile_identity_matches") and row.get("profile_flags_match") and
+                row.get("timing_evidence", {}).get("per_stroke_effect_verified") is True):
+                row["status"] = "STABLE_PROFILE_INCOMPLETE"
             if row.get("refresh_control_observed") is False:
                 row["status"]="REFRESH_CONTROL_NOT_EXERCISED"
             elif row.get("f22_observation", {}).get("complete") is False:

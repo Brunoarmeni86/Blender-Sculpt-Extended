@@ -109,3 +109,20 @@ controls; unreviewed names explicitly unknown. This is a lexical census,
 not macro/alias analysis or runtime reachability, and anchor presence does
 not prove unchanged policy. CI exports STABLE01_FLAGS and checks reviewed
 anchors; no defaults changed in A3.
+
+### A4 native profile separation
+The existing F22 matrix remains the EXPERIMENTAL lane (14 groups).
+New --suite stable01 has 12 same-binary GLOBAL cells: L4/3 layers and
+L5–L7/1 layer, each with matched offset Draw workloads under LEGACY
+(refresh-off control, not a historical binary), DEFAULT (no operational
+BLENDER overrides), OPTIMIZED (C02 only, not a promoted default).
+CHECK may set trace/surface-audit flags; TIMING retains only profile
+overrides and harness variables, verifies every effective stroke outside
+timers. The existing runner's route check still requires GLOBAL; if a
+future default changes route, explicitly update the expected-route
+contract before using this baseline. L4 uses numeric reconstruction
+and reopen; L5–L7 do not certify persistence. Profile identity and
+actual flag records must match; failed strokes and partial timings
+are not accepted. --suite stable01-all combines the 12 cells and F22's
+14 experimental cells in one campaign without changing runtime defaults.
+No historical binary or clean-end-to-end UI FPS measurement yet.
