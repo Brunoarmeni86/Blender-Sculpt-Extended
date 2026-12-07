@@ -19,6 +19,7 @@
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
+#include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "subdiv_ccg_eval_schedule_t11.hh"
 
@@ -2592,6 +2593,113 @@ static void xperf_post_grid_normal_verify(const SubdivCCG &ccg,
               static_cast<unsigned long long>(band_nonfinite));
 }
 
+/* XP02-N3B: bounded native tile oracle. Only strict interior is eligible.
+ * This is a read-only diagnostic after the existing normal update/stitch.
+ * It does not infer a producer revision or grant permission to retire normals. */
+static void xperf_normal_tile_verify(const SubdivCCG &ccg,
+                                     const IndexMask &face_mask,
+                                     const char *route)
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_NORMAL_TILE_VERIFY");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  if (!enabled) {
+    return;
+  }
+  const int side = ccg.grid_size;
+  if (side < 5 || ccg.grid_area <= 0 ||
+      int64_t(side) * side != ccg.grid_area || ccg.grids_num <= 0 ||
+      ccg.positions.size() != ccg.normals.size() ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area)
+  {
+    std::printf("[XPERF_NORMAL_TILE_VERIFY] route=%s result=SKIP_LAYOUT authority=0\n", route);
+    return;
+  }
+  uint64_t grids = 0, tiles = 0, checked = 0, quads = 0;
+  uint64_t dense_mismatch = 0, scalar_mismatch = 0, nonfinite = 0, rejected = 0;
+  constexpr int width = bke::xperf::normal_tile_side;
+  const int origins[] = {2, std::max(2, side - 2 - width)};
+  face_mask.foreach_index([&](const int face) {
+    if (grids >= 8) {
+      return;
+    }
+    for (const int grid : ccg.faces[face]) {
+      if (grids >= 8) {
+        break;
+      }
+      ++grids;
+      const Span<float3> p = ccg.positions.as_span().slice(grid_range(ccg.grid_area, grid));
+      const Span<float3> n = ccg.normals.as_span().slice(grid_range(ccg.grid_area, grid));
+      for (int iy = 0; iy < 2; ++iy) {
+        if (iy && origins[0] == origins[1]) {
+          continue;
+        }
+        for (int ix = 0; ix < 2; ++ix) {
+          if (ix && origins[0] == origins[1]) {
+            continue;
+          }
+          const int x = origins[ix], y = origins[iy];
+          const int w = std::min(width, side - 2 - x);
+          const int h = std::min(width, side - 2 - y);
+          /* For small interiors, use a single tile, not overlapping samples. */
+          if (side - 4 < 2 * width && (ix || iy)) {
+            continue;
+          }
+          const bool ok = bke::xperf::normal_tile<float3>(
+              side, x, y, w, h,
+              [&](const int qx, const int qy) {
+                ++quads;
+                float3 q;
+                normal_quad_v3(q,
+                               p[CCG_grid_xy_to_index(side, qx, qy + 1)],
+                               p[CCG_grid_xy_to_index(side, qx + 1, qy + 1)],
+                               p[CCG_grid_xy_to_index(side, qx + 1, qy)],
+                               p[CCG_grid_xy_to_index(side, qx, qy)]);
+                return q;
+              },
+              [](const float3 &a, const float3 &b, const float3 &c, const float3 &d) {
+                float3 acc(0.0f), result;
+                add_v3_v3(acc, a);
+                add_v3_v3(acc, b);
+                add_v3_v3(acc, c);
+                add_v3_v3(acc, d);
+                mul_v3_v3fl(result, acc, 0.25f);
+                return result;
+              },
+              [&](const int vx, const int vy, const float3 &candidate) {
+                const float3 scalar = xperf_raw_grid_normal(p, side, vx, vy);
+                const float3 &reference = n[CCG_grid_xy_to_index(side, vx, vy)];
+                bool dense_equal = true, scalar_equal = true, finite = true;
+                for (int axis = 0; axis < 3; ++axis) {
+                  const float a = candidate[axis], b = reference[axis], c = scalar[axis];
+                  dense_equal &= std::memcmp(&a, &b, sizeof(float)) == 0;
+                  scalar_equal &= std::memcmp(&a, &c, sizeof(float)) == 0;
+                  finite &= std::isfinite(a) && std::isfinite(b) && std::isfinite(c);
+                }
+                ++checked;
+                dense_mismatch += !dense_equal;
+                scalar_mismatch += !scalar_equal;
+                nonfinite += !finite;
+              });
+          tiles += ok;
+          rejected += !ok;
+        }
+      }
+    }
+  });
+  const char *result = scalar_mismatch || dense_mismatch ? "MISMATCH" :
+                       (!checked || nonfinite || rejected) ? "INCONCLUSIVE" : "MATCH_SAMPLED_TILES";
+  std::printf("[XPERF_NORMAL_TILE_VERIFY] route=%s result=%s grids=%llu tiles=%llu "
+              "checked=%llu quads=%llu dense_mismatch=%llu scalar_mismatch=%llu "
+              "nonfinite=%llu rejected=%llu authority=0\n",
+              route, result, static_cast<unsigned long long>(grids),
+              static_cast<unsigned long long>(tiles), static_cast<unsigned long long>(checked),
+              static_cast<unsigned long long>(quads), static_cast<unsigned long long>(dense_mismatch),
+              static_cast<unsigned long long>(scalar_mismatch),
+              static_cast<unsigned long long>(nonfinite), static_cast<unsigned long long>(rejected));
+}
+
 #endif
 
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_masks)
@@ -2605,6 +2713,7 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_mask
       subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
   BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
   xperf_post_grid_normal_verify(subdiv_ccg, subdiv_ccg.faces.index_range(), "FULL");
+  xperf_normal_tile_verify(subdiv_ccg, subdiv_ccg.faces.index_range(), "FULL");
 #else
   UNUSED_VARS(subdiv_ccg, update_masks);
 #endif
@@ -2629,6 +2738,7 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
   xperf_post_grid_normal_verify(subdiv_ccg, face_mask, "REGIONAL");
+  xperf_normal_tile_verify(subdiv_ccg, face_mask, "REGIONAL");
 #else
   UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
 #endif
