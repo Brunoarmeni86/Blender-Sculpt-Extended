@@ -3,6 +3,7 @@
 
 #include "BKE_multires_lifetime_witness.hh"
 #include <cstring>
+#include <array>
 
 namespace blender::bke::multires_owner {
 
@@ -117,6 +118,14 @@ struct MasterWriteObservations {
   ObservedWriteEpoch grid_mask, base_mask, layout, displacement, layer_payload;
   ObservedWriteEpoch colors, face_sets, visibility;
   MaskPublicationTicket mask_publication_ticket;
+
+  /* Same ordering as ProtectedPayload in the local receipt. These are
+   * observations only, not a coherent snapshot or committed revisions. */
+  std::array<uint64_t,8> observed_tokens() const
+  {
+    return {layout.read(),grid_mask.read(),base_mask.read(),displacement.read(),
+            layer_payload.read(),colors.read(),face_sets.read(),visibility.read()};
+  }
 
   void before_grid_mask_write()
   {

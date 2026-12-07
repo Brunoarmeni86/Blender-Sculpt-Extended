@@ -84,5 +84,10 @@ int main()
   a.before_layout_change();
   check(!a.mask_publication_ticket.candidate(a.grid_mask.read()));
   check(!b.mask_publication_ticket.committed(post));
+  const auto tokens=a.observed_tokens();
+  check(tokens[0]==a.layout.read() && tokens[1]==a.grid_mask.read() &&
+        tokens[2]==a.base_mask.read() && tokens[3]==a.displacement.read() &&
+        tokens[4]==a.layer_payload.read() && tokens[5]==a.colors.read() &&
+        tokens[6]==a.face_sets.read() && tokens[7]==a.visibility.read());
   std::puts("T1539_MASTER_WRITE_OBSERVATIONS_PASS");
 }

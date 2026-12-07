@@ -84,6 +84,26 @@ inline constexpr uint32_t payload_bit(ProtectedPayload p)
 {
   return uint32_t(1) << size_t(p);
 }
+/* Observe changes in native write-attempt tokens without manufacturing
+ * committed/consumed proof. Equal nonzero tokens do not prove coverage. */
+struct ObservedPayloadDelta {
+  uint32_t changed=0, unknown=0;
+};
+inline ObservedPayloadDelta observed_payload_delta(
+    const std::array<uint64_t,protected_payload_count> &before,
+    const std::array<uint64_t,protected_payload_count> &after)
+{
+  ObservedPayloadDelta out;
+  for (size_t i=0;i<protected_payload_count;++i) {
+    const auto a=before[i],b=after[i];
+    const uint32_t bit=uint32_t(1)<<i;
+    if (!a || !b || a==std::numeric_limits<uint64_t>::max() ||
+        b==std::numeric_limits<uint64_t>::max() || b<a) out.unknown|=bit;
+    else if (a!=b) out.changed|=bit;
+  }
+  return out;
+}
+
 inline uint32_t selective_copy_shadow(const EvaluatedPayloadProof &proof, bool scope_verified)
 {
   if (!scope_verified || proof.writer_coverage != all_protected_payloads ||

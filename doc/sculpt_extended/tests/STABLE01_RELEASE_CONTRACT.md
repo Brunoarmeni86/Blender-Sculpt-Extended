@@ -571,3 +571,15 @@ outputs. On refusal retain only the first independently accepted group.
 The union is still diagnostic and rolled back; existing interior-composition
 gate remains mandatory. No claim that gains from individual groups add
 linearly or that all connected components have been enumerated.
+
+### AUDIT-UNIFY03 shared receipt-domain observation
+Use existing LocalPublicationReceipt protected-payload order for native
+master-write token capture, and classify changed/unknown domains. Wire this
+observation to explicit Layer Commit. No writer coverage or evaluated
+consumption is fabricated: the existing selective_copy_shadow returns full
+copy in the absence of independent proof, receipt_issued=0. Existing
+KEEP_CCG/DEFER_SYNC behavior is untouched. The T1534 RegionTransaction is
+already called by the native base publication path; the F10/F11 canonical
+publication boundary and full graph receipt remain scratch protocols.
+Next map real graph lifecycle and recovery evidence before issuing any
+native receipt. No new authority or runtime defaults.

@@ -151,5 +151,17 @@ int main()
     check(selective_copy_shadow(p,true)==
           (payload_bit(ProtectedPayload::Colors)|payload_bit(ProtectedPayload::GridMask)));
   }
+  {
+    std::array<uint64_t,protected_payload_count> a{1,2,3,4,5,6,7,8};
+    auto b=a;
+    b[size_t(ProtectedPayload::GridMask)]=9;
+    b[size_t(ProtectedPayload::Colors)]=0;
+    b[size_t(ProtectedPayload::FaceSets)]=1;
+    const auto delta=observed_payload_delta(a,b);
+    check(delta.changed==payload_bit(ProtectedPayload::GridMask));
+    check(delta.unknown==(payload_bit(ProtectedPayload::Colors)|payload_bit(ProtectedPayload::FaceSets)));
+    check(observed_payload_delta(a,a).changed==0);
+    check(selective_copy_shadow(EvaluatedPayloadProof{},false)==all_protected_payloads);
+  }
   std::puts("AUDIT12_LOCAL_PUBLICATION_RECEIPT_PASS");
 }

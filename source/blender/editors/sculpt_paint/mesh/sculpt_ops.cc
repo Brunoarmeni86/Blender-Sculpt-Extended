@@ -63,6 +63,7 @@
 #include "BKE_mesh_mirror.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_local_publication_receipt.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_sculpt_facesets_dense_probe_v06d.hh"
@@ -2078,9 +2079,30 @@ static wmOperatorStatus sculpt_multires_layer_commit_exec(bContext *C, wmOperato
                                  ss_before->subdiv_ccg->dirty.masks;
   const bool had_pending_hidden = ss_before && ss_before->subdiv_ccg &&
                                   ss_before->subdiv_ccg->dirty.hidden;
+  /* UNIFY03: shared receipt-domain observations, not a publication
+   * receipt. A native write attempt must not be interpreted as a committed
+   * and consumed master revision. */
+  using bke::multires_journal::protected_payload_count;
+  std::array<uint64_t,protected_payload_count> observed_before{};
+  const bool receipt_probe=bke::multires_owner::master_generation_probe_enabled();
+  const Mesh *receipt_mesh=receipt_probe?id_cast<Mesh *>(ob->data):nullptr;
+  if (receipt_mesh) observed_before=receipt_mesh->runtime->multires_master_writes.observed_tokens();
   bool local_surface_preserved = false;
   if (!sculpt_multires_layer_commit(*ob, *op, &local_surface_preserved)) {
     return OPERATOR_CANCELLED;
+  }
+
+  if (receipt_mesh) {
+    using namespace bke::multires_journal;
+    const Mesh *now=id_cast<Mesh *>(ob->data);
+    const auto delta=observed_payload_delta(observed_before,
+        now==receipt_mesh?now->runtime->multires_master_writes.observed_tokens():
+                          std::array<uint64_t,protected_payload_count>{});
+    /* No complete writer/input coverage or consumption witness here. */
+    const uint32_t copy_shadow=selective_copy_shadow(EvaluatedPayloadProof{},false);
+    std::printf("[STABLE01_UNIFY03_RECEIPT] changed=%u unknown=%u copy_shadow=%u "
+                "receipt_issued=0 authority=0\n",unsigned(delta.changed),
+                unsigned(delta.unknown),unsigned(copy_shadow));
   }
 
   /* COMMIT_KEEP_CCG_V1: explicit Commit can be metadata-only after a certified
