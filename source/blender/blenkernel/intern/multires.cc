@@ -3752,7 +3752,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               [&](int i, uint64_t src) { copy_v3_v3(page[i], staged[int64_t(src)]); });
           directory[g].disps = page;
         }
-        MultiresModifierData candidate_mmd = mmd;
+        /* DNA disables owning copies. This temporary borrows the original
+         * immutable descriptor fields and owns no modifier resources.
+         * Replace only its layer-list links; the detached evaluator dies
+         * before stack and directory storage. Never call modifier free. */
+        MultiresModifierData candidate_mmd = dna::shallow_copy(mmd);
         Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
         int k = 0, active_count = 0;
         for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
@@ -8673,7 +8677,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           repair_entries.push_back({g, i, proposed, old});
         }
         if (!protected_count || repair_entries.empty()) return false;
-        MultiresModifierData candidate_mmd = *mmd;
+        /* Same non-owning DNA descriptor contract as S02's preview. */
+        MultiresModifierData candidate_mmd = dna::shallow_copy(*mmd);
         Array<MultiresSculptLayer> stack(mmd->sculpt_layers.count());
         int k = 0, active_count = 0;
         for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {

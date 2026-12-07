@@ -41,6 +41,16 @@ class LayerPublishContract(unittest.TestCase):
         self.assertLess(self.stage.index("STABLE01_S02_PREPUBLICATION"),
                         self.stage.index("before_layer_payload_write"))
 
+    def test_detached_modifier_uses_explicit_dna_borrow(self):
+        for expression in ("mmd", "*mmd"):
+            self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +
+                          expression + ");", self.source)
+            self.assertNotIn("MultiresModifierData candidate_mmd = " + expression + ";",
+                             self.source)
+        self.assertEqual(self.source.count("candidate_mmd.sculpt_layers.first = &stack.first();"), 2)
+        self.assertEqual(self.source.count("candidate_mmd.sculpt_layers.last = &stack.last();"), 2)
+        self.assertNotIn("BKE_modifier_free(&candidate_mmd.modifier", self.source)
+
     def test_narrow_scope_and_no_production_admission(self):
         start = self.source.index("const bool perf02_scope =")
         end = self.source.index("if (layer_route ==", start)

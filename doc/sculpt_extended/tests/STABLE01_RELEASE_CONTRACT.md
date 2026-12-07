@@ -386,3 +386,14 @@ and both GLOBAL/REJECT repair evidence when requested. Missing or malformed
 records do not count as complete. Evidence completeness is not numerical
 acceptance, and standalone CI does not compile native Blender translation
 units. Freeze after this prebuild review; retain logs even for exit 2.
+
+### RC0 probe native build correction
+Original archive T12_Build_20261207_222643_347, pinned dad31c6218b4:
+CMake configure passed; native INSTALL failed exit 1. MSVC C2280 at
+multires.cc:3755: deleted MultiresModifierData copy constructor. DNA's
+explicit dna::shallow_copy is the intended non-owning descriptor copy API.
+Correct both S02 preview and S03 repair sites (second site proactively).
+No ownership transfer, no modifier-free call, candidate list uses private
+stack nodes and evaluator lifetime remains nested inside borrowed storage.
+Add source contract regression check. Native compile is still required;
+standalone CI does not establish native translation-unit validity.
