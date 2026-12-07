@@ -22,3 +22,17 @@ before the signed sample-index ceiling, especially 4 loops per quad.
 Audit callers before widening or imposing additional limits. Native compile,
 large-scale draw/PBVH, old project reopen and memory measurements remain
 required. Do not equate 64-bit VBO tracking with actual VRAM residency.
+
+## E2 — reporting counters
+
+The identified caller `stats_mesheval` already accumulates into uint64_t SceneStats,
+but used int locals and int poly_to_tri_count. Widen BKE_subdiv_ccg_topology_counters
+outputs and the stats locals/triangle identity to int64_t; the shared arithmetic
+helper refuses invalid CCG layouts and computes logical counts without allocating.
+For S300 at side 129 the counts are 300003948 vertices, 295370752 quads,
+1181483008 loops and 590741504 triangles (duplicated grid representation).
+The test also covers an admitted sample extent near INT_MAX whose edges, loops
+and triangles exceed INT_MAX. No extra sample-index limit or DNA change.
+Repository search did not establish an exhaustive caller list on this branch;
+the native compile must verify the API migration. GPU per-node draw/index counts
+remain a separate issue. The test validates arithmetic only, not native capacity.

@@ -6,6 +6,7 @@
 #include <limits>
 
 using blender::bke::subdiv_ccg_s300::checked_layout;
+using blender::bke::subdiv_ccg_s300::topology_counts;
 
 int main()
 {
@@ -34,5 +35,23 @@ int main()
     assert(checked_layout(resolution, boundary).valid);
     assert(!checked_layout(resolution, boundary + 1).valid);
   }
+  constexpr auto ordinary = topology_counts(4, 3);
+  static_assert(ordinary.vertices == 36 && ordinary.edges == 48 &&
+                ordinary.faces == 16 && ordinary.loops == 64);
+  constexpr auto s300 = topology_counts(18028, 129);
+  static_assert(s300.vertices == 300003948);
+  static_assert(s300.faces == 295370752);
+  static_assert(s300.loops == 1181483008);
+  static_assert(s300.loops - 2 * s300.faces == 590741504);
+  /* A representable CCG whose edge and loop counts overflow signed int. */
+  constexpr auto large = topology_counts(max / (129 * 129), 129);
+  static_assert(large.vertices <= max && large.edges > max && large.loops > max);
+  static_assert(large.loops - 2 * large.faces > max);
+  static_assert(large.edges == int64_t(max / (129 * 129)) * 2 * 129 * 128);
+  static_assert(topology_counts(0, 129).loops == 0);
+  static_assert(topology_counts(-1, 129).vertices == 0);
+  static_assert(topology_counts(max, 129).vertices == 0);
+  static_assert(topology_counts(1, max).vertices == 0);
+  static_assert(topology_counts(1, 4).vertices == 0);
   std::puts("SUBDIV_CCG_LAYOUT_S300_PASS");
 }

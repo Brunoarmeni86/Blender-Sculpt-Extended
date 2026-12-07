@@ -2865,19 +2865,17 @@ void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
 }
 
 void BKE_subdiv_ccg_topology_counters(const SubdivCCG &subdiv_ccg,
-                                      int &r_num_vertices,
-                                      int &r_num_edges,
-                                      int &r_num_faces,
-                                      int &r_num_loops)
+                                      int64_t &r_num_vertices,
+                                      int64_t &r_num_edges,
+                                      int64_t &r_num_faces,
+                                      int64_t &r_num_loops)
 {
-  const int num_grids = subdiv_ccg.grids_num;
-  const int grid_size = subdiv_ccg.grid_size;
-  const int grid_area = grid_size * grid_size;
-  const int num_edges_per_grid = 2 * (grid_size * (grid_size - 1));
-  r_num_vertices = num_grids * grid_area;
-  r_num_edges = num_grids * num_edges_per_grid;
-  r_num_faces = num_grids * (grid_size - 1) * (grid_size - 1);
-  r_num_loops = r_num_faces * 4;
+  const auto counts = bke::subdiv_ccg_s300::topology_counts(subdiv_ccg.grids_num,
+                                                            subdiv_ccg.grid_size);
+  r_num_vertices = counts.vertices;
+  r_num_edges = counts.edges;
+  r_num_faces = counts.faces;
+  r_num_loops = counts.loops;
 }
 
 /** \} */

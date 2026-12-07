@@ -36,4 +36,28 @@ inline constexpr Layout checked_layout(const int resolution, const int64_t corne
   return {true, int(side), int(area), corners * area};
 }
 
+/* Reporting counts are not allocation sizes. The accepted signed sample
+ * domain can still describe more than INT_MAX edges or face corners. */
+struct TopologyCounts {
+  int64_t vertices = 0;
+  int64_t edges = 0;
+  int64_t faces = 0;
+  int64_t loops = 0;
+};
+
+inline constexpr TopologyCounts topology_counts(const int grids, const int side)
+{
+  const int64_t resolution = int64_t(side) * 2 - 1;
+  if (resolution < 3 || resolution > std::numeric_limits<int>::max()) {
+    return {};
+  }
+  const Layout layout = checked_layout(int(resolution), grids);
+  if (!layout.valid || layout.side != side) {
+    return {};
+  }
+  const int64_t cells = int64_t(side) - 1;
+  const int64_t faces = int64_t(grids) * cells * cells;
+  return {layout.samples, int64_t(grids) * 2 * side * cells, faces, faces * 4};
+}
+
 }  // namespace blender::bke::subdiv_ccg_s300

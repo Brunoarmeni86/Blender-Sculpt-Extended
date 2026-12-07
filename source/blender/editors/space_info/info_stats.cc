@@ -103,7 +103,7 @@ static bool stats_mesheval(const Mesh *mesh_eval, bool is_selected, SceneStats *
     return false;
   }
 
-  int totvert, totedge, totface, totloop;
+  int64_t totvert, totedge, totface, totloop;
 
   /* Get multires stats. */
   if (const std::unique_ptr<SubdivCCG> &subdiv_ccg = mesh_eval->runtime->subdiv_ccg) {
@@ -141,7 +141,10 @@ static bool stats_mesheval(const Mesh *mesh_eval, bool is_selected, SceneStats *
   stats->totedge += totedge;
   stats->totface += totface;
 
-  const int tottri = poly_to_tri_count(totface, totloop);
+  /* Same polygon-to-triangle identity as poly_to_tri_count(), but keep
+   * the intermediate and result wide for logical CCG statistics. */
+  BLI_assert(!totface || totloop > 2 * totface);
+  const int64_t tottri = totloop - 2 * totface;
   stats->tottri += tottri;
 
   if (is_selected) {

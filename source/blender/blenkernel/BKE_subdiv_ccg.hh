@@ -488,12 +488,12 @@ void BKE_subdiv_ccg_stitch_update_normals_reuse(SubdivCCG &subdiv_ccg,
                                                 double &r_normals_ms,
     bool update_masks = true);
 
-/** Get geometry counters at the current subdivision level. */
+/** Get full-width logical geometry counters at the current subdivision level. */
 void BKE_subdiv_ccg_topology_counters(const SubdivCCG &subdiv_ccg,
-                                      int &r_num_vertices,
-                                      int &r_num_edges,
-                                      int &r_num_faces,
-                                      int &r_num_loops);
+                                      int64_t &r_num_vertices,
+                                      int64_t &r_num_edges,
+                                      int64_t &r_num_faces,
+                                      int64_t &r_num_loops);
 
 using SubdivCCGNeighborCoords = Vector<SubdivCCGCoord, 256>;
 struct SubdivCCGNeighbors {
