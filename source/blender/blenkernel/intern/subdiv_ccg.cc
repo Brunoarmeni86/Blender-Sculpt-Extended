@@ -2342,6 +2342,48 @@ static void subdiv_ccg_normals_two_rows_s06(SubdivCCG &ccg,
   }
 }
 
+/* XP02-N2a: pure per-sample reconstruction of RAW grid normals.
+ * Call before any stitching in this face. This is not a reconstruction
+ * of final seam normals, nor of normals from the limit-surface evaluator.
+ * The input span is read-only and the accumulation order matches the
+ * existing full-grid and S06 two-row routes. */
+static float3 xperf_raw_grid_normal(const Span<float3> p,
+                                    const int side,
+                                    const int x,
+                                    const int y)
+{
+  float3 acc(0.0f);
+  int count = 0;
+  const int width = side - 1;
+  const auto add_quad = [&](const int qx, const int qy) {
+    float3 q;
+    normal_quad_v3(q,
+                   p[CCG_grid_xy_to_index(side, qx, qy + 1)],
+                   p[CCG_grid_xy_to_index(side, qx + 1, qy + 1)],
+                   p[CCG_grid_xy_to_index(side, qx + 1, qy)],
+                   p[CCG_grid_xy_to_index(side, qx, qy)]);
+    add_v3_v3(acc, q);
+    ++count;
+  };
+  if (x < width && y < width) {
+    add_quad(x, y);
+  }
+  if (x >= 1) {
+    if (y < width) {
+      add_quad(x - 1, y);
+    }
+    if (y >= 1) {
+      add_quad(x - 1, y - 1);
+    }
+  }
+  if (y >= 1 && x < width) {
+    add_quad(x, y - 1);
+  }
+  float3 result;
+  mul_v3_v3fl(result, acc, 1.0f / count);
+  return result;
+}
+
 /* Recalculate normals which corresponds to non-boundaries elements of grids. */
 static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
                                                   const IndexMask &face_mask,
@@ -2389,6 +2431,15 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
                                static_cast<long long>(selected_faces),
                                static_cast<long long>(estimated_grids), grain, threads);
   }
+  static const bool xperf_verify = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_RAW_NORMAL_VERIFY");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  std::atomic<uint64_t> xperf_seen{0}, xperf_checked{0}, xperf_mismatch{0},
+      xperf_nonfinite{0};
+  /* Bound diagnostic cost: at most 64 grids, 9 distinct points per grid.
+   * Task scheduling can change the selected grids; report sampled parity,
+   * never whole-grid coverage. No candidate values are published. */
   face_mask.foreach_segment(
       [&](const IndexMaskSegment segment) {
         MutableSpan<float3> face_normals = face_normals_tls.local();
@@ -2402,11 +2453,60 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
               subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid_index);
               subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
             }
+            if (xperf_verify && subdiv_ccg.grid_size >= 2 &&
+                xperf_seen.fetch_add(1, std::memory_order_relaxed) < 64)
+            {
+              const int side = subdiv_ccg.grid_size;
+              const Span<float3> p = subdiv_ccg.positions.as_span().slice(
+                  grid_range(subdiv_ccg.grid_area, grid_index));
+              const Span<float3> n = subdiv_ccg.normals.as_span().slice(
+                  grid_range(subdiv_ccg.grid_area, grid_index));
+              const int coords[3] = {0, side / 2, side - 1};
+              uint64_t checked = 0, mismatch = 0, nonfinite = 0;
+              for (int iy = 0; iy < 3; ++iy) {
+                if (iy > 0 && coords[iy] == coords[iy - 1]) {
+                  continue;
+                }
+                for (int ix = 0; ix < 3; ++ix) {
+                  if (ix > 0 && coords[ix] == coords[ix - 1]) {
+                    continue;
+                  }
+                  const int x = coords[ix], y = coords[iy];
+                  const float3 candidate = xperf_raw_grid_normal(p, side, x, y);
+                  const float3 &reference = n[CCG_grid_xy_to_index(side, x, y)];
+                  bool equal = true, finite = true;
+                  for (int axis = 0; axis < 3; ++axis) {
+                    const float a = candidate[axis], b = reference[axis];
+                    finite &= std::isfinite(a) && std::isfinite(b);
+                    equal &= std::memcmp(&a, &b, sizeof(float)) == 0;
+                  }
+                  ++checked;
+                  mismatch += !equal;
+                  nonfinite += !finite;
+                }
+              }
+              xperf_checked.fetch_add(checked, std::memory_order_relaxed);
+              xperf_mismatch.fetch_add(mismatch, std::memory_order_relaxed);
+              xperf_nonfinite.fetch_add(nonfinite, std::memory_order_relaxed);
+            }
           }
           subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face, writes, update_masks);
         }
       },
       exec_mode::grain_size(grain));
+  if (xperf_verify) {
+    const uint64_t checked = xperf_checked.load(std::memory_order_relaxed);
+    const uint64_t mismatch = xperf_mismatch.load(std::memory_order_relaxed);
+    const uint64_t nonfinite = xperf_nonfinite.load(std::memory_order_relaxed);
+    std::printf("[XPERF_RAW_NORMAL_VERIFY] result=%s route=%s grids_seen=%llu "
+                "checked=%llu mismatch=%llu nonfinite=%llu authority=0\n",
+                mismatch ? "MISMATCH" : (!checked || nonfinite) ? "INCONCLUSIVE" : "MATCH_SAMPLED",
+                two_rows ? "S06_ROWS" : "FULL_SCRATCH",
+                static_cast<unsigned long long>(xperf_seen.load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(checked),
+                static_cast<unsigned long long>(mismatch),
+                static_cast<unsigned long long>(nonfinite));
+  }
 }
 
 #endif
