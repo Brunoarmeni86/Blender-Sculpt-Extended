@@ -20,6 +20,19 @@ int main()
     assert(!protected_repair_slot_valid(zero, zero, zero, Point{-0.0f,0,0}, true));
   }
   {
+    using R = ResidualProgress;
+    const Point one{1,0,0}, two{2,0,0}, minus_one{-1,0,0};
+    assert(residual_progress(zero,two,one,true) == R::Improved);
+    assert(residual_progress(zero,one,zero,true) == R::Improved);
+    assert(residual_progress(zero,one,one,true) == R::Same);
+    assert(residual_progress(zero,one,minus_one,true) == R::Rejected);
+    assert(residual_progress(zero,one,two,true) == R::Rejected);
+    assert(residual_progress(zero,two,one,false) == R::Rejected);
+    assert(residual_progress(zero,zero,Point{-0.0f,0,0},true) == R::Rejected);
+    assert(residual_progress(zero,Point{-0.0f,0,0},zero,true) == R::Improved);
+    assert(residual_progress(zero,one,Point{NAN,0,0},true) == R::Rejected);
+  }
+  {
     using T = ProtectionTransition;
     assert(protection_transition(false, false, false, true) == T::Unchanged);
     assert(protection_transition(true, true, false, true) == T::BeforePublication);

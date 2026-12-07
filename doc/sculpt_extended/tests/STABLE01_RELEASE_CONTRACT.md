@@ -347,3 +347,18 @@ A/B, never combine S02b with it silently. Compare whole-surface reconstruction
 again. Local tangent is still only an approximation to rounded native stack
 and seam coupling; no publish authority or default changes. Actual native
 improvement remains unmeasured. S03a remains an independent scratch candidate.
+
+### AUDIT-S02e bounded iterative native residual correction
+S02d CI passed. Add a separate private-page A/B initialized from the original
+stage, not from either earlier corrected variant. Up to three iterations,
+128 selected strict-interior slots, only unprotected valid masks. Invert
+actual independent reconstruction residual, add to current private payload,
+rebuild with existing independent evaluator. Accept a trial only if at
+least one slot strictly improves and every other slot is bit-identical;
+per-slot improvement prioritizes exact bits, otherwise strictly lower squared
+error. Exact slots cannot regress, equal-distance changed encodings refused,
+nonfinite refused. Roll back entire trial on any regression or exception.
+Explicit extra retained full positions array within nominal 64 MiB numeric
+budget. No tolerance for release acceptance, no persistent stores, no timing
+lane or default change. Limitations: a single rejected member rolls back a
+batch, rounded no-op stalls, no seam correction or exhaustive search.

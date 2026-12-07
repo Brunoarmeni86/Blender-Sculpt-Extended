@@ -93,6 +93,24 @@ bool protected_repair_slot_valid(const Value &old, const Value &live,
   return finite_exact(baseline, repaired);
 }
 
+/* S02e: iteration acceptance is per slot, not a net aggregate score.
+ * Exact bits outrank distance; an equal-distance different float encoding
+ * is not a strict improvement. Excluded slots must remain bit-identical. */
+enum class ResidualProgress : uint8_t { Same, Improved, Rejected };
+template<typename Value>
+ResidualProgress residual_progress(const Value &target, const Value &before,
+                                   const Value &after, bool selected)
+{
+  Metrics a, b;
+  a.add(target,before);
+  b.add(target,after);
+  if (!a.comparable() || !b.comparable()) return ResidualProgress::Rejected;
+  if (finite_exact(before,after)) return ResidualProgress::Same;
+  if (!selected || !a.bit_changed) return ResidualProgress::Rejected;
+  if (!b.bit_changed || b.squared_sum < a.squared_sum) return ResidualProgress::Improved;
+  return ResidualProgress::Rejected;
+}
+
 /* B3: three exact comparisons of the same protected slot. A transition
  * describes observed state, not permission to preserve or write a payload. */
 enum class ProtectionTransition : uint8_t {

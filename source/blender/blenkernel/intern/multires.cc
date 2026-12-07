@@ -3911,6 +3911,136 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         if (anchored && !measure_candidate(2)) {
           std::printf("[STABLE01_S02_ANCHORED] result=INCONCLUSIVE authority=0\n");
         }
+        /* S02e: independent fourth A/B. Hold one previous positions array
+         * across a fresh rebuild, so account for an additional full array.
+         * Numeric estimate only; topology and allocator overhead are separate. */
+        constexpr uint64_t iterative_budget = 64ULL * 1024 * 1024;
+        const uint64_t old_bytes = uint64_t(n) * sizeof(float3);
+        if (!residual_count || old_bytes >= iterative_budget ||
+            !bke::multires_reconstruction_audit::rebuild_payload_fits(
+                uint64_t(n), uint64_t(full_sample_count), sizeof(float3),
+                iterative_budget - old_bytes))
+        {
+          std::printf("[STABLE01_S02_ITERATION] result=SKIP_SCOPE authority=0\n");
+          return true;
+        }
+        for (const int dirty_i : grids.index_range()) {
+          const int g = grids[dirty_i];
+          bke::multires_layers::exact_stage_slice_store(
+              area, offset(dirty_i), compact_staging,
+              [&](int i) { return selected(g,i); },
+              [&](int i, uint64_t src) {
+                copy_v3_v3(pages[dirty_i][i], staged[int64_t(src)]);
+              });
+        }
+        auto initial_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
+        if (!initial_view || initial_view->positions.size() != n) {
+          std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE authority=0\n");
+          return true;
+        }
+        Array<float3> previous_positions = std::move(initial_view->positions);
+        initial_view.reset();
+        using bke::multires_reconstruction_audit::finite_exact;
+        using bke::multires_reconstruction_audit::residual_progress;
+        using bke::multires_reconstruction_audit::ResidualProgress;
+        struct IterationChange {
+          int64_t slot;
+          int dirty_i, sample;
+          float3 old, next;
+        };
+        for (int iteration = 0; iteration < 3; ++iteration) {
+          std::array<IterationChange,128> proposals{};
+          size_t proposal_count = 0;
+          for (size_t j = 0; j < residual_count; ++j) {
+            const auto r = residual_slots[j];
+            const int g = grids[r.dirty_i], i = r.sample;
+            const int64_t slot = int64_t(g)*area+i;
+            const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+            const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+            const float3 &target = ccg.positions[slot], &reconstructed = previous_positions[slot];
+            if (hidden || !std::isfinite(mask) || mask < 0.0f || mask >= 1.0f ||
+                finite_exact(target,reconstructed)) continue;
+            const float3 value(pages[r.dirty_i][i]);
+            const std::array<double,3> residual{double(target.x)-reconstructed.x,
+                                               double(target.y)-reconstructed.y,
+                                               double(target.z)-reconstructed.z};
+            const GridCoord coord{g, float(i%side)*inv_side, float(i/side)*inv_side};
+            float3 P;
+            float3x3 tangent;
+            multires_reshape_evaluate_base_mesh_limit_at_grid(&context,&coord,P,tangent);
+            const auto to_double = [](const float3 &v) {
+              return std::array<double,3>{v.x,v.y,v.z};
+            };
+            std::array<float,3> next{};
+            if (!bke::multires_layers::anchored_displacement_candidate(
+                    {value.x,value.y,value.z}, residual, to_double(tangent.x_axis()),
+                    to_double(tangent.y_axis()), to_double(tangent.z_axis()),
+                    layer.strength, next)) continue;
+            const float3 proposed(next[0],next[1],next[2]);
+            if (finite_exact(value,proposed)) continue;
+            proposals[proposal_count++] = {slot,r.dirty_i,i,value,proposed};
+          }
+          if (!proposal_count) {
+            std::printf("[STABLE01_S02_ITERATION] result=STALLED step=%d authority=0\n", iteration);
+            break;
+          }
+          std::sort(proposals.begin(), proposals.begin()+proposal_count,
+                    [](const IterationChange &a,const IterationChange &b) { return a.slot < b.slot; });
+          bool duplicate = false;
+          for (size_t j = 1; j < proposal_count; ++j) {
+            duplicate |= proposals[j-1].slot == proposals[j].slot;
+          }
+          if (duplicate) {
+            std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE reason=duplicate authority=0\n");
+            break;
+          }
+          bool accepted = false;
+          BLI_SCOPED_DEFER([&]() {
+            if (!accepted) {
+              for (size_t j = 0; j < proposal_count; ++j) {
+                const auto &p = proposals[j];
+                copy_v3_v3(pages[p.dirty_i][p.sample],p.old);
+              }
+            }
+          });
+          for (size_t j = 0; j < proposal_count; ++j) {
+            const auto &p = proposals[j];
+            copy_v3_v3(pages[p.dirty_i][p.sample],p.next);
+          }
+          auto next_view = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+          if (!next_view || next_view->positions.size() != n) {
+            std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE step=%d authority=0\n",iteration);
+            break;
+          }
+          size_t cursor = 0;
+          uint64_t improved = 0, rejected = 0;
+          Metrics before_error, after_error;
+          for (int64_t slot = 0; slot < n; ++slot) {
+            const bool changed_slot = cursor < proposal_count && proposals[cursor].slot == slot;
+            cursor += changed_slot;
+            const float3 &target = ccg.positions[slot];
+            const float3 &prev = previous_positions[slot];
+            const float3 &next = next_view->positions[slot];
+            before_error.add(target,prev);
+            after_error.add(target,next);
+            const auto progress = residual_progress(target,prev,next,changed_slot);
+            improved += progress == ResidualProgress::Improved;
+            rejected += progress == ResidualProgress::Rejected;
+          }
+          accepted = cursor == proposal_count && improved > 0 && !rejected &&
+                     before_error.comparable() && after_error.comparable();
+          std::printf("[STABLE01_S02_ITERATION] result=%s step=%d proposals=%llu improved=%llu "
+                      "rejected=%llu before_changed=%llu after_changed=%llu master_stores=0 authority=0\n",
+                      accepted ? "ACCEPTED_PRIVATE" : "ROLLED_BACK", iteration,
+                      static_cast<unsigned long long>(proposal_count),
+                      static_cast<unsigned long long>(improved),
+                      static_cast<unsigned long long>(rejected),
+                      static_cast<unsigned long long>(before_error.bit_changed),
+                      static_cast<unsigned long long>(after_error.bit_changed));
+          if (!accepted) break;
+          previous_positions = std::move(next_view->positions);
+          if (!after_error.bit_changed) break;
+        }
         return true;
       };
       bool observed = false;
