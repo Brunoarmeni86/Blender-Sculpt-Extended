@@ -273,9 +273,12 @@ def check_regional_publication_coverage(layers, rna):
     require_order(refresh, "const IndexMask face_mask", "BKE_subdiv_ccg_region_grid_footprint(",
                   "for (const int grid : payload_grids)", "if (!write_grids.contains(grid))",
                   "const IndexMask changed_nodes", "if (changed_nodes.is_empty())",
+                  "const bool sparse_coverage", "Set<int> covered_sparse",
                   "BitVector<> covered_grids", "if (write_grids.contains(grid))",
+                  "if (sparse_coverage)", "if (!covered_sparse.add(grid))",
                   "if (covered_grids[grid])", "if (!valid_nodes)",
-                  "for (const int grid : write_grids)", "if (!covered_grids[grid])",
+                  "for (const int grid : write_grids)",
+                  "if (sparse_coverage ? !covered_sparse.contains(grid) : !covered_grids[grid])",
                   "weight_direct_delta(", "BKE_subdiv_ccg_evaluate_faces_existing(")
 
 
