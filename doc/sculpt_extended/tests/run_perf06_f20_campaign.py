@@ -92,7 +92,10 @@ def matrix(suite):
 def refresh_sequence(events, protected, expected=None):
     # Only the single observed pre-fixture setup event may be excluded.
     normalized = events[1:] if protected and events[:1] == ["NO_PENDING"] else events[:]
-    valid = len(normalized) == 3 and all(x in ("GEOMETRY", "DEFERRED") for x in normalized)
+    # Native sculpt_ops.cc emits SYNC_ONLY when KEEP_CCG is admitted but
+    # DEFER_SYNC is disabled. Observe it in mixed controls; fixed 00/11
+    # still require their exact expected sequence.
+    valid = len(normalized) == 3 and all(x in ("GEOMETRY", "DEFERRED", "SYNC_ONLY") for x in normalized)
     return dict(raw=events, commits=normalized, expected=expected,
                 observed=valid and (expected is None or normalized == [expected] * 3),
                 mixed_request=expected is None)
@@ -276,6 +279,9 @@ def self_test():
     assert not refresh_sequence(["NO_PENDING", "DEFERRED", "DEFERRED", "DEFERRED"], False, "DEFERRED")["observed"]
     assert not refresh_sequence(["DEFERRED", "NO_PENDING", "DEFERRED"], True, "DEFERRED")["observed"]
     assert refresh_sequence(["GEOMETRY", "DEFERRED", "GEOMETRY"], False)["observed"]
+    assert refresh_sequence(["NO_PENDING", "SYNC_ONLY", "SYNC_ONLY", "SYNC_ONLY"], True)["observed"]
+    assert not refresh_sequence(["SYNC_ONLY"] * 3, False, "GEOMETRY")["observed"]
+    assert not refresh_sequence(["SYNC_ONLY"] * 3, False, "DEFERRED")["observed"]
     assert not refresh_sequence(["GEOMETRY", "DEFERRED", "GEOMETRY"], False, "GEOMETRY")["observed"]
     checks=[o for n,o in matrix("f21") if not n.startswith("verified_scale")]
     assert len(checks)==8 and sum("--keep-implicit-zero" in o for o in checks)==4

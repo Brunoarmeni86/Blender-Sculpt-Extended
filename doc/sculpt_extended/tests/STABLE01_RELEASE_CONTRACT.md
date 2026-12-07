@@ -126,3 +126,10 @@ actual flag records must match; failed strokes and partial timings
 are not accepted. --suite stable01-all combines the 12 cells and F22's
 14 experimental cells in one campaign without changing runtime defaults.
 No historical binary or clean-end-to-end UI FPS measurement yet.
+
+### A5 prebuild refresh comparator correction
+Native sculpt_ops.cc emits SYNC_ONLY when KEEP_CCG is admitted and DEFER_SYNC
+is off. Mixed controls must record that legal route rather than classify it
+as missing execution. Fixed 00/11 controls retain exact expected sequences;
+NO_PENDING can only be removed at the known protected setup boundary.
+This is observation only, not a proof of numerical or lifecycle acceptance.
