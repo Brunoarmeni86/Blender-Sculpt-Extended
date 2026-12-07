@@ -23,7 +23,8 @@ def check(ccg, rna, layers):
     assert re.search(r"if \(update_masks && !subdiv_ccg.masks.is_empty\(\)\) \{\s*subdiv_ccg.masks\[destination\] =", body(ccg, "element_accumulator_copy"))
     edges = {"subdiv_ccg_recalc_inner_grid_normals": [["subdiv_ccg_average_inner_face_grids",1]],"BKE_subdiv_ccg_update_normals": [["subdiv_ccg_recalc_inner_grid_normals",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"subdiv_ccg_average_inner_face_grids": [["average_grid_element",1],["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_boundary": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_corners": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_boundaries": [["subdiv_ccg_average_grids_boundary",1]],"subdiv_ccg_average_corners": [["subdiv_ccg_average_grids_corners",1]],"subdiv_ccg_average_faces_boundaries_and_corners": [["subdiv_ccg_average_boundaries",1],["subdiv_ccg_average_corners",1]],"BKE_subdiv_ccg_average_stitch_faces": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"shape_key_ccg_stitch_update_normals": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_boundaries",2],["subdiv_ccg_average_corners",2],["subdiv_ccg_recalc_inner_grid_normals",1]],"BKE_subdiv_ccg_stitch_update_normals_reuse": [["shape_key_ccg_stitch_update_normals",1]]}
     edges["BKE_subdiv_ccg_evaluate_faces_existing"] = [
-        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_regular_grid", 1],
+        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_tiled_batch_s04", 1],
+        ["subdiv_ccg_eval_regular_grid", 1],
         ["subdiv_ccg_eval_special_grid", 1], ["shape_key_ccg_stitch_update_normals", 1],
         ["BKE_subdiv_ccg_average_stitch_faces", 1], ["BKE_subdiv_ccg_update_normals", 1]]
     edges["BKE_subdiv_ccg_evaluate_existing"] = [
@@ -49,8 +50,10 @@ def check(ccg, rna, layers):
         ("subdiv_ccg_evaluate_existing_impl", "subdiv_ccg_eval_full_batch_v01"): r"update_masks,\s*limit_build",
         ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_displaced_faces_batch"): r"update_masks,\s*limit_build",
         ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_tiled_batch_s04"): r"update_masks,\s*limit_build",
-        ("subdiv_ccg_eval_displaced_faces_batch", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*-1,\s*limit_build",
-        ("subdiv_ccg_eval_tiled_batch_s04", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*int\(start\),\s*limit_build",
+        ("subdiv_ccg_eval_displaced_faces_batch", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*-1,\s*limit_build,\s*derivative_repairs",
+        ("subdiv_ccg_eval_tiled_batch_s04", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*int\(start\),\s*limit_build,\s*derivative_repairs",
+        ("BKE_subdiv_ccg_evaluate_faces_existing", "subdiv_ccg_eval_tiled_batch_s04"): r"update_masks,\s*nullptr,\s*&face_mask,\s*native_derivatives,\s*repair_count",
+        ("BKE_subdiv_ccg_evaluate_faces_existing", "subdiv_ccg_eval_displaced_faces_batch"): r"update_masks,\s*nullptr,\s*repair_count",
     }
     for caller, targets in edges.items():
         text = body(ccg, caller)
@@ -370,10 +373,16 @@ class Contract(unittest.TestCase):
             self.ccg.replace("subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, update_masks);",
                              "subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, true);"),
             self.ccg.replace("if (update_masks) {", "if (true) {"),
-            self.ccg.replace("update_masks, int(start), limit_build", "true, int(start), limit_build"),
+            self.ccg.replace("update_masks,\n                                       int(start), limit_build, derivative_repairs",
+                             "true,\n                                       int(start), limit_build, derivative_repairs"),
+            self.ccg.replace("mask_evaluator, update_masks, nullptr,\n                                      &face_mask, native_derivatives, repair_count",
+                             "mask_evaluator, true, nullptr,\n                                      &face_mask, native_derivatives, repair_count"),
+            self.ccg.replace("native_derivatives, update_masks,\n                nullptr, repair_count",
+                             "native_derivatives, true,\n                nullptr, repair_count"),
             self.ccg.replace("update_masks, nullptr);", "true, nullptr);"),
             self.ccg.replace("update_masks,\n                                 -1, limit_build", "true,\n                                 -1, limit_build"),
         ]:
+            self.assertNotEqual(text, self.ccg, "Negative mutation must change the source")
             with self.assertRaises(AssertionError):
                 check(text, self.rna, self.layers)
 
