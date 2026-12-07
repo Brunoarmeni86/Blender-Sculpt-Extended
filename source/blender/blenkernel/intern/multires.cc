@@ -3779,6 +3779,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         std::array<ResidualSlot, 128> residual_slots{};
         size_t residual_count = 0;
         uint64_t residual_eligible = 0;
+        std::vector<uint64_t> seam_targets;
         const auto measure_candidate = [&](int variant) -> bool {
         auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!candidate_view || candidate_view->positions.size() != n) return false;
@@ -3803,6 +3804,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             const bool edge = x == 0 || y == 0 || x == side - 1 || y == side - 1;
             boundary += edge;
             interior += !edge;
+            if (variant == 0 && edge && seam_targets.size() < 128) {
+              seam_targets.push_back(uint64_t(slot));
+            }
           }
           edited += old_live.bit_changed != 0;
           if (old_live.bit_changed == 0) unchanged.add(old, next);
@@ -3831,6 +3835,83 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(target.nonfinite),
                     static_cast<unsigned long long>(invalid_masks));
         if (variant == 0 && finite) {
+          /* S02c.1: reuse the native six-stage seam index and PERF06
+           * closure. Raw displacement may read other grids on a coarse
+           * face, so expand its entire perimeter conservatively before
+           * forward closure. This is a read/write-scope census, not a
+           * solver and not an independent proof of writer coverage. */
+          using namespace bke::multires_canonical_seam;
+          std::vector<Slot> raw;
+          std::unordered_set<Slot> affected;
+          uint64_t excluded = 0, protected_outputs = 0, available = 0;
+          const auto seam_scope = [&]() -> bool {
+            if (seam_targets.empty()) return boundary == 0;
+            const auto lookup = [&](int stage, Slot id, Group &group) {
+              Vector<uint64_t> members;
+              bool pair = false;
+              if (!BKE_subdiv_ccg_canonical_seam_group_perf06(ccg,stage,id,members,pair)) return false;
+              group.kind = pair ? Kind::Pair : Kind::Accumulate;
+              group.slots.assign(members.begin(),members.end());
+              return true;
+            };
+            Plan plan{uint64_t(n)};
+            for (Slot slot : seam_targets) {
+              if (!plan.target(slot)) return false;
+            }
+            for (int stage = 5; stage >= 0; --stage) {
+              if (!plan.reverse_stage_local(stage,lookup)) return false;
+            }
+            if (!plan.raw_members(raw)) return false;
+            const auto faces = mesh.faces();
+            if (ccg.grid_to_face_map.size() != ccg.grids_num) return false;
+            std::unordered_set<int> touched_faces;
+            for (Slot slot : raw) {
+              const int g = int(slot / area);
+              const int face = ccg.grid_to_face_map[g];
+              if (!faces.index_range().contains(face) || !faces[face].contains(g) ||
+                  faces[face].size() > 64) return false;
+              touched_faces.insert(face);
+            }
+            for (int face : touched_faces) {
+              for (int g : faces[face]) {
+                if (g < 0 || g >= ccg.grids_num) return false;
+                for (int i = 0; i < side; ++i) {
+                  affected.insert(uint64_t(g)*area+i);
+                  affected.insert(uint64_t(g)*area+(side-1)*side+i);
+                  affected.insert(uint64_t(g)*area+i*side);
+                  affected.insert(uint64_t(g)*area+i*side+side-1);
+                  if (affected.size() > 65536) return false;
+                }
+              }
+            }
+            affected.insert(raw.begin(),raw.end());
+            if (!Plan::forward_closure(uint64_t(n),affected,lookup)) return false;
+            std::unordered_set<int> staged_grids(grids.begin(),grids.end());
+            for (Slot slot : affected) {
+              const int g = int(slot/area), i = int(slot%area);
+              const bool in_stage = staged_grids.count(g) && selected(g,i);
+              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+              const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+              const bool protect = hidden || mask == 1.0f;
+              excluded += !in_stage;
+              protected_outputs += protect;
+              available += in_stage && !protect;
+            }
+            return true;
+          };
+          const bool scope_ok = seam_scope();
+          std::printf("[STABLE01_S02_SEAM_SCOPE] result=%s boundary=%llu targets=%llu "
+                      "raw_reads=%llu affected_outputs=%llu excluded_outputs=%llu "
+                      "protected_outputs=%llu available_slots=%llu authority=0\n",
+                      !scope_ok ? "INCONCLUSIVE" : boundary > seam_targets.size() ?
+                          "PARTIAL" : "OBSERVED",
+                      static_cast<unsigned long long>(boundary),
+                      static_cast<unsigned long long>(seam_targets.size()),
+                      static_cast<unsigned long long>(raw.size()),
+                      static_cast<unsigned long long>(affected.size()),
+                      static_cast<unsigned long long>(excluded),
+                      static_cast<unsigned long long>(protected_outputs),
+                      static_cast<unsigned long long>(available));
           using bke::multires_reconstruction_audit::finite_exact;
           for (const int dirty_i : grids.index_range()) {
             const int g = grids[dirty_i];

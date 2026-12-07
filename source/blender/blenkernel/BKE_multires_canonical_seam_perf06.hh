@@ -211,6 +211,16 @@ class Plan {
   std::size_t raw_slots() const { return needed_.size(); }
   std::size_t visits() const { return visits_; }
 
+  /* Only a complete six-stage reverse plan exposes its raw dependencies.
+   * Sorted output is deterministic and does not grant write authority. */
+  bool raw_members(std::vector<Slot> &members) const
+  {
+    if (!valid_ || reverse_.size() != 6) return false;
+    members.assign(needed_.begin(),needed_.end());
+    std::sort(members.begin(),members.end());
+    return true;
+  }
+
   template<typename Query, typename Consume> bool replay(Query query, Consume consume) const
   {
     if (!valid_ || reverse_.size() != 6) {

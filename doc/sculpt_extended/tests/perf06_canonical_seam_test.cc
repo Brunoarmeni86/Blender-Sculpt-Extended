@@ -10,11 +10,15 @@ int main()
   // Target 2 needs raw 0,1,2 but not 3.
   Plan p(4);
   CHECK(p.target(2));
+  std::vector<Slot> raw_members;
+  CHECK(!p.raw_members(raw_members));
   auto empty = [](const auto &) { return true; };
   for (int i = 0; i < 4; ++i) CHECK(p.reverse_stage(empty));
   CHECK(p.reverse_stage([](const auto &add) { return add(Kind::Pair, {1, 2}); }));
   CHECK(p.reverse_stage([](const auto &add) { return add(Kind::Pair, {0, 1}); }));
   CHECK(p.raw_slots() == 3);
+  CHECK(p.raw_members(raw_members));
+  CHECK(raw_members == (std::vector<Slot>{0,1,2}));
   CHECK(p.replay([](Slot id, Position &v) {
     CHECK(id != 3);
     v = {float(id * 2), 0.0f, 0.0f};
@@ -25,6 +29,7 @@ int main()
   CHECK(!overlap.reverse_stage([](const auto &add) {
     return add(Kind::Pair, {0, 1}) && add(Kind::Pair, {1, 2});
   }));
+  CHECK(!overlap.raw_members(raw_members));
   Plan outside(4);
   CHECK(!outside.target(4));
   Plan signed_zero(2);

@@ -408,3 +408,14 @@ rebuilds per iteration, three iterations; never accept output witnesses
 without a fresh independent replay. No production publication. S02g
 reuses existing independent oracle, ordered private descriptors, bounded
 stage and exact rollback. Seam dependency closure is separate.
+
+### AUDIT-S02c.1 reuse native seam dependencies
+Census actual independent boundary misses (up to 128) using existing six
+stage native seam lookup and reverse Plan. Expose sorted complete raw
+members, then conservatively expand coarse-face perimeters for raw
+displacement cross-grid dependencies and use existing forward closure.
+Count potentially affected outputs, slots outside stage selection and
+protected outputs. Mark truncated targets PARTIAL and invalid index or
+budget INCONCLUSIVE. This is not a minimal inverse system and neither
+selection nor output closure proves permitted payload writes. No seam
+payload modification, no new persistent topology, no release authority.
