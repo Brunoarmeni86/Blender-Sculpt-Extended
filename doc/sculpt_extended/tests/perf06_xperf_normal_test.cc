@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_xperf_normal_band.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
+#include "BKE_multires_xperf_normal_provider.hh"
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -93,6 +94,26 @@ int main()
   assert(!normal_tile<V>(33,1,2,16,16,quad,combine,emit));
   assert(!normal_tile<V>(33,16,2,16,16,quad,combine,emit));
   assert(!normal_tile<V>(33,2,2,17,1,quad,combine,emit));
+  {
+    constexpr int s = 17;
+    std::vector<V> dense(s*s, V{1.0f,2.0f,3.0f}), scratch(s*s);
+    dense[0] = {-0.0f, 4.0f, 5.0f};
+    const auto read = [&](int x,int y) { return dense[y*s+x]; };
+    const auto q = [](int,int) { return V{1.0f,2.0f,3.0f}; };
+    const auto write = [&](int x,int y,const V &v) { scratch[y*s+x]=v; };
+    NormalProviderEvidence evidence;
+    assert(verified_normal_grid<V>(s,read,q,combine,write,evidence));
+    assert(evidence.band == 120 && evidence.interior == 169);
+    assert(std::memcmp(dense.data(),scratch.data(),dense.size()*sizeof(V))==0);
+    dense[2*s+2][1] = -2.0f;
+    assert(!verified_normal_grid<V>(s,read,q,combine,write,evidence));
+    assert(evidence.changed == 1);
+    dense[2*s+2][1] = 2.0f;
+    dense[0][0] = std::numeric_limits<float>::quiet_NaN();
+    assert(!verified_normal_grid<V>(s,read,q,combine,write,evidence));
+    assert(evidence.nonfinite == 1);
+    assert(!verified_normal_grid<V>(257,read,q,combine,write,evidence));
+  }
   std::cout << "PASS mapped=" << mapped << " tile_points=" << points
             << " tiles=" << tiles << " quad_calls=" << quad_calls << '\n';
 }

@@ -44,6 +44,9 @@
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
+#include "BKE_multires_xperf_normal_provider.hh"
+#include "BLI_math_vector.h"
+#include <new>
 
 #include "DEG_depsgraph_query.hh"
 
@@ -528,6 +531,75 @@ static GPUVertFormat attribute_format(const OrigMeshData &orig_mesh_data,
   return format;
 }
 
+/* F19-C1b: experimental per-call alternative provider. The caller already
+ * owns the normal Draw read interval; this adds no native lifetime lease.
+ * A bounded number of grids are compared in their entirety against dense
+ * normals before the alternate scratch can be used. Never persist scratch
+ * or reuse a revision across draw calls. */
+static int xperf_normal_draw_quota()
+{
+  const char *env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY");
+  return env && std::strcmp(env, "1") == 0 ? 8 : 0;
+}
+
+static Span<float3> xperf_normal_grid_for_draw(
+    const SubdivCCG &ccg,
+    const int grid,
+    const Span<float3> positions,
+    std::unique_ptr<float3[]> &scratch,
+    std::atomic<int> &quota)
+{
+  const Span<float3> dense = ccg.normal_grid_for_read(grid);
+  const int side = ccg.grid_size;
+  if (side < 5 || ccg.grid_area <= 0 || ccg.grid_area > 65536 ||
+      int64_t(side) * side != ccg.grid_area || positions.size() != ccg.grid_area ||
+      dense.size() != ccg.grid_area)
+  {
+    return dense;
+  }
+  int remaining = quota.load(std::memory_order_relaxed);
+  while (remaining > 0 &&
+         !quota.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed)) {}
+  if (remaining <= 0) return dense;
+  scratch.reset(new (std::nothrow) float3[size_t(ccg.grid_area)]);
+  if (!scratch) {
+    std::printf("[PERF06_F19_DRAW_PROVIDER] result=FALLBACK reason=allocation authority=0\n");
+    return dense;
+  }
+  const auto index = [&](int x, int y) { return y * side + x; };
+  const auto quad = [&](int x, int y) {
+    float3 n;
+    normal_quad_v3(n, positions[index(x, y + 1)], positions[index(x + 1, y + 1)],
+                   positions[index(x + 1, y)], positions[index(x, y)]);
+    return n;
+  };
+  const auto combine = [](const float3 &a, const float3 &b, const float3 &c, const float3 &d) {
+    float3 n(0.0f);
+    add_v3_v3(n, a);
+    add_v3_v3(n, b);
+    add_v3_v3(n, c);
+    add_v3_v3(n, d);
+    mul_v3_fl(n, 0.25f);
+    return n;
+  };
+  bke::xperf::NormalProviderEvidence evidence;
+  const bool exact = bke::xperf::verified_normal_grid<float3>(
+      side, [&](int x, int y) { return dense[index(x, y)]; }, quad, combine,
+      [&](int x, int y, const float3 &v) { scratch[index(x, y)] = v; }, evidence);
+  std::printf("[PERF06_F19_DRAW_PROVIDER] result=%s grid=%d band=%llu interior=%llu "
+              "changed=%llu nonfinite=%llu authority=0\n",
+              exact ? "EXACT_ALTERNATE" : "FALLBACK", grid,
+              static_cast<unsigned long long>(evidence.band),
+              static_cast<unsigned long long>(evidence.interior),
+              static_cast<unsigned long long>(evidence.changed),
+              static_cast<unsigned long long>(evidence.nonfinite));
+  if (!exact) {
+    scratch.reset();
+    return dense;
+  }
+  return Span<float3>(scratch.get(), ccg.grid_area);
+}
+
 inline short4 normal_float_to_short(const float3 &value)
 {
   short3 result;
@@ -566,6 +638,7 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
     return result;
   }();
   const double fill_start = profile ? BLI_time_now_seconds() : 0.0;
+  std::atomic<int> normal_quota{xperf_normal_draw_quota()};
   const auto fill_nodes = [&](const IndexMask &batch) {
     batch.foreach_index([&](const int i) {
       if (!data.vbos[i]) {
@@ -590,9 +663,12 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
       };
       for (const int grid : nodes[i].grids()) {
         const Span<float3> positions = ccg.positions.as_span().slice(bke::ccg::grid_range(key, grid));
-        const Span<float3> normals = ccg.normal_grid_for_read(grid);
+        const bool sharp = flat_layout[i] && !sharp_faces.is_empty() &&
+                           sharp_faces[ccg.grid_to_face_map[grid]];
+        std::unique_ptr<float3[]> normal_scratch;
+        const Span<float3> normals = sharp ? Span<float3>{} :
+            xperf_normal_grid_for_draw(ccg, grid, positions, normal_scratch, normal_quota);
         if (flat_layout[i]) {
-          const bool sharp = !sharp_faces.is_empty() && sharp_faces[ccg.grid_to_face_map[grid]];
           for (int y = 0; y < key.grid_size - 1; y++) {
             for (int x = 0; x < key.grid_size - 1; x++) {
               const int p0 = CCG_grid_xy_to_index(key.grid_size, x, y);
@@ -1198,6 +1274,7 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
   const bke::AttributeAccessor attributes = orig_mesh_data.attributes;
   const VArraySpan sharp_faces = *attributes.lookup<bool>("sharp_face", bke::AttrDomain::Face);
   ensure_vbos_allocated_grids(object, normal_format(), use_flat_layout, node_mask, vbos);
+  std::atomic<int> normal_quota{xperf_normal_draw_quota()};
   node_mask.foreach_index(
       [&](const int i) {
         short4 *data = vbos[i]->data<short4>().data();
@@ -1206,7 +1283,6 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
           const int grid_size_1 = key.grid_size - 1;
           for (const int grid : nodes[i].grids()) {
             const Span<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grid));
-            const Span<float3> grid_normals = subdiv_ccg.normal_grid_for_read(grid);
             if (!sharp_faces.is_empty() && sharp_faces[grid_to_face_map[grid]]) {
               for (int y = 0; y < grid_size_1; y++) {
                 for (int x = 0; x < grid_size_1; x++) {
@@ -1222,6 +1298,9 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
               }
             }
             else {
+              std::unique_ptr<float3[]> normal_scratch;
+              const Span<float3> grid_normals = xperf_normal_grid_for_draw(
+                  subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota);
               for (int y = 0; y < grid_size_1; y++) {
                 for (int x = 0; x < grid_size_1; x++) {
                   /* Quad duplication is a storage layout, not a flat-shading request. */
@@ -1241,7 +1320,10 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
         else {
           /* The non-flat VBO layout does not support sharp faces. */
           for (const int grid : nodes[i].grids()) {
-            for (const float3 &normal : subdiv_ccg.normal_grid_for_read(grid)) {
+            std::unique_ptr<float3[]> normal_scratch;
+            const Span<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grid));
+            for (const float3 &normal : xperf_normal_grid_for_draw(
+                     subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota)) {
               *data = normal_float_to_short(normal);
               data++;
             }

@@ -159,3 +159,30 @@ threading or ownership. This is a preparatory borrowed dense adapter, not an
 alternate provider or dense retirement. Sculpt brush, PBVH and other direct
 consumers remain to be audited. Native validation and actual cache attachment
 remain blocked on producer/closure/lifetime evidence; no invented revisions.
+
+## F19-C1b/C2a — verified per-call Draw provider and consumer census
+
+F19-B2/B3/C1a CI 47859670674 passed. Opt-in BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY=1
+now permits both smooth normal upload paths to reconstruct one grid in caller-owned
+scratch from current positions and dense two-ring band. Exact float32 and finite
+comparison of EVERY grid slot against current dense normals before use; mismatch,
+unsupported size, exhausted quota or allocation falls back to original dense data.
+At most eight grids per upload invocation, at most 65536 samples per grid; no
+persistent cache, no fake revision or producer classification, no changed output
+bits or dense retirement. Sharp faces still use their original quad arithmetic.
+This tests real Draw consumption but requires interactive native validation;
+canonical pilot/headless checks do not automatically exercise GPU Draw.
+Use opt-in only for correctness, not timing. No native build executed.
+
+Targeted sculpt census: sculpt.cc area sampling (~2168), anchor surface normal
+pointer/count identity (~4516,4632,5003–5125), gather_grids_normals (~9940), view
+normal factors (~10527), global span layout (~10880); sculpt_undo.cc (~4411) stores
+normal snapshot; sculpt_smooth.cc (~598), sculpt_boundary.cc (~806),
+sculpt_automasking.cc (~390,980,1762), sculpt_cloth.cc (~982,1836,2296) use normals
+for geometry/forces. These consumers cannot be migrated merely by swapping a
+Draw adapter. In particular anchor cache uses dense pointer identity and cloth/
+undo consume complete snapshots. No modifications to these consumers yet.
+Census not exhaustive across brush subdirectories or other Blender modules.
+Persistent native cache remains blocked on complete producer, halo, pending queue,
+actual read lease and unknown-writer coverage. New standalone test exercises
+verified grid assembly, exact bits, fallback on mismatch/nonfinite/oversize.

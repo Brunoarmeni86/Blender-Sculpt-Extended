@@ -360,7 +360,16 @@ class Audit(unittest.TestCase):
             "/** Optional mask", 1)[0]
         self.assertIn("normals.as_span().slice(int64_t(grid) * grid_area, grid_area)", adapter)
         self.assertNotIn("cache", adapter)
-        self.assertEqual(src.count("normal_grid_for_read(grid)"), 3)
+        self.assertEqual(src.count("normal_grid_for_read(grid)"), 1)
+        self.assertEqual(src.count("xperf_normal_grid_for_draw("), 4)
+        provider = src.split("static Span<float3> xperf_normal_grid_for_draw(", 1)[1].split(
+            "inline short4 normal_float_to_short", 1)[0]
+        self.assertIn("verified_normal_grid<float3>", provider)
+        self.assertIn("if (!exact)", provider)
+        self.assertIn("scratch.reset();", provider)
+        self.assertIn("return dense;", provider)
+        self.assertIn("return Span<float3>(scratch.get(), ccg.grid_area)", provider)
+        self.assertIn("BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY", src)
         self.assertNotIn("ccg.normals.as_span().slice", src)
         self.assertNotIn("const Span<float3> normals = subdiv_ccg.normals;", src)
         self.assertIn("normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0])", src)
