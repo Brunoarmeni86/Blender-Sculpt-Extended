@@ -292,3 +292,17 @@ still be examined as independent-fixture observations, not shared-fixture
 performance certification. TIMING visibility is only a hidden count; exact
 spatial visibility and payload parity remain separate release gates. No
 promotion authority and no runtime changes.
+
+### AUDIT-S02a independent pre-publication candidate observation
+Reuse the full native detached reference evaluator before the first active
+layer store, with private replacement pages, copied active directory and
+ordered shallow stack nodes (borrowed immutable payload only). Never swap
+live pointers to create the preview. Compare full edited live target,
+original unchanged slots, and original protected slots; count boundary and
+interior mismatches separately. Keep the existing equal-level bounded scope,
+16-layer cap and 64 MiB numeric payload budget (not RSS); refuse missing or
+nonfinite evidence. Only CHECK canonical lane enables the new probe; timing
+and production defaults unchanged. No promotion or candidate substitution.
+Native compilation and exact replay remain mandatory. A mismatch in this
+probe can locate the persistent divergence before publication, not authorize
+a different payload or assert writer closure.

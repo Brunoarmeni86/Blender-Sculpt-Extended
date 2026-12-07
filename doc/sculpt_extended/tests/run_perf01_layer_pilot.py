@@ -1015,6 +1015,7 @@ def main():
         flags["BLENDER_MULTIRES_LAYER_F22_SHADOW_NORMALS"] = "0"
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"
+            flags["BLENDER_MULTIRES_LAYER_PREPUBLICATION_STABLE01"] = "1"
             if args.xperf_shadow_normals:
                 flags.update(BLENDER_MULTIRES_LAYER_F22_SHADOW_NORMALS="1",
                              BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",

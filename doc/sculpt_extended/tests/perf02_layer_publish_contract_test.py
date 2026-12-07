@@ -27,6 +27,20 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("replacements[dirty_i] = nullptr", after)
         self.assertIn("perf02_plan.mark_published()", after)
 
+    def test_independent_detached_preview_precedes_publication(self):
+        block = self.stage.split("/* STABLE01-S02: validate a detached candidate", 1)[1]
+        block = block.split("    int allocated = 0;", 1)[0]
+        self.assertIn("multires_perf06_full_reference(mesh, mmd, ccg)", block)
+        self.assertIn("multires_perf06_full_reference(mesh, candidate_mmd, ccg)", block)
+        self.assertIn("directory[g].disps = page", block)
+        self.assertIn("stack[k].disps = directory.data()", block)
+        self.assertIn("master_stores=0 authority=0", block)
+        self.assertNotIn("before_layer_payload_write", block)
+        self.assertNotIn("layer.disps[g].disps =", block)
+        self.assertNotIn("std::swap(", block)
+        self.assertLess(self.stage.index("STABLE01_S02_PREPUBLICATION"),
+                        self.stage.index("before_layer_payload_write"))
+
     def test_narrow_scope_and_no_production_admission(self):
         start = self.source.index("const bool perf02_scope =")
         end = self.source.index("if (layer_route ==", start)

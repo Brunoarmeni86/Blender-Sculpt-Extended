@@ -2532,6 +2532,9 @@ bool bke::multires_layers::visible_direct_delta(Object &object,
                              &r_affected_faces);
 }
 
+static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
+    const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg);
+
 static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     Mesh &mesh,
     MultiresModifierData &mmd,
@@ -3663,6 +3666,134 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(neighbor_tested),
                     static_cast<unsigned long long>(neighbor_exact),
                     static_cast<unsigned long long>(forward.bit_changed - neighbor_tested));
+      }
+      std::fflush(stdout);
+    }
+
+    /* STABLE01-S02: validate a detached candidate BEFORE any persistent
+     * store. The existing native reference evaluator reads the same ordered
+     * layer stack, with only the selected active pages replaced. Never
+     * temporarily swap live pointers, even for this bounded CHECK probe.
+     * This observation is not permission to publish or retain the live CCG. */
+    const char *preview_env = BLI_getenv("BLENDER_MULTIRES_LAYER_PREPUBLICATION_STABLE01");
+    if (preview_env && std::strcmp(preview_env, "1") == 0) {
+      using bke::multires_reconstruction_audit::Metrics;
+      const auto review = [&]() -> bool {
+        const int64_t n = ccg.positions.size();
+        if (n <= 0 || n > 1048576 || mmd.sculpt_layers.count() > 16 ||
+            !BLI_thread_is_main() || ccg.level != mmd.totlvl ||
+            (!ccg.masks.is_empty() && ccg.masks.size() != n) ||
+            (!ccg.grid_hidden.is_empty() &&
+             (ccg.grid_hidden.size() != ccg.grids_num ||
+              ccg.grid_hidden.group_size() != area)) ||
+            !bke::multires_reconstruction_audit::rebuild_payload_fits(
+                uint64_t(n), uint64_t(full_sample_count), sizeof(float3), 64ULL * 1024 * 1024))
+        {
+          return false;
+        }
+        auto before = multires_perf06_full_reference(mesh, mmd, ccg);
+        if (!before) return false;
+        Array<float3> old_positions = std::move(before->positions);
+        before.reset();
+
+        /* Copy descriptors, never ownership. The temporary evaluator is
+         * destroyed before the borrowed stack and replacement pages. */
+        Array<Grid *> pages(grids.size(), nullptr);
+        BLI_SCOPED_DEFER([&]() {
+          for (Grid *page : pages) MEM_SAFE_DELETE(page);
+        });
+        Array<MDisps> directory(layer.grids_num);
+        for (const int g : directory.index_range()) directory[g] = layer.disps[g];
+        for (const int dirty_i : grids.index_range()) {
+          const int g = grids[dirty_i];
+          Grid *page = MEM_new_array_zeroed<Grid>(area, "STABLE01 detached candidate");
+          if (!page) return false;
+          pages[dirty_i] = page;
+          if (directory[g].disps) {
+            std::memcpy(page, directory[g].disps, grid_bytes);
+          }
+          bke::multires_layers::exact_stage_slice_store(
+              area, offset(dirty_i), compact_staging,
+              [&](int i) { return selected(g, i); },
+              [&](int i, uint64_t src) { copy_v3_v3(page[i], staged[int64_t(src)]); });
+          directory[g].disps = page;
+        }
+        MultiresModifierData candidate_mmd = mmd;
+        Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+        int k = 0, active_count = 0;
+        for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+          stack[k] = entry;
+          stack[k].prev = k ? &stack[k - 1] : nullptr;
+          stack[k].next = k + 1 < stack.size() ? &stack[k + 1] : nullptr;
+          if (&entry == &layer) {
+            stack[k].disps = directory.data();
+            ++active_count;
+          }
+          ++k;
+        }
+        if (active_count != 1 || k != stack.size()) return false;
+        candidate_mmd.sculpt_layers.first = &stack.first();
+        candidate_mmd.sculpt_layers.last = &stack.last();
+        auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
+        if (!candidate_view || candidate_view->positions.size() != n) return false;
+        Metrics target, unchanged, protected_slots;
+        uint64_t edited = 0, invalid_masks = 0, interior = 0, boundary = 0;
+        for (int64_t slot = 0; slot < n; ++slot) {
+          const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+          const bool hidden = !ccg.grid_hidden.is_empty() &&
+                              bool(ccg.grid_hidden[slot / area][slot % area]);
+          invalid_masks += !std::isfinite(mask) || mask < 0.0f || mask > 1.0f;
+          const float3 &old = old_positions[slot];
+          const float3 &live = ccg.positions[slot];
+          const float3 &next = candidate_view->positions[slot];
+          Metrics old_live;
+          old_live.add(old, live);
+          if (!old_live.comparable()) return false;
+          const uint64_t changed_before = target.bit_changed;
+          target.add(live, next);
+          if (target.bit_changed != changed_before) {
+            const int i = int(slot % area);
+            const int x = i % side, y = i / side;
+            const bool edge = x == 0 || y == 0 || x == side - 1 || y == side - 1;
+            boundary += edge;
+            interior += !edge;
+          }
+          edited += old_live.bit_changed != 0;
+          if (old_live.bit_changed == 0) unchanged.add(old, next);
+          if (hidden || mask == 1.0f) protected_slots.add(old, next);
+        }
+        const bool finite = target.comparable() && !unchanged.nonfinite &&
+                            !protected_slots.nonfinite && !invalid_masks;
+        const bool exact = finite && !target.bit_changed && !unchanged.bit_changed &&
+                           !protected_slots.bit_changed;
+        std::printf("[STABLE01_S02_PREPUBLICATION] result=%s samples=%llu edited=%llu "
+                    "target_changed=%llu unchanged_samples=%llu unchanged_changed=%llu "
+                    "protected_samples=%llu protected_changed=%llu interior=%llu boundary=%llu "
+                    "nonfinite=%llu invalid_masks=%llu master_stores=0 authority=0\n",
+                    !finite ? "INCONCLUSIVE" : exact ? "EXACT" : "MISMATCH",
+                    static_cast<unsigned long long>(target.samples),
+                    static_cast<unsigned long long>(edited),
+                    static_cast<unsigned long long>(target.bit_changed),
+                    static_cast<unsigned long long>(unchanged.samples),
+                    static_cast<unsigned long long>(unchanged.bit_changed),
+                    static_cast<unsigned long long>(protected_slots.samples),
+                    static_cast<unsigned long long>(protected_slots.bit_changed),
+                    static_cast<unsigned long long>(interior),
+                    static_cast<unsigned long long>(boundary),
+                    static_cast<unsigned long long>(target.nonfinite),
+                    static_cast<unsigned long long>(invalid_masks));
+        return true;
+      };
+      bool observed = false;
+      try {
+        observed = review();
+      }
+      catch (const std::bad_alloc &) {
+        /* No stores yet. Existing route and fallback remain authoritative. */
+      }
+      if (!observed) {
+        std::printf("[STABLE01_S02_PREPUBLICATION] result=INCONCLUSIVE reason=scope_or_allocation "
+                    "master_stores=0 authority=0\n");
       }
       std::fflush(stdout);
     }

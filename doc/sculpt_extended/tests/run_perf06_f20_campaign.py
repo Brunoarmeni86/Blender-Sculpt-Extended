@@ -21,7 +21,8 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F21_HOT_NORMALS", "PERF06_KEEP_IMPLICIT_ZERO",
         "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
-        "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID")
+        "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
+        "STABLE01_S02_PREPUBLICATION")
 
 def matrix(suite):
     rows = []
@@ -388,6 +389,7 @@ def main():
                                           if path.is_file() else "")
                 mode=options[options.index("--xperf-normal-mode")+1]
                 row["hybrid_state"] = hybrid_state(evidence["PERF06_F20_HYBRID"],mode)
+                row["prepublication"] = evidence["STABLE01_S02_PREPUBLICATION"]
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
