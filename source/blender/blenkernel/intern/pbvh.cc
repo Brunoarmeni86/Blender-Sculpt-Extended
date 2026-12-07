@@ -1594,6 +1594,34 @@ void Tree::record_multires_seam_writes(SubdivCCG &ccg,
     for (const int owner : owners) {
       valid &= owner >= 0;
     }
+    /* XP05-A2a: check the cached inverse against the independently rebuilt
+     * leaf ownership map. Keep the existing map as the only input to
+     * seam_sample_nodes; agreement is not a partition lifetime proof. */
+    static const bool xperf_index_verify = [] {
+      const char *v = std::getenv("BLENDER_MULTIRES_XPERF_SEAM_INDEX_VERIFY");
+      return v && v[0] == '1' && v[1] == '\0';
+    }();
+    if (xperf_index_verify) {
+      const Span<int> cached = this->grid_to_node_index();
+      int64_t mismatches = 0;
+      const bool comparable = valid && cached.size() == owners.size();
+      if (comparable) {
+        for (const int64_t g : owners.index_range()) {
+          mismatches += cached[g] != owners[g];
+        }
+      }
+      const char *result = !valid ? "INVALID_REFERENCE" :
+                           cached.is_empty() ? "NO_INDEX" :
+                           !comparable ? "LAYOUT_MISMATCH" :
+                           mismatches ? "MISMATCH" : "MATCH";
+      std::printf("[XPERF_SEAM_INDEX_VERIFY] result=%s partition=%llu "
+                  "grids=%d compared=%lld mismatches=%lld authority=0\n",
+                  result,
+                  static_cast<unsigned long long>(this->partition_generation()),
+                  grids,
+                  static_cast<long long>(comparable ? owners.size() : 0),
+                  static_cast<long long>(mismatches));
+    }
     const auto map_samples = [&](const std::vector<int> &ids, BitVector<> &bits) {
       return seam_sample_nodes(ids, grids, area, count, nodes.size(),
                                [&](int grid) { return owners[grid]; },
