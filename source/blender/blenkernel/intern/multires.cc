@@ -5082,19 +5082,12 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   const auto slot = [&](uint64_t g, int x, int y) {
     return int64_t(g) * area + int64_t(y) * side + x;
   };
-  if (!view.bind(snapshot, uint64_t(grids), side, 17, budget,
-                 [&](uint64_t g, int x, int y) {
-                   NormalBits bits{};
-                   const float3 &v = reference.normals[slot(g,x,y)];
-                   for (int axis = 0; axis < 3; ++axis) {
-                     std::memcpy(&bits[axis], &v[axis], sizeof(float));
-                   }
-                   return bits;
-                 }))
-  {
-    std::printf("[PERF06_F20_HYBRID] result=SKIP_BUDGET_OR_ALLOCATION authority=0\n");
-    return;
-  }
+  const auto dense = [&](uint64_t g,int x,int y) {
+    NormalBits bits{};
+    const float3 &v=reference.normals[slot(g,x,y)];
+    for (int axis=0;axis<3;++axis) std::memcpy(&bits[axis],&v[axis],sizeof(float));
+    return bits;
+  };
   const auto quad = [&](uint64_t g, int x, int y) {
     Position n;
     normal_quad_v3(n.data(), reference.positions[slot(g,x,y+1)],
@@ -5113,6 +5106,16 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
     mul_v3_fl(n.data(), 0.25f);
     return n;
   };
+  const char *adaptive_env=BLI_getenv("BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS");
+  const bool adaptive=adaptive_env && std::strcmp(adaptive_env,"1")==0;
+  const bool bound=adaptive ?
+      view.bind_adaptive<Position>(snapshot,uint64_t(grids),side,17,budget,dense,quad,combine) :
+      view.bind(snapshot,uint64_t(grids),side,17,budget,dense);
+  if (!bound) {
+    std::printf("[PERF06_F20_HYBRID] result=SKIP_BUDGET_OR_ALLOCATION adaptive=%d authority=0\n",
+                int(adaptive));
+    return;
+  }
   /* Hash only checks consistency of the later read AFTER the exact oracle
    * was consumed. It is not a substitute for the full initial comparison. */
   const auto mix = [](uint64_t &hash, const NormalBits &bits) {
@@ -5161,7 +5164,8 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
                         first_hash == repeat_hash;
   std::printf("[PERF06_F20_HYBRID] result=%s samples=%llu dense_bytes=%llu "
               "hybrid_bytes=%llu dense_released=%d repeat_hits=%llu repeat_misses=%llu "
-              "digest_match=%d live_stores=0 authority=0\n",
+              "digest_match=%d adaptive=%d explicit_samples=%llu explicit_tiles=%llu "
+              "live_stores=0 authority=0\n",
               complete ? "EXACT_PRECHECK_REPLAY" : "INCOMPLETE_REPLAY",
               static_cast<unsigned long long>(samples),
               static_cast<unsigned long long>(dense_bytes),
@@ -5169,7 +5173,9 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
               int(reference.normals.is_empty()),
               static_cast<unsigned long long>(repeat.hits),
               static_cast<unsigned long long>(repeat.misses),
-              int(first_hash == repeat_hash));
+              int(first_hash == repeat_hash), int(adaptive),
+              static_cast<unsigned long long>(repeat.explicit_samples),
+              static_cast<unsigned long long>(repeat.explicit_tiles));
   std::fflush(stdout);
 }
 

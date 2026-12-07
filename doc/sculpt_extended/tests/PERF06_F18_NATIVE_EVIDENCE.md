@@ -311,3 +311,32 @@ additional layout/environment checks in default path. Standalone test covers
 all 66049 slots (2040 band, 64009 interior) and oversized refusal. Native
 interactive validation and real read leases still pending; no claim of
 actual S300 speed or memory reduction. No native build executed.
+
+## F20-D2a — adaptive exact exception tiles
+
+F20-D1b/C4 CI 47865092507 completed successfully, including S300 257x257.
+Extend existing HybridNormalView (not a second cache): immutable two-ring
+band, fixed-slot derived cache, row-major per-grid tile offset directory and
+packed explicit exception tiles. Classify EVERY strict-interior tile against
+actual dense bits using the same ordered raw kernel. If any sample differs,
+retain the entire clipped tile, not an approximation or an inferred producer.
+Reconstructible tiles are evictable; explicit tiles cannot be evicted. Checked
+budget includes band, directory, exception payload, cache entries and revisions;
+all-explicit cases refuse under a budget below dense bytes. Allocation and
+classification happen before dense release. Existing full finite bitwise
+precheck still mandatory; post-release digest remains observational.
+
+Opt-in BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS=1 selects adaptive detached
+canonical diagnostic; standalone old strict path retained when disabled.
+Pilot sets flag only for STAGED CHECK with canonical oracle; not timings.
+Report explicit samples/tiles and actual retained requested bytes. Standalone
+tests cover mixed exact/exception grids, clipped tile, actual dense deletion,
+independent exact replay, all-explicit budget refusal and retirement.
+
+Producer labels are observations: OpenSubdiv analytical normals, geometric
+quad averages, Shrinkwrap angle-weighted normals, seam-history values cannot
+be inferred from a tile match alone. Adaptive classification permits exact
+retention without trusting a producer label. It is immutable, detached only;
+no native regional revision, no lease, no live dense removal. Native build
+and interactive validation pending. Existing immutable multichannel master
+page store is not used as a derived normal cache.

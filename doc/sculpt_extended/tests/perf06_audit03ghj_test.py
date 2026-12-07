@@ -435,7 +435,12 @@ class Audit(unittest.TestCase):
         self.assertLess(block.index("exact.bit_changed"),
                         block.index("reference.normals = Array<float3>();"))
         self.assertIn("view.read_grid<Position>", block)
+        self.assertIn("view.bind_adaptive<Position>", block)
+        self.assertIn("repeat.explicit_samples", block)
         self.assertIn("first_hash == repeat_hash", block)
+        pilot = (ROOT / "doc/sculpt_extended/tests/run_perf01_layer_pilot.py").read_text()
+        self.assertIn('flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "0"', pilot)
+        self.assertIn('flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"', pilot)
         self.assertNotIn("ccg.normals", block)
         tail = src.split("multires_perf06_canonical_seam_probe(\n      ccg,", 1)[1].split(
             "/* T15 shadow only.", 1)[0]

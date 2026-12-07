@@ -146,5 +146,40 @@ int main()
         stats,retried));
     assert(candidate.bytes()==0);
   }
+  {
+    constexpr int s=65, n=3;
+    auto reference=std::make_unique<NormalBits[]>(n*s*s);
+    const auto source=[&](uint64_t g,int x,int y) {
+      NormalBits b=expected(g,x,y);
+      if (g==1 && x==3 && y==3) b[0]^=1;
+      if (g==2 && x>=50 && y>=50 && x<s-2 && y<s-2) b[1]^=1;
+      return b;
+    };
+    for (int g=0;g<n;++g) for (int y=0;y<s;++y) for (int x=0;x<s;++x)
+      reference[g*s*s+y*s+x]=source(g,x,y);
+    const auto dense_read=[&](uint64_t g,int x,int y) { return reference[g*s*s+y*s+x]; };
+    HybridNormalView adaptive;
+    assert(!adaptive.bind_adaptive<V>(scope,n,s,5,1,dense_read,quad,combine));
+    assert(adaptive.bind_adaptive<V>(scope,n,s,5,dense_bytes-1,dense_read,quad,combine));
+    /* One full tile and one 13x13 clipped tile, not individual samples. */
+    assert(adaptive.explicit_samples()==256+169 && adaptive.bytes()<dense_bytes);
+    reference.reset();
+    HybridReadStats stats;
+    for (int pass=0;pass<2;++pass) for (int g=0;g<n;++g) {
+      std::vector<uint8_t> seen(s*s);
+      assert(adaptive.read_grid<V>(scope,g,quad,combine,[&](int x,int y,const NormalBits &b) {
+        assert(!seen[y*s+x]++ && b==source(g,x,y));
+      },stats));
+      for (auto v:seen) assert(v==1);
+    }
+    assert(stats.explicit_tiles==4 && stats.explicit_samples==2*(256+169));
+    adaptive.retire();
+    assert(adaptive.bytes()==0);
+    HybridNormalView all_explicit;
+    assert(!all_explicit.bind_adaptive<V>(scope,n,s,5,dense_bytes-1,
+      [](uint64_t,int,int){return NormalBits{0x3f800000u,0x3f800000u,0x3f800000u};},
+      [](uint64_t,int,int){return V{4,5,6};},combine));
+    assert(all_explicit.bytes()==0);
+  }
   std::cout << "PASS detached dense release, independent exact replay, cache hit, scope, budget, retirement\n";
 }

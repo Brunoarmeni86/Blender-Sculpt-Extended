@@ -901,8 +901,10 @@ def main():
                          BLENDER_MULTIRES_LIFETIME_PROBE_T1539="1",
                          BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1")
         flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "0"
+        flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "0"
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"
+            flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"
