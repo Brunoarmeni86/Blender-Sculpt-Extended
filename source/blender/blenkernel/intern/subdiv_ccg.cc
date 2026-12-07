@@ -1426,8 +1426,21 @@ bool BKE_subdiv_ccg_can_evaluate_faces_existing(const SubdivCCG &subdiv_ccg,
   if (topology_refiner == nullptr) {
     return false;
   }
-  const int num_faces = topology_refiner->base_level().GetNumFaces();
-  if (num_faces != subdiv_ccg.faces.size()) {
+  const auto &level = topology_refiner->base_level();
+  const int num_faces = level.GetNumFaces();
+  /* F17: all regional routes, including the fallback from tiled S04,
+   * require the same representable sample domain before any writes. */
+  if (num_faces != subdiv_ccg.faces.size() || subdiv_ccg.grid_size < 2 ||
+      subdiv_ccg.grids_num <= 0 ||
+      int64_t(subdiv_ccg.grid_size) * subdiv_ccg.grid_size != subdiv_ccg.grid_area ||
+      subdiv_ccg.positions.size() != int64_t(subdiv_ccg.grids_num) * subdiv_ccg.grid_area ||
+      subdiv_ccg.positions.size() > std::numeric_limits<int>::max() ||
+      (!subdiv_ccg.masks.is_empty() &&
+       subdiv_ccg.masks.size() != subdiv_ccg.positions.size()) ||
+      (!subdiv_ccg.normals.is_empty() &&
+       subdiv_ccg.normals.size() != subdiv_ccg.positions.size()) ||
+      subdiv_ccg.adjacent_edges.size() != level.GetNumEdges() ||
+      subdiv_ccg.adjacent_verts.size() != level.GetNumVertices()) {
     return false;
   }
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
@@ -1436,7 +1449,18 @@ bool BKE_subdiv_ccg_can_evaluate_faces_existing(const SubdivCCG &subdiv_ccg,
   }
   bool valid = true;
   face_mask.foreach_index([&](const int face_index) {
-    if (face_index < 0 || face_index >= num_faces) {
+    if (!valid || face_index < 0 || face_index >= num_faces) {
+      valid = false;
+      return;
+    }
+    const IndexRange grids = subdiv_ccg.faces[face_index];
+    const int64_t ptex_count = int64_t(face_ptex_offset[face_index + 1]) -
+                               face_ptex_offset[face_index];
+    if (grids.is_empty() || grids.start() < 0 ||
+        grids.one_after_last() > subdiv_ccg.grids_num ||
+        grids.size() != level.GetFaceVertices(face_index).size() ||
+        face_ptex_offset[face_index] < 0 ||
+        ptex_count != (grids.size() == 4 ? 1 : grids.size())) {
       valid = false;
     }
   });
@@ -1467,6 +1491,12 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   }
 
   if (!BKE_subdiv_ccg_can_evaluate_faces_existing(subdiv_ccg, subdiv, face_mask)) {
+    return false;
+  }
+  /* The read-only layout preflight is also used before Shape Key prepares
+   * a replacement evaluator. Check the actual evaluator here, after that
+   * preparation, before either scalar or batch sampling. */
+  if (!subdiv.evaluator || !subdiv.evaluator->eval_output) {
     return false;
   }
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);

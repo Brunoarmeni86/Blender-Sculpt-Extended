@@ -273,6 +273,37 @@ class Audit(unittest.TestCase):
         self.assertIn("count > 0 && count <= scratch_points", block)
         self.assertIn("int64_t(lanes) * scratch_points * bytes_per_point", block)
 
+    def test_f17_regional_preflight_validates_layout_before_sampling(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        block = src.split("bool BKE_subdiv_ccg_can_evaluate_faces_existing(", 1)[1].split(
+            "bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[0]
+        for marker in ("int64_t(subdiv_ccg.grid_size) * subdiv_ccg.grid_size",
+                       "int64_t(subdiv_ccg.grids_num) * subdiv_ccg.grid_area",
+                       "std::numeric_limits<int>::max()", "subdiv_ccg.masks.size()",
+                       "subdiv_ccg.normals.size()", "level.GetNumEdges()", "level.GetNumVertices()",
+                       "grids.one_after_last() > subdiv_ccg.grids_num",
+                       "grids.size() != level.GetFaceVertices(face_index).size()",
+                       "ptex_count != (grids.size() == 4 ? 1 : grids.size())"):
+            self.assertIn(marker, block)
+        self.assertNotIn("subdiv.evaluator", block)
+        evaluate = src.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1]
+        tokens = ("BKE_subdiv_ccg_can_evaluate_faces_existing(",
+                  "if (!subdiv.evaluator || !subdiv.evaluator->eval_output)",
+                  "BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);")
+        offsets = [evaluate.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_f17_optional_pbvh_index_failure_preserves_tree_construction(self):
+        src = (ROOT / "source/blender/blenkernel/intern/pbvh.cc").read_text()
+        block = src.split('std::getenv("BLENDER_SHAPEKEY_PBVH_INDEX")', 1)[1].split(
+            "const BitGroupVector<> &grid_hidden", 1)[0]
+        tokens = ("try {", "Array<int> inverse", "valid && seen == inverse.size()",
+                  "pbvh.grid_to_node_ = std::move(inverse)", "catch (const std::bad_alloc &)",
+                  "result=REFUSED reason=allocation authority=0")
+        offsets = [block.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("return", block)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

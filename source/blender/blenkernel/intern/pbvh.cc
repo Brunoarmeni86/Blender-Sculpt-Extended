@@ -8,6 +8,7 @@
 
 #include "BLI_time.h"
 #include <cstdlib>
+#include <new>
 #include <cstdio>
 #include <algorithm>
 
@@ -608,21 +609,29 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
    * Reject duplicate, missing and out-of-range grid ownership. */
   const char *index_env = std::getenv("BLENDER_SHAPEKEY_PBVH_INDEX");
   if (index_env && index_env[0] == '1') {
-    Array<int> inverse(subdiv_ccg.grids_num, -1);
-    bool valid = true;
-    int seen = 0;
-    for (int node : nodes.index_range()) {
-      for (int grid : nodes[node].grids()) {
-        if (grid < 0 || grid >= inverse.size() || inverse[grid] != -1) {
-          valid = false;
-          continue;
+    /* Optional inverse metadata must not abandon an otherwise constructed
+     * tree on a recoverable allocation exception. Ordinary scans remain
+     * the authority and need no inverse. */
+    try {
+      Array<int> inverse(subdiv_ccg.grids_num, -1);
+      bool valid = true;
+      int seen = 0;
+      for (int node : nodes.index_range()) {
+        for (int grid : nodes[node].grids()) {
+          if (grid < 0 || grid >= inverse.size() || inverse[grid] != -1) {
+            valid = false;
+            continue;
+          }
+          inverse[grid] = node;
+          ++seen;
         }
-        inverse[grid] = node;
-        ++seen;
+      }
+      if (valid && seen == inverse.size()) {
+        pbvh.grid_to_node_ = std::move(inverse);
       }
     }
-    if (valid && seen == inverse.size()) {
-      pbvh.grid_to_node_ = std::move(inverse);
+    catch (const std::bad_alloc &) {
+      std::printf("[PERF06_PBVH_INDEX] result=REFUSED reason=allocation authority=0\n");
     }
   }
 
