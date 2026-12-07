@@ -437,3 +437,15 @@ relaxation; same-revision divergent payload still refused if resident.
 Forced same-home collision test retains both tiles, exercises invalidation
 and stale-slot reuse at unchanged byte budget. Native hot replay hit-rate
 improvement is not claimed before the F22 campaign. Detached only.
+
+F22-E1: existing F18 staged-vs-inverse witness does not establish roundtrip
+representability. Add a read-only strict-interior forward replay using the
+local P/T frame and published candidate active displacement, adding visible
+same-resolution layers in evaluator order. Skip unsupported descriptors;
+seams and independent evaluator frame differences are outside this witness.
+For at most 128 mismatching samples per commit, search the 26 adjacent
+float32 triples, count exact bitwise reconstruction, log grid/offset and
+omitted count. A failed search is not proof of unrepresentability; a found
+candidate is not publication permission. No payload/CCG change or tolerance
+relaxation; existing independent full oracle remains mandatory. Diagnostic
+cost excluded from timing lane. Native compilation and execution pending.

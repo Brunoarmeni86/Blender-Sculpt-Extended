@@ -3456,8 +3456,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         std::printf("[PERF06_F18_TANGENT] result=SKIP_SCOPE authority=0\n");
       }
       else {
-        Metrics interior, boundary;
+        Metrics interior, boundary, forward;
         uint64_t reported = 0, invalid_frame = 0;
+        uint64_t forward_skipped = 0, neighbor_tested = 0, neighbor_exact = 0;
+        /* F22-E1: the inverse witness above is not a roundtrip proof.
+         * On strict interior equal-resolution samples, replay the active
+         * staged value in the actual stack order before any master store.
+         * This uses the local frame, not an independent evaluator. */
         for (const int dirty_i : grids.index_range()) {
           const int g = grids[dirty_i];
           uint64_t packed = offset(dirty_i);
@@ -3487,6 +3492,68 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
             native /= layer.strength;
             const float3 &candidate = staged[int64_t(source)];
+            if (!edge) {
+              const auto replay = [&](const float3 &active, float3 &position) {
+                if (!base[g].disps || base[g].level != mmd.totlvl || base[g].totdisp != area) {
+                  return false;
+                }
+                float3 composed(base[g].disps[i]);
+                for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+                  if (!bke::multires_layers::is_effective(entry) || !entry.disps || entry.level <= 0) {
+                    continue;
+                  }
+                  if (g >= entry.grids_num) return false;
+                  const MDisps &grid = entry.disps[g];
+                  if (&entry == &layer) {
+                    composed += active * entry.strength;
+                  }
+                  else if (grid.disps) {
+                    if (grid.level != mmd.totlvl || grid.totdisp != area) return false;
+                    composed += float3(grid.disps[i]) * entry.strength;
+                  }
+                }
+                position = P;
+                position += math::transform_direction(tangent, composed);
+                return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+              };
+              const float3 &target = ccg.positions[int64_t(g) * area + i];
+              float3 reconstructed;
+              if (replay(candidate, reconstructed)) {
+                const uint64_t old_changed = forward.bit_changed;
+                forward.add(target, reconstructed);
+                if (forward.bit_changed != old_changed && neighbor_tested < 128) {
+                  ++neighbor_tested;
+                  bool found = false;
+                  /* Search only representable adjacent floats, never an epsilon.
+                   * This diagnostic does not change candidate or live geometry. */
+                  const auto adjacent = [](float v, int direction) {
+                    return direction == 0 ? v : std::nextafter(v,
+                        direction < 0 ? -std::numeric_limits<float>::infinity() :
+                                         std::numeric_limits<float>::infinity());
+                  };
+                  for (int dz = -1; dz <= 1 && !found; ++dz) {
+                    for (int dy = -1; dy <= 1 && !found; ++dy) {
+                      for (int dx = -1; dx <= 1 && !found; ++dx) {
+                        if (!dx && !dy && !dz) continue;
+                        const float3 probe(adjacent(candidate.x, dx), adjacent(candidate.y, dy),
+                                           adjacent(candidate.z, dz));
+                        float3 result;
+                        if (!replay(probe, result)) continue;
+                        Metrics exact;
+                        exact.add(target, result);
+                        found = exact.comparable() && exact.bit_changed == 0;
+                      }
+                    }
+                  }
+                  neighbor_exact += uint64_t(found);
+                  std::printf("[PERF06_F22_FORWARD_SAMPLE] grid=%d offset=%d neighbor_exact=%d authority=0\\n",
+                              g, i, int(found));
+                }
+              }
+              else {
+                ++forward_skipped;
+              }
+            }
             Metrics &metric = edge ? boundary : interior;
             const uint64_t previous = metric.bit_changed;
             metric.add(candidate, native);
@@ -3522,6 +3589,18 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(changed - reported),
                     int(use_fast_tangent_solve), int(commit_frame_cache_enabled),
                     int(compact_staging));
+        std::printf("[PERF06_F22_FORWARD] result=%s samples=%llu changed=%llu skipped=%llu "
+                    "nonfinite=%llu neighbor_tested=%llu neighbor_exact=%llu "
+                    "neighbor_omitted=%llu authority=0\\n",
+                    !forward.comparable() || forward_skipped || invalid_frame ? "INCONCLUSIVE" :
+                        forward.bit_changed ? "MISMATCH" : "EXACT",
+                    static_cast<unsigned long long>(forward.samples),
+                    static_cast<unsigned long long>(forward.bit_changed),
+                    static_cast<unsigned long long>(forward_skipped),
+                    static_cast<unsigned long long>(forward.nonfinite),
+                    static_cast<unsigned long long>(neighbor_tested),
+                    static_cast<unsigned long long>(neighbor_exact),
+                    static_cast<unsigned long long>(forward.bit_changed - neighbor_tested));
       }
       std::fflush(stdout);
     }
