@@ -588,3 +588,14 @@ UNIFY03 follow-up: enable the existing master observation flag in CHECK
 only for all eight RC1 recovery cells. Timing and release defaults remain
 untouched. Extend the CI source anchor inventory to 32 entries, including
 native RegionTransaction preparation and the receipt-domain shadow calls.
+
+### AUDIT-S02p adaptive analytic/numeric trial ranking
+Use the complete analytic target matrix as a second proposal source only
+when every column was observed and an independent regional perturbation
+was checked. Keep the measured numerical constraints and trust limits.
+Rank both solutions using the same numeric matrix prediction; no threshold
+or tolerance promotion. Try the better predicted solution first, followed
+by the distinct alternative if needed. Each model gets at most three
+bounded line-search trials with exact independent full reconstruction.
+All writes remain private and rolled back. This increases worst-case
+trial work; it does not yet replace finite differences or save probe cost.

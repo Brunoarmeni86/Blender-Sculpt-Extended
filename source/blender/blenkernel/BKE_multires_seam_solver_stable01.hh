@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 /* Bounded proposal generator for detached seam trials. Neither the matrix
  * nor the result grants publication authority. Hard output constraints
@@ -176,6 +177,21 @@ inline bool solve_constrained(const System &s,const Constraints &c,Step &out)
   if (!changed) return false;
   out = x;
   return true;
+}
+
+/* Evaluate both proposed steps against the same measured matrix. This
+ * ranks trials only; the native independent reconstruction decides. */
+inline double predicted_error_squared(const System &s,const Step &step)
+{
+  if (!s.rows || s.rows>max_rows || !s.columns || s.columns>max_columns)
+    return std::numeric_limits<double>::infinity();
+  double sum=0.0;
+  for (std::size_t i=0;i<s.rows;++i) {
+    double residual=s.residual[i];
+    for (std::size_t j=0;j<s.columns;++j) residual-=s.jacobian[i][j]*step[j];
+    sum+=residual*residual;
+  }
+  return std::isfinite(sum)?sum:std::numeric_limits<double>::infinity();
 }
 
 /* Compare a continuous analytic response to a rounded finite difference.

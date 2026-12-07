@@ -4103,6 +4103,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                            double(candidate_view->positions[slot][axis]);
               }
             }
+            solver::System analytic_system=system;
+            size_t analytic_columns=0;
             /* A fixed output is protected/excluded or already exact.
              * Keep only changed fixed outputs, cap sparse response storage.
              * All other outputs still participate in the final global gate. */
@@ -4299,6 +4301,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               (double(after)-double(candidate_view->positions[slot][a]))/actual);
                   }
                 }
+                if (error.valid) {
+                  bool complete=true;
+                  for (size_t t=0;t<targets.size();++t) {
+                    const auto it=std::lower_bound(regional_ids.begin(),regional_ids.end(),targets[t]);
+                    if (it==regional_ids.end() || *it!=targets[t]) {
+                      complete=false;
+                      break;
+                    }
+                    const auto &response=analytic_values[size_t(it-regional_ids.begin())];
+                    for (int a=0;a<3;++a) analytic_system.jacobian[t*3+a][col]=response[a];
+                  }
+                  analytic_columns+=complete;
+                }
                 std::printf("[STABLE01_S02_ANALYTIC_RESPONSE] result=%s col=%llu samples=%llu "
                             "max_abs=%.12g squared_error=%.12g numeric_squared=%.12g authority=0\n",
                             error.valid?"OBSERVED":"NONFINITE",
@@ -4369,8 +4384,21 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(fixed_ids.size()),
                         static_cast<unsigned long long>(constraints.rank),
                         static_cast<unsigned long long>(system.columns));
-            solver::Step step{};
-            if (!solver::solve_constrained(system,constraints,step)) return "DEGENERATE";
+            solver::Step numeric_step{},analytic_step{};
+            const bool numeric_valid=solver::solve_constrained(system,constraints,numeric_step);
+            analytic_system.limits=system.limits;
+            const bool analytic_valid=analytic_columns==system.columns && perturbation_checked &&
+                solver::solve_constrained(analytic_system,constraints,analytic_step);
+            if (!numeric_valid && !analytic_valid) return "DEGENERATE";
+            const double numeric_score=numeric_valid?solver::predicted_error_squared(system,numeric_step):
+                std::numeric_limits<double>::infinity();
+            const double analytic_score=analytic_valid?solver::predicted_error_squared(system,analytic_step):
+                std::numeric_limits<double>::infinity();
+            const bool analytic_first=analytic_valid && (!numeric_valid || analytic_score<numeric_score);
+            std::printf("[STABLE01_S02_ADAPTIVE_MODEL] numeric=%d analytic=%d first=%s "
+                        "numeric_score=%.12g analytic_score=%.12g authority=0\n",
+                        int(numeric_valid),int(analytic_valid),analytic_first?"ANALYTIC":"NUMERIC",
+                        numeric_score,analytic_score);
             BLI_SCOPED_DEFER([&]() {
               for (size_t j = 0; j < count; ++j) {
                 const Write &w = writes[j];
@@ -4379,6 +4407,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             });
             /* Reuse the same measured Jacobian for a bounded line search.
              * Every representable trial is independently reconstructed. */
+            bool any_representable=false;
+            for (int model=0;model<2;++model) {
+              const bool use_analytic=model==0?analytic_first:!analytic_first;
+              if (use_analytic?!analytic_valid:!numeric_valid) continue;
+              if (model==1 && numeric_valid && analytic_valid && numeric_step==analytic_step) continue;
+              const auto &step=use_analytic?analytic_step:numeric_step;
             for (int attempt=0;attempt<3;++attempt) {
               const double factor = std::ldexp(1.0,-attempt);
               bool changed = false;
@@ -4393,7 +4427,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 changed |= std::memcmp(&next,&w.original[axis],sizeof(float)) != 0;
                 pages[w.dirty_i][w.sample][axis] = next;
               }
-              if (!changed) return "QUANTIZED_ZERO";
+              if (!changed) break;
+              any_representable=true;
               auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
               if (!trial || trial->positions.size()!=n) return "TRIAL_FAILED";
               uint64_t improved=0,rejected=0;
@@ -4405,12 +4440,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 rejected += progress == ResidualProgress::Rejected;
               }
               std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
-                          "attempt=%d improved=%llu rejected=%llu master_stores=0 authority=0\n",
+                          "attempt=%d improved=%llu rejected=%llu model=%s master_stores=0 authority=0\n",
                           static_cast<unsigned long long>(count),
                           static_cast<unsigned long long>(targets.size()),
                           static_cast<unsigned long long>(system.columns),attempt,
                           static_cast<unsigned long long>(improved),
-                          static_cast<unsigned long long>(rejected));
+                          static_cast<unsigned long long>(rejected),use_analytic?"ANALYTIC":"NUMERIC");
               if (!improved || rejected) continue;
               if (count>seam_replay.size()-seam_replay_count) return "REPLAY_BUDGET";
               if (!accepted_groups) {
@@ -4427,7 +4462,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               ++accepted_groups;
               return "ACCEPTED_PRIVATE_ROLLBACK";
             }
-            return "REJECTED_ROLLBACK";
+            }
+            return any_representable?"REJECTED_ROLLBACK":"QUANTIZED_ZERO";
           };
           const char *seam_result = "NO_TRIAL";
           for (int group_attempt=0;group_attempt<int(seam_group_budget);++group_attempt) {

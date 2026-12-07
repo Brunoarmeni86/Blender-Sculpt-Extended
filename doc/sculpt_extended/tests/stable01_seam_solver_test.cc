@@ -60,6 +60,14 @@ int main()
   assert(!solve_constrained(constrained,c,x));
   freeze[0]=std::numeric_limits<double>::quiet_NaN();
   assert(!c.add(freeze));
+  System prediction;
+  prediction.rows=1; prediction.columns=1;
+  prediction.jacobian[0][0]=2; prediction.residual[0]=4;
+  Step best{},worse{}; best[0]=2; worse[0]=1;
+  assert(predicted_error_squared(prediction,best)==0);
+  assert(predicted_error_squared(prediction,worse)==4);
+  prediction.rows=0;
+  assert(std::isinf(predicted_error_squared(prediction,best)));
   ResponseError error;
   assert(error.add(0.5,0.25));
   assert(error.add(-0.5,-0.5));
