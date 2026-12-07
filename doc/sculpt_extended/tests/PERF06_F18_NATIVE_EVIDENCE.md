@@ -449,3 +449,11 @@ omitted count. A failed search is not proof of unrepresentability; a found
 candidate is not publication permission. No payload/CCG change or tolerance
 relaxation; existing independent full oracle remains mandatory. Diagnostic
 cost excluded from timing lane. Native compilation and execution pending.
+
+F22-E2: on the same bounded mismatching interior samples compare float32
+prefix/reverse-suffix inversion, double Cramer solve with double legacy
+subtraction, and double solve with native float32 prefix and suffix
+contributions. Each candidate is rounded to float32 before unchanged
+forward replay. Per-sample exact flags, -1 means invalid double candidate.
+No solver change or extrapolation to seam or native evaluator parity.
+Fix E1 literal backslash-n log delimiters before native runs.

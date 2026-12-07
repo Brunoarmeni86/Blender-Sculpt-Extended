@@ -3523,6 +3523,80 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 forward.add(target, reconstructed);
                 if (forward.bit_changed != old_changed && neighbor_tested < 128) {
                   ++neighbor_tested;
+                  /* F22-E2: compare alternative inverse arithmetic with the
+                   * same float32 forward replay. No staged value changes. */
+                  float3 prefix(base[g].disps[i]);
+                  int prefix_count = 0;
+                  for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+                    if (&entry == &layer) break;
+                    if (!bke::multires_layers::is_effective(entry)) continue;
+                    ++prefix_count;
+                    if (entry.disps[g].disps) {
+                      prefix += float3(entry.disps[g].disps[i]) * entry.strength;
+                    }
+                  }
+                  const auto exact_replay = [&](const float3 &value) {
+                    float3 result;
+                    if (!replay(value, result)) return false;
+                    Metrics exact;
+                    exact.add(target, result);
+                    return exact.comparable() && exact.bit_changed == 0;
+                  };
+                  float3 reverse = math::transform_direction(math::invert(tangent), D);
+                  for (int j = int(other_layers.size()) - 1; j >= prefix_count; --j) {
+                    const auto *other = other_layers[j];
+                    if (other->disps[g].disps) {
+                      reverse -= float3(other->disps[g].disps[i]) * other->strength;
+                    }
+                  }
+                  reverse -= prefix;
+                  reverse /= layer.strength;
+                  const bool reverse_hit = exact_replay(reverse);
+                  using D3 = std::array<double, 3>;
+                  const auto to_double = [](const float3 &v) { return D3{v.x, v.y, v.z}; };
+                  const auto det = [](const D3 &a, const D3 &b, const D3 &c) {
+                    return a[0] * (b[1] * c[2] - b[2] * c[1]) -
+                           b[0] * (a[1] * c[2] - a[2] * c[1]) +
+                           c[0] * (a[1] * b[2] - a[2] * b[1]);
+                  };
+                  const D3 tx = to_double(tangent.x_axis()), ty = to_double(tangent.y_axis()),
+                           tz = to_double(tangent.z_axis());
+                  const D3 object_delta{double(target.x) - P.x, double(target.y) - P.y,
+                                        double(target.z) - P.z};
+                  const double determinant64 = det(tx, ty, tz);
+                  int double_hit = -1, double_reverse_hit = -1;
+                  if (std::isfinite(determinant64) && std::abs(determinant64) >= 1e-12) {
+                    const D3 total{det(object_delta, ty, tz) / determinant64,
+                                   det(tx, object_delta, tz) / determinant64,
+                                   det(tx, ty, object_delta) / determinant64};
+                    D3 legacy = total, ordered = total;
+                    for (int axis = 0; axis < 3; ++axis) {
+                      legacy[axis] -= double(base[g].disps[i][axis]);
+                      for (const auto *other : other_layers) {
+                        if (other->disps[g].disps) {
+                          legacy[axis] -= double(other->disps[g].disps[i][axis]) * double(other->strength);
+                        }
+                      }
+                      for (int j = int(other_layers.size()) - 1; j >= prefix_count; --j) {
+                        const auto *other = other_layers[j];
+                        if (other->disps[g].disps) {
+                          const float3 contribution = float3(other->disps[g].disps[i]) * other->strength;
+                          ordered[axis] -= double(contribution[axis]);
+                        }
+                      }
+                      ordered[axis] -= double(prefix[axis]);
+                      legacy[axis] /= double(layer.strength);
+                      ordered[axis] /= double(layer.strength);
+                    }
+                    const auto test_double = [&](const D3 &v) -> int {
+                      for (double value : v) {
+                        if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) return -1;
+                      }
+                      return int(exact_replay(float3(float(v[0]), float(v[1]), float(v[2]))));
+                    };
+                    double_hit = test_double(legacy);
+                    double_reverse_hit = test_double(ordered);
+                  }
                   bool found = false;
                   /* Search only representable adjacent floats, never an epsilon.
                    * This diagnostic does not change candidate or live geometry. */
@@ -3546,8 +3620,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     }
                   }
                   neighbor_exact += uint64_t(found);
-                  std::printf("[PERF06_F22_FORWARD_SAMPLE] grid=%d offset=%d neighbor_exact=%d authority=0\\n",
-                              g, i, int(found));
+                  std::printf("[PERF06_F22_FORWARD_SAMPLE] grid=%d offset=%d neighbor_exact=%d "
+                              "reverse_exact=%d double_exact=%d double_reverse_exact=%d authority=0\n",
+                              g, i, int(found), int(reverse_hit), double_hit, double_reverse_hit);
                 }
               }
               else {
@@ -3591,7 +3666,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     int(compact_staging));
         std::printf("[PERF06_F22_FORWARD] result=%s samples=%llu changed=%llu skipped=%llu "
                     "nonfinite=%llu neighbor_tested=%llu neighbor_exact=%llu "
-                    "neighbor_omitted=%llu authority=0\\n",
+                    "neighbor_omitted=%llu authority=0\n",
                     !forward.comparable() || forward_skipped || invalid_frame ? "INCONCLUSIVE" :
                         forward.bit_changed ? "MISMATCH" : "EXACT",
                     static_cast<unsigned long long>(forward.samples),
