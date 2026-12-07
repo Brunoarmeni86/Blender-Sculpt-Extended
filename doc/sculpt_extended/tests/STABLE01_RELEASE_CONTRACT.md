@@ -217,3 +217,15 @@ oversized singleton remains a known exception when tiling is unavailable.
 C5 already has opt-in 32 MiB logical chunked CPU draw staging; indivisible
 oversized nodes and backend/GPU allocations are outside this nominal cap.
 Native parity, actual peak memory and GPU completion timing remain open.
+
+### C2/C5a bounded tuning and draw capacity census
+Regional autotuning now distinguishes the effective batch cap and native
+derivative mode. Bound per-thread state to 64 keys, clearing old tuning
+history on a new-key overflow; no evaluator or geometry changes. C5 adds
+64-bit full-display per-node counts before index/VBO construction in the
+existing opt-in draw profiling lane. Test signed offset and uint32 index
+count domains, including a CCG that fits globally but a hypothetical single
+node does not. This is a conservative risk census, not a runtime draw refusal
+or node splitting fix. Hidden/coarse display can reduce emitted indices.
+The current oversized singleton batch and indivisible PBVH node remain
+explicit limitations. No new default flags enabled.

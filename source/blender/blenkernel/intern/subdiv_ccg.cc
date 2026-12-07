@@ -676,6 +676,8 @@ struct ShapeKeyBatchTuneState {
   int face_bucket = 0;
   int max_grids_per_face = 0;
   int thread_count = 0;
+  int max_batch = 0;
+  bool native_derivatives = false;
   bool has_mask = false;
   bool warmup_done = false;
   int trial_cursor = 0;
@@ -698,7 +700,9 @@ static ShapeKeyBatchTuneState &shape_key_batch_tune_state(
     const int face_bucket,
     const int max_grids_per_face,
     const int thread_count,
-    const bool has_mask)
+    const bool has_mask,
+    const int max_batch,
+    const bool native_derivatives)
 {
   static thread_local Vector<ShapeKeyBatchTuneState> states;
   for (ShapeKeyBatchTuneState &state : states) {
@@ -706,17 +710,26 @@ static ShapeKeyBatchTuneState &shape_key_batch_tune_state(
         state.face_bucket == face_bucket &&
         state.max_grids_per_face == max_grids_per_face &&
         state.thread_count == thread_count &&
+        state.max_batch == max_batch &&
+        state.native_derivatives == native_derivatives &&
         state.has_mask == has_mask)
     {
       return state;
     }
   }
 
+  /* C2: bounded per-thread tuning history. Only a new key can
+   * retire the old entries; no state pointer escapes the synchronous call. */
+  if (states.size() >= bke::subdiv_ccg_t11::max_regional_tune_entries) {
+    states.clear();
+  }
   ShapeKeyBatchTuneState state;
   state.grid_area = grid_area;
   state.face_bucket = face_bucket;
   state.max_grids_per_face = max_grids_per_face;
   state.thread_count = thread_count;
+  state.max_batch = max_batch;
+  state.native_derivatives = native_derivatives;
   state.has_mask = has_mask;
   states.append(state);
   return states.last();
@@ -1594,7 +1607,9 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
                                              face_bucket,
                                              max_grids_per_face,
                                              system_threads,
-                                             has_mask);
+                                             has_mask,
+                                             max_auto_batch,
+                                             native_derivatives);
 
     if (!tune_state->warmup_done) {
       batch_faces = std::min(4, max_auto_batch);

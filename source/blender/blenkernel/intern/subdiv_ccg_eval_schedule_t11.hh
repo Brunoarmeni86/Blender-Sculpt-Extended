@@ -6,6 +6,8 @@
 
 namespace blender::bke::subdiv_ccg_t11 {
 
+inline constexpr int max_regional_tune_entries = 64;
+
 /* Only schedule independent coarse-face work. The native evaluator,
  * precision, displacement, mask and post-evaluation normals are unchanged.
  * The legacy grain remains the fallback for small grids and single-thread

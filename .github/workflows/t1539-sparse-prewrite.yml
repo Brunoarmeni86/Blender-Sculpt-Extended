@@ -226,3 +226,8 @@ jobs:
 
       - name: STABLE01 offline native review self-test
         run: python doc/sculpt_extended/tests/stable01_review_native.py --self-test
+
+      - name: STABLE01 draw node capacity census arithmetic
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_draw_node_limits_test.cc -o /tmp/stable01_draw_node_limits
+          /tmp/stable01_draw_node_limits

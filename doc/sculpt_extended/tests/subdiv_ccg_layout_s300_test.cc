@@ -55,6 +55,7 @@ int main()
   static_assert(topology_counts(max, 129).vertices == 0);
   static_assert(topology_counts(1, max).vertices == 0);
   static_assert(topology_counts(1, 4).vertices == 0);
+  static_assert(blender::bke::subdiv_ccg_t11::max_regional_tune_entries == 64);
   using blender::bke::subdiv_ccg_t11::forced_face_batch;
   using blender::bke::subdiv_ccg_t11::regional_batch_scratch_fit;
   static_assert(forced_face_batch(nullptr) == 0);

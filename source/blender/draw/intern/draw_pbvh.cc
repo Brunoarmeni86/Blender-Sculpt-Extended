@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include "multires_draw_profile_v01.hh"
+#include "multires_draw_node_limits.hh"
 #include "BLI_map.hh"
 #include "BLI_math_geom.h"
 #include "BLI_math_vector_types.hh"
@@ -3398,6 +3399,31 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_tris_batches_legacy(const Object &objec
   const double v3deep_start = v3deep ? BLI_time_now_seconds() : 0.0;
   this->ensure_use_flat_layout(object, orig_mesh_data);
   this->free_nodes_with_changed_topology(pbvh);
+
+  /* C5: inspect full-layout bounds before constructing draw buffers.
+   * Keep this in the existing opt-in profiling path; do not silently drop
+   * nodes or mark dirty buffers clean on a diagnostic risk observation. */
+  if (multires_draw_probe) {
+    const SubdivCCG &ccg = *object.runtime->sculpt_session->subdiv_ccg;
+    const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+    uint64_t peak_vertices = 0, peak_tri = 0, peak_lines = 0;
+    int64_t invalid = 0, risky = 0;
+    nodes_to_update.foreach_index([&](const int i) {
+      const auto counts = node_limits::full_display(
+          nodes[i].grids().size(), ccg.grid_size, use_flat_layout_[i]);
+      invalid += !counts.valid;
+      risky += counts.valid && !counts.representable();
+      peak_vertices = std::max(peak_vertices, counts.vertices);
+      peak_tri = std::max(peak_tri, counts.triangle_indices);
+      peak_lines = std::max(peak_lines, counts.line_indices);
+    });
+    multires_draw_profile_v01::log(
+        "[STABLE01_C5_NODE_LIMITS] nodes=%lld invalid=%lld full_display_risk=%lld "
+        "max_vertices=%llu max_tri_indices=%llu max_line_indices=%llu authority=0\n",
+        static_cast<long long>(nodes_to_update.size()), static_cast<long long>(invalid),
+        static_cast<long long>(risky), static_cast<unsigned long long>(peak_vertices),
+        static_cast<unsigned long long>(peak_tri), static_cast<unsigned long long>(peak_lines));
+  }
 
   const double v3deep_indices_start = v3deep ? BLI_time_now_seconds() : 0.0;
   const Span<gpu::IndexBufPtr> ibos = this->ensure_tri_indices(
