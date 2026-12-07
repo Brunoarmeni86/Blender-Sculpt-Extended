@@ -622,6 +622,10 @@ def main():
                    help="Detached F20 comparison in STAGED CHECK only; no timing override")
     p.add_argument("--xperf-rebuild-ccg", action="store_true",
                    help="F21 control: explicitly disable retained CCG and deferred sync")
+    p.add_argument("--xperf-refresh-pair", choices=("10", "01"),
+                   help="F22 mixed KEEP_CCG/DEFER_SYNC request; observe actual route, no assumed equivalence")
+    p.add_argument("--timing-path", choices=("fixed", "offset"), default="fixed",
+                   help="Separate deterministic timing workload; offset is not a retry")
     p.add_argument("--verify-timing-effects", action="store_true",
                    help="F21 separate timing lane: hash each edited/published state outside timers")
     p.add_argument("--xperf-producer-census", action="store_true",
@@ -657,6 +661,10 @@ def main():
         p.error("Shared raw cache requires PERF06 canonical oracle")
     if args.xperf_rebuild_ccg and (args.keep_ccg or not args.canonical_oracle_perf06):
         p.error("F21 rebuild control requires canonical oracle and no --keep-ccg")
+    if args.xperf_refresh_pair and (args.keep_ccg or args.xperf_rebuild_ccg or not args.canonical_oracle_perf06):
+        p.error("F22 mixed refresh control requires canonical oracle and exclusive flags")
+    if args.timing_path != "fixed" and not args.verify_timing_effects:
+        p.error("F22 offset timing path requires verified timing")
     if args.verify_timing_effects and (args.subdiv_compare or args.base_sparse):
         p.error("F21 timing effect lane is for layer commits")
     if args.xperf_producer_census and not args.canonical_oracle_perf06:
@@ -807,6 +815,8 @@ def main():
                     xperf_normal_mode=args.xperf_normal_mode,
                     xperf_producer_census=args.xperf_producer_census,
                     xperf_rebuild_ccg=args.xperf_rebuild_ccg,
+                    xperf_refresh_pair=args.xperf_refresh_pair,
+                    timing_path=args.timing_path,
                     verify_timing_effects=args.verify_timing_effects,
                     protected_fixture_perf06=args.protected_fixture_perf06,
                     regional_native_derivatives_perf06=args.regional_native_derivatives_perf06,
@@ -880,7 +890,11 @@ def main():
         if args.xperf_rebuild_ccg:
             flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG="0",
                          BLENDER_SCULPT_COMMIT_DEFER_SYNC="0")
+        if args.xperf_refresh_pair:
+            flags.update(BLENDER_SCULPT_COMMIT_KEEP_CCG=args.xperf_refresh_pair[0],
+                         BLENDER_SCULPT_COMMIT_DEFER_SYNC=args.xperf_refresh_pair[1])
         flags["BSE_PERF21_VERIFY_TIMING"] = "1" if args.verify_timing_effects and phase == "TIMING" else "0"
+        flags["BSE_PERF22_TIMING_PATH"] = args.timing_path if phase == "TIMING" else "fixed"
         if args.base_sparse:
             flags.update(BSE_PERF01_BASE="1",
                          BLENDER_MULTIRES_GEOMETRY_PROBE_T151="1",
@@ -1067,9 +1081,16 @@ def main():
             if phase == "CHECK" and route == "STAGED" and args.layer_oracle != "off":
                 row["layer_observation"] = layer_observation_evidence(log, args.layer_oracle)
             if phase == "TIMING":
-                row["timing"] = timing_summary(native_report["steps"])
-                row["per_stroke_effect_verified"] = native_report["per_stroke_effect_verified"]
+                steps = native_report.get("steps", [])
+                row["timing"] = timing_summary(steps)
+                row["completed_steps"] = len(steps)
+                row["requested_steps"] = count
+                row["timing_complete"] = len(steps) == count and row["result"] == "COMPLETE_REVIEW_REQUIRED"
+                row["per_stroke_effect_verified"] = (native_report.get("per_stroke_effect_verified") is True
+                                                      and row["timing_complete"])
                 row["timing_effect_probe"] = native_report.get("timing_effect_probe", "OFF")
+                row["timing_path"] = native_report.get("timing_path", "fixed")
+                row["failed_stroke"] = native_report.get("active_stroke")
                 if args.verify_timing_effects and row["per_stroke_effect_verified"] is not True:
                     row["result"] = "FAIL"
             if phase != "PREPARE" and (sha(fixture) != identity["fixture_sha256"] or

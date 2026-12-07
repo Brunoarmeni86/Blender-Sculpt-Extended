@@ -54,7 +54,33 @@ def matrix(suite):
             rows.append(("verified_scale_L"+str(level),("--candidate-ab","--keep-ccg",
                          "--scale-study","--level",str(level),"--grid","17","--layers","1",
                          "--verify-timing-effects")))
+    if suite == "f22":
+        for protected in (False, True):
+            for pair, refresh in (("11", ("--keep-ccg",)), ("00", ("--xperf-rebuild-ccg",)),
+                                  ("10", ("--xperf-refresh-pair", "10")),
+                                  ("01", ("--xperf-refresh-pair", "01"))):
+                name = ("protected" if protected else "ordinary") + "_f22_c02on_" + pair
+                opts = tuple(x for x in CHECK if x != "--keep-ccg") + (
+                    "--level", "4", "--grid", "17", "--layers", "3", "--keep-implicit-zero",
+                    "--xperf-normal-mode", "adaptive", "--xperf-producer-census") + refresh
+                if protected:
+                    opts += ("--protected-fixture-perf06",)
+                rows.append((name, opts))
+        for level in (5, 6, 7):
+            for path in ("fixed", "offset"):
+                rows.append(("verified_scale_L" + str(level) + "_" + path,
+                             ("--candidate-ab", "--keep-ccg", "--scale-study", "--level", str(level),
+                              "--grid", "17", "--layers", "1", "--verify-timing-effects",
+                              "--timing-path", path)))
     return rows
+
+def refresh_sequence(events, protected, expected=None):
+    # Only the single observed pre-fixture setup event may be excluded.
+    normalized = events[1:] if protected and events[:1] == ["NO_PENDING"] else events[:]
+    valid = len(normalized) == 3 and all(x in ("GEOMETRY", "DEFERRED") for x in normalized)
+    return dict(raw=events, commits=normalized, expected=expected,
+                observed=valid and (expected is None or normalized == [expected] * 3),
+                mixed_request=expected is None)
 
 def parse_evidence(log):
     result = {tag: [] for tag in TAGS}
@@ -142,6 +168,14 @@ def self_test():
     assert len(matrix("all")) == 7
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
+    assert len(matrix("f22")) == 14
+    assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
+    assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6
+    assert refresh_sequence(["NO_PENDING", "DEFERRED", "DEFERRED", "DEFERRED"], True, "DEFERRED")["observed"]
+    assert not refresh_sequence(["NO_PENDING", "DEFERRED", "DEFERRED", "DEFERRED"], False, "DEFERRED")["observed"]
+    assert not refresh_sequence(["DEFERRED", "NO_PENDING", "DEFERRED"], True, "DEFERRED")["observed"]
+    assert refresh_sequence(["GEOMETRY", "DEFERRED", "GEOMETRY"], False)["observed"]
+    assert not refresh_sequence(["GEOMETRY", "DEFERRED", "GEOMETRY"], False, "GEOMETRY")["observed"]
     checks=[o for n,o in matrix("f21") if not n.startswith("verified_scale")]
     assert len(checks)==8 and sum("--keep-implicit-zero" in o for o in checks)==4
     assert sum("--xperf-rebuild-ccg" in o for o in checks)==4
@@ -168,7 +202,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -241,10 +275,19 @@ def main():
                     log=logpath.read_text(encoding="utf-8",errors="replace") if logpath.is_file() else ""
                     row["refresh"][route]=re.findall(r"\[LAYER_COMMIT_REFRESH\] request=(\w+)",log)
                     row["c02"][route]=parse_evidence(log)["PERF06_KEEP_IMPLICIT_ZERO"]
-                if args.suite=="f21":
-                    expected="GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED"
-                    row["refresh_control_observed"]=row["refresh"]["STAGED"]==[expected]*3
+                if args.suite in ("f21", "f22"):
+                    expected = (None if "--xperf-refresh-pair" in options else
+                                "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
+                    row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
+                        "--protected-fixture-perf06" in options, expected)
+                    row["refresh_control_observed"] = row["refresh_control"]["observed"]
+                    # No inferred numerical acceptance from process exit or refresh evidence.
                 write(cell/"xperf_evidence.json",evidence)
+            elif name.startswith("verified_scale") and results is not None:
+                row["timing_evidence"] = {route: {k: results.get(route+"_TIMING", {}).get(k)
+                    for k in ("result", "timing", "completed_steps", "requested_steps", "timing_complete",
+                              "per_stroke_effect_verified", "timing_path", "failed_stroke", "native_error")}
+                    for route in ("GLOBAL", "STAGED")}
             # Existing pilot owns timing extraction and integrity semantics.
             # Do not label exit 2 or absent evidence PASS.
             row["status"] = ("COMPLETE_REVIEW_REQUIRED" if code==0 and row["identity_matches"]

@@ -408,3 +408,24 @@ streaming another grid does not evict a hot tile. No cross-stroke lease or
 native revision inferred. No live normal buffer release. F21-F remains
 blocked by actual writer closure and read lifetime. Native build and GPU
 interactive S300 still separate.
+
+
+## F22-A/B/C/D — F21 native audit and controlled follow-up
+
+Original archive PERF06_F20_NATIVE_20261207_180554.rar, campaign source
+807a47e89d44ab73d08ea37e1696ed93048a95a5, suite f21, 11/11 cells with
+matching source/binary identity. C02 ON: exact captured channels on all
+three routes; OFF: GLOBAL and REJECT mismatch, STAGED exact. C02 does not
+remove geometric residuals. STAGED KEEP roundtrip 43 ordinary / 34 protected;
+REBUILD zero but shifts differences into commit. No numeric acceptance.
+Do not enable C02 or rebuild by default. Protected setup emits one leading
+NO_PENDING before the three requested refresh events. F22 normalizes only
+that prefix; missing/extra/interleaved markers remain invalid. Mixed flag
+pairs report observed request sequence without assuming independent native
+semantics. F22 suite: eight L4 cells C02 ON x ordinary/protected x 11/00/10/01;
+six L5-L7 verified timing cells fixed vs deterministic offset. Separate
+workloads; no retry or promotion of partial timings. Failed stroke retains
+attempt stage, input coordinates and available hashes; successful steps
+remain separate and partial status explicit. No numerical threshold changed.
+Live reconciliation, protected global fallback, native cache revision/lease
+and dense-buffer removal remain blocked pending actual writer/reader evidence.
