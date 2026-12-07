@@ -49,7 +49,11 @@ def load_surface(path):
     data=np.memmap(path,mode="r",offset=HEADER,dtype=dt,shape=(grids,))
     return (level,grids,area,count),data
 
-def compare(a_path,b_path):
+def compare(a_path,b_path,detail_limit=0):
+    """Optional bounded sample localization; aggregate gates are unchanged."""
+    require(isinstance(detail_limit, int) and 0 <= detail_limit <= 1024,
+            "invalid sample detail limit")
+    details=[]
     la,a=load_surface(a_path);lb,b=load_surface(b_path)
     require(la==lb,"surface index layout differs")
     level,grids,area,count=la
@@ -97,6 +101,23 @@ def compare(a_path,b_path):
         result["protected_interior_changed"]+=c(pc&~boundary)
         result["unprotected_changed"]+=c(changed&~protected)
         result["finite_changed"]+=c(fc)
+        if detail_limit and len(details)<detail_limit and changed.any():
+            # Traverse grid/sample order deterministically; never build a
+            # whole-surface list of differences. Bits preserve NaNs and -0.
+            for g in range(len(x)):
+                if len(details)>=detail_limit:
+                    break
+                for off in np.flatnonzero(changed[g])[:detail_limit-len(details)]:
+                    k=int(off)
+                    before=p[g,k].view("<u4")
+                    after=q[g,k].view("<u4")
+                    details.append(dict(grid=start+g,offset=k,x=k%side,y=k//side,
+                        boundary=bool(boundary[k]),protected=bool(protected[g,k]),
+                        finite=bool(finite[g,k]),
+                        axes=[axis for axis in range(3) if bits[g,k,axis]],
+                        before_bits=[f"{int(v):08x}" for v in before],
+                        after_bits=[f"{int(v):08x}" for v in after],
+                        distance=math.sqrt(float(sq[g,k])) if finite[g,k] else None))
         for key,threshold in (("gt_1e_7",1e-7),("gt_1e_6",1e-6),("gt_1e_5",1e-5),("gt_1e_4",1e-4)):
             result[key]+=c(finite&(sq>threshold*threshold))
         if finite.any():
@@ -113,6 +134,9 @@ def compare(a_path,b_path):
     result["exact_geometry"]=not result["changed_samples"] and not result["nonfinite_samples"]
     result["exact_protection"]=not any(result[k] for k in ("mask_changed","hidden_changed","invalid_protection_samples"))
     result["diagnostic_only"]=True
+    if detail_limit:
+        result["sample_detail"]=dict(limit=detail_limit,records=details,
+            omitted=result["changed_samples"]-len(details))
     return result
 
 def fresh_recovery_mask_coverage(metrics):
@@ -518,6 +542,47 @@ class TestSurface(unittest.TestCase):
             self.assertTrue(r["exact_protection"])
             self.assertAlmostEqual(r["max_distance"],0.001)
             self.assertTrue(compare(a,a)["exact_geometry"])
+    def test_sample_detail(self):
+        with tempfile.TemporaryDirectory() as root:
+            a=Path(root)/"a";b=Path(root)/"b"
+            p=np.zeros((4,3),dtype=np.float32);q=p.copy()
+            q[0,0]=1e-5;q[1,2]=-0.0;q[2,0]=np.nan
+            self.write(a,p,[1,0,0,0],[0,0,1,0]);self.write(b,q,[1,0,0,0],[0,0,1,0])
+            full=compare(a,b,detail_limit=4)
+            detail=full.pop("sample_detail")
+            self.assertEqual(full,compare(a,b))
+            self.assertEqual(detail["omitted"],0)
+            rows=detail["records"]
+            self.assertEqual([v["offset"] for v in rows],[0,1,2])
+            self.assertEqual([v["protected"] for v in rows],[True,False,True])
+            self.assertEqual(rows[1]["axes"],[2])
+            self.assertEqual(rows[1]["before_bits"][2],"00000000")
+            self.assertEqual(rows[1]["after_bits"][2],"80000000")
+            self.assertEqual(rows[1]["distance"],0.0)
+            self.assertIsNone(rows[2]["distance"])
+            self.assertEqual(compare(a,b,detail_limit=1)["sample_detail"]["omitted"],2)
+            self.assertEqual(compare(a,a,detail_limit=1)["sample_detail"]["records"],[])
+            json.dumps(detail,allow_nan=False)
+            with self.assertRaises(ValueError):
+                compare(a,b,detail_limit=1025)
+
+    def test_sample_detail_interior_and_grid_index(self):
+        with tempfile.TemporaryDirectory() as root:
+            a=Path(root)/"a";b=Path(root)/"b"
+            for path,modified in ((a,False),(b,True)):
+                with path.open("wb") as f:
+                    f.write(MAGIC+struct.pack("<4Q",2,33,9,297))
+                    for g in range(33):
+                        p=np.zeros((9,3),dtype="<f4")
+                        if modified and g==32:
+                            p[4,1]=1.0
+                        f.write(p.tobytes())
+                        f.write(np.zeros(9,dtype="<f4").tobytes())
+                        f.write(np.zeros(9,dtype="u1").tobytes())
+            row=compare(a,b,detail_limit=1)["sample_detail"]["records"][0]
+            self.assertEqual((row["grid"],row["offset"],row["x"],row["y"]),(32,4,1,1))
+            self.assertFalse(row["boundary"])
+
     def test_fresh_recovery_mask_coverage(self):
         with tempfile.TemporaryDirectory() as root:
             a = Path(root) / "a"

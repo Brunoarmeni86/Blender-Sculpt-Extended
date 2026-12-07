@@ -1305,7 +1305,13 @@ def main():
         comparisons = {}
         def measure(name, a, b):
             try:
-                comparisons[name] = dict(status="MEASURED", **compare(a, b))
+                # F18-B: localize exact sample differences in the existing
+                # save/reopen/commit comparisons without changing admission.
+                detail = 128 if (args.candidate_ab and name.startswith(
+                    ("GLOBAL_", "STAGED_", "REJECT_")) and
+                    (name.endswith(("_save", "_reopen", "_roundtrip", "_reopened_vs_global"))
+                     or re.search(r"_commit_\d+$", name))) else 0
+                comparisons[name] = dict(status="MEASURED", **compare(a, b, detail_limit=detail))
             except Exception as exc:
                 comparisons[name] = dict(status="NOT_AVAILABLE", error=str(exc))
         for route in routes:

@@ -32,3 +32,22 @@ negative weight, legacy/irregular, mixed-channel and descriptor tests.
 F18-B/D: retain independent reference and existing queue union; next
 localize the 43 live residuals before deciding sparse stores/retirement.
 No tolerance relaxation. No native test or new binary executed here.
+
+## F18-B1 — bounded MRGeo sample localization and CI contract repair
+
+The F18-C standalone run 47852457205 failed at the old Python binding
+contract: it still searched for the positive sampled-count equality after
+F18-C changed it to an explicit negative guard. The test now requires the
+count mismatch to reject with layer_count before the final successful return.
+The native matcher remains unchanged.
+
+The existing MRGeo comparator already counts boundary/interior changes.
+An opt-in bounded detail list (128 records in selected A/B pilot comparisons)
+now captures grid, local offset, x/y, boundary, protection, finite status,
+changed axes, exact before/after float32 bits and finite distance. Omitted
+counts are explicit. Save, reopen, full roundtrip and each commit are kept
+separate for GLOBAL/STAGED/REJECT. The default comparison remains unchanged.
+This is observation only: not a tangent-space oracle, not PTEX identity proof,
+not permission to modify a live CCG sample or retire a queue. C02 remains opt-in;
+its same-binary A/B and actual residual localization require the native raw
+files. No new native binary is needed to analyze existing MRGeo files.

@@ -12,8 +12,10 @@ class Contract(unittest.TestCase):
                        "data.masks !=", "data.faces.data().data()", "data.face_ptex_offset.data()",
                        "data.texture_matrix[col][row]", "offsets[face] != cursor",
                        "data.ptex_face_corner[cursor].face_index != face",
-                       "data.sampled_layers[sampled] != &layer", "sampled == data.sampled_layers.size()"):
+                       "data.sampled_layers[sampled] != &layer"):
             self.assertIn(marker, src)
+        # F18 spells the original equality as an explicit refusal.
+        self.assertRegex(src, r'if\s*\(sampled != data\.sampled_layers\.size\(\)\)\s*\{\s*return reject\("layer_count"\);\s*\}\s*return true;')
         self.assertNotIn("data.sampled_layers[sampled]->", src)
         shape = read("intern/multires_sculpt_layers.cc").split("bool shape_key_fast_update(", 1)[1]
         self.assertLess(shape.index("displacement_matches_shape_key_binding("), shape.index("if (!reuse_binding)"))
