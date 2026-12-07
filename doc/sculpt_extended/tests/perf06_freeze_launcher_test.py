@@ -25,7 +25,7 @@ class FreezeLauncher(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("if ($ConservativeOnly -and (!$ExistingExe -or $BinaryCommit -ne $Head))", source)
         block = source.split("# GLOBAL route, clean inherited environment", 1)[1].split(
-            "} elseif ($ScaleOnly)", 1)[0]
+            "} elseif ($Perf06FocusedOnly)", 1)[0]
         self.assertEqual(block.count("Invoke-Cell"), 3)
         for token in ("--candidate-ab", "--keep-ccg", "--canonical-oracle-perf06",
                       "--packed-undo", "--strength-reconstruct"):

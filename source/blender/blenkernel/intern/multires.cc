@@ -6954,7 +6954,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
      * subset check authorizes local active-layer publication. The layer-specific
      * proof is not implemented yet; use the full staged layer solver. Only an
      * explicitly named diagnostic control can exercise the old local route. */
-    const char *legacy_control = BLI_getenv("BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04");
+    const char *legacy_control_env = BLI_getenv("BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04");
+    const bool legacy_control = legacy_control_env && std::strcmp(legacy_control_env, "1") == 0;
     const char *perf02_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
     const bool perf02_requested = perf02_env && std::strcmp(perf02_env, "1") == 0;
     const bool perf02_scope = !perf02_requested ||
@@ -6969,7 +6970,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
          !CustomData_external_test(&mesh->corner_data, CD_MDISPS));
     const auto layer_route = bke::multires_journal::layer_local_route(
         multires_sculpt_local_commit_enabled(), false,
-        perf02_scope && legacy_control && std::strcmp(legacy_control, "1") == 0);
+        perf02_scope && legacy_control);
     if (layer_route == bke::multires_journal::LayerLocalRoute::LegacyControl) {
       std::printf("[AUDIT04_LAYER_GUARD] route=LEGACY_CONTROL authority=0\n");
     }
@@ -6980,9 +6981,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     std::fflush(stdout);
     Perf06CanonicalBefore canonical_before;
     const char *before_env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06");
+    /* BLI_getenv may reuse its storage on Windows. The scalar must survive
+     * master publication and all subsequent diagnostic environment reads. */
+    const bool canonical_oracle_requested = before_env && std::strcmp(before_env, "1") == 0;
     if (perf02_requested && perf02_scope &&
         layer_route != bke::multires_journal::LayerLocalRoute::Full &&
-        before_env && std::strcmp(before_env, "1") == 0)
+        canonical_oracle_requested)
     {
       try {
         auto before = multires_perf06_full_reference(*mesh, *mmd, *ccg);
@@ -7041,7 +7045,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       /* Optional post-publication diagnostics must not turn a successfully
        * published master into a retryable commit on STL allocation failure. */
       try {
-        if (before_env && std::strcmp(before_env, "1") == 0) {
+        if (canonical_oracle_requested) {
           /* Pointer/stack binding observation only. Does not prove cage,
            * evaluator numeric refinement, concurrency or reusable ownership. */
           const bool bound = ccg->subdiv &&
@@ -7083,16 +7087,30 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           ss.multires_owner.key() == bke::multires_owner::Key{
               object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid})
       {
-        if (bke::multires_journal::baseline_enabled()) {
-          multires_journal_capture_baseline(ss, *ccg);
+        /* The persistent layer is already committed. Failure to arm a new
+         * diagnostic window must not return a retryable master failure. */
+        try {
+          if (bke::multires_journal::baseline_enabled()) {
+            multires_journal_capture_baseline(ss, *ccg);
+          }
+          else {
+            multires_perf02_sparse_arm(ss, *ccg);
+          }
+          multires_perf03_bind_layer_observation(*mesh, *mmd, *ccg);
+          std::printf("[PERF03_LAYER_COVERAGE_BOUNDARY] dense=%d sparse=%d authority=0\n",
+                      int(bke::multires_journal::baseline_enabled()),
+                      int(multires_perf02_independent_shadow_enabled()));
         }
-        else {
-          multires_perf02_sparse_arm(ss, *ccg);
+        catch (const std::bad_alloc &) {
+          /* Retire partial diagnostic evidence, not the committed master or
+           * any unrelated live channels. The next stroke has no coverage
+           * authority from this failed observation. */
+          std::lock_guard lock(ccg->sculpt_dirty_position_grids_mutex);
+          ccg->sculpt_journal_baseline.retire();
+          ccg->sculpt_sparse_prewrite.unknown_before_write();
+          ccg->sculpt_layer_observation = {};
+          std::printf("[PERF03_LAYER_COVERAGE_BOUNDARY] result=REFUSED reason=allocation master_committed=1 authority=0\n");
         }
-        multires_perf03_bind_layer_observation(*mesh, *mmd, *ccg);
-        std::printf("[PERF03_LAYER_COVERAGE_BOUNDARY] dense=%d sparse=%d authority=0\n",
-                    int(bke::multires_journal::baseline_enabled()),
-                    int(multires_perf02_independent_shadow_enabled()));
         std::fflush(stdout);
       }
       /* COMMIT_KEEP_CCG_V1: the local solver only publishes persistent layer

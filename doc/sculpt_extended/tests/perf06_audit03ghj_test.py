@@ -83,6 +83,32 @@ class Audit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analyze(p)
 
+    def test_postmaster_controls_survive_environment_reads(self):
+        src = MULTIRES.read_text()
+        block = src.split("const char *legacy_control_env =", 1)[1].split(
+            "const bool live_displacement_active", 1)[0]
+        self.assertLess(block.index("const bool legacy_control ="),
+                        block.index("const char *perf02_env"))
+        self.assertIn("perf02_scope && legacy_control);", block)
+        self.assertLess(block.index("const bool canonical_oracle_requested ="),
+                        block.index("const MultiresLocalCommitResult local_result ="))
+        after = block.split("const MultiresLocalCommitResult local_result =", 1)[1]
+        self.assertNotIn("before_env", after)
+        self.assertIn("if (canonical_oracle_requested)", after)
+
+    def test_observation_failure_after_master_does_not_retry(self):
+        src = MULTIRES.read_text()
+        block = src.split("/* The persistent layer is already committed.", 1)[1].split(
+            "/* The independent precommit reference", 1)[0]
+        handler = block.split("catch (const std::bad_alloc &)", 1)[1]
+        self.assertIn("sculpt_journal_baseline.retire()", handler)
+        self.assertIn("sculpt_sparse_prewrite.unknown_before_write()", handler)
+        self.assertIn("sculpt_layer_observation = {}", handler)
+        self.assertIn("master_committed=1", handler)
+        self.assertIn("return true;", handler)
+        self.assertNotIn("return false;", handler)
+        self.assertNotIn("return fail()", handler)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129
