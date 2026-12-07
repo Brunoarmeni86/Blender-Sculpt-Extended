@@ -109,4 +109,72 @@ inline bool solve(const System &s, Step &out)
   out = x;
   return true;
 }
+/* Numerical nullspace of fixed-output response rows. Bounded by the
+ * number of displacement components, independent of surface extent.
+ * A fresh full oracle is still mandatory: linearization is approximate. */
+struct Constraints {
+  std::size_t columns = 0, rank = 0;
+  std::array<Step,max_columns> basis{};
+
+  bool project(Step &v) const
+  {
+    if (!columns || columns > max_columns || rank > columns) return false;
+    for (int pass = 0; pass < 2; ++pass) {
+      for (std::size_t k = 0; k < rank; ++k) {
+        double dot = 0.0;
+        for (std::size_t j = 0; j < columns; ++j) dot += v[j]*basis[k][j];
+        for (std::size_t j = 0; j < columns; ++j) v[j] -= dot*basis[k][j];
+      }
+    }
+    for (std::size_t j = 0; j < columns; ++j) {
+      if (!std::isfinite(v[j])) return false;
+    }
+    return true;
+  }
+
+  bool add(Step row)
+  {
+    if (!columns || columns > max_columns || rank > columns) return false;
+    double scale = 0.0;
+    for (std::size_t j = 0; j < columns; ++j) {
+      if (!std::isfinite(row[j])) return false;
+      scale = std::max(scale,std::abs(row[j]));
+    }
+    if (scale == 0.0) return true;
+    for (std::size_t j = 0; j < columns; ++j) row[j] /= scale;
+    if (!project(row)) return false;
+    double norm2 = 0.0;
+    for (std::size_t j = 0; j < columns; ++j) norm2 += row[j]*row[j];
+    if (norm2 <= 1.0e-20) return true;
+    if (rank == columns) return false;
+    for (std::size_t j = 0; j < columns; ++j) row[j] /= std::sqrt(norm2);
+    basis[rank++] = row;
+    return true;
+  }
+};
+
+inline bool solve_constrained(const System &s,const Constraints &c,Step &out)
+{
+  if (s.columns != c.columns || !s.columns || s.columns > max_columns ||
+      c.rank >= c.columns || !s.rows || s.rows > max_rows) return false;
+  System projected = s;
+  for (std::size_t i = 0; i < s.rows; ++i) {
+    if (!c.project(projected.jacobian[i])) return false;
+  }
+  Step x{};
+  if (!solve(projected,x) || !c.project(x)) return false;
+  double factor = 1.0;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    if (std::abs(x[j]) > s.limits[j]) factor = std::min(factor,s.limits[j]/std::abs(x[j]));
+  }
+  bool changed = false;
+  for (std::size_t j = 0; j < s.columns; ++j) {
+    x[j] *= factor;
+    if (!std::isfinite(x[j]) || std::abs(x[j]) > s.limits[j]) return false;
+    changed |= x[j] != 0.0;
+  }
+  if (!changed) return false;
+  out = x;
+  return true;
+}
 }  // namespace blender::bke::multires_seam_solver

@@ -44,5 +44,21 @@ int main()
   assert(residual_progress(target,before,after,true)==ResidualProgress::Improved);
   assert(residual_progress(target,before,after,false)==ResidualProgress::Rejected);
   assert(residual_progress(target,target,after,true)==ResidualProgress::Rejected);
+  System constrained;
+  constrained.rows=1; constrained.columns=2;
+  constrained.jacobian[0][0]=1.0;
+  constrained.residual[0]=1.0;
+  constrained.limits[0]=2.0; constrained.limits[1]=2.0;
+  Constraints c; c.columns=2;
+  Step equal{}; equal[0]=1.0; equal[1]=-1.0;
+  assert(c.add(equal) && c.rank==1);
+  assert(c.add(equal) && c.rank==1);
+  assert(solve_constrained(constrained,c,x));
+  assert(std::abs(x[0]-1.0)<1e-6 && std::abs(x[0]-x[1])<1e-12);
+  Step freeze{}; freeze[0]=1.0;
+  assert(c.add(freeze) && c.rank==2);
+  assert(!solve_constrained(constrained,c,x));
+  freeze[0]=std::numeric_limits<double>::quiet_NaN();
+  assert(!c.add(freeze));
   std::puts("STABLE01_SEAM_SOLVER_PASS");
 }

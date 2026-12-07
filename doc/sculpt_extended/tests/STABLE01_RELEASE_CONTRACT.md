@@ -435,3 +435,17 @@ only improve or stay unchanged. Always restore detached pages, even if the
 trial improves. Skip incomplete target census, excessive memory or >262144
 positions. Native execution and combination with interior routes remain
 pending; standalone tests do not certify the native translation unit.
+
+### AUDIT-S02c.5 / S02h.1 constrained and composed private trial
+Select a deterministic seed and its native reverse dependency group rather
+than the first two unrelated global raw slots. This is not yet a complete
+connected-component partition (coarse-face displacement coupling remains).
+Measure responses of fixed outputs (protected/excluded or already exact)
+and construct a deterministic bounded nullspace from up to 128 changed
+fixed outputs. Project the damped solution into that space; a full-rank
+constraint system is refused. The global independent float gate remains
+mandatory. Store at most two accepted seam proposals as value copies;
+replay only after an accepted interior iteration and exact original-payload
+match. Compare every output against the interior reference, and protected
+outputs against the original pre-edit view. Always rollback the seam replay.
+No publication, no persistent topology, no evaluator reuse claim.

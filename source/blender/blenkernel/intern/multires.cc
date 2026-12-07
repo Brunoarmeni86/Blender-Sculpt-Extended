@@ -3781,6 +3781,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         size_t residual_count = 0;
         uint64_t residual_eligible = 0;
         std::vector<uint64_t> seam_targets;
+        struct SeamReplay {
+          uint64_t slot;
+          int dirty_i, sample;
+          float3 original, proposed;
+        };
+        std::array<SeamReplay,bke::multires_seam_solver::max_writes> seam_replay{};
+        size_t seam_replay_count = 0;
+        std::unordered_set<uint64_t> seam_replay_impact;
         const auto measure_candidate = [&](int variant) -> bool {
         auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!candidate_view || candidate_view->positions.size() != n) return false;
@@ -3845,16 +3853,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           std::vector<Slot> raw;
           std::unordered_set<Slot> affected;
           uint64_t excluded = 0, protected_outputs = 0, available = 0;
+          const auto lookup = [&](int stage, Slot id, Group &group) {
+            Vector<uint64_t> members;
+            bool pair = false;
+            if (!BKE_subdiv_ccg_canonical_seam_group_perf06(ccg,stage,id,members,pair)) return false;
+            group.kind = pair ? Kind::Pair : Kind::Accumulate;
+            group.slots.assign(members.begin(),members.end());
+            return true;
+          };
           const auto seam_scope = [&]() -> bool {
             if (seam_targets.empty()) return boundary == 0;
-            const auto lookup = [&](int stage, Slot id, Group &group) {
-              Vector<uint64_t> members;
-              bool pair = false;
-              if (!BKE_subdiv_ccg_canonical_seam_group_perf06(ccg,stage,id,members,pair)) return false;
-              group.kind = pair ? Kind::Pair : Kind::Accumulate;
-              group.slots.assign(members.begin(),members.end());
-              return true;
-            };
             Plan plan{uint64_t(n)};
             for (Slot slot : seam_targets) {
               if (!plan.target(slot)) return false;
@@ -3959,7 +3967,26 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             };
             std::array<Write,solver::max_writes> writes{};
             size_t count = 0;
-            for (Slot slot : raw) {
+            /* Pick a single seed and its native reverse dependency group.
+             * This is a bounded group, not a proof of disjoint components:
+             * coarse-face cross-grid reads may couple separate groups. */
+            std::vector<Slot> group_raw;
+            bool seeded = false;
+            for (Slot target_slot : seam_targets) {
+              if (!admitted(target_slot)) continue;
+              Plan group_plan{uint64_t(n)};
+              if (!group_plan.target(target_slot)) return "GROUP_FAILED";
+              for (int stage = 5; stage >= 0; --stage) {
+                if (!group_plan.reverse_stage_local(stage,lookup)) return "GROUP_FAILED";
+              }
+              if (!group_plan.raw_members(group_raw)) return "GROUP_FAILED";
+              if (std::any_of(group_raw.begin(),group_raw.end(),admitted)) {
+                seeded = true;
+                break;
+              }
+            }
+            if (!seeded) return "NO_ADMITTED_TARGET";
+            for (Slot slot : group_raw) {
               if (!admitted(slot)) continue;
               const int g = int(slot / area), i = int(slot % area);
               const int dirty_i = private_indices.at(g);
@@ -3986,6 +4013,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                            double(candidate_view->positions[slot][axis]);
               }
             }
+            /* A fixed output is protected/excluded or already exact.
+             * Keep only changed fixed outputs, cap sparse response storage.
+             * All other outputs still participate in the final global gate. */
+            std::unordered_map<Slot,std::array<solver::Step,3>> fixed_response;
+            constexpr size_t max_fixed = 128;
             for (size_t col = 0; col < system.columns; ++col) {
               const Write &w = writes[col/3];
               const int axis = int(col%3);
@@ -4003,10 +4035,20 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               auto probe = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
               if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
               for (int64_t slot = 0; slot < n; ++slot) {
-                if (!affected.count(Slot(slot)) &&
-                    !finite_exact(candidate_view->positions[slot],probe->positions[slot]))
-                {
-                  return "IMPACT_ESCAPE";
+                const float3 &before_pos = candidate_view->positions[slot];
+                const float3 &after_pos = probe->positions[slot];
+                if (!std::isfinite(after_pos.x) || !std::isfinite(after_pos.y) ||
+                    !std::isfinite(after_pos.z)) return "NONFINITE_PROBE";
+                if (finite_exact(before_pos,after_pos)) continue;
+                if (!affected.count(Slot(slot))) return "IMPACT_ESCAPE";
+                if (admitted(Slot(slot)) && !finite_exact(ccg.positions[slot],before_pos)) continue;
+                auto it = fixed_response.find(Slot(slot));
+                if (it == fixed_response.end()) {
+                  if (fixed_response.size() == max_fixed) return "CONSTRAINT_BUDGET";
+                  it = fixed_response.emplace(Slot(slot),std::array<solver::Step,3>{}).first;
+                }
+                for (int a = 0; a < 3; ++a) {
+                  it->second[a][col] = (double(after_pos[a])-double(before_pos[a])) / actual;
                 }
               }
               for (size_t t = 0; t < targets.size(); ++t) {
@@ -4018,8 +4060,22 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 }
               }
             }
+            solver::Constraints constraints;
+            constraints.columns = system.columns;
+            std::vector<Slot> fixed_ids;
+            for (const auto &entry : fixed_response) fixed_ids.push_back(entry.first);
+            std::sort(fixed_ids.begin(),fixed_ids.end());
+            for (Slot slot : fixed_ids) {
+              for (const auto &row : fixed_response.at(slot)) {
+                if (!constraints.add(row)) return "CONSTRAINT_INVALID";
+              }
+            }
+            std::printf("[STABLE01_S02_SEAM_CONSTRAINT] fixed=%llu rank=%llu columns=%llu authority=0\n",
+                        static_cast<unsigned long long>(fixed_ids.size()),
+                        static_cast<unsigned long long>(constraints.rank),
+                        static_cast<unsigned long long>(system.columns));
             solver::Step step{};
-            if (!solver::solve(system,step)) return "DEGENERATE";
+            if (!solver::solve_constrained(system,constraints,step)) return "DEGENERATE";
             BLI_SCOPED_DEFER([&]() {
               for (size_t j = 0; j < count; ++j) {
                 const Write &w = writes[j];
@@ -4055,7 +4111,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(system.columns),
                         static_cast<unsigned long long>(improved),
                         static_cast<unsigned long long>(rejected));
-            return improved && !rejected ? "ACCEPTED_PRIVATE_ROLLBACK" : "REJECTED_ROLLBACK";
+            if (!improved || rejected) return "REJECTED_ROLLBACK";
+            for (size_t j = 0; j < count; ++j) {
+              const Write &w = writes[j];
+              seam_replay[j] = {w.slot,w.dirty_i,w.sample,w.original,
+                                float3(pages[w.dirty_i][w.sample])};
+            }
+            seam_replay_impact = std::move(affected);
+            seam_replay_count = count;
+            return "ACCEPTED_PRIVATE_ROLLBACK";
           };
           const char *seam_result = seam_trial();
           std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
@@ -4181,6 +4245,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           int dirty_i, sample;
           float3 old, next;
         };
+        bool interior_accepted = false;
         for (int iteration = 0; iteration < 3; ++iteration) {
           std::array<IterationChange,128> proposals{};
           size_t proposal_count = 0;
@@ -4311,7 +4376,64 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             accepted = left || right;
           }
           if (!accepted) break;
+          interior_accepted = true;
         }
+        /* S02h: replay independently accepted seam proposals on the
+         * accepted interior trial, only if every source payload is still
+         * bit-identical. This is composition evidence, never publication. */
+        const auto combined = [&]() -> const char * {
+          if (!interior_accepted || !seam_replay_count) return "NO_COMPATIBLE_LANES";
+          for (size_t j = 0; j < seam_replay_count; ++j) {
+            const auto &w = seam_replay[j];
+            if (!finite_exact(float3(pages[w.dirty_i][w.sample]),w.original)) {
+              return "STALE_PAYLOAD";
+            }
+          }
+          BLI_SCOPED_DEFER([&]() {
+            for (size_t j = 0; j < seam_replay_count; ++j) {
+              const auto &w = seam_replay[j];
+              copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
+            }
+          });
+          for (size_t j = 0; j < seam_replay_count; ++j) {
+            const auto &w = seam_replay[j];
+            copy_v3_v3(pages[w.dirty_i][w.sample],w.proposed);
+          }
+          auto combined_view = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+          if (!combined_view || combined_view->positions.size() != n) return "REBUILD_FAILED";
+          std::unordered_set<int> staged_grids(grids.begin(),grids.end());
+          uint64_t improved = 0,rejected = 0,protected_old_changed = 0;
+          Metrics before_error,after_error;
+          for (int64_t slot = 0; slot < n; ++slot) {
+            const int g = int(slot/area),i = int(slot%area);
+            const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+            const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+            const bool allowed = seam_replay_impact.count(uint64_t(slot)) &&
+                                 staged_grids.count(g) && selected(g,i) &&
+                                 std::isfinite(mask) && mask >= 0.0f && mask < 1.0f && !hidden;
+            const float3 &target = ccg.positions[slot];
+            const float3 &next = combined_view->positions[slot];
+            before_error.add(target,previous_positions[slot]);
+            after_error.add(target,next);
+            const auto progress = residual_progress(target,previous_positions[slot],next,allowed);
+            improved += progress == ResidualProgress::Improved;
+            rejected += progress == ResidualProgress::Rejected;
+            if (hidden || mask == 1.0f) {
+              protected_old_changed += !finite_exact(old_positions[slot],next);
+            }
+          }
+          std::printf("[STABLE01_S02_COMBINED_METRICS] improved=%llu rejected=%llu "
+                      "before_changed=%llu after_changed=%llu protected_old_changed=%llu authority=0\n",
+                      static_cast<unsigned long long>(improved),
+                      static_cast<unsigned long long>(rejected),
+                      static_cast<unsigned long long>(before_error.bit_changed),
+                      static_cast<unsigned long long>(after_error.bit_changed),
+                      static_cast<unsigned long long>(protected_old_changed));
+          return improved && !rejected && !protected_old_changed &&
+                         before_error.comparable() && after_error.comparable() ?
+                     "ACCEPTED_PRIVATE_ROLLBACK" : "REJECTED_ROLLBACK";
+        };
+        std::printf("[STABLE01_S02_COMBINED] result=%s master_stores=0 authority=0\n",combined());
         return true;
       };
       bool observed = false;
