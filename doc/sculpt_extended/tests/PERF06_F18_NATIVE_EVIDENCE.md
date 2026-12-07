@@ -504,3 +504,12 @@ Separate CHECK-only flag, enabled for F22 matrix, logs phase, grid,
 dirty membership, exact/fallback, retry, hits/misses, bytes. Counters after
 retry describe the final pass. Standalone history tests cover reuse,
 changed dense/quad data, replacement, generation reset and refusal.
+
+F22-J1 audit: the campaign previously captured new forward/protection/shadow
+logs without a dedicated observation-completeness status. Require three
+forward and shadow observations, verify counts/authority/required per-sample
+fields, and require three protected GLOBAL/REJECT observations when applicable.
+Numeric mismatch and shadow fallback remain evidence, never geometry acceptance.
+Incomplete or refused observations remain explicit; preserve the native error
+for all failed phases, including verified timing. Standalone CI at I1 42/42
+passed; native MSVC build and all F22 numerical gates remain pending.

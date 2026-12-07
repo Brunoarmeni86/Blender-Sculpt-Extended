@@ -992,8 +992,9 @@ def main():
                                                timeout=args.timeout).returncode
             native_report = json.loads((d / "native.json").read_text(encoding="utf-8"))
             row["native_result"] = native_report["result"]
-            if phase == "PREPARE" and native_report["result"] == "FAIL":
+            if native_report["result"] == "FAIL":
                 row["native_error"] = native_report.get("error", "")
+            if phase == "PREPARE" and native_report["result"] == "FAIL":
                 prepare_log = (d / "stdout.log").read_text(encoding="utf-8", errors="replace")
                 row["transient_asset_prepare_failure"] = (
                     row["exit"] == 1 and not fixture.exists() and

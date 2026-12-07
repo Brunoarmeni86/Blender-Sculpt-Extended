@@ -124,6 +124,57 @@ def hybrid_state(rows, expected_mode):
         return "REFUSED_OR_SKIPPED"
     return "OBSERVED_EXACT_WITH_REFUSALS" if refused else "OBSERVED_EXACT"
 
+def f22_observation(evidence, global_protection, protected):
+    # Observation completeness is independent of geometry acceptance.
+    # A fallback or numerical mismatch is evidence; missing/malformed rows are not.
+    forward = evidence["PERF06_F22_FORWARD"]
+    shadow = evidence["PERF06_F22_SHADOW_NORMALS"]
+    samples = evidence["PERF06_F22_FORWARD_SAMPLE"]
+    try:
+        forward_ok = len(forward) == 3 and all(
+            r["authority"] == "0" and r["result"] in ("EXACT", "MISMATCH")
+            and int(r["samples"]) > 0 and int(r["skipped"]) == 0
+            and int(r["nonfinite"]) == 0
+            and 0 <= int(r["neighbor_exact"]) <= int(r["neighbor_tested"]) <= 128
+            and int(r["changed"]) == int(r["neighbor_tested"]) + int(r["neighbor_omitted"])
+            for r in forward)
+        forward_ok = forward_ok and len(samples) == sum(int(r["neighbor_tested"]) for r in forward)
+        forward_ok = forward_ok and all(
+            r["authority"] == "0" and r["neighbor_exact"] in ("0", "1")
+            and r["reverse_exact"] in ("0", "1")
+            and r["double_exact"] in ("-1", "0", "1")
+            and r["double_reverse_exact"] in ("-1", "0", "1") for r in samples)
+    except (KeyError, ValueError):
+        forward_ok = False
+    try:
+        grids = evidence["PERF06_F22_SHADOW_GRID"]
+        shadow_ok = len(shadow) == 3 and all(
+            r["result"] == "OBSERVED" and r["authority"] == "0"
+            and r["dense_stores"] == "0" and int(r["generation"]) > 0
+            and 0 < int(r["replayed"]) + int(r["primed"]) ==
+                int(r["exact"]) + int(r["failed"])
+            and 0 <= int(r["retried"]) <= int(r["replayed"]) + int(r["primed"])
+            for r in shadow)
+        shadow_ok = shadow_ok and len(grids) == sum(
+            int(r["replayed"]) + int(r["primed"]) for r in shadow)
+        shadow_ok = shadow_ok and all(
+            r["authority"] == "0" and r["result"] in ("EXACT", "FALLBACK")
+            and r["phase"] in ("PRIME", "REPLAY") for r in grids)
+    except (KeyError, ValueError):
+        shadow_ok = False
+    try:
+        protection_ok = not protected or all(
+            len(global_protection.get(route, [])) == 3 and all(
+                r["authority"] == "0" and r["result"] in ("EXACT", "MISMATCH")
+                and int(r["samples"]) > 0 for r in global_protection[route])
+            for route in ("GLOBAL", "REJECT"))
+    except (KeyError, ValueError):
+        protection_ok = False
+    return dict(forward_complete=forward_ok, shadow_complete=shadow_ok,
+                global_protection_complete=protection_ok,
+                complete=forward_ok and shadow_ok and protection_ok,
+                production_authority=False)
+
 def residual_summary(comparisons):
     out = {}
     for key in ("STAGED_commit_0","STAGED_commit_1","STAGED_commit_2",
@@ -173,6 +224,9 @@ def self_test():
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
     assert len(matrix("f22")) == 14
+    assert not f22_observation(parse_evidence(""), {}, True)["complete"]
+    assert not f22_observation(parse_evidence("[PERF06_F22_FORWARD] result=EXACT authority=0"), {}, False)["complete"]
+    assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
     assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
     assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6
     assert refresh_sequence(["NO_PENDING", "DEFERRED", "DEFERRED", "DEFERRED"], True, "DEFERRED")["observed"]
@@ -289,6 +343,9 @@ def main():
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
+                if args.suite == "f22":
+                    row["f22_observation"] = f22_observation(evidence, row["global_protection"],
+                        "--protected-fixture-perf06" in options)
                 write(cell/"xperf_evidence.json",evidence)
             elif name.startswith("verified_scale") and results is not None:
                 row["timing_evidence"] = {route: {k: results.get(route+"_TIMING", {}).get(k)
@@ -301,6 +358,8 @@ def main():
                              and row["results_available"] else "FAIL_OR_REVIEW_REQUIRED")
             if row.get("refresh_control_observed") is False:
                 row["status"]="REFRESH_CONTROL_NOT_EXERCISED"
+            elif row.get("f22_observation", {}).get("complete") is False:
+                row["status"]="F22_OBSERVATION_INCOMPLETE"
         else:
             row["status"] = "INCOMPLETE"
         report["cells"].append(row)
