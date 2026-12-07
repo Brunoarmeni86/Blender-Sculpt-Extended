@@ -1,0 +1,64 @@
+"""Targeted source contracts and arithmetic examples; no native GPU execution."""
+from pathlib import Path
+import tempfile
+import unittest
+from perf06_memory_ledger import analyze
+
+ROOT = Path(__file__).resolve().parents[3]
+DRAW = ROOT / "source/blender/draw/intern/draw_pbvh.cc"
+MULTIRES = ROOT / "source/blender/blenkernel/intern/multires.cc"
+
+
+class Audit(unittest.TestCase):
+    def test_detached_snapshot_transfer(self):
+        src = MULTIRES.read_text()
+        block = src.split("auto before = multires_perf06_full_reference(*mesh, *mmd, *ccg);", 1)[1]
+        block = block.split("const MultiresLocalCommitResult local_result", 1)[0]
+        self.assertIn("std::move(before->positions)", block)
+        self.assertIn("std::move(before->normals)", block)
+        self.assertNotIn("before->positions.as_span()", block)
+        self.assertIn("PERF06_CANONICAL_SNAPSHOT_MOVE", block)
+        ref = src.split("static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(", 1)[1]
+        ref = ref.split("using Perf06PositionPreview", 1)[0]
+        self.assertIn("eval_begin_from_mesh", ref)
+        self.assertNotIn("eval_init_displacement(", ref)
+
+    def test_ledger_separates_transfer(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "cold.log"
+            p.write_text("event=CCG_LIFECYCLE_T11 phase=ALLOCATED ccg=0x1 pos_bytes=120 normal_bytes=120 mask_bytes=0\n"
+                         "event=PERF06_CANONICAL_SNAPSHOT_MOVE ccg=0x1 pos_bytes=120 normal_bytes=120 authority=0\n"
+                         "event=CCG_LIFECYCLE_T11 phase=DESTROY_BEGIN ccg=0x1 pos_bytes=0 normal_bytes=0 mask_bytes=0\n")
+            result = analyze(p)
+            self.assertEqual(result["max_observed_ccg_payload_bytes"], 240)
+            self.assertEqual(result["detached_snapshot_transferred_bytes"], 240)
+            self.assertEqual(result["unretired_at_log_end"], 0)
+
+    def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
+        # Four 129x129 smooth grids, only one quad visible in last grid.
+        side = 129
+        high = 3 * side * side + side + 1
+        self.assertGreater(high, 6)
+        # Last quad in the last grid crosses the U16 boundary.
+        high = 4 * side * side - 1
+        self.assertGreaterEqual(high, 65535)
+        self.assertNotEqual(high & 65535, high)
+        src = DRAW.read_text()
+        self.assertEqual(src.count("r_max_index = std::max({r_max_index, v0, v1, v2, v3});"), 4)
+        self.assertIn("builder.index_max = max_index;", src)
+        self.assertNotIn("builder.index_max = 6 * visible_quad_len;", src)
+        self.assertIn("GPU_indexbuf_build_ex(&builder, 0, max_index, false)", src)
+
+    def test_extract_committed_mask_not_replayed(self):
+        block = MULTIRES.read_text().split("static bool multires_flush_visibility_for_extract_impl(", 1)[1]
+        block = block.split("bool multires_flush_visibility_for_extract(Object", 1)[0]
+        tokens = ("multires_flush_mask_updates_impl(", "ccg.dirty.masks = false;",
+                  "ss->change_set.mask_grids.fill(false);",
+                  "ss->change_set.masks_full = false;", "const bool imported")
+        positions = [block.index(t) for t in tokens]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("if (!imported) { return false; }", block)
+
+
+if __name__ == "__main__":
+    unittest.main()

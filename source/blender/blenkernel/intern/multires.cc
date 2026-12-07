@@ -3777,7 +3777,7 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
   {
     return {};
   }
-  eval_init_displacement(subdiv.get());
+  /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};
   auto ref = BKE_subdiv_to_ccg(*subdiv.release(), settings_ccg, mesh, nullptr, false);
   if (!ref || ref->level != ccg.level || ref->grid_size != side ||
@@ -6916,10 +6916,16 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       try {
         auto before = multires_perf06_full_reference(*mesh, *mmd, *ccg);
         if (before) {
-          /* Copy numeric arrays, then release borrowed evaluator before
-           * publishing master. Keep memory ledger truthful at destruction. */
-          canonical_before.positions = Array<float3>(before->positions.as_span());
-          canonical_before.normals = Array<float3>(before->normals.as_span());
+          /* Transfer the exclusively owned numeric arrays of this disposable
+           * CCG. No live view or borrowed evaluator escapes this scope. */
+          canonical_before.positions = std::move(before->positions);
+          canonical_before.normals = std::move(before->normals);
+          bke::sculpt_cold_v01::event(
+              "PERF06_CANONICAL_SNAPSHOT_MOVE",
+              "ccg=%p pos_bytes=%llu normal_bytes=%llu authority=0",
+              static_cast<const void *>(before.get()),
+              static_cast<unsigned long long>(canonical_before.positions.size()) * sizeof(float3),
+              static_cast<unsigned long long>(canonical_before.normals.size()) * sizeof(float3));
           canonical_before.channels_captured = multires_perf06_capture_protection(
               *ccg, canonical_before);
           const char *retain_env = BLI_getenv("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06");
@@ -7480,6 +7486,10 @@ static bool multires_flush_visibility_for_extract_impl(Object &object)
     const BitVector<> *subset = ss->change_set.masks_full ? nullptr : &ss->change_set.mask_grids;
     if (!multires_flush_mask_updates_impl(ccg, mesh, mmd->totlvl, subset)) { return false; }
     ccg.dirty.masks = false;
+    /* This domain committed even if the following visibility import refuses.
+     * Preserve the independent pending visibility footprint for retry. */
+    ss->change_set.mask_grids.fill(false);
+    ss->change_set.masks_full = false;
   }
   const bool imported = !bke::facesets_visibility_rc2::enabled() && ccg.level == mmd->totlvl ?
       bke::facesets_visibility_rc2::import_legacy_exact(mesh, *mmd, ccg) :

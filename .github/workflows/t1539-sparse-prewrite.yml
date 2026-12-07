@@ -60,6 +60,7 @@ jobs:
           python -m py_compile doc/sculpt_extended/tests/perf01_layer_native.py doc/sculpt_extended/tests/run_perf01_layer_pilot.py
           python doc/sculpt_extended/tests/perf01_layer_pilot_test.py
           python doc/sculpt_extended/tests/perf06_freeze_launcher_test.py
+          python doc/sculpt_extended/tests/perf06_audit03ghj_test.py
       - name: Existing exact-grid coverage and transaction tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal

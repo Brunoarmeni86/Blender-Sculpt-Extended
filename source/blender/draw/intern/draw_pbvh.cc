@@ -1977,7 +1977,8 @@ static int create_tri_index_grids(const Span<int> grid_indices,
                                   const int gridsize,
                                   const int skip,
                                   const int totgrid,
-                                  MutableSpan<uint3> data)
+                                  MutableSpan<uint3> data,
+                                  uint &r_max_index)
 {
   int tri_index = 0;
   int offset = 0;
@@ -2004,6 +2005,7 @@ static int create_tri_index_grids(const Span<int> grid_indices,
         v2 = offset + CCG_grid_xy_to_index(gridsize, x + skip, y + skip);
         v3 = offset + CCG_grid_xy_to_index(gridsize, x, y + skip);
 
+        r_max_index = std::max({r_max_index, v0, v1, v2, v3});
         data[tri_index] = uint3(v0, v2, v1);
         tri_index++;
         data[tri_index] = uint3(v0, v3, v2);
@@ -2020,7 +2022,8 @@ static int create_tri_index_grids_flat_layout(const Span<int> grid_indices,
                                               const int gridsize,
                                               const int skip,
                                               const int totgrid,
-                                              MutableSpan<uint3> data)
+                                              MutableSpan<uint3> data,
+                                  uint &r_max_index)
 {
   int tri_index = 0;
   int offset = 0;
@@ -2061,6 +2064,7 @@ static int create_tri_index_grids_flat_layout(const Span<int> grid_indices,
         v2 += offset + 2;
         v3 += offset + 3;
 
+        r_max_index = std::max({r_max_index, v0, v1, v2, v3});
         data[tri_index] = uint3(v0, v2, v1);
         tri_index++;
         data[tri_index] = uint3(v0, v3, v2);
@@ -2077,7 +2081,8 @@ static void create_lines_index_grids(const Span<int> grid_indices,
                                      const int gridsize,
                                      const int skip,
                                      const int totgrid,
-                                     MutableSpan<uint2> data)
+                                     MutableSpan<uint2> data,
+                                     uint &r_max_index)
 {
   int line_index = 0;
   int offset = 0;
@@ -2105,6 +2110,7 @@ static void create_lines_index_grids(const Span<int> grid_indices,
         v2 = offset + CCG_grid_xy_to_index(gridsize, x + skip, y + skip);
         v3 = offset + CCG_grid_xy_to_index(gridsize, x, y + skip);
 
+        r_max_index = std::max({r_max_index, v0, v1, v2, v3});
         data[line_index] = uint2(v0, v1);
         line_index++;
         data[line_index] = uint2(v0, v3);
@@ -2131,7 +2137,8 @@ static void create_lines_index_grids_flat_layout(const Span<int> grid_indices,
                                                  const int gridsize,
                                                  const int skip,
                                                  const int totgrid,
-                                                 MutableSpan<uint2> data)
+                                                 MutableSpan<uint2> data,
+                                     uint &r_max_index)
 {
   int line_index = 0;
   int offset = 0;
@@ -2173,6 +2180,7 @@ static void create_lines_index_grids_flat_layout(const Span<int> grid_indices,
         v2 += offset + 2;
         v3 += offset + 3;
 
+        r_max_index = std::max({r_max_index, v0, v1, v2, v3});
         data[line_index] = uint2(v0, v1);
         line_index++;
         data[line_index] = uint2(v0, v3);
@@ -2372,17 +2380,21 @@ static gpu::IndexBufPtr create_tri_index_grids(const CCGKey &key,
   MutableSpan<uint3> data = GPU_indexbuf_get_data(&builder).cast<uint3>();
 
   int tri_count;
+  uint max_index = 0;
   if (use_flat_layout) {
     tri_count = create_tri_index_grids_flat_layout(
-        grid_indices, grid_hidden, gridsize, skip, totgrid, data);
+        grid_indices, grid_hidden, gridsize, skip, totgrid, data, max_index);
   }
   else {
-    tri_count = create_tri_index_grids(grid_indices, grid_hidden, gridsize, skip, totgrid, data);
+    tri_count = create_tri_index_grids(
+        grid_indices, grid_hidden, gridsize, skip, totgrid, data, max_index);
   }
 
-  builder.index_len = tri_count * 3;
+  builder.index_len = uint(tri_count) * 3u;
   builder.index_min = 0;
-  builder.index_max = 6 * visible_quad_len;
+  /* Visibility and coarse display reduce emitted indices, not VBO offsets.
+   * A count-derived maximum can truncate high indices during U16 packing. */
+  builder.index_max = max_index;
   builder.uses_restart_indices = false;
   gpu::IndexBufPtr result = gpu::IndexBufPtr(GPU_indexbuf_calloc());
   GPU_indexbuf_build_in_place(&builder, result.get());
@@ -2417,17 +2429,17 @@ static gpu::IndexBufPtr create_lines_index_grids(const CCGKey &key,
    */
   data.fill(uint2(0));
 
+  uint max_index = 0;
   if (use_flat_layout) {
     create_lines_index_grids_flat_layout(
-        grid_indices, display_gridsize, grid_hidden, gridsize, skip, totgrid, data);
+        grid_indices, display_gridsize, grid_hidden, gridsize, skip, totgrid, data, max_index);
   }
   else {
     create_lines_index_grids(
-        grid_indices, display_gridsize, grid_hidden, gridsize, skip, totgrid, data);
+        grid_indices, display_gridsize, grid_hidden, gridsize, skip, totgrid, data, max_index);
   }
 
-  return gpu::IndexBufPtr(GPU_indexbuf_build_ex(
-      &builder, 0, 2 * totgrid * display_gridsize * (display_gridsize - 1), false));
+  return gpu::IndexBufPtr(GPU_indexbuf_build_ex(&builder, 0, max_index, false));
 }
 
 Span<gpu::IndexBufPtr> DrawCacheImpl::ensure_lines_indices(const Object &object,

@@ -20,6 +20,7 @@ def analyze(path):
     guarded_blocks_peak = None
     builds = retirements = unknown_retirements = duplicate_allocations = 0
     events = 0
+    snapshot_move_events = snapshot_move_bytes = 0
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         row = dict(re.findall(r"(\w+)=([^\s]+)", line))
         if "guarded_live_bytes" in row:
@@ -27,6 +28,12 @@ def analyze(path):
             blocks = int(row["guarded_live_blocks"])
             guarded_peak = max(guarded_peak or 0, guarded)
             guarded_blocks_peak = max(guarded_blocks_peak or 0, blocks)
+        if row.get("event") == "PERF06_CANONICAL_SNAPSHOT_MOVE":
+            moved = int(row["pos_bytes"]) + int(row["normal_bytes"])
+            if moved < 0:
+                raise ValueError("Negative snapshot size")
+            snapshot_move_events += 1
+            snapshot_move_bytes += moved
         if row.get("event") != "CCG_LIFECYCLE_T11":
             continue
         events += 1
@@ -60,8 +67,10 @@ def analyze(path):
                 allocated_events=builds, retirement_begin_events=retirements,
                 unknown_retirements=unknown_retirements, duplicate_allocations=duplicate_allocations,
                 lifecycle_events=events, max_observed_ccg_payload_bytes=peak,
+                detached_snapshot_move_events=snapshot_move_events,
+                detached_snapshot_transferred_bytes=snapshot_move_bytes,
                 payload_components_at_peak=peak_components,
                 max_observed_ccg_count=peak_count, unretired_at_log_end=len(active),
                 guarded_bytes_max_at_event=guarded_peak, guarded_blocks_max_at_event=guarded_blocks_peak,
-                scope="positions/normals/masks only; excludes allocator overhead, unobserved lifetime overlap, masters, Undo, PBVH and GPU",
+                scope="CCG positions/normals/masks only; excludes detached snapshot residency after move, allocator overhead, unobserved lifetime overlap, masters, Undo, PBVH and GPU",
                 production_authority=False)
