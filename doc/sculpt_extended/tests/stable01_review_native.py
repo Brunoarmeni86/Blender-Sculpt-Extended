@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from run_perf01_layer_pilot import sha, timing_summary, layer_commit_evidence, STABLE_PROFILES
 
 PROFILES = ("legacy", "default", "optimized")
 CHANNELS = ("positions_hash", "colors_hash", "base_color_hash", "mask_hash",
@@ -33,6 +34,78 @@ def timing_ok(t, native):
             and all(isinstance(s, dict) and s.get("index") == i and
                     s.get("effective") is True for i, s in enumerate(steps)))
 
+def checked_timing_summary(native):
+    steps = native.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return None
+    for row in steps:
+        if not isinstance(row, dict):
+            return None
+        if not all(type(row.get(k)) in (int, float) and
+                   math.isfinite(row[k]) and row[k] >= 0 for k in METRICS):
+            return None
+        if not math.isclose(row["total_ms"], sum(row[k] for k in METRICS[:3]),
+                            rel_tol=1e-12, abs_tol=1e-9):
+            return None
+    return timing_summary(steps)
+
+def operational_flags(path):
+    if not path.is_file():
+        return None
+    flags = load(path)
+    if not flags:
+        return None
+    return {k:v for k,v in flags.items() if k.upper().startswith("BLENDER_")}
+
+def raw_profile_flags(run, profile, reconstruction):
+    if profile not in STABLE_PROFILES:
+        return False
+    expected = dict(STABLE_PROFILES[profile])
+    phases = ["CHECK", "TIMING"] + (["REOPEN"] if reconstruction else [])
+    for phase in phases:
+        flags = dict(expected)
+        if phase == "CHECK":
+            flags["BLENDER_LAYER_RESP_TRACE"] = "1"
+        if reconstruction and phase in ("CHECK", "REOPEN"):
+            flags["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
+        if operational_flags(run/("GLOBAL_"+phase)/"flags.json") != flags:
+            return False
+    return True
+
+def fixture_evidence(root, run, identity):
+    path = run/"factory_layer.blend"
+    digest = identity.get("fixture_sha256")
+    if not path.is_file() or not digest or sha(path) != digest:
+        return "MISSING_OR_MISMATCHED"
+    if identity.get("stable_fixture_policy") != "neutral-shared-v1":
+        return "INDEPENDENT_PREPARATION"
+    level = identity.get("level")
+    if type(level) is not int or level not in (4,5,6,7):
+        return "INVALID_ORIGIN"
+    origins = list((root/("stable_legacy_L"+str(level))).glob("PERF01_LAYER_*"))
+    if len(origins) != 1 or not origins[0].is_dir():
+        return "INVALID_ORIGIN"
+    origin = origins[0]
+    oi = load(origin/"identity.json")
+    phase = oi.get("fixture_prepare_phase")
+    if (oi.get("stable_profile") != "legacy" or
+            oi.get("stable_fixture_policy") != "neutral-shared-v1" or
+            oi.get("fixture_origin") != "PREPARED_NEUTRAL" or
+            phase not in ("GLOBAL_PREPARE", "GLOBAL_PREPARE_RETRY1", "GLOBAL_PREPARE_RETRY2") or
+            oi.get("fixture_sha256") != digest or
+            not (origin/"factory_layer.blend").is_file() or
+            sha(origin/"factory_layer.blend") != digest or
+            operational_flags(origin/phase/"flags.json") != {} or
+            load(origin/"results.json").get(phase,{}).get("result") != "COMPLETE_REVIEW_REQUIRED"):
+        return "INVALID_ORIGIN"
+    from run_perf01_layer_pilot import STABLE_FIXTURE_KEYS
+    if not equal(identity,oi,STABLE_FIXTURE_KEYS):
+        return "INVALID_ORIGIN"
+    expected = "PREPARED_NEUTRAL" if run == origin else "VERIFIED_COPY"
+    if identity.get("fixture_origin") != expected:
+        return "INVALID_ORIGIN"
+    return "VERIFIED_SHARED"
+
 def profile_run(root, cell, campaign):
     name = cell.get("cell", "")
     if not name or Path(name).name != name or name in (".", ".."):
@@ -45,6 +118,19 @@ def profile_run(root, cell, campaign):
     identity = load(run / "identity.json")
     timing = cell.get("timing_evidence", {})
     native = load(run / "GLOBAL_TIMING" / "native.json")
+    raw_results = load(run/"results.json")
+    raw_timing = raw_results.get("GLOBAL_TIMING", {})
+    recomputed = checked_timing_summary(native)
+    try:
+        log = (run/"GLOBAL_CHECK"/"stdout.log").read_text(encoding="utf-8",errors="replace")
+        route = layer_commit_evidence(log, "GLOBAL", 3)
+    except (OSError, ValueError, KeyError, TypeError):
+        route = dict(result="INCOMPLETE")
+    raw_route_ok = (route.get("result") == "OBSERVED_REVIEW_REQUIRED" and
+                    route == raw_results.get("GLOBAL_CHECK", {}).get("route_evidence") and
+                    route == cell.get("route_evidence"))
+    raw_flags_ok = raw_profile_flags(run, identity.get("stable_profile"), identity.get("level") == 4)
+    fixture_state = fixture_evidence(root, run, identity)
     valid = (bool(campaign.get("source_head")) and bool(campaign.get("binary_sha256"))
              and identity.get("source_head") == campaign["source_head"]
              and identity.get("binary_sha256") == campaign["binary_sha256"]
@@ -52,8 +138,14 @@ def profile_run(root, cell, campaign):
              and cell.get("identity_matches") is True
              and cell.get("profile_identity_matches") is True
              and cell.get("profile_flags_match") is True)
-    return dict(identity=identity, valid_identity=valid, timing=timing,
-                valid_timing=timing_ok(timing, native),
+    valid_timing = (timing_ok(timing, native) and timing == raw_timing and
+                    native.get("requested_steps") == timing.get("requested_steps") and
+                    native.get("timing_path") == identity.get("timing_path") and
+                    recomputed is not None and recomputed == timing.get("timing"))
+    return dict(identity=identity, valid_identity=valid and raw_flags_ok and raw_route_ok,
+                timing=timing, valid_timing=valid_timing,
+                raw_flags_ok=raw_flags_ok, raw_route_ok=raw_route_ok,
+                fixture_state=fixture_state,
                 check=load(run / "GLOBAL_CHECK" / "native.json"),
                 timing_native=native, path=run, status=cell.get("status"))
 
@@ -78,11 +170,14 @@ def pair(a, b):
                 before_equal=equal(phase_hashes(a,"TIMING",prev),phase_hashes(b,"TIMING",prev),CHANNELS),
                 edited_equal=equal(phase_hashes(a,"TIMING",edited),phase_hashes(b,"TIMING",edited),CHANNELS),
                 after_equal=equal(phase_hashes(a,"TIMING",after),phase_hashes(b,"TIMING",after),CHANNELS)))
-    eligible = (a["valid_identity"] and b["valid_identity"] and
+    matched_observation = (a["valid_identity"] and b["valid_identity"] and
                 a["valid_timing"] and b["valid_timing"] and same_workload and same_initial
                 and bool(boundaries) and all(all(r[k] for k in ("before_equal","edited_equal","after_equal")) for r in boundaries))
+    shared = (a["fixture_state"] == b["fixture_state"] == "VERIFIED_SHARED" and
+              equal(a["identity"], b["identity"], ("fixture_sha256",)))
+    eligible = matched_observation and shared
     ratios = {}
-    if eligible:
+    if matched_observation:
         for metric in METRICS:
             for stat in ("median","p95"):
                 x = (a["timing"].get("timing") or {}).get(metric) or {}
@@ -91,13 +186,20 @@ def pair(a, b):
                 if (type(v) in (float,int) and type(w) in (float,int)
                         and math.isfinite(v) and math.isfinite(w) and v>0 and w>0):
                     ratios[metric+"_"+stat] = v/w
-    return dict(state="MATCHED_TIMING_OBSERVATION" if eligible else "NOT_COMPARABLE",
+    return dict(state=("MATCHED_TIMING_OBSERVATION" if eligible else
+                       "INDEPENDENT_FIXTURE_OBSERVATION" if matched_observation and
+                       a["fixture_state"] == b["fixture_state"] == "INDEPENDENT_PREPARATION"
+                       else "NOT_COMPARABLE"),
                 same_workload=same_workload, same_initial=same_initial,
+                shared_fixture_verified=shared, fixture_states=[a["fixture_state"],b["fixture_state"]],
+                raw_flags_verified=[a["raw_flags_ok"],b["raw_flags_ok"]],
+                raw_route_verified=[a["raw_route_ok"],b["raw_route_ok"]],
                 both_identity_valid=a["valid_identity"] and b["valid_identity"],
                 both_timing_valid=a["valid_timing"] and b["valid_timing"],
-                boundaries=boundaries, speedup=ratios,
+                boundaries=boundaries, speedup=ratios if eligible else {},
+                observational_speedup=ratios if matched_observation and not eligible else {},
                 cell_status=[a["status"], b["status"]],
-                note="Matched visible/channel hashes are not payload or release certification")
+                note="CHECK verifies persistent visibility hashes; TIMING only compares hidden counts. No payload, full visibility or release certification.")
 
 def review(path):
     campaign = load(path)
@@ -145,6 +247,13 @@ def self_test():
     n["steps"][1]["effective"]=False
     assert not timing_ok(t,n)
     assert pair({}, {})["state"]=="MISSING_PROFILE"
+    good = dict(steps=[dict(index=i, effective=True, stroke_ms=1.0, commit_ms=2.0,
+                            update_ms=3.0, total_ms=6.0) for i in range(2)])
+    assert checked_timing_summary(good)["commit_ms"]["median"] == 2.0
+    good["steps"][1]["total_ms"] = 5.0
+    assert checked_timing_summary(good) is None
+    good["steps"][1]["total_ms"] = float("nan")
+    assert checked_timing_summary(good) is None
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"campaign.json"
         path.write_text(json.dumps(dict(suite="stable01-all",cells=[])),encoding="utf-8")

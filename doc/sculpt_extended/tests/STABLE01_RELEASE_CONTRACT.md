@@ -280,3 +280,15 @@ preparation if origin is absent in the cumulative campaign. Reused preparation
 is explicitly recorded, not represented as a new invocation. A5 archives
 predate this policy and remain evidence but not shared-fixture certification.
 Native defaults and the frozen A5 branch are unchanged.
+
+### AUDIT-S07 raw-evidence review
+Offline review recomputes warm timing metrics from native rows, rejects
+nonfinite/negative/inconsistent totals, checks native/requested path and
+step count, cross-checks results and campaign summaries, reparses CHECK
+route/protected persistent hashes using the existing parser, and independently
+reads actual CHECK/TIMING/REOPEN operational flag files. Verify factory
+file SHA256 and neutral shared origin via relocated directories. A5 can
+still be examined as independent-fixture observations, not shared-fixture
+performance certification. TIMING visibility is only a hidden count; exact
+spatial visibility and payload parity remain separate release gates. No
+promotion authority and no runtime changes.
