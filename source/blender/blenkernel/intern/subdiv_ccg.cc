@@ -2509,6 +2509,89 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
   }
 }
 
+/* XP02-N2b: compare RAW reconstruction after stitching. The outer two
+ * sample rings may depend on positions changed by stitching. Observed
+ * interior parity does not establish a general reconstruction permit. */
+static void xperf_post_grid_normal_verify(const SubdivCCG &ccg,
+                                         const IndexMask &face_mask,
+                                         const char *route)
+{
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_POST_NORMAL_VERIFY");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  if (!enabled) {
+    return;
+  }
+  const int side = ccg.grid_size;
+  if (side < 5 || ccg.grid_area <= 0 ||
+      int64_t(side) * side != ccg.grid_area ||
+      ccg.positions.size() != ccg.normals.size() ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area)
+  {
+    std::printf("[XPERF_POST_NORMAL_VERIFY] route=%s result=SKIP_LAYOUT authority=0\n", route);
+    return;
+  }
+  const int coords[] = {0, 1, 2, side / 2, side - 3, side - 2, side - 1};
+  uint64_t grids = 0, interior = 0, interior_mismatch = 0, interior_nonfinite = 0;
+  uint64_t band = 0, band_mismatch = 0, band_nonfinite = 0;
+  face_mask.foreach_index([&](const int face) {
+    if (grids >= 16) {
+      return;
+    }
+    for (const int grid : ccg.faces[face]) {
+      if (grids >= 16) {
+        break;
+      }
+      ++grids;
+      const Span<float3> p = ccg.positions.as_span().slice(grid_range(ccg.grid_area, grid));
+      const Span<float3> n = ccg.normals.as_span().slice(grid_range(ccg.grid_area, grid));
+      for (int iy = 0; iy < 7; ++iy) {
+        if (iy > 0 && coords[iy] == coords[iy - 1]) {
+          continue;
+        }
+        for (int ix = 0; ix < 7; ++ix) {
+          if (ix > 0 && coords[ix] == coords[ix - 1]) {
+            continue;
+          }
+          const int x = coords[ix], y = coords[iy];
+          const float3 candidate = xperf_raw_grid_normal(p, side, x, y);
+          const float3 &reference = n[CCG_grid_xy_to_index(side, x, y)];
+          bool equal = true, finite = true;
+          for (int axis = 0; axis < 3; ++axis) {
+            const float a = candidate[axis], b = reference[axis];
+            finite &= std::isfinite(a) && std::isfinite(b);
+            equal &= std::memcmp(&a, &b, sizeof(float)) == 0;
+          }
+          if (x >= 2 && y >= 2 && x <= side - 3 && y <= side - 3) {
+            ++interior;
+            interior_mismatch += !equal;
+            interior_nonfinite += !finite;
+          }
+          else {
+            ++band;
+            band_mismatch += !equal;
+            band_nonfinite += !finite;
+          }
+        }
+      }
+    }
+  });
+  std::printf("[XPERF_POST_NORMAL_VERIFY] route=%s result=%s grids=%llu "
+              "interior=%llu interior_mismatch=%llu interior_nonfinite=%llu "
+              "band=%llu band_mismatch=%llu band_nonfinite=%llu authority=0\n",
+              route,
+              interior_mismatch ? "MISMATCH_INTERIOR" :
+              (!interior || interior_nonfinite) ? "INCONCLUSIVE" : "MATCH_INTERIOR_SAMPLED",
+              static_cast<unsigned long long>(grids),
+              static_cast<unsigned long long>(interior),
+              static_cast<unsigned long long>(interior_mismatch),
+              static_cast<unsigned long long>(interior_nonfinite),
+              static_cast<unsigned long long>(band),
+              static_cast<unsigned long long>(band_mismatch),
+              static_cast<unsigned long long>(band_nonfinite));
+}
+
 #endif
 
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_masks)
@@ -2521,6 +2604,7 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_mask
   subdiv_ccg_recalc_inner_grid_normals(
       subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
   BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
+  xperf_post_grid_normal_verify(subdiv_ccg, subdiv_ccg.faces.index_range(), "FULL");
 #else
   UNUSED_VARS(subdiv_ccg, update_masks);
 #endif
@@ -2544,6 +2628,7 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
 
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
+  xperf_post_grid_normal_verify(subdiv_ccg, face_mask, "REGIONAL");
 #else
   UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
 #endif
