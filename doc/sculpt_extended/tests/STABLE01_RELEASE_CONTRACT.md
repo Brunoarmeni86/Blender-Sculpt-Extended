@@ -334,3 +334,16 @@ C02 CHECK GLOBAL/REJECT only, no timing activation. Refusal leaves legacy
 behavior (including known protection defect), not a certification; native
 results are required before promotion. No guarantee of other channels or
 lower-level/mixed/procedural scope. Frozen A5 remains unchanged.
+
+### AUDIT-S02d anchored incremental displacement alternative
+A5 local inversion candidates overlap and cannot explain all misses. Compare
+an independent third private-page variant driven by actual whole-reference
+misses rather than the local witness. Use previous persistent active payload
+plus inverse local tangent applied to double(target - old independent
+canonical position), divided by strength. Preserve unchanged float bits.
+Bound to 128 selected strict-interior slots, reject changed protected slots,
+nonfinite and ill-conditioned arithmetic; restore original stage before this
+A/B, never combine S02b with it silently. Compare whole-surface reconstruction
+again. Local tangent is still only an approximation to rounded native stack
+and seam coupling; no publish authority or default changes. Actual native
+improvement remains unmeasured. S03a remains an independent scratch candidate.

@@ -22,7 +22,8 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
-        "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR")
+        "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS")
 
 def matrix(suite):
     rows = []
@@ -397,6 +398,8 @@ def main():
                 row["prepublication"] = evidence["STABLE01_S02_PREPUBLICATION"]
                 row["corrected_preview"] = evidence["STABLE01_S02_CORRECTED"]
                 row["correction_choices"] = evidence["STABLE01_S02_CORRECTIONS"]
+                row["anchored_preview"] = evidence["STABLE01_S02_ANCHORED"]
+                row["anchored_choices"] = evidence["STABLE01_S02_ANCHORED_COUNTS"]
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}

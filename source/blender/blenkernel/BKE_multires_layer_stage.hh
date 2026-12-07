@@ -94,6 +94,45 @@ template<typename Value> struct ExactCandidateChoice {
   }
 };
 
+/* S02d: solve only the independently measured object-space change,
+ * anchored to the previous active payload. A zero change preserves the
+ * previous float bits, including signed zero. This is a candidate, not an
+ * inverse of all rounded stack operations or a seam solution. */
+using ResidualTriple = std::array<double, 3>;
+inline bool anchored_displacement_candidate(
+    const std::array<float, 3> &old,
+    const ResidualTriple &change,
+    const ResidualTriple &x, const ResidualTriple &y, const ResidualTriple &z,
+    const double strength, std::array<float, 3> &result)
+{
+  if (!std::isfinite(strength) || std::abs(strength) < 1e-6) return false;
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(old[i]) || !std::isfinite(change[i]) ||
+        !std::isfinite(x[i]) || !std::isfinite(y[i]) || !std::isfinite(z[i])) return false;
+  }
+  if (change[0] == 0 && change[1] == 0 && change[2] == 0) {
+    result = old;
+    return true;
+  }
+  const auto det = [](const ResidualTriple &a, const ResidualTriple &b,
+                      const ResidualTriple &c) {
+    return a[0]*(b[1]*c[2]-b[2]*c[1]) -
+           b[0]*(a[1]*c[2]-a[2]*c[1]) +
+           c[0]*(a[1]*b[2]-a[2]*b[1]);
+  };
+  const double d = det(x,y,z);
+  if (!std::isfinite(d) || std::abs(d) < 1e-12) return false;
+  const ResidualTriple delta{det(change,y,z)/d,det(x,change,z)/d,det(x,y,change)/d};
+  std::array<float,3> candidate{};
+  for (int i = 0; i < 3; ++i) {
+    const double v = double(old[i]) + delta[i]/strength;
+    if (!std::isfinite(v) || std::abs(v) > std::numeric_limits<float>::max()) return false;
+    candidate[i] = delta[i] == 0 ? old[i] : float(v);
+  }
+  result = candidate;
+  return true;
+}
+
 /* PERF02-A1: validate only the samples the exact-level publisher will store.
  * Dense staging can contain intentionally uninitialized, unselected entries.
  * This is a layout/value check, not a proof of complete writer coverage. */

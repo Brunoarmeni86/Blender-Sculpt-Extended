@@ -3768,7 +3768,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         if (active_count != 1 || k != stack.size()) return false;
         candidate_mmd.sculpt_layers.first = &stack.first();
         candidate_mmd.sculpt_layers.last = &stack.last();
-        const auto measure_candidate = [&](bool corrected) -> bool {
+        /* S02d chooses actual independent-reconstruction misses rather than
+         * only misses of the local forward witness. Keep the two A/B lanes
+         * independent. No extra full positions array is retained. */
+        struct ResidualSlot { int dirty_i, sample; };
+        std::array<ResidualSlot, 128> residual_slots{};
+        size_t residual_count = 0;
+        uint64_t residual_eligible = 0;
+        const auto measure_candidate = [&](int variant) -> bool {
         auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!candidate_view || candidate_view->positions.size() != n) return false;
         Metrics target, unchanged, protected_slots;
@@ -3805,7 +3812,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     "target_changed=%llu unchanged_samples=%llu unchanged_changed=%llu "
                     "protected_samples=%llu protected_changed=%llu interior=%llu boundary=%llu "
                     "nonfinite=%llu invalid_masks=%llu master_stores=0 authority=0\n",
-                    corrected ? "STABLE01_S02_CORRECTED" : "STABLE01_S02_PREPUBLICATION",
+                    variant == 2 ? "STABLE01_S02_ANCHORED" :
+                        variant == 1 ? "STABLE01_S02_CORRECTED" : "STABLE01_S02_PREPUBLICATION",
                     !finite ? "INCONCLUSIVE" : exact ? "EXACT" : "MISMATCH",
                     static_cast<unsigned long long>(target.samples),
                     static_cast<unsigned long long>(edited),
@@ -3818,9 +3826,29 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(boundary),
                     static_cast<unsigned long long>(target.nonfinite),
                     static_cast<unsigned long long>(invalid_masks));
+        if (variant == 0 && finite) {
+          using bke::multires_reconstruction_audit::finite_exact;
+          for (const int dirty_i : grids.index_range()) {
+            const int g = grids[dirty_i];
+            for (int i = 0; i < area; ++i) {
+              const int x = i % side, y = i / side;
+              if (!selected(g,i) || x == 0 || y == 0 || x == side-1 || y == side-1) continue;
+              const int64_t slot = int64_t(g)*area+i;
+              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+              const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+              if (finite_exact(ccg.positions[slot], candidate_view->positions[slot])) continue;
+              if ((hidden || mask == 1.0f) &&
+                  !finite_exact(old_positions[slot], ccg.positions[slot])) continue;
+              ++residual_eligible;
+              if (residual_count < residual_slots.size()) {
+                residual_slots[residual_count++] = {dirty_i,i};
+              }
+            }
+          }
+        }
         return true;
         };
-        if (!measure_candidate(false)) return false;
+        if (!measure_candidate(0)) return false;
         /* First evaluator has been destroyed. Reuse exactly the same private
          * pages for the corrected variant; persistent stage is untouched. */
         std::array<unsigned, 5> choices{};
@@ -3833,8 +3861,55 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     "double_reverse=%u neighbor=%u authority=0\n",
                     static_cast<unsigned long long>(correction_count),
                     choices[1], choices[2], choices[3], choices[4]);
-        if (correction_count && !measure_candidate(true)) {
+        if (correction_count && !measure_candidate(1)) {
           std::printf("[STABLE01_S02_CORRECTED] result=INCONCLUSIVE authority=0\n");
+        }
+        /* Restore S02b edits before the anchored A/B. The original staging
+         * remains immutable and each private page already owns its layout. */
+        for (const int dirty_i : grids.index_range()) {
+          const int g = grids[dirty_i];
+          bke::multires_layers::exact_stage_slice_store(
+              area, offset(dirty_i), compact_staging,
+              [&](int i) { return selected(g,i); },
+              [&](int i, uint64_t src) {
+                copy_v3_v3(pages[dirty_i][i], staged[int64_t(src)]);
+              });
+        }
+        size_t anchored = 0, unchanged = 0;
+        for (size_t j = 0; j < residual_count; ++j) {
+          const auto r = residual_slots[j];
+          const int g = grids[r.dirty_i], i = r.sample;
+          const int64_t slot = int64_t(g)*area+i;
+          const float3 old = layer.disps[g].disps ?
+                                 float3(layer.disps[g].disps[i]) : float3(0.0f);
+          const float3 &target = ccg.positions[slot], &previous = old_positions[slot];
+          const std::array<double,3> change{double(target.x)-previous.x,
+                                           double(target.y)-previous.y,
+                                           double(target.z)-previous.z};
+          const GridCoord coord{g, float(i%side)*inv_side, float(i/side)*inv_side};
+          float3 P;
+          float3x3 tangent;
+          multires_reshape_evaluate_base_mesh_limit_at_grid(&context,&coord,P,tangent);
+          const auto to_double = [](const float3 &v) {
+            return std::array<double,3>{v.x,v.y,v.z};
+          };
+          std::array<float,3> value{};
+          if (!bke::multires_layers::anchored_displacement_candidate(
+                  {old.x,old.y,old.z}, change, to_double(tangent.x_axis()),
+                  to_double(tangent.y_axis()), to_double(tangent.z_axis()),
+                  layer.strength, value)) continue;
+          copy_v3_v3(pages[r.dirty_i][i], value.data());
+          ++anchored;
+          unchanged += change[0] == 0 && change[1] == 0 && change[2] == 0;
+        }
+        std::printf("[STABLE01_S02_ANCHORED_COUNTS] eligible=%llu attempted=%llu "
+                    "candidates=%llu unchanged=%llu authority=0\n",
+                    static_cast<unsigned long long>(residual_eligible),
+                    static_cast<unsigned long long>(residual_count),
+                    static_cast<unsigned long long>(anchored),
+                    static_cast<unsigned long long>(unchanged));
+        if (anchored && !measure_candidate(2)) {
+          std::printf("[STABLE01_S02_ANCHORED] result=INCONCLUSIVE authority=0\n");
         }
         return true;
       };

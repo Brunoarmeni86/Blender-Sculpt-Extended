@@ -84,6 +84,25 @@ int main()
     assert(!choice.offer(Triple{7,8,9}, 4, true));
     assert(choice.found && choice.route == 3 && choice.value == (Triple{4,5,6}));
   }
+  {
+    using blender::bke::multires_layers::anchored_displacement_candidate;
+    using D = std::array<double,3>;
+    const D x{1,0,0}, y{0,2,0}, z{0,0,4};
+    const Triple old{-0.0f,1,2};
+    Triple result{};
+    assert(anchored_displacement_candidate(old,D{},x,y,z,1,result));
+    assert(std::memcmp(old.data(),result.data(),sizeof(Triple)) == 0);
+    assert(anchored_displacement_candidate(old,D{2,4,8},x,y,z,2,result));
+    assert(result == (Triple{1,2,3}));
+    assert(anchored_displacement_candidate(old,D{2,4,8},x,y,z,-2,result));
+    assert(result == (Triple{-1,0,1}));
+    const auto previous = result;
+    assert(!anchored_displacement_candidate(old,D{1,0,0},x,x,z,1,result));
+    assert(result == previous);
+    assert(!anchored_displacement_candidate(old,D{1,0,0},x,y,z,0,result));
+    assert(!anchored_displacement_candidate(old,D{1e300,0,0},x,y,z,1,result));
+    assert(!anchored_displacement_candidate(old,D{NAN,0,0},x,y,z,1,result));
+  }
   constexpr int area = 4;
   const auto selected = [](int i) { return i == 1 || i == 3; };
   const auto all = [](int) { return true; };
