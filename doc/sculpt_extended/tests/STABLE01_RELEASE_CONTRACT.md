@@ -510,3 +510,26 @@ ownership, feature gate, fallback, cross-channel invariants and native
 measurement before promotion. Preserve independent global certification,
 legacy files and the original A–G release gates. This ledger is a work
 map, not evidence that every listed path is live or certified.
+
+### AUDIT-S02m bounded distinct writer-group recovery
+Try up to three distinct deterministic write subsets, each <=2 raw
+samples. Equivalent seam targets sharing the same admitted subset do not
+consume a second trial. Retry only degeneracy, quantized zero or rejected
+numerical trial; stop on layout, coverage, ownership or evaluator failure.
+Every trial restores its detached payload before the next. At most one
+accepted group is retained for composition; no independence or parallelism
+claim. Worst-case perturbation and final trial work rises up to 3x: keep
+this diagnostic-only until native benefit is measured. Log each group.
+
+### AUDIT-UNIFY01 reviewed shared infrastructure source census
+Reviewed actual anchors in multires.cc, multires_sculpt_layers.cc,
+subdiv_ccg.cc, sculpt_ops.cc, sculpt_undo.cc, sculpt_paint_color.cc,
+sculpt_face_set.cc and draw_pbvh.cc. The common owner observations and
+mesh master-write hooks already cross layer, mask, color and Face Set
+paths. Mask fine delta and undo resample, prepared paint and L0 draw have
+separate channel-specific native anchors. The Face Set visibility and
+XPERF draw provider includes alone are not proof of active callers.
+CI exports a source-pinned inventory of 16 reviewed call/declaration/include
+anchors. Remaining lifecycle work includes explicit mutation lease coverage,
+publication receipts and recovery/page-store ownership; no automatic
+promotion from include presence. No runtime policy/defaults changed.

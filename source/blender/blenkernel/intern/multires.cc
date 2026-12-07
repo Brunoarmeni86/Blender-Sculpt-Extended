@@ -3973,6 +3973,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
            * an unprotected sample. The independent full evaluator measures
            * raw cross-grid reads as well as all six stitching stages.
            * Even accepted proposals are restored: no release authority. */
+          /* S02m: try distinct bounded native writer groups. No claim
+           * that different groups are independent or can run in parallel.
+           * Each failed trial restores its pages before the next group. */
+          const size_t census_impact = affected.size();
+          std::vector<std::vector<Slot>> attempted_groups;
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -4039,12 +4044,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 if (!group_plan.reverse_stage_local(stage,lookup)) return "GROUP_FAILED";
               }
               if (!group_plan.raw_members(group_raw)) return "GROUP_FAILED";
-              if (std::any_of(group_raw.begin(),group_raw.end(),admitted)) {
-                seeded = true;
-                break;
+              std::vector<Slot> eligible;
+              for (Slot slot : group_raw) {
+                if (admitted(slot)) eligible.push_back(slot);
               }
+              /* raw_members is sorted; canonicalize the actual write subset
+               * rather than counting equivalent target aliases as retries. */
+              if (eligible.size() > solver::max_writes) eligible.resize(solver::max_writes);
+              if (eligible.empty() ||
+                  std::find(attempted_groups.begin(),attempted_groups.end(),eligible) !=
+                      attempted_groups.end()) continue;
+              attempted_groups.push_back(eligible);
+              group_raw = std::move(eligible);
+              seeded = true;
+              break;
             }
-            if (!seeded) return "NO_ADMITTED_TARGET";
+            if (!seeded) return attempted_groups.empty() ? "NO_ADMITTED_TARGET" :
+                                                               "GROUPS_EXHAUSTED";
             for (Slot slot : group_raw) {
               if (!admitted(slot)) continue;
               const int g = int(slot / area), i = int(slot % area);
@@ -4056,7 +4072,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               if (count == writes.size()) break;
             }
             if (!count) return "NO_WRITABLE_SAMPLE";
-            const size_t census_impact = affected.size();
             std::vector<Slot> writer_seed;
             for (size_t j=0;j<count;++j) writer_seed.push_back(writes[j].slot);
             if (!close_raw(writer_seed,affected)) return "WRITER_CLOSURE_FAILED";
@@ -4343,7 +4358,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
             return "REJECTED_ROLLBACK";
           };
-          const char *seam_result = seam_trial();
+          const char *seam_result = "NO_TRIAL";
+          for (int group_attempt=0;group_attempt<3;++group_attempt) {
+            seam_result = seam_trial();
+            std::printf("[STABLE01_S02_GROUP_TRIAL] group=%d distinct=%llu result=%s "
+                        "master_stores=0 authority=0\n",
+                        group_attempt,static_cast<unsigned long long>(attempted_groups.size()),
+                        seam_result);
+            /* Only retry numerical no-progress. Coverage, ownership,
+             * allocation and reconstruction failures stop the experiment. */
+            if (std::strcmp(seam_result,"DEGENERATE") != 0 &&
+                std::strcmp(seam_result,"REJECTED_ROLLBACK") != 0 &&
+                std::strcmp(seam_result,"QUANTIZED_ZERO") != 0) break;
+          }
           std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
                       seam_result);
           using bke::multires_reconstruction_audit::finite_exact;

@@ -236,3 +236,14 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_seam_solver_test.cc -o /tmp/stable01_seam_solver
           /tmp/stable01_seam_solver
+
+      - name: STABLE01 shared infrastructure source inventory
+        run: |
+          python doc/sculpt_extended/tests/stable01_shared_infrastructure_inventory.py --self-test
+          python doc/sculpt_extended/tests/stable01_shared_infrastructure_inventory.py --out /tmp/STABLE01_SHARED_INFRASTRUCTURE.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: STABLE01_SHARED_INFRASTRUCTURE
+          path: /tmp/STABLE01_SHARED_INFRASTRUCTURE.json
+          if-no-files-found: warn
