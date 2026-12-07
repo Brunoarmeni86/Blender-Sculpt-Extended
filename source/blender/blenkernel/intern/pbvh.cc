@@ -380,6 +380,8 @@ Tree Tree::from_mesh(const Mesh &mesh)
 }
 
 static void build_nodes_recursive_grids(const Span<int> material_indices,
+                                        const OffsetIndices<int> coarse_faces,
+                                        const int grid_budget,
                                         const int leaf_limit,
                                         const int node_index,
                                         const int parent_index,
@@ -396,7 +398,22 @@ static void build_nodes_recursive_grids(const Span<int> material_indices,
   node.parent_ = parent_index;
 
   /* Decide whether this is a leaf or not */
-  const bool below_leaf_limit = faces.size() <= leaf_limit || depth >= STACK_FIXED_DEPTH - 1;
+  /* C5b: an optional whole-face grid budget, in addition to the existing
+   * face-count threshold. Never split a coarse face or change grid order
+   * inside it. Depth and singleton exceptions remain explicit. */
+  bool within_grid_budget = true;
+  if (grid_budget > 0 && faces.size() > 1 && faces.size() <= leaf_limit) {
+    int64_t grids = 0;
+    for (const int face : faces) {
+      grids += coarse_faces[face].size();
+      if (grids > grid_budget) {
+        within_grid_budget = false;
+        break;
+      }
+    }
+  }
+  const bool below_leaf_limit = (faces.size() <= leaf_limit && within_grid_budget) ||
+                                depth >= STACK_FIXED_DEPTH - 1;
   if (below_leaf_limit) {
     if (!leaf_needs_material_split(faces, material_indices)) {
       node.flag_ |= Node::Leaf;
@@ -433,6 +450,11 @@ static void build_nodes_recursive_grids(const Span<int> material_indices,
     /* Partition primitives along that axis */
     split = partition_along_axis(
         face_centers, faces, axis, math::midpoint(bounds.min[axis], bounds.max[axis]));
+    if (grid_budget > 0) {
+      /* Coincident centers can yield an empty partition; guarantee progress
+       * for the candidate without changing the existing default partition. */
+      split = group_probe_v01::nonempty_split(int(faces.size()), split);
+    }
   }
   else {
     /* Partition primitives by material */
@@ -441,6 +463,8 @@ static void build_nodes_recursive_grids(const Span<int> material_indices,
 
   /* Build children */
   build_nodes_recursive_grids(material_indices,
+                              coarse_faces,
+                              grid_budget,
                               leaf_limit,
                               nodes[node_index].children_offset_,
                               node_index,
@@ -450,6 +474,8 @@ static void build_nodes_recursive_grids(const Span<int> material_indices,
                               faces.take_front(split),
                               nodes);
   build_nodes_recursive_grids(material_indices,
+                              coarse_faces,
+                              grid_budget,
                               leaf_limit,
                               nodes[node_index].children_offset_ + 1,
                               node_index,
@@ -496,10 +522,13 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   const char *group_factor_env = std::getenv("BLENDER_MULTIRES_PBVH_GROUP_FACTOR");
   const int requested_group_factor = group_probe_v01::factor(group_factor_env);
   int group_factor = requested_group_factor;
+  const char *budget_env = std::getenv("BLENDER_MULTIRES_PBVH_GRID_BUDGET_STABLE01");
+  const bool budget_requested = budget_env && budget_env[0] == '1' && budget_env[1] == '\0';
+  int grid_budget = budget_requested ? group_probe_v01::grid_budget(key.grid_size) : 0;
   /* The native draw layout becomes flat when ANY face in a node is sharp.
    * Keep the original partition for mixed smooth/flat meshes, so regrouping
    * cannot change which smooth grids inherit that layout. */
-  if (group_factor != 1) {
+  if (group_factor != 1 || grid_budget > 0) {
     const VArraySpan sharp_faces = *base_mesh.attributes().lookup<bool>(
         "sharp_face", AttrDomain::Face);
     bool has_flat = false, has_smooth = false;
@@ -508,7 +537,10 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
       has_smooth |= !sharp;
       if (has_flat && has_smooth) break;
     }
-    if (has_flat && has_smooth) group_factor = 1;
+    if (has_flat && has_smooth) {
+      group_factor = 1;
+      grid_budget = 0;
+    }
   }
   const int leaf_limit = group_probe_v01::leaf_faces(
       key.grid_area, group_factor == 1 ? nullptr : group_factor_env);
@@ -546,7 +578,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   nodes.resize(1);
   {
     build_nodes_recursive_grids(
-        material_index, leaf_limit, 0, -1, bounds, face_centers, 0, face_indices, nodes);
+        material_index, faces, grid_budget, leaf_limit, 0, -1, bounds, face_centers, 0, face_indices, nodes);
   }
 
   memory_trace.mark("partition_faces");
@@ -655,6 +687,17 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
     std::printf("[MULTIRES_PBVH_GROUP_V01] factor=%d requested_factor=%d leaf_faces=%d leaves=%d nodes=%d grids=%d area=%d samples=%lld\n",
                 group_factor, requested_group_factor, leaf_limit, leaves, int(nodes.size()),
                 subdiv_ccg.grids_num, key.grid_area, (long long)positions.size());
+    if (budget_requested) {
+      int64_t max_grids = 0;
+      int oversized = 0;
+      for (const GridsNode &node : nodes) {
+        max_grids = std::max(max_grids, node.grids().size());
+        oversized += grid_budget > 0 && node.grids().size() > grid_budget;
+      }
+      std::printf("[STABLE01_C5B_PARTITION] requested=1 applied=%d grid_budget=%d "
+                  "max_grids=%lld oversized_leaves=%d authority=0\n",
+                  int(grid_budget > 0), grid_budget, static_cast<long long>(max_grids), oversized);
+    }
     std::fflush(stdout);
   }
 

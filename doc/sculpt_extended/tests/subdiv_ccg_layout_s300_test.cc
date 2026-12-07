@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "subdiv_ccg_layout_s300.hh"
 #include "subdiv_ccg_eval_schedule_t11.hh"
+#include "multires_pbvh_group_probe_v01.hh"
 
 #include <cassert>
 #include <cstdio>
@@ -13,6 +14,18 @@ using blender::bke::subdiv_ccg_s300::topology_counts;
 int main()
 {
   constexpr int max = std::numeric_limits<int>::max();
+  using blender::bke::pbvh::group_probe_v01::grid_budget;
+  using blender::bke::pbvh::group_probe_v01::nonempty_split;
+  static_assert(grid_budget(0) == 0);
+  static_assert(grid_budget(max) == 0);
+  static_assert(grid_budget(129) == 16);
+  static_assert(grid_budget(257) == 4);
+  static_assert(grid_budget(513) == 1);
+  static_assert(grid_budget(1025) == 1); // Oversized singleton, not hard budget.
+  static_assert(nonempty_split(8, 0) == 4);
+  static_assert(nonempty_split(9, 9) == 4);
+  static_assert(nonempty_split(9, 3) == 3);
+  static_assert(nonempty_split(1, 0) == 0);
   static_assert(checked_layout(3, 0).valid);
   static_assert(checked_layout(3, 1).side == 2);
   static_assert(checked_layout(3, 1).area == 4);

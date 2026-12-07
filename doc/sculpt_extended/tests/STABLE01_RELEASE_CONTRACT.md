@@ -229,3 +229,15 @@ node does not. This is a conservative risk census, not a runtime draw refusal
 or node splitting fix. Hidden/coarse display can reduce emitted indices.
 The current oversized singleton batch and indivisible PBVH node remain
 explicit limitations. No new default flags enabled.
+
+### C5b experimental whole-face PBVH budget
+Add opt-in BLENDER_MULTIRES_PBVH_GRID_BUDGET_STABLE01=1, combining the
+existing face threshold with actual coarse-face corner counts and a
+conservative 32 MiB logical flat-layout vertex staging target (32 bytes per
+vertex estimate). Preserve native partition by default, refuse regrouping
+mixed sharp/smooth meshes, never split a coarse face, guarantee nonempty
+spatial partitions for the candidate, preserve material splits. Single-face
+and depth-limit exceptions are reported rather than silently dropping data.
+No guarantee of GPU residency, index representability for indivisible faces,
+or unchanged brush/Undo behavior across partitions. Native A/B must compare
+coverage, channels, bounds, PBVH and draw buffers before promotion.
