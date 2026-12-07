@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import statistics
+import shutil
 import subprocess
 import time
 
@@ -586,12 +587,40 @@ def stable_profile_flags(flags, profile, phase, reconstruction):
     # overrides (including explicit zeroes). CHECK may trace; REOPEN may
     # export fingerprints. Neither is an uninstrumented performance lane.
     result = {k: v for k, v in flags.items() if not k.startswith("BLENDER_")}
-    result.update(STABLE_PROFILES[profile])
+    if phase != "PREPARE":
+        result.update(STABLE_PROFILES[profile])
     if phase == "CHECK":
         result["BLENDER_LAYER_RESP_TRACE"] = "1"
     if reconstruction and phase in ("CHECK", "REOPEN"):
         result["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
     return result
+
+STABLE_FIXTURE_KEYS = ("source_head", "binary_sha256", "native_script_sha256",
+                       "runner_sha256", "level", "grid", "layers", "brush",
+                       "size", "repeats", "timing_path", "isolation")
+
+def stable_fixture_origin(origin, identity, fixture):
+    original = json.loads((origin / "identity.json").read_text(encoding="utf-8"))
+    results = json.loads((origin / "results.json").read_text(encoding="utf-8"))
+    phase = original.get("fixture_prepare_phase")
+    if (original.get("stable_profile") != "legacy" or
+            original.get("stable_fixture_policy") != "neutral-shared-v1" or
+            original.get("fixture_origin") != "PREPARED_NEUTRAL" or
+            phase not in ("GLOBAL_PREPARE", "GLOBAL_PREPARE_RETRY1", "GLOBAL_PREPARE_RETRY2") or
+            not all(k in original and original[k] == identity[k] for k in STABLE_FIXTURE_KEYS) or
+            results.get(phase, {}).get("result") != "COMPLETE_REVIEW_REQUIRED"):
+        raise RuntimeError("Invalid common fixture provenance")
+    flags = json.loads((origin / phase / "flags.json").read_text(encoding="utf-8"))
+    if any(k.upper().startswith("BLENDER_") for k in flags):
+        raise RuntimeError("Common fixture preparation was not neutral")
+    source_file = origin / "factory_layer.blend"
+    expected = original.get("fixture_sha256")
+    if not expected or sha(source_file) != expected or fixture.exists():
+        raise RuntimeError("Common fixture digest mismatch")
+    shutil.copyfile(source_file, fixture)
+    if sha(fixture) != expected or sha(source_file) != expected:
+        raise RuntimeError("Common fixture copy mismatch")
+    return expected
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -668,7 +697,11 @@ def main():
                    help="Independent regional S04 tiled evaluation candidate")
     p.add_argument("--protected-fixture-perf06", action="store_true",
                    help="L4 Draw: native full/partial Mask and Hide bands plus base Face Sets")
+    p.add_argument("--stable-fixture-origin", type=Path,
+                   help="Reuse a verified neutral LEGACY run fixture; no artist files")
     args = p.parse_args()
+    if args.stable_fixture_origin and args.stable_profile not in ("default", "optimized"):
+        p.error("Shared fixture reuse requires DEFAULT or OPTIMIZED stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
             args.keep_ccg or args.keep_implicit_zero or args.xperf_rebuild_ccg or
@@ -831,6 +864,7 @@ def main():
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
                     stable_profile=args.stable_profile,
+                    stable_fixture_policy="neutral-shared-v1" if args.stable_profile else None,
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
@@ -1150,16 +1184,26 @@ def main():
         print(name, row["result"], flush=True)
         return row
 
-    prep = invoke("PREPARE", "GLOBAL", 1)
-    # Retry only the identified asynchronous asset-startup failure, with a
-    # fresh process, distinct logs, no existing fixture and bounded attempts.
-    for attempt in (1, 2):
-        if not (prep.get("transient_asset_prepare_failure") and not fixture.exists()):
-            break
-        prep = invoke("PREPARE", "GLOBAL", 1, prepare_retry=attempt)
-    if prep["result"] != "COMPLETE_REVIEW_REQUIRED" or not fixture.is_file():
-        raise SystemExit("Fixture preparation failed: " + str(out))
-    identity["fixture_sha256"] = sha(fixture)
+    if args.stable_fixture_origin:
+        origin = args.stable_fixture_origin.resolve()
+        identity["fixture_sha256"] = stable_fixture_origin(origin, identity, fixture)
+        identity["fixture_origin"] = "VERIFIED_COPY"
+        identity["fixture_source_run"] = str(origin)
+    else:
+        prep = invoke("PREPARE", "GLOBAL", 1)
+        # Retry only the identified asynchronous asset-startup failure, with a
+        # fresh process, distinct logs, no existing fixture and bounded attempts.
+        for attempt in (1, 2):
+            if not (prep.get("transient_asset_prepare_failure") and not fixture.exists()):
+                break
+            prep = invoke("PREPARE", "GLOBAL", 1, prepare_retry=attempt)
+        if prep["result"] != "COMPLETE_REVIEW_REQUIRED" or not fixture.is_file():
+            raise SystemExit("Fixture preparation failed: " + str(out))
+        if args.stable_profile:
+            identity["fixture_origin"] = "PREPARED_NEUTRAL"
+            identity["fixture_prepare_phase"] = next(
+                k for k, v in results.items() if v is prep)
+        identity["fixture_sha256"] = sha(fixture)
     write(out / "identity.json", identity)
     if args.subdiv_compare:
         routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT")

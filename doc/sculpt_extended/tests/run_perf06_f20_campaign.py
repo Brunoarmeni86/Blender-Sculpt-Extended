@@ -248,6 +248,8 @@ def self_test():
     assert stable_profile_flags(inherited, "optimized", "TIMING", True)["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] == "1"
     assert stable_profile_flags(inherited, "default", "CHECK", True)["BLENDER_MULTIRES_SURFACE_AUDIT03"] == "1"
     assert "BLENDER_LAYER_RESP_TRACE" not in stable_profile_flags(inherited, "default", "TIMING", True)
+    for profile in ("legacy", "default", "optimized"):
+        assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
     assert not f22_observation(parse_evidence("[PERF06_F22_FORWARD] result=EXACT authority=0"), {}, False)["complete"]
     # Complete evidence can contain numeric mismatches and safe fallbacks.
@@ -341,12 +343,25 @@ def main():
     report = {"source_head":head,"binary_sha256":binary_sha,"blender":str(exe),
               "version":version,"suite":args.suite,"production_authority":False,"cells":[]}
     write(out/"campaign.json",report)
+    stable_origins = {}
     for name,options in matrix(args.suite):
         cell = out/name
         cell.mkdir()
         cmd = [sys.executable,str(PILOT),"--blender",str(exe),"--binary-commit",head,
                "--root",str(cell),"--repeats",str(args.repeats),"--timeout",str(args.timeout),
                *options]
+        stable_profile = None
+        origin = None
+        if name.startswith("stable_"):
+            stable_profile = options[options.index("--stable-profile")+1]
+            level = options[options.index("--level")+1]
+            if stable_profile != "legacy":
+                origin = stable_origins.get(level)
+                if origin is None:
+                    report["cells"].append(dict(cell=name, status="COMMON_FIXTURE_UNAVAILABLE"))
+                    write(out/"campaign.json",report)
+                    continue
+                cmd += ["--stable-fixture-origin", str(origin)]
         print("F20 CELL",name,flush=True)
         started = time.monotonic()
         with (cell/"runner.log").open("w",encoding="utf-8") as log:
@@ -400,11 +415,34 @@ def main():
                 profile = options[options.index("--stable-profile")+1]
                 row["stable_profile"] = profile
                 row["profile_identity_matches"] = identity.get("stable_profile") == profile
+                row["fixture_sha256"] = identity.get("fixture_sha256")
+                row["fixture_origin"] = identity.get("fixture_origin")
+                prepared = run if origin is None else origin
+                prep_identity = load(prepared/"identity.json") or {}
+                prep_phase = prep_identity.get("fixture_prepare_phase")
+                prep_results = load(prepared/"results.json") or {}
+                row["fixture_provenance_match"] = (
+                    bool(row["fixture_sha256"]) and
+                    identity.get("stable_fixture_policy") == "neutral-shared-v1" and
+                    prep_identity.get("fixture_origin") == "PREPARED_NEUTRAL" and
+                    prep_phase in ("GLOBAL_PREPARE", "GLOBAL_PREPARE_RETRY1", "GLOBAL_PREPARE_RETRY2") and
+                    prep_results.get(prep_phase, {}).get("result") == "COMPLETE_REVIEW_REQUIRED" and
+                    row["fixture_sha256"] == prep_identity.get("fixture_sha256") and
+                    row["fixture_origin"] == ("PREPARED_NEUTRAL" if origin is None else "VERIFIED_COPY") and
+                    (run/"factory_layer.blend").is_file() and
+                    digest(run/"factory_layer.blend") == row["fixture_sha256"] and
+                    (prepared/"factory_layer.blend").is_file() and
+                    digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
+                if profile == "legacy" and row["fixture_provenance_match"]:
+                    stable_origins[level] = run
                 row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
                 row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
                 flag_records = {}
                 for phase in ("PREPARE", "CHECK", "TIMING", "REOPEN"):
-                    flag_file = run / ("GLOBAL_" + phase) / "flags.json"
+                    flag_file = (prepared / prep_phase / "flags.json"
+                                 if phase == "PREPARE" and prep_phase in
+                                 ("GLOBAL_PREPARE", "GLOBAL_PREPARE_RETRY1", "GLOBAL_PREPARE_RETRY2")
+                                 else run / ("GLOBAL_" + phase) / "flags.json")
                     actual = load(flag_file)
                     if actual is not None:
                         flag_records[phase] = {k:v for k,v in actual.items() if k.startswith("BLENDER_")}
@@ -432,6 +470,7 @@ def main():
                              and row["results_available"] else "FAIL_OR_REVIEW_REQUIRED")
             if name.startswith("stable_") and not (
                 row.get("profile_identity_matches") and row.get("profile_flags_match") and
+                row.get("fixture_provenance_match") and
                 row.get("timing_evidence", {}).get("per_stroke_effect_verified") is True):
                 row["status"] = "STABLE_PROFILE_INCOMPLETE"
             if row.get("refresh_control_observed") is False:

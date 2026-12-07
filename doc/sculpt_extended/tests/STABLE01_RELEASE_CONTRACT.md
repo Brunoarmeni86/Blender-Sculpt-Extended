@@ -270,3 +270,13 @@ savings as native certification. No default changes until the relevant
 promotion gate passes. Reassess on A5 archive arrival; never modify the
 running source or overwrite its executable. Work on NEXT may address
 confirmed harness/source flaws independently of the ongoing campaign.
+
+### AUDIT-S06 common-fixture correction
+NEXT prepares one neutral LEGACY fixture per level (no BLENDER operational
+profile overrides in PREPARE), then DEFAULT and OPTIMIZED copy that exact
+factory .blend only after matching source, executable, scripts, workload,
+successful preparation, neutral flags and SHA256. No silent independent
+preparation if origin is absent in the cumulative campaign. Reused preparation
+is explicitly recorded, not represented as a new invocation. A5 archives
+predate this policy and remain evidence but not shared-fixture certification.
+Native defaults and the frozen A5 branch are unchanged.
