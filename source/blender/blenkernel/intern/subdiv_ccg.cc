@@ -324,17 +324,9 @@ static int64_t limit_sample_index_s08(const LimitSampleCacheS08 &cache,
                                       const SubdivCCG &ccg,
                                       const int element)
 {
-  const int grid = element / ccg.grid_area;
-  if (grid >= cache.grids || grid < 0) { return -1; }
-  const int local = element % ccg.grid_area;
-  const int x = local % ccg.grid_size, y = local / ccg.grid_size;
-  const int source_width = ccg.grid_size - 1, target_width = cache.side - 1;
-  if (x == 0 || y == 0 || x == source_width || y == source_width) { return -1; }
-  const int sx = x * target_width, sy = y * target_width;
-  if (sx % source_width || sy % source_width) { return -1; }
-  const int ix = sx / source_width - 1, iy = sy / source_width - 1;
-  const int inner = cache.side - 2;
-  return int64_t(grid) * inner * inner + iy * inner + ix;
+  const int64_t index = bke::subdiv_ccg_t11::coincident_limit_index(
+      element, ccg.grid_size, ccg.grid_area, cache.side, cache.grids);
+  return index >= 0 && index < cache.samples.size() ? index : -1;
 }
 
 /* MULTIRES_CCG_FULL_BATCH_V01: opt-in, bounded temporary scratch only. */
@@ -2008,6 +2000,9 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
             exact(prior->face_offsets, offsets)) {
           limit_build.source = prior;
         }
+        /* C1/C4: only the admitted source may survive into destination
+         * allocation. Drop a rejected local cache reference immediately. */
+        prior.reset();
         constexpr int64_t budget = 8 * 1024 * 1024;
         const int64_t input_bytes = positions.size_in_bytes() + corners.size_in_bytes() +
                                     offsets.size_in_bytes();
@@ -2035,6 +2030,9 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
         limit_build.destination.reset();
       }
     }
+    /* Disabled/failed cache setup must not hold an obsolete local reference
+     * during full CCG evaluation. Other shared owners remain untouched. */
+    prior.reset();
     if (!subdiv_ccg_evaluate_existing_impl(*subdiv_ccg, subdiv, mask_evaluator, true,
             limit_build.source || limit_build.destination ? &limit_build : nullptr)) {
       stats_end(&subdiv.stats, SUBDIV_STATS_SUBDIV_TO_CCG);

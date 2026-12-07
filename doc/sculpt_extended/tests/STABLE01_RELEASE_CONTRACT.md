@@ -201,3 +201,19 @@ may already synchronize correctly. Preserve the existing refresh policy
 and F22 marker. The trace has no authority; source test checks order and
 absence of additional tag/retention writes. B3 observation now additionally
 checks grid side/area and detached reference dimensions before indexing.
+
+### C1/C3/C4a existing limit cache consolidation
+S02 already retains shared topology and prepared CPU assets, not live
+numeric/displacement evaluators. S08 already caches bounded raw interior
+limit samples across nested levels. Do not duplicate these architectures.
+Share the existing dyadic mapping with standalone up/down tests, guard
+negative indices/layout/actual sample extent, and exclude boundary slots.
+Release the local reference to rejected/disabled prior cache before full
+CCG evaluation; admitted source remains alive through the existing build
+scope. Other shared owners are not forcibly retired. No default change;
+8 MiB destination payload budget is not a simultaneous RSS limit.
+C2 already has bounded regional face batching, auto tuning and S04 tiles;
+oversized singleton remains a known exception when tiling is unavailable.
+C5 already has opt-in 32 MiB logical chunked CPU draw staging; indivisible
+oversized nodes and backend/GPU allocations are outside this nominal cap.
+Native parity, actual peak memory and GPU completion timing remain open.

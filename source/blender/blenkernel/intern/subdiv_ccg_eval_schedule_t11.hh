@@ -64,6 +64,34 @@ inline constexpr int forced_face_batch(const char *text)
   return value;
 }
 
+/* C3: map coincident interior samples between dyadic grids without rounding.
+ * No boundary reuse, interpolation or proof of cache identity. Caller
+ * validates the immutable cage, topology, assets and complete cache. */
+inline constexpr int64_t coincident_limit_index(const int element,
+                                                const int side,
+                                                const int area,
+                                                const int cache_side,
+                                                const int cached_grids)
+{
+  if (element < 0 || side < 3 || area <= 0 ||
+      int64_t(side) * side != area || cache_side < 3 || cache_side > 33 ||
+      cached_grids <= 0) {
+    return -1;
+  }
+  const int grid = element / area;
+  if (grid >= cached_grids) return -1;
+  const int local = element % area;
+  const int x = local % side, y = local / side;
+  const int width = side - 1, cached_width = cache_side - 1;
+  if (x == 0 || y == 0 || x == width || y == width) return -1;
+  const int64_t sx = int64_t(x) * cached_width, sy = int64_t(y) * cached_width;
+  if (sx % width || sy % width) return -1;
+  const int64_t ix = sx / width - 1, iy = sy / width - 1;
+  const int inner = cache_side - 2;
+  if (ix < 0 || iy < 0 || ix >= inner || iy >= inner) return -1;
+  return int64_t(grid) * inner * inner + iy * inner + ix;
+}
+
 /* Compact, ordered sample ranges for the existing S04 tiled evaluator.
  * Keep gaps untouched; adjacent ranges merge. All coordinates fit the
  * existing signed CCG sample domain, checked by the caller. */

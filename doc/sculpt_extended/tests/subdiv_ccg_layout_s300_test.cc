@@ -78,6 +78,31 @@ int main()
       assert(fit == std::min<int64_t>(32, budget / (4LL * area * 52)));
     }
   }
+  using blender::bke::subdiv_ccg_t11::coincident_limit_index;
+  static_assert(coincident_limit_index(-1, 5, 25, 3, 1) == -1);
+  static_assert(coincident_limit_index(0, 5, 0, 3, 1) == -1);
+  static_assert(coincident_limit_index(12, 5, 24, 3, 1) == -1);
+  static_assert(coincident_limit_index(12, 5, 25, 3, 1) == 0);
+  static_assert(coincident_limit_index(37, 5, 25, 3, 1) == -1);
+  static_assert(coincident_limit_index(37, 5, 25, 3, 2) == 1);
+  static_assert(coincident_limit_index(4, 3, 9, 5, 1) == 4);
+  static_assert(coincident_limit_index(12, 5, 25, 35, 1) == -1);
+  for (int side : {3,5,9,17,33,65,129}) {
+    for (int cache_side : {3,5,9,17,33}) {
+      int hits = 0;
+      std::vector<int> seen(2 * (cache_side-2) * (cache_side-2));
+      for (int i = 0; i < 2 * side * side; ++i) {
+        const auto index = coincident_limit_index(i, side, side*side, cache_side, 2);
+        if (index >= 0) {
+          assert(index < int64_t(seen.size()));
+          assert(++seen[size_t(index)] == 1);
+          ++hits;
+        }
+      }
+      const int inner = std::min(side, cache_side) - 2;
+      assert(hits == 2 * inner * inner);
+    }
+  }
   using blender::bke::subdiv_ccg_t11::TileSpan;
   using blender::bke::subdiv_ccg_t11::append_tile_span;
   using blender::bke::subdiv_ccg_t11::tile_span_at;
