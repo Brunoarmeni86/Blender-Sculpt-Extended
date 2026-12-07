@@ -560,3 +560,14 @@ reservation is not certified. SparseWriteCoordinator remains a standalone
 prototype, not a native grid lock. Do not blanket-wrap nested operations:
 map outer callers and reentrancy before adding leases. Keep the current
 runtime gate and defaults unchanged until native exclusion tests pass.
+
+### AUDIT-S02o cumulative private seam-group composition
+Keep up to three separately accepted groups (six distinct writer samples).
+Each trial still starts from the original detached stage, rolls back, and
+retains only value copies. Distinct writes are not proof of disjoint output
+effects. Independently rebuild the union and require per-slot monotonic
+progress against the original baseline, no changes to excluded/protected
+outputs. On refusal retain only the first independently accepted group.
+The union is still diagnostic and rolled back; existing interior-composition
+gate remains mandatory. No claim that gains from individual groups add
+linearly or that all connected components have been enumerated.

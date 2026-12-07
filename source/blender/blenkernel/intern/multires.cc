@@ -3824,7 +3824,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           int dirty_i, sample;
           float3 original, proposed;
         };
-        std::array<SeamReplay,bke::multires_seam_solver::max_writes> seam_replay{};
+        constexpr size_t seam_group_budget=3;
+        std::array<SeamReplay,seam_group_budget*bke::multires_seam_solver::max_writes> seam_replay{};
         size_t seam_replay_count = 0;
         std::unordered_set<uint64_t> seam_replay_impact;
         const auto measure_candidate = [&](int variant) -> bool {
@@ -3978,6 +3979,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
            * Each failed trial restores its pages before the next group. */
           const size_t census_impact = affected.size();
           std::vector<std::vector<Slot>> attempted_groups;
+          size_t first_group_count=0,accepted_groups=0;
+          std::unordered_set<Slot> first_group_impact;
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -4046,7 +4049,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               if (!group_plan.raw_members(group_raw)) return "GROUP_FAILED";
               std::vector<Slot> eligible;
               for (Slot slot : group_raw) {
-                if (admitted(slot)) eligible.push_back(slot);
+                if (!admitted(slot)) continue;
+                bool already_retained=false;
+                for (size_t j=0;j<seam_replay_count;++j) {
+                  already_retained |= seam_replay[j].slot==slot;
+                }
+                if (!already_retained) eligible.push_back(slot);
               }
               /* raw_members is sorted; canonicalize the actual write subset
                * rather than counting equivalent target aliases as retries. */
@@ -4404,19 +4412,25 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(improved),
                           static_cast<unsigned long long>(rejected));
               if (!improved || rejected) continue;
+              if (count>seam_replay.size()-seam_replay_count) return "REPLAY_BUDGET";
+              if (!accepted_groups) {
+                first_group_count=count;
+                first_group_impact=affected;
+              }
+              seam_replay_impact.insert(affected.begin(),affected.end());
               for (size_t j=0;j<count;++j) {
                 const Write &w=writes[j];
-                seam_replay[j]={w.slot,w.dirty_i,w.sample,w.original,
-                                float3(pages[w.dirty_i][w.sample])};
+                seam_replay[seam_replay_count+j]={w.slot,w.dirty_i,w.sample,w.original,
+                                                float3(pages[w.dirty_i][w.sample])};
               }
-              seam_replay_impact=std::move(affected);
-              seam_replay_count=count;
+              seam_replay_count+=count;
+              ++accepted_groups;
               return "ACCEPTED_PRIVATE_ROLLBACK";
             }
             return "REJECTED_ROLLBACK";
           };
           const char *seam_result = "NO_TRIAL";
-          for (int group_attempt=0;group_attempt<3;++group_attempt) {
+          for (int group_attempt=0;group_attempt<int(seam_group_budget);++group_attempt) {
             seam_result = seam_trial();
             std::printf("[STABLE01_S02_GROUP_TRIAL] group=%d distinct=%llu result=%s "
                         "master_stores=0 authority=0\n",
@@ -4424,12 +4438,73 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         seam_result);
             /* Only retry numerical no-progress. Coverage, ownership,
              * allocation and reconstruction failures stop the experiment. */
-            if (std::strcmp(seam_result,"DEGENERATE") != 0 &&
+            if (std::strcmp(seam_result,"ACCEPTED_PRIVATE_ROLLBACK") != 0 &&
+                std::strcmp(seam_result,"DEGENERATE") != 0 &&
                 std::strcmp(seam_result,"REJECTED_ROLLBACK") != 0 &&
                 std::strcmp(seam_result,"QUANTIZED_ZERO") != 0) break;
           }
+          /* Distinct writers need not have disjoint output effects.
+           * Independently reconstruct the union from the original stage. */
+          const auto union_trial=[&]() -> const char * {
+            if (accepted_groups<2) return "SINGLE_OR_EMPTY";
+            using bke::multires_reconstruction_audit::finite_exact;
+            using bke::multires_reconstruction_audit::residual_progress;
+            using bke::multires_reconstruction_audit::ResidualProgress;
+            for (size_t j=0;j<seam_replay_count;++j) {
+              const auto &w=seam_replay[j];
+              const int g=grids[w.dirty_i];
+              if (!pages[w.dirty_i] || directory[g].disps!=pages[w.dirty_i] ||
+                  directory[g].disps==layer.disps[g].disps ||
+                  !selected(g,w.sample) ||
+                  !finite_exact(float3(pages[w.dirty_i][w.sample]),w.original))
+                return "STALE_PAYLOAD";
+            }
+            BLI_SCOPED_DEFER([&]() {
+              for (size_t j=0;j<seam_replay_count;++j) {
+                const auto &w=seam_replay[j];
+                copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
+              }
+            });
+            for (size_t j=0;j<seam_replay_count;++j) {
+              const auto &w=seam_replay[j];
+              copy_v3_v3(pages[w.dirty_i][w.sample],w.proposed);
+            }
+            auto union_view=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+            if (!union_view || union_view->positions.size()!=n) return "REBUILD_FAILED";
+            const std::unordered_set<int> staged_grids(grids.begin(),grids.end());
+            uint64_t improved=0,rejected=0;
+            for (int64_t slot=0;slot<n;++slot) {
+              const int g=int(slot/area),i=int(slot%area);
+              const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+              const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+              const bool allowed=seam_replay_impact.count(Slot(slot)) &&
+                  staged_grids.count(g) && selected(g,i) &&
+                  bke::multires_seam_solver::writable(true,true,hidden,mask);
+              const auto progress=residual_progress(ccg.positions[slot],
+                  candidate_view->positions[slot],union_view->positions[slot],allowed);
+              improved+=progress==ResidualProgress::Improved;
+              rejected+=progress==ResidualProgress::Rejected;
+            }
+            std::printf("[STABLE01_S02_GROUP_UNION_METRICS] groups=%llu writes=%llu "
+                        "improved=%llu rejected=%llu authority=0\n",
+                        static_cast<unsigned long long>(accepted_groups),
+                        static_cast<unsigned long long>(seam_replay_count),
+                        static_cast<unsigned long long>(improved),
+                        static_cast<unsigned long long>(rejected));
+            return improved && !rejected?"ACCEPTED_PRIVATE_ROLLBACK":"REJECTED_ROLLBACK";
+          };
+          const char *union_result=union_trial();
+          if (accepted_groups>1 && std::strcmp(union_result,"ACCEPTED_PRIVATE_ROLLBACK")!=0) {
+            seam_replay_count=first_group_count;
+            seam_replay_impact=std::move(first_group_impact);
+            accepted_groups=1;
+          }
+          std::printf("[STABLE01_S02_GROUP_UNION] result=%s retained_groups=%llu "
+                      "retained_writes=%llu master_stores=0 authority=0\n",union_result,
+                      static_cast<unsigned long long>(accepted_groups),
+                      static_cast<unsigned long long>(seam_replay_count));
           std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
-                      seam_result);
+                      seam_replay_count?"ACCEPTED_PRIVATE_ROLLBACK":seam_result);
           using bke::multires_reconstruction_audit::finite_exact;
           for (const int dirty_i : grids.index_range()) {
             const int g = grids[dirty_i];
