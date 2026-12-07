@@ -4,6 +4,8 @@ param(
     [string]$Build = 'C:\BlenderDev\build-t15-20261202_215951',
     [string]$Root = 'C:\BlenderDev',
     [string]$Python = 'python',
+    [switch]$BuildOnly,
+    [switch]$ConservativeOnly,
     [switch]$ScaleOnly,
     [switch]$IsolationMatrix,
     [switch]$PackedUndoMatrix,
@@ -44,6 +46,21 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
+if ($BuildOnly -and ($ConservativeOnly -or $ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
+    $StrengthSmoothMatrix -or $SubdivMatrix -or $SubdivOnly -or $RemainingOnly -or $LayerRetryOnly -or
+    $CanonicalReplay -or $Perf06Oracle -or $SharedRawPerf06 -or $LiveComparePerf06 -or
+    $RetainedAssetsPerf06 -or $KeepImplicitZero -or $ExistingExe -or $BinaryCommit)) {
+    throw 'BuildOnly is a separate fresh-build stage'
+}
+if ($ConservativeOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
+    $StrengthSmoothMatrix -or $SubdivMatrix -or $SubdivOnly -or $RemainingOnly -or $LayerRetryOnly -or
+    $CanonicalReplay -or $Perf06Oracle -or $SharedRawPerf06 -or $LiveComparePerf06 -or
+    $RetainedAssetsPerf06 -or $KeepImplicitZero)) {
+    throw 'ConservativeOnly cannot enable experimental campaign switches'
+}
+if ($ConservativeOnly -and (!$ExistingExe -or $BinaryCommit -ne $Head)) {
+    throw 'ConservativeOnly requires the exact current source binary from BuildOnly'
+}
 if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'SubdivOnly cannot be combined with layer/scale campaigns' }
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
 if ($LayerRetryOnly -and ($RemainingOnly -or $ScaleOnly -or $SubdivOnly -or $SubdivMatrix)) { throw 'LayerRetryOnly selects its own matrix' }
@@ -61,14 +78,14 @@ if ($RemainingOnly) {
     $PackedUndoMatrix = $true
     $StrengthSmoothMatrix = $true
 }
-if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly -and !$RemainingOnly) { throw 'ExistingExe requires ScaleOnly, SubdivOnly or RemainingOnly' }
+if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly -and !$RemainingOnly -and !$ConservativeOnly) { throw 'ExistingExe requires a reviewed existing-binary campaign' }
 if ($SubdivOnly) { $SubdivMatrix = $true }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; shared_raw_perf06=[bool]$SharedRawPerf06; live_compare_perf06=[bool]$LiveComparePerf06; retained_assets_perf06=[bool]$RetainedAssetsPerf06; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; build_only=[bool]$BuildOnly; conservative_only=[bool]$ConservativeOnly; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; shared_raw_perf06=[bool]$SharedRawPerf06; live_compare_perf06=[bool]$LiveComparePerf06; retained_assets_perf06=[bool]$RetainedAssetsPerf06; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -93,7 +110,7 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
 }
 Save-State
 try {
-    if ($ScaleOnly -or $RemainingOnly -or ($SubdivOnly -and $ExistingExe)) {
+    if ($ConservativeOnly -or $ScaleOnly -or $RemainingOnly -or ($SubdivOnly -and $ExistingExe)) {
         if (!$ExistingExe -or $BinaryCommit -notmatch '^[0-9a-f]{40}$') {
             throw 'Existing binary campaign requires reviewed executable and full embedded source commit'
         }
@@ -118,7 +135,20 @@ try {
     $State.binary_commit = $BinaryCommit
     $State.binary_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
     Save-State
-    if ($ScaleOnly) {
+    Confirm-Source
+    if ($BuildOnly) {
+        $State.status = 'installed_not_tested'
+        Save-State
+        return
+    }
+    if ($ConservativeOnly) {
+        # GLOBAL route, clean inherited environment, no candidate/keep-CCG/oracle flags.
+        # Default-enabled production paths are NOT overridden; this is a default-path smoke.
+        $Default = @('--level','4','--reconstruction','--repeats','5')
+        Invoke-Cell 'DEFAULT_SINGLE_DRAW' $Default
+        Invoke-Cell 'DEFAULT_THREE_DRAW' ($Default + @('--layers','3','--lifecycle'))
+        Invoke-Cell 'DEFAULT_THREE_CLAY' ($Default + @('--layers','3','--brush','Clay Strips'))
+    } elseif ($ScaleOnly) {
         foreach ($Level in 5,6,7) {
             $Cell = 'L{0}_SCALE' -f $Level
             Invoke-Cell $Cell @('--level',"$Level",'--candidate-ab','--keep-ccg','--scale-study','--repeats','11')
