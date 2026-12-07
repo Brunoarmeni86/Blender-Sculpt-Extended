@@ -320,6 +320,15 @@ struct SubdivCCG : NonCopyable {
   }
   /** Vertex normals with the same indexing as #positions. */
   Array<float3> normals;
+
+  /** F19-C1: dense read adapter for an already quiescent grid consumer.
+   * The returned span is borrowed only for the existing CCG read interval.
+   * No cache admission or new lifetime guarantee. Keep the dense backing
+   * until all normal producers and consumers are migrated and verified. */
+  Span<float3> normal_grid_for_read(const int grid) const
+  {
+    return normals.as_span().slice(int64_t(grid) * grid_area, grid_area);
+  }
   /** Optional mask values with the same indexing as #positions. */
   Array<float> masks;
 

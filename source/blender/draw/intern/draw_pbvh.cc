@@ -590,7 +590,7 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
       };
       for (const int grid : nodes[i].grids()) {
         const Span<float3> positions = ccg.positions.as_span().slice(bke::ccg::grid_range(key, grid));
-        const Span<float3> normals = ccg.normals.as_span().slice(bke::ccg::grid_range(key, grid));
+        const Span<float3> normals = ccg.normal_grid_for_read(grid);
         if (flat_layout[i]) {
           const bool sharp = !sharp_faces.is_empty() && sharp_faces[ccg.grid_to_face_map[grid]];
           for (int y = 0; y < key.grid_size - 1; y++) {
@@ -1193,7 +1193,6 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
   const SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
   const Span<float3> positions = subdiv_ccg.positions;
-  const Span<float3> normals = subdiv_ccg.normals;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   const Span<int> grid_to_face_map = subdiv_ccg.grid_to_face_map;
   const bke::AttributeAccessor attributes = orig_mesh_data.attributes;
@@ -1207,7 +1206,7 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
           const int grid_size_1 = key.grid_size - 1;
           for (const int grid : nodes[i].grids()) {
             const Span<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grid));
-            const Span<float3> grid_normals = normals.slice(bke::ccg::grid_range(key, grid));
+            const Span<float3> grid_normals = subdiv_ccg.normal_grid_for_read(grid);
             if (!sharp_faces.is_empty() && sharp_faces[grid_to_face_map[grid]]) {
               for (int y = 0; y < grid_size_1; y++) {
                 for (int x = 0; x < grid_size_1; x++) {
@@ -1242,7 +1241,7 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
         else {
           /* The non-flat VBO layout does not support sharp faces. */
           for (const int grid : nodes[i].grids()) {
-            for (const float3 &normal : normals.slice(bke::ccg::grid_range(key, grid))) {
+            for (const float3 &normal : subdiv_ccg.normal_grid_for_read(grid)) {
               *data = normal_float_to_short(normal);
               data++;
             }

@@ -127,3 +127,35 @@ Standalone ASan/UBSan tests cover collision, stale inserts, revision,
 producer, bounds, signed-zero/special bits, allocation refusal and retirement.
 F19-B2 still requires actual native generation/producer and reader census
 before a cache can be attached to a live CCG or used by Draw.
+
+## F19-B2/B3 and C1a — producer boundaries and dense read adapter
+
+Targeted source census at 62dde2fa22a2d29d0453c05374d708f1817a0c30: subdiv_ccg.cc allocation and
+limit normal evaluation (subdiv_ccg_alloc_elements, eval_grid_element_limit);
+full existing evaluation (subdiv_ccg_evaluate_existing_impl, displaced full/
+tiled batch and recalc_normals); regional evaluation (evaluate_faces_existing,
+shape_key_ccg_stitch_update_normals); raw normal producers (full scratch and
+S06 two-row); inner/edge/corner averaging (average_grid_element_value_v3,
+accumulator.no, average_grids, average_stitch_faces, stitch_update_normals_reuse).
+PBVH Tree::update_normals maps pending nodes to faces, may record position
+seam writes and tag neighbors; a face selection alone is not a normal closure.
+Pending queues, position edits before normal update, unknown direct writes,
+limit vs geometric producer and shape-key paths block persistent cache admission.
+This is a targeted census, not exhaustive repository-wide writer proof.
+
+Cache advance_complete accepts independently proven sorted unique grid closure,
+validates all entries before changing revisions, rejects stale completion, and
+retires on missing/invalid closure within the bound scope. No allocation; no
+native caller yet. Existing single-grid API remains for isolated tests. No
+claim of native writer coverage or actual lease; future adapter must exclude
+readers before source stores. Wrong scope refuses without altering unrelated
+cache. New tests include unchanged-grid survival and whole-cache retirement.
+
+C1a migrates both Draw normal upload paths (fused position/normal VBO and
+standalone fill_normals_grids, duplicated smooth and regular layouts) to
+SubdivCCG::normal_grid_for_read. It returns the identical dense slice with
+64-bit offset; no changes to packing, flat/sharp arithmetic, upload, ordering,
+threading or ownership. This is a preparatory borrowed dense adapter, not an
+alternate provider or dense retirement. Sculpt brush, PBVH and other direct
+consumers remain to be audited. Native validation and actual cache attachment
+remain blocked on producer/closure/lifetime evidence; no invented revisions.

@@ -73,6 +73,40 @@ int main()
     assert(!c.get(s,edge,w,h,out));
     assert(c.get(s,k,w,h,out) && out == a);
   }
+  /* Exact closed footprint invalidates only selected grids. Unknown,
+   * duplicate, unsorted, stale or out-of-range input retires all evidence. */
+  {
+    NormalTileCache c;
+    assert(c.bind(s,4,33,64,1000000));
+    const uint64_t all[] = {0,1,2,3}, changed[] = {0,2};
+    assert(c.advance_complete(s,all,4,1,true));
+    const NormalTileKey akey{0,1,2,2}, bkey{1,1,2,2}, ckey{2,1,2,2};
+    assert(c.put(s,akey,16,16,a));
+    assert(c.put(s,bkey,16,16,b));
+    assert(c.put(s,ckey,16,16,a));
+    assert(c.advance_complete(s,changed,2,2,true));
+    assert(!c.get(s,akey,w,h,out) && !c.get(s,ckey,w,h,out));
+    assert(!c.put(s,akey,16,16,a));
+    assert(c.get(s,bkey,w,h,out) && out == b);
+    assert(c.put(s,{0,2,2,2},16,16,a));
+    assert(c.advance_complete(s,nullptr,0,3,true));
+    assert(c.get(s,bkey,w,h,out) && out == b);
+    assert(!c.advance_complete(s,nullptr,0,3,false));
+    assert(c.bytes() == 0 && !c.get(s,bkey,w,h,out));
+  }
+  for (int bad = 0; bad < 6; ++bad) {
+    NormalTileCache c;
+    assert(c.bind(s,4,33,16,1000000));
+    const uint64_t all[] = {0,1,2,3}, duplicate[] = {0,0},
+                   unsorted[] = {2,1}, outside[] = {0,4};
+    assert(c.advance_complete(s,all,4,1,true));
+    const uint64_t *ids = bad == 0 ? duplicate : bad == 1 ? unsorted :
+                          bad == 2 ? outside : bad == 3 ? nullptr : all;
+    const uint64_t count = bad == 4 ? 5 : 2;
+    assert(!c.advance_complete(s,ids,count,bad == 5 ? 1 : 2,true));
+    assert(c.bytes() == 0);
+    assert(!c.advance(s,0,3));
+  }
   std::cout << "PASS bounded cache, scope/producer, immutable tile, revision, "
                "independent invalidation, collision, partial tile, budget and retirement\n";
 }

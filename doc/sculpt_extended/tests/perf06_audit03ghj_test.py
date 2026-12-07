@@ -353,6 +353,19 @@ class Audit(unittest.TestCase):
         self.assertLess(src.index("multires_perf06_review_normal_band(ccg, *reference, normals);"),
                         src.index("multires_perf06_preview_nodes(pbvh, ccg, preview, normals"))
 
+    def test_f19_draw_dense_read_adapter(self):
+        src = DRAW.read_text()
+        header = (ROOT / "source/blender/blenkernel/BKE_subdiv_ccg.hh").read_text()
+        adapter = header.split("Span<float3> normal_grid_for_read(", 1)[1].split(
+            "/** Optional mask", 1)[0]
+        self.assertIn("normals.as_span().slice(int64_t(grid) * grid_area, grid_area)", adapter)
+        self.assertNotIn("cache", adapter)
+        self.assertEqual(src.count("normal_grid_for_read(grid)"), 3)
+        self.assertNotIn("ccg.normals.as_span().slice", src)
+        self.assertNotIn("const Span<float3> normals = subdiv_ccg.normals;", src)
+        self.assertIn("normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0])", src)
+        self.assertIn("Quad duplication is a storage layout, not a flat-shading request.", src)
+
     def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
         src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
         block = src.split("bool displacement_matches_shape_key_binding(", 1)[1].split(
