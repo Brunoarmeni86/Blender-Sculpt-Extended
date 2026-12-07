@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 #include <cstring>
 #include "BLI_bit_span_ops.hh"
 #include "BLI_color.hh"
@@ -178,6 +179,7 @@ class DrawCacheImpl : public DrawCache {
 
   /** Used to determine whether to use indexed VBO layouts for multires grids. */
   BitVector<> use_flat_layout_;
+  bool grid_layout_dirty_ = false;
   /** The material index for each node. */
   Array<int> material_indices_;
 
@@ -333,11 +335,14 @@ void DrawCacheImpl::tag_masks_changed(const IndexMask &node_mask)
 void DrawCacheImpl::tag_attribute_changed(const IndexMask &node_mask, StringRef attribute_name)
 {
   this->tag_compact_mesh_layout(node_mask);
-  if (multires_geometry_buffer_v01_enabled() && attribute_name == "sharp_face") {
-    grid_geometry_v01_.tag_dirty(node_mask);
-  }
-  if (!compact_mesh_nodes_.is_empty() && attribute_name == "sharp_face") {
-    /* Flat nodes return to legacy normal buffers; invalidate them on the transition. */
+  if (attribute_name == "sharp_face") {
+    /* Even if a node stays flat because another face is sharp, its normal
+     * values can change. If the layout changes, reallocate all dependent
+     * buffers on the draw thread before constructing any new batches. */
+    grid_layout_dirty_ = true;
+    if (multires_geometry_buffer_v01_enabled()) {
+      grid_geometry_v01_.tag_dirty(node_mask);
+    }
     if (AttributeData *data = attribute_vbos_.lookup_ptr(CustomRequest::Normal)) {
       data->tag_dirty(node_mask);
     }
@@ -858,6 +863,12 @@ void DrawCacheImpl::free_nodes_with_changed_topology(const bke::pbvh::Tree &pbvh
 
   dirty_topology_.clear_and_shrink();
 
+  /* Retire borrowing batches before their buffers. */
+  free_batches(lines_batches_, nodes_to_free);
+  free_batches(lines_batches_coarse_, nodes_to_free);
+  for (MutableSpan<gpu::Batch *> batches : tris_batches_.values()) {
+    free_batches(batches, nodes_to_free);
+  }
   free_ibos(lines_ibos_, nodes_to_free);
   free_ibos(lines_ibos_coarse_, nodes_to_free);
   free_ibos(tris_ibos_, nodes_to_free);
@@ -870,12 +881,6 @@ void DrawCacheImpl::free_nodes_with_changed_topology(const bke::pbvh::Tree &pbvh
     for (AttributeData &data : attribute_vbos_.values()) {
       free_vbos(data.vbos, nodes_to_free);
     }
-  }
-
-  free_batches(lines_batches_, nodes_to_free);
-  free_batches(lines_batches_coarse_, nodes_to_free);
-  for (MutableSpan<gpu::Batch *> batches : tris_batches_.values()) {
-    free_batches(batches, nodes_to_free);
   }
 }
 
@@ -2504,9 +2509,37 @@ BitSpan DrawCacheImpl::ensure_use_flat_layout(const Object &object,
                                               const OrigMeshData &orig_mesh_data)
 {
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
-  if (use_flat_layout_.size() != pbvh.nodes_num()) {
+  if (grid_layout_dirty_ && pbvh.type() == bke::pbvh::Type::Grids &&
+      use_flat_layout_.size() == pbvh.nodes_num())
+  {
+    BitVector<> next = calc_use_flat_layout(object, orig_mesh_data);
+    IndexMaskMemory memory;
+    const IndexMask changed = IndexMask::from_predicate(
+        IndexRange(pbvh.nodes_num()), memory, [&](const int i) {
+          return bool(use_flat_layout_[i]) != bool(next[i]);
+        });
+    /* A batch borrows both vertex and index buffers. Retire batches first,
+     * including off-screen nodes and all attribute request combinations.
+     * Shared immutable index owners remain valid for other subranges. */
+    free_batches(lines_batches_, changed);
+    free_batches(lines_batches_coarse_, changed);
+    for (MutableSpan<gpu::Batch *> batches : tris_batches_.values()) {
+      free_batches(batches, changed);
+    }
+    free_ibos(lines_ibos_, changed);
+    free_ibos(lines_ibos_coarse_, changed);
+    free_ibos(tris_ibos_, changed);
+    free_ibos(tris_ibos_coarse_, changed);
+    free_vbos(grid_geometry_v01_.vbos, changed);
+    for (AttributeData &data : attribute_vbos_.values()) {
+      free_vbos(data.vbos, changed);
+    }
+    use_flat_layout_ = std::move(next);
+  }
+  else if (use_flat_layout_.size() != pbvh.nodes_num()) {
     use_flat_layout_ = calc_use_flat_layout(object, orig_mesh_data);
   }
+  grid_layout_dirty_ = false;
   return use_flat_layout_;
 }
 

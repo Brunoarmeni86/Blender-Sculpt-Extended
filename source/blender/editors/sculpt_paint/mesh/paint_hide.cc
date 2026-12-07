@@ -99,12 +99,23 @@ static void rc4_finish(Object &object,const int mode=0)
   Mesh &mesh=*id_cast<Mesh *>(object.data);
   const auto *mmd=bke::facesets_visibility_rc2::modifier(object);
   SubdivCCG *ccg=object.runtime->sculpt_session->subdiv_ccg;
-  bke::facesets_visibility_rc2::import_native(mesh,*mmd,ccg,mode);
+  if (!bke::facesets_visibility_rc2::import_native(mesh,*mmd,ccg,mode)) {
+    /* Do not overwrite the edited view with old master visibility after a
+     * refused import. The existing Undo and dirty obligations remain. */
+    std::fprintf(stderr, "[MULTIRES_HIDE_RC4] import refused; no projection\n");
+    return;
+  }
   if (ccg) {
-    bke::facesets_visibility_rc2::project(mesh,*mmd,*ccg);
+    if (!bke::facesets_visibility_rc2::project(mesh,*mmd,*ccg)) {
+      std::fprintf(stderr, "[MULTIRES_HIDE_RC4] projection refused after import\n");
+      return;
+    }
     BKE_pbvh_sync_visibility_from_verts(object);
   }
-  else { bke::facesets_visibility_rc2::project_faces(mesh,*mmd); }
+  else if (!bke::facesets_visibility_rc2::project_faces(mesh,*mmd)) {
+    std::fprintf(stderr, "[MULTIRES_HIDE_RC4] face projection refused after import\n");
+    return;
+  }
   auto &pbvh=*bke::object::pbvh_get(object);
   IndexMaskMemory memory;
   pbvh.tag_visibility_changed(bke::pbvh::all_leaf_nodes(pbvh,memory));

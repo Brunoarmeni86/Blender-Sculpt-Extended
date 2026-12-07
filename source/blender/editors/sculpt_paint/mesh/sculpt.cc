@@ -983,7 +983,7 @@ std::optional<SubdivCCGCoord> nearest_vert_calc_grids(const bke::pbvh::Tree &pbv
     float distance_sq = std::numeric_limits<float>::max();
   };
 
-  const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
+  const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   const Span<float3> positions = subdiv_ccg.positions;
 
@@ -1245,7 +1245,7 @@ static void restore_mask_from_undo_step(Object &object)
     case bke::pbvh::Type::Grids: {
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
-      const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
+      const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float> masks = subdiv_ccg.masks;
       node_mask.foreach_index(
@@ -1481,7 +1481,7 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
           exec_mode::grain_size(64));
 
       SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
-      const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
+      const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float3> positions = node_mask.is_empty() ?
                                           MutableSpan<float3>() :
@@ -9580,7 +9580,7 @@ static void fake_neighbor_search(const Depsgraph &depsgraph,
       const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       const Span<float3> positions = subdiv_ccg.positions;
-      const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
+      const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
       for (const int vert : positions.index_range()) {
         if (fake_neighbors[vert] != FAKE_NEIGHBOR_NONE) {
           continue;

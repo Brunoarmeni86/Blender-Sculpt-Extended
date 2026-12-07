@@ -61,6 +61,31 @@ class Audit(unittest.TestCase):
         self.assertNotIn("builder.index_max = 6 * visible_quad_len;", src)
         self.assertIn("GPU_indexbuf_build_ex(&builder, 0, max_index, false)", src)
 
+    def test_visibility_reads_do_not_clone_full_bitmap(self):
+        src = (ROOT / "source/blender/editors/sculpt_paint/mesh/sculpt.cc").read_text()
+        self.assertNotIn("const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;", src)
+        self.assertGreaterEqual(src.count(
+            "const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;"), 4)
+
+    def test_layout_transition_retires_borrowers_first(self):
+        src = DRAW.read_text()
+        block = src.split("BitSpan DrawCacheImpl::ensure_use_flat_layout(", 1)[1]
+        block = block.split("BLI_NOINLINE static void flush_vbo_data", 1)[0]
+        self.assertIn("grid_layout_dirty_", block)
+        self.assertIn("bool(use_flat_layout_[i]) != bool(next[i])", block)
+        self.assertLess(block.index("free_batches("), block.index("free_ibos("))
+        self.assertLess(block.index("free_batches("), block.index("free_vbos("))
+        self.assertLess(block.index("free_vbos("), block.index("use_flat_layout_ = std::move(next)"))
+        self.assertNotIn("shared_grid_tri_indices_.clear", block)
+        topology = src.split("void DrawCacheImpl::free_nodes_with_changed_topology(", 1)[1]
+        topology = topology.split("BLI_NOINLINE static void ensure_vbos_allocated_mesh", 1)[0]
+        self.assertLess(topology.index("free_batches("), topology.index("free_ibos("))
+
+    def test_rc4_refused_import_does_not_project(self):
+        src = (ROOT / "source/blender/editors/sculpt_paint/mesh/paint_hide.cc").read_text()
+        block = src.split("if (!bke::facesets_visibility_rc2::import_native(mesh,*mmd,ccg,mode))", 1)[1]
+        self.assertLess(block.index("return;"), block.index("facesets_visibility_rc2::project(mesh"))
+
     def test_extract_committed_mask_not_replayed(self):
         block = MULTIRES.read_text().split(
             "static bool multires_flush_visibility_for_extract_impl(Object &object)\n{", 1)[1]
