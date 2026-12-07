@@ -1,0 +1,80 @@
+# STABLE01 — Stabilization and release contract
+
+Status: OPEN / native validation pending.
+Frozen starting point: 6398ac6662bf12a5a6c0bf5a0883ad984cbee6fe
+Source branch: audit/t1539-recovery-screening.
+F22-J1 standalone CI: run 47893810244, success.
+This is not a release or a production-authorization decision.
+
+## Scope freeze
+Finish existing optimizations before expanding their architecture. Keep XPERF
+experiments available on their own development track; no live provider or
+dense-storage retirement in the stable defaults without native certification.
+Do not globally enable diagnostic environment flags. No new persistent format
+or numerical tolerance relaxation as a shortcut. Keep conservative fallback
+and original-owner/channel semantics. No destructive changes to old builds
+or projects. Use copies for legacy validation.
+
+## A–G work packages and promotion gates
+| Work package | Deliverable | Exit gate |
+|---|---|---|
+| A Freeze and inventory | Pin source, binary and baseline; inventory controls, default routes and dependencies | Reproducible clean build, F22 evidence collected |
+| B Geometry | Resolve live/master roundtrip, protected fallback, closure and seam behavior | Exact protected and persistence contracts; verified candidate and fallback |
+| C Lifecycle | Level transitions, Undo/Redo, load/save, Shape Keys, modifier/evaluator replacement | All required transitions and independent channels verified |
+| D Multichannel | Layers, Mask, Polypaint, Face Sets, Visibility, mixed operations | No unintended changes, loss, aliasing or descriptor downgrade |
+| E Performance | Matched native baseline and candidate measurements, CPU/GPU/memory | Complete effective strokes, p50/p95, peak RAM/VRAM, regression review |
+| F Legacy | Open/edit/save/reopen representative previous projects | No data loss; legacy fallback and performance reviewed |
+| G RC | Stable defaults and sustained mixed-workload test | All mandatory gates satisfied, clean CI/native builds; at least 1000 mixed effective strokes without crash |
+
+A/B/C classification is provisional:
+- A candidates: verified OpenSubdiv asset reuse, bounded allocations,
+  already validated parallel paths, sparse implicit-zero retention after C02
+  native A/B and signed-zero/descriptor checks.
+- B priority: regional layer publication, CCG retention and deferred sync,
+  level changes, PBVH/GPU updates, channel independence and legacy fallback.
+- C: persistent normal cache, native writer closure, actual read pin,
+  virtualized normals/coordinates. Shadow remains non-authoritative.
+  Do not block a useful stable release on the 300M research target.
+
+## First native campaign
+Compile once from the exact clean candidate on the existing VS2022 build tree,
+install to a fresh directory, check executable build hash and SHA256,
+run run_perf06_f20_campaign.py --suite f22 --repeats 11 --timeout 1800.
+14 groups: eight equal-level ordinary/protected L4 combinations of KEEP_CCG
+and DEFER_SYNC (C02 on), six L5–L7 fixed/offset verified timing groups.
+Retain all reports including failures; do not infer acceptance from exit code.
+Record raw forward inverse evidence, protected old/live/new comparisons,
+shadow exact/retry/fallback, cache bytes, refresh route, persistent channels,
+identity and complete timing. Missing evidence is a blocker, not a pass.
+F21 partial timings are not release benchmarks. Preserve the existing
+reference and exact bitwise checks; distinguish numerical acceptance from
+evidence completeness and execution status.
+
+## Release benchmark plan
+Use same fixture, executable/configuration identity, machine, brush and path
+when comparing baseline vs candidate. Report stroke/commit/depsgraph/PBVH/GPU
+separately where instrumentation exists; distinguish warm/cold and measured
+vs theoretical. Compare release defaults, not only opt-in diagnostics.
+Workloads: 1M/10M/25M/50M samples, 1/3/5/10 layers, L3–L9 where feasible;
+sparse and dense Mask/Polypaint, mixed channels, Undo/Redo and legacy files.
+100M–300M is experimental and resource-dependent, not a release prerequisite.
+Set explicit regression budgets after collecting baseline distributions.
+Never claim end-to-end speedup or resource savings from a microbenchmark.
+
+## Current blockers
+- F21 persistence: STAGED KEEP roundtrip 43 ordinary / 34 protected samples;
+  rebuilding moves discrepancies into commit rather than proving parity.
+- GLOBAL/REJECT protected coordinate changes: 2 samples observed in F21.
+- Verified timing fixed stroke at index 10 failed; offset is a different
+  workload, not a retry or equivalent benchmark.
+- F22 diagnostics and standalone tests do not constitute MSVC compilation,
+  native writer closure, allocation pinning or production cache admission.
+- Stable default flag inventory and complete legacy/native campaign pending.
+
+## Change discipline
+For each promotion document source SHA, feature flag/default, eligibility,
+fallback, tests, result archive, channel invariants and regression status.
+Do not cherry-pick unrelated XPERF features into STABLE01. Review cumulative
+diff before building, do not overwrite a validated installation, preserve
+native reports even on failures. A release candidate requires a separate
+explicit decision after the gates above.
