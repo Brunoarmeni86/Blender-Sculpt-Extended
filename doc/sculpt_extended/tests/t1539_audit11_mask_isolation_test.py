@@ -15,8 +15,10 @@ def body(source, name):
 
 def check(ccg, rna, layers):
     assert re.search(r"if \(update_masks\) \{\s*subdiv_ccg_eval_grid_element_mask\(", body(ccg, "subdiv_ccg_eval_grid_element"))
-    batch = body(ccg, "subdiv_ccg_eval_displaced_faces_batch")
+    batch = body(ccg, "subdiv_ccg_eval_prepared_batch")
     assert re.search(r"if \(update_masks\) \{\s*const double profile_mask_start", batch)
+    assert batch.count("subdiv_ccg_eval_grid_element_mask(") == 1
+    assert re.search(r"if \(update_masks\) \{\s*const double profile_mask_start[^;]*;\s*for \([^{}]*\) \{\s*const OpenSubdiv_PatchCoord &coord[^;]*;\s*subdiv_ccg_eval_grid_element_mask\(", batch)
     assert re.search(r"if \(update_masks && !subdiv_ccg.masks.is_empty\(\)\) \{\s*float mask =", body(ccg, "average_grid_element"))
     assert re.search(r"if \(update_masks && !subdiv_ccg.masks.is_empty\(\)\) \{\s*subdiv_ccg.masks\[destination\] =", body(ccg, "element_accumulator_copy"))
     edges = {"subdiv_ccg_recalc_inner_grid_normals": [["subdiv_ccg_average_inner_face_grids",1]],"BKE_subdiv_ccg_update_normals": [["subdiv_ccg_recalc_inner_grid_normals",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"subdiv_ccg_average_inner_face_grids": [["average_grid_element",1],["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_boundary": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_grids_corners": [["element_accumulator_add",1],["element_accumulator_copy",1]],"subdiv_ccg_average_boundaries": [["subdiv_ccg_average_grids_boundary",1]],"subdiv_ccg_average_corners": [["subdiv_ccg_average_grids_corners",1]],"subdiv_ccg_average_faces_boundaries_and_corners": [["subdiv_ccg_average_boundaries",1],["subdiv_ccg_average_corners",1]],"BKE_subdiv_ccg_average_stitch_faces": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_faces_boundaries_and_corners",1]],"shape_key_ccg_stitch_update_normals": [["subdiv_ccg_average_inner_face_grids",1],["subdiv_ccg_average_boundaries",2],["subdiv_ccg_average_corners",2],["subdiv_ccg_recalc_inner_grid_normals",1]],"BKE_subdiv_ccg_stitch_update_normals_reuse": [["shape_key_ccg_stitch_update_normals",1]]}
@@ -25,20 +27,38 @@ def check(ccg, rna, layers):
         ["subdiv_ccg_eval_special_grid", 1], ["shape_key_ccg_stitch_update_normals", 1],
         ["BKE_subdiv_ccg_average_stitch_faces", 1], ["BKE_subdiv_ccg_update_normals", 1]]
     edges["BKE_subdiv_ccg_evaluate_existing"] = [
+        ["subdiv_ccg_evaluate_existing_impl", 1]]
+    edges["subdiv_ccg_evaluate_existing_impl"] = [
         ["subdiv_ccg_eval_full_batch_v01", 1], ["subdiv_ccg_eval_regular_grid", 1],
         ["subdiv_ccg_eval_special_grid", 1], ["BKE_subdiv_ccg_recalc_normals", 1]]
     edges["subdiv_ccg_eval_full_batch_v01"] = [
-        ["subdiv_ccg_eval_displaced_faces_batch", 1]]
+        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_tiled_batch_s04", 2]]
+    edges["subdiv_ccg_eval_displaced_faces_batch"] = [
+        ["subdiv_ccg_eval_prepared_batch", 1]]
+    edges["subdiv_ccg_eval_tiled_batch_s04"] = [
+        ["subdiv_ccg_eval_prepared_batch", 1]]
     edges["BKE_subdiv_ccg_recalc_normals"] = [
         ["subdiv_ccg_recalc_inner_grid_normals", 1], ["BKE_subdiv_ccg_average_grids", 1]]
     edges["BKE_subdiv_ccg_average_grids"] = [
         ["BKE_subdiv_ccg_average_stitch_faces", 1],
         ["subdiv_ccg_average_boundaries", 1], ["subdiv_ccg_average_corners", 1]]
+    # S04/S08 share the prepared kernel and carry additional cache/index
+    # arguments after update_masks. Check every call, not just good ones.
+    tails = {
+        ("BKE_subdiv_ccg_evaluate_existing", "subdiv_ccg_evaluate_existing_impl"): r"update_masks,\s*nullptr",
+        ("subdiv_ccg_evaluate_existing_impl", "subdiv_ccg_eval_full_batch_v01"): r"update_masks,\s*limit_build",
+        ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_displaced_faces_batch"): r"update_masks,\s*limit_build",
+        ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_tiled_batch_s04"): r"update_masks,\s*limit_build",
+        ("subdiv_ccg_eval_displaced_faces_batch", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*-1,\s*limit_build",
+        ("subdiv_ccg_eval_tiled_batch_s04", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*int\(start\),\s*limit_build",
+    }
     for caller, targets in edges.items():
         text = body(ccg, caller)
         for callee, count in targets:
-            matches = re.findall(r"\b" + callee + r"\([\s\S]*?,\s*update_masks\);", text)
+            matches = re.findall(r"\b" + callee + r"\(([\s\S]*?)\);", text)
             assert len(matches) == count, (caller, callee)
+            tail = tails.get((caller, callee), r"update_masks")
+            assert all(re.search(r",\s*" + tail + r"\s*$", call) for call in matches), (caller, callee)
     assert "BKE_subdiv_ccg_update_normals(*ccg, face_mask, nullptr, false);" in rna
     assert "*ccg, face_mask, stitch_ms, normals_ms, false);" in rna
     assert "*ccg,*subdiv,face_mask,nullptr,false);" in rna
@@ -59,8 +79,16 @@ class Contract(unittest.TestCase):
         refresh=body(multires, "multires_refresh_sculpt_ccg")
         self.assertIn("BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr, false)",refresh)
         self.assertNotIn("BKE_subdiv_ccg_evaluate_existing(*ccg, *subdiv, nullptr)",refresh)
-        self.assertIn("BKE_subdiv_ccg_evaluate_existing(*subdiv_ccg, subdiv, mask_evaluator)",
-                      self.ccg)
+        # A newly allocated CCG must still initialize masks, including the
+        # uncached retry after a rejected S08 candidate. Geometry-only refresh
+        # continues to pass false through the public wrapper.
+        fresh = self.ccg.split("std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(", 1)[1].split(
+            "static bool subdiv_prepared_assets_probe_s02(", 1)[0]
+        calls = re.findall(r"subdiv_ccg_evaluate_existing_impl\(([\s\S]*?)\)\)\s*\{", fresh)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertRegex(call, r"^\*subdiv_ccg,\s*subdiv,\s*mask_evaluator,\s*true,")
+        self.assertIn("mask_owner.get(), true", self.ccg)
 
     def test_mask_evaluator_ownership_and_trace(self):
         evaluator=(ROOT / "blenkernel/intern/subdiv_ccg_mask.cc").read_text()
@@ -342,6 +370,9 @@ class Contract(unittest.TestCase):
             self.ccg.replace("subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, update_masks);",
                              "subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, true);"),
             self.ccg.replace("if (update_masks) {", "if (true) {"),
+            self.ccg.replace("update_masks, int(start), limit_build", "true, int(start), limit_build"),
+            self.ccg.replace("update_masks, nullptr);", "true, nullptr);"),
+            self.ccg.replace("update_masks,\n                                 -1, limit_build", "true,\n                                 -1, limit_build"),
         ]:
             with self.assertRaises(AssertionError):
                 check(text, self.rna, self.layers)
