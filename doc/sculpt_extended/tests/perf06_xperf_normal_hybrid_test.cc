@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "BKE_multires_xperf_normal_hybrid.hh"
+#include <cassert>
+#include <iostream>
+#include <vector>
+
+using namespace blender::bke::xperf;
+using V = std::array<float, 3>;
+static V combine(V a, V b, V c, V d)
+{
+  V v{};
+  for (const V &q : {a,b,c,d}) for (int i=0;i<3;++i) v[i] += q[i];
+  for (float &f : v) f *= 0.25f;
+  return v;
+}
+static NormalBits bits(V v)
+{
+  NormalBits b{};
+  for (int i=0;i<3;++i) std::memcpy(&b[i], &v[i], sizeof(float));
+  return b;
+}
+
+int main()
+{
+  constexpr int side = 65, grids = 3;
+  const NormalCacheScope scope{1,2,3,4,5};
+  /* Immutable procedural quad source, no dense normal dependence. */
+  const auto quad = [](uint64_t g, int x, int y) {
+    return V{float(g+1), float(x-y)*0.125f, float(x+y)*0.25f};
+  };
+  const auto expected = [&](uint64_t g, int x, int y) {
+    if (x < 2 || y < 2 || x >= side-2 || y >= side-2)
+      return NormalBits{0x80000000u, uint32_t(g*side+x), uint32_t(y)};
+    return bits(combine(quad(g,x,y),quad(g,x-1,y),quad(g,x-1,y-1),quad(g,x,y-1)));
+  };
+  const uint64_t dense_bytes = uint64_t(grids)*side*side*sizeof(NormalBits);
+  auto dense = std::make_unique<NormalBits[]>(grids*side*side);
+  for (int g=0;g<grids;++g) for (int y=0;y<side;++y) for (int x=0;x<side;++x)
+    dense[g*side*side+y*side+x]=expected(g,x,y);
+  HybridNormalView view;
+  const auto read_dense = [&](uint64_t g,int x,int y) { return dense[g*side*side+y*side+x]; };
+  assert(!view.bind(scope,grids,side,5,1,read_dense));
+  assert(view.bind(scope,grids,side,5,dense_bytes-1,read_dense));
+  assert(view.bytes() < dense_bytes);
+  HybridReadStats first;
+  for (int g=0;g<grids;++g) {
+    std::vector<uint8_t> seen(side*side);
+    assert(view.read_grid<V>(scope,g,quad,combine,[&](int x,int y,const NormalBits &b) {
+      assert(!seen[y*side+x]++ && b==read_dense(g,x,y));
+    },first));
+    for (auto v:seen) assert(v==1);
+  }
+  assert(first.band+first.interior==grids*side*side);
+  dense.reset(); /* Actual dense reference allocation destroyed. */
+  HybridReadStats repeat;
+  for (int round=0;round<3;++round) for (int g=0;g<grids;++g)
+    assert(view.read_grid<V>(scope,g,quad,combine,[&](int x,int y,const NormalBits &b) {
+      assert(b==expected(g,x,y));
+    },repeat));
+  assert(repeat.band+repeat.interior==3*grids*side*side);
+  assert(!view.read_grid<V>({1,2,3,4,6},0,quad,combine,[](int,int,const NormalBits &){},repeat));
+  view.retire();
+  assert(view.bytes()==0);
+  assert(!view.read_grid<V>(scope,0,quad,combine,[](int,int,const NormalBits &){},repeat));
+  /* Single-tile case guarantees a true hit, independently of collisions. */
+  HybridNormalView one;
+  assert(one.bind(scope,1,17,1,100000,[](uint64_t,int,int){return NormalBits{};}));
+  HybridReadStats reuse;
+  auto emit=[](int,int,const NormalBits &){};
+  assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
+  assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
+  assert(reuse.hits==1 && reuse.misses==1);
+  std::cout << "PASS detached dense release, independent exact replay, cache hit, scope, budget, retirement\n";
+}

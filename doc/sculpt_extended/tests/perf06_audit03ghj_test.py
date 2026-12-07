@@ -375,6 +375,23 @@ class Audit(unittest.TestCase):
         self.assertIn("normal_quad_v3(normal, positions[p3], positions[p2], positions[p1], positions[p0])", src)
         self.assertIn("Quad duplication is a storage layout, not a flat-shading request.", src)
 
+    def test_f20_hybrid_release_is_terminal_and_detached(self):
+        src = MULTIRES.read_text()
+        block = src.split("static void multires_perf06_detached_hybrid_normals(", 1)[1].split(
+            "/* PERF06-A02:", 1)[0]
+        self.assertIn("SubdivCCG &reference", block)
+        self.assertIn("exact.bit_changed", block)
+        self.assertLess(block.index("exact.bit_changed"),
+                        block.index("reference.normals = Array<float3>();"))
+        self.assertIn("view.read_grid<Position>", block)
+        self.assertIn("first_hash == repeat_hash", block)
+        self.assertNotIn("ccg.normals", block)
+        tail = src.split("multires_perf06_canonical_seam_probe(\n      ccg,", 1)[1].split(
+            "/* T15 shadow only.", 1)[0]
+        self.assertIn("multires_perf06_detached_hybrid_normals(*reference);", tail)
+        self.assertLess(tail.index("live_audit.report();"),
+                        tail.index("multires_perf06_detached_hybrid_normals(*reference);"))
+
     def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
         src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
         block = src.split("bool displacement_matches_shape_key_binding(", 1)[1].split(

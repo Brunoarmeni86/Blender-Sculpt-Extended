@@ -186,3 +186,29 @@ Census not exhaustive across brush subdirectories or other Blender modules.
 Persistent native cache remains blocked on complete producer, halo, pending queue,
 actual read lease and unknown-writer coverage. New standalone test exercises
 verified grid assembly, exact bits, fallback on mismatch/nonfinite/oversize.
+
+## F20-A1 — first detached hybrid view with actual dense release
+
+F19-C1b/C2a standalone CI 47860623595 passed. New HybridNormalView combines
+existing packed band and fixed-slot normal tile cache. It retains only band,
+cache entries and grid revision metadata; no dense normals or borrowed source
+pointer. Immutable detached geometry is an explicit caller contract. Cache
+persists over repeated reads of the snapshot, not across live strokes. No
+new native revision, owner lease, or mutable source authority. Unknown source
+changes require retirement and a new snapshot. Budget counts requested backing
+payload and cache metadata, not allocator or stack overhead.
+
+Terminal native diagnostic on exclusively owned disposable canonical CCG,
+after seam/normal/protection/queue and live evaluator comparisons. Compare every
+reconstructed normal against dense bits and finite status. Require full coverage
+and lower retained allocation; only then destroy the reference's actual dense
+normal allocation, retaining its immutable positions. Replay all grids through
+the same cache; report hits/misses, bytes, full count and digest consistency.
+The post-release digest is observational; the initial comparison is bitwise.
+No live CCG buffer retirement, no changes to Undo, Cloth, Draw ownership,
+PBVH queues, persistent master or flags for timed runs. Existing F18 CHECK-only
+flag; <=1048576 reference samples, 8 MiB cap, 17 cache slots. Small or
+non-reconstructible fixtures refuse safely. Native runtime unverified.
+Standalone ASan/UBSan test actually frees its dense allocation and compares
+subsequent reads to an independent procedural oracle, including collision,
+cache reuse, budget, scope and retirement. No S300 native memory claim.

@@ -71,6 +71,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/perf06_xperf_normal_cache_test.cc -o /tmp/perf06_xperf_normal_cache
           /tmp/perf06_xperf_normal_cache
+      - name: XPERF detached hybrid normal release and replay
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/perf06_xperf_normal_hybrid_test.cc -o /tmp/perf06_xperf_normal_hybrid
+          /tmp/perf06_xperf_normal_hybrid
       - name: Existing exact-grid coverage and transaction tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_equal_grid_test.cc -o /tmp/equal

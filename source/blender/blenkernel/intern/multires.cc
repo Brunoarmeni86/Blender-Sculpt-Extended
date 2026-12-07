@@ -85,6 +85,7 @@
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 #include "BKE_multires_xperf_normal_band.hh"
+#include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_region_closure.hh"
@@ -5053,6 +5054,125 @@ static void multires_perf06_canonical_seam_probe(
   std::fflush(stdout);
 }
 
+/* F20-A1: terminal experiment on an exclusively owned disposable reference.
+ * All existing canonical consumers must have finished. The live CCG is not
+ * passed in. Snapshot scope is local to this object, never a native revision.
+ * Full exact comparison is mandatory before releasing its dense normals. */
+static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
+{
+  using namespace bke::xperf;
+  using Position = std::array<float, 3>;
+  using bke::multires_reconstruction_audit::Metrics;
+  const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
+  if (!env || std::strcmp(env, "1") != 0) return;
+  const int side = reference.grid_size, area = reference.grid_area;
+  const int grids = reference.grids_num;
+  const int64_t samples = reference.normals.size();
+  if (side < 5 || area <= 0 || int64_t(side) * side != area || grids <= 0 ||
+      samples != int64_t(grids) * area || samples != reference.positions.size() ||
+      samples > 1048576)
+  {
+    std::printf("[PERF06_F20_HYBRID] result=SKIP_SCOPE authority=0\n");
+    return;
+  }
+  const uint64_t dense_bytes = uint64_t(samples) * sizeof(float3);
+  const uint64_t budget = std::min<uint64_t>(8 * 1024 * 1024, dense_bytes - 1);
+  HybridNormalView view;
+  const NormalCacheScope snapshot{1,1,1,1,1}; /* Local immutable instance only. */
+  const auto slot = [&](uint64_t g, int x, int y) {
+    return int64_t(g) * area + int64_t(y) * side + x;
+  };
+  if (!view.bind(snapshot, uint64_t(grids), side, 17, budget,
+                 [&](uint64_t g, int x, int y) {
+                   NormalBits bits{};
+                   const float3 &v = reference.normals[slot(g,x,y)];
+                   for (int axis = 0; axis < 3; ++axis) {
+                     std::memcpy(&bits[axis], &v[axis], sizeof(float));
+                   }
+                   return bits;
+                 }))
+  {
+    std::printf("[PERF06_F20_HYBRID] result=SKIP_BUDGET_OR_ALLOCATION authority=0\n");
+    return;
+  }
+  const auto quad = [&](uint64_t g, int x, int y) {
+    Position n;
+    normal_quad_v3(n.data(), reference.positions[slot(g,x,y+1)],
+                  reference.positions[slot(g,x+1,y+1)],
+                  reference.positions[slot(g,x+1,y)],
+                  reference.positions[slot(g,x,y)]);
+    return n;
+  };
+  const auto combine = [](const Position &a, const Position &b,
+                          const Position &c, const Position &d) {
+    Position n{};
+    add_v3_v3(n.data(), a.data());
+    add_v3_v3(n.data(), b.data());
+    add_v3_v3(n.data(), c.data());
+    add_v3_v3(n.data(), d.data());
+    mul_v3_fl(n.data(), 0.25f);
+    return n;
+  };
+  /* Hash only checks consistency of the later read AFTER the exact oracle
+   * was consumed. It is not a substitute for the full initial comparison. */
+  const auto mix = [](uint64_t &hash, const NormalBits &bits) {
+    for (uint32_t v : bits) hash = (hash ^ v) * UINT64_C(1099511628211);
+  };
+  uint64_t first_hash = UINT64_C(14695981039346656037);
+  Metrics exact;
+  HybridReadStats initial;
+  for (int g = 0; g < grids; ++g) {
+    if (!view.read_grid<Position>(snapshot, uint64_t(g), quad, combine,
+          [&](int x, int y, const NormalBits &bits) {
+            Position value;
+            for (int axis = 0; axis < 3; ++axis) {
+              std::memcpy(&value[axis], &bits[axis], sizeof(float));
+            }
+            exact.add(reference.normals[slot(g,x,y)], value);
+            mix(first_hash, bits);
+          }, initial))
+    {
+      std::printf("[PERF06_F20_HYBRID] result=INCONCLUSIVE reason=initial_read authority=0\n");
+      return;
+    }
+  }
+  if (!exact.comparable() || exact.samples != uint64_t(samples) || exact.bit_changed ||
+      initial.band + initial.interior != uint64_t(samples))
+  {
+    std::printf("[PERF06_F20_HYBRID] result=REFUSED_PARITY samples=%llu "
+                "changed=%llu nonfinite=%llu dense_released=0 authority=0\n",
+                static_cast<unsigned long long>(exact.samples),
+                static_cast<unsigned long long>(exact.bit_changed),
+                static_cast<unsigned long long>(exact.nonfinite));
+    return;
+  }
+  /* Terminal-only: reference is disposable and no subsequent consumer
+   * expects this array. Free its actual allocation, not a second copy.
+   * Positions stay immutable. Never perform this on the live CCG. */
+  reference.normals = Array<float3>();
+  HybridReadStats repeat;
+  uint64_t repeat_hash = UINT64_C(14695981039346656037);
+  bool ok = reference.normals.is_empty();
+  for (int g = 0; ok && g < grids; ++g) {
+    ok = view.read_grid<Position>(snapshot, uint64_t(g), quad, combine,
+           [&](int, int, const NormalBits &bits) { mix(repeat_hash, bits); }, repeat);
+  }
+  const bool complete = ok && repeat.band + repeat.interior == uint64_t(samples) &&
+                        first_hash == repeat_hash;
+  std::printf("[PERF06_F20_HYBRID] result=%s samples=%llu dense_bytes=%llu "
+              "hybrid_bytes=%llu dense_released=%d repeat_hits=%llu repeat_misses=%llu "
+              "digest_match=%d live_stores=0 authority=0\n",
+              complete ? "EXACT_PRECHECK_REPLAY" : "INCOMPLETE_REPLAY",
+              static_cast<unsigned long long>(samples),
+              static_cast<unsigned long long>(dense_bytes),
+              static_cast<unsigned long long>(view.bytes()),
+              int(reference.normals.is_empty()),
+              static_cast<unsigned long long>(repeat.hits),
+              static_cast<unsigned long long>(repeat.misses),
+              int(first_hash == repeat_hash));
+  std::fflush(stdout);
+}
+
 /* PERF06-A02: independent scalar interior evaluation from the published
  * original master. No live evaluator rebinding, CCG allocation or geometry
  * writes. This is diagnostic only; boundaries need ordered seam replay. */
@@ -5298,6 +5418,11 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
       raw_cache, shared_raw, live_audit, pbvh);
   if (live_requested) {
     live_audit.report();
+  }
+  /* All existing reference consumers are finished, including the optional
+   * queue-union restitch. The detached experiment must remain terminal. */
+  if (reference) {
+    multires_perf06_detached_hybrid_normals(*reference);
   }
 }
 
