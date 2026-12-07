@@ -429,3 +429,11 @@ attempt stage, input coordinates and available hashes; successful steps
 remain separate and partial status explicit. No numerical threshold changed.
 Live reconciliation, protected global fallback, native cache revision/lease
 and dense-buffer removal remain blocked pending actual writer/reader evidence.
+
+F22-G: bounded four-slot probing replaces direct-mapped derived cache
+placement. Prefer vacant/stale entries; on a saturated probe window evict
+home deterministically. No extra entry allocation, no capacity or revision
+relaxation; same-revision divergent payload still refused if resident.
+Forced same-home collision test retains both tiles, exercises invalidation
+and stale-slot reuse at unchanged byte budget. Native hot replay hit-rate
+improvement is not claimed before the F22 campaign. Detached only.

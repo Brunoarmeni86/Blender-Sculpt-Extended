@@ -63,10 +63,20 @@ class NormalTileCache {
   }
   uint64_t slot(NormalTileKey k) const
   {
-    /* Unsigned hash wrap is intentional; collisions are misses/evictions. */
+    /* Unsigned hash wrap is intentional. The home slot is the first of a
+     * bounded probe window, not the sole location of a derived tile. */
     return ((k.grid * UINT64_C(11400714819323198485)) ^
             (uint64_t(k.x) * UINT64_C(14029467366897019727)) ^
             (uint64_t(k.y) * UINT64_C(1609587929392839161))) % slots_;
+  }
+  uint64_t probe_count() const { return std::min<uint64_t>(slots_, 4); }
+  uint64_t probe_slot(uint64_t home, uint64_t i) const
+  {
+    return (home + i) % slots_;
+  }
+  bool current(const Entry &e) const
+  {
+    return e.ready && e.key.grid < grids_ && e.key.revision == revisions_[e.key.grid];
   }
 
  public:
@@ -144,10 +154,16 @@ class NormalTileCache {
   {
     int ew = 0, eh = 0;
     if (!matches(s) || !shape(k, ew, eh) || w != ew || h != eh) return false;
-    Entry &e = entries_[slot(k)];
-    /* A tile at the same revision is immutable. A differing second
-     * producer result must not silently overwrite valid evidence. */
-    if (e.ready && e.key == k) return e.data == data;
+    const uint64_t home = slot(k);
+    Entry *available = nullptr;
+    /* Search the entire bounded window before selecting a vacant/stale
+     * entry: an existing immutable key may be displaced from home. */
+    for (uint64_t i = 0; i < probe_count(); ++i) {
+      Entry &e = entries_[probe_slot(home, i)];
+      if (current(e) && e.key == k) return e.data == data;
+      if (!current(e) && !available) available = &e;
+    }
+    Entry &e = available ? *available : entries_[home];
     e.key = k;
     e.data = data;
     e.ready = true;
@@ -158,12 +174,16 @@ class NormalTileCache {
   {
     int ew = 0, eh = 0;
     if (!matches(s) || !shape(k, ew, eh)) return false;
-    const Entry &e = entries_[slot(k)];
-    if (!e.ready || !(e.key == k)) return false;
-    out = e.data;
-    w = ew;
-    h = eh;
-    return true;
+    const uint64_t home = slot(k);
+    for (uint64_t i = 0; i < probe_count(); ++i) {
+      const Entry &e = entries_[probe_slot(home, i)];
+      if (!current(e) || !(e.key == k)) continue;
+      out = e.data;
+      w = ew;
+      h = eh;
+      return true;
+    }
+    return false;
   }
 
   /* Unknown source changes destroy all cache evidence, including revision

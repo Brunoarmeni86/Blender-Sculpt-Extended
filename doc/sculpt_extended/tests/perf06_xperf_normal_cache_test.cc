@@ -73,6 +73,28 @@ int main()
     assert(!c.get(s,edge,w,h,out));
     assert(c.get(s,k,w,h,out) && out == a);
   }
+  /* F22: grid 0 and 2 have identical home slot modulo two for the
+   * same x/y. Retain both with no allocation or increased budget. */
+  {
+    NormalTileCache c;
+    assert(c.bind(s,3,33,2,100000));
+    assert(c.advance(s,0,1) && c.advance(s,2,1));
+    const NormalTileKey first{0,1,2,2}, collided{2,1,2,2};
+    const uint64_t bytes = c.bytes();
+    assert(c.put(s,first,16,16,a));
+    assert(c.put(s,collided,16,16,b));
+    assert(c.get(s,first,w,h,out) && out == a);
+    assert(c.get(s,collided,w,h,out) && out == b);
+    assert(!c.put(s,collided,16,16,a));
+    assert(c.advance(s,0,2));
+    assert(!c.get(s,first,w,h,out));
+    assert(!c.put(s,first,16,16,a));
+    assert(c.get(s,collided,w,h,out) && out == b);
+    assert(c.put(s,{0,2,2,2},16,16,a));
+    assert(c.get(s,{0,2,2,2},w,h,out) && out == a);
+    assert(c.get(s,collided,w,h,out) && out == b);
+    assert(c.bytes() == bytes);
+  }
   /* Exact closed footprint invalidates only selected grids. Unknown,
    * duplicate, unsorted, stale or out-of-range input retires all evidence. */
   {
