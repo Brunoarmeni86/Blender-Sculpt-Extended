@@ -304,6 +304,29 @@ class Audit(unittest.TestCase):
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("return", block)
 
+    def test_f18_binding_detail_is_read_only_and_preserves_all_refusals(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
+        block = src.split("bool displacement_matches_shape_key_binding(", 1)[1].split(
+            "void displacement_free_prepared(", 1)[0]
+        reasons = ("displacement_type", "level", "external_storage", "not_initialized",
+                   "native_shadow", "subdiv_identity", "mesh_identity", "modifier_identity",
+                   "grid_level", "texture_controls", "displacement_directory", "mask_directory",
+                   "face_directory", "ptex_directory", "texture_matrix", "ptex_offset",
+                   "ptex_corner", "ptex_extent", "layer_membership", "layer_count")
+        for reason in reasons:
+            self.assertIn('return reject("' + reason + '")', block)
+        for marker in ("data.mesh != &mesh", "data.mmd != &mmd",
+                       "data.sampled_layers[sampled] != &layer",
+                       "sampled != data.sampled_layers.size()",
+                       "data.faces.data().data() != faces.data().data()",
+                       "data.face_ptex_offset.data() != offsets.data()"):
+            self.assertIn(marker, block)
+        self.assertNotIn("displacement_attach", block)
+        self.assertNotIn("face_ptex_offset_get(", block)
+        src = (ROOT / "source/blender/blenkernel/intern/multires.cc").read_text()
+        self.assertIn("texture_matrix, &binding_detail", src)
+        self.assertIn("PERF06_CANONICAL_LIVE_BINDING_DETAIL", src)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

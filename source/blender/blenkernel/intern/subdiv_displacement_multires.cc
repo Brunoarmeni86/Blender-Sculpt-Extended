@@ -621,36 +621,65 @@ bool displacement_matches_native_publication(const Displacement *displacement,
 bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
                                             const Mesh &mesh,
                                             const MultiresModifierData &mmd,
-                                            const float4x4 &texture_matrix)
+                                            const float4x4 &texture_matrix,
+                                            const char **r_reason)
 {
+  /* F18: report the first failed binding predicate without relaxing it,
+   * touching stale borrowed storage or rebuilding an evaluator. */
+  const auto reject = [&](const char *reason) {
+    if (r_reason) {
+      *r_reason = reason;
+    }
+    return false;
+  };
+  if (r_reason) {
+    *r_reason = "match";
+  }
   const Displacement *displacement = subdiv.displacement_evaluator;
   if (!displacement || displacement->eval_displacement != eval_displacement ||
-      !displacement->user_data || mmd.totlvl <= 0 || mmd.totlvl > 13 ||
-      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS))
+      !displacement->user_data)
   {
-    return false;
+    return reject("displacement_type");
+  }
+  if (mmd.totlvl <= 0 || mmd.totlvl > 13) {
+    return reject("level");
+  }
+  if (CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS)) {
+    return reject("external_storage");
   }
   const auto &data = *static_cast<const MultiresDisplacementData *>(displacement->user_data);
   const OffsetIndices faces = mesh.faces();
   const Span<int> offsets = subdiv.cache_.face_ptex_offset;
-  if (!data.is_initialized || data.borrowed_native_shadow || data.subdiv != &subdiv ||
-      data.mesh != &mesh || data.mmd != &mmd ||
-      data.grid_size != grid_size_from_level(mmd.totlvl) ||
-      data.top_level != mmd.totlvl ||
-      !data.texture.matches(multires_texture_evaluation(mesh, mmd)) ||
-      !data.mdisps || data.mdisps != CustomData_get_layer(&mesh.corner_data, CD_MDISPS) ||
-      data.masks != CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK) ||
-      data.faces.data().data() != faces.data().data() ||
-      data.faces.size() != faces.size() || offsets.size() != faces.size() + 1 ||
+  if (!data.is_initialized) return reject("not_initialized");
+  if (data.borrowed_native_shadow) return reject("native_shadow");
+  if (data.subdiv != &subdiv) return reject("subdiv_identity");
+  if (data.mesh != &mesh) return reject("mesh_identity");
+  if (data.mmd != &mmd) return reject("modifier_identity");
+  if (data.grid_size != grid_size_from_level(mmd.totlvl) || data.top_level != mmd.totlvl) {
+    return reject("grid_level");
+  }
+  if (!data.texture.matches(multires_texture_evaluation(mesh, mmd))) {
+    return reject("texture_controls");
+  }
+  if (!data.mdisps || data.mdisps != CustomData_get_layer(&mesh.corner_data, CD_MDISPS)) {
+    return reject("displacement_directory");
+  }
+  if (data.masks != CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK)) {
+    return reject("mask_directory");
+  }
+  if (data.faces.data().data() != faces.data().data() || data.faces.size() != faces.size()) {
+    return reject("face_directory");
+  }
+  if (offsets.size() != faces.size() + 1 ||
       data.face_ptex_offset.data() != offsets.data() ||
       data.face_ptex_offset.size() != offsets.size())
   {
-    return false;
+    return reject("ptex_directory");
   }
   for (int col = 0; col < 4; ++col) {
     for (int row = 0; row < 4; ++row) {
       if (data.texture_matrix[col][row] != texture_matrix[col][row]) {
-        return false;
+        return reject("texture_matrix");
       }
     }
   }
@@ -659,7 +688,7 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
   int cursor = 0;
   for (int face : faces.index_range()) {
     if (offsets[face] != cursor) {
-      return false;
+      return reject("ptex_offset");
     }
     const int count = faces[face].size() == 4 ? 1 : faces[face].size();
     for (int corner = 0; corner < count; ++corner) {
@@ -667,13 +696,13 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
           data.ptex_face_corner[cursor].face_index != face ||
           data.ptex_face_corner[cursor].corner != corner)
       {
-        return false;
+        return reject("ptex_corner");
       }
       ++cursor;
     }
   }
   if (cursor != data.ptex_face_corner.size() || offsets.last() != cursor) {
-    return false;
+    return reject("ptex_extent");
   }
   int sampled = 0;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
@@ -683,11 +712,14 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
       continue;
     }
     if (sampled >= data.sampled_layers.size() || data.sampled_layers[sampled] != &layer) {
-      return false;
+      return reject("layer_membership");
     }
     ++sampled;
   }
-  return sampled == data.sampled_layers.size();
+  if (sampled != data.sampled_layers.size()) {
+    return reject("layer_count");
+  }
+  return true;
 }
 
 void displacement_free_prepared(Displacement *displacement)

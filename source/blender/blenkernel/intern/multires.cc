@@ -4890,7 +4890,12 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
         live_reason = "topology";
         if (topology_matches_mesh(*ccg.subdiv, settings, mesh)) {
           live_reason = "displacement_binding";
-          if (displacement_matches_shape_key_binding(*ccg.subdiv, mesh, mmd, texture_matrix)) {
+          const char *binding_detail = "unknown";
+          const bool binding_match = displacement_matches_shape_key_binding(
+              *ccg.subdiv, mesh, mmd, texture_matrix, &binding_detail);
+          std::printf("[PERF06_CANONICAL_LIVE_BINDING_DETAIL] result=%s reason=%s authority=0\n",
+                      binding_match ? "MATCH" : "REFUSED", binding_detail);
+          if (binding_match) {
             /* Never lazily populate the borrowed descriptor's offsets. */
             live_reason = "ptex_mapping";
             const Span<int> live_offsets = ccg.subdiv->cache_.face_ptex_offset;

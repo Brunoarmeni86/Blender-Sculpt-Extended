@@ -379,7 +379,8 @@ void displacement_free_prepared(Displacement *displacement);
 bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
                                             const Mesh &mesh,
                                             const MultiresModifierData &mmd,
-                                            const float4x4 &texture_matrix);
+                                            const float4x4 &texture_matrix,
+                                            const char **r_reason = nullptr);
 
 /** \} */
 
