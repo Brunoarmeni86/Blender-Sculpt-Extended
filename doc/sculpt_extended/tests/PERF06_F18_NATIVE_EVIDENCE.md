@@ -101,3 +101,29 @@ post-stitch history across producer changes and native scope/lease remain
 open. Both probes inherit F18 diagnostic CHECK-only flag, not timing.
 Standalone combined band/tile mapping and budget tests added to CI.
 F18-B2/D1 CI 47856168199 passed; native compile/run remains pending.
+
+## F19-A2/B1 — complete seed tile coverage and bounded derived cache
+
+F18-D2/F19-A1 standalone CI 47857236482 passed. XPERF still pinned at
+d8d94caaf727de3d5f13da8366179163d9a1fe60; EXTREME still charter only.
+No separate N3C cache header exists at these pins. F19-A2 replaces the
+8-grid/4-tile sampling prefix with all strict-interior slots of unique
+seed grids, under existing 65536 seed-sample ceiling. Distinguish RAW
+kernel parity from comparison with the stitched overlay. Both require
+complete counts, zero nonfinite and zero bit changes for a match. Not
+full global surface coverage or independent native evaluator proof.
+
+F19-B1 adds an isolated serialized fixed-slot cache for derived tile bits.
+Explicit owner/view/layout/producer/epoch plus per-grid source revision;
+O(1) direct-mapped lookup, collisions become misses, copy-out only.
+Checked payload+revision budget, no post-bind allocations, partial tile
+extent validation, strict revision monotonicity and permanent retirement
+on unknown writes. Same resident key rejects a different complete tile
+payload (caller initializes padding); no global immutability proof after
+eviction. Caller must independently prove halo/producer/pending-normal
+closure and lifetime. No native bind, no pointer-derived identity, no
+fake lease, no reuse of master recovery store for derived normals.
+Standalone ASan/UBSan tests cover collision, stale inserts, revision,
+producer, bounds, signed-zero/special bits, allocation refusal and retirement.
+F19-B2 still requires actual native generation/producer and reader census
+before a cache can be attached to a live CCG or used by Draw.

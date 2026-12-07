@@ -4167,14 +4167,27 @@ static bool multires_perf06_normal_preview(
       using bke::multires_reconstruction_audit::Metrics;
       using bke::xperf::normal_tile;
       using bke::xperf::normal_tile_side;
-      Metrics metrics;
-      int tiles = 0, failed = 0, visited_grids = 0;
-      for (int grid : seed_grids) {
-        if (visited_grids++ == 8) break;
+      Metrics metrics, stitched;
+      int tiles = 0, failed = 0;
+      uint64_t missing_stitched = 0;
+      /* F19-A2: the enclosing normal preview admits at most 65536 seed
+       * samples. Verify all strict-interior slots of unique seed grids,
+       * not just a prefix. Coverage is explicit and never inferred from
+       * a matching subset. The post-stitch overlay is a separate comparison. */
+      std::vector<int> ordered(seed_grids.begin(), seed_grids.end());
+      std::sort(ordered.begin(), ordered.end());
+      const bool unique = std::adjacent_find(ordered.begin(), ordered.end()) == ordered.end();
+      const uint64_t expected = uint64_t(ordered.size()) * uint64_t(side - 4) *
+                                uint64_t(side - 4);
+      if (!unique || expected == 0 || expected > 65536) {
+        std::printf("[PERF06_F19_RAW_TILE] result=INCONCLUSIVE reason=coverage authority=0\n");
+        std::fflush(stdout);
+        return complete;
+      }
+      for (int grid : ordered) {
         const Slot base = uint64_t(grid) * area;
-        int per_grid = 0;
-        for (int y = 2; y < side - 2 && per_grid < 4; y += normal_tile_side) {
-          for (int x = 2; x < side - 2 && per_grid < 4; x += normal_tile_side) {
+        for (int y = 2; y < side - 2; y += normal_tile_side) {
+          for (int x = 2; x < side - 2; x += normal_tile_side) {
             const int w = std::min(normal_tile_side, side - 2 - x);
             const int h = std::min(normal_tile_side, side - 2 - y);
             bool valid = true;
@@ -4202,20 +4215,33 @@ static bool multires_perf06_normal_preview(
                     return;
                   }
                   metrics.add(scalar, v);
+                  const auto post = normal_preview.find(base + uint64_t(sy) * side + sx);
+                  if (post == normal_preview.end()) ++missing_stitched;
+                  else stitched.add(post->second, v);
                 });
             ++tiles;
-            ++per_grid;
             failed += !accepted || !valid;
           }
         }
       }
+      const bool full = !failed && metrics.comparable() && metrics.samples == expected;
       std::printf("[PERF06_F19_RAW_TILE] result=%s tiles=%d failed=%d samples=%llu "
-                  "bit_changed=%llu nonfinite=%llu authority=0\n",
-                  failed || !metrics.comparable() ? "INCONCLUSIVE" :
-                      metrics.bit_changed ? "MISMATCH" : "MATCH_SAMPLED",
+                  "expected=%llu bit_changed=%llu nonfinite=%llu authority=0\n",
+                  !full ? "INCONCLUSIVE" : metrics.bit_changed ? "MISMATCH" : "MATCH_FULL_SEEDS",
                   tiles, failed, static_cast<unsigned long long>(metrics.samples),
+                  static_cast<unsigned long long>(expected),
                   static_cast<unsigned long long>(metrics.bit_changed),
                   static_cast<unsigned long long>(metrics.nonfinite));
+      std::printf("[PERF06_F19_STITCHED_INTERIOR] result=%s samples=%llu expected=%llu "
+                  "missing=%llu bit_changed=%llu nonfinite=%llu authority=0\n",
+                  !full || missing_stitched || !stitched.comparable() ||
+                          stitched.samples != expected ? "INCONCLUSIVE" :
+                      stitched.bit_changed ? "MISMATCH" : "MATCH_FULL_SEEDS",
+                  static_cast<unsigned long long>(stitched.samples),
+                  static_cast<unsigned long long>(expected),
+                  static_cast<unsigned long long>(missing_stitched),
+                  static_cast<unsigned long long>(stitched.bit_changed),
+                  static_cast<unsigned long long>(stitched.nonfinite));
     }
     catch (const std::bad_alloc &) {
       std::printf("[PERF06_F19_RAW_TILE] result=INCONCLUSIVE reason=allocation authority=0\n");

@@ -333,6 +333,12 @@ class Audit(unittest.TestCase):
         self.assertIn("normal_tile<Position>", tile)
         self.assertIn("query_normal(base +", tile)
         self.assertIn("metrics.add(scalar, v)", tile)
+        self.assertIn("stitched.add(post->second, v)", tile)
+        self.assertIn("metrics.samples == expected", tile)
+        self.assertIn("stitched.samples != expected", tile)
+        self.assertIn("expected > 65536", tile)
+        self.assertIn("std::adjacent_find", tile)
+        self.assertNotIn("per_grid < 4", tile)
         self.assertIn("return complete;", tile)
         band = src.split("static void multires_perf06_review_normal_band(", 1)[1].split(
             "/* B02-C:", 1)[0]
