@@ -1894,6 +1894,13 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const bool sparse_coverage = int64_t(write_grids.size()) * 128 < ccg->grids_num;
   Set<int> covered_sparse;
   BitVector<> covered_grids(sparse_coverage ? 0 : ccg->grids_num, false);
+  /* F12-B: read-only comparison against the same full scan. An exact
+   * observation is not a partition lifetime or publication permit. */
+  const char *index_shadow_env = std::getenv("BLENDER_LAYER_PBVH_INDEX_SHADOW_PERF06");
+  const bool index_shadow = index_shadow_env && std::strcmp(index_shadow_env, "1") == 0;
+  const Span<int> inverse = index_shadow ? pbvh->grid_to_node_index() : Span<int>{};
+  const bool inverse_available = index_shadow && inverse.size() == ccg->grids_num;
+  bool inverse_exact = inverse_available && pbvh->partition_generation() != 0;
   bool valid_nodes = true;
   changed_nodes.foreach_index([&](const int node_i) {
     for (const int grid : nodes[node_i].grids()) {
@@ -1902,6 +1909,9 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         continue;
       }
       if (write_grids.contains(grid)) {
+        if (inverse_exact && inverse[grid] != node_i) {
+          inverse_exact = false;
+        }
         if (sparse_coverage) {
           if (!covered_sparse.add(grid)) {
             valid_nodes = false;
@@ -1927,6 +1937,14 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     }
   }
   r_changed_nodes = int(changed_nodes.size());
+  if (index_shadow) {
+    std::printf("[PERF06_LAYER_PBVH_INDEX_SHADOW] result=%s grids=%lld nodes=%d "
+                "partition=%llu authority=0\n",
+                !inverse_available ? "UNAVAILABLE" : inverse_exact ? "EXACT" : "MISMATCH",
+                static_cast<long long>(write_grids.size()),
+                r_changed_nodes,
+                static_cast<unsigned long long>(pbvh->partition_generation()));
+  }
 
   if (rna_multires_visible_trace_enabled()) {
     std::printf("[PERF06_LAYER_PBVH_COVERAGE] mode=%s requested_grids=%lld total_grids=%d "
@@ -1997,6 +2015,22 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
+    /* F13-B: reuse admission observation only. The existing matcher checks
+     * the sampled membership, layout, mapping and current borrowed bindings,
+     * but does not prove numeric or concurrent writer equivalence. */
+    const char *binding_shadow_env = std::getenv("BLENDER_LAYER_BINDING_SHADOW_PERF06");
+    const bool binding_shadow = binding_shadow_env && std::strcmp(binding_shadow_env, "1") == 0;
+    if (binding_shadow) {
+      const double binding_start = BLI_time_now_seconds();
+      bke::subdiv::Settings settings{};
+      BKE_multires_subdiv_settings_init(&settings, mmd);
+      const bool topology_match = bke::subdiv::topology_matches_mesh(*subdiv, settings, *mesh);
+      const bool binding_match = topology_match && bke::subdiv::displacement_matches_shape_key_binding(
+          *subdiv, *mesh, *mmd, multires_texture_mapping_matrix(*mmd, ob));
+      std::printf("[PERF06_LAYER_BINDING_SHADOW] topology=%d binding=%d ms=%.3f authority=0\n",
+                  int(topology_match), int(binding_match),
+                  (BLI_time_now_seconds() - binding_start) * 1000.0);
+    }
     const bool profile_reconstruction = rna_multires_visible_trace_enabled();
     const double attach_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     bke::subdiv::Displacement *previous = subdiv->displacement_evaluator;

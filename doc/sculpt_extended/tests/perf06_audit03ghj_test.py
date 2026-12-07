@@ -137,6 +137,29 @@ class Audit(unittest.TestCase):
         self.assertIn("subdiv->displacement_evaluator = previous;", block)
         self.assertIn("return false;", block)
 
+    def test_pbvh_index_shadow_never_selects_native_nodes(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("/* F12-B:", 1)[1].split("const double eval_start", 1)[0]
+        self.assertIn("inverse.size() == ccg->grids_num", block)
+        self.assertIn("inverse_exact && inverse[grid] != node_i", block)
+        self.assertIn("if (!valid_nodes)", block)
+        self.assertIn("INCOMPLETE_PBVH_COVERAGE", block)
+        self.assertIn("authority=0", block)
+        self.assertNotIn("changed_nodes =", block.replace("r_changed_nodes =", ""))
+        self.assertNotIn("return false;", block.split("if (index_shadow)", 1)[1])
+
+    def test_binding_shadow_does_not_authorize_reuse(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("/* F13-B:", 1)[1].split("const bool profile_reconstruction", 1)[0]
+        self.assertIn("topology_match && bke::subdiv::displacement_matches_shape_key_binding(", block)
+        self.assertIn("authority=0", block)
+        self.assertNotIn("subdiv->displacement_evaluator =", block)
+        self.assertNotIn("return false;", block)
+        rest = src.split("const bool profile_reconstruction =", 1)[1].split('r_reason="V1_FALLBACK";', 1)[0]
+        self.assertIn("subdiv->displacement_evaluator = nullptr;", rest)
+        self.assertIn("displacement_attach_from_multires(", rest)
+        self.assertIn("BKE_subdiv_ccg_evaluate_faces_existing(", rest)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129
