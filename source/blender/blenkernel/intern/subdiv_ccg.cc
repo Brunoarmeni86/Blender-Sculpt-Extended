@@ -1074,6 +1074,7 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   int64_t selected_points = total;
   int64_t chunks = (total + tile_points - 1) / tile_points;
   int lanes = 0;
+  int scratch_points = tile_points;
   Array<SubdivCCGFaceBatchScratch> scratch;
   /* All potentially refusing range validation and explicit scratch
    * allocations precede any destination write. Never retry after a worker
@@ -1099,6 +1100,13 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
         return reject("REGIONAL_LAYOUT");
       }
       chunks = spans.back().end_chunk;
+      /* Small disconnected regions do not need a full-sized tile per lane.
+       * Keep the same chunk plan, but allocate only the largest actual tile. */
+      int64_t largest_span = 0;
+      for (const auto &span : spans) {
+        largest_span = std::max(largest_span, span.count);
+      }
+      scratch_points = int(std::min<int64_t>(tile_points, largest_span));
     }
     else {
       for (const int face_i : ccg.faces.index_range()) {
@@ -1110,10 +1118,10 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
     lanes = int(std::min<int64_t>(threads, chunks));
     scratch.reinitialize(lanes);
     for (SubdivCCGFaceBatchScratch &local : scratch) {
-      local.patch_coords.reinitialize(tile_points);
-      local.positions.reinitialize(tile_points);
-      local.dPdu.reinitialize(tile_points);
-      local.dPdv.reinitialize(tile_points);
+      local.patch_coords.reinitialize(scratch_points);
+      local.positions.reinitialize(scratch_points);
+      local.dPdu.reinitialize(scratch_points);
+      local.dPdv.reinitialize(scratch_points);
     }
   }
   catch (const std::bad_alloc &) {
@@ -1129,8 +1137,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
     for (const int lane : lane_range) {
       SubdivCCGFaceBatchScratch &local = scratch[lane];
       for (int64_t chunk = lane; chunk < chunks; chunk += lanes) {
-        int64_t start = chunk * tile_points;
-        int count = int(std::min<int64_t>(tile_points, total - start));
+        int64_t start = 0;
+        int count = 0;
         if (region) {
           /* The preflight built an ordered, disjoint, complete chunk plan.
            * Every chunk index below chunks has exactly one valid span. */
@@ -1138,6 +1146,11 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
           BLI_assert(mapped);
           UNUSED_VARS(mapped);
         }
+        else {
+          start = chunk * tile_points;
+          count = int(std::min<int64_t>(tile_points, total - start));
+        }
+        BLI_assert(count > 0 && count <= scratch_points);
         const double coord_start = profile ? BLI_time_now_seconds() : 0.0;
         int batch_i = 0;
         while (batch_i < count) {
@@ -1189,7 +1202,7 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   std::printf("[SUBDIV_S04_TILED_BATCH] mode=TILED points=%lld chunks=%lld lanes=%d "
               "tile_points=%d scratch_bytes=%lld scope=%s native_derivatives=%d\n",
               static_cast<long long>(selected_points), static_cast<long long>(chunks), lanes, tile_points,
-              static_cast<long long>(int64_t(lanes) * tile_points * bytes_per_point),
+              static_cast<long long>(int64_t(lanes) * scratch_points * bytes_per_point),
               region ? "REGIONAL" : "FULL", int(preserve_native_derivatives));
   return true;
 }

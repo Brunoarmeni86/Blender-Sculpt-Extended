@@ -2043,15 +2043,26 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const double attach_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     bke::subdiv::Displacement *previous = subdiv->displacement_evaluator;
     subdiv->displacement_evaluator = nullptr;
-    bke::subdiv::displacement_attach_from_multires(
-        subdiv,mesh,mmd,multires_texture_mapping_matrix(*mmd,ob));
-    if (!subdiv->displacement_evaluator) {
+    double init_start = 0.0;
+    /* Only the preparation stage can be refused here. Once evaluation
+     * begins, a failure is not safe to retry as a pre-write refusal. */
+    try {
+      bke::subdiv::displacement_attach_from_multires(
+          subdiv,mesh,mmd,multires_texture_mapping_matrix(*mmd,ob));
+      if (!subdiv->displacement_evaluator) {
+        subdiv->displacement_evaluator = previous;
+        r_reason = "CCG_EVALUATOR_ATTACH_FAILED";
+        return false;
+      }
+      init_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
+      bke::subdiv::eval_init_displacement(subdiv);
+    }
+    catch (const std::bad_alloc &) {
+      bke::subdiv::displacement_free_prepared(subdiv->displacement_evaluator);
       subdiv->displacement_evaluator = previous;
-      r_reason = "CCG_EVALUATOR_ATTACH_FAILED";
+      r_reason = "CCG_EVALUATOR_PREPARE_ALLOCATION";
       return false;
     }
-    const double init_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
-    bke::subdiv::eval_init_displacement(subdiv);
     const double reconstruct_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
         *ccg,*subdiv,face_mask,nullptr,false);

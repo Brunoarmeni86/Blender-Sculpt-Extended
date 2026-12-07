@@ -237,6 +237,42 @@ class Audit(unittest.TestCase):
         self.assertIn("BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06", local)
         self.assertIn("BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06", local)
 
+    def test_f16_displacement_construction_has_detached_owners(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
+        block = src.split("static Displacement *displacement_build_multires_binding(", 1)[1].split(
+            "void displacement_attach_from_multires(", 1)[0]
+        tokens = ("std::unique_ptr<Displacement", "std::unique_ptr<MultiresDisplacementData",
+                  "binding->user_data = data.get()", "displacement_init_data(*binding",
+                  "displacement_init_functions(binding.get())", "data.release()", "binding.release()")
+        offsets = [block.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertEqual(src.count("MEM_new_zeroed<Displacement>"), 1)
+        self.assertEqual(src.count("MEM_new<MultiresDisplacementData>"), 1)
+        self.assertEqual(src.count("displacement_build_multires_binding("), 4)
+        self.assertIn("std::unique_ptr<Displacement, decltype(&displacement_free_prepared)> next", src)
+        self.assertIn("return next.release();", src)
+
+    def test_f16_rna_prepare_refusal_precedes_sample_evaluation(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("Displacement *previous = subdiv->displacement_evaluator;", 1)[1].split(
+            "const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(", 1)[0]
+        tokens = ("try {", "displacement_attach_from_multires(", "eval_init_displacement(subdiv)",
+                  "catch (const std::bad_alloc &)", "displacement_free_prepared(subdiv->displacement_evaluator);",
+                  "subdiv->displacement_evaluator = previous;", "CCG_EVALUATOR_PREPARE_ALLOCATION",
+                  "return false;", "const double reconstruct_start")
+        cursor = 0
+        for token in tokens:
+            cursor = block.index(token, cursor) + len(token)
+
+    def test_f16_tile_scratch_is_bounded_by_largest_actual_tile(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        block = src.split("static bool subdiv_ccg_eval_tiled_batch_s04(", 1)[1].split(
+            "static bool subdiv_ccg_eval_full_batch_v01(", 1)[0]
+        self.assertIn("std::min<int64_t>(tile_points, largest_span)", block)
+        self.assertIn("local.patch_coords.reinitialize(scratch_points)", block)
+        self.assertIn("count > 0 && count <= scratch_points", block)
+        self.assertIn("int64_t(lanes) * scratch_points * bytes_per_point", block)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

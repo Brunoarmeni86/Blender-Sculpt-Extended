@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "BKE_subdiv.hh"
 
@@ -546,6 +547,29 @@ static void displacement_init_functions(Displacement *displacement)
   displacement->free = free_displacement;
 }
 
+/* PERF06-F16: one detached construction path for the three Multires
+ * binding users. Neither raw allocation escapes if mapping or layer-list
+ * preparation throws. The caller publishes only a completed binding. */
+static Displacement *displacement_build_multires_binding(
+    Subdiv &subdiv,
+    const Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const float4x4 &texture_matrix)
+{
+  const auto destroy_binding = [](Displacement *value) { MEM_delete(value); };
+  const auto destroy_data = [](MultiresDisplacementData *value) { MEM_delete(value); };
+  std::unique_ptr<Displacement, decltype(destroy_binding)> binding(
+      MEM_new_zeroed<Displacement>("multires displacement"), destroy_binding);
+  std::unique_ptr<MultiresDisplacementData, decltype(destroy_data)> data(
+      MEM_new<MultiresDisplacementData>("multires displacement data"), destroy_data);
+  binding->user_data = data.get();
+  displacement_init_data(*binding, subdiv, mesh, mmd);
+  data->texture_matrix = texture_matrix;
+  displacement_init_functions(binding.get());
+  data.release();
+  return binding.release();
+}
+
 void displacement_attach_from_multires(Subdiv *subdiv,
                                        const Mesh *mesh,
                                        const MultiresModifierData *mmd,
@@ -558,14 +582,9 @@ void displacement_attach_from_multires(Subdiv *subdiv,
   if (!CustomData_has_layer(&mesh->corner_data, CD_MDISPS)) {
     return;
   }
-  /* Allocate all required memory. */
-  Displacement *displacement = MEM_new_zeroed<Displacement>("multires displacement");
-  displacement->user_data = MEM_new<MultiresDisplacementData>("multires displacement data");
-  displacement_init_data(*displacement, *subdiv, *mesh, *mmd);
-  static_cast<MultiresDisplacementData *>(displacement->user_data)->texture_matrix = texture_matrix;
-  displacement_init_functions(displacement);
-  /* Finish. */
-  subdiv->displacement_evaluator = displacement;
+  /* Finish only after the detached binding is completely prepared. */
+  subdiv->displacement_evaluator = displacement_build_multires_binding(
+      *subdiv, *mesh, *mmd, texture_matrix);
 }
 
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)
@@ -693,16 +712,13 @@ Displacement *displacement_prepare_native_publication(Subdiv &subdiv,
       !displacement_matches_native_publication(subdiv.displacement_evaluator, subdiv, mesh, mmd)) {
     return nullptr;
   }
-  Displacement *next = MEM_new_zeroed<Displacement>("multires prepared displacement");
-  next->user_data = MEM_new<MultiresDisplacementData>("multires prepared displacement data");
-  displacement_init_data(*next, subdiv, mesh, mmd);
-  static_cast<MultiresDisplacementData *>(next->user_data)->texture_matrix = texture_matrix;
-  displacement_init_functions(next);
-  if (!displacement_matches_native_publication(next, subdiv, mesh, mmd)) {
-    displacement_free_prepared(next);
+  std::unique_ptr<Displacement, decltype(&displacement_free_prepared)> next(
+      displacement_build_multires_binding(subdiv, mesh, mmd, texture_matrix),
+      &displacement_free_prepared);
+  if (!displacement_matches_native_publication(next.get(), subdiv, mesh, mmd)) {
     return nullptr;
   }
-  return next;
+  return next.release();
 }
 
 bool displacement_attach_native_shadow(Subdiv *subdiv,
@@ -732,13 +748,11 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
       return false;
     }
   }
-  Displacement *displacement = MEM_new_zeroed<Displacement>("multires shadow displacement");
-  displacement->user_data = MEM_new<MultiresDisplacementData>("multires shadow displacement data");
-  displacement_init_data(*displacement, *subdiv, *mesh, *mmd);
+  Displacement *displacement = displacement_build_multires_binding(
+      *subdiv, *mesh, *mmd, float4x4::identity());
   auto &data = *static_cast<MultiresDisplacementData *>(displacement->user_data);
   data.mdisps = grids;
   data.borrowed_native_shadow = true;
-  displacement_init_functions(displacement);
   subdiv->displacement_evaluator = displacement;
   return true;
 }
