@@ -3825,6 +3825,7 @@ static void multires_perf06_review_protection(
   Metrics live, master;
   uint64_t hidden_changed = 0, mask_changed = 0, invalid_masks = 0, selected_protected = 0;
   uint64_t fully_masked = 0, hidden_count = 0, partially_masked = 0;
+  uint64_t selected_full = 0, selected_hidden = 0, selected_partial = 0;
   for (int64_t i = 0; i < n; ++i) {
     const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[i];
     const bool hidden = !ccg.grid_hidden.is_empty() &&
@@ -3837,8 +3838,13 @@ static void multires_perf06_review_protection(
     fully_masked += old_mask >= 1.0f;
     hidden_count += old_hidden;
     partially_masked += old_mask > 0.0f && old_mask < 1.0f;
-    if (old_mask < 1.0f && !old_hidden) continue;
     const auto it = preview.find(uint64_t(i));
+    if (it != preview.end()) {
+      selected_full += old_mask >= 1.0f && !old_hidden;
+      selected_hidden += old_hidden;
+      selected_partial += old_mask > 0.0f && old_mask < 1.0f && !old_hidden;
+    }
+    if (old_mask < 1.0f && !old_hidden) continue;
     if (it != preview.end()) {
       ++selected_protected;
       live.add(ccg.positions[i], it->second);
@@ -3853,7 +3859,8 @@ static void multires_perf06_review_protection(
                      mask_changed == 0 && hidden_changed == 0 && invalid_masks == 0;
   std::printf("[PERF06_CANONICAL_PROTECTION] result=%s protected=%llu selected_protected=%llu "
               "fully_masked=%llu hidden=%llu partial=%llu live_changed=%llu master_changed=%llu "
-              "mask_changed=%llu hidden_changed=%llu nonfinite=%llu invalid_masks=%llu authority=0\n",
+              "mask_changed=%llu hidden_changed=%llu nonfinite=%llu invalid_masks=%llu "
+              "selected_full=%llu selected_hidden=%llu selected_partial=%llu authority=0\n",
               !exact ? "MISMATCH_OR_INCOMPLETE" :
                   selected_protected ? "EXACT_EXERCISED" : "NOT_EXERCISED",
               static_cast<unsigned long long>(live.samples),
@@ -3866,7 +3873,10 @@ static void multires_perf06_review_protection(
               static_cast<unsigned long long>(mask_changed),
               static_cast<unsigned long long>(hidden_changed),
               static_cast<unsigned long long>(live.nonfinite + master.nonfinite),
-              static_cast<unsigned long long>(invalid_masks));
+              static_cast<unsigned long long>(invalid_masks),
+              static_cast<unsigned long long>(selected_full),
+              static_cast<unsigned long long>(selected_hidden),
+              static_cast<unsigned long long>(selected_partial));
 }
 
 /* No stores to the live view: simulate the entire post-commit coordinate
@@ -4846,18 +4856,33 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
   Perf06LiveEvaluatorAudit live_audit;
   const char *live_env = BLI_getenv("BLENDER_MULTIRES_LAYER_LIVE_COMPARE_PERF06");
   const bool live_requested = live_env && std::strcmp(live_env, "1") == 0;
-  if (live_requested && live_scope && ccg.subdiv && ccg.subdiv->evaluator &&
-      topology_matches_mesh(*ccg.subdiv, settings, mesh) &&
-      displacement_matches_shape_key_binding(*ccg.subdiv, mesh, mmd, texture_matrix))
-  {
-    /* The binding check requires the existing initialized PTEX mapping.
-     * Do not lazily populate the live descriptor's offsets. */
-    const Span<int> live_offsets = ccg.subdiv->cache_.face_ptex_offset;
-    if (live_offsets.size() == offsets.size() &&
-        std::equal(live_offsets.begin(), live_offsets.end(), offsets.begin()))
-    {
-      live_audit.live = ccg.subdiv;
+  if (live_requested) {
+    /* F06: preserve the detached numeric oracle even when every structural
+     * prerequisite matches. Binding identity alone is not cage parity. */
+    const char *live_reason = "mutation_owner_scope";
+    if (live_scope) {
+      live_reason = "missing_evaluator";
+      if (ccg.subdiv && ccg.subdiv->evaluator) {
+        live_reason = "topology";
+        if (topology_matches_mesh(*ccg.subdiv, settings, mesh)) {
+          live_reason = "displacement_binding";
+          if (displacement_matches_shape_key_binding(*ccg.subdiv, mesh, mmd, texture_matrix)) {
+            /* Never lazily populate the borrowed descriptor's offsets. */
+            live_reason = "ptex_mapping";
+            const Span<int> live_offsets = ccg.subdiv->cache_.face_ptex_offset;
+            if (live_offsets.size() == offsets.size() &&
+                std::equal(live_offsets.begin(), live_offsets.end(), offsets.begin()))
+            {
+              live_audit.live = ccg.subdiv;
+              live_reason = "read_only_comparison";
+            }
+          }
+        }
+      }
     }
+    std::printf("[PERF06_CANONICAL_LIVE_ADMISSION] result=%s reason=%s authority=0\n",
+                live_audit.live ? "ADMITTED" : "REFUSED", live_reason);
+    std::fflush(stdout);
   }
   const double ready = BLI_time_now_seconds();
   Perf06PositionPreview preview, raw_cache;

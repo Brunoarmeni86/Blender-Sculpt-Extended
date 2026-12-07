@@ -272,12 +272,36 @@ def layer_grid_compare(before, after):
                     for k in a), hash_evidence_only=True)
 
 
+def protection_classes_exercised(protection):
+    """Distinguish a visible full-mask sample, a hidden sample and fractional Mask."""
+    try:
+        return (0 < int(protection["selected_full"]) <= int(protection["fully_masked"]) and
+                0 < int(protection["selected_hidden"]) <= int(protection["hidden"]) and
+                0 < int(protection["selected_partial"]) <= int(protection["partial"]) and
+                int(protection["selected_full"]) + int(protection["selected_hidden"]) ==
+                int(protection["selected_protected"]))
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
+def protected_brush_evidence(effects, comparisons):
+    """Require actual protected and editable samples; never infer empty as safe."""
+    rows = list(effects.values()) + list(comparisons.values())
+    return bool(effects) and bool(comparisons) and all(
+        row.get("status") == "MEASURED" and row.get("exact_protection") is True and
+        row.get("nonfinite_samples") == 0 and row.get("protected_changed") == 0 and
+        all(row.get(key, 0) > 0 for key in
+            ("fully_masked_before", "hidden_before", "partially_masked_before"))
+        for row in rows) and all(row.get("unprotected_changed", 0) > 0
+                                 for row in effects.values())
+
+
 def canonical_publication_readiness(row):
     """Diagnostic gates only; an exact preview is not a write permit."""
     required = ("closure_exact", "position_preview_exact", "normal_oracle_exact",
                 "normal_preview_exact", "pbvh_preview_exact", "bounds_preview_exact",
                 "normal_queue_fully_covered", "pbvh_restitch_queue_union_exact",
-                "protection_exercised_exact")
+                "protection_exercised_exact", "protection_classes_exercised")
     blockers = [key for key in required if row.get(key) is not True]
     if row.get("result") != "EXACT":
         blockers.insert(0, "core_oracle")
@@ -344,7 +368,7 @@ def canonical_oracle_evidence(log, repeat):
             for tag in ("NORMAL_ORACLE", "NORMAL_PREVIEW", "PBVH_PREVIEW",
                         "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
                         "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE", "LIVE_EVALUATOR",
-                        "RETAINED_ASSETS"):
+                        "RETAINED_ASSETS", "LIVE_ADMISSION"):
                 row[tag.lower()] = record(interval, tag)
             def exact_fields(tag, positive, zero):
                 data = row.get(tag)
@@ -411,8 +435,9 @@ def canonical_oracle_evidence(log, repeat):
                     all(int(protection[k]) == 0 for k in (
                         "live_changed", "master_changed", "mask_changed", "hidden_changed",
                         "nonfinite", "invalid_masks")))
-            except (KeyError, ValueError):
+            except (TypeError, KeyError, ValueError):
                 row["protection_exercised_exact"] = False
+            row["protection_classes_exercised"] = protection_classes_exercised(protection)
             if preview is not None:
                 fields = preview
                 try:
@@ -466,6 +491,10 @@ def canonical_oracle_evidence(log, repeat):
                     for v in rows)),
                 live_evaluator_exact_observed=(result == "EXACT" and all(
                     v.get("live_evaluator_exact_observed") is True for v in rows)),
+                live_admission_observed=(repeat > 0 and all(
+                    (v.get("live_admission") or {}).get("result") == "ADMITTED" and
+                    (v.get("live_admission") or {}).get("reason") == "read_only_comparison"
+                    for v in rows)),
                 live_binding_observed_match=(repeat > 0 and all(
                     (v.get("live_binding") or {}).get("result") == "OBSERVED_MATCH"
                     for v in rows)),
@@ -581,7 +610,13 @@ def main():
                    help="Read-only live evaluator A/B with native lifetime and mutation probes")
     p.add_argument("--retained-assets-perf06", action="store_true",
                    help="Reuse detached pre-commit S02 topology/assets in candidate CHECK only")
+    p.add_argument("--protected-fixture-perf06", action="store_true",
+                   help="L4 Draw: native full/partial Mask and Hide bands plus base Face Sets")
     args = p.parse_args()
+    if args.protected_fixture_perf06 and not (
+            args.canonical_oracle_perf06 and args.level == 4 and args.grid == 17 and
+            args.brush == "Draw" and args.layers == 3 and not args.base_sparse):
+        p.error("Protected fixture requires L4/grid17 three-layer Draw canonical A/B")
     if args.retained_assets_perf06 and not args.canonical_oracle_perf06:
         p.error("Retained assets require PERF06 canonical oracle")
     if args.live_compare_perf06 and not args.canonical_oracle_perf06:
@@ -728,6 +763,7 @@ def main():
                     live_compare_perf06=args.live_compare_perf06,
                     retained_assets_perf06=args.retained_assets_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
+                    protected_fixture_perf06=args.protected_fixture_perf06,
                     production_authority=False)
     write(out / "identity.json", identity)
     results = {}
@@ -770,6 +806,8 @@ def main():
         if args.strength_reconstruct or args.strength_direct_control:
             flags["BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04"] = (
                 "1" if args.strength_reconstruct else "0")
+        if args.protected_fixture_perf06:
+            flags["BSE_PERF06_PROTECTED_FIXTURE"] = "1"
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
@@ -1323,6 +1361,15 @@ def main():
             brush=args.brush, isolation=args.isolation, smooth_multiscale=args.smooth_multiscale,
             routes=brush_effects,
             diagnostic_only=True, production_authority=False))
+        protected_fixture_exact = {}
+        if args.protected_fixture_perf06:
+            for route in routes:
+                keys = [route + "_commit_" + str(i) for i in range(3)] + [
+                    route + "_save", route + "_reopen", route + "_roundtrip"]
+                protected_fixture_exact[route] = protected_brush_evidence(
+                    brush_effects[route], {key: comparisons[key] for key in keys})
+            write(out / "protected_fixture_perf06.json", dict(
+                routes=protected_fixture_exact, production_authority=False))
         persistence = {}
         for route in routes:
             try:
@@ -1421,6 +1468,18 @@ def main():
                 for route in routes)
     if args.canonical_oracle_perf06 and "STAGED" in routes:
         complete = complete and canonical_oracle["result"] == "EXACT"
+        if args.live_compare_perf06:
+            complete = complete and canonical_oracle["live_admission_observed"] and (
+                canonical_oracle["live_binding_observed_match"] and
+                canonical_oracle["live_evaluator_exact_observed"])
+        if args.retained_assets_perf06:
+            complete = complete and canonical_oracle["retained_assets_observed"]
+        if args.protected_fixture_perf06:
+            complete = complete and bool(protected_fixture_exact) and all(
+                protected_fixture_exact.values()) and all(
+                row.get("protection_exercised_exact") is True and
+                row.get("protection_classes_exercised") is True
+                for row in canonical_oracle["commits"])
     if args.lifecycle:
         complete = complete and all(results.get(route + "_CHECK", {}).get("lifecycle", {}).get("result")
                                     == "COMPLETE_REVIEW_REQUIRED" for route in routes)

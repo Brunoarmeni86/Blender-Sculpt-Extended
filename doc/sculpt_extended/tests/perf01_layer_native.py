@@ -24,6 +24,7 @@ LIFECYCLE = os.environ.get("BSE_PERF03_LIFECYCLE") == "1"
 ISOLATION = os.environ.get("BSE_PERF04_ISOLATION", "default")
 TOGGLE_PROBE = os.environ.get("BSE_PERF04_TOGGLE_PROBE") == "1"
 SUBDIV_FIXTURE = os.environ.get("BSE_SUBDIV_FIXTURE", "grid")
+PROTECTED_FIXTURE = os.environ.get("BSE_PERF06_PROTECTED_FIXTURE") == "1"
 LEVEL = int(os.environ["BSE_PERF01_LEVEL"])
 GRID = int(os.environ["BSE_PERF01_GRID"])
 REPEATS = int(os.environ["BSE_PERF01_REPEATS"])
@@ -205,6 +206,13 @@ def prepare(area, region):
         for i, value in enumerate(facesets.data):
             value.value = 1 + i % 3
         ob.data.update()
+    if PROTECTED_FIXTURE:
+        # Seed base Face Sets before subdivision; the normal channel checks
+        # subsequently guard their observed hash throughout the campaign.
+        facesets = ob.data.attributes.new(".sculpt_face_set", "INT", "FACE")
+        for i, value in enumerate(facesets.data):
+            value.value = 1 + (i % 3)
+        ob.data.update()
     m = ob.modifiers.new(name="PERF01 Multires", type="MULTIRES")
     if SUBDIV_FIXTURE == "cube-mask":
         m.use_creases = True
@@ -313,6 +321,40 @@ def isolation_probe():
     dump()
 
 
+
+def setup_protected_fixture(region, rv3d):
+    """Use native screen-space gestures adjacent to the stroke centerline."""
+    cx, cy = region.width / 2, region.height / 2
+    clean = channels("protection_clean")
+    def rect(x0, y0, x1, y1):
+        box = dict(xmin=int(cx + x0), ymin=int(cy + y0),
+                   xmax=int(cx + x1), ymax=int(cy + y1),
+                   use_front_faces_only=False)
+        require(0 <= box["xmin"] < box["xmax"] < region.width and
+                0 <= box["ymin"] < box["ymax"] < region.height,
+                "VIEW_3D too small for protection gestures")
+        return box
+    # Leave the raycast centerline visible and editable. The bands lie within
+    # the brush radius, but actual coverage must be measured, never inferred.
+    finished(bpy.ops.paint.mask_box_gesture("EXEC_DEFAULT", True, mode="VALUE", value=1.0,
+             **rect(-32, 5, -5, 24)), "Full Mask band")
+    finished(bpy.ops.paint.mask_box_gesture("EXEC_DEFAULT", True, mode="VALUE", value=0.375,
+             **rect(5, 5, 32, 24)), "Partial Mask band")
+    finished(bpy.ops.paint.hide_show("EXEC_DEFAULT", True, action="HIDE", area="Inside",
+             **rect(-32, -24, 32, -5)), "Hide band")
+    # Publish pending protection before opening the stroke transaction.
+    finished(bpy.ops.sculpt.multires_layer_commit("EXEC_DEFAULT"), "Protection commit")
+    bpy.context.view_layer.update()
+    rv3d.update()
+    mod().sculpt_layer_recording = True
+    seeded = channels("protection_seeded")
+    require(seeded["hidden_samples"] > 0 and seeded["mask_hash"] != clean["mask_hash"],
+            "Protection fixture did not establish Mask and Hide")
+    require(mod().sculpt_layer_recording, "Recording not restored")
+    REPORT["protected_fixture"] = dict(clean=clean, seeded=seeded,
+                                       production_authority=False)
+
+
 def run_trial(area, region):
     require(Path(bpy.data.filepath).resolve() == FIXTURE.resolve(), "Wrong input fixture")
     require(obj().name == "PERF01_FACTORY" and obj().data.users == 1 and not obj().data.shape_keys,
@@ -338,6 +380,8 @@ def run_trial(area, region):
     finished(bpy.ops.paint.hide_show_all("EXEC_DEFAULT", True, action="SHOW"), "show all")
     finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.0),
              "clear mask")
+    if PROTECTED_FIXTURE:
+        setup_protected_fixture(region, rv3d)
     finished(bpy.ops.ed.undo_push(message="PERF01 baseline"), "baseline Undo")
     bpy.context.view_layer.update()
     isolation_probe()

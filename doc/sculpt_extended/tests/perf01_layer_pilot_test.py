@@ -136,13 +136,36 @@ class PilotTests(unittest.TestCase):
         self.assertFalse(strength_payload_stable(dict(evidence, l0_equal=None)))
         self.assertFalse(strength_payload_stable(dict(evidence, result="NOT_AVAILABLE")))
 
+    def test_protection_classes_need_distinct_exercise(self):
+        from run_perf01_layer_pilot import protection_classes_exercised
+        row = dict(selected_full=2, selected_hidden=1, selected_partial=3,
+                   selected_protected=3, fully_masked=5, hidden=4, partial=10)
+        self.assertTrue(protection_classes_exercised(row))
+        for key in ("selected_full", "selected_hidden", "selected_partial"):
+            self.assertFalse(protection_classes_exercised(dict(row, **{key: 0})))
+        self.assertFalse(protection_classes_exercised(dict(row, selected_protected=2)))
+        self.assertFalse(protection_classes_exercised(None))
+
+    def test_protected_fixture_requires_actual_motion_and_unchanged_protected_coordinates(self):
+        from run_perf01_layer_pilot import protected_brush_evidence
+        row = dict(status="MEASURED", exact_protection=True, nonfinite_samples=0,
+                   protected_changed=0, fully_masked_before=3, hidden_before=3,
+                   partially_masked_before=3, unprotected_changed=5)
+        self.assertTrue(protected_brush_evidence({"stroke": row}, {"commit": row}))
+        for key, value in (("protected_changed", 1), ("fully_masked_before", 0),
+                           ("hidden_before", 0), ("partially_masked_before", 0),
+                           ("unprotected_changed", 0), ("exact_protection", False)):
+            self.assertFalse(protected_brush_evidence(
+                {"stroke": dict(row, **{key: value})}, {"commit": row}))
+        self.assertFalse(protected_brush_evidence({}, {"commit": row}))
+
     def test_publication_readiness_refuses_each_missing_gate(self):
         from run_perf01_layer_pilot import canonical_publication_readiness
         row = dict(result="EXACT", closure_exact=True, position_preview_exact=True,
                    normal_oracle_exact=True, normal_preview_exact=True,
                    pbvh_preview_exact=True, bounds_preview_exact=True,
                    normal_queue_fully_covered=True, pbvh_restitch_queue_union_exact=True,
-                   protection_exercised_exact=True)
+                   protection_exercised_exact=True, protection_classes_exercised=True)
         self.assertEqual(canonical_publication_readiness(row)["result"],
                          "DIAGNOSTIC_GATES_MET")
         self.assertFalse(canonical_publication_readiness(row)["production_authority"])
