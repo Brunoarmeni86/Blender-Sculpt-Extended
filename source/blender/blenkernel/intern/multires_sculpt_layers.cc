@@ -5856,8 +5856,8 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   const double pbvh_start = BLI_time_now_seconds();
 
   pbvh->tag_positions_changed(changed_nodes);
+  /* update_bounds_grids already flushes the same dirty journal to parents. */
   pbvh->update_bounds_grids(ccg->positions, ccg->grid_area);
-  pbvh->flush_bounds_to_parents();
 
   pbvh->clear_changes();
   ccg->dirty.coords = false;

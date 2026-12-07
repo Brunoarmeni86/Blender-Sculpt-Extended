@@ -26,6 +26,43 @@ inline constexpr int scalar_face_grain(const int faces,
   return int(std::min<int64_t>(legacy, std::min(work_grain, parallel_grain)));
 }
 
+/* The existing regional batch scheduler uses whole faces. Report the
+ * largest number of maximum-sized faces that fits its logical scratch
+ * budget, or zero when even one face cannot fit. Divide before multiplying
+ * so malformed/large inputs cannot wrap a byte product. Not a process cap. */
+inline constexpr int regional_batch_scratch_fit(const int corners,
+                                               const int area,
+                                               const int64_t bytes_per_point,
+                                               const int workers)
+{
+  if (corners <= 0 || area <= 0 || bytes_per_point <= 0 || workers <= 0) {
+    return 0;
+  }
+  constexpr int64_t worker_limit = 1024 * 1024;
+  constexpr int64_t total_limit = 32 * 1024 * 1024;
+  const int64_t budget = std::min(worker_limit, total_limit / workers);
+  const int64_t fits = budget / bytes_per_point / area / corners;
+  return int(std::min<int64_t>(32, fits));
+}
+
+/* The diagnostic override accepts unsigned decimal text only. Saturate
+ * safely at the existing maximum; reject trailing garbage and avoid atoi
+ * overflow. Zero means automatic scheduling. */
+inline constexpr int forced_face_batch(const char *text)
+{
+  int value = 0;
+  if (!text) {
+    return 0;
+  }
+  for (; *text; ++text) {
+    if (*text < '0' || *text > '9') {
+      return 0;
+    }
+    value = std::min(32, value * 10 + (*text - '0'));
+  }
+  return value;
+}
+
 static_assert(scalar_face_grain(1536,6144,4225,16)==7);
 static_assert(scalar_face_grain(1536,6144,4225,1)==1024);
 static_assert(scalar_face_grain(1536,6144,81,16)==1024);

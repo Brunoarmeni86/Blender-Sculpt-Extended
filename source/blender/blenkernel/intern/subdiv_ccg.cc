@@ -701,33 +701,15 @@ static ShapeKeyBatchTuneState &shape_key_batch_tune_state(
   return states.last();
 }
 
-static int shape_key_batch_memory_cap(const SubdivCCG &subdiv_ccg,
-                                      const Span<int> dirty_face_indices,
-                                      const int max_grids_per_face,
-                                      const int thread_count)
+static int shape_key_batch_memory_cap(const Span<int> dirty_face_indices,
+                                      const int thread_count,
+                                      const int scratch_fit)
 {
-  const size_t bytes_per_point = sizeof(OpenSubdiv_PatchCoord) + sizeof(int) +
-                                 sizeof(float3) * 3;
-  const size_t bytes_per_face = size_t(max_grids_per_face) *
-                                size_t(subdiv_ccg.grid_area) * bytes_per_point;
-  if (bytes_per_face == 0) {
-    return 1;
-  }
-
-  constexpr size_t max_bytes_per_worker = size_t(1) * 1024 * 1024;
-  constexpr size_t max_total_scratch = size_t(32) * 1024 * 1024;
-  const int effective_workers = std::max(
-      1, std::min(thread_count, int(dirty_face_indices.size())));
-  const size_t total_limited_per_worker = std::max(
-      size_t(1), max_total_scratch / size_t(effective_workers));
-  const size_t worker_budget = std::min(
-      max_bytes_per_worker, total_limited_per_worker);
-
-  int memory_cap = int(worker_budget / bytes_per_face);
-  memory_cap = std::clamp(memory_cap, 1, 16);
-
-  const int desired_jobs = std::max(
-      1, std::min(int(dirty_face_indices.size()), thread_count * 2));
+  /* Keep the established auto-tuning policy and its oversized singleton
+   * behavior; the common scratch-fit arithmetic also bounds forced batches. */
+  const int memory_cap = std::clamp(scratch_fit, 1, 16);
+  const int desired_jobs = int(std::max<int64_t>(
+      1, std::min<int64_t>(dirty_face_indices.size(), int64_t(thread_count) * 2)));
   const int parallelism_cap = std::max(
       1, int(dirty_face_indices.size()) / desired_jobs);
 
@@ -1439,15 +1421,23 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   const int system_threads = std::max(1, BLI_system_thread_count());
   const bool has_mask = update_masks && mask_evaluator != nullptr;
 
-  int forced_batch = 0;
-  if (const char *batch_env = std::getenv("BLENDER_SHAPEKEY_BATCH_FACES")) {
-    const int requested = std::atoi(batch_env);
-    if (requested > 0) {
-      forced_batch = std::clamp(requested, 1, 32);
-    }
+  const int forced_batch = bke::subdiv_ccg_t11::forced_face_batch(
+      std::getenv("BLENDER_SHAPEKEY_BATCH_FACES"));
+  const int effective_workers = std::max(
+      1, std::min(system_threads, int(dirty_face_indices.size())));
+  const int scratch_fit = bke::subdiv_ccg_t11::regional_batch_scratch_fit(
+      max_grids_per_face, subdiv_ccg.grid_area,
+      sizeof(OpenSubdiv_PatchCoord) + sizeof(int) + sizeof(float3) * 3,
+      effective_workers);
+  /* F14: an explicit batch size may not multiply an oversized face's
+   * allocation. Single-face tiling still needs regional S04 integration. */
+  int batch_faces = forced_batch > 0 ? std::min(forced_batch, std::max(1, scratch_fit)) : 1;
+  if (shape_key_trace && can_batch_displaced &&
+      (scratch_fit == 0 || (forced_batch > 0 && batch_faces != forced_batch))) {
+    std::printf("[PERF06_REGIONAL_BATCH_BOUND] requested=%d applied=%d fit=%d "
+                "oversized_single_face=%d\n",
+                forced_batch, batch_faces, scratch_fit, int(scratch_fit == 0));
   }
-
-  int batch_faces = forced_batch > 0 ? forced_batch : 1;
   int max_auto_batch = 1;
   ShapeKeyBatchTuneState *tune_state = nullptr;
   bool tune_warmup = false;
@@ -1455,7 +1445,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
 
   if (can_batch_displaced && forced_batch == 0 && !dirty_face_indices.is_empty()) {
     max_auto_batch = shape_key_batch_memory_cap(
-        subdiv_ccg, dirty_face_indices, max_grids_per_face, system_threads);
+        dirty_face_indices, system_threads, scratch_fit);
     const int face_bucket = shape_key_batch_face_bucket(int(dirty_face_indices.size()));
     tune_state = &shape_key_batch_tune_state(subdiv_ccg.grid_area,
                                              face_bucket,
@@ -1482,8 +1472,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
 
   const double profile_eval_start = BLI_time_now_seconds();
   if (can_batch_displaced) {
-    const int chunks_num =
-        (int(dirty_face_indices.size()) + batch_faces - 1) / batch_faces;
+    const int chunks_num = int(
+        (int64_t(dirty_face_indices.size()) + batch_faces - 1) / batch_faces);
 
     threading::parallel_for(
         IndexRange(chunks_num),

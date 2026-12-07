@@ -853,6 +853,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "BLI_bit_vector.hh"
 #  include <cstdio>
 #  include <cmath>
+#  include <new>
 
 #  include <algorithm>
 #  include <fmt/format.h>
@@ -2021,15 +2022,22 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const char *binding_shadow_env = std::getenv("BLENDER_LAYER_BINDING_SHADOW_PERF06");
     const bool binding_shadow = binding_shadow_env && std::strcmp(binding_shadow_env, "1") == 0;
     if (binding_shadow) {
-      const double binding_start = BLI_time_now_seconds();
-      bke::subdiv::Settings settings{};
-      BKE_multires_subdiv_settings_init(&settings, mmd);
-      const bool topology_match = bke::subdiv::topology_matches_mesh(*subdiv, settings, *mesh);
-      const bool binding_match = topology_match && bke::subdiv::displacement_matches_shape_key_binding(
-          *subdiv, *mesh, *mmd, multires_texture_mapping_matrix(*mmd, ob));
-      std::printf("[PERF06_LAYER_BINDING_SHADOW] topology=%d binding=%d ms=%.3f authority=0\n",
-                  int(topology_match), int(binding_match),
-                  (BLI_time_now_seconds() - binding_start) * 1000.0);
+      /* Optional F13-B evidence must not abandon the actual weight transaction
+       * after the caller has set the prospective strength. */
+      try {
+        const double binding_start = BLI_time_now_seconds();
+        bke::subdiv::Settings settings{};
+        BKE_multires_subdiv_settings_init(&settings, mmd);
+        const bool topology_match = bke::subdiv::topology_matches_mesh(*subdiv, settings, *mesh);
+        const bool binding_match = topology_match && bke::subdiv::displacement_matches_shape_key_binding(
+            *subdiv, *mesh, *mmd, multires_texture_mapping_matrix(*mmd, ob));
+        std::printf("[PERF06_LAYER_BINDING_SHADOW] topology=%d binding=%d ms=%.3f authority=0\n",
+                    int(topology_match), int(binding_match),
+                    (BLI_time_now_seconds() - binding_start) * 1000.0);
+      }
+      catch (const std::bad_alloc &) {
+        std::printf("[PERF06_LAYER_BINDING_SHADOW] result=REFUSED reason=allocation authority=0\n");
+      }
     }
     const bool profile_reconstruction = rna_multires_visible_trace_enabled();
     const double attach_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
@@ -2070,8 +2078,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
 
   const double bounds_start = BLI_time_now_seconds();
   pbvh->tag_positions_changed(changed_nodes);
+  /* update_bounds_grids already flushes the same dirty journal to parents. */
   pbvh->update_bounds_grids(ccg->positions, ccg->grid_area);
-  pbvh->flush_bounds_to_parents();
   pbvh->clear_changes();
   ccg->dirty.coords = false;
   r_bounds_ms = (BLI_time_now_seconds() - bounds_start) * 1000.0;

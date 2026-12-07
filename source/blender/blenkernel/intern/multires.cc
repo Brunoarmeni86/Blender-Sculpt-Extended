@@ -7848,8 +7848,8 @@ bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
 
   /* Position tagging also invalidates PBVH bounds, normals and draw data. */
   pbvh.tag_positions_changed(all_nodes);
+  /* update_bounds_grids also propagates and consumes the bounds journal. */
   pbvh.update_bounds_grids(ccg->positions, ccg->grid_area);
-  pbvh.flush_bounds_to_parents();
   t15_trace.mark("pbvh_bounds_invalidation");
 
   /* This was an evaluation refresh caused by a layer-stack operation,

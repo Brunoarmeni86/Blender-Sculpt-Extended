@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "subdiv_ccg_layout_s300.hh"
+#include "subdiv_ccg_eval_schedule_t11.hh"
 
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <initializer_list>
 
 using blender::bke::subdiv_ccg_s300::checked_layout;
 using blender::bke::subdiv_ccg_s300::topology_counts;
@@ -53,5 +55,28 @@ int main()
   static_assert(topology_counts(max, 129).vertices == 0);
   static_assert(topology_counts(1, max).vertices == 0);
   static_assert(topology_counts(1, 4).vertices == 0);
+  using blender::bke::subdiv_ccg_t11::forced_face_batch;
+  using blender::bke::subdiv_ccg_t11::regional_batch_scratch_fit;
+  static_assert(forced_face_batch(nullptr) == 0);
+  static_assert(forced_face_batch("") == 0);
+  static_assert(forced_face_batch("0") == 0);
+  static_assert(forced_face_batch("16") == 16);
+  static_assert(forced_face_batch("32") == 32);
+  static_assert(forced_face_batch("999999999999999999999999") == 32);
+  static_assert(forced_face_batch("32junk") == 0);
+  static_assert(forced_face_batch("-4") == 0);
+  static_assert(regional_batch_scratch_fit(4, 81, 52, 16) == 32);
+  static_assert(regional_batch_scratch_fit(4, 4225, 52, 16) == 1);
+  static_assert(regional_batch_scratch_fit(4, 16641, 52, 16) == 0);
+  static_assert(regional_batch_scratch_fit(4, 4225, 52, 64) == 0);
+  static_assert(regional_batch_scratch_fit(max, max, max, max) == 0);
+  static_assert(regional_batch_scratch_fit(0, 81, 52, 16) == 0);
+  for (int area : {4, 81, 289, 1089, 4225, 16641}) {
+    for (int workers : {1, 16, 32, 64, 128}) {
+      const int64_t budget = std::min<int64_t>(1024 * 1024, (32 * 1024 * 1024) / workers);
+      const int fit = regional_batch_scratch_fit(4, area, 52, workers);
+      assert(fit == std::min<int64_t>(32, budget / (4LL * area * 52)));
+    }
+  }
   std::puts("SUBDIV_CCG_LAYOUT_S300_PASS");
 }

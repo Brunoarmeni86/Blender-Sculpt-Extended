@@ -188,6 +188,36 @@ class Audit(unittest.TestCase):
         self.assertNotIn("shape_key_batch_max_grids_per_face(", src)
         self.assertIn("int(subdiv_ccg.faces[face_index].size())", block)
 
+    def test_f14_single_bounds_flush_per_refresh(self):
+        pbvh = (ROOT / "source/blender/blenkernel/intern/pbvh.cc").read_text()
+        block = pbvh.split("void Tree::update_bounds_grids(", 1)[1].split(
+            "void Tree::update_bounds_bmesh(", 1)[0]
+        self.assertIn("this->flush_bounds_to_parents();", block)
+        for path in ("source/blender/makesrna/intern/rna_modifier.cc",
+                     "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+                     "source/blender/blenkernel/intern/multires.cc"):
+            src = (ROOT / path).read_text()
+            self.assertNotIn("pbvh->update_bounds_grids(ccg->positions, ccg->grid_area);\n  pbvh->flush_bounds_to_parents();", src)
+            self.assertNotIn("pbvh.update_bounds_grids(ccg->positions, ccg->grid_area);\n  pbvh.flush_bounds_to_parents();", src)
+
+    def test_f14_optional_binding_allocation_refusal_is_nonfatal(self):
+        src = (ROOT / "source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        block = src.split("/* F13-B:", 1)[1].split("const bool profile_reconstruction", 1)[0]
+        self.assertIn("catch (const std::bad_alloc &)", block)
+        self.assertIn("result=REFUSED reason=allocation authority=0", block)
+        self.assertNotIn("return false;", block)
+
+    def test_f14_forced_regional_batch_uses_shared_scratch_bound(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        block = src.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1].split(
+            "static void subdiv_ccg_allocate_adjacent_edges", 1)[0]
+        self.assertIn("bke::subdiv_ccg_t11::forced_face_batch(", block)
+        self.assertIn("bke::subdiv_ccg_t11::regional_batch_scratch_fit(", block)
+        self.assertIn("std::min(forced_batch, std::max(1, scratch_fit))", block)
+        self.assertIn("oversized_single_face", block)
+        self.assertIn("dirty_face_indices, system_threads, scratch_fit", block)
+        self.assertNotIn("std::atoi(batch_env)", block)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129
