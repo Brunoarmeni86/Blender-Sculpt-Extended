@@ -23,7 +23,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
         "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
-        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION")
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE")
 
 def matrix(suite):
     rows = []
@@ -150,7 +150,7 @@ def rc0_probe_evidence(evidence, repair, repair_requested):
                     len(corrected) == sum(int(r["selected"]) > 0 for r in choices) and
                     len(anchored_preview) == sum(int(r["candidates"]) > 0 for r in anchored) and
                     all(measured(r) for r in corrected + anchored_preview) and
-                    3 <= len(iterations) <= 27 and
+                    3 <= len(iterations) <= 36 and
                     all(r.get("authority") == "0" and r.get("result") in
                         ("STALLED","SKIP_SCOPE","ACCEPTED_PRIVATE","ROLLED_BACK") for r in iterations))
         if repair_requested:
@@ -457,6 +457,7 @@ def main():
                 row["anchored_preview"] = evidence["STABLE01_S02_ANCHORED"]
                 row["anchored_choices"] = evidence["STABLE01_S02_ANCHORED_COUNTS"]
                 row["residual_iterations"] = evidence["STABLE01_S02_ITERATION"]
+                row["selective_iterations"] = evidence["STABLE01_S02_SELECTIVE"]
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}

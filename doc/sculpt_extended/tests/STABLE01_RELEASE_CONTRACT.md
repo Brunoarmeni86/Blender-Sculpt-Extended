@@ -397,3 +397,14 @@ No ownership transfer, no modifier-free call, candidate list uses private
 stack nodes and evaluator lifetime remains nested inside borrowed storage.
 Add source contract regression check. Native compile is still required;
 standalone CI does not establish native translation-unit validity.
+
+### AUDIT-S02g native-feedback filtered salvage
+RC0 native feedback showed rejected mixed batches with individually improved
+slots. Reuse S02e/f full trial and capture per-proposed-slot improvement.
+Rollback original trial, compact only improving payload proposals, replay
+filtered set independently with existing per-slot monotonic gate. If that
+still fails, retry disjoint halves of the filtered set. Max four trial
+rebuilds per iteration, three iterations; never accept output witnesses
+without a fresh independent replay. No production publication. S02g
+reuses existing independent oracle, ordered private descriptors, bounded
+stage and exact rollback. Seam dependency closure is separate.

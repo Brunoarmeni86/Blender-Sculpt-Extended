@@ -3998,7 +3998,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE reason=duplicate authority=0\n");
             break;
           }
-          const auto try_group = [&](size_t first, size_t last, const char *group) -> bool {
+          /* S02g: collect improving individual output slots from the failed
+           * full trial. A witness is not acceptance: replay the filtered
+           * payload set independently, with all other output slots fixed. */
+          std::array<uint8_t,128> improving{};
+          bool full_trial_measured = false;
+          const auto try_group = [&](size_t first, size_t last, const char *group,
+                                     bool collect = false) -> bool {
           bool accepted = false;
           BLI_SCOPED_DEFER([&]() {
             if (!accepted) {
@@ -4021,6 +4027,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           uint64_t improved = 0, rejected = 0;
           Metrics before_error, after_error;
           for (int64_t slot = 0; slot < n; ++slot) {
+            const size_t candidate_index = cursor;
             const bool changed_slot = cursor < last && proposals[cursor].slot == slot;
             cursor += changed_slot;
             const float3 &target = ccg.positions[slot];
@@ -4031,9 +4038,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             const auto progress = residual_progress(target,prev,next,changed_slot);
             improved += progress == ResidualProgress::Improved;
             rejected += progress == ResidualProgress::Rejected;
+            if (collect && changed_slot) {
+              improving[candidate_index] = progress == ResidualProgress::Improved;
+            }
           }
-          accepted = cursor == last && improved > 0 && !rejected &&
-                     before_error.comparable() && after_error.comparable();
+          const bool comparable = cursor == last &&
+                                  before_error.comparable() && after_error.comparable();
+          if (collect) full_trial_measured = comparable;
+          accepted = comparable && improved > 0 && !rejected;
           std::printf("[STABLE01_S02_ITERATION] result=%s step=%d group=%s proposals=%llu improved=%llu "
                       "rejected=%llu before_changed=%llu after_changed=%llu master_stores=0 authority=0\n",
                       accepted ? "ACCEPTED_PRIVATE" : "ROLLED_BACK", iteration, group,
@@ -4045,11 +4057,25 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           if (accepted) previous_positions = std::move(next_view->positions);
           return accepted;
           };
-          bool accepted = try_group(0,proposal_count,"ALL");
-          if (!accepted && proposal_count > 1) {
-            /* Bounded salvage: retry the two disjoint halves in order
-             * against the last accepted full surface. No recursive search.
-             * A prior accepted half changes the reference for the next. */
+          bool accepted = try_group(0,proposal_count,"ALL",true);
+          if (!accepted && full_trial_measured) {
+            const size_t original_count = proposal_count;
+            size_t retained = 0;
+            for (size_t j = 0; j < original_count; ++j) {
+              if (improving[j]) proposals[retained++] = proposals[j];
+            }
+            proposal_count = retained;
+            std::printf("[STABLE01_S02_SELECTIVE] step=%d original=%llu retained=%llu "
+                        "authority=0\n", iteration,
+                        static_cast<unsigned long long>(original_count),
+                        static_cast<unsigned long long>(retained));
+            if (retained && retained < original_count) {
+              accepted = try_group(0,retained,"SELECTIVE");
+            }
+          }
+          if (!accepted && proposal_count > 1 && full_trial_measured) {
+            /* If filtered proposals still interact, retain the bounded
+             * disjoint-half fallback; each half has a fresh full oracle. */
             const size_t middle = proposal_count/2;
             const bool left = try_group(0,middle,"LEFT");
             const bool right = try_group(middle,proposal_count,"RIGHT");
