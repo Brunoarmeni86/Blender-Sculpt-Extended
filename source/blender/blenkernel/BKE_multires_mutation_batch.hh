@@ -130,7 +130,7 @@ struct MutationBinding {
 };
 
 class MutationBatchGate {
-  enum class Mode { Idle, Batch, Exclusive };
+  enum class Mode { Idle, Batch, Exclusive, Read };
   struct State {
     std::mutex mutex;
     MutationBinding binding;
@@ -161,6 +161,24 @@ class MutationBatchGate {
     explicit Batch(std::shared_ptr<Reservation> lease) : lease_(std::move(lease)) {}
    public:
     Batch() = default;
+    explicit operator bool() const { return bool(lease_); }
+    bool matches(const MutationBinding &b) const
+    {
+      return lease_ && b.valid() && lease_->initial == b;
+    }
+  };
+
+  /* F22-H1: one bound outer read group, copied into joined workers.
+   * Shares the existing gate state, not a second synchronization domain.
+   * It excludes instrumented writes and retirement but owns NO Blender
+   * allocation. Native caller must independently pin all backing data and
+   * certify complete writer participation before any cache admission. */
+  class Read {
+    friend class MutationBatchGate;
+    std::shared_ptr<Reservation> lease_;
+    explicit Read(std::shared_ptr<Reservation> lease) : lease_(std::move(lease)) {}
+   public:
+    Read() = default;
     explicit operator bool() const { return bool(lease_); }
     bool matches(const MutationBinding &b) const
     {
@@ -216,6 +234,20 @@ class MutationBatchGate {
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->mode == Mode::Exclusive;
+  }
+
+  /* No unbound read mode or implicit upgrade. A caller that cannot prove
+   * binding identities must continue using the existing dense read path. */
+  Read try_read(const MutationBinding &expected)
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (!expected.valid() || !(state_->binding == expected) ||
+        state_->mode != Mode::Idle) {
+      return {};
+    }
+    auto lease = std::make_shared<Reservation>(state_, expected);
+    state_->mode = Mode::Read;
+    return Read(std::move(lease));
   }
 
   Batch try_begin(const MutationBinding &expected)

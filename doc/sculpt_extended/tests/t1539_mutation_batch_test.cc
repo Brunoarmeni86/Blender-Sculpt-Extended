@@ -23,6 +23,7 @@ int main()
 {
   static_assert(!std::is_copy_constructible_v<Gate::Exclusive>);
   static_assert(std::is_copy_constructible_v<Gate::Batch>);
+  static_assert(std::is_copy_constructible_v<Gate::Read>);
   {
     Gate g;
     check(!g.try_begin({}) && !g.try_begin(initial));
@@ -212,6 +213,40 @@ int main()
     UnboundNativeBoundary boundary(&g);
     check(bool(boundary) && !g.batch_active() && g.exclusive_active());
   }
+  /* F22-H1: bound read group excludes mutation and replacement through
+   * worker completion; invalid/unbound/stale identities never admit. */
+  {
+    Gate g;
+    check(!g.try_read({}) && !g.try_read(initial));
+    bind(g);
+    Binding stale = initial; ++stale.storage;
+    check(!g.try_read(stale));
+    auto reader = g.try_read(initial);
+    check(reader.matches(initial) && !reader.matches(stale));
+    check(!g.batch_active() && !g.exclusive_active());
+    check(!g.try_begin(initial) && !g.try_exclusive(initial) && !g.try_read(initial));
+    std::promise<void> entered, resume;
+    auto ready = entered.get_future(), proceed = resume.get_future();
+    std::thread worker([token=reader,&entered,&proceed] {
+      check(token.matches(initial));
+      entered.set_value();
+      proceed.wait();
+    });
+    check(ready.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    reader = {};
+    check(!g.try_begin(initial) && !g.try_exclusive(initial));
+    resume.set_value();
+    worker.join();
+    auto write = g.try_begin(initial);
+    check(bool(write) && !g.try_read(initial));
+    write = {};
+    auto exclusive = g.try_exclusive(initial);
+    check(bool(exclusive) && !g.try_read(initial));
+    Binding next = initial; ++next.generation; ++next.storage;
+    check(exclusive.rebind(next));
+    exclusive = {};
+    check(!g.try_read(initial) && bool(g.try_read(next)));
+  }
   if (std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539")) {
     for (const char *stage : {"BEFORE_RESTORE", "BEFORE_DIRTY_TAG", "AFTER_DIRTY_TAG"}) {
       native_batch_record("FLUSH_BUSY", true);
@@ -219,5 +254,5 @@ int main()
       native_batch_record(stage, true);
     }
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=17");
+  std::puts("T1539_MUTATION_BATCH_PASS cases=18");
 }

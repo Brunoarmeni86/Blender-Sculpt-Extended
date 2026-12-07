@@ -465,3 +465,14 @@ Mask 1 or hidden only, clean mask/hidden channels, equal-level oracle scope.
 Keep old/live, old/new and live/new comparisons distinct. Post-store
 allocation failure never makes a committed transaction retryable. No payload
 preservation policy yet; a mask alone is not writer closure evidence.
+
+F22-H1: reuse MutationBatchGate for a bound, copyable outer read group.
+Read, Batch and Exclusive share one admission state; last joined reader
+releases exclusion. No unbound reader, no upgrade, no new lock domain.
+Standalone regression tests cover stale identity, worker lifetime, writer
+and publication exclusion and rebind. Current native adapters deliberately
+use unbound diagnostic reservations; LifetimeWitness and MasterWriteObservations
+are observational, not native allocation pins or exhaustive writer closure.
+Do not connect live normal cache or claim native read safety yet. F22-F1
+source-contract regression fixed by retaining audit boundary and adding
+bounded fallback observation checks.
