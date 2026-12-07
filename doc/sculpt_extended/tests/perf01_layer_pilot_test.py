@@ -1,7 +1,7 @@
 """Host-side tests for PERF01 pilot reporting, not Blender runtime tests."""
 import json
 import unittest
-from run_perf01_layer_pilot import evidence, timing_summary
+from run_perf01_layer_pilot import layer_commit_evidence, timing_summary
 
 
 def fixture_log(route="GLOBAL", changed=True, protected=True, pending=True):
@@ -33,20 +33,20 @@ class PilotTests(unittest.TestCase):
     def test_routes(self):
         for route in ("GLOBAL", "STAGED", "REJECT"):
             with self.subTest(route=route):
-                row = evidence(fixture_log(route), route, 1)
+                row = layer_commit_evidence(fixture_log(route), route, 1)
                 self.assertEqual(row["result"], "OBSERVED_REVIEW_REQUIRED")
                 self.assertEqual(row["explicit_route_exercised"], 1)
                 self.assertFalse(row["full_surface_parity_verified"])
-        self.assertEqual(evidence(fixture_log("GLOBAL"), "STAGED", 1)["result"],
+        self.assertEqual(layer_commit_evidence(fixture_log("GLOBAL"), "STAGED", 1)["result"],
                          "NOT_EXERCISED")
-        self.assertEqual(evidence(fixture_log(pending=False), "GLOBAL", 1)["result"],
+        self.assertEqual(layer_commit_evidence(fixture_log(pending=False), "GLOBAL", 1)["result"],
                          "NOT_EXERCISED")
 
     def test_incomplete_or_corrupt(self):
-        self.assertEqual(evidence("", "GLOBAL", 1)["result"], "NOT_EXERCISED")
-        self.assertEqual(evidence(fixture_log(), "GLOBAL", 2)["result"], "INCOMPLETE")
-        self.assertEqual(evidence(fixture_log(changed=False), "GLOBAL", 1)["result"], "FAIL")
-        self.assertEqual(evidence(fixture_log(protected=False), "GLOBAL", 1)["result"], "FAIL")
+        self.assertEqual(layer_commit_evidence("", "GLOBAL", 1)["result"], "NOT_EXERCISED")
+        self.assertEqual(layer_commit_evidence(fixture_log(), "GLOBAL", 2)["result"], "INCOMPLETE")
+        self.assertEqual(layer_commit_evidence(fixture_log(changed=False), "GLOBAL", 1)["result"], "FAIL")
+        self.assertEqual(layer_commit_evidence(fixture_log(protected=False), "GLOBAL", 1)["result"], "FAIL")
 
     def test_exclude_first_from_warm(self):
         rows = [dict(stroke_ms=i, commit_ms=i, update_ms=i, total_ms=3*i)
