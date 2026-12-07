@@ -12,6 +12,8 @@
 #include <algorithm>
 
 #include <cfloat>
+#include <cmath>
+#include <cstdint>
 
 #include "BLI_array_utils.hh"
 #include "BLI_bit_span_ops.hh"
@@ -512,6 +514,18 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   const int leaf_limit = group_probe_v01::leaf_faces(
       key.grid_area, group_factor == 1 ? nullptr : group_factor_env);
 
+  /* XP05-A1: cache per-face bounds only on the opt-in construction path.
+   * The original partition and node tags remain unchanged. Keep metadata
+   * bounded and fall back for empty/nonfinite faces. */
+  static const bool xperf_bounds_enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_PBVH_BOUNDS");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  constexpr int64_t xperf_budget = int64_t(16) * 1024 * 1024;
+  const bool xperf_cache = xperf_bounds_enabled &&
+      faces.size() <= xperf_budget / (sizeof(Bounds<float3>) + sizeof(uint8_t));
+  Array<Bounds<float3>> cached_face_bounds(xperf_cache ? faces.size() : 0);
+  Array<uint8_t> cached_face_valid(xperf_cache ? faces.size() : 0);
   Array<float3> face_centers(faces.size());
   const Bounds<float3> bounds = threading::parallel_reduce(
       faces.index_range(),
@@ -520,7 +534,22 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
       [&](const IndexRange range, const Bounds<float3> &init) {
         Bounds<float3> current = init;
         for (const int face : range) {
-          const Bounds<float3> bounds = calc_face_grid_bounds(faces, positions, key, face);
+          Bounds<float3> bounds;
+          if (xperf_cache) {
+            bounds = negative_bounds();
+            const Span<float3> face_positions = positions.slice(ccg::face_range(faces, key, face));
+            bool finite = !face_positions.is_empty();
+            for (const float3 &position : face_positions) {
+              finite &= std::isfinite(position.x) && std::isfinite(position.y) &&
+                        std::isfinite(position.z);
+              math::min_max(position, bounds.min, bounds.max);
+            }
+            cached_face_bounds[face] = bounds;
+            cached_face_valid[face] = finite;
+          }
+          else {
+            bounds = calc_face_grid_bounds(faces, positions, key, face);
+          }
           face_centers[face] = bounds.center();
           current = bounds::merge(current, bounds);
         }
@@ -539,6 +568,27 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   {
     build_nodes_recursive_grids(
         material_index, leaf_limit, 0, -1, bounds, face_centers, 0, face_indices, nodes);
+  }
+
+  const bool xperf_use_cached = xperf_cache &&
+      std::all_of(cached_face_valid.begin(), cached_face_valid.end(),
+                  [](uint8_t v) { return v != 0; });
+  if (xperf_use_cached) {
+    /* At this point each node still references its ordered face indices.
+     * Fold new bounds FIRST, as math::min_max does for every position.
+     * For finite data this retains the last equal extremum's sign of zero.
+     * Interior nodes start at the same negative bounds as the full scan. */
+    threading::parallel_for(nodes.index_range(), 32, [&](const IndexRange range) {
+      for (const int i : range) {
+        Bounds<float3> current = negative_bounds();
+        for (const int face : nodes[i].prim_indices_) {
+          const Bounds<float3> &b = cached_face_bounds[face];
+          current.min = math::min(b.min, current.min);
+          current.max = math::max(b.max, current.max);
+        }
+        nodes[i].bounds_ = current;
+      }
+    });
   }
 
   memory_trace.mark("partition_faces");
@@ -574,7 +624,19 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   pbvh.tag_positions_changed(nodes.index_range());
 
-  pbvh.update_bounds_grids(positions, key.grid_area);
+  if (xperf_use_cached) {
+    /* Consume the same dirty-bounds journal and update the same parents. */
+    pbvh.flush_bounds_to_parents();
+  }
+  else {
+    pbvh.update_bounds_grids(positions, key.grid_area);
+  }
+  if (xperf_bounds_enabled && std::getenv("BLENDER_MULTIRES_XPERF_TRACE")) {
+    std::printf("[XPERF_PBVH_BOUNDS] route=%s faces=%lld samples=%lld\n",
+                xperf_use_cached ? "CACHED" : "FULL_FALLBACK",
+                static_cast<long long>(faces.size()),
+                static_cast<long long>(positions.size()));
+  }
   store_bounds_orig(pbvh);
   memory_trace.mark("grid_indices_and_bounds");
 
