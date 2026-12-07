@@ -82,6 +82,12 @@ def matrix(suite):
         control = next(opts for name, opts in matrix("f22") if name == "protected_f22_c02on_11")
         rows += [("protected_s03_control", control),
                  ("protected_s03_repair", control + ("--stable-protected-repair",))]
+    if suite == "stable01-rc0-probe":
+        f22 = matrix("f22")
+        rows += [(name,opts) for name,opts in f22 if name in
+                 ("ordinary_f22_c02on_11", "protected_f22_c02on_11")]
+        rows += [("protected_s03_repair", next(opts for name,opts in f22
+                  if name == "protected_f22_c02on_11") + ("--stable-protected-repair",))]
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -281,6 +287,8 @@ def self_test():
     assert not f22_observation(observation, {"GLOBAL": protection["GLOBAL"]}, True)["complete"]
     observation["PERF06_F22_SHADOW_GRID"].pop()
     assert not f22_observation(observation, protection, True)["complete"]
+    probe = matrix("stable01-rc0-probe")
+    assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
     assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
     assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6
@@ -318,7 +326,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -415,14 +423,14 @@ def main():
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
                     row["protected_repair"][route]=parsed["STABLE01_S03_REPAIR"]
-                if args.suite in ("f21", "f22", "stable01-all"):
+                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
                     row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
-                if args.suite in ("f22", "stable01-all"):
+                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
                 write(cell/"xperf_evidence.json",evidence)

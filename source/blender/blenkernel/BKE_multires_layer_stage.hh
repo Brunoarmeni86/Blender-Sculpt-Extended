@@ -103,7 +103,8 @@ inline bool anchored_displacement_candidate(
     const std::array<float, 3> &old,
     const ResidualTriple &change,
     const ResidualTriple &x, const ResidualTriple &y, const ResidualTriple &z,
-    const double strength, std::array<float, 3> &result)
+    const double strength, std::array<float, 3> &result,
+    bool nudge_stalled = false)
 {
   if (!std::isfinite(strength) || std::abs(strength) < 1e-6) return false;
   for (int i = 0; i < 3; ++i) {
@@ -128,6 +129,26 @@ inline bool anchored_displacement_candidate(
     const double v = double(old[i]) + delta[i]/strength;
     if (!std::isfinite(v) || std::abs(v) > std::numeric_limits<float>::max()) return false;
     candidate[i] = delta[i] == 0 ? old[i] : float(v);
+  }
+  /* If all axes rounded back to the original bits, try one adjacent
+   * representable value in the direction of the strongest normalized
+   * displacement. Never nudge an exactly zero correction. */
+  if (nudge_stalled && std::memcmp(old.data(),candidate.data(),3*sizeof(float)) == 0) {
+    double best = 0;
+    int axis = -1;
+    float adjacent = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+      const double step = delta[i]/strength;
+      if (step == 0) continue;
+      const float next = std::nextafter(old[i],step > 0 ?
+          std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity());
+      if (!std::isfinite(next)) continue;
+      const double distance = std::abs(double(next)-old[i]);
+      if (distance == 0) continue;
+      const double score = std::abs(step)/distance;
+      if (score > best) { best = score; axis = i; adjacent = next; }
+    }
+    if (axis >= 0) candidate[axis] = adjacent;
   }
   result = candidate;
   return true;

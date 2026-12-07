@@ -3975,7 +3975,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             if (!bke::multires_layers::anchored_displacement_candidate(
                     {value.x,value.y,value.z}, residual, to_double(tangent.x_axis()),
                     to_double(tangent.y_axis()), to_double(tangent.z_axis()),
-                    layer.strength, next)) continue;
+                    layer.strength, next, true)) continue;
             const float3 proposed(next[0],next[1],next[2]);
             if (finite_exact(value,proposed)) continue;
             proposals[proposal_count++] = {slot,r.dirty_i,i,value,proposed};
@@ -3994,29 +3994,30 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE reason=duplicate authority=0\n");
             break;
           }
+          const auto try_group = [&](size_t first, size_t last, const char *group) -> bool {
           bool accepted = false;
           BLI_SCOPED_DEFER([&]() {
             if (!accepted) {
-              for (size_t j = 0; j < proposal_count; ++j) {
+              for (size_t j = first; j < last; ++j) {
                 const auto &p = proposals[j];
                 copy_v3_v3(pages[p.dirty_i][p.sample],p.old);
               }
             }
           });
-          for (size_t j = 0; j < proposal_count; ++j) {
+          for (size_t j = first; j < last; ++j) {
             const auto &p = proposals[j];
             copy_v3_v3(pages[p.dirty_i][p.sample],p.next);
           }
           auto next_view = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
           if (!next_view || next_view->positions.size() != n) {
             std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE step=%d authority=0\n",iteration);
-            break;
+            return false;
           }
-          size_t cursor = 0;
+          size_t cursor = first;
           uint64_t improved = 0, rejected = 0;
           Metrics before_error, after_error;
           for (int64_t slot = 0; slot < n; ++slot) {
-            const bool changed_slot = cursor < proposal_count && proposals[cursor].slot == slot;
+            const bool changed_slot = cursor < last && proposals[cursor].slot == slot;
             cursor += changed_slot;
             const float3 &target = ccg.positions[slot];
             const float3 &prev = previous_positions[slot];
@@ -4027,19 +4028,30 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             improved += progress == ResidualProgress::Improved;
             rejected += progress == ResidualProgress::Rejected;
           }
-          accepted = cursor == proposal_count && improved > 0 && !rejected &&
+          accepted = cursor == last && improved > 0 && !rejected &&
                      before_error.comparable() && after_error.comparable();
-          std::printf("[STABLE01_S02_ITERATION] result=%s step=%d proposals=%llu improved=%llu "
+          std::printf("[STABLE01_S02_ITERATION] result=%s step=%d group=%s proposals=%llu improved=%llu "
                       "rejected=%llu before_changed=%llu after_changed=%llu master_stores=0 authority=0\n",
-                      accepted ? "ACCEPTED_PRIVATE" : "ROLLED_BACK", iteration,
-                      static_cast<unsigned long long>(proposal_count),
+                      accepted ? "ACCEPTED_PRIVATE" : "ROLLED_BACK", iteration, group,
+                      static_cast<unsigned long long>(last-first),
                       static_cast<unsigned long long>(improved),
                       static_cast<unsigned long long>(rejected),
                       static_cast<unsigned long long>(before_error.bit_changed),
                       static_cast<unsigned long long>(after_error.bit_changed));
+          if (accepted) previous_positions = std::move(next_view->positions);
+          return accepted;
+          };
+          bool accepted = try_group(0,proposal_count,"ALL");
+          if (!accepted && proposal_count > 1) {
+            /* Bounded salvage: retry the two disjoint halves in order
+             * against the last accepted full surface. No recursive search.
+             * A prior accepted half changes the reference for the next. */
+            const size_t middle = proposal_count/2;
+            const bool left = try_group(0,middle,"LEFT");
+            const bool right = try_group(middle,proposal_count,"RIGHT");
+            accepted = left || right;
+          }
           if (!accepted) break;
-          previous_positions = std::move(next_view->positions);
-          if (!after_error.bit_changed) break;
         }
         return true;
       };

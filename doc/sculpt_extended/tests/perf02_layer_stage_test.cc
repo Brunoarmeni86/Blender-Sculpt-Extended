@@ -102,6 +102,15 @@ int main()
     assert(!anchored_displacement_candidate(old,D{1,0,0},x,y,z,0,result));
     assert(!anchored_displacement_candidate(old,D{1e300,0,0},x,y,z,1,result));
     assert(!anchored_displacement_candidate(old,D{NAN,0,0},x,y,z,1,result));
+    const Triple high{1,2,3};
+    assert(anchored_displacement_candidate(high,D{1e-10,0,0},x,y,z,1,result));
+    assert(result == high);
+    assert(anchored_displacement_candidate(high,D{1e-10,0,0},x,y,z,1,result,true));
+    assert(result[0] == std::nextafter(1.0f,2.0f) && result[1] == 2 && result[2] == 3);
+    assert(anchored_displacement_candidate(high,D{-1e-10,0,0},x,y,z,1,result,true));
+    assert(result[0] == std::nextafter(1.0f,0.0f));
+    assert(anchored_displacement_candidate(old,D{},x,y,z,1,result,true));
+    assert(std::memcmp(old.data(),result.data(),sizeof(Triple)) == 0);
   }
   constexpr int area = 4;
   const auto selected = [](int i) { return i == 1 || i == 3; };

@@ -362,3 +362,17 @@ Explicit extra retained full positions array within nominal 64 MiB numeric
 budget. No tolerance for release acceptance, no persistent stores, no timing
 lane or default change. Limitations: a single rejected member rolls back a
 batch, rounded no-op stalls, no seam correction or exhaustive search.
+
+### AUDIT-S02f prebuild cutoff
+S02e standalone CI passed (47921465807). If a nonzero Newton displacement
+rounds to the same float bits, try one representable step on the axis with
+the largest correction/ULP ratio. No nudge of a zero residual; finite only.
+This is a directed proposal, not an exhaustive search. If the full batch
+fails, retry two disjoint halves against the last accepted complete view,
+with rollback and the same exact per-slot gate. At most three iterations and
+nine trial rebuilds; no recursive partitioning. Private pages only.
+New focused --suite stable01-rc0-probe: ordinary KEEP, protected KEEP,
+protected KEEP with S03 repair. Three groups, not full release campaign.
+Freeze further solver expansion until native MSVC compilation and this
+focused diagnostic campaign. Seam solving, actual authority and default
+promotion remain open; the next build is an evidence build, not RC0 release.
