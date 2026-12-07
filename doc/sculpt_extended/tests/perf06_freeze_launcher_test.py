@@ -78,5 +78,19 @@ class FreezeLauncher(unittest.TestCase):
         self.assertIn("consumed=0 authority=0", block)
         self.assertIn("BKE_subdiv_ccg_update_normals(reference", block)
 
+    def test_perf06_focused_isolates_candidate_flags(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("if ($Perf06FocusedOnly -and (!$ExistingExe -or $BinaryCommit -ne $Head))", source)
+        block = source.split("} elseif ($Perf06FocusedOnly) {", 1)[1].split(
+            "} elseif ($ScaleOnly)", 1)[0]
+        self.assertEqual(block.count("Invoke-Cell"), 6)
+        for token in ("--shared-raw-perf06", "--retained-assets-perf06",
+                      "--live-compare-perf06", "--protected-fixture-perf06",
+                      "--strength-direct-control"):
+            self.assertEqual(block.count("'" + token + "'"), 1)
+        self.assertIn("Invoke-Cell 'F06_BASELINE' $Focus", block)
+        self.assertIn("'--keep-implicit-zero'", block)
+        self.assertIn("'--canonical-oracle-perf06'", block)
+
 if __name__ == "__main__":
     unittest.main()

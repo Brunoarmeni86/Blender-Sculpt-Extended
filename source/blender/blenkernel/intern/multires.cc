@@ -4194,7 +4194,8 @@ static bool multires_perf06_preview_nodes(
     const SubdivCCG &ccg,
     const Perf06PositionPreview &positions,
     const Perf06PositionPreview &normals,
-    SubdivCCG &reference)
+    SubdivCCG &reference,
+    Perf06CanonicalBefore &retired_before)
 {
   if (pbvh.type() != bke::pbvh::Type::Grids || ccg.grid_area <= 0) return false;
   const auto nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -4254,13 +4255,34 @@ static bool multires_perf06_preview_nodes(
     const IndexMask face_mask = bke::pbvh::nodes_to_face_selection_grids(
         reference, nodes, node_mask, face_memory);
     if (!face_mask.is_empty()) {
-      Array<float3> before_pos(reference.positions.as_span());
-      Array<float3> before_no(reference.normals.as_span());
+      /* F08: this is the terminal consumer of the independent precommit
+       * snapshot. Its numeric arrays are exclusively owned and no longer
+       * needed for the pre/post oracle. Refill them from the disposable
+       * postcommit reference instead of allocating two additional arrays.
+       * Keep the exact full-array comparison, including excluded samples.
+       * Never use live CCG storage as scratch. */
+      if (retired_before.positions.size() != reference.positions.size() ||
+          retired_before.normals.size() != reference.normals.size() ||
+          reference.positions.size() != reference.normals.size() ||
+          reference.positions.is_empty())
+      {
+        std::printf("[PERF06_CANONICAL_PBVH_RESTITCH] result=INCONCLUSIVE reason=scratch_layout authority=0\n");
+        return false;
+      }
+      std::copy(reference.positions.begin(), reference.positions.end(),
+                retired_before.positions.begin());
+      std::copy(reference.normals.begin(), reference.normals.end(),
+                retired_before.normals.begin());
+      bke::sculpt_cold_v01::event(
+          "PERF06_RESTITCH_SCRATCH_REUSE",
+          "pos_bytes=%llu normal_bytes=%llu authority=0",
+          static_cast<unsigned long long>(retired_before.positions.size()) * sizeof(float3),
+          static_cast<unsigned long long>(retired_before.normals.size()) * sizeof(float3));
       BKE_subdiv_ccg_update_normals(reference, face_mask, nullptr, false);
       bke::multires_reconstruction_audit::Metrics pos, no;
-      for (const int64_t i : before_pos.index_range()) {
-        pos.add(before_pos[i], reference.positions[i]);
-        no.add(before_no[i], reference.normals[i]);
+      for (const int64_t i : retired_before.positions.index_range()) {
+        pos.add(retired_before.positions[i], reference.positions[i]);
+        no.add(retired_before.normals[i], reference.normals[i]);
       }
       std::printf("[PERF06_CANONICAL_PBVH_RESTITCH] result=%s faces=%lld samples=%llu "
                   "position_changed=%llu normal_changed=%llu nonfinite=%llu "
@@ -4350,7 +4372,7 @@ static void multires_perf06_canonical_seam_probe(
     const OffsetIndices<int> faces,
     const Span<int> offsets,
     SubdivCCG *reference,
-    const Perf06CanonicalBefore &before,
+    Perf06CanonicalBefore &before,
     Perf06PositionPreview &preview,
     Perf06PositionPreview &raw_cache,
     const bool shared_raw,
@@ -4705,7 +4727,9 @@ static void multires_perf06_canonical_seam_probe(
                   static_cast<unsigned long long>(simulated.samples),
                   static_cast<unsigned long long>(simulated.bit_changed),
                   static_cast<unsigned long long>(simulated.nonfinite));
-      multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference);
+      /* Terminal consumer: all precommit position, protection and normal
+       * comparisons above are complete before the snapshot is reused. */
+      multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference, before);
     }
   }
   std::printf("[PERF06_CANONICAL_RAW_CACHE] enabled=%d hits=%llu evaluator_queries=%llu "
@@ -4724,7 +4748,7 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
                                                      const SubdivCCG &ccg,
                                                      const Span<int> grids,
                                                      const bool admitted,
-                                                     const Perf06CanonicalBefore &before,
+                                                     Perf06CanonicalBefore &before,
                                                      const bke::pbvh::Tree &pbvh,
                                                      const bool live_scope,
                                                      const float4x4 &texture_matrix)

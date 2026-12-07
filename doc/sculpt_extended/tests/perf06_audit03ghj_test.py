@@ -46,6 +46,43 @@ class Audit(unittest.TestCase):
             self.assertEqual(result["detached_snapshot_transferred_bytes"], 240)
             self.assertEqual(result["unretired_at_log_end"], 0)
 
+    def test_restitch_reuses_only_retired_owned_snapshot(self):
+        src = MULTIRES.read_text()
+        block = src.split("static bool multires_perf06_preview_nodes(", 1)[1].split(
+            "struct Perf06LiveEvaluatorAudit", 1)[0]
+        self.assertIn("Perf06CanonicalBefore &retired_before", block)
+        self.assertNotIn("Array<float3> before_pos(", block)
+        self.assertNotIn("Array<float3> before_no(", block)
+        tokens = ("retired_before.positions.size() != reference.positions.size()",
+                  "std::copy(reference.positions.begin()", "std::copy(reference.normals.begin()",
+                  "BKE_subdiv_ccg_update_normals(reference",
+                  "pos.add(retired_before.positions[i], reference.positions[i])")
+        offsets = [block.index(t) for t in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertIn("no.add(retired_before.normals[i], reference.normals[i])", block)
+        self.assertIn("for (const int64_t i : retired_before.positions.index_range())", block)
+        seam = src.split("static void multires_perf06_canonical_seam_probe(", 1)[1].split(
+            "static void multires_perf06_canonical_interior_probe(", 1)[0]
+        terminal = seam.index("multires_perf06_preview_nodes(pbvh, ccg, preview, normals, *reference, before)")
+        for token in ("multires_perf06_review_preview(", "multires_perf06_review_protection(",
+                      "excluded.add(before.normals[i], reference->normals[i])"):
+            self.assertLess(seam.index(token), terminal)
+        self.assertNotIn("before.positions", seam[terminal:])
+        self.assertNotIn("before.normals", seam[terminal:])
+
+    def test_ledger_separates_reused_scratch_from_ccg_payload(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "cold.log"
+            p.write_text("event=PERF06_RESTITCH_SCRATCH_REUSE pos_bytes=120 normal_bytes=120 authority=0\n"
+                         "event=PERF06_RESTITCH_SCRATCH_REUSE pos_bytes=120 normal_bytes=120 authority=0\n")
+            row = analyze(p)
+            self.assertEqual(row["restitch_scratch_reuse_events"], 2)
+            self.assertEqual(row["restitch_scratch_reused_bytes_cumulative"], 480)
+            self.assertEqual(row["max_observed_ccg_payload_bytes"], 0)
+            p.write_text("event=PERF06_RESTITCH_SCRATCH_REUSE pos_bytes=120 normal_bytes=0 authority=0\n")
+            with self.assertRaises(ValueError):
+                analyze(p)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129

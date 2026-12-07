@@ -6,6 +6,7 @@ param(
     [string]$Python = 'python',
     [switch]$BuildOnly,
     [switch]$ConservativeOnly,
+    [switch]$Perf06FocusedOnly,
     [switch]$ScaleOnly,
     [switch]$IsolationMatrix,
     [switch]$PackedUndoMatrix,
@@ -46,13 +47,13 @@ function Confirm-Source {
     if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked local changes; preserve them' }
 }
 Confirm-Source
-if ($BuildOnly -and ($ConservativeOnly -or $ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
+if ($BuildOnly -and ($ConservativeOnly -or $Perf06FocusedOnly -or $ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
     $StrengthSmoothMatrix -or $SubdivMatrix -or $SubdivOnly -or $RemainingOnly -or $LayerRetryOnly -or
     $CanonicalReplay -or $Perf06Oracle -or $SharedRawPerf06 -or $LiveComparePerf06 -or
     $RetainedAssetsPerf06 -or $KeepImplicitZero -or $ExistingExe -or $BinaryCommit)) {
     throw 'BuildOnly is a separate fresh-build stage'
 }
-if ($ConservativeOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
+if ($ConservativeOnly -and ($Perf06FocusedOnly -or $ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
     $StrengthSmoothMatrix -or $SubdivMatrix -or $SubdivOnly -or $RemainingOnly -or $LayerRetryOnly -or
     $CanonicalReplay -or $Perf06Oracle -or $SharedRawPerf06 -or $LiveComparePerf06 -or
     $RetainedAssetsPerf06 -or $KeepImplicitZero)) {
@@ -60,6 +61,15 @@ if ($ConservativeOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatri
 }
 if ($ConservativeOnly -and (!$ExistingExe -or $BinaryCommit -ne $Head)) {
     throw 'ConservativeOnly requires the exact current source binary from BuildOnly'
+}
+if ($Perf06FocusedOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or
+    $StrengthSmoothMatrix -or $SubdivMatrix -or $SubdivOnly -or $RemainingOnly -or $LayerRetryOnly -or
+    $CanonicalReplay -or $Perf06Oracle -or $SharedRawPerf06 -or $LiveComparePerf06 -or
+    $RetainedAssetsPerf06 -or $KeepImplicitZero)) {
+    throw 'Perf06FocusedOnly selects its own isolated A/B matrix'
+}
+if ($Perf06FocusedOnly -and (!$ExistingExe -or $BinaryCommit -ne $Head)) {
+    throw 'Perf06FocusedOnly requires the exact current source binary from BuildOnly'
 }
 if ($SubdivOnly -and ($ScaleOnly -or $IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix)) { throw 'SubdivOnly cannot be combined with layer/scale campaigns' }
 if ($ScaleOnly -and ($IsolationMatrix -or $PackedUndoMatrix -or $StrengthSmoothMatrix -or $SubdivMatrix)) { throw 'Extended matrices and ScaleOnly are separate campaigns' }
@@ -78,14 +88,14 @@ if ($RemainingOnly) {
     $PackedUndoMatrix = $true
     $StrengthSmoothMatrix = $true
 }
-if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly -and !$RemainingOnly -and !$ConservativeOnly) { throw 'ExistingExe requires a reviewed existing-binary campaign' }
+if ($ExistingExe -and !$ScaleOnly -and !$SubdivOnly -and !$RemainingOnly -and !$ConservativeOnly -and !$Perf06FocusedOnly) { throw 'ExistingExe requires a reviewed existing-binary campaign' }
 if ($SubdivOnly) { $SubdivMatrix = $true }
 & $Python -B -c "import numpy; print(numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw 'Host Python with NumPy required' }
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $Campaign = Join-Path $Root "PERF03_NATIVE_$Stamp"
 New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
-$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; build_only=[bool]$BuildOnly; conservative_only=[bool]$ConservativeOnly; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; shared_raw_perf06=[bool]$SharedRawPerf06; live_compare_perf06=[bool]$LiveComparePerf06; retained_assets_perf06=[bool]$RetainedAssetsPerf06; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
+$State = [ordered]@{source_head=$Head; source=$Source; build=$Build; build_only=[bool]$BuildOnly; conservative_only=[bool]$ConservativeOnly; perf06_focused_only=[bool]$Perf06FocusedOnly; scale_only=[bool]$ScaleOnly; subdiv_only=[bool]$SubdivOnly; remaining_only=[bool]$RemainingOnly; layer_retry_only=[bool]$LayerRetryOnly; canonical_replay=[bool]$CanonicalReplay; perf06_oracle=[bool]$Perf06Oracle; shared_raw_perf06=[bool]$SharedRawPerf06; live_compare_perf06=[bool]$LiveComparePerf06; retained_assets_perf06=[bool]$RetainedAssetsPerf06; keep_implicit_zero=[bool]$KeepImplicitZero; status='started'; cells=[ordered]@{}}
 function Save-State {
     $State | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Campaign 'checkpoint.json') -Encoding UTF8
 }
@@ -110,7 +120,7 @@ function Invoke-Cell([string]$Name,[string[]]$Extra) {
 }
 Save-State
 try {
-    if ($ConservativeOnly -or $ScaleOnly -or $RemainingOnly -or ($SubdivOnly -and $ExistingExe)) {
+    if ($ConservativeOnly -or $Perf06FocusedOnly -or $ScaleOnly -or $RemainingOnly -or ($SubdivOnly -and $ExistingExe)) {
         if (!$ExistingExe -or $BinaryCommit -notmatch '^[0-9a-f]{40}$') {
             throw 'Existing binary campaign requires reviewed executable and full embedded source commit'
         }
@@ -148,6 +158,18 @@ try {
         Invoke-Cell 'DEFAULT_SINGLE_DRAW' $Default
         Invoke-Cell 'DEFAULT_THREE_DRAW' ($Default + @('--layers','3','--lifecycle'))
         Invoke-Cell 'DEFAULT_THREE_CLAY' ($Default + @('--layers','3','--brush','Clay Strips'))
+    } elseif ($Perf06FocusedOnly) {
+        # Fixed disposable fixture and isolated one-factor A/B. The direct
+        # control is deliberately independent of the normal 19-cell matrix.
+        $Focus = @('--level','4','--layers','3','--candidate-ab','--keep-ccg',
+            '--reconstruction','--layer-grid-audit','--lifecycle','--canonical-replay',
+            '--canonical-oracle-perf06','--keep-implicit-zero','--repeats','5')
+        Invoke-Cell 'F06_BASELINE' $Focus
+        Invoke-Cell 'F06_SHARED_RAW' ($Focus + @('--shared-raw-perf06'))
+        Invoke-Cell 'F06_RETAINED_ASSETS' ($Focus + @('--retained-assets-perf06'))
+        Invoke-Cell 'F06_LIVE_COMPARE' ($Focus + @('--live-compare-perf06'))
+        Invoke-Cell 'F07_PROTECTED' ($Focus + @('--protected-fixture-perf06'))
+        Invoke-Cell 'F03_DIRECT_CONTROL' ($Focus + @('--strength-direct-control'))
     } elseif ($ScaleOnly) {
         foreach ($Level in 5,6,7) {
             $Cell = 'L{0}_SCALE' -f $Level

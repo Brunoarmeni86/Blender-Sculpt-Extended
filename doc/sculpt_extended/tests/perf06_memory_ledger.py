@@ -21,6 +21,7 @@ def analyze(path):
     builds = retirements = unknown_retirements = duplicate_allocations = 0
     events = 0
     snapshot_move_events = snapshot_move_bytes = 0
+    restitch_reuse_events = restitch_reuse_bytes = 0
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         row = dict(re.findall(r"(\w+)=([^\s]+)", line))
         if "guarded_live_bytes" in row:
@@ -34,6 +35,12 @@ def analyze(path):
                 raise ValueError("Negative snapshot size")
             snapshot_move_events += 1
             snapshot_move_bytes += moved
+        if row.get("event") == "PERF06_RESTITCH_SCRATCH_REUSE":
+            pos, normals = int(row["pos_bytes"]), int(row["normal_bytes"])
+            if pos <= 0 or normals != pos:
+                raise ValueError("Invalid restitch scratch size")
+            restitch_reuse_events += 1
+            restitch_reuse_bytes += pos + normals
         if row.get("event") != "CCG_LIFECYCLE_T11":
             continue
         events += 1
@@ -69,6 +76,8 @@ def analyze(path):
                 lifecycle_events=events, max_observed_ccg_payload_bytes=peak,
                 detached_snapshot_move_events=snapshot_move_events,
                 detached_snapshot_transferred_bytes=snapshot_move_bytes,
+                restitch_scratch_reuse_events=restitch_reuse_events,
+                restitch_scratch_reused_bytes_cumulative=restitch_reuse_bytes,
                 payload_components_at_peak=peak_components,
                 max_observed_ccg_count=peak_count, unretired_at_log_end=len(active),
                 guarded_bytes_max_at_event=guarded_peak, guarded_blocks_max_at_event=guarded_blocks_peak,
