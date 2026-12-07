@@ -340,3 +340,36 @@ retention without trusting a producer label. It is immutable, detached only;
 no native regional revision, no lease, no live dense removal. Native build
 and interactive validation pending. Existing immutable multichannel master
 page store is not used as a derived normal cache.
+
+## F20-D2 consolidation — native campaign entry point
+
+No additional live authority introduced. The previously proposed regional
+revision/lease and live storage release require actual native evidence:
+producer observation and text census do not establish exhaustive write
+coverage. Avoid further unvalidated layout changes before the first native
+build. F20 adaptive/strict detached paths remain separately selectable.
+
+New run_perf06_f20_campaign.py pins clean tracked source HEAD, verifies the
+binary-reported build hash and SHA256, isolates outputs and runs four L4
+three-layer canonical A/B cells (ordinary/protected x strict/adaptive) plus
+three existing scale-study cells L5/L6/L7. All are sequential; independent
+pilot process environments discard inherited experimental flags. XPERF
+classification and producer census run only in STAGED CHECK. TIMING uses
+existing GLOBAL/STAGED route comparison with XPERF diagnostics disabled.
+Native hybrid log additionally reports classification, exact verification
+and replay duration; these are diagnostic costs, NOT stroke benchmarks.
+Campaign records exact/refused/skipped/incomplete outcomes, preserves raw
+logs and existing results, does not promote exit 2 or numeric acceptance.
+S300 Draw requires separate interactive verification and cannot be inferred
+from headless checks. No new native binary is built by the runner.
+
+From the freshly compiled checkout, example:
+
+```powershell
+$head = (git rev-parse HEAD).Trim()
+python doc/sculpt_extended/tests/run_perf06_f20_campaign.py --blender $exe --binary-commit $head --root C:\\BlenderDev\\PERF06-F20 --suite all --repeats 11
+```
+
+Set $exe to the actual new installation's blender.exe, not an earlier build.
+Run requires numpy for canonical comparisons. Keep default operational
+buffer dense until native validation, closure and read lifetime work passes.

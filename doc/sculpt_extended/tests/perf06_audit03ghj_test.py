@@ -441,6 +441,10 @@ class Audit(unittest.TestCase):
         pilot = (ROOT / "doc/sculpt_extended/tests/run_perf01_layer_pilot.py").read_text()
         self.assertIn('flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "0"', pilot)
         self.assertIn('flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"', pilot)
+        self.assertIn('args.xperf_normal_mode == "adaptive"', pilot)
+        self.assertIn("classify_ms", block)
+        self.assertIn("verify_ms", block)
+        self.assertIn("replay_ms", block)
         self.assertNotIn("ccg.normals", block)
         tail = src.split("multires_perf06_canonical_seam_probe(\n      ccg,", 1)[1].split(
             "/* T15 shadow only.", 1)[0]

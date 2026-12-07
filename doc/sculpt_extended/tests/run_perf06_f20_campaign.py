@@ -1,0 +1,204 @@
+"""Pinned same-binary F20 native evidence campaign. No production authorization."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[3]
+PILOT = Path(__file__).with_name("run_perf01_layer_pilot.py")
+FLOOR = "1e9e0ff75a5a1e613ddf5c089202a3cbbcdee02a"
+CHECK = ("--candidate-ab", "--keep-ccg", "--reconstruction",
+         "--layer-grid-audit", "--lifecycle", "--canonical-replay",
+         "--canonical-oracle-perf06")
+TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
+        "PERF06_F19_RAW_TILE", "PERF06_F19_STITCHED_INTERIOR",
+        "PERF06_F20_HYBRID", "PERF06_F20_NORMAL_PRODUCER")
+
+def matrix(suite):
+    rows = []
+    if suite in ("all", "check"):
+        for protected in (False, True):
+            for mode in ("strict", "adaptive"):
+                name = ("protected" if protected else "ordinary") + "_" + mode
+                options = CHECK + ("--level", "4", "--grid", "17", "--layers", "3",
+                                    "--xperf-normal-mode", mode, "--xperf-producer-census")
+                if protected:
+                    options += ("--protected-fixture-perf06",)
+                rows.append((name, options))
+    if suite in ("all", "scale"):
+        for level in (5, 6, 7):
+            rows.append(("scale_L" + str(level),
+                         ("--candidate-ab", "--keep-ccg", "--scale-study",
+                          "--level", str(level), "--grid", "17", "--layers", "1")))
+    return rows
+
+def parse_evidence(log):
+    result = {tag: [] for tag in TAGS}
+    for line in log.splitlines():
+        m = re.search(r"\[(PERF06_[A-Z0-9_]+)\]\s+(.*)", line)
+        if not m or m[1] not in result:
+            continue
+        row = dict(re.findall(r"(\w+)=([^\s]+)", m[2]))
+        result[m[1]].append(row)
+    return result
+
+def hybrid_state(rows, expected_mode):
+    if not rows:
+        return "NOT_EXERCISED"
+    # Exact replay is observational only; reject malformed/incomplete claims.
+    exact, refused, failed = 0, 0, 0
+    for row in rows:
+        if row.get("result") == "EXACT_PRECHECK_REPLAY":
+            try:
+                valid = (row["authority"] == "0" and row["live_stores"] == "0" and
+                         row["dense_released"] == "1" and row["digest_match"] == "1" and
+                         row["adaptive"] == str(int(expected_mode == "adaptive")) and
+                         0 < int(row["hybrid_bytes"]) < int(row["dense_bytes"]) and
+                         0 < int(row["samples"]) and
+                         0 <= int(row["explicit_samples"]) <= int(row["samples"]))
+            except (KeyError, ValueError):
+                valid = False
+            exact += int(valid)
+            failed += int(not valid)
+        elif row.get("result", "").startswith(("REFUSED_", "SKIP_")):
+            refused += 1
+        else:
+            failed += 1
+    if failed:
+        return "FAIL_OR_INCOMPLETE"
+    if not exact:
+        return "REFUSED_OR_SKIPPED"
+    return "OBSERVED_EXACT_WITH_REFUSALS" if refused else "OBSERVED_EXACT"
+
+def load(path):
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def write(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+    tmp.replace(path)
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+
+def self_test():
+    assert len(matrix("all")) == 7
+    assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
+    assert all("--reconstruction" not in o for _,o in matrix("scale"))
+    assert all("--xperf-producer-census" in o for _,o in matrix("check"))
+    log = ("[PERF06_F20_HYBRID] result=EXACT_PRECHECK_REPLAY samples=1000 "
+           "dense_bytes=12000 hybrid_bytes=5000 dense_released=1 digest_match=1 "
+           "adaptive=1 explicit_samples=20 live_stores=0 authority=0\n"
+           "[PERF06_F20_HYBRID] result=SKIP_SCOPE authority=0\n")
+    rows = parse_evidence(log)["PERF06_F20_HYBRID"]
+    assert hybrid_state(rows,"adaptive") == "OBSERVED_EXACT_WITH_REFUSALS"
+    assert hybrid_state(rows,"strict") == "FAIL_OR_INCOMPLETE"
+    assert hybrid_state([], "adaptive") == "NOT_EXERCISED"
+    assert hybrid_state(rows[1:], "adaptive") == "REFUSED_OR_SKIPPED"
+    assert hybrid_state([{"result":"EXACT_PRECHECK_REPLAY"}],"adaptive") == "FAIL_OR_INCOMPLETE"
+    print("F20 CAMPAIGN SELFTEST PASS")
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--self-test", action="store_true")
+    p.add_argument("--blender", type=Path)
+    p.add_argument("--binary-commit")
+    p.add_argument("--root", type=Path)
+    p.add_argument("--suite", choices=("all","check","scale"), default="all")
+    p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
+    p.add_argument("--timeout", type=int, default=1800)
+    args = p.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    if not args.blender or not args.root or not args.binary_commit:
+        p.error("--blender, --root, --binary-commit required")
+    exe = args.blender.resolve()
+    head = git("rev-parse","HEAD")
+    if args.binary_commit != head or not re.fullmatch(r"[a-f0-9]{40}",head):
+        p.error("exact source HEAD SHA required")
+    if git("status","--porcelain","--untracked-files=no"):
+        p.error("tracked source is dirty")
+    if subprocess.run(["git","-C",str(ROOT),"merge-base","--is-ancestor",FLOOR,head]).returncode:
+        p.error("F20 source floor not present")
+    if not exe.is_file():
+        p.error("Blender executable not found")
+    env = {k:v for k,v in os.environ.items() if not k.startswith(
+        ("BLENDER_","BSE_","T153","T13_","T15_","T12_","T09_","AUDIT17_"))}
+    version = subprocess.check_output([str(exe),"--version"],env=env,text=True,
+                                      errors="replace",timeout=60)
+    match = re.search(r"build hash:\s*([0-9a-f]{7,40})\b",version,re.I)
+    if not match or not head.startswith(match[1].lower()):
+        p.error("Blender --version build hash does not match source HEAD")
+    binary_sha = digest(exe)
+    out = args.root.resolve()/time.strftime("PERF06_F20_NATIVE_%Y%m%d_%H%M%S")
+    out.mkdir(parents=True,exist_ok=False)
+    report = {"source_head":head,"binary_sha256":binary_sha,"blender":str(exe),
+              "version":version,"suite":args.suite,"production_authority":False,"cells":[]}
+    write(out/"campaign.json",report)
+    for name,options in matrix(args.suite):
+        cell = out/name
+        cell.mkdir()
+        cmd = [sys.executable,str(PILOT),"--blender",str(exe),"--binary-commit",head,
+               "--root",str(cell),"--repeats",str(args.repeats),"--timeout",str(args.timeout),
+               *options]
+        print("F20 CELL",name,flush=True)
+        started = time.monotonic()
+        with (cell/"runner.log").open("w",encoding="utf-8") as log:
+            code = subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT).returncode
+        outputs = sorted(cell.glob("PERF01_LAYER_*"))
+        row = {"cell":name,"exit":code,"elapsed_s":time.monotonic()-started,
+               "command":cmd,"output_count":len(outputs)}
+        if len(outputs)==1:
+            run = outputs[0]
+            row["output"] = str(run)
+            identity = load(run/"identity.json") or {}
+            row["identity_matches"] = (identity.get("source_head")==head and
+                                       identity.get("binary_sha256")==binary_sha)
+            results = load(run/"results.json")
+            row["results_available"] = results is not None
+            if name.startswith(("ordinary_","protected_")):
+                reconstruction = load(run/"reconstruction.json") or {}
+                canonical = load(run/"canonical_oracle_perf06.json") or {}
+                row.update(hard_invariants=reconstruction.get("hard_invariants"),
+                           numeric_acceptance=reconstruction.get("numeric_acceptance"),
+                           canonical_result=canonical.get("result"))
+                path = run/"STAGED_CHECK"/"stdout.log"
+                evidence = parse_evidence(path.read_text(encoding="utf-8",errors="replace")
+                                          if path.is_file() else "")
+                row["hybrid_state"] = hybrid_state(evidence["PERF06_F20_HYBRID"],
+                                                   name.rsplit("_",1)[1])
+                write(cell/"xperf_evidence.json",evidence)
+            # Existing pilot owns timing extraction and integrity semantics.
+            # Do not label exit 2 or absent evidence PASS.
+            row["status"] = ("COMPLETE_REVIEW_REQUIRED" if code==0 and row["identity_matches"]
+                             and row["results_available"] else "FAIL_OR_REVIEW_REQUIRED")
+        else:
+            row["status"] = "INCOMPLETE"
+        report["cells"].append(row)
+        write(out/"campaign.json",report)
+        # Fail closed if executable or tracked source changed mid-campaign.
+        if digest(exe)!=binary_sha or git("rev-parse","HEAD")!=head or git(
+                "status","--porcelain","--untracked-files=no"):
+            report["aborted"]="binary or source changed"
+            write(out/"campaign.json",report)
+            return 2
+    print("F20 REPORT:",out,flush=True)
+    return 0 if all(c["status"]=="COMPLETE_REVIEW_REQUIRED" for c in report["cells"]) else 2
+
+if __name__ == "__main__":
+    raise SystemExit(main())

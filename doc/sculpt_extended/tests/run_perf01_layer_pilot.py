@@ -618,6 +618,10 @@ def main():
                    help="PERF05-A: two independent opens of the same published fixture; strict residual localization")
     p.add_argument("--canonical-oracle-perf06", action="store_true",
                    help="Require independent interior/seam reference for every staged commit")
+    p.add_argument("--xperf-normal-mode", choices=("strict", "adaptive"), default="adaptive",
+                   help="Detached F20 comparison in STAGED CHECK only; no timing override")
+    p.add_argument("--xperf-producer-census", action="store_true",
+                   help="Observe native normal producers in STAGED CHECK only")
     p.add_argument("--keep-implicit-zero", action="store_true",
                    help="Opt-in C02 on global/fallback CHECK and TIMING; separate A/B")
     p.add_argument("--shared-raw-perf06", action="store_true",
@@ -647,6 +651,8 @@ def main():
         p.error("Live evaluator comparison requires PERF06 canonical oracle")
     if args.shared_raw_perf06 and not args.canonical_oracle_perf06:
         p.error("Shared raw cache requires PERF06 canonical oracle")
+    if args.xperf_producer_census and not args.canonical_oracle_perf06:
+        p.error("XPERF producer census requires canonical oracle")
     if args.canonical_oracle_perf06 and not (args.canonical_replay and args.candidate_ab):
         p.error("PERF06 oracle requires canonical replay and staged candidate A/B")
     if args.keep_implicit_zero and not (args.reconstruction and args.candidate_ab and args.layer_grid_audit):
@@ -790,6 +796,8 @@ def main():
                     live_compare_perf06=args.live_compare_perf06,
                     retained_assets_perf06=args.retained_assets_perf06,
                     keep_implicit_zero=args.keep_implicit_zero,
+                    xperf_normal_mode=args.xperf_normal_mode,
+                    xperf_producer_census=args.xperf_producer_census,
                     protected_fixture_perf06=args.protected_fixture_perf06,
                     regional_native_derivatives_perf06=args.regional_native_derivatives_perf06,
                     regional_tiled_perf06=args.regional_tiled_perf06,
@@ -902,9 +910,15 @@ def main():
                          BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1")
         flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "0"
         flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "0"
+        flags["BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS"] = "0"
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"
-            flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"
+            if args.xperf_normal_mode == "adaptive":
+                flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"
+            if args.xperf_producer_census:
+                flags.update(BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS="1",
+                             BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",
+                             BLENDER_MULTIRES_LIFETIME_PROBE_T1539="1")
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_CANONICAL_FULL_ORACLE_PERF06"] = "1"
             flags["BLENDER_MULTIRES_LAYER_LOCAL_SEAM_PERF06"] = "1"

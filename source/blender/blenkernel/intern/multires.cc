@@ -5108,9 +5108,11 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   };
   const char *adaptive_env=BLI_getenv("BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS");
   const bool adaptive=adaptive_env && std::strcmp(adaptive_env,"1")==0;
+  const double classify_start = BLI_time_now_seconds();
   const bool bound=adaptive ?
       view.bind_adaptive<Position>(snapshot,uint64_t(grids),side,17,budget,dense,quad,combine) :
       view.bind(snapshot,uint64_t(grids),side,17,budget,dense);
+  const double classify_ms = (BLI_time_now_seconds() - classify_start) * 1000.0;
   if (!bound) {
     std::printf("[PERF06_F20_HYBRID] result=SKIP_BUDGET_OR_ALLOCATION adaptive=%d authority=0\n",
                 int(adaptive));
@@ -5124,6 +5126,7 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   uint64_t first_hash = UINT64_C(14695981039346656037);
   Metrics exact;
   HybridReadStats initial;
+  const double verify_start = BLI_time_now_seconds();
   for (int g = 0; g < grids; ++g) {
     if (!view.read_grid<Position>(snapshot, uint64_t(g), quad, combine,
           [&](int x, int y, const NormalBits &bits) {
@@ -5152,7 +5155,9 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   /* Terminal-only: reference is disposable and no subsequent consumer
    * expects this array. Free its actual allocation, not a second copy.
    * Positions stay immutable. Never perform this on the live CCG. */
+  const double verify_ms = (BLI_time_now_seconds() - verify_start) * 1000.0;
   reference.normals = Array<float3>();
+  const double replay_start = BLI_time_now_seconds();
   HybridReadStats repeat;
   uint64_t repeat_hash = UINT64_C(14695981039346656037);
   bool ok = reference.normals.is_empty();
@@ -5165,6 +5170,7 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
   std::printf("[PERF06_F20_HYBRID] result=%s samples=%llu dense_bytes=%llu "
               "hybrid_bytes=%llu dense_released=%d repeat_hits=%llu repeat_misses=%llu "
               "digest_match=%d adaptive=%d explicit_samples=%llu explicit_tiles=%llu "
+              "classify_ms=%.6f verify_ms=%.6f replay_ms=%.6f "
               "live_stores=0 authority=0\n",
               complete ? "EXACT_PRECHECK_REPLAY" : "INCOMPLETE_REPLAY",
               static_cast<unsigned long long>(samples),
@@ -5175,7 +5181,8 @@ static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference)
               static_cast<unsigned long long>(repeat.misses),
               int(first_hash == repeat_hash), int(adaptive),
               static_cast<unsigned long long>(repeat.explicit_samples),
-              static_cast<unsigned long long>(repeat.explicit_tiles));
+              static_cast<unsigned long long>(repeat.explicit_tiles),
+              classify_ms, verify_ms, (BLI_time_now_seconds() - replay_start) * 1000.0);
   std::fflush(stdout);
 }
 
