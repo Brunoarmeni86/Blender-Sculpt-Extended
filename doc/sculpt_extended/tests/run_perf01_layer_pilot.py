@@ -227,21 +227,39 @@ def layer_grid_compare(before, after):
 
 def canonical_oracle_evidence(log, repeat):
     """Only explicit commit windows; never grant authority for missing evidence."""
+    def record(interval, tag):
+        # Match complete records, including malformed duplicates. Never let a
+        # later duplicate field silently overwrite an earlier observation.
+        found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
+                           r"\][ \t]*([^\r\n]*)\r?$", interval)
+        if len(found) != 1:
+            return None
+        fields = {}
+        for token in found[0].split():
+            match = re.fullmatch(r"(\w+)=([^\s=]+)", token)
+            if match is None or match[1] in fields:
+                return None
+            fields[match[1]] = match[2]
+        return fields if fields.get("authority") == "0" else None
+
+    # A nested, duplicated, reordered or extra commit window cannot be
+    # attributed unambiguously to a particular native publication.
+    markers = re.findall(r"(?m)^PERF01_COMMIT_(BEGIN|END)[ \t]+([0-9]+)[ \t]*\r?$", log)
+    expected = [(kind, str(i)) for i in range(repeat) for kind in ("BEGIN", "END")]
+    ordered_windows = markers == expected
     rows = []
     kinds = ("INTERIOR", "SEAM", "COVERAGE")
     for i in range(repeat):
         begins = list(re.finditer(r"(?m)^PERF01_COMMIT_BEGIN " + str(i) + r"[ \t]*\r?$", log))
         ends = list(re.finditer(r"(?m)^PERF01_COMMIT_END " + str(i) + r"[ \t]*\r?$", log))
         row = dict(index=i, result="INCOMPLETE")
-        if len(begins) == len(ends) == 1 and begins[0].end() < ends[0].start():
+        if ordered_windows and len(begins) == len(ends) == 1 and begins[0].end() < ends[0].start():
             interval = log[begins[0].end():ends[0].start()]
             details = {}
             for kind in kinds:
-                matches = re.findall(r"(?m)^\[PERF06_CANONICAL_" + kind +
-                                     r"_ORACLE\] ([^\r\n]+)$", interval)
-                if len(matches) != 1:
+                fields = record(interval, kind + "_ORACLE")
+                if fields is None:
                     continue
-                fields = dict(re.findall(r"(\w+)=([^\s]+)", matches[0]))
                 try:
                     detail = dict(result=fields["result"], samples=int(fields["samples"]),
                                   bit_changed=int(fields["bit_changed"]),
@@ -252,11 +270,14 @@ def canonical_oracle_evidence(log, repeat):
                 except (KeyError, ValueError):
                     continue
             row["probes"] = details
-            closure = re.findall(r"(?m)^\[PERF06_CANONICAL_CLOSURE_ORACLE\] result=(\S+) local=(\d+) global=(\d+) authority=0\r?$", interval)
-            closure_exact = (len(closure) == 1 and closure[0][0] == "EXACT" and
-                             int(closure[0][1]) == int(closure[0][2]) > 0)
+            closure = record(interval, "CLOSURE_ORACLE")
+            try:
+                closure_exact = (closure is not None and closure["result"] == "EXACT" and
+                                 int(closure["local"]) == int(closure["global"]) > 0)
+            except (KeyError, ValueError):
+                closure_exact = False
             row["closure_exact"] = closure_exact
-            preview = re.findall(r"(?m)^\[PERF06_CANONICAL_PREVIEW\] ([^\r\n]+)$", interval)
+            preview = record(interval, "PREVIEW")
             row["preview"] = None
             row["position_preview_exact"] = False
             # B02 evidence is a separate gate; no implicit grant of publication.
@@ -264,10 +285,7 @@ def canonical_oracle_evidence(log, repeat):
                         "PBVH_RESTITCH", "PROTECTION", "LIVE_BINDING",
                         "QUEUE_PLAN", "BOUNDS_PREVIEW", "RAW_CACHE", "LIVE_EVALUATOR",
                         "RETAINED_ASSETS"):
-                found = re.findall(r"(?m)^\[PERF06_CANONICAL_" + tag +
-                                   r"\] ([^\r\n]+)$", interval)
-                row[tag.lower()] = (dict(re.findall(r"(\w+)=([^\s]+)", found[0]))
-                                    if len(found) == 1 else None)
+                row[tag.lower()] = record(interval, tag)
             def exact_fields(tag, positive, zero):
                 data = row.get(tag)
                 try:
@@ -326,8 +344,8 @@ def canonical_oracle_evidence(log, repeat):
                         "nonfinite", "invalid_masks")))
             except (KeyError, ValueError):
                 row["protection_exercised_exact"] = False
-            if len(preview) == 1:
-                fields = dict(re.findall(r"(\w+)=([^\s]+)", preview[0]))
+            if preview is not None:
+                fields = preview
                 try:
                     row["preview"] = dict(result=fields["result"], **{
                         k: int(fields[k]) for k in ("targets", "samples", "bit_changed",
@@ -341,7 +359,8 @@ def canonical_oracle_evidence(log, repeat):
             if len(details) == len(kinds) and closure_exact:
                 exact = all(v["result"] == "EXACT" and v["samples"] > 0 and
                             v["bit_changed"] == v["nonfinite"] == 0 for v in details.values())
-                exact = exact and details["COVERAGE"]["changed_inside"] > 0
+                coverage = details["COVERAGE"]
+                exact = exact and 0 < coverage["changed_inside"] <= coverage["samples"]
                 row["result"] = "EXACT" if exact else "MISMATCH_OR_INCOMPLETE"
             if "[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE" in interval:
                 row["result"] = "INCOMPLETE"

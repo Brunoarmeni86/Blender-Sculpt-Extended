@@ -172,6 +172,42 @@ class PilotTests(unittest.TestCase):
             self.assertNotEqual(canonical_oracle_evidence(invalid, 3)["result"], "EXACT")
 
 
+    def test_canonical_records_reject_ambiguous_evidence(self):
+        from run_perf01_layer_pilot import canonical_oracle_evidence
+        body = (
+            "[PERF06_CANONICAL_INTERIOR_ORACLE] result=EXACT samples=9 bit_changed=0 nonfinite=0 authority=0\n"
+            "[PERF06_CANONICAL_SEAM_ORACLE] result=EXACT samples=16 bit_changed=0 nonfinite=0 authority=0\n"
+            "[PERF06_CANONICAL_COVERAGE_ORACLE] result=EXACT samples=100 bit_changed=0 nonfinite=0 changed_inside=7 authority=0\n"
+            "[PERF06_CANONICAL_CLOSURE_ORACLE] result=EXACT local=16 global=16 authority=0\n"
+            "[PERF06_CANONICAL_RETAINED_ASSETS] result=REUSED reason=asset_identity prepare_ms=0.1 authority=0\n")
+        def window(i, payload=body):
+            return "PERF01_COMMIT_BEGIN %d\n%sPERF01_COMMIT_END %d\n" % (i, payload, i)
+        for log in (window(0), window(0).replace("\n", "\r\n")):
+            report = canonical_oracle_evidence(log, 1)
+            self.assertEqual(report["result"], "EXACT")
+            self.assertTrue(report["retained_assets_observed"])
+        for bad in (
+                body.replace("samples=9", "samples=0 samples=9"),
+                body.replace("authority=0", "authority=1", 1),
+                body.replace("authority=0", "", 1),
+                body.replace("changed_inside=7", "changed_inside=101"),
+                body.replace("local=16", "local=bad"),
+                body + "[PERF06_CANONICAL_CLOSURE_ORACLE] malformed\n",
+                body + "[PERF06_CANONICAL_INTERIOR_ORACLE]\n"):
+            self.assertNotEqual(canonical_oracle_evidence(window(0, bad), 1)["result"], "EXACT")
+        nested = "PERF01_COMMIT_BEGIN 0\nPERF01_COMMIT_BEGIN 1\n" + body + "PERF01_COMMIT_END 1\nPERF01_COMMIT_END 0\n"
+        for log in (nested, window(1) + window(0), window(0) + window(1) + window(2)):
+            self.assertNotEqual(canonical_oracle_evidence(log, 2)["result"], "EXACT")
+        for bad in (
+                body.replace("reason=asset_identity", "reason=wrong reason=asset_identity"),
+                body.replace("prepare_ms=0.1 authority=0", "prepare_ms=0.1 authority=1"),
+                body + "[PERF06_CANONICAL_RETAINED_ASSETS]\n"):
+            report = canonical_oracle_evidence(window(0, bad), 1)
+            self.assertEqual(report["result"], "EXACT")
+            self.assertFalse(report["retained_assets_observed"])
+            self.assertFalse(report["production_authority"])
+
+
     def test_perf06_audit02_independent_gates(self):
         from run_perf01_layer_pilot import canonical_oracle_evidence
         log = """PERF01_COMMIT_BEGIN 0
