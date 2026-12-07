@@ -211,3 +211,14 @@ jobs:
           name: PERF06_NORMAL_ACCESS_INVENTORY
           path: /tmp/perf06-normal-access-inventory.json
           if-no-files-found: warn
+
+      - name: STABLE01 flag inventory and reviewed anchors
+        run: |
+          python doc/sculpt_extended/tests/stable01_flag_inventory.py --self-test
+          python doc/sculpt_extended/tests/stable01_flag_inventory.py --out /tmp/STABLE01_FLAGS.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: STABLE01_FLAGS
+          path: /tmp/STABLE01_FLAGS.json
+          if-no-files-found: warn

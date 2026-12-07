@@ -90,3 +90,22 @@ evidence but never numerical acceptance. No native solver or defaults changed.
 STABLE01 uses the existing T1539 sparse prewrite shadow checks workflow;
 only the push branch selector is extended. Passing standalone CI is a
 prebuild gate, not a native release certificate.
+
+### A3 flag/default audit
+The local commit toggle defaults on but AUDIT04 layer routing supplies false
+for native authorization. STAGED A/B sets both legacy control and staged
+publication; ordinary execution does not gain that benchmark route by
+default. KEEP_CCG and DEFER_SYNC default on but depend on certified
+publication and eligibility. Compact staging and exact journals are guarded
+defaults, not independent authority. C02, frame cache, automatic batching,
+normal scratch rows/grain remain opt-in. F22 observation controls are
+diagnostic only. Do not set test-control or fault flags in release defaults.
+The existing F22 matrix remains opt-in evidence, not a default-route
+performance test. Next add a separate clean-environment native control
+before any promotion.
+stable01_flag_inventory.py records literal environment readers from all
+source/blender C/C++ files, source SHA, and 29 manually reviewed baseline
+controls; unreviewed names explicitly unknown. This is a lexical census,
+not macro/alias analysis or runtime reachability, and anchor presence does
+not prove unchanged policy. CI exports STABLE01_FLAGS and checks reviewed
+anchors; no defaults changed in A3.
