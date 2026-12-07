@@ -212,3 +212,27 @@ non-reconstructible fixtures refuse safely. Native runtime unverified.
 Standalone ASan/UBSan test actually frees its dense allocation and compares
 subsequent reads to an independent procedural oracle, including collision,
 cache reuse, budget, scope and retirement. No S300 native memory claim.
+
+## F20-A2/B1a — Draw-owned immutable candidate reuse
+
+F20-A1 standalone CI 47861678715 passed. New opt-in
+BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY=1 connects HybridNormalView to both
+actual smooth Draw upload paths, with eight bounded candidate slots owned by
+DrawCacheImpl and shared across calls. Each candidate owns an immutable
+position snapshot plus packed band and bounded 17-tile cache. Reuse requires
+complete current position bit equality, then EVERY emitted normal must match
+current dense finite bits before the scratch is accepted. A changed band or
+interior mismatch retires the candidate and falls back. No pointer identity,
+no native revision inference, no borrowed span retained across draw calls.
+Conservative full candidate clearing on position/topology tags when enabled;
+full comparison remains the actual admission gate even if tags are missing.
+Mutex serializes candidate access, not native CCG access. Existing Draw read
+interval is required. Max eight grids per upload call and 65536 samples per
+grid. Prior F19 provider remains separately selectable; default dense intact.
+
+This is cross-call cache lifetime integration, not native cross-stroke reuse
+or a memory/performance optimization: immutable position copies and verification
+are extra overhead. Standalone test covers actual tile cache hit, changed
+positions, changed normal band and interior, nonfinite refusal and reset.
+Native interactive Draw and real producer revisions still pending. No live
+dense release, no change to Undo/Cloth/Anchor or master. No native build.

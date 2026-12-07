@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_xperf_normal_hybrid.hh"
+#include "BKE_multires_xperf_normal_snapshot.hh"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -70,5 +71,30 @@ int main()
   assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
   assert(one.read_grid<V>(scope,0,quad,combine,emit,reuse));
   assert(reuse.hits==1 && reuse.misses==1);
+  {
+    constexpr int s = 17;
+    std::vector<V> positions(s*s,V{1,2,3}), current(s*s,V{1,2,3}), out(s*s);
+    VerifiedHybridSnapshot<V> snapshot;
+    HybridReadStats stats;
+    bool reused = false;
+    const auto read = [&]() {
+      return snapshot.read(s,[&](int i){return positions[i];},
+        [&](int i){return current[i];},
+        [](const V *p,int n,int x,int y){return p[y*n+x];},
+        combine,[&](int i,const V &v){out[i]=v;},stats,reused);
+    };
+    assert(read() && !reused && stats.misses==1);
+    assert(read() && reused && stats.hits==1 && out==current);
+    positions[0][0]=2;
+    assert(read() && !reused && stats.misses==1);
+    current[0][0]=-0.0f;
+    assert(!read() && reused && snapshot.bytes()==0);
+    assert(read() && !reused && out==current);
+    current[2*s+2][0]=9;
+    assert(!read() && snapshot.bytes()==0);
+    current[2*s+2][0]=1;
+    positions[0][0]=std::numeric_limits<float>::quiet_NaN();
+    assert(!read() && snapshot.bytes()==0);
+  }
   std::cout << "PASS detached dense release, independent exact replay, cache hit, scope, budget, retirement\n";
 }

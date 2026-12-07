@@ -45,6 +45,8 @@
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_xperf_normal_provider.hh"
+#include "BKE_multires_xperf_normal_snapshot.hh"
+#include <mutex>
 #include "BLI_math_vector.h"
 #include <new>
 
@@ -123,6 +125,19 @@ static bool multires_geometry_buffer_v01_enabled()
   return enabled;
 }
 
+/* Untrusted immutable candidates shared by both normal upload paths.
+ * Their exact validation, not grid index or dirty tags, is the admission
+ * gate. Mutex protects only these owned snapshots; no native read lease. */
+struct XperfDrawNormalSnapshots {
+  std::mutex mutex;
+  std::array<bke::xperf::VerifiedHybridSnapshot<float3>, 8> slots;
+  void clear()
+  {
+    std::lock_guard lock(mutex);
+    for (auto &slot : slots) slot.reset();
+  }
+};
+
 class DrawCacheImpl : public DrawCache {
   struct AttributeData {
     /** A vertex buffer for each BVH node. If null, the draw data for the node must be created. */
@@ -150,6 +165,7 @@ class DrawCacheImpl : public DrawCache {
   };
 
   AttributeData grid_geometry_v01_;
+  XperfDrawNormalSnapshots xperf_normal_snapshots_;
   Span<gpu::VertBufPtr> ensure_grid_geometry_v01(const Object &object,
                                                 const OrigMeshData &orig_mesh_data,
                                                 const IndexMask &node_mask);
@@ -295,6 +311,10 @@ void DrawCacheImpl::AttributeData::tag_dirty(const IndexMask &node_mask)
 void DrawCacheImpl::tag_positions_changed(const IndexMask &node_mask)
 {
   this->tag_compact_mesh_positions(node_mask);
+  /* Conservative until native producer coverage exists. No reliance on
+   * tags for safety: every reused candidate is checked in full anyway. */
+  const char *hybrid_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
+  if (hybrid_env && std::strcmp(hybrid_env, "1") == 0) xperf_normal_snapshots_.clear();
   if (multires_geometry_buffer_v01_enabled()) {
     grid_geometry_v01_.tag_dirty(node_mask);
   }
@@ -316,6 +336,8 @@ void DrawCacheImpl::tag_visibility_changed(const IndexMask &node_mask)
 void DrawCacheImpl::tag_topology_changed(const IndexMask &node_mask)
 {
   this->tag_compact_mesh_layout(node_mask);
+  const char *hybrid_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
+  if (hybrid_env && std::strcmp(hybrid_env, "1") == 0) xperf_normal_snapshots_.clear();
   /** Currently the only times where topology changes are for BMesh dynamic topology, where tagging
    * a visibility update deletes all the GPU data anyway. */
   this->tag_visibility_changed(node_mask);
@@ -539,7 +561,9 @@ static GPUVertFormat attribute_format(const OrigMeshData &orig_mesh_data,
 static int xperf_normal_draw_quota()
 {
   const char *env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY");
-  return env && std::strcmp(env, "1") == 0 ? 8 : 0;
+  const char *hybrid = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
+  return (env && std::strcmp(env, "1") == 0) ||
+         (hybrid && std::strcmp(hybrid, "1") == 0) ? 8 : 0;
 }
 
 static Span<float3> xperf_normal_grid_for_draw(
@@ -547,7 +571,8 @@ static Span<float3> xperf_normal_grid_for_draw(
     const int grid,
     const Span<float3> positions,
     std::unique_ptr<float3[]> &scratch,
-    std::atomic<int> &quota)
+    std::atomic<int> &quota,
+    XperfDrawNormalSnapshots &snapshots)
 {
   const Span<float3> dense = ccg.normal_grid_for_read(grid);
   const int side = ccg.grid_size;
@@ -582,6 +607,32 @@ static Span<float3> xperf_normal_grid_for_draw(
     mul_v3_fl(n, 0.25f);
     return n;
   };
+  const char *hybrid = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
+  if (hybrid && std::strcmp(hybrid, "1") == 0) {
+    std::lock_guard lock(snapshots.mutex);
+    auto &candidate = snapshots.slots[size_t(grid) % snapshots.slots.size()];
+    bke::xperf::HybridReadStats stats;
+    bool reused = false;
+    const bool exact = candidate.read(side,
+        [&](int i) { return positions[i]; }, [&](int i) { return dense[i]; },
+        [](const float3 *p, int s, int x, int y) {
+          float3 n;
+          normal_quad_v3(n,p[(y+1)*s+x],p[(y+1)*s+x+1],p[y*s+x+1],p[y*s+x]);
+          return n;
+        }, combine, [&](int i, const float3 &v) { scratch[i] = v; }, stats, reused);
+    std::printf("[PERF06_F20_DRAW_HYBRID] result=%s grid=%d reused=%d hits=%llu "
+                "misses=%llu samples=%llu bytes=%llu authority=0\n",
+                exact ? "EXACT_ALTERNATE" : "FALLBACK", grid, int(reused),
+                static_cast<unsigned long long>(stats.hits),
+                static_cast<unsigned long long>(stats.misses),
+                static_cast<unsigned long long>(stats.band + stats.interior),
+                static_cast<unsigned long long>(candidate.bytes()));
+    if (!exact) {
+      scratch.reset();
+      return dense;
+    }
+    return Span<float3>(scratch.get(), ccg.grid_area);
+  }
   bke::xperf::NormalProviderEvidence evidence;
   const bool exact = bke::xperf::verified_normal_grid<float3>(
       side, [&](int x, int y) { return dense[index(x, y)]; }, quad, combine,
@@ -667,7 +718,8 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_grid_geometry_v01(
                            sharp_faces[ccg.grid_to_face_map[grid]];
         std::unique_ptr<float3[]> normal_scratch;
         const Span<float3> normals = sharp ? Span<float3>{} :
-            xperf_normal_grid_for_draw(ccg, grid, positions, normal_scratch, normal_quota);
+            xperf_normal_grid_for_draw(
+                ccg, grid, positions, normal_scratch, normal_quota, xperf_normal_snapshots_);
         if (flat_layout[i]) {
           for (int y = 0; y < key.grid_size - 1; y++) {
             for (int x = 0; x < key.grid_size - 1; x++) {
@@ -1263,7 +1315,8 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
                                             const OrigMeshData &orig_mesh_data,
                                             const BitSpan use_flat_layout,
                                             const IndexMask &node_mask,
-                                            const MutableSpan<gpu::VertBufPtr> vbos)
+                                            const MutableSpan<gpu::VertBufPtr> vbos,
+                                            XperfDrawNormalSnapshots &snapshots)
 {
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -1300,7 +1353,7 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
             else {
               std::unique_ptr<float3[]> normal_scratch;
               const Span<float3> grid_normals = xperf_normal_grid_for_draw(
-                  subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota);
+                  subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota, snapshots);
               for (int y = 0; y < grid_size_1; y++) {
                 for (int x = 0; x < grid_size_1; x++) {
                   /* Quad duplication is a storage layout, not a flat-shading request. */
@@ -1323,7 +1376,7 @@ BLI_NOINLINE static void fill_normals_grids(const Object &object,
             std::unique_ptr<float3[]> normal_scratch;
             const Span<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grid));
             for (const float3 &normal : xperf_normal_grid_for_draw(
-                     subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota)) {
+                     subdiv_ccg, grid, grid_positions, normal_scratch, normal_quota, snapshots)) {
               *data = normal_float_to_short(normal);
               data++;
             }
@@ -2741,7 +2794,8 @@ Span<gpu::VertBufPtr> DrawCacheImpl::ensure_attribute_data(const Object &object,
             fill_positions_grids(object, use_flat_layout_, mask, vbos);
             break;
           case CustomRequest::Normal:
-            fill_normals_grids(object, orig_mesh_data, use_flat_layout_, mask, vbos);
+            fill_normals_grids(object, orig_mesh_data, use_flat_layout_, mask, vbos,
+                               xperf_normal_snapshots_);
             break;
           case CustomRequest::Mask:
             fill_masks_grids(object, use_flat_layout_, mask, vbos);
