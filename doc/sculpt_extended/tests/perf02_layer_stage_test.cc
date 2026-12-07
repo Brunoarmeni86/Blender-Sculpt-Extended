@@ -14,6 +14,33 @@ using Triple = std::array<float, 3>;
 
 int main()
 {
+  {
+    using blender::bke::multires_layers::implicit_zero_sample_equivalent;
+    const Triple zero{0.0f,0.0f,0.0f};
+    const Triple finite{1.0f,-2.0f,0.0f};
+    assert(implicit_zero_sample_equivalent(zero,finite,finite));
+    const auto add_zero = [&](Triple prefix, float strength) {
+      for (int axis=0;axis<3;++axis) prefix[axis] += zero[axis] * strength;
+      return prefix;
+    };
+    const Triple negative_zero{-0.0f,1.0f,2.0f};
+    assert(!implicit_zero_sample_equivalent(zero,negative_zero,add_zero(negative_zero,1.0f)));
+    assert(implicit_zero_sample_equivalent(zero,negative_zero,add_zero(negative_zero,-1.0f)));
+    assert(!implicit_zero_sample_equivalent(Triple{-0.0f,0,0},finite,finite));
+    assert(!implicit_zero_sample_equivalent(
+        Triple{std::numeric_limits<float>::denorm_min(),0,0},finite,finite));
+    const Triple nonfinite{std::numeric_limits<float>::infinity(),0,0};
+    assert(!implicit_zero_sample_equivalent(zero,nonfinite,nonfinite));
+    const Triple nan{std::numeric_limits<float>::quiet_NaN(),0,0};
+    assert(!implicit_zero_sample_equivalent(zero,finite,nan));
+    /* One incompatible sample prevents omission of the entire grid.
+     * Earlier safe samples cannot authorize dropping later nonzero data. */
+    bool keep_null = true;
+    for (const Triple &d : {zero,zero,Triple{0,0,1.0f},zero}) {
+      keep_null = keep_null && implicit_zero_sample_equivalent(d,finite,finite);
+    }
+    assert(!keep_null);
+  }
   constexpr int area = 4;
   const auto selected = [](int i) { return i == 1 || i == 3; };
   const auto all = [](int) { return true; };

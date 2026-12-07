@@ -8189,14 +8189,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
               }
               float3 added = prefix;
               added += delta * layer->strength;
-              for (int axis = 0; axis < 3; ++axis) {
-                if (!std::isfinite(prefix[axis]) ||
-                    std::memcmp(&prefix[axis], &added[axis], sizeof(float)) != 0)
-                {
-                  implicit_zero = false;
-                  break;
-                }
-              }
+              implicit_zero = bke::multires_layers::implicit_zero_sample_equivalent(
+                  delta, prefix, added);
             }
           }
         }

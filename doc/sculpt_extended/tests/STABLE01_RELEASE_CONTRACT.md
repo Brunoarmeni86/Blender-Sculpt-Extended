@@ -143,3 +143,12 @@ initial and per-stroke visible/channel hashes before reporting paired ratios.
 Layer payload hashes can differ under C02 and are not silently accepted as
 persistent equivalence. Numeric acceptance remains separate. No runtime
 changes or promotion before native evidence. Review tool runs without bpy.
+
+### B1a shared C02 sample equivalence predicate
+Factor the existing finite-prefix/bitwise comparison into the existing
+layer-stage header and exercise it using the same native C02 call site.
+Retain the cheap early nonzero/signed-zero rejection and actual native
+vector arithmetic. Test positive/negative strength with signed zeros,
+subnormal nonzero payload, nonfinite prefix/output and late incompatible
+sample. No default promotion, no compaction of allocated grids, no change
+of descriptor or publication policy. Native A5 binary remains frozen.
