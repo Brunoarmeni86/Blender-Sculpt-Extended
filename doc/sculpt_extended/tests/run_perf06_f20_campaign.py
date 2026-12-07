@@ -104,7 +104,7 @@ def refresh_sequence(events, protected, expected=None):
 def parse_evidence(log):
     result = {tag: [] for tag in TAGS}
     for line in log.splitlines():
-        m = re.search(r"\[(PERF06_[A-Z0-9_]+)\]\s+(.*)", line)
+        m = re.search(r"\[((?:PERF06|STABLE01)_[A-Z0-9_]+)\]\s+(.*)", line)
         if not m or m[1] not in result:
             continue
         row = dict(re.findall(r"(\w+)=([^\s]+)", m[2]))
@@ -251,6 +251,7 @@ def self_test():
     assert "BLENDER_LAYER_RESP_TRACE" not in stable_profile_flags(inherited, "default", "TIMING", True)
     for profile in ("legacy", "default", "optimized"):
         assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
+    assert parse_evidence("[STABLE01_S02_PREPUBLICATION] result=MISMATCH master_stores=0 authority=0")["STABLE01_S02_PREPUBLICATION"] == [dict(result="MISMATCH", master_stores="0", authority="0")]
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
     assert not f22_observation(parse_evidence("[PERF06_F22_FORWARD] result=EXACT authority=0"), {}, False)["complete"]
     # Complete evidence can contain numeric mismatches and safe fallbacks.
