@@ -136,4 +136,89 @@ template<class Value> class VerifiedBorrowedNormalGrid {
   }
 };
 
+/* F22-I1: bounded observational history owned by one CCG instance. Reuses
+ * the verified borrowed provider; never returns normals to a native consumer.
+ * Each replay must check the current dense reference, not a dirty flag.
+ * No pointer, revision authority, or native lease is retained here. */
+template<class Value> class BorrowedNormalHistory {
+ public:
+  static constexpr size_t capacity = 8;
+
+ private:
+  struct Entry {
+    int grid = -1;
+    VerifiedBorrowedNormalGrid<Value> candidate;
+  };
+  std::array<Entry, capacity> slots_;
+  uint64_t generation_ = 0;
+  int grids_ = 0, side_ = 0;
+  size_t next_ = 0;
+
+ public:
+  void reset()
+  {
+    for (auto &entry : slots_) {
+      entry.candidate.reset();
+      entry.grid = -1;
+    }
+    generation_ = 0;
+    grids_ = side_ = 0;
+    next_ = 0;
+  }
+
+  bool begin(uint64_t generation, int grids, int side)
+  {
+    if (!generation || grids <= 0 || side < 5 ||
+        uint64_t(side) * uint64_t(side) > borrowed_normal_sample_limit) {
+      reset();
+      return false;
+    }
+    if (generation_ != generation || grids_ != grids || side_ != side) {
+      reset();
+      generation_ = generation;
+      grids_ = grids;
+      side_ = side;
+    }
+    return true;
+  }
+
+  int grid_at(size_t slot) const { return slot < capacity ? slots_[slot].grid : -1; }
+  uint64_t bytes() const
+  {
+    uint64_t total = 0;
+    for (const auto &entry : slots_) total += entry.candidate.bytes();
+    return total;
+  }
+
+  template<class Observe> bool observe(int grid, Observe observe)
+  {
+    if (!generation_ || grid < 0 || grid >= grids_) return false;
+    Entry *entry = nullptr;
+    for (auto &slot : slots_) {
+      if (slot.grid == grid) {
+        entry = &slot;
+        break;
+      }
+    }
+    if (!entry) {
+      for (auto &slot : slots_) {
+        if (slot.grid == -1) {
+          entry = &slot;
+          break;
+        }
+      }
+      if (!entry) {
+        entry = &slots_[next_];
+        next_ = (next_ + 1) % capacity;
+      }
+      entry->candidate.reset();
+      entry->grid = grid;
+    }
+    if (observe(entry->candidate)) return true;
+    entry->candidate.reset();
+    entry->grid = -1;
+    return false;
+  }
+};
+
 }  // namespace blender::bke::xperf

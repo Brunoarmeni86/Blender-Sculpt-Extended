@@ -34,6 +34,7 @@
 #include "BKE_multires_seam_footprint.hh"
 #include "BKE_multires_position_footprint_guard.hh"
 #include "BKE_multires_lifetime_witness.hh"
+#include "BKE_multires_xperf_normal_borrowed.hh"
 
 namespace blender {
 
@@ -320,6 +321,9 @@ struct SubdivCCG : NonCopyable {
   }
   /** Vertex normals with the same indexing as #positions. */
   Array<float3> normals;
+  /* Optional F22-I1 history. Owns only bounded derived candidates, no
+   * position/normal pointers. Destroyed with this CCG. Dense stays live. */
+  std::unique_ptr<bke::xperf::BorrowedNormalHistory<float3>> xperf_normal_history;
 
   /** F19-C1: dense read adapter for an already quiescent grid consumer.
    * The returned span is borrowed only for the existing CCG read interval.

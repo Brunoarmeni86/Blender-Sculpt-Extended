@@ -491,3 +491,16 @@ draw_pbvh uses a borrowed dense adapter. Census is not alias closure. Existing
 MasterWriteObservations and LifetimeWitness are observational and native
 MutationBatchGate adapters still use unbound reservations. No native pin,
 all-writer certificate, persistent live cache, or dense removal claimed.
+
+F22-I1: native shadow observation reuses VerifiedBorrowedNormalGrid in a
+bounded eight-grid history owned by each CCG. At successful local commit
+under the existing exclusive diagnostic boundary and matching owner/view,
+replay previous resident grids before priming up to four dirty and two
+clean controls. Each read verifies every emitted sample against the live
+dense reference; stale hits retry via the existing verified provider.
+No output is consumed, no dense store, no revision or writer authority.
+Generation/layout change resets history; no borrowed source survives.
+Separate CHECK-only flag, enabled for F22 matrix, logs phase, grid,
+dirty membership, exact/fallback, retry, hits/misses, bytes. Counters after
+retry describe the final pass. Standalone history tests cover reuse,
+changed dense/quad data, replacement, generation reset and refusal.

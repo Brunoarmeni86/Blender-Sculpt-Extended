@@ -20,7 +20,8 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F20_HYBRID", "PERF06_F20_NORMAL_PRODUCER",
         "PERF06_F21_HOT_NORMALS", "PERF06_KEEP_IMPLICIT_ZERO",
         "PERF06_F22_FORWARD", "PERF06_F22_FORWARD_SAMPLE",
-        "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE")
+        "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
+        "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID")
 
 def matrix(suite):
     rows = []
@@ -64,7 +65,8 @@ def matrix(suite):
                 name = ("protected" if protected else "ordinary") + "_f22_c02on_" + pair
                 opts = tuple(x for x in CHECK if x != "--keep-ccg") + (
                     "--level", "4", "--grid", "17", "--layers", "3", "--keep-implicit-zero",
-                    "--xperf-normal-mode", "adaptive", "--xperf-producer-census") + refresh
+                    "--xperf-normal-mode", "adaptive", "--xperf-producer-census",
+                    "--xperf-shadow-normals") + refresh
                 if protected:
                     opts += ("--protected-fixture-perf06",)
                 rows.append((name, opts))

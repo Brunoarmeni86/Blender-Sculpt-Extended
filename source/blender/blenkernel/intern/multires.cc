@@ -5212,6 +5212,109 @@ static void multires_perf06_canonical_seam_probe(
  * All existing canonical consumers must have finished. The live CCG is not
  * passed in. Snapshot scope is local to this object, never a native revision.
  * Full exact comparison is mandatory before releasing its dense normals. */
+/* F22-I1: replay previous bounded candidates against the current live
+ * dense normal reference at an existing local commit boundary. This is
+ * not a new native read lease. No output is passed to PBVH or sculpt. */
+static void multires_perf06_shadow_normal_history(SubdivCCG &ccg,
+                                                   const Span<int> dirty_grids,
+                                                   bool observed_boundary)
+{
+  const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_F22_SHADOW_NORMALS");
+  if (!env || std::strcmp(env, "1") != 0) return;
+  using namespace bke::xperf;
+  using History = BorrowedNormalHistory<float3>;
+  const auto witness = ccg.sculpt_lifetime_witness.observe().lock();
+  const int side = ccg.grid_size, area = ccg.grid_area;
+  if (!observed_boundary || !witness || !witness->alive.load(std::memory_order_acquire) ||
+      !witness->generation || side < 5 || side > 257 || area != int64_t(side) * side ||
+      ccg.grids_num <= 0 || ccg.positions.size() != int64_t(ccg.grids_num) * area ||
+      ccg.normals.size() != ccg.positions.size())
+  {
+    ccg.xperf_normal_history.reset();
+    std::printf("[PERF06_F22_SHADOW_NORMALS] result=REFUSED reason=scope authority=0\n");
+    return;
+  }
+  for (int g : dirty_grids) {
+    if (g < 0 || g >= ccg.grids_num) {
+      ccg.xperf_normal_history.reset();
+      std::printf("[PERF06_F22_SHADOW_NORMALS] result=REFUSED reason=grid authority=0\n");
+      return;
+    }
+  }
+  if (!ccg.xperf_normal_history) {
+    ccg.xperf_normal_history.reset(new (std::nothrow) History());
+  }
+  if (!ccg.xperf_normal_history ||
+      !ccg.xperf_normal_history->begin(witness->generation, ccg.grids_num, side))
+  {
+    std::printf("[PERF06_F22_SHADOW_NORMALS] result=REFUSED reason=allocation_or_layout authority=0\n");
+    return;
+  }
+  History &history = *ccg.xperf_normal_history;
+  const auto dirty = [&](int g) {
+    return std::find(dirty_grids.begin(), dirty_grids.end(), g) != dirty_grids.end();
+  };
+  std::array<int, History::capacity> previous;
+  for (size_t i = 0; i < previous.size(); ++i) previous[i] = history.grid_at(i);
+  uint64_t replayed = 0, exact = 0, retried_count = 0, failed = 0, primed = 0;
+  const auto observe = [&](int g, bool replay) {
+    const auto index = [&](int x, int y) { return int64_t(g) * area + y * side + x; };
+    const auto quad = [&](int x, int y) {
+      float3 n;
+      normal_quad_v3(n, ccg.positions[index(x,y+1)], ccg.positions[index(x+1,y+1)],
+                     ccg.positions[index(x+1,y)], ccg.positions[index(x,y)]);
+      return n;
+    };
+    const auto combine = [](const float3 &a, const float3 &b, const float3 &c, const float3 &d) {
+      float3 n(0.0f);
+      add_v3_v3(n,a); add_v3_v3(n,b); add_v3_v3(n,c); add_v3_v3(n,d);
+      mul_v3_fl(n,0.25f);
+      return n;
+    };
+    HybridReadStats stats;
+    bool retried = false;
+    const bool ok = history.observe(g, [&](VerifiedBorrowedNormalGrid<float3> &candidate) {
+      return candidate.read(side, [&](int x,int y) { return ccg.normals[index(x,y)]; },
+                            quad, combine, [](int,int,const float3 &) {}, stats, retried);
+    });
+    replayed += uint64_t(replay);
+    primed += uint64_t(!replay);
+    exact += uint64_t(ok);
+    failed += uint64_t(!ok);
+    retried_count += uint64_t(retried);
+    std::printf("[PERF06_F22_SHADOW_GRID] phase=%s grid=%d dirty=%d result=%s "
+                "retried=%d hits=%llu misses=%llu samples=%llu authority=0\n",
+                replay ? "REPLAY" : "PRIME", g, int(dirty(g)), ok ? "EXACT" : "FALLBACK",
+                int(retried), static_cast<unsigned long long>(stats.hits),
+                static_cast<unsigned long long>(stats.misses),
+                static_cast<unsigned long long>(stats.band + stats.interior));
+  };
+  /* Replay every old slot before any replacement. Prime up to four dirty
+   * grids and two clean controls, skipping previous IDs already observed. */
+  for (int g : previous) if (g >= 0) observe(g, true);
+  std::array<int,6> selected;
+  selected.fill(-1);
+  int count = 0;
+  for (int g : dirty_grids) {
+    if (count == 4) break;
+    if (std::find(selected.begin(),selected.end(),g) == selected.end()) selected[count++] = g;
+  }
+  for (int g = 0, clean = 0; g < ccg.grids_num && clean < 2; ++g) {
+    if (!dirty(g)) { selected[count++] = g; ++clean; }
+  }
+  for (int g : selected) {
+    if (g >= 0 && std::find(previous.begin(),previous.end(),g) == previous.end()) observe(g,false);
+  }
+  std::printf("[PERF06_F22_SHADOW_NORMALS] result=OBSERVED generation=%llu replayed=%llu "
+              "primed=%llu exact=%llu failed=%llu retried=%llu cache_bytes=%llu dense_stores=0 authority=0\n",
+              static_cast<unsigned long long>(witness->generation),
+              static_cast<unsigned long long>(replayed), static_cast<unsigned long long>(primed),
+              static_cast<unsigned long long>(exact), static_cast<unsigned long long>(failed),
+              static_cast<unsigned long long>(retried_count),
+              static_cast<unsigned long long>(history.bytes()));
+  std::fflush(stdout);
+}
+
 static void multires_perf06_detached_hybrid_normals(SubdivCCG &reference,
                                                      const Span<int> dirty_grids)
 {
@@ -7725,8 +7828,14 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                 ss.multires_owner.key() == bke::multires_owner::Key{
                     object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid},
             multires_texture_mapping_matrix(*mmd, *object));
+        multires_perf06_shadow_normal_history(*ccg, changes.position_grids.as_span(),
+            perf02_requested && perf02_scope && ss.multires_mutation_probe.exclusive_active() &&
+            ss.multires_ccg_view_valid() &&
+            ss.multires_owner.key() == bke::multires_owner::Key{
+                object->id.session_uid, mesh->id.session_uid, mmd->modifier.persistent_uid});
       }
       catch (const std::bad_alloc &) {
+        ccg->xperf_normal_history.reset();
         std::printf("[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE reason=allocation authority=0\n");
         std::fflush(stdout);
       }

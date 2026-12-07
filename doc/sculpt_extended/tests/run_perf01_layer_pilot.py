@@ -628,6 +628,8 @@ def main():
                    help="Separate deterministic timing workload; offset is not a retry")
     p.add_argument("--verify-timing-effects", action="store_true",
                    help="F21 separate timing lane: hash each edited/published state outside timers")
+    p.add_argument("--xperf-shadow-normals", action="store_true",
+                   help="F22-I1 bounded verified borrowed history in STAGED CHECK only")
     p.add_argument("--xperf-producer-census", action="store_true",
                    help="Observe native normal producers in STAGED CHECK only")
     p.add_argument("--keep-implicit-zero", action="store_true",
@@ -941,8 +943,13 @@ def main():
         flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "0"
         flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "0"
         flags["BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS"] = "0"
+        flags["BLENDER_MULTIRES_LAYER_F22_SHADOW_NORMALS"] = "0"
         if args.canonical_oracle_perf06 and phase == "CHECK" and route == "STAGED":
             flags["BLENDER_MULTIRES_LAYER_F18_COMPARE"] = "1"
+            if args.xperf_shadow_normals:
+                flags.update(BLENDER_MULTIRES_LAYER_F22_SHADOW_NORMALS="1",
+                             BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539="1",
+                             BLENDER_MULTIRES_LIFETIME_PROBE_T1539="1")
             if args.xperf_normal_mode == "adaptive":
                 flags["BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS"] = "1"
             if args.xperf_producer_census:

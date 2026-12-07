@@ -24,6 +24,28 @@ static NormalBits bits(V v)
 
 int main()
 {
+  {
+    BorrowedNormalHistory<V> history;
+    assert(!history.begin(0,10,17));
+    assert(history.begin(1,10,17));
+    V value{1,2,3};
+    bool retried = false;
+    HybridReadStats stats;
+    auto read = [&](VerifiedBorrowedNormalGrid<V> &candidate) {
+      return candidate.read(17,[&](int,int){return value;},
+        [&](int,int){return value;},combine,[](int,int,const V &){},stats,retried);
+    };
+    assert(history.observe(0,read) && stats.misses==1);
+    assert(history.observe(1,read) && stats.misses==1);
+    assert(history.observe(0,read) && stats.hits==1 && !retried);
+    value={4,5,6};
+    assert(history.observe(0,read) && retried && stats.misses==1);
+    for (int i=2;i<10;++i) assert(history.observe(i,read));
+    assert(history.bytes()>0);
+    assert(history.begin(2,10,17) && history.bytes()==0 && history.grid_at(0)==-1);
+    assert(history.observe(0,read) && stats.misses==1);
+    assert(!history.observe(0,[](auto &){return false;}) && history.grid_at(0)==-1);
+  }
   constexpr int side = 65, grids = 3;
   const NormalCacheScope scope{1,2,3,4,5};
   /* Immutable procedural quad source, no dense normal dependence. */
