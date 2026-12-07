@@ -125,6 +125,17 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(layer_grid_compare(None, None)["result"], "NOT_AVAILABLE")
 
 
+    def test_strength_payload_excludes_weight_metadata_but_requires_exact_storage(self):
+        from run_perf01_layer_pilot import strength_payload_stable
+        evidence = dict(result="MEASURED", logical_changed=[], exact_changed=[],
+                        allocation_changed=[], l0_equal=True, metadata_equal=False)
+        self.assertTrue(strength_payload_stable(evidence))
+        for key in ("logical_changed", "exact_changed", "allocation_changed"):
+            self.assertFalse(strength_payload_stable(dict(evidence, **{key: [[0, 0]]})))
+        self.assertFalse(strength_payload_stable(dict(evidence, l0_equal=False)))
+        self.assertFalse(strength_payload_stable(dict(evidence, l0_equal=None)))
+        self.assertFalse(strength_payload_stable(dict(evidence, result="NOT_AVAILABLE")))
+
     def test_semantic_classification_requires_metadata_and_l0(self):
         from run_perf01_layer_pilot import classify_layer_semantics as classify
         evidence = dict(result="MEASURED", logical_changed=[], exact_changed=[],

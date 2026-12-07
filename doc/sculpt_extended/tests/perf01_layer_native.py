@@ -477,7 +477,11 @@ def lifecycle_check():
         if end["positions_hash"] != restored["positions_hash"]:
             result["invariant_failures"].append("Weight cycle changed surface hash")
         dump()
-        if os.environ.get("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04") == "1":
+        strength_policy = os.environ.get("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04")
+        result["strength_policy_requested"] = (
+            "RECONSTRUCT" if strength_policy == "1" else
+            "DIRECT_CONTROL" if strength_policy == "0" else "BINARY_DEFAULT")
+        if strength_policy != "0":
             # Distinguish the first reconstruction from subsequent cycles.
             # Do not waive any discrepancy with the original Fine state.
             require(end["layer_hash"] == restored["layer_hash"], "Unsafe Strength payload change")
@@ -490,6 +494,24 @@ def lifecycle_check():
                 for key in ("positions_hash", "layer_hash"):
                     if first[key] != second[key]:
                         result["invariant_failures"].append("Repeat Strength " + label + " changed " + key)
+            # Exact binary fractions below the sampler's 1e-6 threshold.
+            # The raw layer hash includes Strength, so compare it only after
+            # restoring the original value. Grid/L0 evidence is independent.
+            change_weight(0.0)
+            zero = capture("WEIGHT_ZERO")
+            change_weight(2.0 ** -21)
+            tiny = capture("WEIGHT_TINY")
+            change_weight(-(2.0 ** -21))
+            tiny_negative = capture("WEIGHT_TINY_NEGATIVE")
+            change_weight(strength)
+            threshold_restored = capture("WEIGHT_THRESHOLD_RESTORED")
+            for label, row in (("positive inactive", tiny),
+                               ("negative inactive", tiny_negative)):
+                if zero["positions_hash"] != row["positions_hash"]:
+                    result["invariant_failures"].append("Strength " + label + " changed positions")
+            for key in ("positions_hash", "layer_hash"):
+                if restored[key] != threshold_restored[key]:
+                    result["invariant_failures"].append("Strength threshold restored changed " + key)
         for label, row in result["steps"].items():
             for field in ("colors_hash", "base_color_hash", "mask_hash", "face_sets_hash",
                           "hidden_samples", "sample_count", "level", "master_level"):

@@ -1592,14 +1592,19 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   const bool new_sampled = std::abs(value) >= 1e-6f;
   const float effective_delta = (new_sampled ? value : 0.0f) -
                                 (old_sampled ? old_value : 0.0f);
-  /* PERF04: the incremental path adds/subtracts float displacements from
-   * an already rounded surface and stitches seams again. A Strength cycle
-   * need not return bitwise to its starting positions. Test reconstruction
-   * from the persistent composition instead, using the existing regional
-   * evaluator transaction and conservative global fallback. */
+  /* PERF06-F03: recompute from persistent composition rather than applying
+   * a new delta to an already rounded surface. Keep the existing regional
+   * evaluator transaction and conservative global fallback. Explicit 0
+   * retains the old incremental control for native A/B and troubleshooting.
+   * Evaluated/animation/hidden-layer setters above retain their old contract. */
   const char *reconstruct_env = std::getenv("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04");
-  const bool reconstruct_strength = reconstruct_env && reconstruct_env[0] == '1' &&
-                                    reconstruct_env[1] == '\0' && effective_delta != 0.0f;
+  const bool direct_control = reconstruct_env && std::strcmp(reconstruct_env, "0") == 0;
+  const bool reconstruct_strength = !direct_control && effective_delta != 0.0f;
+  if (rna_multires_visible_trace_enabled()) {
+    std::printf("[PERF06_STRENGTH_POLICY] mode=%s membership_changed=%d effective_change=%d\n",
+                direct_control ? "DIRECT_CONTROL" : "RECONSTRUCT",
+                int(old_sampled != new_sampled), int(effective_delta != 0.0f));
+  }
   const bool local_ok=rna_multires_visible_fast_refresh(
       *ob,*layer,effective_delta,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,

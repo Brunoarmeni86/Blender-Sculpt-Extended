@@ -48,5 +48,23 @@ class FreezeLauncher(unittest.TestCase):
         self.assertLess(block.index("max_grid_samples / size_t(area)"),
                         block.index("for (int grid = 0; grid < expected_grids; grid++)"))
 
+    def test_strength_default_preserves_explicit_legacy_control(self):
+        root = ROOT.parents[2]
+        rna = (root / "source/blender/makesrna/intern/rna_modifier.cc").read_text(
+            encoding="utf-8")
+        setter = rna.split("static void rna_MultiresSculptLayer_strength_set(", 1)[1].split(
+            "/* LAYER_VISIBLE_INCREMENTAL_V1", 1)[0]
+        self.assertIn('std::strcmp(reconstruct_env, "0") == 0', setter)
+        self.assertIn("!direct_control && effective_delta != 0.0f", setter)
+        self.assertLess(setter.index("bke::multires_layers::commit(*ob)"),
+                        setter.index("layer->strength=value;"))
+        self.assertIn("old_sampled != new_sampled || reconstruct_strength", setter)
+        self.assertLess(setter.index("layer->strength = old_value;"),
+                        setter.index("multires_force_sculpt_rebuild(ob)"))
+        pilot = (ROOT / "run_perf01_layer_pilot.py").read_text(encoding="utf-8")
+        self.assertIn("if args.strength_reconstruct or args.strength_direct_control:", pilot)
+        self.assertNotIn('BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04="1" if', pilot)
+        self.assertIn('"--strength-direct-control"', pilot)
+
 if __name__ == "__main__":
     unittest.main()

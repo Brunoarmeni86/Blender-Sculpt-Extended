@@ -483,6 +483,13 @@ def classify_layer_semantics(changed_channels, grid_evidence):
     return classification
 
 
+def strength_payload_stable(evidence):
+    """Strength may change metadata; persistent grid/L0 data must not change."""
+    return (evidence.get("result") == "MEASURED" and
+            evidence.get("logical_changed") == [] and evidence.get("exact_changed") == [] and
+            evidence.get("allocation_changed") == [] and evidence.get("l0_equal") is True)
+
+
 def reconstruction_integrity(comparisons):
     """Hard invariants only. Numeric displacement tolerances remain reviewable.
     Cross-route cumulative drift is not attributable to the writer unless
@@ -515,8 +522,11 @@ def main():
     p.add_argument("--subdiv-compare", action="store_true",
                    help="Compare scalar, adaptive scalar, face batch and tiled CCG entry on one immutable fixture")
     p.add_argument("--subdiv-fixture", choices=("grid", "cube-mask"), default="grid")
-    p.add_argument("--strength-reconstruct", action="store_true",
-                   help="Reconstruct Strength changes from persistent composition")
+    strength_policy = p.add_mutually_exclusive_group()
+    strength_policy.add_argument("--strength-reconstruct", action="store_true",
+                                 help="Explicit persistent composition reconstruction")
+    strength_policy.add_argument("--strength-direct-control", action="store_true",
+                                 help="Explicit legacy incremental Strength A/B control")
     p.add_argument("--smooth-multiscale", choices=("default", "off", "on"), default="default",
                    help="L5 numeric A/B of the experimental isolated two-scale stencil")
     p.add_argument("--packed-undo", action="store_true",
@@ -589,8 +599,8 @@ def main():
     if args.base_sparse and (args.candidate_ab or args.reconstruction or args.level != 4 or args.grid != 17):
         p.error("Base sparse pilot is separate, restricted to L4/grid17")
     smooth_ab = args.smooth_multiscale != "default"
-    if args.strength_reconstruct and not args.lifecycle:
-        p.error("Strength reconstruction requires lifecycle diagnostics")
+    if (args.strength_reconstruct or args.strength_direct_control) and not args.lifecycle:
+        p.error("Explicit Strength policy requires lifecycle diagnostics")
     if smooth_ab and not (args.brush == "Smooth" and args.layers in (3, 5) and
                           args.level == 5 and args.grid == 17 and args.reconstruction and
                           args.candidate_ab and args.keep_ccg and args.isolation == "on" and
@@ -678,6 +688,9 @@ def main():
                     isolation=args.isolation, toggle_probe=args.toggle_probe,
                     packed_undo=args.packed_undo, undo_raw_fallback=args.undo_raw_fallback,
                     strength_reconstruct=args.strength_reconstruct,
+                    strength_policy=("RECONSTRUCT" if args.strength_reconstruct else
+                                     "DIRECT_CONTROL" if args.strength_direct_control else
+                                     "BINARY_DEFAULT"),
                     smooth_multiscale=args.smooth_multiscale,
                     scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
                     subdiv_fixture=args.subdiv_fixture,
@@ -720,11 +733,15 @@ def main():
         flags.update(BSE_PERF03_LAYERS=str(args.layers), BSE_PERF03_BRUSH=args.brush,
                      BSE_PERF03_LIFECYCLE="1" if args.lifecycle and phase == "CHECK" else "0",
                      BLENDER_SCULPT_UNDO_SPARSE_PAYLOAD_PERF04="1" if args.packed_undo else "0",
-                     BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04="1" if args.strength_reconstruct else "0",
                      BLENDER_SCULPT_DELTA_MULTISCALE_PERF04="1" if args.smooth_multiscale == "on" else "0",
                      BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE="0" if args.undo_raw_fallback else "-1",
                      BSE_PERF04_ISOLATION=args.isolation,
                      BSE_PERF04_TOGGLE_PROBE="1" if args.toggle_probe and phase == "CHECK" else "0")
+        # Omit the override for the default-path campaign. An older reviewed
+        # binary may still have the old default; preserve that provenance.
+        if args.strength_reconstruct or args.strength_direct_control:
+            flags["BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04"] = (
+                "1" if args.strength_reconstruct else "0")
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
@@ -1161,6 +1178,19 @@ def main():
                     name: layer_grid_compare(snap.get(first), snap.get(second))
                     for name, (first, second) in pairs.items()
                 }
+                strength_labels = ["WEIGHT_CHANGED", "WEIGHT_RESTORED"]
+                if not args.strength_direct_control:
+                    strength_labels += ["WEIGHT_CHANGED_REPEAT", "WEIGHT_RESTORED_REPEAT",
+                                        "WEIGHT_ZERO", "WEIGHT_TINY", "WEIGHT_TINY_NEGATIVE",
+                                        "WEIGHT_THRESHOLD_RESTORED"]
+                strength_evidence = {
+                    name: layer_grid_compare(snap.get("LIFECYCLE_FINE"),
+                                             snap.get("LIFECYCLE_" + name))
+                    for name in strength_labels
+                }
+                reports[route]["strength_payload"] = dict(
+                    stable=all(strength_payload_stable(v) for v in strength_evidence.values()),
+                    comparisons=strength_evidence)
         for route in routes:
             if route != "GLOBAL":
                 reports[route]["vs_global_reopen"] = layer_grid_compare(
@@ -1357,6 +1387,10 @@ def main():
         complete = complete and all(
             reports[route][phase]["result"] == "MEASURED"
             for route in routes for phase in ("save", "reopen"))
+        if args.lifecycle:
+            complete = complete and all(
+                reports[route].get("strength_payload", {}).get("stable") is True
+                for route in routes)
     if args.canonical_oracle_perf06 and "STAGED" in routes:
         complete = complete and canonical_oracle["result"] == "EXACT"
     if args.lifecycle:
