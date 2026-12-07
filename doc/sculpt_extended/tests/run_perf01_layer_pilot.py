@@ -689,6 +689,8 @@ def main():
                    help="Enable per-commit raw position reuse in canonical CHECK only")
     p.add_argument("--live-compare-perf06", action="store_true",
                    help="Read-only live evaluator A/B with native lifetime and mutation probes")
+    p.add_argument("--shared-receipt-probe", action="store_true",
+                   help="Capture existing master-write observations in CHECK only")
     p.add_argument("--shared-frame-cache-perf06", action="store_true",
                    help="Enable existing fast tangent solve and Commit Frame Cache in STAGED CHECK")
     p.add_argument("--retained-assets-perf06", action="store_true",
@@ -889,6 +891,7 @@ def main():
                     live_compare_perf06=args.live_compare_perf06,
                     retained_assets_perf06=args.retained_assets_perf06,
                     shared_frame_cache_perf06=args.shared_frame_cache_perf06,
+                    shared_receipt_probe=args.shared_receipt_probe,
                     keep_implicit_zero=args.keep_implicit_zero,
                     xperf_normal_mode=args.xperf_normal_mode,
                     xperf_producer_census=args.xperf_producer_census,
@@ -957,6 +960,8 @@ def main():
                     flags["BLENDER_MULTIRES_LAYER_PROTECTED_REPAIR_STABLE01"] = "1"
         if args.brush == "Smooth":
             flags["BLENDER_SCULPT_LAYER_DELTA_SMOOTH"] = "1"
+        if args.shared_receipt_probe and phase == "CHECK":
+            flags["BLENDER_MULTIRES_MASTER_GENERATIONS_T1539"] = "1"
         if args.layer_grid_audit and phase in ("CHECK", "REOPEN", "PREPARE"):
             flags["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] = "1"
         if args.layer_oracle != "off" and route == "STAGED" and phase == "CHECK":

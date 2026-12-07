@@ -583,3 +583,8 @@ already called by the native base publication path; the F10/F11 canonical
 publication boundary and full graph receipt remain scratch protocols.
 Next map real graph lifecycle and recovery evidence before issuing any
 native receipt. No new authority or runtime defaults.
+
+UNIFY03 follow-up: enable the existing master observation flag in CHECK
+only for all eight RC1 recovery cells. Timing and release defaults remain
+untouched. Extend the CI source anchor inventory to 32 entries, including
+native RegionTransaction preparation and the receipt-domain shadow calls.

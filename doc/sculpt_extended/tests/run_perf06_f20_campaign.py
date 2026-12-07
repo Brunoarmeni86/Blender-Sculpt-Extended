@@ -98,7 +98,7 @@ def matrix(suite):
                         extra = ("--retained-assets-perf06",) if regional else ()
                         if frame:
                             extra += ("--shared-frame-cache-perf06",)
-                        rows.append((name+suffix,opts+extra))
+                        rows.append((name+suffix,opts+extra+("--shared-receipt-probe",)))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -350,6 +350,7 @@ def self_test():
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     recovery = matrix("stable01-rc1-recovery")
     assert len(recovery) == 8
+    assert all("--shared-receipt-probe" in o for _,o in recovery)
     assert sum("--retained-assets-perf06" in o for _,o in recovery) == 4
     assert sum("--shared-frame-cache-perf06" in o for _,o in recovery) == 4
     assert sum("--retained-assets-perf06" in o and "--shared-frame-cache-perf06" in o

@@ -40,6 +40,10 @@ ANCHORS = {
     "external_reload_busy": (K+"multires.cc", 'native_batch_record("EXTERNAL_RELOAD_BUSY"', "diagnostic_call"),
     "delete_higher_busy": (K+"multires.cc", 'native_batch_record("DELETE_HIGHER_BUSY"', "diagnostic_call"),
     "stage_exclusive": (K+"multires.cc", "ss.multires_mutation_probe.exclusive_active()", "diagnostic_call"),
+    "region_transaction": (K+"multires.cc", "RegionTransaction tx;", "declaration"),
+    "region_prepare": (K+"multires.cc", "tx.prepare(ccg.grids_num", "call"),
+    "receipt_observed_delta": (S+"sculpt_ops.cc", "observed_payload_delta(observed_before", "diagnostic_call"),
+    "receipt_selective_copy_shadow": (S+"sculpt_ops.cc", "selective_copy_shadow(EvaluatedPayloadProof{},false)", "diagnostic_call"),
 }
 # Existing components that still need explicit lifecycle/caller review.
 PENDING = (
