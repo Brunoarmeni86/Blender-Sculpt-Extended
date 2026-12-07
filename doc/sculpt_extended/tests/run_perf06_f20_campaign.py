@@ -91,8 +91,14 @@ def matrix(suite):
     if suite == "stable01-rc1-recovery":
         for name, opts in matrix("f22"):
             if name in ("ordinary_f22_c02on_11", "protected_f22_c02on_11"):
-                rows.append((name+"_full",opts))
-                rows.append((name+"_regional",opts+("--retained-assets-perf06",)))
+                for regional in (False, True):
+                    for frame in (False, True):
+                        suffix = "_regional" if regional else "_full"
+                        suffix += "_frame" if frame else "_direct"
+                        extra = ("--retained-assets-perf06",) if regional else ()
+                        if frame:
+                            extra += ("--shared-frame-cache-perf06",)
+                        rows.append((name+suffix,opts+extra))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -343,7 +349,11 @@ def self_test():
     probe = matrix("stable01-rc0-probe")
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     recovery = matrix("stable01-rc1-recovery")
-    assert len(recovery) == 4 and sum("--retained-assets-perf06" in o for _,o in recovery) == 2
+    assert len(recovery) == 8
+    assert sum("--retained-assets-perf06" in o for _,o in recovery) == 4
+    assert sum("--shared-frame-cache-perf06" in o for _,o in recovery) == 4
+    assert sum("--retained-assets-perf06" in o and "--shared-frame-cache-perf06" in o
+               for _,o in recovery) == 2
     assert sum("--xperf-shadow-normals" in o for _, o in matrix("f22")) == 8
     assert sum("--xperf-refresh-pair" in o for _, o in matrix("f22")) == 4
     assert sum("--verify-timing-effects" in o for _, o in matrix("f22")) == 6

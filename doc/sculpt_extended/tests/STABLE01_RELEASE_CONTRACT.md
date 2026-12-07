@@ -482,3 +482,31 @@ review, shared between anchored and iterative proposals. The inverse-row
 float arithmetic is not claimed equivalent to Cramer in all cases. Both
 remain diagnostics; protection and monotonic acceptance remain mandatory.
 No second persistent frame cache, no default change, no measured speedup.
+
+### AUDIT-S02l shared infrastructure exercise matrix
+RC1 recovery now crosses full/regional perturbations with direct/shared
+frame proposals for ordinary and protected fixtures (8 cells). The frame
+option deliberately enables the existing fast tangent and frame-cache
+controls only in STAGED CHECK, not TIMING or stable defaults. Therefore
+this factorial experiment compares two paired proposal environments, not
+an isolated measurement of cache speedup. Read actual shared/local frame
+hits and regional/full query counts; a requested feature is not proof of
+exercise. No new runtime environment flag.
+
+### Consolidation ledger — one stable environment, not one algorithm
+Use the existing owner registry, writer scope, sparse prewrite journal and
+mutation coordinator as the transaction/lifetime authority; keep the
+canonical publication receipt and region closure as proof and refresh
+boundaries. Layers use their existing stage and C02 payload paths; Mask
+retains its own address/level contract, fine delta and undo resample;
+Polypaint keeps prepared/L0 routes; Face Sets retain subdivision mapping
+and shared edit/visibility contracts. Recovery-stage, categorical image,
+immutable page store and recovery observation bridge are candidates for
+shared cross-channel recovery, not automatically production-authoritative.
+XPERF normal band/tile/hybrid/cache/provider remain separate gated
+representations until native writer/read-pin/consumer coverage is proven.
+The next integration audit must record each component's actual callers,
+ownership, feature gate, fallback, cross-channel invariants and native
+measurement before promotion. Preserve independent global certification,
+legacy files and the original A–G release gates. This ledger is a work
+map, not evidence that every listed path is live or certified.
