@@ -815,6 +815,11 @@ void Tree::tag_topology_changed(const IndexMask &node_mask)
   if (!node_mask.is_empty()) {
     partition_generation_ = multires_journal::allocate_lifetime_generation(
         multires_journal::next_lifetime_generation);
+    /* PERF06-F12-C: the inverse belongs to the previous partition.
+     * Retire it on a topology notification before any subsequent consumer
+     * can mistake its still-in-range indices for current ownership.
+     * Shape Key retains its existing full-scan fallback. */
+    grid_to_node_ = {};
     channel_revisions_.notify(multires_changes::bit(multires_changes::Channel::Topology));
   }
   if (this->draw_data) {

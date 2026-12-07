@@ -672,17 +672,6 @@ static int shape_key_batch_face_bucket(const int faces_num)
   return bucket;
 }
 
-static int shape_key_batch_max_grids_per_face(const SubdivCCG &subdiv_ccg,
-                                              const Span<int> dirty_face_indices)
-{
-  int max_grids_per_face = 1;
-  for (const int face_index : dirty_face_indices) {
-    max_grids_per_face = std::max(max_grids_per_face,
-                                  int(subdiv_ccg.faces[face_index].size()));
-  }
-  return max_grids_per_face;
-}
-
 static ShapeKeyBatchTuneState &shape_key_batch_tune_state(
     const int grid_area,
     const int face_bucket,
@@ -1434,17 +1423,21 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
       subdiv.evaluator->eval_output != nullptr;
 
   Vector<int> dirty_face_indices;
+  /* PERF06-F13-C: compute the same batch bound while materializing the
+   * ordered face list. Avoid a second support traversal. Do not change
+   * the batch memory cap, grain size, face order or evaluation math. */
+  int max_grids_per_face = 1;
   if (can_batch_displaced) {
     dirty_face_indices.reserve(face_mask.size());
-    face_mask.foreach_index([&](const int face_index) { dirty_face_indices.append(face_index); });
+    face_mask.foreach_index([&](const int face_index) {
+      dirty_face_indices.append(face_index);
+      max_grids_per_face = std::max(max_grids_per_face,
+                                    int(subdiv_ccg.faces[face_index].size()));
+    });
   }
 
   const int system_threads = std::max(1, BLI_system_thread_count());
   const bool has_mask = update_masks && mask_evaluator != nullptr;
-  const int max_grids_per_face = dirty_face_indices.is_empty() ?
-                                     1 :
-                                     shape_key_batch_max_grids_per_face(
-                                         subdiv_ccg, dirty_face_indices);
 
   int forced_batch = 0;
   if (const char *batch_env = std::getenv("BLENDER_SHAPEKEY_BATCH_FACES")) {

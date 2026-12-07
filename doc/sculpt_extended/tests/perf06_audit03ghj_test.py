@@ -160,6 +160,34 @@ class Audit(unittest.TestCase):
         self.assertIn("displacement_attach_from_multires(", rest)
         self.assertIn("BKE_subdiv_ccg_evaluate_faces_existing(", rest)
 
+    def test_topology_notification_retires_inverse_before_consumers(self):
+        src = (ROOT / "source/blender/blenkernel/intern/pbvh.cc").read_text()
+        block = src.split("void Tree::tag_topology_changed(", 1)[1].split(
+            "void Tree::tag_face_sets_changed(", 1)[0]
+        self.assertIn("if (!node_mask.is_empty())", block)
+        tokens = ("partition_generation_ =",
+                  "grid_to_node_ = {};",
+                  "Channel::Topology",
+                  "draw_data->tag_topology_changed")
+        offsets = [block.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_regional_batch_bound_fused_without_changing_policy(self):
+        src = (ROOT / "source/blender/blenkernel/intern/subdiv_ccg.cc").read_text()
+        block = src.split("bool BKE_subdiv_ccg_evaluate_faces_existing(", 1)[1].split(
+            "static void subdiv_ccg_allocate_adjacent_edges", 1)[0]
+        tokens = ("int max_grids_per_face = 1;",
+                  "dirty_face_indices.append(face_index);",
+                  "max_grids_per_face = std::max(",
+                  "shape_key_batch_memory_cap(",
+                  "shape_key_batch_tune_state(",
+                  "threading::parallel_for(",
+                  "subdiv_ccg_eval_displaced_faces_batch(")
+        offsets = [block.index(token) for token in tokens]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("shape_key_batch_max_grids_per_face(", src)
+        self.assertIn("int(subdiv_ccg.faces[face_index].size())", block)
+
     def test_hidden_and_coarse_indices_not_bounded_by_primitive_count(self):
         # Four 129x129 smooth grids, only one quad visible in last grid.
         side = 129
