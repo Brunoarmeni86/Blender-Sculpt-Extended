@@ -3597,28 +3597,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     double_hit = test_double(legacy);
                     double_reverse_hit = test_double(ordered);
                   }
-                  bool found = false;
-                  /* Search only representable adjacent floats, never an epsilon.
-                   * This diagnostic does not change candidate or live geometry. */
-                  const auto adjacent = [](float v, int direction) {
-                    return direction == 0 ? v : std::nextafter(v,
-                        direction < 0 ? -std::numeric_limits<float>::infinity() :
-                                         std::numeric_limits<float>::infinity());
-                  };
-                  for (int dz = -1; dz <= 1 && !found; ++dz) {
-                    for (int dy = -1; dy <= 1 && !found; ++dy) {
-                      for (int dx = -1; dx <= 1 && !found; ++dx) {
-                        if (!dx && !dy && !dz) continue;
-                        const float3 probe(adjacent(candidate.x, dx), adjacent(candidate.y, dy),
-                                           adjacent(candidate.z, dz));
-                        float3 result;
-                        if (!replay(probe, result)) continue;
-                        Metrics exact;
-                        exact.add(target, result);
-                        found = exact.comparable() && exact.bit_changed == 0;
-                      }
-                    }
-                  }
+                  /* B2a: same bounded search, sharing the standalone testable
+                   * witness helper. The native oracle remains exact_replay.
+                   * Never replace staged payload on this diagnostic path. */
+                  const auto witness = bke::multires_layers::find_adjacent_float_witness(
+                      std::array<float, 3>{candidate.x, candidate.y, candidate.z},
+                      [&](const std::array<float, 3> &v) {
+                        return exact_replay(float3(v[0], v[1], v[2]));
+                      });
+                  const bool found = witness.found;
                   neighbor_exact += uint64_t(found);
                   std::printf("[PERF06_F22_FORWARD_SAMPLE] grid=%d offset=%d neighbor_exact=%d "
                               "reverse_exact=%d double_exact=%d double_reverse_exact=%d authority=0\n",

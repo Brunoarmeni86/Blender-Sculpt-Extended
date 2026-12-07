@@ -152,3 +152,23 @@ vector arithmetic. Test positive/negative strength with signed zeros,
 subnormal nonzero payload, nonfinite prefix/output and late incompatible
 sample. No default promotion, no compaction of allocated grids, no change
 of descriptor or publication policy. Native A5 binary remains frozen.
+
+### B2a bounded representable-float solver witness
+Extract the existing F22 adjacent search into a shared helper; preserve its
+26-neighbor traversal and native exact forward replay callback. Reject
+nonfinite centers/probes. Tests cover exact hit, exhausted finite search,
+center exclusion, max-float and cancellation. A missed search proves only
+that this bounded set did not contain a matching candidate. No candidate
+is installed and no tolerance is introduced. B2 final solver choice still
+requires F22 forward and independent canonical/roundtrip observations.
+
+### B3 planned fallback protection admission
+Do not infer a full unchanged footprint from Mask or Hide alone. First
+compare original canonical, edited live and reconstructed canonical positions
+on the exact same protected slots; distinguish preexisting live changes
+from publication changes. Require owner/layout, clean channel state, complete
+writer and seam closure and independent reconstruction before preserving any
+old payload in a changed grid. Do not copy protected positions back into the
+live CCG after commit as a substitute for master correctness. Refuse an
+unproved local candidate before stores; keep the A5 conservative fallback
+unchanged until evidence identifies an admissible correction.

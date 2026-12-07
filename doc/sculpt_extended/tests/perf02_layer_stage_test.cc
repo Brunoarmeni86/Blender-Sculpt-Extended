@@ -41,6 +41,39 @@ int main()
     }
     assert(!keep_null);
   }
+  {
+    using blender::bke::multires_layers::find_adjacent_float_witness;
+    const Triple center{1.0f,-2.0f,0.5f};
+    const Triple target{std::nextafter(center[0],2.0f),center[1],center[2]};
+    const auto exact = [&](const Triple &v) {
+      return std::memcmp(v.data(),target.data(),sizeof(Triple)) == 0;
+    };
+    const auto witness = find_adjacent_float_witness(center,exact);
+    assert(witness.found && exact(witness.value) && witness.tested <= 26);
+    const auto miss = find_adjacent_float_witness(center,[](const Triple &) { return false; });
+    assert(!miss.found && miss.tested == 26);
+    const auto same = find_adjacent_float_witness(center,[&](const Triple &v) { return v == center; });
+    assert(!same.found && same.tested == 26);
+    const auto max = find_adjacent_float_witness(
+        Triple{std::numeric_limits<float>::max(),0,0},
+        [](const Triple &v) {
+          for (float f : v) assert(std::isfinite(f));
+          return false;
+        });
+    assert(!max.found && max.tested == 17);
+    const auto invalid = find_adjacent_float_witness(
+        Triple{std::numeric_limits<float>::quiet_NaN(),0,0},
+        [](const Triple &) { assert(false); return false; });
+    assert(!invalid.found && invalid.tested == 0);
+    /* Cancellation can make the requested output unrepresentable in the
+     * bounded neighborhood. A miss is not permission to change the target. */
+    const float base = 16777216.0f;
+    const auto impossible = find_adjacent_float_witness(
+        Triple{0,0,0},[&](const Triple &v) {
+          return base + v[0] == std::nextafter(base, std::numeric_limits<float>::infinity());
+        });
+    assert(!impossible.found);
+  }
   constexpr int area = 4;
   const auto selected = [](int i) { return i == 1 || i == 3; };
   const auto all = [](int) { return true; };

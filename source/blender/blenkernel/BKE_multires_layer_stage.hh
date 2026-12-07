@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <array>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <cstring>
 
@@ -26,6 +28,50 @@ bool implicit_zero_sample_equivalent(const Value &delta,
     }
   }
   return true;
+}
+
+/* B2a: bounded adjacent-representable-float search. The supplied oracle
+ * must perform the actual forward arithmetic and compare exact bits.
+ * No stores, tolerance or claim of exhaustiveness outside this cube.
+ * Unchanged center is deliberately excluded (caller already tested it).
+ * Keep the original dz/dy/dx traversal to preserve F22 diagnostics. */
+struct AdjacentFloatWitness {
+  bool found = false;
+  unsigned tested = 0;
+  std::array<float, 3> value{};
+};
+
+template<typename ExactReplay>
+AdjacentFloatWitness find_adjacent_float_witness(const std::array<float, 3> &center,
+                                                 const ExactReplay &exact)
+{
+  AdjacentFloatWitness result;
+  for (float v : center) {
+    if (!std::isfinite(v)) return result;
+  }
+  const auto adjacent = [](float v, int direction) {
+    return direction == 0 ? v : std::nextafter(
+        v, direction < 0 ? -std::numeric_limits<float>::infinity() :
+                           std::numeric_limits<float>::infinity());
+  };
+  for (int dz = -1; dz <= 1; ++dz) {
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        if (!dx && !dy && !dz) continue;
+        const std::array<float, 3> probe{
+            adjacent(center[0], dx), adjacent(center[1], dy), adjacent(center[2], dz)};
+        if (!std::isfinite(probe[0]) || !std::isfinite(probe[1]) ||
+            !std::isfinite(probe[2])) continue;
+        ++result.tested;
+        if (exact(probe)) {
+          result.found = true;
+          result.value = probe;
+          return result;
+        }
+      }
+    }
+  }
+  return result;
 }
 
 /* PERF02-A1: validate only the samples the exact-level publisher will store.
