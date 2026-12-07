@@ -4216,10 +4216,28 @@ static bool multires_perf06_preview_nodes(
     /* Simulate the geometry/normal dirtiness caused by tag_positions_changed.
      * Native update_normals maps the tagged nodes to whole coarse faces and
      * re-stitches positions as well as normals. Run on disposable reference
-     * only, after all other reference comparisons have completed. Existing
-     * unrelated dirty nodes are NOT included in this counterfactual. */
+     * only, after all other reference comparisons have completed.
+     * PERF06-F05: simulate the union with the actual outstanding normal
+     * queue, not merely the new selection. No queue is consumed here. */
+    std::unordered_set<int> refresh_nodes = selected_nodes;
+    IndexMaskMemory pending_memory;
+    const IndexMask pending = pbvh.pending_normal_nodes_perf06(pending_memory);
+    bool union_valid = true;
+    pending.foreach_index([&](const int64_t i) {
+      if (i < 0 || i >= nodes.size() || !(nodes[i].flag_ & bke::pbvh::Node::Leaf) ||
+          nodes[i].grids().is_empty())
+      {
+        union_valid = false;
+        return;
+      }
+      refresh_nodes.insert(int(i));
+    });
+    if (!union_valid) {
+      std::printf("[PERF06_CANONICAL_PBVH_RESTITCH] result=INCONCLUSIVE scope=QUEUE_UNION authority=0\n");
+      return false;
+    }
     Vector<int> selected;
-    for (int i : selected_nodes) selected.append(i);
+    for (int i : refresh_nodes) selected.append(i);
     std::sort(selected.begin(), selected.end());
     IndexMaskMemory node_memory, face_memory;
     const IndexMask node_mask = IndexMask::from_indices(selected.as_span(), node_memory);
@@ -4235,7 +4253,8 @@ static bool multires_perf06_preview_nodes(
         no.add(before_no[i], reference.normals[i]);
       }
       std::printf("[PERF06_CANONICAL_PBVH_RESTITCH] result=%s faces=%lld samples=%llu "
-                  "position_changed=%llu normal_changed=%llu nonfinite=%llu authority=0\n",
+                  "position_changed=%llu normal_changed=%llu nonfinite=%llu "
+                  "scope=QUEUE_UNION pending=%lld planned=%lld consumed=0 authority=0\n",
                   pos.comparable() && no.comparable() &&
                           pos.bit_changed == 0 && no.bit_changed == 0 ?
                       "EXACT" : "MISMATCH_OR_INCOMPLETE",
@@ -4243,7 +4262,9 @@ static bool multires_perf06_preview_nodes(
                   static_cast<unsigned long long>(pos.samples),
                   static_cast<unsigned long long>(pos.bit_changed),
                   static_cast<unsigned long long>(no.bit_changed),
-                  static_cast<unsigned long long>(pos.nonfinite + no.nonfinite));
+                  static_cast<unsigned long long>(pos.nonfinite + no.nonfinite),
+                  static_cast<long long>(pending.size()),
+                  static_cast<long long>(selected.size()));
     }
   }
   std::printf("[PERF06_CANONICAL_PBVH_PREVIEW] result=%s grids=%llu nodes=%llu "

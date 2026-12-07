@@ -66,5 +66,17 @@ class FreezeLauncher(unittest.TestCase):
         self.assertNotIn('BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04="1" if', pilot)
         self.assertIn('"--strength-direct-control"', pilot)
 
+    def test_restitch_counterfactual_covers_existing_queue(self):
+        src = (ROOT.parents[2] / "source/blender/blenkernel/intern/multires.cc").read_text(
+            encoding="utf-8")
+        block = src.split("static bool multires_perf06_preview_nodes(", 1)[1].split(
+            "struct Perf06LiveEvaluatorAudit", 1)[0]
+        self.assertIn("pbvh.pending_normal_nodes_perf06(pending_memory)", block)
+        self.assertIn("refresh_nodes.insert(int(i))", block)
+        self.assertIn("for (int i : refresh_nodes)", block)
+        self.assertIn("scope=QUEUE_UNION", block)
+        self.assertIn("consumed=0 authority=0", block)
+        self.assertIn("BKE_subdiv_ccg_update_normals(reference", block)
+
 if __name__ == "__main__":
     unittest.main()

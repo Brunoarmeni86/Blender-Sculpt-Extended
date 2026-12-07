@@ -272,6 +272,19 @@ def layer_grid_compare(before, after):
                     for k in a), hash_evidence_only=True)
 
 
+def canonical_publication_readiness(row):
+    """Diagnostic gates only; an exact preview is not a write permit."""
+    required = ("closure_exact", "position_preview_exact", "normal_oracle_exact",
+                "normal_preview_exact", "pbvh_preview_exact", "bounds_preview_exact",
+                "normal_queue_fully_covered", "pbvh_restitch_queue_union_exact",
+                "protection_exercised_exact")
+    blockers = [key for key in required if row.get(key) is not True]
+    if row.get("result") != "EXACT":
+        blockers.insert(0, "core_oracle")
+    return dict(result="BLOCKED" if blockers else "DIAGNOSTIC_GATES_MET",
+                blockers=blockers, production_authority=False)
+
+
 def canonical_oracle_evidence(log, repeat):
     """Only explicit commit windows; never grant authority for missing evidence."""
     def record(interval, tag):
@@ -381,6 +394,15 @@ def canonical_oracle_evidence(log, repeat):
             row["pbvh_restitch_exact"] = exact_fields(
                 "pbvh_restitch", ("faces", "samples"),
                 ("position_changed", "normal_changed", "nonfinite"))
+            restitch = row["pbvh_restitch"]
+            try:
+                row["pbvh_restitch_queue_union_exact"] = (
+                    row["pbvh_restitch_exact"] and restitch["scope"] == "QUEUE_UNION" and
+                    0 <= int(restitch["pending"]) <= int(restitch["planned"]) and
+                    int(restitch["planned"]) > 0 and int(restitch["consumed"]) == 0 and
+                    queue is not None and int(queue["normal_pending"]) == int(restitch["pending"]))
+            except (TypeError, KeyError, ValueError):
+                row["pbvh_restitch_queue_union_exact"] = False
             protection = row["protection"]
             try:
                 row["protection_exercised_exact"] = (
@@ -411,10 +433,16 @@ def canonical_oracle_evidence(log, repeat):
                 row["result"] = "EXACT" if exact else "MISMATCH_OR_INCOMPLETE"
             if "[PERF06_CANONICAL_FULL_ORACLE] result=INCONCLUSIVE" in interval:
                 row["result"] = "INCOMPLETE"
+        row["publication_readiness"] = canonical_publication_readiness(row)
         rows.append(row)
     result = ("EXACT" if repeat > 0 and all(v["result"] == "EXACT" for v in rows)
               else "MISMATCH_OR_INCOMPLETE")
     return dict(result=result, commits=rows,
+                publication_readiness=dict(
+                    result=("DIAGNOSTIC_GATES_MET" if repeat > 0 and all(
+                        v["publication_readiness"]["result"] == "DIAGNOSTIC_GATES_MET"
+                        for v in rows) else "BLOCKED"),
+                    production_authority=False),
                 position_preview_exact=(result == "EXACT" and all(
                     v.get("position_preview_exact") is True for v in rows)),
                 normal_oracle_exact=(result == "EXACT" and all(

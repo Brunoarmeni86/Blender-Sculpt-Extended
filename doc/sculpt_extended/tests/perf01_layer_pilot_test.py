@@ -136,6 +136,23 @@ class PilotTests(unittest.TestCase):
         self.assertFalse(strength_payload_stable(dict(evidence, l0_equal=None)))
         self.assertFalse(strength_payload_stable(dict(evidence, result="NOT_AVAILABLE")))
 
+    def test_publication_readiness_refuses_each_missing_gate(self):
+        from run_perf01_layer_pilot import canonical_publication_readiness
+        row = dict(result="EXACT", closure_exact=True, position_preview_exact=True,
+                   normal_oracle_exact=True, normal_preview_exact=True,
+                   pbvh_preview_exact=True, bounds_preview_exact=True,
+                   normal_queue_fully_covered=True, pbvh_restitch_queue_union_exact=True,
+                   protection_exercised_exact=True)
+        self.assertEqual(canonical_publication_readiness(row)["result"],
+                         "DIAGNOSTIC_GATES_MET")
+        self.assertFalse(canonical_publication_readiness(row)["production_authority"])
+        for key in row:
+            missing = dict(row)
+            del missing[key]
+            self.assertEqual(canonical_publication_readiness(missing)["result"], "BLOCKED")
+        self.assertEqual(canonical_publication_readiness(
+            dict(row, pbvh_restitch_queue_union_exact=False))["result"], "BLOCKED")
+
     def test_semantic_classification_requires_metadata_and_l0(self):
         from run_perf01_layer_pilot import classify_layer_semantics as classify
         evidence = dict(result="MEASURED", logical_changed=[], exact_changed=[],
