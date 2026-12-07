@@ -14,6 +14,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "BLI_array_utils.hh"
 #include "BLI_bit_span_ops.hh"
@@ -523,7 +524,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   }();
   constexpr int64_t xperf_budget = int64_t(16) * 1024 * 1024;
   const bool xperf_cache = xperf_bounds_enabled &&
-      faces.size() <= xperf_budget / (sizeof(Bounds<float3>) + sizeof(uint8_t));
+      faces.size() <= xperf_budget / int64_t(sizeof(Bounds<float3>) + sizeof(uint8_t));
   Array<Bounds<float3>> cached_face_bounds(xperf_cache ? faces.size() : 0);
   Array<uint8_t> cached_face_valid(xperf_cache ? faces.size() : 0);
   Array<float3> face_centers(faces.size());
@@ -624,6 +625,32 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   pbvh.tag_positions_changed(nodes.index_range());
 
+  const char *xperf_verify_env = std::getenv("BLENDER_MULTIRES_XPERF_PBVH_BOUNDS_VERIFY");
+  const bool xperf_verify = xperf_use_cached && xperf_verify_env &&
+      xperf_verify_env[0] == '1' && xperf_verify_env[1] == '\0';
+  if (xperf_verify) {
+    /* Separate diagnostic process: run the original leaf scan, compare
+     * each component's exact representation, keep the reference output.
+     * Parent propagation still happens once, from the reference bounds. */
+    int64_t mismatch_nodes = 0;
+    for (const int i : nodes.index_range()) {
+      const Bounds<float3> candidate = nodes[i].bounds_;
+      update_node_bounds_grids(key.grid_area, positions, nodes[i]);
+      const Bounds<float3> &reference = nodes[i].bounds_;
+      bool equal = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        const float a = candidate.min[axis], b = reference.min[axis];
+        const float c = candidate.max[axis], d = reference.max[axis];
+        equal &= std::memcmp(&a, &b, sizeof(float)) == 0 &&
+                 std::memcmp(&c, &d, sizeof(float)) == 0;
+      }
+      mismatch_nodes += !equal;
+    }
+    std::printf("[XPERF_PBVH_BOUNDS_VERIFY] result=%s nodes=%lld mismatch_nodes=%lld\n",
+                mismatch_nodes ? "MISMATCH" : "MATCH",
+                static_cast<long long>(nodes.size()),
+                static_cast<long long>(mismatch_nodes));
+  }
   if (xperf_use_cached) {
     /* Consume the same dirty-bounds journal and update the same parents. */
     pbvh.flush_bounds_to_parents();
@@ -633,6 +660,7 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   }
   if (xperf_bounds_enabled && std::getenv("BLENDER_MULTIRES_XPERF_TRACE")) {
     std::printf("[XPERF_PBVH_BOUNDS] route=%s faces=%lld samples=%lld\n",
+                xperf_verify ? "VERIFY_REFERENCE" :
                 xperf_use_cached ? "CACHED" : "FULL_FALLBACK",
                 static_cast<long long>(faces.size()),
                 static_cast<long long>(positions.size()));
