@@ -433,7 +433,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "tangent_controls_restore", "tangent_closure", "tangent_overlap_changed",
                       "sparse_roundtrip", "sparse_owned_roundtrip", "bound_states",
                       "bound_mismatch", "bound_faces", "bound_multi_changed", "bound_multi_outside",
-                      "bound_multi_protected", "bound_multi_hidden_mismatch", "bound_multi_rejected")}
+                      "bound_multi_protected", "bound_multi_hidden_mismatch", "bound_multi_rejected",
+                      "joint_high_axis", "joint_low", "joint_exchange", "joint_abort")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -541,7 +542,49 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                     or (bound == "MATCH_PRIVATE" and row["lane"] == "HISTORICAL" and
                         counts["bound_states"] != 1)):
                 raise ValueError("Invalid bound residual witness")
+            joint_expected = (bound == "MATCH_PRIVATE" and tangent_status == "MATCH_PRIVATE"
+                              and controls in {"MATCH_PRIVATE", "HISTORICAL_ONLY"})
+            if joint_expected:
+                if (counts["joint_exchange"] != 1 or counts["joint_abort"] != 1
+                        or counts["joint_high_axis"] != counts["payload"] + counts["tangent"]
+                        or counts["joint_low"] != counts["tangent_low_writers"]):
+                    raise ValueError("Missing or incomplete Q07F private joint exchange")
+            elif any(counts[key] for key in ("joint_high_axis", "joint_low",
+                                              "joint_exchange", "joint_abort")):
+                raise ValueError("Unqualified Q07F private joint exchange")
     return groups
+
+
+def qualify_bound_residuals(groups):
+    """Pinned final fixture qualification, distinct from diagnostic capture."""
+    reasons = []
+    current = historical = 0
+    for group in groups:
+        for row in group:
+            lane = row["lane"]
+            if lane == "CURRENT":
+                current += 1
+                expected_controls, expected_states = "MATCH_PRIVATE", 9
+            elif lane == "HISTORICAL":
+                historical += 1
+                expected_controls, expected_states = "HISTORICAL_ONLY", 1
+            else:
+                reasons.append("unknown lane")
+                continue
+            if (row["result"] != "MATCH_PRIVATE"
+                    or row["tangent_low_result"] != "MATCH_PRIVATE"
+                    or row["tangent_controls_result"] != expected_controls
+                    or row["bound_result"] != "MATCH_PRIVATE"
+                    or int(row["bound_states"]) != expected_states
+                    or int(row["joint_exchange"]) != 1
+                    or int(row["joint_abort"]) != 1
+                    or int(row["joint_low"]) <= 0):
+                reasons.append(f"{lane}: {row['tangent_low_result']}/"
+                               f"{row['tangent_controls_result']}/{row['bound_result']}")
+    if not current:
+        reasons.append("no CURRENT lane exercised")
+    return {"result": "FAIL" if reasons else "MATCH_PRIVATE",
+            "current": current, "historical": historical, "reasons": reasons}
 
 
 def main():
@@ -553,10 +596,14 @@ def main():
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--native-axis-shadow", action="store_true")
     parser.add_argument("--native-seam-shadow", action="store_true")
+    parser.add_argument("--require-bound-residuals", action="store_true",
+                        help="Fail unless the final Q07E4/Q07F private lanes qualify")
     parser.add_argument("--residual-io", action="store_true")
     parser.add_argument("--residual-io-only", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
+    if args.require_bound_residuals and (not args.native_seam_shadow or args.residual_io_only):
+        parser.error("--require-bound-residuals requires a native seam shadow campaign")
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
         parser.error("--commit requires the full build commit SHA")
     campaign_dir = args.campaign.resolve(strict=True)
@@ -721,6 +768,10 @@ def main():
                                for row in entry["carry_pair_shadow"]
                                if int(row["boundary_before"])):
                             raise ValueError("Discovered carry did not pass the native full-surface gate")
+                    entry["bound_qualification"] = qualify_bound_residuals(entry["correction_registry"])
+                    if args.require_bound_residuals and entry["bound_qualification"]["result"] != "MATCH_PRIVATE":
+                        raise ValueError("Q07E4/Q07F qualification failed: " +
+                                         "; ".join(entry["bound_qualification"]["reasons"]))
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
@@ -748,6 +799,11 @@ def main():
         (root/"float_trace_review.json").write_text(json.dumps(report, indent=2)+"\n",
                                                    encoding="utf-8")
     failed = any("error" in row for row in report.values())
+    if args.require_bound_residuals and not failed:
+        # The pinned replay must exercise the carry lane at least once.
+        if not any(row["bound_qualification"]["historical"] for row in report.values()):
+            print("Q07E4/Q07F qualification failed: no HISTORICAL lane exercised", flush=True)
+            failed = True
     if args.residual_io:
         from rc2_residual_io_runner import run_residual_io
         # Run against the same SHA-pinned ordinary legacy fixture, independently

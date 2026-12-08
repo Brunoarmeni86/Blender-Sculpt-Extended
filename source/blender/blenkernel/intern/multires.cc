@@ -5824,6 +5824,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const char *sparse_identity = "NOT_RUN";
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
+                uint64_t joint_high_axis = 0, joint_low = 0;
+                uint64_t joint_exchange = 0, joint_abort = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6059,6 +6061,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   }
                   if (!records_valid || records.empty()) return "REFUSED_RECORDS";
                   corr::Registry registry;
+                  /* Q07F private evidence only. The low records carry persistent
+                   * identity, while the Q06 high/axis keys remain scope-local.
+                   * Never treat this bundle as a persistent layer or a live lease. */
+                  std::vector<bke::multires_layer_residual::Record> joint_candidate_low;
                   const auto verify = [&](const corr::Scope &scope,
                                           const std::vector<corr::Record> &rows) {
                     detail = "verify_scope";
@@ -6502,6 +6508,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                          * No raw target override or re-solving at new weights. */
                         if (historical) {
                           tangent_controls_result = "HISTORICAL_ONLY";
+                          if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0) {
+                            joint_candidate_low = std::move(stored);
+                          }
                           return "MATCH_PRIVATE";
                         }
                         const auto controls = [&]() -> const char * {
@@ -6837,6 +6846,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                      "MISMATCH" : "MATCH_PRIVATE";
                         };
                         tangent_controls_result = controls();
+                        if (std::strcmp(tangent_controls_result, "MATCH_PRIVATE") == 0 &&
+                            std::strcmp(bound_result, "MATCH_PRIVATE") == 0 &&
+                            bound_states == 9) {
+                          joint_candidate_low = std::move(stored);
+                        }
                         return "MATCH_PRIVATE";
                       };
                       tangent_low_result = solve();
@@ -6983,6 +6997,52 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                     [&]() noexcept { called = true; }) || called)
                     return "REFUSED_TRANSACTION";
                   ++stale_refused;
+                  /* Q07F: exercise a single private Positions transaction for
+                   * the already verified high/axis evidence and owned low
+                   * records. RawPosition is an oracle, never a layer term.
+                   * This is a record exchange, NOT native page publication. */
+                  if (!joint_candidate_low.empty()) {
+                    std::vector<corr::Record> high_axis;
+                    for (const auto &row : exchanged) {
+                      if (row.key.domain != corr::Domain::RawPosition) high_axis.push_back(row);
+                    }
+                    if (high_axis.size() != payload_count + tangent_count ||
+                        joint_candidate_low.size() != tangent_low_writers ||
+                        !captured.matches(current_scope())) return "REFUSED_TRANSACTION";
+                    auto joint_revisions = captured.revisions;
+                    const auto prepare_joint = [&](ChannelPlan &joint) {
+                      return joint.reserve(Channel::Positions, high_axis.size(), sizeof(corr::Record)) &&
+                             joint.reserve(Channel::Positions, joint_candidate_low.size(),
+                                 sizeof(bke::multires_layer_residual::Record)) &&
+                             joint.prepared(Channel::Positions, true) &&
+                             joint.seal(captured.ticket.owner, joint_revisions,
+                                        captured.matches(current_scope()));
+                    };
+                    ChannelPlan aborted(corr::Registry::default_budget, captured.ticket.owner,
+                                        joint_revisions, writes, reads);
+                    if (!prepare_joint(aborted) || !aborted.abort()) return "REFUSED_TRANSACTION";
+                    bool joint_called = false;
+                    if (aborted.publish(captured.ticket.owner, joint_revisions,
+                                        [&]() noexcept { joint_called = true; }) || joint_called ||
+                        !captured.revisions.matches(joint_revisions, reads | writes))
+                      return "REFUSED_TRANSACTION";
+                    ++joint_abort;
+                    ChannelPlan joint(corr::Registry::default_budget, captured.ticket.owner,
+                                      joint_revisions, writes, reads);
+                    if (!prepare_joint(joint)) return "REFUSED_TRANSACTION";
+                    std::vector<corr::Record> owned_high_axis;
+                    std::vector<bke::multires_layer_residual::Record> owned_low;
+                    if (!joint.publish(captured.ticket.owner, joint_revisions, [&]() noexcept {
+                          owned_high_axis.swap(high_axis);
+                          owned_low.swap(joint_candidate_low);
+                        }) || !high_axis.empty() || !joint_candidate_low.empty() ||
+                        owned_high_axis.size() != payload_count + tangent_count ||
+                        owned_low.size() != tangent_low_writers)
+                      return "REFUSED_TRANSACTION";
+                    joint_high_axis = owned_high_axis.size();
+                    joint_low = owned_low.size();
+                    ++joint_exchange;
+                  }
                   if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
                   detail = "complete";
@@ -7012,6 +7072,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "bound_result=%s bound_states=%llu bound_mismatch=%llu bound_faces=%llu "
                             "bound_multi_changed=%llu bound_multi_outside=%llu bound_multi_protected=%llu "
                             "bound_multi_hidden_mismatch=%llu bound_multi_rejected=%llu "
+                            "joint_high_axis=%llu joint_low=%llu joint_exchange=%llu joint_abort=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7057,7 +7118,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(bound_multi_outside),
                             static_cast<unsigned long long>(bound_multi_protected),
                             static_cast<unsigned long long>(bound_multi_hidden_mismatch),
-                            static_cast<unsigned long long>(bound_multi_rejected));
+                            static_cast<unsigned long long>(bound_multi_rejected),
+                            static_cast<unsigned long long>(joint_high_axis),
+                            static_cast<unsigned long long>(joint_low),
+                            static_cast<unsigned long long>(joint_exchange),
+                            static_cast<unsigned long long>(joint_abort));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
