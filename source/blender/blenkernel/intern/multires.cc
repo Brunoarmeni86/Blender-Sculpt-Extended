@@ -2793,6 +2793,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     MultiresSculptLayer &layer,
     SubdivCCG &ccg,
     const SculptChangeSet &changes,
+    const SculptSession &session,
+    const bke::pbvh::Tree &live_pbvh,
     const char **r_route_reason)
 {
   if (r_route_reason) {
@@ -4709,7 +4711,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 std::vector<Position> regional_acceptance;
                 bool regional_available=false, closure_exact=false;
                 bool raw_complete=false;
-                const auto observed_revisions=changes.channel_revisions;
+                const auto observed_revisions=live_pbvh.channel_revisions();
+                const auto observed_key=session.multires_owner.key();
+                const uint64_t observed_epoch=session.multires_owner.epoch();
+                const uint64_t observed_view=session.multires_owner.view();
+                const bool owner_at_start=session.subdiv_ccg==&ccg && session.multires_ccg_view_valid() &&
+                    observed_key.valid() && observed_epoch && observed_view;
                 const auto *observed_directory=directory.data();
                 const auto *observed_positions=ccg.positions.data();
                 uint64_t raw_scanned=0, raw_hits=0, raw_escapes=0;
@@ -4786,13 +4793,18 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       }
                     }
                   }
-                  /* Local input witness only. The ChangeSet holds the
-                   * captured PBVH revisions, not a live reservation. Check
-                   * private pointer/layout and exact writer payload before
-                   * reporting; never issue a production receipt. */
-                  bool scope_matches=!observed_revisions.exhausted &&
+                  /* Compare actual live owner/view and PBVH channel clocks
+                   * at the serialized private boundary. This observation is
+                   * not a lifetime reservation or a master generation lease. */
+                  const auto &now=live_pbvh.channel_revisions();
+                  bool scope_matches=owner_at_start && session.subdiv_ccg==&ccg &&
+                      session.multires_ccg_view_valid() &&
+                      session.multires_owner.key()==observed_key &&
+                      session.multires_owner.epoch()==observed_epoch &&
+                      session.multires_owner.view()==observed_view &&
+                      !observed_revisions.exhausted && !now.exhausted &&
                       changes.channel_revisions.channel==observed_revisions.channel &&
-                      !changes.channel_revisions.exhausted &&
+                      now.channel==observed_revisions.channel && !changes.channel_revisions.exhausted &&
                       observed_directory==directory.data() && observed_positions==ccg.positions.data() &&
                       ccg.positions.size()==n && ccg.grid_area==area && ccg.level==mmd.totlvl;
                   for (size_t j=0;j<count;++j) {
@@ -4804,9 +4816,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     }
                   }
                   std::printf("[STABLE01_RC2C_SCOPE] result=%s revisions_exhausted=%d "
-                              "writes=%llu authority=0 master_stores=0\n",
+                              "owner=%llu view=%llu writes=%llu authority=0 master_stores=0\n",
                               scope_matches?"LOCAL_MATCH":"REFUSED",
                               int(observed_revisions.exhausted),
+                              static_cast<unsigned long long>(observed_epoch),
+                              static_cast<unsigned long long>(observed_view),
                               static_cast<unsigned long long>(count));
                   const bool exact=regional_available && closure_exact && !inside_mismatch && !outside_changed &&
                       local_improved==improved && local_rejected==rejected;
@@ -9616,7 +9630,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         layer_route == bke::multires_journal::LayerLocalRoute::Full ?
             MultiresLocalCommitResult::NotApplicable :
             multires_sculpt_layer_commit_top_level_local(
-                *mesh, *mmd, *layer, *ccg, changes, &commit_route_reason);
+                *mesh, *mmd, *layer, *ccg, changes, ss, *pbvh, &commit_route_reason);
     if (local_result == MultiresLocalCommitResult::Success) {
       if (commit_route_trace) {
         std::printf(
