@@ -43,3 +43,11 @@ Each row aggregates four ordinary/protected and direct/frame cells from STAGED C
 ## Pending native comparison
 
 Run RC2 shadow, RC1B audit and XPERF audit with the same installed RC2 binary. Recompute fixture hashes independently, compare only eligible matched bytes, and inspect raw stdout, flags and geometry for each route. Resolve actual group exercise, outside-region dependence, joint witnesses, reuse, rollback/protection and lifecycle findings before assessing parity and certification. This preflight supplies no RC2 runtime or performance evidence.
+
+## Native Release installation and campaign startup attempt
+
+The execution archive `STABLE01_RC2_NATIVE_20261208_130653_027.zip` passed a ZIP CRC check. The Release build installed Blender 5.2.3 LTS on the requested tree. The startup log and `--version` identify `61f75664c6f5`. The installed executable SHA256 was independently recomputed as `06ab13487a8b6a74604e88d7b6cd16e507096373672ad713756160b7f4741afa`.
+
+The three drivers listed all 42 configurations. Zero produced native results. The ordinary and protected Full Direct pilot in each suite exited 1 before fixture preparation, with `ModuleNotFoundError: No module named 'numpy'` in `audit03_surface_compare.py`. The remaining 36 report rows are `COMMON_FIXTURE_UNAVAILABLE`. The suite exits of 2 represent incomplete campaign setup in this attempt. Numerical acceptance, exercise, parity, performance and certification remain open.
+
+Recovery uses the unchanged installed RC2 executable and its bundled standalone Python 3.13.13 at `5.2/python/bin/python.exe`. Verified NumPy 2.3.4, successful imports of the surface comparator and canonical replay, and a passing campaign self-test with this interpreter. The managed session still denies Git access to the source checkout. Run all three campaigns from a Windows session with access to the clean pinned checkout, keeping separate roots and logs. A second build is unnecessary.
