@@ -2,6 +2,7 @@ param(
     [string]$Root = 'C:\BlenderDev',
     [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
     [switch]$NativeAxisShadow,
+    [switch]$NativeSeamShadow,
     [string]$Campaign = 'C:\BlenderDev\STABLE01_RC2_NATIVE_20261208_132055_017\stable01-rc2-shadow\PERF06_F20_NATIVE_20261208_132056'
 )
 
@@ -33,6 +34,7 @@ $python = Join-Path $install '5.2\python\bin\python.exe'
 $native = Join-Path $output 'native'
 $replayOptions = @()
 if ($NativeAxisShadow) { $replayOptions += '--native-axis-shadow' }
+if ($NativeSeamShadow) { $replayOptions += '--native-seam-shadow' }
 & $python (Join-Path $PSScriptRoot 'rc2_float_replay.py') --blender $exe --source $source `
     --commit $commit --campaign $Campaign --root $native @replayOptions
 $rc = $LASTEXITCODE

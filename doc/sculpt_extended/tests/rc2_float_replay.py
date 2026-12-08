@@ -105,12 +105,15 @@ def audit_axis_shadows(path):
     records = {
         "STABLE01_RC2_AXIS_SHADOW": [],
         "STABLE01_RC2_AXIS_PAYLOAD_SHADOW": [],
+        "STABLE01_RC2_SEAM_SHADOW": [],
     }
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         tag, _, fields = line.partition("] ")
         if tag.startswith("[") and tag[1:] in records:
             records[tag[1:]].append(dict(pair.split("=", 1) for pair in fields.split()))
-    return records["STABLE01_RC2_AXIS_SHADOW"], records["STABLE01_RC2_AXIS_PAYLOAD_SHADOW"]
+    return (records["STABLE01_RC2_AXIS_SHADOW"],
+            records["STABLE01_RC2_AXIS_PAYLOAD_SHADOW"],
+            records["STABLE01_RC2_SEAM_SHADOW"])
 
 
 def main():
@@ -121,6 +124,7 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--native-axis-shadow", action="store_true")
+    parser.add_argument("--native-seam-shadow", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
@@ -160,8 +164,10 @@ def main():
                      BLENDER_SCULPT_COLD_START_LOG=str(folder/"cold.log"),
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(folder/"d4.csv"),
                      BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE="1")
-        if args.native_axis_shadow:
+        if args.native_axis_shadow or args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_AXIS_SHADOW_STABLE01"] = "1"
+        if args.native_seam_shadow:
+            flags["BLENDER_MULTIRES_LAYER_COMBINED_SEAM_STABLE01"] = "1"
         (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
         inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
@@ -178,8 +184,17 @@ def main():
             if entry["exit"]:
                 raise RuntimeError(f"Native CHECK exit {entry['exit']}")
             entry["commits"] = audit_log(stdout, args.radius)
-            if args.native_axis_shadow:
-                axis, combined = audit_axis_shadows(stdout)
+            if args.native_axis_shadow or args.native_seam_shadow:
+                axis, combined, seam = audit_axis_shadows(stdout)
+                if args.native_seam_shadow:
+                    entry["axis_payload_seam_shadow"] = seam
+                    if len(seam) != len(entry["commits"]) or any(
+                        row.get("result") in {"INCONCLUSIVE", "REFUSED_BASELINE"}
+                        or row.get("master_stores") != "0"
+                        or row.get("authority") != "0"
+                        for row in seam
+                    ):
+                        raise ValueError("Combined seam shadow missing or inconclusive")
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
@@ -196,6 +211,11 @@ def main():
                             or axis_row["target_before"] != combined_row["target_before"]
                             or int(combined_row["payload_selected"]) <= 0):
                         raise ValueError("Axis/payload shadow comparison not exercised")
+                if args.native_seam_shadow and any(
+                    a["boundary_after"] != s["boundary_before"]
+                    for a, s in zip(combined, seam, strict=True)
+                ):
+                    raise ValueError("Seam shadow baseline differs from the combined witness")
         except (ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             entry["error"] = str(exc)
         print(folder.name, entry.get("error", "trace captured"), flush=True)

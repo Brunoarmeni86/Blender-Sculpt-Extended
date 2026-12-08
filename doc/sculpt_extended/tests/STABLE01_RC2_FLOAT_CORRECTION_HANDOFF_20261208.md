@@ -65,3 +65,19 @@ Evidence archive `RC2_FLOAT_20261208_164926_559.rar`, SHA256 `cc34ddd6830ce76c15
 The next revision uses the same launcher switch. It first evaluates the axis-only shadow, then reuses the already validated S02b payload candidates on the private pages and runs one independent CCG evaluation with both mechanisms present. `axis_payload_shadow` is reported separately from `axis_shadow`. The combined witness checks that the two selected sets are disjoint, counts exact samples per set, and measures remaining interior and boundary differences and changes outside the union. Compare `selected_exact == selected`, `payload_exact == payload_selected`, `interior_after == 0`, and the three protection and outside counters. `MISMATCH` remains expected if boundary differences persist. Neither the scope of the seam solver nor publication or persistence changes in this revision.
 
 The independent prior runs make zero remaining interior differences a testable hypothesis. The combined C++ translation unit compiled with the existing VS2022 Release flags, the parser accepts both tags and the original 77-sample offline proof passes. Linking and native execution of the combined revision remain pending.
+
+## Combined result and seam test
+
+The workstation completed both fixtures at `02df731661b16b288f0414edb020f8d29b3ceefa`. All six combined observations had zero interior differences. Across three commits the axis and payload lanes made 101 selected samples exact with zero overlap, no changes outside their union, and no changes to protected or previously unchanged samples. The third commit has 24 ordinary and 28 protected boundary differences. The archive is `RC2_FLOAT_20261208_170134_612.rar` with SHA256 `8a59125c5c3fc53cfa7ba527460af187f069d0cb42b11325519c20c5c2bd274c`. Blender SHA256 is `02e4654769056bb8c55e0b0775eb094ecbb567f2f66e252a8893d6cc57c4c9ae`.
+
+Use the next revision of the same launcher from a clean audit checkout:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\doc\sculpt_extended\tests\Run-RC2-Float-Trace.ps1 -NativeSeamShadow
+```
+
+This switch also runs the axis and payload shadows. The new seam trial starts from the same corrected private pages and applies the same tangent correction to the baseline, every full numeric probe, proposal rebuild and final retained-group replay. It requires exact interiors and unchanged protected positions before searching. Regional probes are disabled for the new trial because they do not carry the tangent correction. Existing writer selection, dependency closure, bounded group search and rollback are reused. The new trial keeps its retained proposals separate from the existing diagnostics.
+
+Review `axis_payload_seam_shadow` in the native report. `boundary_before` must match the combined shadow. `IMPROVED` means that at least one residual got smaller without regression, even if the remaining count is unchanged. Check `boundary_after` and the interior, protection, unchanged and outside counters. `EXACT` requires zero boundary residuals and no regressions. `NO_RETAINED_WRITES` records a bounded search with no retained proposal. It does not establish that no exact solution exists. No persistent data writes are part of this test.
+
+The C++ translation unit builds with the existing VS2022 Release flags. The launcher parsed and the report parser passed a synthetic seam result and the two previous native fixture logs. A linked build and a workstation run are pending.
