@@ -603,8 +603,14 @@ def stable_fixture_origin(origin, identity, fixture):
     original = json.loads((origin / "identity.json").read_text(encoding="utf-8"))
     results = json.loads((origin / "results.json").read_text(encoding="utf-8"))
     phase = original.get("fixture_prepare_phase")
-    if (original.get("stable_profile") != "legacy" or
-            original.get("stable_fixture_policy") != "neutral-shared-v1" or
+    recovery = identity.get("stable_fixture_policy") == "rc1-neutral-shared-v1"
+    policy_ok = (original.get("stable_fixture_policy") == "rc1-neutral-shared-v1" and
+                 original.get("stable_profile") is None and
+                 original.get("protected_fixture_perf06") is identity.get("protected_fixture_perf06") and
+                 original.get("reconstruction") is identity.get("reconstruction")) if recovery else (
+                 original.get("stable_profile") == "legacy" and
+                 original.get("stable_fixture_policy") == "neutral-shared-v1")
+    if (not policy_ok or
             original.get("fixture_origin") != "PREPARED_NEUTRAL" or
             phase not in ("GLOBAL_PREPARE", "GLOBAL_PREPARE_RETRY1", "GLOBAL_PREPARE_RETRY2") or
             not all(k in original and original[k] == identity[k] for k in STABLE_FIXTURE_KEYS) or
@@ -613,6 +619,10 @@ def stable_fixture_origin(origin, identity, fixture):
     flags = json.loads((origin / phase / "flags.json").read_text(encoding="utf-8"))
     if any(k.upper().startswith("BLENDER_") for k in flags):
         raise RuntimeError("Common fixture preparation was not neutral")
+    if recovery and (flags.get("BSE_PERF06_PROTECTED_FIXTURE", "0") !=
+                     ("1" if identity["protected_fixture_perf06"] else "0") or
+                     flags.get("BSE_PERF01_RECONSTRUCTION") != "1"):
+        raise RuntimeError("RC1 fixture preparation flags mismatch")
     source_file = origin / "factory_layer.blend"
     expected = original.get("fixture_sha256")
     if not expected or sha(source_file) != expected or fixture.exists():
@@ -621,6 +631,17 @@ def stable_fixture_origin(origin, identity, fixture):
     if sha(fixture) != expected or sha(source_file) != expected:
         raise RuntimeError("Common fixture copy mismatch")
     return expected
+
+def rc1_control_flags(flags, phase, route, frame, regional):
+    result = dict(flags)
+    if phase == "PREPARE":
+        return {k: v for k, v in result.items() if not k.upper().startswith("BLENDER_")}
+    if phase == "CHECK" and route == "STAGED":
+        result.update(BLENDER_SCULPT_FAST_TANGENT_SOLVE="1" if frame else "0",
+                      BLENDER_SCULPT_COMMIT_FRAME_CACHE="1" if frame else "0",
+                      BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1" if regional else "0")
+    return result
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -705,10 +726,15 @@ def main():
                    help="S03 exact scratch repair on protected GLOBAL/REJECT CHECK only")
     p.add_argument("--stable-fixture-origin", type=Path,
                    help="Reuse a verified neutral LEGACY run fixture; no artist files")
+    p.add_argument("--rc1-shared-fixture", action="store_true",
+                   help="Neutral RC1 fixture and explicit STAGED CHECK controls")
     args = p.parse_args()
+    if args.rc1_shared_fixture and (args.stable_profile or not args.candidate_ab or
+            not args.reconstruction or not args.canonical_oracle_perf06):
+        p.error("RC1 shared fixture requires canonical reconstruction A/B")
     if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
         p.error("S03 repair requires protected canonical C02 A/B")
-    if args.stable_fixture_origin and args.stable_profile not in ("default", "optimized"):
+    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized"):
         p.error("Shared fixture reuse requires DEFAULT or OPTIMIZED stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
@@ -872,7 +898,9 @@ def main():
                     runner_sha256=sha(Path(__file__)), level=args.level, grid=args.grid,
                     size=args.size, repeats=args.repeats, candidate_ab=args.candidate_ab,
                     stable_profile=args.stable_profile,
-                    stable_fixture_policy="neutral-shared-v1" if args.stable_profile else None,
+                    stable_fixture_policy=("rc1-neutral-shared-v1" if args.rc1_shared_fixture else
+                                            "neutral-shared-v1" if args.stable_profile else None),
+                     reconstruction=args.reconstruction,
                     base_sparse=args.base_sparse, keep_ccg_requested=args.keep_ccg,
                     layers=args.layers, brush=args.brush, layer_oracle=args.layer_oracle,
                     layer_grid_audit=args.layer_grid_audit, lifecycle=args.lifecycle,
@@ -1065,6 +1093,9 @@ def main():
             flags["BSE_PERF01_PREPARE_RETRY"] = str(prepare_retry)
         if args.stable_profile:
             flags = stable_profile_flags(flags, args.stable_profile, phase, args.reconstruction)
+        if args.rc1_shared_fixture:
+            flags = rc1_control_flags(flags, phase, route, args.shared_frame_cache_perf06,
+                                      args.retained_assets_perf06)
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
@@ -1218,7 +1249,7 @@ def main():
             prep = invoke("PREPARE", "GLOBAL", 1, prepare_retry=attempt)
         if prep["result"] != "COMPLETE_REVIEW_REQUIRED" or not fixture.is_file():
             raise SystemExit("Fixture preparation failed: " + str(out))
-        if args.stable_profile:
+        if args.stable_profile or args.rc1_shared_fixture:
             identity["fixture_origin"] = "PREPARED_NEUTRAL"
             identity["fixture_prepare_phase"] = next(
                 k for k, v in results.items() if v is prep)
