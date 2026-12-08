@@ -3733,6 +3733,22 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         Metrics interior, boundary, forward;
         uint64_t reported = 0, invalid_frame = 0;
         uint64_t forward_skipped = 0, neighbor_tested = 0, neighbor_exact = 0;
+        const char *trace_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE");
+        const bool trace_float = trace_env && std::strcmp(trace_env, "1") == 0;
+        uint64_t traced = 0;
+        const auto float_bits = [](const float value) {
+          uint32_t bits;
+          std::memcpy(&bits, &value, sizeof(bits));
+          return unsigned(bits);
+        };
+        const auto trace_vector = [&](const char *name, const float3 &value) {
+          std::printf(" %s=%08x,%08x,%08x",
+                      name, float_bits(value.x), float_bits(value.y), float_bits(value.z));
+        };
+        struct ForwardTrace {
+          float3 composed;
+          float3 displacement;
+        };
         /* F22-E1: the inverse witness above is not a roundtrip proof.
          * On strict interior equal-resolution samples, replay the active
          * staged value in the actual stack order before any master store.
@@ -3767,7 +3783,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             native /= layer.strength;
             const float3 &candidate = staged[int64_t(source)];
             if (!edge) {
-              const auto replay = [&](const float3 &active, float3 &position) {
+              const auto replay = [&](const float3 &active,
+                                      float3 &position,
+                                      ForwardTrace *trace = nullptr) {
                 if (!base[g].disps || base[g].level != mmd.totlvl || base[g].totdisp != area) {
                   return false;
                 }
@@ -3786,13 +3804,18 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     composed += float3(grid.disps[i]) * entry.strength;
                   }
                 }
+                const float3 displacement = math::transform_direction(tangent, composed);
                 position = P;
-                position += math::transform_direction(tangent, composed);
+                position += displacement;
+                if (trace) {
+                  *trace = {composed, displacement};
+                }
                 return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
               };
               const float3 &target = ccg.positions[int64_t(g) * area + i];
               float3 reconstructed;
-              if (replay(candidate, reconstructed)) {
+              ForwardTrace trace;
+              if (replay(candidate, reconstructed, trace_float ? &trace : nullptr)) {
                 const uint64_t old_changed = forward.bit_changed;
                 forward.add(target, reconstructed);
                 if (forward.bit_changed != old_changed && neighbor_tested < 128) {
@@ -3889,6 +3912,41 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   if (found) {
                     choice.offer(float3(witness.value[0], witness.value[1], witness.value[2]), 4, true);
                   }
+                  if (trace_float && !choice.found) {
+                    ++traced;
+                    std::printf("[PERF06_F22_FLOAT_SAMPLE] grid=%d offset=%d", g, i);
+                    trace_vector("target", target);
+                    trace_vector("limit", P);
+                    trace_vector("tx", tangent.x_axis());
+                    trace_vector("ty", tangent.y_axis());
+                    trace_vector("tz", tangent.z_axis());
+                    trace_vector("base", float3(base[g].disps[i]));
+                    trace_vector("stage", candidate);
+                    trace_vector("reference_inverse", native);
+                    trace_vector("composed", trace.composed);
+                    trace_vector("displacement", trace.displacement);
+                    trace_vector("reconstructed", reconstructed);
+                    std::printf(" authority=0\n");
+                    unsigned index = 0;
+                    for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+                      const unsigned layer_index = index++;
+                      if (!bke::multires_layers::is_effective(entry) || !entry.disps ||
+                          entry.level <= 0)
+                      {
+                        continue;
+                      }
+                      const bool active = &entry == &layer;
+                      const MDisps &grid = entry.disps[g];
+                      if (!active && !grid.disps) {
+                        continue;
+                      }
+                      std::printf("[PERF06_F22_FLOAT_LAYER] index=%u active=%d strength=%08x",
+                                  layer_index, int(active), float_bits(entry.strength));
+                      trace_vector("payload", active ? candidate : float3(grid.disps[i]));
+                      std::printf(" authority=0\n");
+                    }
+                    std::printf("[PERF06_F22_FLOAT_END] grid=%d offset=%d authority=0\n", g, i);
+                  }
                   if (choice.found && correction_channels_valid &&
                       correction_count < corrections.size())
                   {
@@ -3955,6 +4013,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     static_cast<unsigned long long>(neighbor_tested),
                     static_cast<unsigned long long>(neighbor_exact),
                     static_cast<unsigned long long>(forward.bit_changed - neighbor_tested));
+        if (trace_float) {
+          std::printf("[PERF06_F22_FLOAT_SUMMARY] traced=%llu untested=%llu authority=0\n",
+                      static_cast<unsigned long long>(traced),
+                      static_cast<unsigned long long>(forward.bit_changed - neighbor_tested));
+        }
       }
       std::fflush(stdout);
     }
