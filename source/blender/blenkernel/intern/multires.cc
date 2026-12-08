@@ -1723,7 +1723,8 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
         }
         ++cleared_grids;
       }
-      if (word_clear) {
+      const char *word_trace = BLI_getenv("BLENDER_MULTIRES_XPERF_TRACE");
+      if (word_clear && word_trace && word_trace[0] == '1' && word_trace[1] == '\0') {
         std::printf("[XPERF_WORD_CLEAR] route=%s grids=%llu slots=%llu authority=0\n",
                     use_words ? "WORD" : "LEGACY",
                     static_cast<unsigned long long>(cleared_grids),
