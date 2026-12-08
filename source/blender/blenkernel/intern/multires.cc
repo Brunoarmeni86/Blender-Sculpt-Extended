@@ -3957,6 +3957,44 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             return true;
           };
           const bool scope_ok = seam_scope();
+          /* G: census transitive overlap of conservative target footprints.
+           * Do not interpret disjoint observed components as write authority.
+           * This is opt-in diagnostics only; no change to the solver groups. */
+          const char *component_env =
+              BLI_getenv("BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01");
+          if (component_env && std::strcmp(component_env,"1")==0) {
+            bke::multires_seam_solver::ComponentCensus census;
+            if (scope_ok && boundary==seam_targets.size() && n<=262144) {
+              try {
+                census=bke::multires_seam_solver::overlap_components(
+                    seam_targets.size(),65536,262144,
+                    [&](size_t i,std::vector<uint64_t> &slots) {
+                      Plan p{uint64_t(n)};
+                      if (!p.target(seam_targets[i])) return false;
+                      for (int stage=5;stage>=0;--stage) {
+                        if (!p.reverse_stage_local(stage,lookup)) return false;
+                      }
+                      std::vector<Slot> seeds;
+                      std::unordered_set<Slot> impact;
+                      if (!p.raw_members(seeds) || !close_raw(seeds,impact)) return false;
+                      if (impact.size()>65536) return false;
+                      slots.assign(impact.begin(),impact.end());
+                      return true;
+                    });
+              }
+              catch (const std::bad_alloc &) {
+                census={};
+              }
+            }
+            std::printf("[STABLE01_S02_COMPONENT_CENSUS] result=%s targets=%llu components=%llu "
+                        "largest=%llu unique_slots=%llu visits=%llu authority=0 master_stores=0\n",
+                        census.complete?"COMPLETE_CONSERVATIVE":"REFUSED",
+                        static_cast<unsigned long long>(seam_targets.size()),
+                        static_cast<unsigned long long>(census.components),
+                        static_cast<unsigned long long>(census.largest),
+                        static_cast<unsigned long long>(census.unique_slots),
+                        static_cast<unsigned long long>(census.visits));
+          }
           std::printf("[STABLE01_S02_SEAM_SCOPE] result=%s boundary=%llu targets=%llu "
                       "raw_reads=%llu affected_outputs=%llu excluded_outputs=%llu "
                       "protected_outputs=%llu available_slots=%llu authority=0\n",
@@ -9664,6 +9702,11 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       uint64_t other_changed = 0;
       const auto try_repair = [&]() -> bool {
         if (!global_layout || global_before.size() != global_count ||
+            !layer->disps || !result || layer->grids_num != ccg->grids_num ||
+            layer->grids_num != mesh->corners_num ||
+            MEM_allocN_len(layer->disps) < size_t(layer->grids_num)*sizeof(MDisps) ||
+            MEM_allocN_len(result) < size_t(layer->grids_num)*sizeof(MDisps) ||
+            (keep_implicit_zero && keep_null.size()!=layer->grids_num) ||
             !t1532_geometry_only || !BLI_thread_is_main() || ss.cache || ss.filter_cache ||
             ss.expand_cache || DEG_is_evaluated_id(&object->id) || DEG_is_evaluated_id(&mesh->id) ||
             ID_REAL_USERS(&mesh->id) != 1 || object->id.lib || object->id.override_library ||
@@ -9685,7 +9728,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           if (old.level != mmd->totlvl || old.totdisp != area ||
               candidate.level != mmd->totlvl || candidate.totdisp != area ||
               (old.disps && MEM_allocN_len(old.disps) < bytes) ||
-              !candidate.disps || MEM_allocN_len(candidate.disps) < bytes)
+              !candidate.disps || candidate.disps==old.disps ||
+              MEM_allocN_len(candidate.disps) < bytes)
           {
             return false;
           }
