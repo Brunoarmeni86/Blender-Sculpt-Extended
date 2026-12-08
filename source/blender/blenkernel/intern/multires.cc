@@ -1684,7 +1684,8 @@ static void multires_xperf_shadow_replay(const SculptSession &ss, const SubdivCC
   const uint64_t n = uint64_t(samples);
   /* Bounded work as well as requested page storage. This shadow may
    * scan the complete native bitmap but never the dense positions. */
-  if ((n - 1) / 64 + 1 > 8 * 1024 * 1024) {
+  constexpr uint64_t word_budget = 8 * 1024 * 1024;
+  if ((n - 1) / 64 + 1 > word_budget) {
     std::printf("[XPERF_JOURNAL_REPLAY] result=SKIP_WORK_BUDGET authority=0\n");
     return;
   }
@@ -1699,6 +1700,7 @@ static void multires_xperf_shadow_replay(const SculptSession &ss, const SubdivCC
   };
   const auto *words = bits.data();
   bool ok = true;
+  uint64_t visited_words = 0;
   const auto &flags = ccg.sculpt_dirty_position_grid_flags;
   for (const int grid : ccg.sculpt_dirty_position_grids) {
     if (grid < 0 || grid >= ccg.grids_num || flags.size() != ccg.grids_num || !flags[grid]) {
@@ -1708,6 +1710,10 @@ static void multires_xperf_shadow_replay(const SculptSession &ss, const SubdivCC
     uint64_t begin = uint64_t(grid) * uint64_t(ccg.grid_area);
     const uint64_t end = begin + uint64_t(ccg.grid_area);
     while (begin < end) {
+      if (++visited_words > word_budget) {
+        std::printf("[XPERF_JOURNAL_REPLAY] result=SKIP_WORK_BUDGET authority=0\n");
+        return;
+      }
       const uint64_t offset = begin % 64;
       const uint64_t count = std::min<uint64_t>(end - begin, 64 - offset);
       const uint64_t mask = words[begin / 64] & (low(count) << offset);
