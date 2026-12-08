@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 /* Bounded proposal generator for detached seam trials. Neither the matrix
  * nor the result grants publication authority. Hard output constraints
@@ -253,6 +254,130 @@ inline bool solve_constrained(const System &s,const Constraints &c,Step &out)
   out = x;
   return true;
 }
+
+/* RC2-C2/C3: sparse projected rows, small bounded dense factor.
+ * No global component-size allocation. The cache is owned by a single
+ * private proposal group. Exact structural/coefficient equality is
+ * required; changed RHS/limits need not rebuild the factor. The existing
+ * independent native oracle remains the only acceptance test. */
+class SparseFactor {
+  std::size_t rows_=0, columns_=0;
+  std::vector<std::size_t> offsets_;
+  std::vector<uint8_t> indices_;
+  std::vector<double> values_;
+  std::array<Step,max_columns> factor_{};
+  double scale_=0.0;
+  bool valid_=false;
+
+ public:
+  bool prepare(const System &s,const Constraints &c,bool &reused)
+  {
+    reused=false;
+    if (!s.rows || s.rows>max_rows || !s.columns || s.columns>max_columns ||
+        s.columns!=c.columns || c.rank>=c.columns) {
+      valid_=false;
+      return false;
+    }
+    std::vector<std::size_t> offsets{0};
+    std::vector<uint8_t> indices;
+    std::vector<double> values;
+    double scale=0.0;
+    for (std::size_t i=0;i<s.rows;++i) {
+      Step row=s.jacobian[i];
+      if (!c.project(row)) { valid_=false; return false; }
+      for (std::size_t j=0;j<s.columns;++j) {
+        const double v=row[j];
+        if (!std::isfinite(v)) { valid_=false; return false; }
+        if (v!=0.0) {
+          indices.push_back(uint8_t(j));
+          values.push_back(v);
+          scale=std::max(scale,std::abs(v));
+        }
+      }
+      offsets.push_back(values.size());
+    }
+    if (!(scale>0.0)) { valid_=false; return false; }
+    if (valid_ && rows_==s.rows && columns_==s.columns &&
+        offsets_==offsets && indices_==indices && values_==values) {
+      reused=true;
+      return true;
+    }
+    valid_=false;
+    std::array<Step,max_columns> factor{};
+    for (std::size_t i=0;i<s.rows;++i) {
+      for (std::size_t j=offsets[i];j<offsets[i+1];++j) {
+        const double v=values[j]/scale;
+        for (std::size_t k=offsets[i];k<=j;++k)
+          factor[indices[j]][indices[k]]+=v*(values[k]/scale);
+      }
+    }
+    double diagonal=0.0;
+    for (std::size_t j=0;j<s.columns;++j)
+      diagonal=std::max(diagonal,factor[j][j]);
+    if (!(diagonal>0.0) || !std::isfinite(diagonal)) return false;
+    for (std::size_t j=0;j<s.columns;++j) {
+      factor[j][j]+=diagonal*1.0e-8;
+      for (std::size_t k=0;k<=j;++k) {
+        double v=factor[j][k];
+        for (std::size_t l=0;l<k;++l) v-=factor[j][l]*factor[k][l];
+        if (!std::isfinite(v)) return false;
+        if (j==k) {
+          if (!(v>0.0)) return false;
+          factor[j][k]=std::sqrt(v);
+        }
+        else factor[j][k]=v/factor[k][k];
+      }
+    }
+    rows_=s.rows; columns_=s.columns; scale_=scale;
+    offsets_=std::move(offsets); indices_=std::move(indices); values_=std::move(values);
+    factor_=factor; valid_=true;
+    return true;
+  }
+
+  std::size_t nonzeros() const { return valid_ ? values_.size() : 0; }
+
+  /* prepare is deliberately part of this call: never solve a stale
+   * factor with a caller-provided different projected matrix. */
+  bool solve_proposal(const System &s,const Constraints &c,Step &out,bool &reused)
+  {
+    if (!prepare(s,c,reused)) return false;
+    Step x{};
+    for (std::size_t i=0;i<rows_;++i) {
+      const double r=s.residual[i]/scale_;
+      if (!std::isfinite(r)) return false;
+      for (std::size_t j=offsets_[i];j<offsets_[i+1];++j)
+        x[indices_[j]]+=(values_[j]/scale_)*r;
+    }
+    for (std::size_t j=0;j<columns_;++j) {
+      for (std::size_t k=0;k<j;++k) x[j]-=factor_[j][k]*x[k];
+      x[j]/=factor_[j][j];
+    }
+    for (std::size_t j=columns_;j-- >0;) {
+      for (std::size_t k=j+1;k<columns_;++k) x[j]-=factor_[k][j]*x[k];
+      x[j]/=factor_[j][j];
+      if (!std::isfinite(x[j])) return false;
+    }
+    double factor=1.0;
+    for (std::size_t j=0;j<columns_;++j) {
+      if (!std::isfinite(s.limits[j]) || !(s.limits[j]>0.0)) return false;
+      if (std::abs(x[j])>s.limits[j]) factor=std::min(factor,s.limits[j]/std::abs(x[j]));
+    }
+    for (std::size_t j=0;j<columns_;++j) x[j]*=factor;
+    if (!c.project(x)) return false;
+    factor=1.0;
+    for (std::size_t j=0;j<columns_;++j)
+      if (std::abs(x[j])>s.limits[j]) factor=std::min(factor,s.limits[j]/std::abs(x[j]));
+    bool changed=false;
+    for (std::size_t j=0;j<columns_;++j) {
+      x[j]*=factor;
+      if (!std::isfinite(x[j]) || std::abs(x[j])>s.limits[j]) return false;
+      changed |= x[j]!=0.0;
+    }
+    if (!changed) return false;
+    out=x;
+    return true;
+  }
+};
 
 /* Evaluate both proposed steps against the same measured matrix. This
  * ranks trials only; the native independent reconstruction decides. */
