@@ -75,5 +75,18 @@ int main()
          error.numeric_squared==0.3125);
   assert(!error.add(std::numeric_limits<double>::infinity(),0.0) && !error.valid);
   assert(!error.add(0.0,0.0) && error.samples==2);
+  const auto footprint=[](std::size_t i,std::vector<uint64_t> &slots) {
+    const std::array<std::vector<uint64_t>,4> cases{{{1,2},{2,3},{3,4},{9}}};
+    slots=cases[i];
+    return true;
+  };
+  auto components=overlap_components(4,5,7,footprint);
+  assert(components.complete && components.components==2 && components.largest==3 &&
+         components.unique_slots==5 && components.visits==7);
+  assert(!overlap_components(4,4,7,footprint).complete);
+  assert(!overlap_components(4,5,6,footprint).complete);
+  assert(!overlap_components(129,100,100,footprint).complete);
+  assert(!overlap_components(1,5,5,[](std::size_t,std::vector<uint64_t>&){return false;}).complete);
+  assert(!overlap_components(1,5,5,[](std::size_t,std::vector<uint64_t>&){return true;}).complete);
   std::puts("STABLE01_SEAM_SOLVER_PASS");
 }
