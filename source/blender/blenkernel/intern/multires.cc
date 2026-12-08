@@ -5827,6 +5827,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t joint_high_axis = 0, joint_low = 0;
                 uint64_t joint_exchange = 0, joint_abort = 0;
                 uint64_t joint_axis = 0, axis_rejected = 0, carry_private = 0;
+                uint64_t geometry_abort = 0, geometry_exchange = 0, geometry_restore = 0;
+                uint64_t geometry_changed = 0, geometry_mismatch = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6619,6 +6621,115 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                           uint64_t(edge_rejected);
                           if (axis_rejected != 3) bound_result = "REFUSED_BINDING";
                         }
+                        /* Q07F5a: a real descriptor exchange on a DETACHED
+                         * stack. The before directory is borrowed read-only
+                         * from the master; the candidate pages and residual
+                         * array remain owned by their existing private owners.
+                         * No live pointer, revision or dirty flag is changed. */
+                        const auto geometry_probe = [&]() -> bool {
+                          using namespace bke::multires_changes;
+                          using bke::multires_transaction::ChannelPlan;
+                          constexpr ChannelMask writes = bit(Channel::Positions);
+                          constexpr ChannelMask reads = corr::dependencies;
+                          constexpr size_t budget = 32 * 1024 * 1024;
+                          if (!captured.matches(current_scope()) ||
+                              replay_layer->disps != replay_directory.data() ||
+                              replay_layer->residual_stage != clone->residual_stage ||
+                              replay_layer->residual_stage_num != clone->residual_stage_num ||
+                              stored_axis.empty() || !layer.disps ||
+                              bke::multires_layers::residual_stage_present(layer))
+                            return false;
+                          MDisps *other_directory = layer.disps;
+                          MultiresLayerResidualStage *other_stage = nullptr;
+                          int other_count = 0;
+                          std::vector<storage::AxisRecord> other_axis;
+                          bool candidate_installed = true;
+                          const auto exchange = [&]() noexcept {
+                            std::swap(replay_layer->disps, other_directory);
+                            std::swap(replay_layer->residual_stage, other_stage);
+                            std::swap(replay_layer->residual_stage_num, other_count);
+                            stored_axis.swap(other_axis);
+                            candidate_installed = !candidate_installed;
+                          };
+                          /* Establish the before state on this isolated stack.
+                           * Every evaluator using these pointers is destroyed
+                           * before another exchange. On exit restore the exact
+                           * candidate fields for the existing control matrix. */
+                          exchange();
+                          BLI_SCOPED_DEFER([&]() {
+                            if (!candidate_installed) exchange();
+                          });
+                          auto before = multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                          if (!before || before->positions.size() != n) return false;
+                          Array<float3> before_positions = std::move(before->positions);
+                          before.reset();
+                          for (const auto &p : before_positions)
+                            if (!finite_exact(p, p)) return false;
+                          auto revisions = captured.revisions;
+                          const auto prepare = [&](ChannelPlan &plan) {
+                            return plan.reserve(Channel::Positions, replay_page_count, grid_bytes) &&
+                                   plan.reserve(Channel::Positions, axis_corrections.size(),
+                                                sizeof(storage::AxisRecord)) &&
+                                   plan.reserve(Channel::Positions, stored.size(),
+                                                sizeof(MultiresLayerResidualStage)) &&
+                                   plan.prepared(Channel::Positions, true) &&
+                                   plan.seal(captured.ticket.owner, revisions,
+                                             captured.matches(current_scope()));
+                          };
+                          const auto make_before = [&]() {
+                            return !candidate_installed && replay_layer->disps == layer.disps &&
+                                   !replay_layer->residual_stage && !replay_layer->residual_stage_num &&
+                                   stored_axis.empty() && other_directory == replay_directory.data() &&
+                                   other_stage == clone->residual_stage &&
+                                   other_count == clone->residual_stage_num &&
+                                   size_t(other_axis.size()) == tangent_count;
+                          };
+                          if (!make_before()) return false;
+                          ChannelPlan abort_plan(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(abort_plan) || !abort_plan.abort() ||
+                              abort_plan.publish(captured.ticket.owner, revisions, exchange) ||
+                              !make_before() ||
+                              !captured.revisions.matches(revisions, reads | writes)) return false;
+                          ++geometry_abort;
+                          ChannelPlan forward(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(forward) ||
+                              !forward.publish(captured.ticket.owner, revisions, exchange) ||
+                              !candidate_installed || replay_layer->disps != replay_directory.data() ||
+                              replay_layer->residual_stage != clone->residual_stage ||
+                              replay_layer->residual_stage_num != clone->residual_stage_num ||
+                              size_t(stored_axis.size()) != tangent_count) return false;
+                          auto candidate = bound_reference();
+                          if (!candidate || candidate->positions.size() != n) return false;
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            const auto &p = candidate->positions[slot];
+                            const float3 &expected = exact_view ? exact_view->positions[slot] :
+                                raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                                union_view->positions[slot];
+                            geometry_mismatch += !finite_exact(p, expected);
+                            geometry_changed += !finite_exact(p, before_positions[slot]);
+                          }
+                          candidate.reset();
+                          if (geometry_mismatch || !geometry_changed) return false;
+                          ++geometry_exchange;
+                          /* Reverse via the same no-fail exchange and a fresh
+                           * revision lease. This proves detached geometry
+                           * roundtrip, not rollback of the operational master. */
+                          ChannelPlan reverse(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(reverse) ||
+                              !reverse.publish(captured.ticket.owner, revisions, exchange) ||
+                              !make_before()) return false;
+                          auto restored = multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                          if (!restored || restored->positions.size() != n) return false;
+                          for (int64_t slot = 0; slot < n; ++slot)
+                            geometry_mismatch += !finite_exact(before_positions[slot],
+                                                               restored->positions[slot]);
+                          restored.reset();
+                          if (geometry_mismatch || !captured.matches(current_scope())) return false;
+                          ++geometry_restore;
+                          return true;
+                        };
+                        if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !geometry_probe())
+                          bound_result = "REFUSED_GEOMETRY";
                         /* Q07C/D: an accepted original-state tangent-low candidate
                          * is necessary but not sufficient for layer semantics.
                          * Probe only CURRENT here; historical still exercises
@@ -7197,6 +7308,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "bound_multi_hidden_mismatch=%llu bound_multi_rejected=%llu "
                             "joint_high_axis=%llu joint_low=%llu joint_exchange=%llu joint_abort=%llu "
                             "joint_axis=%llu axis_rejected=%llu carry_private=%llu "
+                            "geometry_abort=%llu geometry_exchange=%llu geometry_restore=%llu "
+                            "geometry_changed=%llu geometry_mismatch=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7249,7 +7362,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(joint_abort),
                             static_cast<unsigned long long>(joint_axis),
                             static_cast<unsigned long long>(axis_rejected),
-                            static_cast<unsigned long long>(carry_private));
+                            static_cast<unsigned long long>(carry_private),
+                            static_cast<unsigned long long>(geometry_abort),
+                            static_cast<unsigned long long>(geometry_exchange),
+                            static_cast<unsigned long long>(geometry_restore),
+                            static_cast<unsigned long long>(geometry_changed),
+                            static_cast<unsigned long long>(geometry_mismatch));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 

@@ -435,7 +435,9 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "bound_mismatch", "bound_faces", "bound_multi_changed", "bound_multi_outside",
                       "bound_multi_protected", "bound_multi_hidden_mismatch", "bound_multi_rejected",
                       "joint_high_axis", "joint_low", "joint_exchange", "joint_abort",
-                      "joint_axis", "axis_rejected", "carry_private")}
+                      "joint_axis", "axis_rejected", "carry_private", "geometry_abort",
+                      "geometry_exchange", "geometry_restore", "geometry_changed",
+                      "geometry_mismatch")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -522,7 +524,7 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                 raise ValueError("Invalid tangent-low controls witness")
             bound = row["bound_result"]
             if (bound not in {"NOT_RUN", "REFUSED_BINDING", "MISMATCH",
-                              "REFUSED_MULTI", "MULTI_MISMATCH", "MATCH_PRIVATE"}
+                              "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY", "MATCH_PRIVATE"}
                     or not 0 <= counts["bound_states"] <= 9
                     or counts["bound_faces"] > 512
                     or counts["bound_multi_rejected"] > 3
@@ -545,8 +547,15 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                 raise ValueError("Invalid bound residual witness")
             joint_expected = (bound == "MATCH_PRIVATE" and tangent_status == "MATCH_PRIVATE"
                               and controls in {"MATCH_PRIVATE", "HISTORICAL_ONLY"})
-            if counts["axis_rejected"] > 3 or counts["carry_private"] > 2:
-                raise ValueError("Invalid Q07F Axis/carry exercise counters")
+            if (counts["axis_rejected"] > 3 or counts["carry_private"] > 2
+                    or not 0 <= counts["geometry_restore"] <= counts["geometry_exchange"]
+                        <= counts["geometry_abort"] <= 1):
+                raise ValueError("Invalid Q07F Axis/carry/geometry exercise counters")
+            if bound == "MATCH_PRIVATE" and (
+                    counts["geometry_abort"] != 1 or counts["geometry_exchange"] != 1
+                    or counts["geometry_restore"] != 1 or counts["geometry_mismatch"]
+                    or not counts["geometry_changed"]):
+                raise ValueError("Detached geometry exchange/restore not qualified")
             if joint_expected:
                 if (counts["joint_exchange"] != 1 or counts["joint_abort"] != 1
                         or counts["joint_axis"] != counts["tangent"]
