@@ -378,7 +378,7 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
                                        float u,
                                        float v,
                                        Span<uint64_t> writers,
-                                       bool &reads_writer);
+                                       uint32_t &writer_mask);
 
 void displacement_detach(Subdiv *subdiv);
 
