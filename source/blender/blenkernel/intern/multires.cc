@@ -2658,6 +2658,97 @@ bool bke::multires_layers::visible_direct_delta(Object &object,
 static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg);
 
+/* Independent full stage enumeration shared by PERF06 and RC2B.
+ * This intentionally does not use the local reverse-index lookup. It is
+ * diagnostic only and never grants writer, evaluator or publication authority. */
+template<typename Add>
+static bool multires_perf06_enumerate_seam_stage(const SubdivCCG &ccg,
+                                                const OffsetIndices<int> faces,
+                                                const int stage,
+                                                const Add &add)
+{
+  using namespace bke::multires_canonical_seam;
+  const int side=ccg.grid_size, area=ccg.grid_area;
+  if (stage<0 || stage>=6 || side<2 || area!=int64_t(side)*side ||
+      ccg.positions.size()!=int64_t(ccg.grids_num)*area) return false;
+  const auto slot = [&](int grid,int x,int y) -> Slot {
+    if (grid<0 || grid>=ccg.grids_num || x<0 || x>=side || y<0 || y>=side)
+      return uint64_t(ccg.positions.size());
+    return uint64_t(grid)*area+uint64_t(y)*side+x;
+  };
+  const auto inner = [&](const auto &add) {
+    for (const int face_i : faces.index_range()) {
+      const IndexRange face = faces[face_i];
+      if (face.is_empty() || face.size() > 64) {
+        return false;
+      }
+      int prev = int(face.last());
+      std::vector<Slot> center;
+      for (int grid : face) {
+        for (int i = 1; i < side; ++i) {
+          if (!add(Kind::Pair, {slot(prev, i, 0), slot(grid, 0, i)})) {
+            return false;
+          }
+        }
+        center.push_back(slot(grid, 0, 0));
+        prev = grid;
+      }
+      if (!add(Kind::Accumulate, center)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto edges = [&](const auto &add) {
+    for (const auto &edge : ccg.adjacent_edges) {
+      const auto &rows = edge.boundary_coords;
+      if (rows.size() <= 1) {
+        continue;
+      }
+      if (rows.size() > 64) {
+        return false;
+      }
+      for (const auto &row : rows) {
+        if (row.size() != int64_t(side) * 2) {
+          return false;
+        }
+      }
+      for (int i = 1; i < side * 2 - 1; ++i) {
+        std::vector<Slot> group;
+        for (const auto &row : rows) {
+          const auto &c = row[i];
+          group.push_back(slot(c.grid_index, c.x, c.y));
+        }
+        if (!add(Kind::Accumulate, group)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  const auto verts = [&](const auto &add) {
+    for (const auto &vert : ccg.adjacent_verts) {
+      const auto &coords = vert.corner_coords;
+      if (coords.size() <= 1) {
+        continue;
+      }
+      if (coords.size() > 64) {
+        return false;
+      }
+      std::vector<Slot> group;
+      for (const auto &c : coords) {
+        group.push_back(slot(c.grid_index, c.x, c.y));
+      }
+      if (!add(Kind::Accumulate, group)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return stage<=1 ? inner(add) :
+         (stage==2 || stage==4) ? edges(add) : verts(add);
+}
+
 /* Common raw coordinate mapping for the PERF06 canonical replay and the
  * STABLE01 private solver. No evaluator, cache or write ownership here. */
 static bool multires_perf06_raw_coordinates(const SubdivCCG &ccg,
@@ -4025,7 +4116,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           /* The same conservative coarse-face closure is used for the
            * census and the narrower actual-writer footprint. */
           const auto close_raw = [&](const std::vector<Slot> &seed,
-                                     std::unordered_set<Slot> &output) -> bool {
+                                     std::unordered_set<Slot> &output,
+                                     std::unordered_set<Slot> *raw_seed=nullptr) -> bool {
             output.clear();
             const auto faces = mesh.faces();
             if (ccg.grid_to_face_map.size() != ccg.grids_num) return false;
@@ -4052,6 +4144,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               }
             }
             output.insert(seed.begin(),seed.end());
+            if (raw_seed) *raw_seed=output;
             return Plan::forward_closure(uint64_t(n),output,lookup);
           };
           const auto seam_scope = [&]() -> bool {
@@ -4214,6 +4307,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const double ea = error2(a),eb = error2(b);
               return ea == eb ? a < b : ea > eb;
             });
+            size_t expansion_target_visits=0, expansion_writer_checks=0;
             for (Slot target_slot : ranked_targets) {
               if (!admitted(target_slot)) continue;
               Plan group_plan{uint64_t(n)};
@@ -4241,10 +4335,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 std::unordered_set<Slot> footprint;
                 if (!close_raw(eligible,footprint) || footprint.size()>4096)
                   return "COUPLED_SCOPE_REFUSED";
-                size_t visits=0,writer_checks=0;
                 for (Slot other : ranked_targets) {
                   if (other==target_slot || !admitted(other)) continue;
-                  if (++visits>16 || eligible.size()==writer_limit) break;
+                  if (expansion_target_visits>=16 || eligible.size()==writer_limit) break;
+                  ++expansion_target_visits;
                   Plan other_plan{uint64_t(n)};
                   if (!other_plan.target(other)) return "COUPLED_SCOPE_REFUSED";
                   for (int stage=5;stage>=0;--stage) {
@@ -4267,7 +4361,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   for (Slot slot : next) {
                     if (eligible.size()==writer_limit) break;
                     if (std::binary_search(eligible.begin(),eligible.end(),slot)) continue;
-                    if (++writer_checks>64) break;
+                    if (expansion_writer_checks>=64) break;
+                    ++expansion_writer_checks;
                     const std::vector<Slot> single{slot};
                     std::unordered_set<Slot> impact;
                     if (!close_raw(single,impact) || impact.size()>4096)
@@ -4281,7 +4376,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         return "COUPLED_SCOPE_REFUSED";
                     }
                   }
-                  if (writer_checks>64) break;
+                  if (expansion_writer_checks>=64) break;
                 }
               }
               if (eligible.empty() ||
@@ -4312,7 +4407,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
             std::vector<Slot> writer_seed;
             for (size_t j=0;j<count;++j) writer_seed.push_back(writes[j].slot);
-            if (!close_raw(writer_seed,affected)) return "WRITER_CLOSURE_FAILED";
+            if (!close_raw(writer_seed,affected) || (coupled && affected.size()>4096))
+              return "WRITER_CLOSURE_FAILED";
             std::printf("[STABLE01_S02_WRITER_CLOSURE] census=%llu actual=%llu writes=%llu authority=0\n",
                         static_cast<unsigned long long>(census_impact),
                         static_cast<unsigned long long>(affected.size()),
@@ -4587,15 +4683,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const bool certificate = certificate_env &&
                     std::strcmp(certificate_env,"1")==0;
                 std::vector<Position> regional_acceptance;
-                bool regional_available=false;
+                bool regional_available=false, closure_exact=false;
                 if (certificate) {
                   try {
+                    std::unordered_set<Slot> local_closure,global_closure;
+                    closure_exact=close_raw(writer_seed,local_closure,&global_closure) &&
+                        local_closure==affected &&
+                        Plan::forward_closure_global(uint64_t(n),global_closure,
+                            [&](int stage,const auto &add) {
+                              return multires_perf06_enumerate_seam_stage(ccg,mesh.faces(),stage,add);
+                            }) && global_closure==affected;
                     regional_available=regional_ids.size()==affected.size() &&
                         regional_query(regional_acceptance) &&
                         regional_acceptance.size()==regional_ids.size();
                   }
                   catch (const std::bad_alloc &) {
                     regional_available=false;
+                    closure_exact=false;
                   }
                 }
                 ++full_trials_total;
@@ -4624,14 +4728,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       }
                     }
                   }
-                  const bool exact=regional_available && !inside_mismatch && !outside_changed &&
+                  const bool exact=regional_available && closure_exact && !inside_mismatch && !outside_changed &&
                       local_improved==improved && local_rejected==rejected;
                   std::printf("[STABLE01_RC2B_ACCEPTANCE_SHADOW] result=%s slots=%llu "
-                              "inside_mismatch=%llu outside_changed=%llu local_improved=%llu "
+                              "closure_exact=%d inside_mismatch=%llu outside_changed=%llu local_improved=%llu "
                               "local_rejected=%llu full_improved=%llu full_rejected=%llu "
                               "authority=0 master_stores=0\n",
                               !regional_available?"REFUSED":exact?"EXACT":"MISMATCH",
                               static_cast<unsigned long long>(regional_ids.size()),
+                              int(closure_exact),
                               static_cast<unsigned long long>(inside_mismatch),
                               static_cast<unsigned long long>(outside_changed),
                               static_cast<unsigned long long>(local_improved),
@@ -6673,73 +6778,13 @@ static void multires_perf06_canonical_seam_probe(
     }
   }
   const auto inner = [&](const auto &add) {
-    for (const int face_i : faces.index_range()) {
-      const IndexRange face = faces[face_i];
-      if (face.is_empty() || face.size() > 64) {
-        return false;
-      }
-      int prev = int(face.last());
-      std::vector<Slot> center;
-      for (int grid : face) {
-        for (int i = 1; i < side; ++i) {
-          if (!add(Kind::Pair, {slot(prev, i, 0), slot(grid, 0, i)})) {
-            return false;
-          }
-        }
-        center.push_back(slot(grid, 0, 0));
-        prev = grid;
-      }
-      if (!add(Kind::Accumulate, center)) {
-        return false;
-      }
-    }
-    return true;
+    return multires_perf06_enumerate_seam_stage(ccg,faces,0,add);
   };
   const auto edges = [&](const auto &add) {
-    for (const auto &edge : ccg.adjacent_edges) {
-      const auto &rows = edge.boundary_coords;
-      if (rows.size() <= 1) {
-        continue;
-      }
-      if (rows.size() > 64) {
-        return false;
-      }
-      for (const auto &row : rows) {
-        if (row.size() != int64_t(side) * 2) {
-          return false;
-        }
-      }
-      for (int i = 1; i < side * 2 - 1; ++i) {
-        std::vector<Slot> group;
-        for (const auto &row : rows) {
-          const auto &c = row[i];
-          group.push_back(slot(c.grid_index, c.x, c.y));
-        }
-        if (!add(Kind::Accumulate, group)) {
-          return false;
-        }
-      }
-    }
-    return true;
+    return multires_perf06_enumerate_seam_stage(ccg,faces,2,add);
   };
   const auto verts = [&](const auto &add) {
-    for (const auto &vert : ccg.adjacent_verts) {
-      const auto &coords = vert.corner_coords;
-      if (coords.size() <= 1) {
-        continue;
-      }
-      if (coords.size() > 64) {
-        return false;
-      }
-      std::vector<Slot> group;
-      for (const auto &c : coords) {
-        group.push_back(slot(c.grid_index, c.x, c.y));
-      }
-      if (!add(Kind::Accumulate, group)) {
-        return false;
-      }
-    }
-    return true;
+    return multires_perf06_enumerate_seam_stage(ccg,faces,3,add);
   };
   /* Native full: inner (normal recalculation), inner, edges, verts,
    * edges, verts. Backward liveness then forward replay. */
