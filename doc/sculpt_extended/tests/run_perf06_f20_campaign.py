@@ -687,6 +687,14 @@ def self_test():
     assert sum("--rc2-coupled" in o for _,o in rc2) == 2
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
     assert rc2_shadow_evidence({},False,False)["complete"]
+    from perf05_canonical_replay import reconstruction_classification
+    support = dict(saved_vs_live=0, saved_to_reopen=43, saved_to_fine=43,
+                   fine_vs_reopen=0, canonical_repeat_diff=0, saved_reopen_protected=0)
+    assert reconstruction_classification(support,True,True,True,True) == "SHARED_DETERMINISTIC_RECONSTRUCTION_DRIFT"
+    assert reconstruction_classification(support,True,True,True,False) == "PAYLOAD_DIFFERENCE_OR_INCOMPLETE"
+    assert reconstruction_classification(dict(support,saved_reopen_protected=1),True,True,True,True) == "PROTECTED_RECONSTRUCTION_DRIFT"
+    assert reconstruction_classification(dict(support,fine_vs_reopen=1),True,True,True,True) == "DISTINCT_RECONSTRUCTION_BOUNDARIES"
+    assert reconstruction_classification({},True,True,True,True) == "SAVE_BOUNDARY_INCOMPLETE"
     assert not rc2_shadow_evidence({"STABLE01_RC2A_COUPLED":[{"writes":"4","limit":"4","authority":"0","master_stores":"0"}]},False,False)["complete"]
     xp = matrix("stable01-xperf-audit")
     assert len(xp) == len({n for n,_ in xp}) == 12
@@ -932,6 +940,14 @@ def main():
                         row["xperf_flags_match"] = all(actual_flags.get(k)==v for k,v in xperf_probe_flags(xp_mode).items())
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
+                if args.suite == "stable01-rc2-shadow":
+                    replay = load(run/"canonical_replay.json") or {}
+                    row["rc2_reconstruction"] = {
+                        route: {key: value.get(key) for key in
+                                ("result","reconstruction_signature","support","repeat_payload_exact",
+                                 "fine_payload_exact","saved_payload_exact")}
+                        for route,value in replay.get("routes",{}).items()
+                    }
                 row["refresh"]={}
                 row["c02"]={}
                 row["global_protection"]={}
@@ -1040,6 +1056,8 @@ def main():
                     row["status"]="RC2_SHADOW_INCOMPLETE_OR_MISMATCH"
                 elif not shadow.get("requested_exercised"):
                     row["status"]="RC2_FEATURE_NOT_EXERCISED"
+                if args.suite == "stable01-rc2-shadow" and (set(row.get("rc2_reconstruction",{})) != {"GLOBAL","STAGED","REJECT"} or any(not v.get("reconstruction_signature") for v in row["rc2_reconstruction"].values())):
+                    row["status"]="RC2_RECONSTRUCTION_EVIDENCE_INCOMPLETE"
             if args.suite == "stable01-xperf-audit":
                 if not row.get("xperf_flags_match") or not row.get("xperf_recovery",{}).get("complete"):
                     row["status"]="XPERF_CONTROL_OR_EVIDENCE_INCOMPLETE"
