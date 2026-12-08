@@ -529,6 +529,7 @@ def main():
     parser.add_argument("--native-axis-shadow", action="store_true")
     parser.add_argument("--native-seam-shadow", action="store_true")
     parser.add_argument("--residual-io", action="store_true")
+    parser.add_argument("--residual-io-only", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
@@ -553,6 +554,12 @@ def main():
     (root/"binary_sha256.txt").write_text(binary_sha+"\n", encoding="ascii")
     native = args.source.resolve()/"doc/sculpt_extended/tests/perf01_layer_native.py"
     report = {}
+    if args.residual_io_only:
+        from rc2_residual_io_runner import run_residual_io
+        cell = next(cell for cell in cells if cell["cell"].startswith("ordinary"))
+        original = campaign_dir/cell["cell"]/Path(cell["output"]).name
+        return int(not run_residual_io(exe, args.source.resolve(), original/"factory_layer.blend",
+                                      cell["fixture_sha256"], root/"residual_io"))
     for cell in cells:
         original = campaign_dir/cell["cell"]/Path(cell["output"]).name
         fixture = original/"factory_layer.blend"

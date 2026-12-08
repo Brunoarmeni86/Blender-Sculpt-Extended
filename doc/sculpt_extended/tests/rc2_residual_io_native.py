@@ -12,10 +12,18 @@ COPY = "RC2_RESIDUAL_IO_COPY"
 SOURCE = "RC2_RESIDUAL_IO_SOURCE"
 report = {"phase": PHASE, "result": "INCOMPLETE", "checks": []}
 
+def checkpoint(label):
+    # Flush before native calls so an access violation still leaves the last
+    # attempted operation and all previously completed checks on disk.
+    report["checkpoint"] = label
+    print("[RC2_RESIDUAL_IO_CHECKPOINT]", PHASE, label, flush=True)
+    (ROOT / (PHASE + ".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
+
 def check(value, label):
     if not value:
         raise RuntimeError(label)
     report["checks"].append(label)
+    checkpoint("PASS " + label)
 
 def finish(result, label):
     check("FINISHED" in result, label)
@@ -37,6 +45,7 @@ def marker(obj):
 def save(name):
     path = ROOT / name
     check(not path.exists(), "new output " + name)
+    checkpoint("CALL save " + name)
     finish(bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True), "save " + name)
 
 def active():
@@ -54,6 +63,7 @@ def layer_op(name, **kwargs):
     if not op.poll() and active().mode != "SCULPT":
         finish(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt for " + name)
     check(op.poll(), name + " poll")
+    checkpoint("CALL " + name)
     finish(op("EXEC_DEFAULT", **kwargs), name)
     bpy.context.view_layer.update()
 
@@ -150,10 +160,12 @@ def undo():
     # Object name changes do not touch layer data but require native memfile restore.
     obj.name = COPY + "_RENAMED"
     finish(bpy.ops.ed.undo_push(message="RC2 IO rename"), "memfile edited")
+    checkpoint("CALL memfile undo")
     finish(bpy.ops.ed.undo(), "memfile undo")
     check(COPY in bpy.data.objects and COPY + "_RENAMED" not in bpy.data.objects,
           "undo actually restored object name")
     check(layer_state(modifier(bpy.data.objects[COPY])) == original, "undo layer parity")
+    checkpoint("CALL memfile redo")
     finish(bpy.ops.ed.redo(), "memfile redo")
     check(COPY + "_RENAMED" in bpy.data.objects and COPY not in bpy.data.objects,
           "redo actually restored edited state")

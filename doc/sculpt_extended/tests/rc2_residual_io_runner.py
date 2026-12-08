@@ -57,6 +57,9 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
                 row["native"] = json.loads(result.read_bytes())
             row["records"] = records(stdout)
             row["headers"] = headers(stdout)
+            row["background_no_stack_scopes"] = stdout.read_text(
+                encoding="utf-8", errors="replace").count(
+                    "[LAYER_METADATA_UNDO_SCOPE] mode=BACKGROUND_NO_STACK")
             if row["exit"] or row.get("native", {}).get("result") != "PASS":
                 raise RuntimeError("Residual IO phase failed: " + phase)
             row["output_sha256"] = digest(root/output)

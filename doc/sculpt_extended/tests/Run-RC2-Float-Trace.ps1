@@ -4,6 +4,7 @@ param(
     [switch]$NativeAxisShadow,
     [switch]$NativeSeamShadow,
     [switch]$ResidualIO,
+    [switch]$ResidualIOOnly,
     [string]$Campaign = 'C:\BlenderDev\STABLE01_RC2_NATIVE_20261208_132055_017\stable01-rc2-shadow\PERF06_F20_NATIVE_20261208_132056'
 )
 
@@ -37,8 +38,9 @@ $replayOptions = @()
 if ($NativeAxisShadow) { $replayOptions += '--native-axis-shadow' }
 if ($NativeSeamShadow) { $replayOptions += '--native-seam-shadow' }
 if ($ResidualIO) { $replayOptions += '--residual-io' }
+if ($ResidualIOOnly) { $replayOptions += '--residual-io-only' }
 & $python (Join-Path $PSScriptRoot 'rc2_float_replay.py') --blender $exe --source $source `
     --commit $commit --campaign $Campaign --root $native @replayOptions
 $rc = $LASTEXITCODE
 Write-Host "REPORTS $output"
-if ($rc -ne 0) { throw "Float trace needs review. Exit $rc" }
+if ($rc -ne 0) { throw "RC2 campaign needs review. Exit $rc" }

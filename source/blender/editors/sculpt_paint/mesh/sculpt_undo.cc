@@ -1096,6 +1096,7 @@ size_t step_memory_size_get(UndoStep *step)
 static SculptUndoStep *get_active_step()
 {
   UndoStack *ustack = ED_undo_stack_get();
+  if (!ustack) return nullptr;
   UndoStep *us = BKE_undosys_stack_init_or_active_with_type(ustack, BKE_UNDOSYS_TYPE_SCULPT);
   return reinterpret_cast<SculptUndoStep *>(us);
 }

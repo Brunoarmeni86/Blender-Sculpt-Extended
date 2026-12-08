@@ -51,6 +51,7 @@
 #include "BKE_brush.hh"
 #include "BKE_ccg.hh"
 #include "BKE_context.hh"
+#include "BKE_global.hh"
 #include "BKE_customdata.hh"
 #include "BKE_layer.hh"
 #include "BKE_main.hh"
@@ -2038,16 +2039,43 @@ static void sculpt_layer_metadata_notify(bContext *C, Object &ob)
 class SculptLayerMetadataUndoScope {
  private:
   Object &ob_;
+  bool captured_ = false;
+  bool allowed_ = false;
 
  public:
   SculptLayerMetadataUndoScope(bContext *C, Object &ob, wmOperator *op) : ob_(ob)
   {
-    undo::push_begin(*CTX_data_scene(C), ob_, op);
+    /* ED_undo_stack_get may return null in a background process until an
+     * explicit ed.undo_push. Do not pass a null stack by reference to the
+     * first-stroke anchor, and never close an Undo step that was not opened.
+     * Metadata-only script operations follow Blender's background no-stack
+     * convention. Operations requiring an owned snapshot check captured(). */
+    const UndoStack *stack = ED_undo_stack_get();
+    if (!stack && G.background) {
+      allowed_ = true;
+      std::printf("[LAYER_METADATA_UNDO_SCOPE] mode=BACKGROUND_NO_STACK\n");
+      std::fflush(stdout);
+      return;
+    }
+    const Scene *scene = CTX_data_scene(C);
+    if (!stack || stack->step_init || !scene || !ob.runtime ||
+        !ob.runtime->sculpt_session || !bke::object::pbvh_get(ob)) {
+      BKE_report(op->reports, RPT_ERROR, "Sculpt layer metadata Undo context is unavailable");
+      return;
+    }
+    undo::push_begin(*scene, ob_, op);
+    captured_ = true;
+    allowed_ = true;
   }
+
+  bool allowed() const { return allowed_; }
+  bool captured() const { return captured_; }
 
   ~SculptLayerMetadataUndoScope()
   {
-    undo::push_end_ex(ob_, true);
+    if (captured_) {
+      undo::push_end_ex(ob_, true);
+    }
   }
 };
 
@@ -3002,6 +3030,7 @@ static wmOperatorStatus sculpt_multires_layer_move_exec(bContext *C, wmOperator 
     return OPERATOR_CANCELLED;
   }
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::move(*mmd, from_index, to_index)) {
     BKE_report(op->reports, RPT_ERROR,
                "Cannot move this row through a group; remove it from the group first");
@@ -3045,6 +3074,7 @@ static wmOperatorStatus sculpt_multires_layer_group_create_exec(bContext *C, wmO
       sculpt_layer_visibility_snapshot(*mmd);
 
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_create_from_active(*mmd)) {
     BKE_report(op->reports, RPT_ERROR, "Select a Sculpt Layer first");
     return OPERATOR_CANCELLED;
@@ -3076,6 +3106,7 @@ static wmOperatorStatus sculpt_multires_layer_group_add_active_exec(bContext *C,
 
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_add_active(*mmd, group_id)) {
     BKE_report(op->reports, RPT_ERROR, "Could not add active layer to this group");
     return OPERATOR_CANCELLED;
@@ -3109,6 +3140,7 @@ static wmOperatorStatus sculpt_multires_layer_group_rename_exec(bContext *C, wmO
   char name[64];
   RNA_string_get(op->ptr, "name", name);
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_rename(*mmd, group_id, name)) {
     BKE_report(op->reports, RPT_ERROR, "Enter a non-empty name for an existing group");
     return OPERATOR_CANCELLED;
@@ -3149,6 +3181,7 @@ static wmOperatorStatus sculpt_multires_layer_group_move_exec(bContext *C, wmOpe
   const int group_id = RNA_int_get(op->ptr, "group_id");
   const int direction = RNA_enum_get(op->ptr, "direction");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_move(*mmd, group_id, direction)) {
     return OPERATOR_CANCELLED;
   }
@@ -3186,6 +3219,7 @@ static wmOperatorStatus sculpt_multires_layer_group_dissolve_exec(bContext *C, w
       sculpt_layer_visibility_snapshot(*mmd);
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_dissolve(*mmd, group_id)) {
     return OPERATOR_CANCELLED;
   }
@@ -3216,6 +3250,11 @@ static wmOperatorStatus sculpt_multires_layer_group_delete_exec(bContext *C, wmO
   }
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
+  if (!undo_scope.captured()) {
+    BKE_report(op->reports, RPT_ERROR, "Delete Group requires an initialized Sculpt Undo snapshot");
+    return OPERATOR_CANCELLED;
+  }
   if (!undo::capture_deleted_layer_group(*mmd, group_id)) {
     return OPERATOR_CANCELLED;
   }
@@ -3277,6 +3316,11 @@ static wmOperatorStatus sculpt_multires_layer_group_merge_exec(bContext *C, wmOp
 
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
+  if (!undo_scope.captured()) {
+    BKE_report(op->reports, RPT_ERROR, "Merge Group requires an initialized Sculpt Undo snapshot");
+    return OPERATOR_CANCELLED;
+  }
   if (!undo::capture_layer_group_merge(*mmd, group_id)) {
     BKE_report(op->reports, RPT_ERROR, "Merge Group requires at least two layers");
     return OPERATOR_CANCELLED;
@@ -3320,6 +3364,7 @@ static wmOperatorStatus sculpt_multires_layer_group_with_below_exec(bContext *C,
   const std::vector<SculptLayerVisibilityState> visibility_before =
       sculpt_layer_visibility_snapshot(*mmd);
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_with_below(*mmd)) {
     BKE_report(op->reports, RPT_ERROR, "Select a layer with another layer below it");
     return OPERATOR_CANCELLED;
@@ -3349,6 +3394,7 @@ static wmOperatorStatus sculpt_multires_layer_group_remove_exec(bContext *C, wmO
       sculpt_layer_visibility_snapshot(*mmd);
   const int index = RNA_int_get(op->ptr, "index");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (index >= 0) {
     bke::multires_layers::set_active(*mmd, index);
   }
@@ -3380,6 +3426,7 @@ static wmOperatorStatus sculpt_multires_layer_group_visibility_exec(bContext *C,
   if (!sculpt_multires_layer_commit_if_pending(*ob, *op)) return OPERATOR_CANCELLED;
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_toggle_visibility(*mmd, group_id)) {
     return OPERATOR_CANCELLED;
   }
@@ -3409,6 +3456,7 @@ static wmOperatorStatus sculpt_multires_layer_group_collapse_exec(bContext *C, w
   if (!sculpt_multires_layer_commit_if_pending(*ob, *op)) return OPERATOR_CANCELLED;
   const int group_id = RNA_int_get(op->ptr, "group_id");
   SculptLayerMetadataUndoScope undo_scope(C, *ob, op);
+  if (!undo_scope.allowed()) return OPERATOR_CANCELLED;
   if (!bke::multires_layers::group_toggle_collapsed(*mmd, group_id)) {
     return OPERATOR_CANCELLED;
   }
