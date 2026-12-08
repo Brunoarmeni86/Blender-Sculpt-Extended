@@ -1,0 +1,175 @@
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+import numpy as np
+
+BASELINE = "61f75664c6f5a0e493cdeabbb27dc3dc2771c34d"
+FULL_DIRECT = {f"{family}_f22_c02on_11_full_direct" for family in ("ordinary", "protected")}
+
+
+def decode(bits):
+    return np.array([int(value, 16) for value in bits.split(",")], dtype=np.uint32).view(np.float32)
+
+
+def encode(values):
+    return [f"{value:08x}" for value in values.view(np.uint32)]
+
+
+def forward(sample, layers, candidates):
+    composed = np.broadcast_to(decode(sample["base"]), candidates.shape).copy()
+    for fields in layers:
+        payload = candidates if fields["active"] == "1" else decode(fields["payload"])
+        composed += payload * decode(fields["strength"])[0]
+    displacement = np.zeros_like(composed)
+    for i, key in enumerate(("tx", "ty", "tz")):
+        displacement += composed[:, i, None] * decode(sample[key])
+    return composed, displacement, decode(sample["limit"]) + displacement
+
+
+def neighborhood(center, radius):
+    axes = []
+    for value in center:
+        sequence = [value]
+        lower = upper = value
+        for _ in range(radius):
+            lower = np.nextafter(lower, np.float32(-np.inf))
+            upper = np.nextafter(upper, np.float32(np.inf))
+            sequence.extend((lower, upper))
+        axes.append(sequence)
+    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+
+
+def assess(sample, layers, radius):
+    if sum(fields["active"] == "1" for fields in layers) != 1:
+        raise ValueError("Expected one active layer per sample")
+    order = [int(fields["index"]) for fields in layers]
+    if order != sorted(set(order)):
+        raise ValueError("Layer records are missing their strict stack order")
+    stage = decode(sample["stage"])
+    expected = ("composed", "displacement", "reconstructed")
+    for key, actual in zip(expected, forward(sample, layers, stage[None, :]), strict=True):
+        if encode(actual[0]) != sample[key].split(","):
+            return {"result": "REPLAY_MISMATCH", "first_field": key}
+    target = decode(sample["target"]).view(np.uint32)
+    for name in ("stage", "reference_inverse"):
+        candidates = neighborhood(decode(sample[name]), radius)
+        candidates = candidates[np.isfinite(candidates).all(axis=1)]
+        _, _, positions = forward(sample, layers, candidates)
+        exact = np.flatnonzero((positions.view(np.uint32) == target).all(axis=1))
+        if len(exact):
+            return {"result": "EXACT_CANDIDATE", "center": name,
+                    "payload": encode(candidates[exact[0]])}
+    return {"result": "NO_CANDIDATE_WITHIN_RADIUS", "radius": radius}
+
+
+def audit_log(path, radius):
+    groups, rows = [], []
+    sample, layers = None, []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith("[PERF06_F22_FLOAT_"):
+            continue
+        tag, tail = line.split("]", 1)
+        fields = dict(pair.split("=", 1) for pair in tail.split())
+        if fields.pop("authority") != "0":
+            raise ValueError("Unexpected authority in diagnostic record")
+        if tag.endswith("_SAMPLE"):
+            if sample is not None:
+                raise ValueError("Duplicate sample header")
+            sample, layers = fields, []
+        elif tag.endswith("_LAYER"):
+            if sample is None:
+                raise ValueError("Orphan layer record")
+            layers.append(fields)
+        elif tag.endswith("_END"):
+            if sample is None or any(sample[k] != fields[k] for k in ("grid", "offset")):
+                raise ValueError("Sample footer does not match header")
+            rows.append(dict(grid=int(fields["grid"]), offset=int(fields["offset"]),
+                             **assess(sample, layers, radius)))
+            sample = None
+        elif tag.endswith("_SUMMARY"):
+            if sample is not None or len(rows) != int(fields["traced"]):
+                raise ValueError("Summary does not match sample records")
+            groups.append(dict(untested=int(fields["untested"]), rows=rows))
+            rows = []
+    if sample is not None or rows or len(groups) != 3:
+        raise ValueError("Expected three complete commit trace groups")
+    return groups
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--blender", required=True, type=Path)
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--campaign", required=True, type=Path)
+    parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
+        parser.error("--commit requires the full build commit SHA")
+    campaign_dir = args.campaign.resolve(strict=True)
+    campaign = json.loads((campaign_dir/"campaign.json").read_bytes())
+    if campaign.get("source_head") != BASELINE or campaign.get("suite") != "stable01-rc2-shadow":
+        parser.error("--campaign requires the original pinned RC2 shadow campaign")
+    cells = [cell for cell in campaign["cells"] if cell["cell"] in FULL_DIRECT]
+    if len(cells) != 2 or {cell["cell"] for cell in cells} != FULL_DIRECT:
+        parser.error("--campaign requires one Full Direct cell per fixture family")
+    exe = args.blender.resolve()
+    root = args.root.resolve()
+    root.mkdir(exist_ok=False)
+    version = subprocess.check_output([str(exe), "--version"], text=True, timeout=60)
+    match = re.search(r"build hash:\s*([a-f0-9]{7,40})\b", version, re.I)
+    if not match or not args.commit.startswith(match[1].lower()):
+        raise RuntimeError("Blender build hash does not match the probe commit")
+    with exe.open("rb") as stream:
+        binary_sha = hashlib.file_digest(stream, "sha256").hexdigest()
+    (root/"blender_version.txt").write_text(version, encoding="utf-8")
+    (root/"binary_sha256.txt").write_text(binary_sha+"\n", encoding="ascii")
+    native = args.source.resolve()/"doc/sculpt_extended/tests/perf01_layer_native.py"
+    report = {}
+    for cell in cells:
+        original = campaign_dir/cell["cell"]/Path(cell["output"]).name
+        fixture = original/"factory_layer.blend"
+        with fixture.open("rb") as stream:
+            fixture_sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        if fixture_sha != cell["fixture_sha256"]:
+            raise RuntimeError(f"Original fixture changed: {fixture}")
+        folder = root/cell["cell"].split("_", 1)[0]
+        folder.mkdir()
+        flags = json.loads((original/"STAGED_CHECK/flags.json").read_bytes())
+        flags.update(BSE_PERF01_OUT=str(folder), BSE_PERF01_FIXTURE=str(fixture),
+                     BSE_PERF01_BINARY_COMMIT=args.commit,
+                     BLENDER_SCULPT_COLD_START_LOG=str(folder/"cold.log"),
+                     BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(folder/"d4.csv"),
+                     BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE="1")
+        (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
+        inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
+        env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
+        env.update(flags)
+        command = [str(exe), "--factory-startup", "--disable-autoexec", str(fixture),
+                   "--python-exit-code", "1", "--python", str(native)]
+        stdout, stderr = folder/"stdout.log", folder/"stderr.log"
+        entry = {"fixture_sha256": fixture_sha}
+        report[folder.name] = entry
+        try:
+            with stdout.open("wb") as out, stderr.open("wb") as err:
+                entry["exit"] = subprocess.run(command, env=env, stdout=out, stderr=err,
+                                               timeout=1800).returncode
+            if entry["exit"]:
+                raise RuntimeError(f"Native CHECK exit {entry['exit']}")
+            entry["commits"] = audit_log(stdout, args.radius)
+        except (ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            entry["error"] = str(exc)
+        print(folder.name, entry.get("error", "trace captured"), flush=True)
+        (root/"float_trace_review.json").write_text(json.dumps(report, indent=2)+"\n",
+                                                   encoding="utf-8")
+    return int(any("error" in row for row in report.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
