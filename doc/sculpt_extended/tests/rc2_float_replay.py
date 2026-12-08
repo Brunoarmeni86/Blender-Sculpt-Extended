@@ -206,6 +206,8 @@ def audit_mapped_groups(path, seam):
     end_tag = "[STABLE01_RC2_SEAM_SHADOW] "
     count_names = ("available", "visited", "attempted", "retained", "rejected_additions", "budget",
                    "quantized_groups", "quantized_replays", "quantized_full_checks", "quantized_hits")
+    extended_names = ("quantized_extended_visits", "quantized_extended_replays",
+                      "quantized_extended_hits")
     records, pending = [], None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith(tag):
@@ -215,6 +217,10 @@ def audit_mapped_groups(path, seam):
             if fields.get("authority") != "0":
                 raise ValueError("Invalid seam group search summary")
             pending = {key: int(fields[key]) for key in count_names}
+            if any(key in fields for key in extended_names):
+                if not all(key in fields for key in extended_names):
+                    raise ValueError("Incomplete extended quantized counters")
+                pending.update({key: int(fields[key]) for key in extended_names})
         elif line.startswith(end_tag):
             if pending is None:
                 raise ValueError("Missing seam group search summary")
@@ -231,6 +237,11 @@ def audit_mapped_groups(path, seam):
                 and n["quantized_hits"] <= n["quantized_full_checks"]
                 <= min(n["quantized_replays"], 4 * n["quantized_groups"])):
             raise ValueError("Inconsistent quantized seam search counts")
+        if "quantized_extended_visits" in n and not (
+                0 <= n["quantized_extended_hits"] <= min(n["quantized_hits"], n["quantized_extended_replays"])
+                and n["quantized_extended_replays"] <= min(n["quantized_replays"], n["quantized_extended_visits"])
+                and n["quantized_extended_visits"] <= 8192 * n["quantized_groups"]):
+            raise ValueError("Inconsistent extended quantized counts")
     return records
 
 

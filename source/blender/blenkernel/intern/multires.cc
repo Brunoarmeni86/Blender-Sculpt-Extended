@@ -90,6 +90,7 @@
 #include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
+#include "BKE_multires_seam_quantized_stable01.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -4444,6 +4445,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           size_t next_mapped_group = 0;
           uint64_t quantized_groups = 0, quantized_replays = 0;
           uint64_t quantized_full_checks = 0, quantized_hits = 0;
+          uint64_t quantized_extended_visits = 0, quantized_extended_replays = 0;
+          uint64_t quantized_extended_hits = 0;
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -5327,6 +5330,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             quantized_groups += quantized_ready;
             int quantized_group_checks = 0;
             constexpr int max_quantized_group_checks = 4;
+            constexpr size_t max_extended_group_visits = 8192;
+            size_t group_extended_visits = 0;
             const auto install_payload = [&](const solver::QuantizedPayload &values) {
               for (size_t col = 0; col < system.columns; ++col) {
                 const Write &w = writes[col / 3];
@@ -5337,8 +5342,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               if (!quantized_ready || quantized_group_checks >= max_quantized_group_checks) {
                 return false;
               }
-              const bool found = solver::visit_quantized_neighbors(
-                  center, system.columns, [&](const solver::QuantizedPayload &values) {
+              bool extended_phase = false;
+              const auto accept_quantized = [&](const solver::QuantizedPayload &values) {
                     if (quantized_group_checks >= max_quantized_group_checks) return false;
                     for (size_t col = 0; col < system.columns; ++col) {
                       const Write &w = writes[col / 3];
@@ -5349,6 +5354,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     }
                     install_payload(values);
                     ++quantized_replays;
+                    quantized_extended_replays += extended_phase;
                     if (!replay_quantized([&](Slot slot, const Position &position) {
                           return finite_exact(ccg.positions[slot], position);
                         }))
@@ -5368,7 +5374,22 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       assess(slot, verified->positions[slot], improved, rejected);
                     }
                     return improved && !rejected;
-                  });
+                  };
+              bool found = solver::visit_quantized_neighbors(
+                  center, system.columns, accept_quantized);
+              if (!found && quantized_group_checks < max_quantized_group_checks &&
+                  group_extended_visits < max_extended_group_visits)
+              {
+                extended_phase = true;
+                found = solver::visit_quantized_extended_neighbors(
+                    center, system.columns, max_extended_group_visits - group_extended_visits,
+                    [&](const solver::QuantizedPayload &values) {
+                      ++group_extended_visits;
+                      ++quantized_extended_visits;
+                      return accept_quantized(values);
+                    });
+                quantized_extended_hits += found;
+              }
               if (found) {
                 ++quantized_hits;
                 return true;
@@ -5706,7 +5727,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             std::printf("[STABLE01_RC2_MAPPED_GROUPS] available=%llu visited=%llu attempted=%llu "
                         "retained=%llu rejected_additions=%llu budget=%llu quantized_groups=%llu "
                         "quantized_replays=%llu quantized_full_checks=%llu quantized_hits=%llu "
-                        "authority=0\n",
+                        "quantized_extended_visits=%llu quantized_extended_replays=%llu "
+                        "quantized_extended_hits=%llu authority=0\n",
                         static_cast<unsigned long long>(mapped_groups.size()),
                         static_cast<unsigned long long>(next_mapped_group),
                         static_cast<unsigned long long>(attempted_groups.size()),
@@ -5716,7 +5738,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(quantized_groups),
                         static_cast<unsigned long long>(quantized_replays),
                         static_cast<unsigned long long>(quantized_full_checks),
-                        static_cast<unsigned long long>(quantized_hits));
+                        static_cast<unsigned long long>(quantized_hits),
+                        static_cast<unsigned long long>(quantized_extended_visits),
+                        static_cast<unsigned long long>(quantized_extended_replays),
+                        static_cast<unsigned long long>(quantized_extended_hits));
           }
           const char *union_result=union_trial();
           if (accepted_groups>1 && std::strcmp(union_result,"ACCEPTED_PRIVATE_ROLLBACK")!=0) {

@@ -161,3 +161,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\doc\sculpt_extended\te
 ```
 
 Read `quantized_hits` together with `boundary_after` and the zero-regression counters. For the protected fixture, inspect `576:63` and `579:7` in commit 1. Corrections found by the detached trial are restored when the trial ends. An exact native trial therefore precedes any persistence change.
+
+
+## Native quantized result and Q02/Q03 bounded extension
+
+The native report from archive RC2_FLOAT_20261208_181040_638.rar confirms the 38ef02c91b8a build, both fixture exits 0 and six matching native stage traces. Third-commit boundary residuals are 6 ordinary and 8 protected; the six observations total 42 (previous mapped solver: 120). All interior, protected, unchanged and outside counters remain zero. The report records 53 quantized hits in 70 groups, 21,618 local replays and 61 retained groups. These are private shadow results, not persistent corrections.
+
+- Archive SHA256: d4ddb00004e684aa3cca535e4fe1e500292acb588814caa5e1106d975506a381
+- Report SHA256: ea6568d9328c799f50d5a25fb1cdc74699663537e95c669ff20333c73c7e5594
+- Blender SHA256: 8def846f288eb7e9dae9e3519f4daf8ed8edf0a81557585d79fd34c6be740060
+
+Q02/Q03 adds a separate bounded proposal generator after the existing quantized neighborhood fails. It tries radius-2 pairs, three-axis moves for wide groups, all same-coordinate four-writer sign patterns, and radius-4/8 singles and pairs. It is not an exhaustive lattice solver. An 8192 additional finite proposal budget applies per group across rounded centers. The existing per-group maximum of four independent full checks, local parity, trust bounds, write eligibility, full-surface gate, union gate and rollback remain in force. New counters distinguish extended visits, replays and hits; older reports are still accepted by the parser.
+
+Standalone C++17 generator test passed with GCC using -Wall -Wextra -Werror -pedantic -O2: 564, 2004, 4232 distinct proposals for 6, 9, 12 columns, budget and finite-value checks, four-writer and radius-8 witnesses. Compile the committed test with the blenkernel include directory and assertions enabled. Blender integration and MSVC/native testing remain pending. Run the existing Run-RC2-Float-Trace.ps1 -NativeSeamShadow on this revision and compare boundary_after, extended counters, protection and trace parity against this native report.
+
+Q04 remains a separate transactional carry-forward experiment: validate identity, exact layout, layer/strength and original payload provenance, cumulative full witness and rollback before any publication. Do not copy private corrections blindly into the live master. Q05 compensated boundary fallback remains experimental until residual reachability and alias ownership are established. Neither Q04 nor Q05 is implemented by this checkpoint.
