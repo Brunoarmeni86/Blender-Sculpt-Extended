@@ -223,6 +223,13 @@ class Plan {
 
   template<typename Query, typename Consume> bool replay(Query query, Consume consume) const
   {
+    return replay_stages(query, consume, [](int, const auto &) {});
+  }
+
+  /* Stage zero is the raw input. Stages one to six follow native forward order. */
+  template<typename Query, typename Consume, typename Observe>
+  bool replay_stages(Query query, Consume consume, Observe observe) const
+  {
     if (!valid_ || reverse_.size() != 6) {
       return false;
     }
@@ -240,6 +247,8 @@ class Plan {
       }
       values.emplace(slot, p);
     }
+    int step = 0;
+    observe(step, std::as_const(values));
     for (auto stage = reverse_.rbegin(); stage != reverse_.rend(); ++stage) {
       for (const Group &group : *stage) {
         Position p{};
@@ -271,6 +280,7 @@ class Plan {
           values.at(slot) = p;
         }
       }
+      observe(++step, std::as_const(values));
     }
     return consume(values);
   }

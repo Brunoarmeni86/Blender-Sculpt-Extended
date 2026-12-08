@@ -116,6 +116,49 @@ def audit_axis_shadows(path):
             records["STABLE01_RC2_SEAM_SHADOW"])
 
 
+def audit_seam_stages(path, seam):
+    tag = "[STABLE01_RC2_SEAM_STAGE] "
+    end_tag = "[STABLE01_RC2_SEAM_SHADOW] "
+    triplet = re.compile(r"[0-9a-f]{8}(,[0-9a-f]{8}){2}")
+    groups = []
+    pending = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(tag):
+            pending.append(dict(pair.split("=", 1) for pair in line[len(tag):].split()))
+        elif line.startswith(end_tag):
+            groups.append(pending)
+            pending = []
+    if pending or len(groups) != len(seam):
+        raise ValueError("Unpaired seam stage trace")
+    for group, summary in zip(groups, seam, strict=True):
+        if "writes" not in summary:
+            if group:
+                raise ValueError("Stage trace has no corresponding seam trial")
+            continue
+        if summary.get("stage_trace") != "MATCH_NATIVE":
+            raise ValueError("Stage replay does not have native final parity")
+        if (len(group) != int(summary["boundary_before"])
+                or len({(row["grid"], row["offset"]) for row in group}) != len(group)):
+            raise ValueError("Incomplete or duplicated seam stage coverage")
+        remaining = 0
+        for row in group:
+            baseline, trial = (row[key].split("/") for key in ("baseline", "trial"))
+            target = row["target"]
+            if (row["authority"] != "0" or len(baseline) != 7 or len(trial) != 7
+                    or any(not triplet.fullmatch(value) for value in [target, *baseline, *trial])
+                    or baseline[-1] == target):
+                raise ValueError("Invalid seam stage sample")
+            row["first_trial_effect"] = next(
+                (step for step, (a, b) in enumerate(zip(baseline, trial, strict=True)) if a != b),
+                None,
+            )
+            row["trial_final_exact"] = trial[-1] == target
+            remaining += not row["trial_final_exact"]
+        if remaining != int(summary["boundary_after"]):
+            raise ValueError("Traced final boundary count disagrees with native result")
+    return groups
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -195,6 +238,7 @@ def main():
                         for row in seam
                     ):
                         raise ValueError("Combined seam shadow missing or inconclusive")
+                    entry["axis_payload_seam_stages"] = audit_seam_stages(stdout, seam)
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):

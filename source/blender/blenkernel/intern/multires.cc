@@ -5303,6 +5303,51 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   !finite_exact(float3(pages[w.dirty_i][w.sample]),w.original))
                 return "STALE_PAYLOAD";
             }
+            using SeamStages = std::array<Position, 7>;
+            Plan trace_plan{uint64_t(n)};
+            Array<SeamStages> baseline_trace;
+            const auto trace = [&](const SubdivCCG &view, MutableSpan<SeamStages> stages) {
+              if (!view.subdiv || stages.size() != int64_t(seam_targets.size())) return false;
+              const Span<int> offsets = bke::subdiv::face_ptex_offset_get(view.subdiv);
+              return trace_plan.replay_stages(
+                  [&](Slot slot, Position &value) {
+                    int ptex;
+                    float u, v;
+                    if (!multires_perf06_raw_coordinates(ccg, mesh.faces(), offsets, slot, ptex, u, v))
+                    {
+                      return false;
+                    }
+                    const float3 p = bke::subdiv::eval_final_point(view.subdiv, ptex, u, v);
+                    value = {p.x, p.y, p.z};
+                    return true;
+                  },
+                  [&](const auto &values) {
+                    return std::all_of(seam_targets.begin(), seam_targets.end(), [&](Slot slot) {
+                      return finite_exact(view.positions[int64_t(slot)], values.at(slot));
+                    });
+                  },
+                  [&](int step, const auto &values) {
+                    for (int64_t j : stages.index_range()) {
+                      stages[j][step] = values.at(seam_targets[j]);
+                    }
+                  });
+            };
+            bool baseline_traced = false;
+            if (report && boundary == seam_targets.size() && !seam_targets.empty()) {
+              bool plan_ok = true;
+              for (Slot slot : seam_targets) {
+                plan_ok &= trace_plan.target(slot);
+              }
+              for (int stage = 5; plan_ok && stage >= 0; --stage) {
+                plan_ok = trace_plan.reverse_stage_local(stage, lookup);
+              }
+              if (plan_ok) {
+                baseline_trace.reinitialize(seam_targets.size());
+                /* The evaluator borrows the private pages. Capture its raw values before
+                 * installing trial payloads, while it still reads the baseline. */
+                baseline_traced = trace(*candidate_view, baseline_trace.as_mutable_span());
+              }
+            }
             BLI_SCOPED_DEFER([&]() {
               for (size_t j=0;j<trial_replay_count;++j) {
                 const auto &w=trial_replay[j];
@@ -5348,13 +5393,42 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               }
             }
             if (report) {
+              Array<SeamStages> trial_trace(baseline_trace.size());
+              const bool traced = baseline_traced &&
+                                  trace(*union_view, trial_trace.as_mutable_span());
+              if (traced) {
+                const auto print_bits = [](const Position &p) {
+                  std::array<uint32_t, 3> bits;
+                  std::memcpy(bits.data(), p.data(), sizeof(bits));
+                  std::printf("%08x,%08x,%08x", unsigned(bits[0]), unsigned(bits[1]), unsigned(bits[2]));
+                };
+                for (int64_t j : baseline_trace.index_range()) {
+                  const Slot slot = seam_targets[j];
+                  const float3 &target = ccg.positions[int64_t(slot)];
+                  std::printf("[STABLE01_RC2_SEAM_STAGE] grid=%d offset=%d target=",
+                              int(slot / area),
+                              int(slot % area));
+                  print_bits({target.x, target.y, target.z});
+                  const auto print_stages = [&](const char *name, const SeamStages &stages) {
+                    std::printf(" %s=", name);
+                    for (size_t step = 0; step < stages.size(); ++step) {
+                      if (step) std::printf("/");
+                      print_bits(stages[step]);
+                    }
+                  };
+                  print_stages("baseline", baseline_trace[j]);
+                  print_stages("trial", trial_trace[j]);
+                  std::printf(" authority=0\n");
+                }
+              }
               const bool safe = improved && !rejected && !after_boundary.nonfinite &&
                                 !after_interior.nonfinite && !after_interior.bit_changed &&
                                 !protected_changed && !unchanged_changed && !outside_changed;
               std::printf("[STABLE01_RC2_SEAM_SHADOW] result=%s boundary_before=%llu "
                           "boundary_after=%llu interior_after=%llu writes=%llu "
                           "improved=%llu rejected=%llu protected_changed=%llu "
-                          "unchanged_changed=%llu outside_changed=%llu master_stores=0 authority=0\n",
+                          "unchanged_changed=%llu outside_changed=%llu stage_trace=%s "
+                          "master_stores=0 authority=0\n",
                           !safe ? "REJECTED" : after_boundary.bit_changed ? "IMPROVED" : "EXACT",
                           static_cast<unsigned long long>(boundary),
                           static_cast<unsigned long long>(after_boundary.bit_changed),
@@ -5364,7 +5438,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(rejected),
                           static_cast<unsigned long long>(protected_changed),
                           static_cast<unsigned long long>(unchanged_changed),
-                          static_cast<unsigned long long>(outside_changed));
+                          static_cast<unsigned long long>(outside_changed),
+                          traced ? "MATCH_NATIVE" : "INCONCLUSIVE");
               return "REPORTED";
             }
             std::printf("[STABLE01_S02_GROUP_UNION_METRICS] groups=%llu writes=%llu "
