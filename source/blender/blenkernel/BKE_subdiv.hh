@@ -233,6 +233,14 @@ struct MultiresBoundResidual {
   float3 low;
 };
 
+/* Contiguous range of one PTEX face / layer in the immutable sparse
+ * residual array. Built once on the detached descriptor, not per sample. */
+struct MultiresBoundResidualRange {
+  int ptex;
+  int begin;
+  int end;
+};
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -288,6 +296,7 @@ struct Subdiv {
   const MDisps *rc2_tangent_low_directory = nullptr;
   int rc2_tangent_low_area = 0;
   Array<MultiresBoundResidual> rc2_bound_residuals;
+  Array<MultiresBoundResidualRange> rc2_bound_residual_ranges;
   int rc2_bound_residual_area = 0;
 };
 

@@ -451,14 +451,18 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
        * response evaluation on a face without bound terms. Process layers
        * in stack order and native readers in their existing order. */
       const auto &records = subdiv->rc2_bound_residuals;
-      auto *first = std::lower_bound(records.begin(), records.end(), ptex_face_index,
-          [](const MultiresBoundResidual &r, int ptex) { return r.ptex < ptex; });
+      const auto &ranges = subdiv->rc2_bound_residual_ranges;
+      auto *range = std::lower_bound(ranges.begin(), ranges.end(), ptex_face_index,
+          [](const MultiresBoundResidualRange &r, int ptex) { return r.ptex < ptex; });
       std::array<double, 3> residual{};
-      bool valid = subdiv->rc2_bound_residual_area > 0;
-      while (valid && first != records.end() && first->ptex == ptex_face_index) {
-        auto *last = first + 1;
-        while (last != records.end() && last->ptex == ptex_face_index &&
-               last->ordinal == first->ordinal) ++last;
+      bool valid = subdiv->rc2_bound_residual_area > 0 && !ranges.is_empty();
+      while (valid && range != ranges.end() && range->ptex == ptex_face_index) {
+        if (range->begin < 0 || range->end <= range->begin || range->end > records.size()) {
+          valid = false;
+          break;
+        }
+        const auto *first = records.begin() + range->begin;
+        const auto *last = records.begin() + range->end;
         std::array<uint64_t, 4> readers{};
         int count = 0;
         valid = displacement_raw_read_slots_rc2(
@@ -482,7 +486,7 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
               residual[a] += double(response[a]) * double(entry->low[axis]);
           }
         }
-        first = last;
+        ++range;
       }
       if (!valid) return float3(std::numeric_limits<float>::quiet_NaN());
       for (int a = 0; a < 3; ++a) {

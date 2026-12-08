@@ -8643,6 +8643,19 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     }
     subdiv->rc2_bound_residuals.reinitialize(records.size());
     std::copy(records.begin(), records.end(), subdiv->rc2_bound_residuals.begin());
+    /* Precompute the contiguous face/layer spans. The bounded record count
+     * is already <=512, so indices fit int. No allocation proportional to
+     * the number of subdivided samples or all coarse faces. */
+    Vector<MultiresBoundResidualRange> ranges;
+    for (int first = 0; first < int(records.size());) {
+      int last = first + 1;
+      while (last < int(records.size()) && records[last].ptex == records[first].ptex &&
+             records[last].ordinal == records[first].ordinal) ++last;
+      ranges.append({records[first].ptex, first, last});
+      first = last;
+    }
+    subdiv->rc2_bound_residual_ranges.reinitialize(ranges.size());
+    std::copy(ranges.begin(), ranges.end(), subdiv->rc2_bound_residual_ranges.begin());
     subdiv->rc2_bound_residual_area = ccg.grid_area;
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
