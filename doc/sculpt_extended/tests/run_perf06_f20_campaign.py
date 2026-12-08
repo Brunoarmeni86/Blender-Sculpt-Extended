@@ -312,6 +312,7 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
               (int(x["rejected"]) > 0 or int(x["improved"]) == 0)))
             for x in trial_prefilter)
         complete = complete and (prefilter_requested or not trial_prefilter)
+        total["analytic_first_attempts"] = len(analytic_first)
         total["analytic_first_accepted"] = sum(x.get("result") == "ACCEPTED" for x in analytic_first)
         total["analytic_first_trials"] = sum(x.get("result") in ("ACCEPTED","REJECTED","REBUILD_FAILED","REFUSED") for x in analytic_first)
         total["analytic_first_skipped_probes"] = sum(int(x["skipped_probes"]) for x in analytic_first)
@@ -334,19 +335,58 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
         complete = complete and (frame_requested or total["shared_frames"] == 0)
     except (KeyError, ValueError, TypeError):
         complete = False
+    census_complete = sum(x.get("result") == "COMPLETE_CONSERVATIVE" for x in components)
     exercised = ((not regional_requested or total["regional_probes"] > 0 or
                   total.get("analytic_first_accepted",0) > 0) and
                  (not frame_requested or total["shared_frames"] > 0) and
-                 (not analytic_requested or total.get("analytic_first_trials",0) > 0))
+                 (not analytic_requested or total.get("analytic_first_trials",0) > 0) and
+                 (not prefilter_requested or total.get("regional_trial_checks",0) > 0) and
+                 (not census_requested or census_complete > 0))
     return dict(complete=bool(complete), requested_exercised=bool(exercised),
                 regional_requested=regional_requested, frame_requested=frame_requested,
                 analytic_requested=analytic_requested,
                 counters=total, receipt_rows=len(receipts), group_rows=len(groups),
                  prefilter_requested=prefilter_requested, census_requested=census_requested,
-                 component_census_complete=sum(x.get("result") == "COMPLETE_CONSERVATIVE" for x in components),
+                 component_census_complete=census_complete,
                  prefilter_exercised=total.get("regional_trial_checks",0) > 0,
                  prefilter_saved_full_trials=total.get("regional_trial_skips",0),
                 protected=protected, production_authority=False)
+
+def rc1b_pairwise_review(cells):
+    """Same fixture diagnostic comparisons, no timing or release authority."""
+    by_name = {row["cell"]:row for row in cells}
+    output = []
+    fields = ("seam_solver","seam_group_union","seam_group_union_metrics",
+              "combined_solver","combined_metrics","residuals","persistence","hard_invariants")
+    for family in ("ordinary","protected"):
+        base = family+"_f22_c02on_11"
+        pairs = []
+        for frame in ("direct","frame"):
+            for old,new in (("full","regional"),("regional","prefilter"),("prefilter","analytic")):
+                pairs.append((base+"_"+old+"_"+frame,base+"_"+new+"_"+frame))
+        for mode in ("full","regional","prefilter","analytic"):
+            pairs.append((base+"_"+mode+"_direct",base+"_"+mode+"_frame"))
+        pairs.append((base+"_regional_direct",base+"_component_census"))
+        if family == "protected":
+            pairs.append((base+"_full_direct",base+"_s03_repair"))
+        for old,new in pairs:
+            a,b = by_name.get(old,{}),by_name.get(new,{})
+            matched = bool(a.get("fixture_sha256") and a.get("fixture_sha256")==b.get("fixture_sha256")
+                and all(x.get("fixture_provenance_match") and x.get("rc1_flags_match")
+                        and x.get("rc1_ordered_trials",{}).get("complete")
+                        and x.get("rc1_recovery",{}).get("complete") for x in (a,b)))
+            row = dict(reference=old,candidate=new,comparable=matched,
+                       production_authority=False,timing_authority=False)
+            if matched:
+                ac=a["rc1_recovery"]["counters"]; bc=b["rc1_recovery"]["counters"]
+                row["full_reconstructions_delta"]=sum(bc[k]-ac[k] for k in ("full_probes","full_trials"))
+                row["regional_probes_delta"]=bc["regional_probes"]-ac["regional_probes"]
+                row["changed_diagnostic_fields"]=[k for k in fields if a.get(k)!=b.get(k)]
+                row["candidate_status"]=b.get("status")
+                row["reference_status"]=a.get("status")
+            output.append(row)
+    return output
+
 
 def hybrid_state(rows, expected_mode):
     if not rows:
@@ -545,6 +585,8 @@ def self_test():
     assert len(recovery) == 8
     audit = matrix("stable01-rc1b-audit")
     assert len(audit) == len({n for n,_ in audit}) == 19
+    pair_review = rc1b_pairwise_review([dict(cell=n) for n,_ in audit])
+    assert len(pair_review) == 23 and not any(x["comparable"] for x in pair_review)
     assert sum("--rc1-analytic-first" in o for _,o in audit) == 4
     assert sum("--rc1-prefilter" in o for _,o in audit) == 8
     assert sum("--rc1-component-census" in o for _,o in audit) == 2
@@ -895,6 +937,8 @@ def main():
                 cells=len(cells), production_authority=False)
         # RC1 diagnostics do not imply a paired timing benchmark.
         report["paired_timing_authorized"] = False
+        if args.suite == "stable01-rc1b-audit":
+            report["paired_diagnostic_review"] = rc1b_pairwise_review(report["cells"])
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
             return 2
