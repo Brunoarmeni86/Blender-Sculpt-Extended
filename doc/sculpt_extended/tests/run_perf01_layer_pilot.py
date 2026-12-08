@@ -756,7 +756,10 @@ def main():
     p.add_argument("--xperf-recovery-probe", choices=("control","pbvh","word","journal","topology","combined"))
     p.add_argument("--rc2-coupled", action="store_true")
     p.add_argument("--rc2-certificate-shadow", action="store_true")
+    p.add_argument("--rc2-sparse", action="store_true")
     args = p.parse_args()
+    if args.rc2_sparse and not (args.rc2_coupled and args.rc2_certificate_shadow):
+        p.error("RC2 sparse requires the coupled acceptance shadow lane")
     if (args.rc2_coupled or args.rc2_certificate_shadow) and not (
             args.rc1_shared_fixture and args.rc1_isolated_controls and args.rc1_analytic_first and
             args.retained_assets_perf06):
@@ -1143,7 +1146,8 @@ def main():
                                       isolated_frame=args.rc1_isolated_controls)
         if args.rc1_shared_fixture and phase == "CHECK" and route == "STAGED":
             flags.update(BLENDER_MULTIRES_LAYER_COUPLED_RC2A=str(int(args.rc2_coupled)),
-                         BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW=str(int(args.rc2_certificate_shadow)))
+                         BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW=str(int(args.rc2_certificate_shadow)),
+                         BLENDER_MULTIRES_LAYER_SPARSE_RC2C=str(int(args.rc2_sparse)))
         if args.xperf_recovery_probe and phase == "CHECK" and route == "STAGED":
             flags.update(xperf_probe_flags(args.xperf_recovery_probe))
         env.update(flags)
