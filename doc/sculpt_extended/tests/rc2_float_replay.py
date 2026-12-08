@@ -848,26 +848,44 @@ def main():
                     for a, s in zip(combined, seam, strict=True)
                 ):
                     raise ValueError("Seam shadow baseline differs from the combined witness")
-        except (ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            entry["error"] = str(exc)
+        except (ValueError, RuntimeError, KeyError, TypeError, OSError,
+                subprocess.TimeoutExpired) as exc:
+            entry["error"] = f"{type(exc).__name__}: {exc}"
         print(folder.name, entry.get("error", "trace captured"), flush=True)
         (root/"float_trace_review.json").write_text(json.dumps(report, indent=2)+"\n",
                                                    encoding="utf-8")
     failed = any("error" in row for row in report.values())
-    if args.require_bound_residuals and not failed:
-        # The pinned replay must exercise the carry lane at least once.
-        if not any(row["bound_qualification"]["historical"] for row in report.values()):
-            print("Q07E4/Q07F qualification failed: no HISTORICAL lane exercised", flush=True)
-            failed = True
+    summary = {"source_head": args.commit, "binary_sha256": binary_sha,
+               "strict": args.require_bound_residuals, "authority": 0,
+               "fixtures": {name: {"error": row.get("error"),
+                                  "qualification": row.get("bound_qualification")}
+                            for name, row in report.items()},
+               "historical_exercised": any(row.get("bound_qualification", {}).get("historical", 0)
+                                           for row in report.values()),
+               "residual_io": "NOT_REQUESTED", "result": "INCOMPLETE"}
+    if args.require_bound_residuals and not summary["historical_exercised"]:
+        summary["error"] = "No HISTORICAL lane exercised"
+        print("Q07E4/Q07F qualification failed: no HISTORICAL lane exercised", flush=True)
+        failed = True
     if args.residual_io:
         from rc2_residual_io_runner import run_residual_io
         # Run against the same SHA-pinned ordinary legacy fixture, independently
         # of numerical solver outcome. Do not mutate original campaign files.
         cell = next(cell for cell in cells if cell["cell"].startswith("ordinary"))
         original = campaign_dir/cell["cell"]/Path(cell["output"]).name
-        io_ok = run_residual_io(exe, args.source.resolve(), original/"factory_layer.blend",
-                                cell["fixture_sha256"], root/"residual_io")
+        try:
+            io_ok = run_residual_io(exe, args.source.resolve(), original/"factory_layer.blend",
+                                    cell["fixture_sha256"], root/"residual_io")
+        except (ValueError, RuntimeError, KeyError, TypeError, OSError,
+                subprocess.TimeoutExpired) as exc:
+            summary["residual_io_error"] = f"{type(exc).__name__}: {exc}"
+            io_ok = False
+        summary["residual_io"] = "PASS" if io_ok else "FAIL"
         failed |= not io_ok
+    summary["result"] = ("FAIL" if failed else "MATCH_PRIVATE" if args.require_bound_residuals
+                         else "DIAGNOSTIC_COMPLETE")
+    (root/"campaign_qualification.json").write_text(json.dumps(summary, indent=2)+"\n",
+                                                     encoding="utf-8")
     return int(failed)
 
 
