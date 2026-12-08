@@ -8,6 +8,8 @@ import subprocess
 
 import numpy as np
 
+from rc2_carry_discovery import derive_pair_manifest
+
 BASELINE = "61f75664c6f5a0e493cdeabbb27dc3dc2771c34d"
 FULL_DIRECT = {f"{family}_f22_c02on_11_full_direct" for family in ("ordinary", "protected")}
 
@@ -365,29 +367,6 @@ def compare_carry_payloads(journal):
     return transitions
 
 
-# Q04B is deliberately a single fixture-pinned provenance experiment.
-# Source: RC2_FLOAT_20261208_184321_569.rar, native report SHA256
-# 6da8b74913953bc82abafd26324e909831aaa30c01f7b2d1df471cb1bc752939.
-CARRY_PAIR_FIXTURE = "2a0ef52ed96ede394fb9ac6ccaec957f29abadb99bf52f69554c76dbb6078fcb"
-
-
-def carry_pair_manifest(fixture_sha):
-    if fixture_sha != CARRY_PAIR_FIXTURE:
-        return None
-    words = [
-        1, 2, 0x3f400000, 4, 9, 1156,  # schema, layer, weight, level, side, grids
-        576, 63, 577, 579, 7, 580,  # both grid/sample/corner IDs
-        1,  # writer is the second alias
-        0xb84a0c14, 0x37f52aab, 0x3a1b3d0d,  # first uncorrected stage
-        0x37f52aab, 0x384a0c14, 0x3a1b3d0d,  # second uncorrected stage
-        0x37f52aab, 0x384a0c13, 0x3a1b3d0d,  # first-commit retained proposal
-        0xbd52e862, 0x37d6e652, 0x3aee19f3,  # earlier exact target
-        0xbd52e862, 0x37d6e653, 0x3aee19f3,  # later unchanged raw residual
-    ]
-    assert len(words) == 28
-    return ",".join(f"{word:08x}" for word in words)
-
-
 def audit_carry_pair(path, raw, requested):
     tag = "[STABLE01_RC2_CARRY_PAIR] "
     rows = [dict(pair.split("=", 1) for pair in line[len(tag):].split())
@@ -472,13 +451,12 @@ def main():
                      BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE="1")
         if args.native_axis_shadow or args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_AXIS_SHADOW_STABLE01"] = "1"
-        carry_manifest = carry_pair_manifest(fixture_sha) if args.native_seam_shadow else None
+        carry_manifest = None
+        discovery_evidence = None
         if args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_COMBINED_SEAM_STABLE01"] = "1"
         # Never inherit an arbitrary previous witness from the original flags.
         flags.pop("BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2", None)
-        if carry_manifest:
-            flags["BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2"] = carry_manifest
         (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
         inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
@@ -494,6 +472,60 @@ def main():
                                                timeout=1800).returncode
             if entry["exit"]:
                 raise RuntimeError(f"Native CHECK exit {entry['exit']}")
+            if args.native_seam_shadow:
+                first_commits = audit_log(stdout, args.radius)
+                first_axis, first_combined, first_seam = audit_axis_shadows(stdout)
+                if (len(first_seam) != len(first_commits)
+                        or len(first_axis) != len(first_commits)
+                        or len(first_combined) != len(first_commits)
+                        or any(row.get("result") not in {"IMPROVED", "EXACT"}
+                               or row.get("authority") != "0"
+                               or row.get("master_stores") != "0"
+                               or any(row.get(k) != "0" for k in (
+                                   "interior_after", "outside_changed", "protected_changed",
+                                   "unchanged_changed", "rejected"))
+                               for row in first_seam)):
+                    raise ValueError("Unsafe or incomplete carry discovery seam baseline")
+                if any(a["boundary_after"] != b["boundary_before"]
+                       for a, b in zip(first_combined, first_seam, strict=True)):
+                    raise ValueError("Discovery baseline differs from combined witness")
+                first_stages = audit_seam_stages(stdout, first_seam)
+                first_writers = audit_seam_writers(stdout, first_seam, first_stages)
+                first_groups = audit_mapped_groups(stdout, first_seam)
+                first_raw, first_journal = audit_raw_position_and_carry(stdout, first_seam)
+                if len(first_raw) != len(first_commits) or any(
+                        row is None or row.get("result") not in {"IMPROVED_PRIVATE", "EXACT_PRIVATE"}
+                        for row in first_raw):
+                    raise ValueError("Unsafe or incomplete raw discovery witness")
+                audit_carry_pair(stdout, first_raw, False)
+                discovery = derive_pair_manifest(first_raw, first_journal, first_stages, first_writers)
+                entry["carry_discovery"] = discovery
+                entry["discovery_exit"] = entry["exit"]
+                if discovery["result"] not in {"NO_RESIDUAL", "UNIQUE_PAIR"}:
+                    raise ValueError("Carry discovery needs review: " + discovery["result"])
+                carry_manifest = discovery["manifest"]
+                if carry_manifest:
+                    discovery_evidence = (first_commits, first_axis, first_combined, first_seam,
+                                          first_stages, first_writers, first_groups,
+                                          first_raw, first_journal)
+                    replay = folder/"carry_replay"
+                    replay.mkdir()
+                    replay_flags = dict(flags,
+                        BSE_PERF01_OUT=str(replay),
+                        BLENDER_SCULPT_COLD_START_LOG=str(replay/"cold.log"),
+                        BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(replay/"d4.csv"),
+                        BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2=carry_manifest)
+                    (replay/"flags.json").write_text(json.dumps(replay_flags, indent=2),
+                                                      encoding="utf-8")
+                    replay_env = dict(env)
+                    replay_env.update(replay_flags)
+                    stdout, stderr = replay/"stdout.log", replay/"stderr.log"
+                    entry["native_run"] = "carry_replay"
+                    with stdout.open("wb") as out, stderr.open("wb") as err:
+                        entry["exit"] = subprocess.run(command, env=replay_env, stdout=out,
+                                                       stderr=err, timeout=1800).returncode
+                    if entry["exit"]:
+                        raise RuntimeError(f"Native carry replay exit {entry['exit']}")
             entry["commits"] = audit_log(stdout, args.radius)
             if args.native_axis_shadow or args.native_seam_shadow:
                 axis, combined, seam = audit_axis_shadows(stdout)
@@ -517,6 +549,16 @@ def main():
                     entry["carry_payload_journal"] = journal
                     entry["carry_payload_transitions"] = compare_carry_payloads(journal)
                     entry["carry_pair_shadow"] = audit_carry_pair(stdout, raw, bool(carry_manifest))
+                    if discovery_evidence is not None:
+                        replay_evidence = (entry["commits"], axis, combined, seam, stages, 
+                                           entry["axis_payload_seam_writers"],
+                                           entry["axis_payload_seam_group_search"], raw, journal)
+                        if replay_evidence != discovery_evidence:
+                            raise ValueError("Carry replay changed the discovery evidence")
+                        if any(row["result"] != "EXACT_PRIVATE"
+                               for row in entry["carry_pair_shadow"]
+                               if int(row["boundary_before"])):
+                            raise ValueError("Discovered carry did not pass the native full-surface gate")
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
