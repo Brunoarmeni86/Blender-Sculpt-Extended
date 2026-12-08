@@ -434,7 +434,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "sparse_roundtrip", "sparse_owned_roundtrip", "bound_states",
                       "bound_mismatch", "bound_faces", "bound_multi_changed", "bound_multi_outside",
                       "bound_multi_protected", "bound_multi_hidden_mismatch", "bound_multi_rejected",
-                      "joint_high_axis", "joint_low", "joint_exchange", "joint_abort")}
+                      "joint_high_axis", "joint_low", "joint_exchange", "joint_abort",
+                      "joint_axis", "axis_rejected", "carry_private")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -544,13 +545,17 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                 raise ValueError("Invalid bound residual witness")
             joint_expected = (bound == "MATCH_PRIVATE" and tangent_status == "MATCH_PRIVATE"
                               and controls in {"MATCH_PRIVATE", "HISTORICAL_ONLY"})
+            if counts["axis_rejected"] > 3 or counts["carry_private"] > 2:
+                raise ValueError("Invalid Q07F Axis/carry exercise counters")
             if joint_expected:
                 if (counts["joint_exchange"] != 1 or counts["joint_abort"] != 1
+                        or counts["joint_axis"] != counts["tangent"]
+                        or counts["axis_rejected"] != 3 or counts["carry_private"] != 2
                         or counts["joint_high_axis"] != counts["payload"] + counts["tangent"]
                         or counts["joint_low"] != counts["tangent_low_writers"]):
                     raise ValueError("Missing or incomplete Q07F private joint exchange")
             elif any(counts[key] for key in ("joint_high_axis", "joint_low",
-                                              "joint_exchange", "joint_abort")):
+                                              "joint_exchange", "joint_abort", "joint_axis")):
                 raise ValueError("Unqualified Q07F private joint exchange")
     return groups
 
