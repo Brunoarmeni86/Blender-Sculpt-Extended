@@ -21,6 +21,7 @@
 #include "DNA_texture_types.h"
 
 #include "BLI_bitmap.h"
+#include "BLI_bit_span.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_listbase.h"
 #include "BLI_math_geom.h"
@@ -1696,14 +1697,37 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
     if (ccg->sculpt_dirty_position_sample_flags.size() == ccg->positions.size() &&
         ccg->grid_area > 0)
     {
+      /* XPERF: only change the representation-level clearing operation.
+       * Keep the existing successful-publication boundary, mutex, recorded
+       * grid set and conservative invalid-footprint path. Partial words may
+       * contain samples from neighboring grids and must not be erased. */
+      const char *word_env = BLI_getenv("BLENDER_MULTIRES_XPERF_WORD_CLEAR");
+      const bool word_clear = word_env && word_env[0] == '1' && word_env[1] == '\0';
+      MutableBitSpan sample_flags = ccg->sculpt_dirty_position_sample_flags;
+      const bool use_words = word_clear && !ccg->dirty.coords &&
+          ccg->grids_num >= 0 &&
+          int64_t(ccg->grids_num) * int64_t(ccg->grid_area) == sample_flags.size();
+      uint64_t cleared_grids = 0;
       for (const int grid : ccg->sculpt_dirty_position_grids) {
         if (grid < 0 || grid >= ccg->grids_num) {
           continue;
         }
         const int64_t sample_base = int64_t(grid) * int64_t(ccg->grid_area);
-        for (int i = 0; i < ccg->grid_area; i++) {
-          ccg->sculpt_dirty_position_sample_flags[sample_base + i].reset();
+        if (use_words) {
+          sample_flags.slice(IndexRange(sample_base, ccg->grid_area)).reset_all();
         }
+        else {
+          for (int i = 0; i < ccg->grid_area; i++) {
+            sample_flags[sample_base + i].reset();
+          }
+        }
+        ++cleared_grids;
+      }
+      if (word_clear && multires_layer_commit_trace_enabled()) {
+        std::printf("[XPERF_WORD_CLEAR] route=%s grids=%llu slots=%llu authority=0\n",
+                    use_words ? "WORD" : "LEGACY",
+                    static_cast<unsigned long long>(cleared_grids),
+                    static_cast<unsigned long long>(cleared_grids * uint64_t(ccg->grid_area)));
       }
     }
     else {
