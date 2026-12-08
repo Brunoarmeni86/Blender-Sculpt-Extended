@@ -141,6 +141,13 @@ int main()
   assert(!solve_tangent_low({{0.0}}, {1.0e-10}, low));
   assert(!solve_tangent_low({{1.0}}, {0.0}, low));
   namespace storage = blender::bke::multires_layer_residual;
+  assert(storage::identity_matches(7, "Old", 7, "Renamed"));
+  assert(!storage::identity_matches(7, "Same", 8, "Same"));
+  assert(!storage::identity_matches(7, "Same", 0, "Same"));
+  assert(!storage::identity_matches(0, "Same", 7, "Same"));
+  assert(storage::identity_matches(0, "Legacy", 0, "Legacy"));
+  assert(!storage::identity_matches(0, "Legacy", 0, "Other"));
+  assert(!storage::identity_matches(-1, "Same", -1, "Same"));
   const auto ids = storage::inspect_ids({0, 0, 7, 3}, 11);
   assert(ids.valid && ids.unassigned == 2 && storage::next_id(ids) == 12);
   assert(storage::next_id(storage::inspect_ids({9, 3}, 2)) == 10);

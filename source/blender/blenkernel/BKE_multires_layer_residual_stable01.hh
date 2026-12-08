@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <tuple>
+#include <string_view>
 #include <vector>
 
 namespace blender::bke::multires_layer_residual {
@@ -39,6 +40,16 @@ inline int next_id(const IdentityAudit &audit)
 {
   return audit.valid && audit.maximum < std::numeric_limits<int>::max() ?
              audit.maximum + 1 : 0;
+}
+
+/* Assigned IDs never fall back to names. Legacy matching requires both
+ * sides unassigned and a unique match in the already resolved modifier. */
+inline bool identity_matches(int saved_uid, std::string_view saved_name,
+                             int live_uid, std::string_view live_name)
+{
+  if (saved_uid < 0 || live_uid < 0) return false;
+  return saved_uid > 0 ? saved_uid == live_uid :
+                        live_uid == 0 && saved_name == live_name;
 }
 
 using Bits = std::array<uint32_t, 3>;

@@ -83,6 +83,7 @@
 #include "BKE_multires_mask_undo_resample.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -267,6 +268,34 @@ struct NodeGeometry {
 struct Node;
 struct PositionUndoStorage;
 
+/* Layer UID is local to the already resolved logical modifier. */
+static bool undo_layer_matches(const MultiresSculptLayer &layer, int uid, const std::string &name)
+{
+  return bke::multires_layer_residual::identity_matches(uid, name, layer.sculpt_uid, layer.name);
+}
+static MultiresSculptLayer *undo_find_layer(MultiresModifierData &mmd, int uid, const std::string &name)
+{
+  MultiresSculptLayer *result = nullptr;
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!undo_layer_matches(layer, uid, name)) continue;
+    if (result) return nullptr;
+    result = &layer;
+  }
+  return result;
+}
+static bool undo_layer_stack_identity_valid(const MultiresModifierData &mmd)
+{
+  if (mmd.sculpt_layer_uid_high_water < 0) return false;
+  for (const MultiresSculptLayer &a : mmd.sculpt_layers) {
+    if (a.sculpt_uid < 0) return false;
+    for (const MultiresSculptLayer &b : mmd.sculpt_layers) {
+      if (&a != &b && bke::multires_layer_residual::identity_matches(
+                          a.sculpt_uid, a.name, b.sculpt_uid, b.name)) return false;
+    }
+  }
+  return true;
+}
+
 /* SCULPT_LAYER_UNDO_METADATA_V1 */
 struct SculptLayerUndoMetadata {
   std::string name;
@@ -275,21 +304,23 @@ struct SculptLayerUndoMetadata {
   int group_id;
   int group_flag;
   std::string group_name;
+  int uid = 0;
 };
 
 struct SculptLayerUndoDeletedItem {
   int index = -1;
   std::string name;
   MultiresSculptLayer *layer = nullptr;
+  int uid = 0;
 
   SculptLayerUndoDeletedItem() = default;
   SculptLayerUndoDeletedItem(const int index, MultiresSculptLayer *layer)
-      : index(index), name(layer ? layer->name : ""), layer(layer)
+      : index(index), name(layer ? layer->name : ""), layer(layer), uid(layer ? layer->sculpt_uid : 0)
   {}
   SculptLayerUndoDeletedItem(const SculptLayerUndoDeletedItem &) = delete;
   SculptLayerUndoDeletedItem &operator=(const SculptLayerUndoDeletedItem &) = delete;
   SculptLayerUndoDeletedItem(SculptLayerUndoDeletedItem &&other) noexcept
-      : index(other.index), name(std::move(other.name)), layer(other.layer)
+      : index(other.index), name(std::move(other.name)), layer(other.layer), uid(other.uid)
   {
     other.layer = nullptr;
   }
@@ -302,6 +333,7 @@ struct SculptLayerUndoDeletedItem {
       index = other.index;
       name = std::move(other.name);
       layer = other.layer;
+      uid = other.uid;
       other.layer = nullptr;
     }
     return *this;
@@ -326,6 +358,7 @@ struct SculptLayerUndoFrameItem {
   std::string name;
   float strength;
   bool visible;
+  int uid = 0;
 };
 
 static bool sculpt_layer_undo_frame_enabled()
@@ -384,6 +417,7 @@ struct StepData {
   std::string active_shape_key_name;
   std::string base_modifier_name;
   std::string base_layer_name;
+  int base_layer_uid = 0;
   Array<float3> base_layer_deltas;
   std::string layer_frame_modifier;
   Vector<SculptLayerUndoFrameItem> layer_frame;
@@ -407,12 +441,16 @@ struct StepData {
   bool native_multires_base_undo = false;
   std::string layer_metadata_modifier;
   std::string layer_metadata_active_name;
+  int layer_metadata_active_uid = 0;
   Vector<SculptLayerUndoMetadata> layer_metadata;
   Vector<SculptLayerUndoDeletedItem> layer_deleted_group;
   std::string layer_deleted_active_name;
+  int layer_deleted_active_uid = 0;
   Vector<SculptLayerUndoDeletedItem> layer_merged_group;
   Vector<std::string> layer_merge_live_names;
+  Vector<int> layer_merge_live_uids;
   std::string layer_merge_active_name;
+  int layer_merge_active_uid = 0;
 
 
   /* TODO: Combine the three structs into a variant, since they specify data that is only valid
@@ -1047,6 +1085,7 @@ size_t step_memory_size_get(UndoStep *step)
       }
     }
   }
+  size = undo_memory_add(size, data.layer_merge_live_uids.size() * sizeof(int));
   for (const std::string &name : data.layer_merge_live_names) {
     size = undo_memory_add(size, name.size());
   }
@@ -2268,12 +2307,35 @@ static void sculpt_layer_undo_deleted_group_restore(bContext *C,
     return;
   }
 
+  if (!undo_layer_stack_identity_valid(*mmd)) return;
   const bool snapshot_owns_layers = step_data.layer_deleted_group.first().layer != nullptr;
+  Vector<MultiresSculptLayer *> outgoing;
+  for (const auto &item : step_data.layer_deleted_group) {
+    if (bool(item.layer) != snapshot_owns_layers || item.uid < 0) return;
+    if (snapshot_owns_layers) {
+      if (!undo_layer_matches(*item.layer, item.uid, item.name)) return;
+      for (const auto &live : mmd->sculpt_layers) {
+        if (undo_layer_matches(live, item.uid, item.name)) return;
+      }
+    }
+    else {
+      auto *found = undo_find_layer(*mmd, item.uid, item.name);
+      if (!found || outgoing.contains(found)) return;
+      outgoing.append(found);
+    }
+    for (const auto &other : step_data.layer_deleted_group) {
+      if (&item != &other && bke::multires_layer_residual::identity_matches(
+                                item.uid, item.name, other.uid, other.name)) return;
+    }
+  }
   std::string current_active_name;
   if (const MultiresSculptLayer *active = bke::multires_layers::active(*mmd)) {
     current_active_name = active->name;
   }
+  const int current_active_uid = bke::multires_layers::active(*mmd) ?
+      bke::multires_layers::active(*mmd)->sculpt_uid : 0;
   const std::string wanted_active_name = step_data.layer_deleted_active_name;
+  const int wanted_active_uid = step_data.layer_deleted_active_uid;
 
   if (snapshot_owns_layers) {
     for (SculptLayerUndoDeletedItem &item : step_data.layer_deleted_group) {
@@ -2285,32 +2347,26 @@ static void sculpt_layer_undo_deleted_group_restore(bContext *C,
       else {
         BLI_addtail(&mmd->sculpt_layers, item.layer);
       }
+      mmd->sculpt_layer_uid_high_water = std::max(mmd->sculpt_layer_uid_high_water, item.uid);
       item.layer = nullptr;
     }
   }
   else {
+    int i = 0;
     for (SculptLayerUndoDeletedItem &item : step_data.layer_deleted_group) {
-      MultiresSculptLayer *found = nullptr;
-      for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-        if (layer.name == item.name) {
-          found = &layer;
-          break;
-        }
-      }
-      if (!found) {
-        return;
-      }
+      MultiresSculptLayer *found = outgoing[i++];
       bke::multires_layers::detach(*mmd, *found);
       item.layer = found;
     }
   }
 
   step_data.layer_deleted_active_name = current_active_name;
+  step_data.layer_deleted_active_uid = current_active_uid;
   mmd->sculpt_layer_active = 0;
   if (!wanted_active_name.empty()) {
     int index = 0;
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (layer.name == wanted_active_name) {
+      if (undo_layer_matches(layer, wanted_active_uid, wanted_active_name)) {
         mmd->sculpt_layer_active = index;
         break;
       }
@@ -2334,7 +2390,8 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
                                                    StepData &step_data)
 {
   if (step_data.layer_merged_group.is_empty() ||
-      step_data.layer_merge_live_names.is_empty())
+      step_data.layer_merge_live_names.is_empty() ||
+      step_data.layer_merge_live_names.size() != step_data.layer_merge_live_uids.size())
   {
     return false;
   }
@@ -2349,15 +2406,15 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
     return false;
   }
 
+  if (!bke::multires_layers::commit(object)) {
+    std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=COMMIT_FAILED\n");
+    return false;
+  }
+  if (!undo_layer_stack_identity_valid(*mmd)) return false;
   Vector<MultiresSculptLayer *> live_layers;
-  for (const std::string &name : step_data.layer_merge_live_names) {
-    MultiresSculptLayer *found = nullptr;
-    for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (name == layer.name) {
-        found = &layer;
-        break;
-      }
-    }
+  for (const int i : step_data.layer_merge_live_names.index_range()) {
+    MultiresSculptLayer *found = undo_find_layer(
+        *mmd, step_data.layer_merge_live_uids[i], step_data.layer_merge_live_names[i]);
     if (!found || live_layers.contains(found)) {
       std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=LIVE_SET_MISMATCH\n");
       return false;
@@ -2365,31 +2422,59 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
     live_layers.append(found);
   }
   for (const SculptLayerUndoDeletedItem &item : step_data.layer_merged_group) {
-    if (!item.layer) {
+    if (!item.layer || !undo_layer_matches(*item.layer, item.uid, item.name)) {
       std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=SNAPSHOT_NOT_OWNED\n");
       return false;
     }
+    for (auto &live : mmd->sculpt_layers) {
+      if (undo_layer_matches(live, item.uid, item.name) && !live_layers.contains(&live))
+        return false;
+    }
+    for (const auto &other : step_data.layer_merged_group) {
+      if (&item != &other && bke::multires_layer_residual::identity_matches(
+                                item.uid, item.name, other.uid, other.name)) return false;
+    }
   }
-  if (!bke::multires_layers::commit(object)) {
-    std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=COMMIT_FAILED\n");
-    return false;
-  }
-
   std::string current_active_name;
   if (const MultiresSculptLayer *active = bke::multires_layers::active(*mmd)) {
     current_active_name = active->name;
   }
+  const int current_active_uid = bke::multires_layers::active(*mmd) ?
+      bke::multires_layers::active(*mmd)->sculpt_uid : 0;
   const std::string wanted_active_name = step_data.layer_merge_active_name;
+  const int wanted_active_uid = step_data.layer_merge_active_uid;
   Vector<SculptLayerUndoDeletedItem> current_state;
   current_state.reserve(live_layers.size());
-  for (MultiresSculptLayer *layer : live_layers) {
+  Vector<int> original_indices;
+  original_indices.reserve(live_layers.size());
+  for (auto *layer : live_layers) {
     const int index = BLI_findindex(&mmd->sculpt_layers, layer);
-    bke::multires_layers::detach(*mmd, *layer);
-    current_state.append({index, layer});
+    if (index < 0) return false;
+    original_indices.append(index);
   }
-
+  /* Allocate all snapshot names and arrays before the first ownership
+   * transfer. Until detachment, the staged item must not own a live layer. */
+  for (const int i : live_layers.index_range()) {
+    SculptLayerUndoDeletedItem item;
+    item.index = original_indices[i];
+    item.name = live_layers[i]->name;
+    item.uid = live_layers[i]->sculpt_uid;
+    current_state.append(std::move(item));
+  }
   Vector<std::string> inserted_names;
+  Vector<int> inserted_uids;
   inserted_names.reserve(step_data.layer_merged_group.size());
+  inserted_uids.reserve(step_data.layer_merged_group.size());
+  for (const auto &item : step_data.layer_merged_group) {
+    inserted_names.append(item.layer->name);
+    inserted_uids.append(item.uid);
+  }
+  for (const int i : live_layers.index_range()) {
+    bke::multires_layers::detach(*mmd, *live_layers[i]);
+    current_state[i].layer = live_layers[i];
+  }
+  std::sort(current_state.begin(), current_state.end(),
+            [](const auto &a, const auto &b) { return a.index < b.index; });
   for (SculptLayerUndoDeletedItem &item : step_data.layer_merged_group) {
     MultiresSculptLayer *before = static_cast<MultiresSculptLayer *>(
         BLI_findlink(&mmd->sculpt_layers, item.index));
@@ -2399,18 +2484,20 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
     else {
       BLI_addtail(&mmd->sculpt_layers, item.layer);
     }
-    inserted_names.append(item.layer->name);
+    mmd->sculpt_layer_uid_high_water = std::max(mmd->sculpt_layer_uid_high_water, item.uid);
     item.layer = nullptr;
   }
   step_data.layer_merged_group = std::move(current_state);
   step_data.layer_merge_live_names = std::move(inserted_names);
+  step_data.layer_merge_live_uids = std::move(inserted_uids);
   step_data.layer_merge_active_name = current_active_name;
+  step_data.layer_merge_active_uid = current_active_uid;
 
   mmd->sculpt_layer_active = 0;
   if (!wanted_active_name.empty()) {
     int index = 0;
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (wanted_active_name == layer.name) {
+      if (undo_layer_matches(layer, wanted_active_uid, wanted_active_name)) {
         mmd->sculpt_layer_active = index;
         break;
       }
@@ -2445,12 +2532,14 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
       break;
     }
   }
-  if (!mmd || mmd->sculpt_layers.count() != step_data.layer_metadata.size()) {
+  if (!mmd || !undo_layer_stack_identity_valid(*mmd) ||
+      mmd->sculpt_layers.count() != step_data.layer_metadata.size()) {
     std::printf("[LAYER_UNDO_METADATA] mode=SKIP reason=STACK_MISMATCH\n");
     return;
   }
   const Vector<SculptLayerUndoMetadata> saved_metadata = step_data.layer_metadata;
   const std::string saved_active_name = step_data.layer_metadata_active_name;
+  const int saved_active_uid = step_data.layer_metadata_active_uid;
   Vector<MultiresSculptLayer *> ordered_layers;
   ordered_layers.reserve(saved_metadata.size());
   bool changed = false;
@@ -2459,7 +2548,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
     MultiresSculptLayer *layer = nullptr;
     int found_index = 0;
     for (MultiresSculptLayer &candidate : mmd->sculpt_layers) {
-      if (candidate.name == saved.name) {
+      if (undo_layer_matches(candidate, saved.uid, saved.name)) {
         layer = &candidate;
         break;
       }
@@ -2487,10 +2576,17 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
     std::printf("[LAYER_UNDO_METADATA] mode=SKIP reason=COMMIT_FAILED\n");
     return;
   }
+  if (!undo_layer_stack_identity_valid(*mmd) ||
+      mmd->sculpt_layers.count() != saved_metadata.size()) return;
+  for (const int i : ordered_layers.index_range()) {
+    if (undo_find_layer(*mmd, saved_metadata[i].uid, saved_metadata[i].name) !=
+        ordered_layers[i]) return;
+  }
   step_data.layer_metadata.clear();
   step_data.layer_metadata.reserve(mmd->sculpt_layers.count());
   if (const MultiresSculptLayer *active = bke::multires_layers::active(*mmd)) {
     step_data.layer_metadata_active_name = active->name;
+    step_data.layer_metadata_active_uid = active->sculpt_uid;
   }
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
     step_data.layer_metadata.append({layer.name,
@@ -2498,7 +2594,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
                                      (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
                                      layer.group_id,
                                      layer.group_flag,
-                                     layer.group_name});
+                                     layer.group_name, layer.sculpt_uid});
   }
   for (const int index : ordered_layers.index_range()) {
     MultiresSculptLayer &layer = *ordered_layers[index];
@@ -2520,7 +2616,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
   if (!saved_active_name.empty()) {
     int index = 0;
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (layer.name == saved_active_name) {
+      if (undo_layer_matches(layer, saved_active_uid, saved_active_name)) {
         mmd->sculpt_layer_active = index;
         break;
       }
@@ -2905,7 +3001,8 @@ static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierDat
   if (mmd.sculptlvl != step_data.layer_frame_level ||
       mmd.sculpt_layer_active != step_data.layer_frame_active ||
       mmd.totlvl != step_data.layer_frame_top_level ||
-      mmd.sculpt_layers.count() != step_data.layer_frame.size())
+      mmd.sculpt_layers.count() != step_data.layer_frame.size() ||
+      !undo_layer_stack_identity_valid(mmd))
   {
     return false;
   }
@@ -2913,7 +3010,7 @@ static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierDat
   int i = 0;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     const SculptLayerUndoFrameItem &saved = step_data.layer_frame[i++];
-    if (saved.name != layer.name || saved.strength != layer.strength ||
+    if (!undo_layer_matches(layer, saved.uid, saved.name) || saved.strength != layer.strength ||
         saved.visible != ((layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0))
     {
       return false;
@@ -2971,15 +3068,11 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return SculptLayerPersistentRestoreResult::NotApplicable;
   }
 
-  const std::string &recorded_layer_name =
-      step_data.layer_frame[step_data.layer_frame_active].name;
-  MultiresSculptLayer *recorded_layer = nullptr;
-  for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    if (layer.name == recorded_layer_name) {
-      recorded_layer = &layer;
-      break;
-    }
-  }
+  const auto &recorded_identity = step_data.layer_frame[step_data.layer_frame_active];
+  const std::string &recorded_layer_name = recorded_identity.name;
+  const int recorded_layer_uid = recorded_identity.uid;
+  MultiresSculptLayer *recorded_layer = undo_layer_stack_identity_valid(*mmd) ?
+      undo_find_layer(*mmd, recorded_layer_uid, recorded_layer_name) : nullptr;
   if (!recorded_layer || recorded_layer->level != mmd->totlvl ||
       !object.runtime->sculpt_session || !object.runtime->sculpt_session->subdiv_ccg)
   {
@@ -3023,10 +3116,8 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return reject("COMMIT_FAILED");
   }
   /* A Commit can change runtime bindings. Reacquire the recorded layer. */
-  recorded_layer = nullptr;
-  for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    if (layer.name == recorded_layer_name) { recorded_layer = &layer; break; }
-  }
+  recorded_layer = undo_layer_stack_identity_valid(*mmd) ?
+      undo_find_layer(*mmd, recorded_layer_uid, recorded_layer_name) : nullptr;
   if (!recorded_layer || recorded_layer->level != mmd->totlvl) {
     return reject("POST_COMMIT_LAYER_CHANGED");
   }
@@ -3044,10 +3135,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
         !sculpt_layer_undo_persistent_frame_matches(*mmd, step_data)) {
       return reject("PAIRED_FRAME_CHANGED");
     }
-    recorded_layer = nullptr;
-    for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (layer.name == recorded_layer_name) { recorded_layer = &layer; break; }
-    }
+    recorded_layer = undo_find_layer(*mmd, recorded_layer_uid, recorded_layer_name);
     if (!recorded_layer || recorded_layer->level != mmd->totlvl) {
       return reject("PAIRED_LAYER_CHANGED");
     }
@@ -3152,7 +3240,8 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
       break;
     }
   }
-  if (!mmd || mmd->sculpt_layers.count() != step_data.layer_frame.size() ||
+  if (!mmd || !undo_layer_stack_identity_valid(*mmd) ||
+      mmd->sculpt_layers.count() != step_data.layer_frame.size() ||
       mmd->totlvl != step_data.layer_frame_top_level || !step_data.position_step_storage ||
       step_data.layer_frame_active < 0 ||
       step_data.layer_frame_active >= step_data.layer_frame.size())
@@ -3221,7 +3310,7 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
   int index = 0;
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
     const SculptLayerUndoFrameItem &saved = step_data.layer_frame[index++];
-    if (saved.name != layer.name || !std::isfinite(saved.strength) ||
+    if (!undo_layer_matches(layer, saved.uid, saved.name) || !std::isfinite(saved.strength) ||
         !std::isfinite(layer.strength))
     {
       return reject("LAYER_MISMATCH");
@@ -3234,7 +3323,7 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
       return reject("L0_FRAME_CHANGED");
     }
     current.append({layer.name, layer.strength,
-                    (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0});
+                    (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0, layer.sculpt_uid});
   }
   const auto &recorded_active = step_data.layer_frame[step_data.layer_frame_active];
   if (!step_data.native_multires_base_undo &&
@@ -3722,10 +3811,10 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     if (!mmd) {
       return;
     }
-    for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (layer.name != step_data.base_layer_name) {
-        continue;
-      }
+    MultiresSculptLayer *resolved = undo_layer_stack_identity_valid(*mmd) ?
+        undo_find_layer(*mmd, step_data.base_layer_uid, step_data.base_layer_name) : nullptr;
+    if (resolved) {
+      MultiresSculptLayer &layer = *resolved;
       if (!layer.base_deltas || layer.base_verts_num != step_data.base_layer_deltas.size()) {
         return;
       }
@@ -5218,7 +5307,8 @@ static void save_common_data(Object &ob, SculptUndoStep *us)
           !ccg.dirty.masks;
       for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
         us->data.layer_frame.append({layer.name, layer.strength,
-                                    (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0});
+                                    (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
+                                    layer.sculpt_uid});
       }
       break;
     }
@@ -5237,13 +5327,14 @@ static void save_common_data(Object &ob, SculptUndoStep *us)
       us->data.layer_metadata_modifier = md.name;
       if (const MultiresSculptLayer *active = bke::multires_layers::active(mmd)) {
         us->data.layer_metadata_active_name = active->name;
+        us->data.layer_metadata_active_uid = active->sculpt_uid;
       }
       for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
         us->data.layer_metadata.append({layer.name, layer.strength,
                                         (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
                                         layer.group_id,
                                         layer.group_flag,
-                                        layer.group_name});
+                                        layer.group_name, layer.sculpt_uid});
       }
       break;
     }
@@ -5520,6 +5611,7 @@ void push_begin_ex(const Scene & /*scene*/, Object &ob, const char *name)
         if (bke::multires_layers::base_deltas_ensure(*layer, mesh.verts_num)) {
           us->data.base_modifier_name = bke::multires_layers::base_modifier(ob)->modifier.name;
           us->data.base_layer_name = layer->name;
+          us->data.base_layer_uid = layer->sculpt_uid;
           us->data.base_layer_deltas = Array<float3>(
               Span(reinterpret_cast<const float3 *>(layer->base_deltas), layer->base_verts_num));
         }
@@ -5575,6 +5667,7 @@ bool capture_deleted_layer_group(MultiresModifierData &mmd, const int group_id)
   }
   if (const MultiresSculptLayer *active = bke::multires_layers::active(mmd)) {
     step_data->layer_deleted_active_name = active->name;
+    step_data->layer_deleted_active_uid = active->sculpt_uid;
   }
   return true;
 }
@@ -5599,6 +5692,7 @@ bool capture_layer_group_merge(MultiresModifierData &mmd, const int group_id)
   }
   if (const MultiresSculptLayer *active = bke::multires_layers::active(mmd)) {
     step_data->layer_merge_active_name = active->name;
+    step_data->layer_merge_active_uid = active->sculpt_uid;
   }
   return true;
 }
@@ -5612,6 +5706,8 @@ bool finalize_layer_group_merge(MultiresModifierData &mmd)
   }
   step_data->layer_merge_live_names.clear();
   step_data->layer_merge_live_names.append(merged->name);
+  step_data->layer_merge_live_uids.clear();
+  step_data->layer_merge_live_uids.append(merged->sculpt_uid);
   return true;
 }
 
@@ -5621,6 +5717,8 @@ void cancel_layer_group_merge_capture()
     step_data->layer_merged_group.clear();
     step_data->layer_merge_live_names.clear();
     step_data->layer_merge_active_name.clear();
+    step_data->layer_merge_active_uid = 0;
+    step_data->layer_merge_live_uids.clear();
   }
 }
 
@@ -5942,14 +6040,16 @@ static void sculpt_layer_restore_position_boundary_frame(bContext *C,
       break;
     }
   }
-  if (!mmd || mmd->sculpt_layers.count() != step_data.layer_frame.size()) {
+  if (!mmd || !undo_layer_stack_identity_valid(*mmd) ||
+      mmd->sculpt_layers.count() != step_data.layer_frame.size()) {
     std::printf("[LAYER_UNDO_BOUNDARY] mode=SKIP reason=STACK_MISMATCH\n");
     return;
   }
 
   int i = 0;
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    if (layer.name != step_data.layer_frame[i++].name) {
+    const auto &saved = step_data.layer_frame[i++];
+    if (!undo_layer_matches(layer, saved.uid, saved.name)) {
       std::printf("[LAYER_UNDO_BOUNDARY] mode=SKIP reason=LAYER_MISMATCH\n");
       return;
     }
