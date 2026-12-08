@@ -3982,6 +3982,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           std::vector<std::vector<Slot>> attempted_groups;
           size_t first_group_count=0,accepted_groups=0;
           std::unordered_set<Slot> first_group_impact;
+          uint64_t full_probes_total=0,regional_probes_total=0,full_trials_total=0;
+          BLI_SCOPED_DEFER([&]() {
+            std::printf("[STABLE01_S02_SOLVER_WORK] full_probes=%llu regional_probes=%llu "
+                        "full_trials=%llu master_stores=0 authority=0\n",
+                        static_cast<unsigned long long>(full_probes_total),
+                        static_cast<unsigned long long>(regional_probes_total),
+                        static_cast<unsigned long long>(full_trials_total));
+          });
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -3992,6 +4000,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             const uint64_t retained_bytes = uint64_t(n) * sizeof(float3) * 3;
             if (!scope_ok || boundary != seam_targets.size()) return "INCOMPLETE_SCOPE";
             if (seam_targets.empty()) return "NO_RESIDUAL";
+            /* Monotonic progress against an already damaged baseline is
+             * not a protected result. This lane cannot repair protected
+             * bytes; use the existing independent protection repair lane. */
+            if (protected_slots.bit_changed) return "PROTECTED_BASELINE_MISMATCH";
             if (n > 262144 || retained_bytes >= budget ||
                 !bke::multires_reconstruction_audit::rebuild_payload_fits(
                     uint64_t(n), uint64_t(full_sample_count), sizeof(float3),
@@ -4216,6 +4228,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(regional_ids.size()),
                         static_cast<unsigned long long>(regional_raw));
             BLI_SCOPED_DEFER([&]() {
+              full_probes_total+=full_probes;
+              regional_probes_total+=regional_probes;
               std::printf("[STABLE01_S02_REGIONAL_WORK] regional_probes=%llu full_probes=%llu "
                           "master_stores=0 authority=0\n",
                           static_cast<unsigned long long>(regional_probes),
@@ -4430,6 +4444,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               }
               if (!changed) break;
               any_representable=true;
+              ++full_trials_total;
               auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
               if (!trial || trial->positions.size()!=n) return "TRIAL_FAILED";
               uint64_t improved=0,rejected=0;
@@ -4438,7 +4453,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const auto progress = residual_progress(ccg.positions[slot],
                     candidate_view->positions[slot],trial->positions[slot],allowed);
                 improved += progress == ResidualProgress::Improved;
-                rejected += progress == ResidualProgress::Rejected;
+                const int g=int(slot/area),i=int(slot%area);
+                const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+                const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                const bool protected_ok=!(hidden || mask==1.0f) ||
+                    (finite_exact(old_positions[slot],ccg.positions[slot]) &&
+                     finite_exact(old_positions[slot],trial->positions[slot]));
+                rejected += progress == ResidualProgress::Rejected || !protected_ok;
               }
               std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
                           "attempt=%d improved=%llu rejected=%llu model=%s master_stores=0 authority=0\n",
@@ -4478,7 +4499,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             if (std::strcmp(seam_result,"ACCEPTED_PRIVATE_ROLLBACK") != 0 &&
                 std::strcmp(seam_result,"DEGENERATE") != 0 &&
                 std::strcmp(seam_result,"REJECTED_ROLLBACK") != 0 &&
-                std::strcmp(seam_result,"QUANTIZED_ZERO") != 0) break;
+                std::strcmp(seam_result,"QUANTIZED_ZERO") != 0) {
+              /* Scope or evaluator failure is not a numerical refusal.
+               * Never replay earlier proposals after losing the witness. */
+              if (std::strcmp(seam_result,"GROUPS_EXHAUSTED")!=0) {
+                seam_replay_count=accepted_groups=0;
+                seam_replay_impact.clear();
+              }
+              break;
+            }
           }
           /* Distinct writers need not have disjoint output effects.
            * Independently reconstruct the union from the original stage. */
@@ -4506,6 +4535,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const auto &w=seam_replay[j];
               copy_v3_v3(pages[w.dirty_i][w.sample],w.proposed);
             }
+            ++full_trials_total;
             auto union_view=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
             if (!union_view || union_view->positions.size()!=n) return "REBUILD_FAILED";
             const std::unordered_set<int> staged_grids(grids.begin(),grids.end());
@@ -4520,7 +4550,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const auto progress=residual_progress(ccg.positions[slot],
                   candidate_view->positions[slot],union_view->positions[slot],allowed);
               improved+=progress==ResidualProgress::Improved;
-              rejected+=progress==ResidualProgress::Rejected;
+              const bool protected_ok=!(hidden || mask==1.0f) ||
+                  (finite_exact(old_positions[slot],ccg.positions[slot]) &&
+                   finite_exact(old_positions[slot],union_view->positions[slot]));
+              rejected+=progress==ResidualProgress::Rejected || !protected_ok;
             }
             std::printf("[STABLE01_S02_GROUP_UNION_METRICS] groups=%llu writes=%llu "
                         "improved=%llu rejected=%llu authority=0\n",
@@ -4532,9 +4565,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           };
           const char *union_result=union_trial();
           if (accepted_groups>1 && std::strcmp(union_result,"ACCEPTED_PRIVATE_ROLLBACK")!=0) {
-            seam_replay_count=first_group_count;
-            seam_replay_impact=std::move(first_group_impact);
-            accepted_groups=1;
+            if (std::strcmp(union_result,"REJECTED_ROLLBACK")==0) {
+              seam_replay_count=first_group_count;
+              seam_replay_impact=std::move(first_group_impact);
+              accepted_groups=1;
+            }
+            else {
+              seam_replay_count=accepted_groups=0;
+              seam_replay_impact.clear();
+            }
           }
           std::printf("[STABLE01_S02_GROUP_UNION] result=%s retained_groups=%llu "
                       "retained_writes=%llu master_stores=0 authority=0\n",union_result,
@@ -4552,8 +4591,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
               const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
               if (finite_exact(ccg.positions[slot], candidate_view->positions[slot])) continue;
-              if ((hidden || mask == 1.0f) &&
-                  !finite_exact(old_positions[slot], ccg.positions[slot])) continue;
+              if (!bke::multires_seam_solver::writable(true,selected(g,i),hidden,mask))
+                continue;
               ++residual_eligible;
               if (residual_count < residual_slots.size()) {
                 residual_slots[residual_count++] = {dirty_i,i};
@@ -4676,6 +4715,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 iterative_budget - old_bytes))
         {
           std::printf("[STABLE01_S02_ITERATION] result=SKIP_SCOPE authority=0\n");
+          std::printf("[STABLE01_S02_COMBINED] result=NO_COMPATIBLE_LANES master_stores=0 authority=0\n");
           return true;
         }
         for (const int dirty_i : grids.index_range()) {
@@ -4690,6 +4730,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         auto initial_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!initial_view || initial_view->positions.size() != n) {
           std::printf("[STABLE01_S02_ITERATION] result=INCONCLUSIVE authority=0\n");
+          std::printf("[STABLE01_S02_COMBINED] result=REBUILD_FAILED master_stores=0 authority=0\n");
           return true;
         }
         Array<float3> previous_positions = std::move(initial_view->positions);
@@ -4778,7 +4819,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             after_error.add(target,next);
             const auto progress = residual_progress(target,prev,next,changed_slot);
             improved += progress == ResidualProgress::Improved;
-            rejected += progress == ResidualProgress::Rejected;
+            const int g=int(slot/area),i=int(slot%area);
+            const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+            const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+            const bool protected_ok=!(hidden || mask==1.0f) ||
+                (finite_exact(old_positions[slot],target) && finite_exact(old_positions[slot],next));
+            rejected += progress == ResidualProgress::Rejected || !protected_ok;
             if (collect && changed_slot) {
               improving[candidate_index] = progress == ResidualProgress::Improved;
             }
@@ -4832,7 +4878,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           if (!interior_accepted || !seam_replay_count) return "NO_COMPATIBLE_LANES";
           for (size_t j = 0; j < seam_replay_count; ++j) {
             const auto &w = seam_replay[j];
-            if (!finite_exact(float3(pages[w.dirty_i][w.sample]),w.original)) {
+            const int g=grids[w.dirty_i];
+            const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[int64_t(w.slot)];
+            const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][w.sample]);
+            const bool owned=pages[w.dirty_i] && directory[g].disps==pages[w.dirty_i] &&
+                             directory[g].disps!=layer.disps[g].disps;
+            if (!bke::multires_seam_solver::writable(owned,selected(g,w.sample),hidden,mask) ||
+                !finite_exact(float3(pages[w.dirty_i][w.sample]),w.original)) {
               return "STALE_PAYLOAD";
             }
           }
@@ -4866,7 +4918,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             improved += progress == ResidualProgress::Improved;
             rejected += progress == ResidualProgress::Rejected;
             if (hidden || mask == 1.0f) {
-              protected_old_changed += !finite_exact(old_positions[slot],next);
+              protected_old_changed += !finite_exact(old_positions[slot],target) ||
+                                       !finite_exact(old_positions[slot],next);
             }
           }
           std::printf("[STABLE01_S02_COMBINED_METRICS] improved=%llu rejected=%llu "

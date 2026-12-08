@@ -623,3 +623,16 @@ native read pin or writer/halo coverage certificate. Add eight audited
 source anchors (40 total) for actual native recovery quarantine/evidence
 and the CCG/Draw verification calls. No dense-buffer removal or default
 promotion. Native build and parity still required.
+
+### AUDIT-RC1-A solver safety corrections
+Reviewed actual Plan, PTex offsets and native displacement response API.
+Refuse seam trials if the baseline already changed protected coordinates;
+check old master and live protected positions independently during seam,
+union, iterative and combined acceptance. Hidden/full-mask samples no longer
+consume interior proposal capacity. Replay revalidates private page ownership
+and write admission. Scope/evaluator failures discard retained groups;
+only a measured numerical union rejection permits first-group fallback.
+Record aggregate full/region probe and full trial counts for seam groups;
+these exclude baseline and other A/B lanes, not a total timing metric.
+Emit explicit combined outcomes even when interior scope or rebuild fails.
+No runtime default or native master publication change.
