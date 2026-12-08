@@ -1723,7 +1723,7 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
         }
         ++cleared_grids;
       }
-      if (word_clear && multires_layer_commit_trace_enabled()) {
+      if (word_clear) {
         std::printf("[XPERF_WORD_CLEAR] route=%s grids=%llu slots=%llu authority=0\n",
                     use_words ? "WORD" : "LEGACY",
                     static_cast<unsigned long long>(cleared_grids),
