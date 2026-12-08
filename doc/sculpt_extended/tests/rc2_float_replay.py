@@ -101,13 +101,16 @@ def audit_log(path, radius, *, assess_sample=assess):
     return groups
 
 
-def audit_axis_shadow(path):
-    records = []
-    tag = "[STABLE01_RC2_AXIS_SHADOW] "
+def audit_axis_shadows(path):
+    records = {
+        "STABLE01_RC2_AXIS_SHADOW": [],
+        "STABLE01_RC2_AXIS_PAYLOAD_SHADOW": [],
+    }
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith(tag):
-            records.append(dict(pair.split("=", 1) for pair in line[len(tag):].split()))
-    return records
+        tag, _, fields = line.partition("] ")
+        if tag.startswith("[") and tag[1:] in records:
+            records[tag[1:]].append(dict(pair.split("=", 1) for pair in fields.split()))
+    return records["STABLE01_RC2_AXIS_SHADOW"], records["STABLE01_RC2_AXIS_PAYLOAD_SHADOW"]
 
 
 def main():
@@ -176,16 +179,23 @@ def main():
                 raise RuntimeError(f"Native CHECK exit {entry['exit']}")
             entry["commits"] = audit_log(stdout, args.radius)
             if args.native_axis_shadow:
-                rows = audit_axis_shadow(stdout)
-                entry["axis_shadow"] = rows
-                if len(rows) != len(entry["commits"]) or any(
-                    row.get("result") not in {"EXACT", "MISMATCH"}
-                    or int(row.get("selected", "0")) <= 0
-                    or row.get("master_stores") != "0"
-                    or row.get("authority") != "0"
-                    for row in rows
-                ):
-                    raise ValueError("Axis shadow missing, unexercised, or inconclusive")
+                axis, combined = audit_axis_shadows(stdout)
+                entry["axis_shadow"] = axis
+                entry["axis_payload_shadow"] = combined
+                if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
+                    raise ValueError("Missing axis or axis/payload shadow records")
+                for axis_row, combined_row in zip(axis, combined, strict=True):
+                    for row in (axis_row, combined_row):
+                        if (row.get("result") not in {"EXACT", "MISMATCH"}
+                                or int(row.get("selected", "0")) <= 0
+                                or row.get("overlap") != "0"
+                                or row.get("master_stores") != "0"
+                                or row.get("authority") != "0"):
+                            raise ValueError("Axis or axis/payload shadow inconclusive")
+                    if (axis_row["selected"] != combined_row["selected"]
+                            or axis_row["target_before"] != combined_row["target_before"]
+                            or int(combined_row["payload_selected"]) <= 0):
+                        raise ValueError("Axis/payload shadow comparison not exercised")
         except (ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             entry["error"] = str(exc)
         print(folder.name, entry.get("error", "trace captured"), flush=True)

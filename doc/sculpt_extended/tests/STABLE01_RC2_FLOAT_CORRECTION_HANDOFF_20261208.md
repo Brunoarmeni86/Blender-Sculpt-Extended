@@ -46,3 +46,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\doc\sculpt_extended\te
 ```
 
 Collect `native\float_trace_review.json`, both fixture stdout logs and the build identity. The report's `axis_shadow` entries are the comparison to review first. Both modified C++ translation units compiled to objects using the existing VS2022 Release flags. The PowerShell launcher and the Python parser were checked, and the original 77-sample offline proof still passes. A linked build and native fixture execution of this new shadow are pending. The managed session still receives `0xC0000022` when launching the prior Blender binary.
+
+## Native axis result and combined interior checkpoint
+
+The workstation completed both Full Direct fixture runs at `e7d8ebd59c4beaf731b89a8376e3e31d0ce2b590`. The two native evaluators reconstructed all 77 selected samples bitwise across the three commits. The six observations report zero changes outside the selected samples, zero changes at previously unchanged samples and zero changes in protected positions. The shadow stayed private.
+
+Evidence archive `RC2_FLOAT_20261208_164926_559.rar`, SHA256 `cc34ddd6830ce76c1523fa9c7a938601a99a8820c7dc92121c9b03fdd3c12449`. Blender SHA256 `a8c9159265efbb7e0f44cf122130d22469aab19217bf5dadf484a84783daad65`.
+
+| Fixture | Commit | Before | Axis exact | After axis | Interior left | Boundary left |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 1 | 58 | 18 | 40 | 4 | 36 |
+| Ordinary | 2 | 55 | 21 | 34 | 6 | 28 |
+| Ordinary | 3 | 45 | 11 | 34 | 10 | 24 |
+| Protected | 1 | 36 | 9 | 27 | 1 | 26 |
+| Protected | 2 | 33 | 12 | 21 | 1 | 20 |
+| Protected | 3 | 36 | 6 | 30 | 2 | 28 |
+
+The next revision uses the same launcher switch. It first evaluates the axis-only shadow, then reuses the already validated S02b payload candidates on the private pages and runs one independent CCG evaluation with both mechanisms present. `axis_payload_shadow` is reported separately from `axis_shadow`. The combined witness checks that the two selected sets are disjoint, counts exact samples per set, and measures remaining interior and boundary differences and changes outside the union. Compare `selected_exact == selected`, `payload_exact == payload_selected`, `interior_after == 0`, and the three protection and outside counters. `MISMATCH` remains expected if boundary differences persist. Neither the scope of the seam solver nor publication or persistence changes in this revision.
+
+The independent prior runs make zero remaining interior differences a testable hypothesis. The combined C++ translation unit compiled with the existing VS2022 Release flags, the parser accepts both tags and the original 77-sample offline proof passes. Linking and native execution of the combined revision remain pending.

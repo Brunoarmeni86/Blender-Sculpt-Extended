@@ -5361,7 +5361,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         return true;
         };
         if (!measure_candidate(0)) return false;
-        if (axis_requested) {
+        const auto measure_axis = [&](const char *tag, const Span<int64_t> payload_slots) {
           using bke::multires_reconstruction_audit::finite_exact;
           std::sort(axis_corrections.begin(), axis_corrections.end(), [](const auto &a, const auto &b) {
             return a.slot < b.slot;
@@ -5378,14 +5378,17 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           }
           if (corrected) {
             Metrics before_target, after_target, outside, unchanged, protected_slots;
-            uint64_t exact_selected = 0, boundary = 0;
-            int64_t cursor = 0;
+            uint64_t exact_selected = 0, exact_payload = 0, boundary = 0, overlap = 0;
+            int64_t cursor = 0, payload_cursor = 0;
             for (int64_t slot = 0; slot < n; ++slot) {
               const int i = int(slot % area);
               const float3 &target = ccg.positions[slot];
               const float3 &next = corrected->positions[slot];
               const bool selected_axis = cursor < axis_corrections.size() &&
                                          axis_corrections[cursor].slot == slot;
+              const bool selected_payload = payload_cursor < payload_slots.size() &&
+                                            payload_slots[payload_cursor] == slot;
+              overlap += selected_axis && selected_payload;
               before_target.add(target, axis_baseline[slot]);
               const uint64_t changed_before = after_target.bit_changed;
               after_target.add(target, next);
@@ -5396,7 +5399,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 ++cursor;
                 exact_selected += finite_exact(target, next);
               }
-              else {
+              if (selected_payload) {
+                ++payload_cursor;
+                exact_payload += finite_exact(target, next);
+              }
+              if (!selected_axis && !selected_payload) {
                 outside.add(axis_baseline[slot], next);
               }
               if (finite_exact(old_positions[slot], target)) {
@@ -5411,30 +5418,40 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
             const bool valid = after_target.comparable() && !outside.nonfinite &&
                                !unchanged.nonfinite && !protected_slots.nonfinite &&
-                               cursor == axis_corrections.size();
+                               cursor == axis_corrections.size() &&
+                               payload_cursor == payload_slots.size() && overlap == 0;
             const bool exact = valid && !after_target.bit_changed && !outside.bit_changed &&
                                !unchanged.bit_changed && !protected_slots.bit_changed;
-            std::printf("[STABLE01_RC2_AXIS_SHADOW] result=%s selected=%llu selected_exact=%llu "
-                        "target_before=%llu target_after=%llu boundary_after=%llu "
+            std::printf("[%s] result=%s selected=%llu selected_exact=%llu "
+                        "payload_selected=%llu payload_exact=%llu overlap=%llu "
+                        "target_before=%llu target_after=%llu interior_after=%llu boundary_after=%llu "
                         "outside_changed=%llu unchanged_changed=%llu protected_changed=%llu "
                         "master_stores=0 authority=0\n",
+                        tag,
                         !valid ? "INCONCLUSIVE" : exact ? "EXACT" : "MISMATCH",
                         static_cast<unsigned long long>(axis_corrections.size()),
                         static_cast<unsigned long long>(exact_selected),
+                        static_cast<unsigned long long>(payload_slots.size()),
+                        static_cast<unsigned long long>(exact_payload),
+                        static_cast<unsigned long long>(overlap),
                         static_cast<unsigned long long>(before_target.bit_changed),
                         static_cast<unsigned long long>(after_target.bit_changed),
+                        static_cast<unsigned long long>(after_target.bit_changed - boundary),
                         static_cast<unsigned long long>(boundary),
                         static_cast<unsigned long long>(outside.bit_changed),
                         static_cast<unsigned long long>(unchanged.bit_changed),
                         static_cast<unsigned long long>(protected_slots.bit_changed));
           }
           else {
-            std::printf("[STABLE01_RC2_AXIS_SHADOW] result=%s selected=%llu "
+            std::printf("[%s] result=%s selected=%llu "
                         "master_stores=0 authority=0\n",
+                        tag,
                         axis_corrections.is_empty() ? "SKIP_NO_CANDIDATES" : "INCONCLUSIVE",
                         static_cast<unsigned long long>(axis_corrections.size()));
           }
-          axis_baseline = {};
+        };
+        if (axis_requested) {
+          measure_axis("STABLE01_RC2_AXIS_SHADOW", {});
         }
         /* First evaluator has been destroyed. Reuse exactly the same private
          * pages for the corrected variant; persistent stage is untouched. */
@@ -5448,6 +5465,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     "double_reverse=%u neighbor=%u authority=0\n",
                     static_cast<unsigned long long>(correction_count),
                     choices[1], choices[2], choices[3], choices[4]);
+        if (axis_requested) {
+          Vector<int64_t> payload_slots;
+          for (size_t j = 0; j < correction_count; ++j) {
+            const DetachedCorrection &c = corrections[j];
+            payload_slots.append(int64_t(grids[c.dirty_i]) * area + c.sample);
+          }
+          std::sort(payload_slots.begin(), payload_slots.end());
+          measure_axis("STABLE01_RC2_AXIS_PAYLOAD_SHADOW", payload_slots.as_span());
+          axis_baseline = {};
+        }
         if (correction_count && !measure_candidate(1)) {
           std::printf("[STABLE01_S02_CORRECTED] result=INCONCLUSIVE authority=0\n");
         }
