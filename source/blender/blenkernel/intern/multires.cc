@@ -99,6 +99,7 @@
 #include <vector>
 #include "BKE_multires_recovery_sidecar.hh"
 #include "BKE_multires_sparse_coverage.hh"
+#include "BKE_multires_xperf_journal.hh"
 #include "BLI_implicit_sharing.hh"
 #include <array>
 #include <limits>
@@ -1651,6 +1652,94 @@ static void multires_sculpt_changes_sync(SculptSession &ss,
   changes.revision++;
 }
 
+/* XP01-B5b0: bounded representation replay, not an independent writer
+ * observer. Run only on a quiescent snapshot under the existing journal
+ * mutex. Full word parity also detects set bits outside listed grids.
+ * Never changes the native footprint, publication, or clear decision. */
+static void multires_xperf_shadow_replay(const SculptSession &ss, const SubdivCCG &ccg)
+{
+  using namespace bke::xperf;
+  static const bool enabled = [] {
+    const char *v = std::getenv("BLENDER_MULTIRES_XPERF_JOURNAL_REPLAY");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  if (!enabled) {
+    return;
+  }
+  const int64_t samples = ccg.positions.size();
+  const auto &bits = ccg.sculpt_dirty_position_sample_flags;
+  if (ccg.dirty.coords || ccg.sculpt_seam_footprint_invalid || samples <= 0 ||
+      ccg.grids_num <= 0 || ccg.grid_area <= 0 ||
+      samples != int64_t(ccg.grids_num) * ccg.grid_area ||
+      bits.size() != samples || ss.multires_owner.notifications().exhausted ||
+      !ss.multires_owner.epoch() || !ss.multires_owner.view())
+  {
+    std::printf("[XPERF_JOURNAL_REPLAY] result=SKIP_LAYOUT authority=0\n");
+    return;
+  }
+  /* A local snapshot ticket, not a native publication epoch. The object
+   * never escapes this locked call, so no persistent ticket is allocated. */
+  const Ticket ticket{ss.multires_owner.epoch(), ss.multires_owner.view(), 1,
+                      ccg.level, ccg.grids_num, ccg.grid_area};
+  const uint64_t n = uint64_t(samples);
+  /* Bounded work as well as requested page storage. This shadow may
+   * scan the complete native bitmap but never the dense positions. */
+  if ((n - 1) / 64 + 1 > 8 * 1024 * 1024) {
+    std::printf("[XPERF_JOURNAL_REPLAY] result=SKIP_WORK_BUDGET authority=0\n");
+    return;
+  }
+  const uint64_t pages = (n - 1) / 4096 + 1;
+  Journal replay;
+  if (!replay.bind(ticket, 2 * 1024 * 1024, std::min<uint64_t>(pages, 2048))) {
+    std::printf("[XPERF_JOURNAL_REPLAY] result=SKIP_BUDGET authority=0\n");
+    return;
+  }
+  const auto low = [](uint64_t count) -> uint64_t {
+    return count == 64 ? ~uint64_t(0) : (uint64_t(1) << count) - 1;
+  };
+  const auto *words = bits.data();
+  bool ok = true;
+  const auto &flags = ccg.sculpt_dirty_position_grid_flags;
+  for (const int grid : ccg.sculpt_dirty_position_grids) {
+    if (grid < 0 || grid >= ccg.grids_num || flags.size() != ccg.grids_num || !flags[grid]) {
+      ok = false;
+      break;
+    }
+    uint64_t begin = uint64_t(grid) * uint64_t(ccg.grid_area);
+    const uint64_t end = begin + uint64_t(ccg.grid_area);
+    while (begin < end) {
+      const uint64_t offset = begin % 64;
+      const uint64_t count = std::min<uint64_t>(end - begin, 64 - offset);
+      const uint64_t mask = words[begin / 64] & (low(count) << offset);
+      if (!replay.mark_word(ticket, begin / 64, mask)) {
+        ok = false;
+        break;
+      }
+      begin += count;
+    }
+    if (!ok) {
+      break;
+    }
+  }
+  uint64_t mismatch_words = 0;
+  if (ok) {
+    for (uint64_t i = 0; i < replay.word_count(); ++i) {
+      uint64_t expected = words[i];
+      if (i == replay.word_count() - 1 && n % 64) {
+        expected &= low(n % 64);
+      }
+      mismatch_words += replay.word(i) != expected;
+    }
+  }
+  std::printf("[XPERF_JOURNAL_REPLAY] result=%s words=%llu mismatch_words=%llu "
+              "pages=%llu reserved_bytes=%llu authority=0\n",
+              !ok ? "REFUSED" : mismatch_words ? "MISMATCH" : "MATCH",
+              static_cast<unsigned long long>(ok ? replay.word_count() : 0),
+              static_cast<unsigned long long>(mismatch_words),
+              static_cast<unsigned long long>(replay.active_pages()),
+              static_cast<unsigned long long>(replay.bytes()));
+}
+
 static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pbvh)
 {
   SculptChangeSet &changes = ss.change_set;
@@ -1669,6 +1758,7 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
   /* Clear only the recorded exact footprint after a successful flush. */
   if (SubdivCCG *ccg = ss.subdiv_ccg) {
     std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+    multires_xperf_shadow_replay(ss, *ccg);
     /* Any native journal clear ends this diagnostic window, even attribute-only.
      * Sparse arming still requires a subsequent independent clean baseline. */
     ccg->sculpt_journal_baseline.retire();
