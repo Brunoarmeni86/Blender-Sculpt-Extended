@@ -651,6 +651,17 @@ def rc1_control_flags(flags, phase, route, frame, regional, analytic_first=False
     return result
 
 
+def xperf_probe_flags(mode):
+    """Independent diagnostics, not optimized timing or production defaults."""
+    return dict(
+        BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300=str(int(mode in ("pbvh","combined"))),
+        BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300=str(int(mode in ("pbvh","combined"))),
+        BLENDER_MULTIRES_XPERF_WORD_CLEAR=str(int(mode in ("word","combined"))),
+        BLENDER_MULTIRES_XPERF_JOURNAL_REPLAY=str(int(mode in ("journal","combined"))),
+        BLENDER_MULTIRES_XPERF_TRACE=str(int(mode in ("word","combined"))),
+        BLENDER_MULTIRES_SUBDIV_TOPOLOGY_TRACE_VSE01=str(int(mode in ("topology","combined"))))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blender", required=True, type=Path)
@@ -742,7 +753,10 @@ def main():
                    help="Keep fast tangent fixed ON; explicit regional prefilter and census gates")
     p.add_argument("--rc1-prefilter", action="store_true")
     p.add_argument("--rc1-component-census", action="store_true")
+    p.add_argument("--xperf-recovery-probe", choices=("control","pbvh","word","journal","topology","combined"))
     args = p.parse_args()
+    if args.xperf_recovery_probe and not (args.rc1_shared_fixture and args.rc1_isolated_controls):
+        p.error("XPERF recovery probe requires isolated shared-fixture controls")
     if args.rc1_isolated_controls and not args.rc1_shared_fixture:
         p.error("Isolated controls require RC1 shared fixture")
     if (args.rc1_prefilter or args.rc1_component_census) and not (
@@ -1121,6 +1135,8 @@ def main():
                                       prefilter=args.rc1_prefilter if args.rc1_isolated_controls else None,
                                       component_census=args.rc1_component_census if args.rc1_isolated_controls else None,
                                       isolated_frame=args.rc1_isolated_controls)
+        if args.xperf_recovery_probe and phase == "CHECK" and route == "STAGED":
+            flags.update(xperf_probe_flags(args.xperf_recovery_probe))
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
