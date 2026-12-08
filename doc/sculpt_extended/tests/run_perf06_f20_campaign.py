@@ -99,6 +99,26 @@ def matrix(suite):
                         if frame:
                             extra += ("--shared-frame-cache-perf06",)
                         rows.append((name+suffix,opts+extra+("--shared-receipt-probe", "--rc1-shared-fixture")))
+    if suite == "stable01-rc1b-audit":
+        # One neutral source per fixture family for ALL paired controls.
+        for name, opts in matrix("f22"):
+            if name not in ("ordinary_f22_c02on_11", "protected_f22_c02on_11"):
+                continue
+            common = opts + ("--shared-receipt-probe", "--rc1-shared-fixture", "--rc1-isolated-controls")
+            for mode in ("full", "regional", "prefilter", "analytic"):
+                for frame in (False, True):
+                    extra = ("--shared-frame-cache-perf06",) if frame else ()
+                    if mode != "full":
+                        extra += ("--retained-assets-perf06",)
+                    if mode in ("prefilter","analytic"):
+                        extra += ("--rc1-prefilter",)
+                    if mode == "analytic":
+                        extra += ("--rc1-analytic-first",)
+                    rows.append((name+"_"+mode+("_frame" if frame else "_direct"),common+extra))
+            if name.startswith("protected_"):
+                rows.append((name+"_s03_repair",common+("--stable-protected-repair",)))
+            # Separate diagnostic census; no performance comparison against this cell.
+            rows.append((name+"_component_census", common+("--retained-assets-perf06","--rc1-component-census")))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -180,7 +200,10 @@ def rc0_probe_evidence(evidence, repair, repair_requested):
                 iteration_rows=len(iterations), repair_requested=repair_requested,
                 production_authority=False)
 
-def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protected, analytic_requested=False):
+def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protected, analytic_requested=False,
+                          prefilter_requested=None, census_requested=None):
+    prefilter_requested = regional_requested if prefilter_requested is None else prefilter_requested
+    census_requested = regional_requested if census_requested is None else census_requested
     """Distinguish observation completeness from actual feature exercise."""
     rows = lambda tag: evidence.get(tag, [])
     work = rows("STABLE01_S02_SOLVER_WORK")
@@ -232,7 +255,7 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
              (int(x["improved"]) >= 0 and int(x["rejected"]) >= 0 and
               (int(x["rejected"]) > 0 or int(x["improved"]) == 0)))
             for x in trial_prefilter)
-        complete = complete and (regional_requested or not trial_prefilter)
+        complete = complete and (prefilter_requested or not trial_prefilter)
         total["analytic_first_accepted"] = sum(x.get("result") == "ACCEPTED" for x in analytic_first)
         total["analytic_first_trials"] = sum(x.get("result") in ("ACCEPTED","REJECTED","REBUILD_FAILED","REFUSED") for x in analytic_first)
         total["analytic_first_skipped_probes"] = sum(int(x["skipped_probes"]) for x in analytic_first)
@@ -241,7 +264,7 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
             (int(x["skipped_probes"]) in (3,6) if x.get("result") == "ACCEPTED" else int(x["skipped_probes"]) == 0)
             for x in analytic_first) and (analytic_requested or not analytic_first)
         complete = complete and total["analytic_first_trials"] <= total["full_trials"]
-        complete = complete and len(components) == (3 if regional_requested else 0) and all(
+        complete = complete and len(components) == (3 if census_requested else 0) and all(
             x.get("result") in ("COMPLETE_CONSERVATIVE","REFUSED") and
             (1 <= int(x["components"]) <= int(x["targets"]) <= 128 and
              1 <= int(x["largest"]) <= int(x["targets"]) and
@@ -263,6 +286,7 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
                 regional_requested=regional_requested, frame_requested=frame_requested,
                 analytic_requested=analytic_requested,
                 counters=total, receipt_rows=len(receipts), group_rows=len(groups),
+                 prefilter_requested=prefilter_requested, census_requested=census_requested,
                  component_census_complete=sum(x.get("result") == "COMPLETE_CONSERVATIVE" for x in components),
                  prefilter_exercised=total.get("regional_trial_checks",0) > 0,
                  prefilter_saved_full_trials=total.get("regional_trial_skips",0),
@@ -454,6 +478,19 @@ def self_test():
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     recovery = matrix("stable01-rc1-recovery")
     assert len(recovery) == 8
+    audit = matrix("stable01-rc1b-audit")
+    assert len(audit) == len({n for n,_ in audit}) == 19
+    assert sum("--rc1-analytic-first" in o for _,o in audit) == 4
+    assert sum("--rc1-prefilter" in o for _,o in audit) == 8
+    assert sum("--rc1-component-census" in o for _,o in audit) == 2
+    assert sum("--stable-protected-repair" in o for _,o in audit) == 1
+    assert all("--rc1-isolated-controls" in o for _,o in audit)
+    assert [n for n,_ in audit if n.endswith("_full_direct")] == ["ordinary_f22_c02on_11_full_direct","protected_f22_c02on_11_full_direct"]
+    isolated = rc1_control_flags({}, "CHECK", "STAGED", False, True, prefilter=False, component_census=False, isolated_frame=True)
+    assert isolated["BLENDER_SCULPT_FAST_TANGENT_SOLVE"] == "1"
+    assert isolated["BLENDER_SCULPT_COMMIT_FRAME_CACHE"] == "0"
+    assert isolated["BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01"] == "0"
+    assert isolated["BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01"] == "0"
     assert all("--shared-receipt-probe" in o for _,o in recovery)
     assert sum("--retained-assets-perf06" in o for _,o in recovery) == 4
     assert sum("--shared-frame-cache-perf06" in o for _,o in recovery) == 4
@@ -497,7 +534,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -518,7 +555,7 @@ def main():
         p.error("F20 source floor not present")
     if not exe.is_file():
         p.error("Blender executable not found")
-    env = {k:v for k,v in os.environ.items() if not k.startswith(
+    env = {k:v for k,v in os.environ.items() if not k.upper().startswith(
         ("BLENDER_","BSE_","T153","T13_","T15_","T12_","T09_","AUDIT17_"))}
     version = subprocess.check_output([str(exe),"--version"],env=env,text=True,
                                       errors="replace",timeout=60)
@@ -553,10 +590,15 @@ def main():
                     continue
                 cmd += ["--stable-fixture-origin", str(origin)]
         recovery_key = None
-        analytic_requested = args.analytic_first and "--retained-assets-perf06" in options
-        if analytic_requested:
+        isolated = args.suite == "stable01-rc1b-audit"
+        regional_requested = "--retained-assets-perf06" in options
+        analytic_requested = ("--rc1-analytic-first" in options if isolated else
+                              args.analytic_first and regional_requested)
+        prefilter_requested = "--rc1-prefilter" in options if isolated else regional_requested
+        census_requested = "--rc1-component-census" in options if isolated else regional_requested
+        if analytic_requested and not isolated:
             cmd += ["--rc1-analytic-first"]
-        if args.suite == "stable01-rc1-recovery":
+        if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
             recovery_key = name.split("_",1)[0]
             if not name.endswith("_full_direct"):
                 origin = recovery_origins.get(recovery_key)
@@ -619,11 +661,12 @@ def main():
                 row["regional_trial_prefilter"] = evidence["STABLE01_S02_REGIONAL_TRIAL"]
                 row["analytic_first"] = evidence["STABLE01_S02_ANALYTIC_FIRST"]
                 row["component_census"] = evidence["STABLE01_S02_COMPONENT_CENSUS"]
-                if args.suite == "stable01-rc1-recovery":
+                if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
                     row["rc1_recovery"] = rc1_recovery_evidence(
                         evidence, "--retained-assets-perf06" in options,
                         "--shared-frame-cache-perf06" in options,
-                        "--protected-fixture-perf06" in options, analytic_requested)
+                        "--protected-fixture-perf06" in options, analytic_requested,
+                        prefilter_requested, census_requested)
                     row["fixture_sha256"] = identity.get("fixture_sha256")
                     row["fixture_hash_verified"] = (
                         bool(row["fixture_sha256"]) and (run/"factory_layer.blend").is_file() and
@@ -652,12 +695,13 @@ def main():
                     actual_flags = load(run/"STAGED_CHECK"/"flags.json") or {}
                     frame = str(int("--shared-frame-cache-perf06" in options))
                     region = str(int("--retained-assets-perf06" in options))
-                    row["rc1_flags_match"] = (actual_flags.get("BLENDER_SCULPT_FAST_TANGENT_SOLVE") == frame and
+                    row["rc1_flags_match"] = (actual_flags.get("BLENDER_SCULPT_FAST_TANGENT_SOLVE") == ("1" if isolated else frame) and
                         actual_flags.get("BLENDER_SCULPT_COMMIT_FRAME_CACHE") == frame and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06") == region and
-                        actual_flags.get("BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01") == region and
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01") == str(int(prefilter_requested)) and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01") == str(int(analytic_requested)) and
-                        actual_flags.get("BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01") == region)
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01") == str(int(census_requested)) and
+                        (not isolated or actual_flags.get("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02") == region))
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
@@ -672,17 +716,17 @@ def main():
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
                     row["protected_repair"][route]=parsed["STABLE01_S03_REPAIR"]
-                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery"):
+                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
                     row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
-                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery"):
+                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
-                if args.suite == "stable01-rc0-probe":
+                if args.suite in ("stable01-rc0-probe","stable01-rc1b-audit"):
                     row["rc0_probe"] = rc0_probe_evidence(evidence, row["protected_repair"],
                         "--stable-protected-repair" in options)
                 write(cell/"xperf_evidence.json",evidence)
@@ -770,12 +814,13 @@ def main():
             report["aborted"]="binary or source changed"
             write(out/"campaign.json",report)
             return 2
-    if args.suite == "stable01-rc1-recovery":
+    if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
         report["fixture_pairing"] = {}
         for prefix in ("ordinary_", "protected_"):
             cells = [c for c in report["cells"] if c["cell"].startswith(prefix)]
             hashes = {c.get("fixture_sha256") for c in cells}
-            matched = (len(cells) == 4 and len(hashes) == 1 and
+            expected_cells = sum(n.startswith(prefix) for n,_ in matrix(args.suite))
+            matched = (len(cells) == expected_cells and len(hashes) == 1 and
                        all(c.get("fixture_hash_verified") and c.get("fixture_provenance_match") for c in cells))
             report["fixture_pairing"][prefix.rstrip("_")] = dict(
                 byte_identical=bool(matched), hashes=sorted(h for h in hashes if h),
