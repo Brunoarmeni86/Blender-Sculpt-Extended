@@ -112,4 +112,25 @@ On this revision run the same `-NativeSeamShadow` command. Its private combined 
 
 Compare the new `axis_payload_seam_group_search` counters and `axis_payload_seam_shadow` against the previous ordinary/protected third-commit counts of 24/26. Check the writer map for coverage of the previously unprobed groups, the zero-regression counters and the final native trace parity. Numerical refusal under this bounded solver does not establish that an exact correction is impossible. The two outputs with no admissible writer remain outside this correction search.
 
-The changed C++ translation unit builds with VS2022 Release flags. The parser accepts ordered search summaries, rejects inconsistent counts and still reads both existing native writer maps. The new diagnosis and correction trial still require linking and a native workstation run.
+The changed C++ translation unit builds with VS2022 Release flags. The parser accepts ordered search summaries, rejects inconsistent counts and still reads both existing native writer maps. The workstation results for the linked build follow below.
+
+## Native mapped-group correction result
+
+The workstation completed both Full Direct fixtures at `4662172292b5eed13f3b033c834fcd402cc48b4e`, with exit 0. Final seam traces matched the native reconstruction bit for bit in all six trials. Interiors, protected samples, previously unchanged samples and outputs outside the admitted footprint remained exact. All available mapped groups were attempted within the 24-attempt budget. No rejected group addition was retained and no persistent data was written.
+
+| Fixture | Commit | Boundary before | Boundary after | Groups attempted | Groups retained |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 1 | 36 | 30 | 16 | 4 |
+| Ordinary | 2 | 28 | 24 | 13 | 5 |
+| Ordinary | 3 | 24 | 16 | 10 | 5 |
+| Protected | 1 | 26 | 18 | 12 | 6 |
+| Protected | 2 | 20 | 10 | 8 | 6 |
+| Protected | 3 | 28 | 22 | 11 | 5 |
+
+On commit 3, the previous trial left 24 ordinary and 26 protected differences. The mapped-group trial leaves 16 and 22, a reduction from 50 to 38. All 16 ordinary and 20 of the 22 protected remaining samples responded to at least one numerical probe. Eight of these 36 had a final trial effect and remained inexact. The two remaining protected addresses without writable inputs are `576:63` and `579:7`, the aliases of one seam point.
+
+The next experiment is a bounded search for combinations of adjacent float32 payload values around each continuous solver proposal, on the 36 responsive samples. Validate proposed combinations against the full independent reconstruction, preserving the existing admission and protection gates and all accepted improvements. Treat the two aliases without writable inputs separately. The current native result verifies a private trial. Persistence through level changes, Undo/Redo and reopen still requires validation.
+
+- Evidence archive `RC2_FLOAT_20261208_175457_235.rar`, SHA256 `4577b8d2fbe564da4283ee3036e6c9e2d1a550546be11f967ca494f1820ff731`.
+- Report `native/float_trace_review.json`, SHA256 `b7f70117b33e433eb683ee0a32646836ca7be9882978c199fde11c346a36d1ed`.
+- Blender SHA256 `a894aa5763cbe53beccd1205e3e44fc3c3a72a5598fd50147543fd91796a8329`.
