@@ -91,6 +91,7 @@
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_seam_quantized_stable01.hh"
+#include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -4137,6 +4138,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         size_t seam_replay_count = 0;
         std::unordered_set<uint64_t> seam_replay_impact;
         Array<float3> axis_baseline;
+        std::array<float3, 128> correction_originals{};
         const auto measure_candidate = [&](int variant) -> bool {
         const bool combined_seam = variant == 3;
         const auto rebuild = [&]() {
@@ -5773,6 +5775,301 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(raw_protected),
                           static_cast<unsigned long long>(raw_unchanged));
 
+              /* Q06C: a bounded, single-call binding of the sparse evidence registry.
+               * No new persistent ID: the active layer and snapshot epochs below
+               * are unique ONLY to this detached review. The existing session
+               * owner/view is observational and is never a publication lease.
+               * All payload pages stay private. Reconstruct the tangent/raw
+               * evaluator inputs FROM the sorted registry, not from the source
+               * vectors, then compare every output with the accepted native witness.
+               * Payload replacements are already installed in the detached pages;
+               * this pass verifies their bits, not a second application.
+               */
+              const auto review_registry = [&](const char *lane,
+                                               const bool historical,
+                                               const Slot historical_slot,
+                                               const float3 &historical_expected,
+                                               const float3 &historical_proposed,
+                                               const SubdivCCG *exact_view) {
+                namespace corr = bke::multires_corrections;
+                using bke::multires_reconstruction_audit::finite_exact;
+                uint64_t payload_count = 0, tangent_count = 0, raw_count = 0, mismatch = 0;
+                const char *status = "REFUSED_SCOPE";
+                const auto run = [&]() -> const char * {
+                  if (!exact_view && std::strcmp(raw_result, "EXACT_PRIVATE") != 0 &&
+                      std::strcmp(raw_result, "IMPROVED_PRIVATE") != 0) return "REFUSED_BASELINE";
+                  if (!axis_layer || !layer.disps || !mmd.sculpt_corner_ids ||
+                      mmd.sculpt_corner_ids_num != layer.grids_num ||
+                      n > 131072 || !session.multires_ccg_view_valid() ||
+                      session.subdiv_ccg != &ccg || !BLI_thread_is_main())
+                  {
+                    return "REFUSED_SCOPE";
+                  }
+                  const auto owner_key = session.multires_owner.key();
+                  if (!owner_key.valid() || owner_key.mesh != mesh.id.session_uid ||
+                      owner_key.modifier != mmd.modifier.persistent_uid ||
+                      !session.multires_owner.epoch() || !session.multires_owner.view())
+                  {
+                    return "REFUSED_OWNER";
+                  }
+                  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
+                  if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected) {
+                    return "REFUSED_BINDING";
+                  }
+                  const auto layer_epoch = bke::multires_owner::allocate_epoch();
+                  corr::Scope captured;
+                  captured.ticket = {session.multires_owner.epoch(), session.multires_owner.view(),
+                                     bke::multires_owner::allocate_epoch(), ccg.level,
+                                     ccg.grids_num, area};
+                  captured.stack_epoch = bke::multires_owner::allocate_epoch();
+                  captured.cage_epoch = bke::multires_owner::allocate_epoch();
+                  captured.revisions = live_pbvh.channel_revisions();
+                  if (!layer_epoch || !captured.valid() || changes.channel_revisions.exhausted ||
+                      changes.channel_revisions.channel != captured.revisions.channel)
+                  {
+                    return "REFUSED_SCOPE";
+                  }
+                  const auto *positions = ccg.positions.data();
+                  const auto *native_directory = layer.disps;
+                  const auto &master_writes = mesh.runtime->multires_master_writes;
+                  const uint64_t master_layout = master_writes.layout.read();
+                  const uint64_t master_displacement = master_writes.displacement.read();
+                  const uint64_t master_layer = master_writes.layer_payload.read();
+                  const uint64_t recipe = multires_perf03_layer_recipe(mmd);
+                  if (!master_layout || !master_displacement || !master_layer) return "REFUSED_MASTER";
+                  /* Recheck the actual coarse geometry and ordered topology, not
+                   * only a hash or the locally allocated cage epoch. */
+                  const auto cage_pos = mesh.vert_positions();
+                  const auto cage_edges = mesh.edges();
+                  const auto cage_ce = mesh.corner_edges();
+                  const auto cage_cv = mesh.corner_verts();
+                  const auto cage_faces = mesh.faces();
+                  const uint64_t coarse_bytes = uint64_t(cage_pos.size()) * sizeof(float3) +
+                      uint64_t(cage_edges.size()) * sizeof(int2) +
+                      (uint64_t(cage_ce.size()) + uint64_t(cage_cv.size()) +
+                       uint64_t(cage_faces.size()) + 1) * sizeof(int);
+                  if (coarse_bytes > 16ULL * 1024 * 1024 || cage_faces.is_empty()) return "REFUSED_SCOPE";
+                  const std::vector<float3> saved_pos(cage_pos.begin(), cage_pos.end());
+                  const std::vector<int2> saved_edges(cage_edges.begin(), cage_edges.end());
+                  const std::vector<int> saved_ce(cage_ce.begin(), cage_ce.end());
+                  const std::vector<int> saved_cv(cage_cv.begin(), cage_cv.end());
+                  std::vector<int> saved_offsets;
+                  for (const int f : cage_faces.index_range()) saved_offsets.push_back(int(cage_faces[f].start()));
+                  saved_offsets.push_back(mesh.corners_num);
+                  const std::vector<int> saved_ids(mmd.sculpt_corner_ids,
+                      mmd.sculpt_corner_ids + mmd.sculpt_corner_ids_num);
+                  const auto same_coarse = [&]() {
+                    const auto p = mesh.vert_positions();
+                    const auto e = mesh.edges();
+                    const auto ce = mesh.corner_edges(), cv = mesh.corner_verts();
+                    const auto f = mesh.faces();
+                    if (size_t(p.size()) != saved_pos.size() || size_t(e.size()) != saved_edges.size() ||
+                        size_t(ce.size()) != saved_ce.size() || size_t(cv.size()) != saved_cv.size() ||
+                        size_t(f.size()) + 1 != saved_offsets.size() ||
+                        saved_offsets.back() != mesh.corners_num ||
+                        !std::equal(ce.begin(), ce.end(), saved_ce.begin()) ||
+                        !std::equal(cv.begin(), cv.end(), saved_cv.begin())) return false;
+                    for (const int i : p.index_range()) if (!finite_exact(p[i], saved_pos[i])) return false;
+                    for (const int i : e.index_range()) {
+                      if (e[i][0] != saved_edges[i][0] || e[i][1] != saved_edges[i][1]) return false;
+                    }
+                    for (const int i : f.index_range()) {
+                      if (f[i].start() != saved_offsets[i] || f[i].one_after_last() != saved_offsets[i + 1]) return false;
+                    }
+                    return true;
+                  };
+                  uint32_t strength_bits;
+                  std::memcpy(&strength_bits, &layer.strength, sizeof(strength_bits));
+                  const auto current_scope = [&]() -> corr::Scope {
+                    uint32_t current_strength;
+                    std::memcpy(&current_strength, &layer.strength, sizeof(current_strength));
+                    if (!session.multires_ccg_view_valid() || session.subdiv_ccg != &ccg ||
+                        !(session.multires_owner.key() == owner_key) ||
+                        session.multires_owner.epoch() != captured.ticket.owner ||
+                        session.multires_owner.view() != captured.ticket.view ||
+                        ccg.positions.data() != positions || ccg.positions.size() != n ||
+                        ccg.level != captured.ticket.level || ccg.grids_num != captured.ticket.grids ||
+                        ccg.grid_area != area || mmd.totlvl != captured.ticket.level ||
+                        layer.disps != native_directory || current_strength != strength_bits ||
+                        !bke::multires_layers::is_effective(layer) ||
+                        master_writes.layout.read() != master_layout ||
+                        master_writes.displacement.read() != master_displacement ||
+                        master_writes.layer_payload.read() != master_layer ||
+                        multires_perf03_layer_recipe(mmd) != recipe ||
+                        !mmd.sculpt_corner_ids || size_t(mmd.sculpt_corner_ids_num) != saved_ids.size() ||
+                        !std::equal(saved_ids.begin(), saved_ids.end(), mmd.sculpt_corner_ids) ||
+                        !same_coarse())
+                    {
+                      return {};
+                    }
+                    corr::Scope now = captured;
+                    now.revisions = live_pbvh.channel_revisions();
+                    return now;
+                  };
+                  std::unordered_map<uint64_t, int> corner_grid;
+                  for (int g = 0; g < layer.grids_num; ++g) {
+                    const int id = mmd.sculpt_corner_ids[g];
+                    if (id <= 0 || !corner_grid.emplace(uint64_t(id), g).second) {
+                      return "REFUSED_BINDING";
+                    }
+                  }
+                  const auto bits = [](const float3 &v) {
+                    corr::Bits out{};
+                    for (int axis = 0; axis < 3; ++axis) {
+                      const float component = v[axis];
+                      std::memcpy(&out[axis], &component, sizeof(component));
+                    }
+                    return out;
+                  };
+                  const auto value = [](const corr::Bits &b) {
+                    float3 out;
+                    for (int axis = 0; axis < 3; ++axis) {
+                      float component;
+                      std::memcpy(&component, &b[axis], sizeof(component));
+                      out[axis] = component;
+                    }
+                    return out;
+                  };
+                  std::vector<corr::Record> records;
+                  bool records_valid = true;
+                  const auto add = [&](Slot slot, corr::Domain domain,
+                                       const float3 &expected, const float3 &proposed) {
+                    if (slot >= uint64_t(n)) {
+                      records_valid = false;
+                      return;
+                    }
+                    const int g = int(slot / area), i = int(slot % area);
+                    if (g >= layer.grids_num) {
+                      records_valid = false;
+                      return;
+                    }
+                    if (finite_exact(expected, proposed)) return;
+                    /* Group 1 is the entire verified union, not an assertion
+                     * that the individual seam components are independent. */
+                    records.push_back({{layer_epoch, uint64_t(mmd.sculpt_corner_ids[g]),
+                                        uint32_t(i), domain},
+                                       1, bits(expected), bits(proposed), strength_bits});
+                    payload_count += domain == corr::Domain::Payload;
+                    tangent_count += domain == corr::Domain::Tangent;
+                    raw_count += domain == corr::Domain::RawPosition;
+                  };
+                  for (size_t j = 0; j < correction_count; ++j) {
+                    const auto &c = corrections[j];
+                    add(Slot(grids[c.dirty_i]) * area + c.sample, corr::Domain::Payload,
+                        correction_originals[j], c.value);
+                  }
+                  for (size_t j = 0; j < trial_replay_count; ++j) {
+                    const auto &w = trial_replay[j];
+                    add(w.slot, corr::Domain::Payload, w.original, w.proposed);
+                  }
+                  if (historical) {
+                    add(historical_slot, corr::Domain::Payload,
+                        historical_expected, historical_proposed);
+                  }
+                  for (const auto &axis : axis_corrections) {
+                    /* Tangent domain stores an unweighted additional term,
+                     * not the composed tangent vector or final position. */
+                    add(Slot(axis.slot), corr::Domain::Tangent,
+                        float3(0.0f), float3(0.0f, 0.0f, axis.tangent_z));
+                  }
+                  for (size_t j = 0; j < seam_targets.size(); ++j) {
+                    const Slot slot = seam_targets[j];
+                    if (!raw_allowed.count(slot)) continue;
+                    const Position &before = trial_trace[j][0];
+                    add(slot, corr::Domain::RawPosition,
+                        float3(before[0], before[1], before[2]), ccg.positions[int64_t(slot)]);
+                  }
+                  if (!records_valid || records.empty()) return "REFUSED_RECORDS";
+                  corr::Registry registry;
+                  const auto verify = [&](const corr::Scope &scope,
+                                          const std::vector<corr::Record> &rows) {
+                    if (!scope.matches(current_scope()) || rows.size() != records.size() ||
+                        !union_view->subdiv) return false;
+                    Vector<bke::subdiv::MultiresAxisCorrection> replay_axis;
+                    std::vector<RawCorrection> replay_raw;
+                    const Span<int> offsets = bke::subdiv::face_ptex_offset_get(union_view->subdiv);
+                    for (const auto &row : rows) {
+                      const auto found = corner_grid.find(row.key.corner);
+                      if (found == corner_grid.end() || row.key.layer != layer_epoch ||
+                          row.strength_bits != strength_bits || row.group != 1) return false;
+                      const int g = found->second, i = int(row.key.sample);
+                      const Slot slot = Slot(g) * area + i;
+                      const float3 expected = value(row.expected), proposed = value(row.proposed);
+                      if (row.key.domain == corr::Domain::Payload) {
+                        if (!directory[g].disps ||
+                            !finite_exact(float3(directory[g].disps[i]), proposed)) return false;
+                      }
+                      else if (row.key.domain == corr::Domain::Tangent) {
+                        if (!finite_exact(expected, float3(0.0f)) ||
+                            proposed.x != 0.0f || proposed.y != 0.0f ||
+                            proposed.z == 0.0f || !admitted(slot)) return false;
+                        replay_axis.append({int64_t(slot), proposed.z});
+                      }
+                      else {
+                        if (!raw_allowed.count(slot) || !admitted(slot) ||
+                            !finite_exact(ccg.positions[int64_t(slot)], proposed)) return false;
+                        RawCorrection item{};
+                        if (!multires_perf06_raw_coordinates(
+                                ccg, mesh.faces(), offsets, slot, item.ptex, item.u, item.v))
+                          return false;
+                        item.expected = expected;
+                        item.delta = proposed - expected;
+                        const auto it = std::find_if(replay_raw.begin(), replay_raw.end(),
+                            [&](const auto &a) { return !a.key_less(item) && !item.key_less(a); });
+                        if (it != replay_raw.end()) {
+                          if (!finite_exact(it->expected, item.expected) ||
+                              !finite_exact(it->delta, item.delta)) return false;
+                        }
+                        else {
+                          replay_raw.push_back(item);
+                        }
+                      }
+                    }
+                    std::sort(replay_axis.begin(), replay_axis.end(),
+                              [](const auto &a, const auto &b) { return a.slot < b.slot; });
+                    std::sort(replay_raw.begin(), replay_raw.end(),
+                              [](const auto &a, const auto &b) { return a.key_less(b); });
+                    if (replay_axis.size() != axis_corrections.size() ||
+                        replay_raw.size() != raw_corrections.size()) return false;
+                    auto replay_view = multires_perf06_full_reference(
+                        mesh, candidate_mmd, ccg, axis_layer, replay_axis.as_span(),
+                        Span<RawCorrection>(replay_raw.data(), replay_raw.size()));
+                    if (!replay_view || replay_view->positions.size() != n) return false;
+                    for (int64_t slot = 0; slot < n; ++slot) {
+                      const float3 &expected = exact_view ? exact_view->positions[slot] :
+                          raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                          union_view->positions[slot];
+                      mismatch += !finite_exact(expected, replay_view->positions[slot]);
+                    }
+                    return mismatch == 0;
+                  };
+                  const auto result = registry.prepare(captured, records, corr::Registry::default_budget,
+                                                       verify, current_scope);
+                  if (result != corr::Result::Prepared) {
+                    return result == corr::Result::Stale ? "STALE" :
+                           result == corr::Result::Unverified ? "UNVERIFIED" : "REFUSED_REGISTRY";
+                  }
+                  std::vector<corr::Record> copy;
+                  if (!registry.copy_evidence(current_scope(), copy) ||
+                      copy.size() != records.size()) return "STALE";
+                  registry.invalidate();
+                  return "MATCH_PRIVATE";
+                };
+                try {
+                  status = run();
+                }
+                catch (...) {
+                  status = "REFUSED_ALLOCATION";
+                }
+                std::printf("[STABLE01_RC2_CORRECTION_REGISTRY] lane=%s result=%s payload=%llu "
+                            "tangent=%llu raw=%llu mismatch=%llu master_stores=0 authority=0\n",
+                            lane, status, static_cast<unsigned long long>(payload_count),
+                            static_cast<unsigned long long>(tangent_count),
+                            static_cast<unsigned long long>(raw_count),
+                            static_cast<unsigned long long>(mismatch));
+              };
+              review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr);
+
               /* Q04B: replay ONE earlier independently verified writer in a fresh
                * private page, after the current seam and raw trials. The external
                * fixture witness has no durable identity or publication authority.
@@ -5940,6 +6237,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   const bool exact = cb.comparable() && ci.comparable() && carry_exact == 2 &&
                                      !carry_boundary && !carry_interior && !carry_outside &&
                                      !carry_protected;
+                  if (exact) {
+                    review_registry("HISTORICAL", true, aliases[writer], expected_payload[writer],
+                                    proposal, carry_view.get());
+                  }
                   return exact ? "EXACT_PRIVATE" : "REJECTED_ROLLBACK";
                 };
                 carry_result = run_carry_pair();
@@ -6339,6 +6640,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         std::array<unsigned, 5> choices{};
         for (size_t j = 0; j < correction_count; ++j) {
           const DetachedCorrection &c = corrections[j];
+          correction_originals[j] = float3(pages[c.dirty_i][c.sample]);
           copy_v3_v3(pages[c.dirty_i][c.sample], c.value);
           ++choices[c.route];
         }

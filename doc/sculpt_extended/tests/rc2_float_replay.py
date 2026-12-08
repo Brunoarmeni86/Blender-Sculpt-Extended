@@ -401,6 +401,35 @@ def audit_carry_pair(path, raw, requested):
     return rows
 
 
+def audit_correction_registry(path, raw, carry):
+    tag = "[STABLE01_RC2_CORRECTION_REGISTRY] "
+    end_tag = "[STABLE01_RC2_CARRY_PAIR] "
+    groups, pending = [], []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(tag):
+            pending.append(dict(pair.split("=", 1) for pair in line[len(tag):].split()))
+        elif line.startswith(end_tag):
+            groups.append(pending)
+            pending = []
+    if pending or len(groups) != len(raw) or len(groups) != len(carry):
+        raise ValueError("Unpaired registry witness")
+    for group, r, c in zip(groups, raw, carry, strict=True):
+        expected = ["CURRENT", "HISTORICAL"] if c["result"] == "EXACT_PRIVATE" else ["CURRENT"]
+        if [row.get("lane") for row in group] != expected:
+            raise ValueError("Missing or duplicated correction registry witness")
+        for row in group:
+            counts = {k: int(row[k]) for k in ("payload", "tangent", "raw", "mismatch")}
+            if (min(counts.values()) < 0 or row.get("authority") != "0"
+                    or row.get("master_stores") != "0"):
+                raise ValueError("Invalid correction registry counters")
+            if row["result"] != "MATCH_PRIVATE":
+                raise ValueError("Correction registry needs review: " + row["result"])
+            if (counts["mismatch"] or not counts["payload"] or not counts["tangent"]
+                    or counts["raw"] != int(r["eligible"])):
+                raise ValueError("Incomplete or mismatching registry replay")
+    return groups
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -497,7 +526,8 @@ def main():
                         row is None or row.get("result") not in {"IMPROVED_PRIVATE", "EXACT_PRIVATE"}
                         for row in first_raw):
                     raise ValueError("Unsafe or incomplete raw discovery witness")
-                audit_carry_pair(stdout, first_raw, False)
+                first_carry = audit_carry_pair(stdout, first_raw, False)
+                first_registry = audit_correction_registry(stdout, first_raw, first_carry)
                 discovery = derive_pair_manifest(first_raw, first_journal, first_stages, first_writers)
                 entry["carry_discovery"] = discovery
                 entry["discovery_exit"] = entry["exit"]
@@ -507,7 +537,7 @@ def main():
                 if carry_manifest:
                     discovery_evidence = (first_commits, first_axis, first_combined, first_seam,
                                           first_stages, first_writers, first_groups,
-                                          first_raw, first_journal)
+                                          first_raw, first_journal, first_registry)
                     replay = folder/"carry_replay"
                     replay.mkdir()
                     replay_flags = dict(flags,
@@ -549,10 +579,14 @@ def main():
                     entry["carry_payload_journal"] = journal
                     entry["carry_payload_transitions"] = compare_carry_payloads(journal)
                     entry["carry_pair_shadow"] = audit_carry_pair(stdout, raw, bool(carry_manifest))
+                    entry["correction_registry"] = audit_correction_registry(
+                        stdout, raw, entry["carry_pair_shadow"])
                     if discovery_evidence is not None:
                         replay_evidence = (entry["commits"], axis, combined, seam, stages, 
                                            entry["axis_payload_seam_writers"],
-                                           entry["axis_payload_seam_group_search"], raw, journal)
+                                           entry["axis_payload_seam_group_search"], raw, journal,
+                                           [[row for row in group if row["lane"] == "CURRENT"]
+                                            for group in entry["correction_registry"]])
                         if replay_evidence != discovery_evidence:
                             raise ValueError("Carry replay changed the discovery evidence")
                         if any(row["result"] != "EXACT_PRIVATE"
