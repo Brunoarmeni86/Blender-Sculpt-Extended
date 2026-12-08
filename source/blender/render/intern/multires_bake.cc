@@ -73,6 +73,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 
 #include "DNA_mesh_types.h"
@@ -436,6 +437,24 @@ struct RasterizeQuad {
   bool has_uv_tangents;
   float4 uv_tangents[4];
 };
+
+/* VSE03: independent opt-in switches. Do not mix the memory experiment
+ * with quality/supersampling or margin changes. */
+static bool bake_vse_flag(const char *name)
+{
+  const char *value = std::getenv(name);
+  return value && value[0] == '1' && value[1] == '\0';
+}
+
+static uint64_t extra_buffer_bytes(const ExtraBuffers &b)
+{
+  return uint64_t(b.displacement_buffer.size()) * sizeof(float) +
+         uint64_t(b.mask_buffer.size()) * sizeof(char) +
+         uint64_t(b.displacement_coverage_mask.size()) * sizeof(uint16_t) +
+         uint64_t(b.displacement_center_buffer.size()) * sizeof(float) +
+         uint64_t(b.displacement_center_valid.size()) * sizeof(char) +
+         uint64_t(b.quality_pixel_owner.size()) * sizeof(uint64_t);
+}
 
 struct RasterizeResult {
   float height_min = FLT_MAX;
@@ -2379,6 +2398,24 @@ static void bake_images(MultiresBakeRender &bake,
         bake_single_image(
             bake, bake_level_mesh, subdiv_ccg, *image, image_tile, *ibuf, extra_buffers, result);
         extra_buffers.quality_pixel_owner = {};
+        /* All three raster routes join their workers and finalize scalar
+         * coverage before returning. Only displacement_buffer and mask_buffer
+         * are used by finish_images. Keep the cross-image height range. */
+        const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
+        if (early_release) {
+          extra_buffers.displacement_coverage_mask = {};
+          extra_buffers.displacement_center_buffer = {};
+          extra_buffers.displacement_center_valid = {};
+        }
+        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
+          std::fprintf(stderr,
+                       "[VSE03_BAKE_TILE] tile=%d pixels=%lld retained_scratch_bytes=%llu "
+                       "early_release=%d authority=0\n",
+                       image_tile.tile_number,
+                       static_cast<long long>(pixel_count),
+                       static_cast<unsigned long long>(extra_buffer_bytes(extra_buffers)),
+                       int(early_release));
+        }
       }
     }
   }
@@ -2510,6 +2547,10 @@ static void finish_images(MultiresBakeRender &bake,
 
     BKE_image_release_ibuf(image, ibuf, nullptr);
     DEG_id_tag_update(&image->id, 0);
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03")) {
+      /* No later image references these per-image arrays. */
+      baked_ibuf.extra_buffers = {};
+    }
   }
 }
 
@@ -2538,7 +2579,8 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
 }
 
 static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
-                                                    const MultiresModifierData &multires_modifier)
+                                                    const MultiresModifierData &multires_modifier,
+                                                    const bool need_normal)
 {
   subdiv::Subdiv *subdiv = create_subdiv(mesh, multires_modifier);
   if (!subdiv) {
@@ -2547,7 +2589,7 @@ static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
 
   SubdivToCCGSettings settings;
   settings.resolution = (1 << multires_modifier.totlvl) + 1;
-  settings.need_normal = true;
+  settings.need_normal = need_normal;
   settings.need_mask = false;
 
   return BKE_subdiv_to_ccg(*subdiv, settings, mesh);
@@ -2588,8 +2630,28 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
                  side * side);
   }
 
+  /* Displacement bakers read the high-level positions and the bake-level
+   * triangle normals/tangents, not high-level CCG normals. Normal-map and
+   * unknown bake modes retain the legacy allocation. Native geometry/pixel
+   * parity is still required: need_normal can affect evaluation dispatch. */
+  const bool displacement_only = ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT);
+  const bool need_normal = !(displacement_only &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_POSITION_ONLY_VSE03"));
+  const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
+  const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
   std::unique_ptr<SubdivCCG> subdiv_ccg = create_subdiv_ccg(*bake.base_mesh,
-                                                            *bake.multires_modifier);
+                                                            *bake.multires_modifier,
+                                                            need_normal);
+  if (memory_trace && subdiv_ccg) {
+    std::fprintf(stderr,
+                 "[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu "
+                 "normals_bytes=%llu need_normal=%d authority=0\n",
+                 static_cast<long long>(subdiv_ccg->positions.size()),
+                 static_cast<long long>(subdiv_ccg->normals.size()),
+                 static_cast<unsigned long long>(subdiv_ccg->positions.size()) * sizeof(float3),
+                 static_cast<unsigned long long>(subdiv_ccg->normals.size()) * sizeof(float3),
+                 int(need_normal));
+  }
 
   Mesh *bake_level_mesh = bake.base_mesh;
   if (bake.multires_modifier->lvl != 0) {
@@ -2599,6 +2661,23 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
   MultiresBakeResult result;
   initialize_images(bake);
   bake_images(bake, *bake_level_mesh, *subdiv_ccg, result);
+  if (memory_trace) {
+    uint64_t retained_scratch = 0;
+    for (const BakedImBuf &item : result.baked_ibufs) {
+      retained_scratch += extra_buffer_bytes(item.extra_buffers);
+    }
+    std::fprintf(stderr,
+                 "[VSE03_BAKE_RASTER_DONE] tiles=%lld retained_scratch_bytes=%llu "
+                 "highres_mesh=%d ccg_release=%d authority=0\n",
+                 static_cast<long long>(result.baked_ibufs.size()),
+                 static_cast<unsigned long long>(retained_scratch),
+                 int(result.highres_bake_mesh != nullptr), int(early_release));
+  }
+  /* Filtering and global scalar normalization consume only the resulting
+   * arrays, image buffers and filter mesh, not the high-resolution CCG. */
+  if (early_release) {
+    subdiv_ccg.reset();
+  }
 
   const Mesh *filter_mesh = result.highres_bake_mesh ? result.highres_bake_mesh : bake_level_mesh;
   finish_images(bake, *filter_mesh, result);
