@@ -153,6 +153,62 @@ def parse_evidence(log):
         result[m[1]].append(row)
     return result
 
+def rc1_ordered_trial_evidence(log):
+    """Verify group-local prefilter witness ordering and full trial accounting.
+    Failure to reconstruct is incomplete evidence, never a successful skip."""
+    witness = False
+    disabled = False
+    pending = False
+    full_rows = 0
+    union_rows = 0
+    commits = 0
+    group_rows = 0
+    errors = []
+    interesting = {"STABLE01_S02_REGIONAL_TRIAL", "STABLE01_S02_SEAM_TRIAL",
+                   "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_GROUP_UNION_METRICS",
+                   "STABLE01_S02_SOLVER_WORK"}
+    for line in log.splitlines():
+        m = re.search(r"\[(STABLE01_[A-Z0-9_]+)\]\s+(.*)", line)
+        if not m or m[1] not in interesting:
+            continue
+        row = dict(re.findall(r"(\w+)=([^\s]+)",m[2]))
+        tag = m[1]
+        if tag == "STABLE01_S02_REGIONAL_TRIAL":
+            pending = True
+            result = row.get("result")
+            if result == "REJECT_ONLY" and (not witness or disabled):
+                errors.append("regional rejection without group-local full match")
+            elif result == "FULL_MATCH":
+                if disabled:
+                    errors.append("regional match after fallback/mismatch")
+                witness = True
+            elif result in ("FALLBACK","FULL_MISMATCH"):
+                witness = False
+                disabled = True
+        elif tag == "STABLE01_S02_SEAM_TRIAL":
+            full_rows += 1
+        elif tag == "STABLE01_S02_GROUP_TRIAL":
+            witness = disabled = pending = False
+            group_rows += 1
+        elif tag == "STABLE01_S02_GROUP_UNION_METRICS":
+            union_rows += 1
+        elif tag == "STABLE01_S02_SOLVER_WORK":
+            try:
+                if int(row["full_trials"]) != full_rows + union_rows:
+                    errors.append("full trial count not explained by completed trial/union rows")
+                if not 1 <= group_rows <= 3 or pending:
+                    errors.append("group scope incomplete")
+            except (KeyError,ValueError,TypeError):
+                errors.append("invalid work row")
+            full_rows = union_rows = group_rows = 0
+            witness = disabled = pending = False
+            commits += 1
+    if pending or full_rows or union_rows or group_rows or commits != 3:
+        errors.append("incomplete solver work boundaries")
+    return dict(complete=not errors, commits=commits, errors=errors,
+                production_authority=False)
+
+
 def rc0_probe_evidence(evidence, repair, repair_requested):
     previews = evidence.get("STABLE01_S02_PREPUBLICATION", [])
     choices = evidence.get("STABLE01_S02_CORRECTIONS", [])
@@ -471,6 +527,15 @@ def self_test():
     observation["PERF06_F22_SHADOW_GRID"].pop()
     assert not f22_observation(observation, protection, True)["complete"]
     assert not rc0_probe_evidence({}, {}, True)["complete"]
+    sample_group = ("[STABLE01_S02_REGIONAL_TRIAL] result=FULL_MATCH\n"
+                    "[STABLE01_S02_SEAM_TRIAL] improved=1\n"
+                    "[STABLE01_S02_REGIONAL_TRIAL] result=REJECT_ONLY\n"
+                    "[STABLE01_S02_GROUP_TRIAL] group=0\n"
+                    "[STABLE01_S02_SOLVER_WORK] full_trials=1\n")
+    assert rc1_ordered_trial_evidence(sample_group*3)["complete"]
+    assert not rc1_ordered_trial_evidence(sample_group.replace("FULL_MATCH","FALLBACK")*3)["complete"]
+    assert not rc1_ordered_trial_evidence(sample_group.replace("full_trials=1","full_trials=2")*3)["complete"]
+    assert not rc1_ordered_trial_evidence(sample_group*2)["complete"]
     assert not rc1_recovery_evidence({},True,True,False)["complete"]
     assert not rc1_recovery_evidence({},True,True,False)["requested_exercised"]
     assert rc1_recovery_evidence({},False,False,False)["requested_exercised"]
@@ -629,8 +694,8 @@ def main():
                            numeric_acceptance=reconstruction.get("numeric_acceptance"),
                            canonical_result=canonical.get("result"))
                 path = run/"STAGED_CHECK"/"stdout.log"
-                evidence = parse_evidence(path.read_text(encoding="utf-8",errors="replace")
-                                          if path.is_file() else "")
+                staged_log = path.read_text(encoding="utf-8",errors="replace") if path.is_file() else ""
+                evidence = parse_evidence(staged_log)
                 mode=options[options.index("--xperf-normal-mode")+1]
                 row["hybrid_state"] = hybrid_state(evidence["PERF06_F20_HYBRID"],mode)
                 row["prepublication"] = evidence["STABLE01_S02_PREPUBLICATION"]
@@ -667,6 +732,7 @@ def main():
                         "--shared-frame-cache-perf06" in options,
                         "--protected-fixture-perf06" in options, analytic_requested,
                         prefilter_requested, census_requested)
+                    row["rc1_ordered_trials"] = rc1_ordered_trial_evidence(staged_log)
                     row["fixture_sha256"] = identity.get("fixture_sha256")
                     row["fixture_hash_verified"] = (
                         bool(row["fixture_sha256"]) and (run/"factory_layer.blend").is_file() and
@@ -800,6 +866,8 @@ def main():
                 row["status"]="RC0_PROBE_INCOMPLETE"
             if recovery_key is not None and not (row.get("fixture_provenance_match") and row.get("rc1_flags_match")):
                 row["status"]="RC1_CONTROL_INCOMPLETE"
+            elif row.get("rc1_ordered_trials", {}).get("complete") is False:
+                row["status"]="RC1_TRIAL_ACCOUNTING_INCOMPLETE"
             elif row.get("rc1_recovery", {}).get("complete") is False:
                 row["status"]="RC1_RECOVERY_INCOMPLETE"
             elif row.get("rc1_recovery", {}).get("requested_exercised") is False:
