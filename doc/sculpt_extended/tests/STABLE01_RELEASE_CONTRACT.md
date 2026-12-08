@@ -659,3 +659,77 @@ observe requested-off regional/frame work. Record fixture hashes and
 verify each on disk; report whether the four cells of each fixture type
 are byte-identical. The current recovery suite does not enforce a shared
 fixture or constitute a paired timing benchmark. No production authority.
+
+
+### RC1 native evidence and D–I follow-up (2026-12-08)
+Archive STABLE01_RC1_20261208_014400_283.zip, source c2028cbc9e24:
+8/8 cells ran, none certified. Full seam groups counted 54 full probes +
+15 full trials per cell; regional ordinary 9 full + 54 regional probes +
+24 full trials, protected 9 + 54 + 20. These are scoped counters, not
+wall-clock performance. Direct controls unexpectedly used shared frames
+(193 ordinary, 80 protected); fixture hashes differed within each group.
+Protected GLOBAL and REJECT first commit: 74 protected outputs, old/live
+0 changed, old/new 2 changed (grid 579 offsets 20 and 33; full mask),
+52 payload differences. The original archive is retained as diagnostic
+evidence, not a paired benchmark or authority.
+
+D: explicit STAGED CHECK fast-tangent/frame/retained-assets flags in both
+directions. Two neutral preparations (ordinary, protected), checked
+provenance and copied byte-identical fixtures within each campaign. No
+silent reprepare on missing origin. Check actual recorded flags and
+observed use independently. This is still a paired proposal-environment
+comparison, not isolated frame-cache timing. Preserve separate timing
+and production defaults.
+
+E: regional trial prefilter (BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01).
+Keep retained immutable CPU assets through line search, fresh evaluator
+and displacement bindings; first trial checks regional/full parity and
+whole-surface outside-impact invariance. Later regional-only rejection
+may avoid a full rebuild; every potentially accepted trial still uses
+the full oracle, union and interior composition gates unchanged. Disable
+prefilter on mismatch/failure, use full fallback. Count FULL_MATCH,
+FULL_MISMATCH, REJECT_ONLY, FALLBACK. A skip is avoided work, not a speedup
+measurement; false negatives remain possible. No global-oracle removal.
+
+F: separate --analytic-first campaign option (STAGED regional CHECK only,
+BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01). Derive complete bounded
+analytic columns and fixed-output constraints using existing raw-response
+and seam replay, form one representable float32 step, require predicted
+improvement and fresh full exact protection/monotonic check. Successful
+group skips its 3/6 finite-difference columns; unsuccessful proposal falls
+back to measured numeric route after rollback. A full rebuild failure or
+ownership loss stops the group. Existing trial search remains available.
+Budget maximum full trials 22 per commit in this opt-in experiment
+(3 groups x 7 trials + 1 union); normal 19 bound unchanged. No acceptance
+tolerance relaxation and no native master stores by private solver.
+
+G: bounded conservative overlap-component census (128 targets, 65536
+unique output slots, 262144 visits) reuses the reverse Plan and coarse-face
+forward closure. Transitive overlap and refusal tested standalone.
+Diagnostic-only, not a minimal inverse graph or a certificate of
+independence. Current coupled solve still <=2 writers; select larger
+component solver design after native census, retain complete writer/halo
+closure and independent oracle.
+
+H: S03 scratch repair screens directory/CCG counts, allocation extent and
+same-page alias before indexing or restoring payloads. Existing exact
+whole-surface repair/rollback gate unchanged. Run stable01-rc0-probe on
+new binary to exercise protected GLOBAL/REJECT repair; current RC1 did not
+exercise S03. Do not claim protected residual fixed until native evidence.
+
+I: regional evaluator and canonical seam Plan already reuse PERF06/S02
+and frame-cache infrastructure. See XPERF convergence memo at
+ff485d6fc555464dc001ba6de6895f940e00da96 (ordinary XPERF), EXTREME charter
+at 4982132b3082481d04ecbc0b453d4b9defd6ff02. No duplicate provider,
+no blanket merge. Inventory exact blobs/callers and lease coverage,
+then graduate candidates with native parity and measured benefit. Keep
+normal provider, subdivision topology profiling, baking streaming and
+residency as separate gates; no full CCG retirement at this point.
+
+Next evidence build: one clean pinned MSVC executable, then
+run_perf06_f20_campaign.py --suite stable01-rc1-recovery --repeats 11,
+same suite with --analytic-first in a separate root, and
+--suite stable01-rc0-probe for S03. Each recovery run shares fixture bytes
+within its own group only; do not infer paired timing across campaigns.
+Retain all reports including exit 2. Source/standalone CI does not
+constitute native compile or benchmark; all runtime defaults unchanged.
