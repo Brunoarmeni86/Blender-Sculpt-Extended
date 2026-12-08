@@ -11,6 +11,8 @@
 #include <new>
 #include <cstdio>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include <cfloat>
 
@@ -547,8 +549,12 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   /* S300-P1: retain the already computed face bounds only for explicit A/B. */
   const char *reuse_env = std::getenv("BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300");
-  const bool reuse_face_bounds = reuse_env && reuse_env[0] == '1' && reuse_env[1] == '\0';
-  Array<Bounds<float3>> face_bounds(reuse_face_bounds ? faces.size() : 0);
+  const bool reuse_requested = reuse_env && reuse_env[0] == '1' && reuse_env[1] == '\0';
+  constexpr int64_t metadata_budget = 16 * 1024 * 1024;
+  const bool cache_faces = reuse_requested &&
+      faces.size() <= metadata_budget / int64_t(sizeof(Bounds<float3>) + sizeof(uint8_t));
+  Array<Bounds<float3>> face_bounds(cache_faces ? faces.size() : 0);
+  Array<uint8_t> face_valid(cache_faces ? faces.size() : 0);
   Array<float3> face_centers(faces.size());
   const Bounds<float3> bounds = threading::parallel_reduce(
       faces.index_range(),
@@ -557,9 +563,21 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
       [&](const IndexRange range, const Bounds<float3> &init) {
         Bounds<float3> current = init;
         for (const int face : range) {
-          const Bounds<float3> bounds = calc_face_grid_bounds(faces, positions, key, face);
-          if (reuse_face_bounds) {
+          Bounds<float3> bounds;
+          if (cache_faces) {
+            const Span<float3> points = positions.slice(ccg::face_range(faces, key, face));
+            bool finite = !points.is_empty();
+            bounds = negative_bounds();
+            for (const float3 &position : points) {
+              finite &= std::isfinite(position.x) && std::isfinite(position.y) &&
+                        std::isfinite(position.z);
+              math::min_max(position, bounds.min, bounds.max);
+            }
             face_bounds[face] = bounds;
+            face_valid[face] = uint8_t(finite);
+          }
+          else {
+            bounds = calc_face_grid_bounds(faces, positions, key, face);
           }
           face_centers[face] = bounds.center();
           current = bounds::merge(current, bounds);
@@ -581,6 +599,8 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
         material_index, faces, grid_budget, leaf_limit, 0, -1, bounds, face_centers, 0, face_indices, nodes);
   }
 
+  const bool reuse_face_bounds = cache_faces &&
+      std::all_of(face_valid.begin(), face_valid.end(), [](uint8_t v) { return v != 0; });
   memory_trace.mark("partition_faces");
   if (reuse_face_bounds) {
     /* Before converting the primitive ranges, each leaf owns whole base faces.
@@ -589,7 +609,10 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
       for (const int i : range) {
         Bounds<float3> node_bounds = negative_bounds();
         for (const int face : nodes[i].prim_indices_) {
-          node_bounds = bounds::merge(node_bounds, face_bounds[face]);
+          /* Native min_max chooses the incoming operand on equal extrema,
+           * including signed zero. Preserve that order across whole faces. */
+          node_bounds.min = math::min(face_bounds[face].min, node_bounds.min);
+          node_bounds.max = math::max(face_bounds[face].max, node_bounds.max);
         }
         nodes[i].bounds_ = node_bounds;
       }
@@ -627,12 +650,45 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
 
   pbvh.tag_positions_changed(nodes.index_range());
 
-  if (reuse_face_bounds) {
-    /* Consume the identical bounds journal; keep normal and position tags unchanged. */
+  const char *verify_env = std::getenv("BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300");
+  const bool verify = reuse_face_bounds && verify_env &&
+      verify_env[0] == '1' && verify_env[1] == '\0';
+  if (verify) {
+    /* Independent native leaf scan; retain its result regardless of parity.
+     * Same ordered face-to-grid conversion and original parent flush. */
+    int64_t mismatches = 0;
+    for (const int i : nodes.index_range()) {
+      const Bounds<float3> candidate = nodes[i].bounds_;
+      update_node_bounds_grids(key.grid_area, positions, nodes[i]);
+      const Bounds<float3> &reference = nodes[i].bounds_;
+      bool equal = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        const float a = candidate.min[axis], b = reference.min[axis];
+        const float c = candidate.max[axis], d = reference.max[axis];
+        equal &= std::memcmp(&a, &b, sizeof(float)) == 0 &&
+                 std::memcmp(&c, &d, sizeof(float)) == 0;
+      }
+      mismatches += !equal;
+    }
+    std::printf("[S300_P1_BOUNDS_VERIFY] result=%s nodes=%lld mismatch_nodes=%lld authority=0\n",
+                mismatches ? "MISMATCH" : "EXACT",
+                static_cast<long long>(nodes.size()),
+                static_cast<long long>(mismatches));
+    pbvh.flush_bounds_to_parents();
+  }
+  else if (reuse_face_bounds) {
     pbvh.flush_bounds_to_parents();
   }
   else {
     pbvh.update_bounds_grids(positions, key.grid_area);
+  }
+  if (reuse_requested) {
+    std::printf("[S300_P1_BOUNDS] route=%s faces=%lld metadata_bytes=%lld authority=0\n",
+                reuse_face_bounds ? (verify ? "VERIFY" : "REUSE") :
+                                   (cache_faces ? "FALLBACK_LAYOUT" : "FALLBACK_BUDGET"),
+                static_cast<long long>(faces.size()),
+                static_cast<long long>(cache_faces ? faces.size() *
+                    int64_t(sizeof(Bounds<float3>) + sizeof(uint8_t)) : 0));
   }
   store_bounds_orig(pbvh);
   memory_trace.mark("grid_indices_and_bounds");
