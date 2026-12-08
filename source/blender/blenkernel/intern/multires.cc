@@ -6480,10 +6480,70 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           replay_layer->sculpt_uid = saved_uid;
                           replay_mmd.sculpt_layer_uid_high_water = saved_high_water;
                         });
-                        const auto compare_bound = [&](const SubdivCCG &oracle,
-                                                       Span<bke::subdiv::MultiresAxisCorrection> axis) {
-                          auto indexed = multires_perf06_full_reference(
-                              mesh, replay_mmd, ccg, replay_layer, axis, {}, {}, true);
+                        /* Q07F2b: capture Axis with the same stable identity and
+                         * post-High bits as Low, but retain its original float32
+                         * arithmetic. The bound lane receives only these keys,
+                         * never the original Axis slot list or layer pointer. */
+                        std::vector<storage::AxisRecord> stored_axis;
+                        for (const auto &axis : replay_axis) {
+                          if (axis.slot < 0 || axis.slot >= n) return "REFUSED_STORAGE";
+                          const int g = int(axis.slot / area), i = int(axis.slot % area);
+                          if (!replay_directory[g].disps) return "REFUSED_STORAGE";
+                          uint32_t z;
+                          std::memcpy(&z, &axis.tangent_z, sizeof(z));
+                          stored_axis.push_back({uid, mmd.sculpt_corner_ids[g], ccg.level,
+                              uint32_t(i), bits(float3(replay_directory[g].disps[i])), z});
+                        }
+                        std::sort(stored_axis.begin(), stored_axis.end(),
+                            [](const auto &a, const auto &b) {
+                              return storage::axis_key(a) < storage::axis_key(b);
+                            });
+                        const auto bound_reference = [&]() -> std::unique_ptr<SubdivCCG> {
+                          /* Resolve fresh against the private stack at each
+                           * control state, including inactive owners. Do not
+                           * consume cached ordinal, slot or old directory. */
+                          std::vector<int> live_ids;
+                          const MultiresSculptLayer *owner = nullptr;
+                          for (const auto &entry : replay_mmd.sculpt_layers) {
+                            live_ids.push_back(entry.sculpt_uid);
+                            if (entry.sculpt_uid == uid) owner = &entry;
+                          }
+                          if (!storage::inspect_ids(std::move(live_ids),
+                                  replay_mmd.sculpt_layer_uid_high_water).valid ||
+                              !owner || owner->level != ccg.level ||
+                              owner->grids_num != mesh.corners_num || !owner->disps ||
+                              !std::isfinite(owner->strength) ||
+                              !replay_mmd.sculpt_corner_ids ||
+                              replay_mmd.sculpt_corner_ids_num != mesh.corners_num)
+                            return {};
+                          std::unordered_map<int, int> axis_grids;
+                          for (int g = 0; g < mesh.corners_num; ++g) {
+                            const int id = replay_mmd.sculpt_corner_ids[g];
+                            if (id <= 0 || !axis_grids.emplace(id, g).second) return {};
+                          }
+                          Vector<bke::subdiv::MultiresAxisCorrection> resolved;
+                          if (!storage::validate_axis_records(stored_axis, uid, ccg.level,
+                                  uint32_t(area), [&](const storage::AxisRecord &r) {
+                                const auto it = axis_grids.find(r.corner_id);
+                                if (it == axis_grids.end()) return false;
+                                const int g = it->second;
+                                const auto &grid = owner->disps[g];
+                                if (!grid.disps || grid.level != ccg.level || grid.totdisp != area ||
+                                    bits(float3(grid.disps[r.sample])) != r.expected_high)
+                                  return false;
+                                float z;
+                                std::memcpy(&z, &r.tangent_z, sizeof(z));
+                                resolved.append({int64_t(g) * area + r.sample, z});
+                                return true;
+                              })) return {};
+                          std::sort(resolved.begin(), resolved.end(),
+                              [](const auto &a, const auto &b) { return a.slot < b.slot; });
+                          if (!bke::multires_layers::is_effective(*owner)) resolved.clear();
+                          return multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, owner, resolved.as_span(), {}, {}, true);
+                        };
+                        const auto compare_bound = [&](const SubdivCCG &oracle) {
+                          auto indexed = bound_reference();
                           if (!indexed || !indexed->subdiv || indexed->positions.size() != n)
                             return false;
                           for (int64_t slot = 0; slot < n; ++slot)
@@ -6497,9 +6557,26 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           ++bound_states;
                           return true;
                         };
-                        bound_result = compare_bound(*alternative, replay_axis.as_span()) ?
+                        bound_result = compare_bound(*alternative) ?
                             (bound_mismatch ? "MISMATCH" : "MATCH_PRIVATE") : "REFUSED_BINDING";
                         alternative.reset();
+                        if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0) {
+                          /* Independent Axis admission negatives, including
+                           * corruption with Low still valid. */
+                          auto &r = stored_axis.front();
+                          const auto saved = r;
+                          r.expected_high[0] ^= 1u;
+                          const bool stale_rejected = !bound_reference();
+                          r = saved;
+                          r.layer_uid = 0;
+                          const bool uid_rejected = !bound_reference();
+                          r = saved;
+                          r.sample = 0;
+                          const bool edge_rejected = !bound_reference();
+                          r = saved;
+                          if (!stale_rejected || !uid_rejected || !edge_rejected)
+                            bound_result = "REFUSED_BINDING";
+                        }
                         /* Q07C/D: an accepted original-state tangent-low candidate
                          * is necessary but not sufficient for layer semantics.
                          * Probe only CURRENT here; historical still exercises
@@ -6586,7 +6663,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             /* Independent original single-layer oracle at this
                              * exact control state; bound records remain attached
                              * even when the owner is ineffective. */
-                            if (!compare_bound(*compensated, axis)) bound_result = "REFUSED_BINDING";
+                            if (!compare_bound(*compensated)) bound_result = "REFUSED_BINDING";
                             else if (bound_mismatch) bound_result = "MISMATCH";
                             for (int64_t slot = 0; slot < n; ++slot) {
                               const auto &a = high_positions[slot], &b = compensated->positions[slot];
@@ -6692,8 +6769,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               replay_mmd.sculpt_layer_recording = original_recording;
                               replay_mmd.sculpt_layer_uid_high_water = high_water;
                             });
-                            auto combined = multires_perf06_full_reference(
-                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            auto combined = bound_reference();
                             if (!combined || !combined->subdiv || combined->positions.size() != n)
                               return false;
                             bool second_bound = false;
@@ -6718,17 +6794,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             auto &probe = stage->residual_stage[0];
                             const float saved_high = probe.high[0];
                             probe.high[0] = saved_high == 0.0f ? 1.0f : 0.0f;
-                            bound_multi_rejected += !multires_perf06_full_reference(
-                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            bound_multi_rejected += !bound_reference();
                             probe.high[0] = saved_high;
                             other->sculpt_uid = uid;
-                            bound_multi_rejected += !multires_perf06_full_reference(
-                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            bound_multi_rejected += !bound_reference();
                             other->sculpt_uid = fresh;
                             const int corner = probe.corner_id;
                             probe.corner_id = 0;
-                            bound_multi_rejected += !multires_perf06_full_reference(
-                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            bound_multi_rejected += !bound_reference();
                             probe.corner_id = corner;
                             /* Exercise the actual group toggle on a private,
                              * isolated temporary group, not just its UI flag:
@@ -6745,8 +6818,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             auto hidden_single = multires_perf06_full_reference(
                                 mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
                                 Span<Low>(low.data(), low.size()));
-                            auto hidden_bound = multires_perf06_full_reference(
-                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            auto hidden_bound = bound_reference();
                             if (!hidden_single || !hidden_bound || !hidden_bound->subdiv ||
                                 hidden_single->positions.size() != n || hidden_bound->positions.size() != n)
                               return false;

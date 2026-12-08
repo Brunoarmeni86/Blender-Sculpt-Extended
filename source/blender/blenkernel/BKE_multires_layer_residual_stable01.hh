@@ -116,6 +116,44 @@ inline bool same_record(const Record &a, const Record &b)
          record_key(a) == record_key(b) && a.expected_high == b.expected_high && a.low == b.low;
 }
 
+/* Q07F2b: Axis is a distinct float32 addition AFTER native layer
+ * composition; Low is a separate double-accumulated final response.
+ * Never reinterpret Axis as Low or fold it into High without an oracle.
+ * Pointer-free identity contract only; no SDNA serialization yet. */
+struct AxisRecord {
+  int layer_uid = 0, corner_id = 0, level = 0;
+  uint32_t sample = 0;
+  Bits expected_high{};
+  uint32_t tangent_z = 0;
+};
+
+inline ResidualKey axis_key(const AxisRecord &r)
+{
+  return {r.corner_id, r.sample};
+}
+
+/* The existing native Axis lane is single-owner and interior-only. */
+template<typename Resolve>
+bool validate_axis_records(const std::vector<AxisRecord> &records,
+                           int uid, int level, uint32_t area, Resolve resolve)
+{
+  if (uid <= 0 || level < 1 || level > 13 || records.empty() || records.size() > 128)
+    return false;
+  const uint32_t side = (uint32_t(1) << (level - 1)) + 1;
+  if (area != side * side) return false;
+  for (size_t j = 0; j < records.size(); ++j) {
+    const auto &r = records[j];
+    if (r.layer_uid != uid || r.corner_id <= 0 || r.level != level ||
+        r.sample >= area || r.sample % side == 0 || r.sample % side == side - 1 ||
+        r.sample / side == 0 || r.sample / side == side - 1 ||
+        !finite(r.expected_high) ||
+        (r.tangent_z & 0x7f800000u) == 0x7f800000u ||
+        (r.tangent_z & 0x7fffffffu) == 0 ||
+        (j && !(axis_key(records[j - 1]) < axis_key(r))) || !resolve(r)) return false;
+  }
+  return true;
+}
+
 struct ResidualEdit {
   std::optional<Record> expected, proposed;
 };
