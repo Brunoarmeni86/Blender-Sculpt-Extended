@@ -2579,8 +2579,7 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
 }
 
 static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
-                                                    const MultiresModifierData &multires_modifier,
-                                                    const bool need_normal)
+                                                    const MultiresModifierData &multires_modifier)
 {
   subdiv::Subdiv *subdiv = create_subdiv(mesh, multires_modifier);
   if (!subdiv) {
@@ -2589,7 +2588,7 @@ static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
 
   SubdivToCCGSettings settings;
   settings.resolution = (1 << multires_modifier.totlvl) + 1;
-  settings.need_normal = need_normal;
+  settings.need_normal = true;
   settings.need_mask = false;
 
   return BKE_subdiv_to_ccg(*subdiv, settings, mesh);
@@ -2630,27 +2629,33 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
                  side * side);
   }
 
-  /* Displacement bakers read the high-level positions and the bake-level
-   * triangle normals/tangents, not high-level CCG normals. Normal-map and
-   * unknown bake modes retain the legacy allocation. Native geometry/pixel
-   * parity is still required: need_normal can affect evaluation dispatch. */
+  /* IMPORTANT: recalc_normals also performs intra-face and cross-face
+   * position stitching. Build the full native CCG first. Displacement
+   * bakers subsequently read positions and bake-level mesh normals only.
+   * Drop the detached CCG's unused normal storage before other meshes
+   * are allocated; do not skip native geometric stitching. */
   const bool displacement_only = ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT);
-  const bool need_normal = !(displacement_only &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_POSITION_ONLY_VSE03"));
+  const bool release_normals = displacement_only &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03");
   const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
   std::unique_ptr<SubdivCCG> subdiv_ccg = create_subdiv_ccg(*bake.base_mesh,
-                                                            *bake.multires_modifier,
-                                                            need_normal);
+                                                            *bake.multires_modifier);
+  const uint64_t built_normal_bytes = subdiv_ccg ?
+      uint64_t(subdiv_ccg->normals.size()) * sizeof(float3) : 0;
+  if (release_normals && subdiv_ccg) {
+    subdiv_ccg->normals = {};
+  }
   if (memory_trace && subdiv_ccg) {
     std::fprintf(stderr,
                  "[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu "
-                 "normals_bytes=%llu need_normal=%d authority=0\n",
+                 "normals_bytes=%llu built_normal_bytes=%llu release_normals=%d authority=0\n",
                  static_cast<long long>(subdiv_ccg->positions.size()),
                  static_cast<long long>(subdiv_ccg->normals.size()),
                  static_cast<unsigned long long>(subdiv_ccg->positions.size()) * sizeof(float3),
                  static_cast<unsigned long long>(subdiv_ccg->normals.size()) * sizeof(float3),
-                 int(need_normal));
+                 static_cast<unsigned long long>(built_normal_bytes),
+                 int(release_normals));
   }
 
   Mesh *bake_level_mesh = bake.base_mesh;
