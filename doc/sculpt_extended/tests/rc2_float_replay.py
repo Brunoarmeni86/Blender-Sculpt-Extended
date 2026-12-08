@@ -204,7 +204,8 @@ def audit_seam_writers(path, seam, stages):
 def audit_mapped_groups(path, seam):
     tag = "[STABLE01_RC2_MAPPED_GROUPS] "
     end_tag = "[STABLE01_RC2_SEAM_SHADOW] "
-    count_names = ("available", "visited", "attempted", "retained", "rejected_additions", "budget")
+    count_names = ("available", "visited", "attempted", "retained", "rejected_additions", "budget",
+                   "quantized_groups", "quantized_replays", "quantized_full_checks", "quantized_hits")
     records, pending = [], None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith(tag):
@@ -226,6 +227,10 @@ def audit_mapped_groups(path, seam):
         if not (0 <= n["retained"] + n["rejected_additions"] <= n["attempted"]
                 <= n["visited"] <= n["available"] and n["attempted"] <= n["budget"]):
             raise ValueError("Inconsistent mapped seam group search counts")
+        if not (0 <= n["quantized_hits"] <= n["quantized_groups"] <= n["attempted"]
+                and n["quantized_hits"] <= n["quantized_full_checks"]
+                <= min(n["quantized_replays"], 4 * n["quantized_groups"])):
+            raise ValueError("Inconsistent quantized seam search counts")
     return records
 
 

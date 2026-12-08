@@ -4442,6 +4442,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                 mapped_groups.end());
           }
           size_t next_mapped_group = 0;
+          uint64_t quantized_groups = 0, quantized_replays = 0;
+          uint64_t quantized_full_checks = 0, quantized_hits = 0;
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -5266,6 +5268,114 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
               }
             });
+            /* The borrowed displacement binding reads these detached pages. Establish
+             * local parity with the full baseline before testing any rounded proposal. */
+            Plan quantized_plan{uint64_t(n)};
+            std::vector<Slot> quantized_targets;
+            struct RawPoint {
+              int ptex;
+              float u, v;
+            };
+            std::unordered_map<Slot, RawPoint> quantized_inputs;
+            auto *quantized_subdiv = combined_seam ? candidate_view->subdiv : nullptr;
+            const auto replay_quantized = [&](const auto &consume) {
+              return quantized_plan.replay(
+                  [&](Slot slot, Position &result) {
+                    const RawPoint &raw = quantized_inputs.at(slot);
+                    const float3 p = bke::subdiv::eval_final_point(
+                        quantized_subdiv, raw.ptex, raw.u, raw.v);
+                    result = {p.x, p.y, p.z};
+                    return true;
+                  },
+                  [&](const auto &values) {
+                    return std::all_of(quantized_targets.begin(), quantized_targets.end(),
+                                       [&](Slot slot) { return consume(slot, values.at(slot)); });
+                  });
+            };
+            const auto prepare_quantized = [&]() {
+              if (!quantized_subdiv) return false;
+              for (size_t j = 0; j < seam_targets.size(); ++j) {
+                if (!read_sets[j].complete || !admitted(seam_targets[j])) continue;
+                const bool affected_target = std::any_of(
+                    writer_seed.begin(), writer_seed.end(),
+                    [&](Slot writer) { return read_sets[j].slots.count(writer) != 0; });
+                if (!affected_target) continue;
+                if (!quantized_plan.target(seam_targets[j])) return false;
+                quantized_targets.push_back(seam_targets[j]);
+              }
+              if (quantized_targets.empty()) return false;
+              for (int stage = 5; stage >= 0; --stage) {
+                if (!quantized_plan.reverse_stage_local(stage, lookup)) return false;
+              }
+              std::vector<Slot> inputs;
+              if (!quantized_plan.raw_members(inputs) || inputs.size() > 128) return false;
+              const Span<int> offsets = bke::subdiv::face_ptex_offset_get(quantized_subdiv);
+              for (Slot slot : inputs) {
+                RawPoint raw;
+                if (!multires_perf06_raw_coordinates(
+                        ccg, mesh.faces(), offsets, slot, raw.ptex, raw.u, raw.v))
+                {
+                  return false;
+                }
+                quantized_inputs.emplace(slot, raw);
+              }
+              return replay_quantized([&](Slot slot, const Position &position) {
+                return finite_exact(candidate_view->positions[slot], position);
+              });
+            };
+            const bool quantized_ready = prepare_quantized();
+            quantized_groups += quantized_ready;
+            int quantized_group_checks = 0;
+            constexpr int max_quantized_group_checks = 4;
+            const auto install_payload = [&](const solver::QuantizedPayload &values) {
+              for (size_t col = 0; col < system.columns; ++col) {
+                const Write &w = writes[col / 3];
+                pages[w.dirty_i][w.sample][col % 3] = values[col];
+              }
+            };
+            const auto try_quantized = [&](const solver::QuantizedPayload &center) {
+              if (!quantized_ready || quantized_group_checks >= max_quantized_group_checks) {
+                return false;
+              }
+              const bool found = solver::visit_quantized_neighbors(
+                  center, system.columns, [&](const solver::QuantizedPayload &values) {
+                    if (quantized_group_checks >= max_quantized_group_checks) return false;
+                    for (size_t col = 0; col < system.columns; ++col) {
+                      const Write &w = writes[col / 3];
+                      const double delta = double(values[col]) - w.original[col % 3];
+                      if (!std::isfinite(values[col]) || std::abs(delta) > system.limits[col]) {
+                        return false;
+                      }
+                    }
+                    install_payload(values);
+                    ++quantized_replays;
+                    if (!replay_quantized([&](Slot slot, const Position &position) {
+                          return finite_exact(ccg.positions[slot], position);
+                        }))
+                    {
+                      return false;
+                    }
+                    ++quantized_group_checks;
+                    ++quantized_full_checks;
+                    ++full_trials_total;
+                    auto verified = rebuild();
+                    if (!verified || verified->positions.size() != n) return false;
+                    for (Slot slot : quantized_targets) {
+                      if (!finite_exact(ccg.positions[slot], verified->positions[slot])) return false;
+                    }
+                    uint64_t improved = 0, rejected = 0;
+                    for (int64_t slot = 0; slot < n; ++slot) {
+                      assess(slot, verified->positions[slot], improved, rejected);
+                    }
+                    return improved && !rejected;
+                  });
+              if (found) {
+                ++quantized_hits;
+                return true;
+              }
+              install_payload(center);
+              return false;
+            };
             /* Reuse the same measured Jacobian for a bounded line search.
              * Every representable trial is independently reconstructed. */
             bool any_representable=false;
@@ -5277,6 +5387,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             for (int attempt=0;attempt<3;++attempt) {
               const double factor = std::ldexp(1.0,-attempt);
               bool changed = false;
+              solver::QuantizedPayload rounded{};
               for (size_t col=0;col<system.columns;++col) {
                 const Write &w = writes[col/3];
                 const int axis = int(col%3);
@@ -5287,7 +5398,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const float next = delta == 0.0 ? w.original[axis] : float(proposed);
                 changed |= std::memcmp(&next,&w.original[axis],sizeof(float)) != 0;
                 pages[w.dirty_i][w.sample][axis] = next;
+                rounded[col] = next;
               }
+              if (try_quantized(rounded)) return retain_group();
               if (!changed) break;
               any_representable=true;
               /* Regional replay is a rejection-only prefilter, never a
@@ -5591,13 +5704,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           }
           if (combined_seam) {
             std::printf("[STABLE01_RC2_MAPPED_GROUPS] available=%llu visited=%llu attempted=%llu "
-                        "retained=%llu rejected_additions=%llu budget=%llu authority=0\n",
+                        "retained=%llu rejected_additions=%llu budget=%llu quantized_groups=%llu "
+                        "quantized_replays=%llu quantized_full_checks=%llu quantized_hits=%llu "
+                        "authority=0\n",
                         static_cast<unsigned long long>(mapped_groups.size()),
                         static_cast<unsigned long long>(next_mapped_group),
                         static_cast<unsigned long long>(attempted_groups.size()),
                         static_cast<unsigned long long>(accepted_groups),
                         static_cast<unsigned long long>(rejected_additions),
-                        static_cast<unsigned long long>(group_budget));
+                        static_cast<unsigned long long>(group_budget),
+                        static_cast<unsigned long long>(quantized_groups),
+                        static_cast<unsigned long long>(quantized_replays),
+                        static_cast<unsigned long long>(quantized_full_checks),
+                        static_cast<unsigned long long>(quantized_hits));
           }
           const char *union_result=union_trial();
           if (accepted_groups>1 && std::strcmp(union_result,"ACCEPTED_PRIVATE_ROLLBACK")!=0) {

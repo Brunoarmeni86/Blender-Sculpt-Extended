@@ -21,6 +21,63 @@ constexpr std::size_t max_writes = 4;
 constexpr std::size_t max_columns = 3 * max_writes;
 constexpr std::size_t max_rows = 384;
 using Step = std::array<double, max_columns>;
+using QuantizedPayload = std::array<float, max_columns>;
+
+/* Visit the rounded center, then its closest representable alternatives.
+ * For up to two writers, exercise every combination within one ULP.
+ * Wider groups use one- and two-axis moves to keep the search bounded. */
+template<typename Visit>
+bool visit_quantized_neighbors(const QuantizedPayload &center, std::size_t columns, Visit visit)
+{
+  if (columns == 0 || columns > center.size()) return false;
+  std::array<std::array<float, 5>, max_columns> adjacent{};
+  const float infinity = std::numeric_limits<float>::infinity();
+  for (std::size_t col = 0; col < columns; ++col) {
+    const float value = center[col];
+    if (!std::isfinite(value)) return false;
+    const float down = std::nextafter(value, -infinity);
+    const float up = std::nextafter(value, infinity);
+    adjacent[col] = {value, down, up, std::nextafter(down, -infinity),
+                     std::nextafter(up, infinity)};
+  }
+  if (visit(center)) return true;
+  if (columns <= 3 * legacy_max_writes) {
+    std::size_t combinations = 1;
+    for (std::size_t col = 0; col < columns; ++col) combinations *= 3;
+    for (std::size_t code = 1; code < combinations; ++code) {
+      auto candidate = center;
+      std::size_t digits = code;
+      for (std::size_t col = 0; col < columns && digits; ++col, digits /= 3) {
+        candidate[col] = adjacent[col][digits % 3];
+      }
+      if (visit(candidate)) return true;
+    }
+  }
+  else {
+    for (std::size_t i = 0; i < columns; ++i) {
+      for (int first = 1; first <= 2; ++first) {
+        auto candidate = center;
+        candidate[i] = adjacent[i][first];
+        if (visit(candidate)) return true;
+        for (std::size_t j = i + 1; j < columns; ++j) {
+          for (int second = 1; second <= 2; ++second) {
+            candidate[j] = adjacent[j][second];
+            if (visit(candidate)) return true;
+          }
+          candidate[j] = center[j];
+        }
+      }
+    }
+  }
+  for (std::size_t col = 0; col < columns; ++col) {
+    for (int step = 3; step <= 4; ++step) {
+      auto candidate = center;
+      candidate[col] = adjacent[col][step];
+      if (visit(candidate)) return true;
+    }
+  }
+  return false;
+}
 
 inline bool writable(bool owned_private_page, bool selected, bool hidden, float mask)
 {
