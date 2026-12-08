@@ -4569,6 +4569,25 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   const Write &w=writes[col/3];
                   pages[w.dirty_i][w.sample][int(col%3)]=proposed_values[col];
                 }
+                /* RC2B shadow witness: compare the regional acceptance
+                 * decision against the already mandatory full analytic trial.
+                 * Do not turn observed closure into publication authority. */
+                const char *certificate_env =
+                    BLI_getenv("BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW");
+                const bool certificate = certificate_env &&
+                    std::strcmp(certificate_env,"1")==0;
+                std::vector<Position> regional_acceptance;
+                bool regional_available=false;
+                if (certificate) {
+                  try {
+                    regional_available=regional_ids.size()==affected.size() &&
+                        regional_query(regional_acceptance) &&
+                        regional_acceptance.size()==regional_ids.size();
+                  }
+                  catch (const std::bad_alloc &) {
+                    regional_available=false;
+                  }
+                }
                 ++full_trials_total;
                 auto trial=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
                 if (!trial || trial->positions.size()!=n) {
@@ -4577,6 +4596,39 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 }
                 uint64_t improved=0,rejected=0;
                 for (int64_t slot=0;slot<n;++slot) assess(slot,trial->positions[slot],improved,rejected);
+                if (certificate) {
+                  uint64_t inside_mismatch=0,outside_changed=0,local_improved=0,local_rejected=0;
+                  if (regional_available) {
+                    for (size_t j=0;j<regional_ids.size();++j) {
+                      const Slot slot=regional_ids[j];
+                      const auto &p=regional_acceptance[j];
+                      const float3 value(p[0],p[1],p[2]);
+                      inside_mismatch += !affected.count(slot) ||
+                          !finite_exact(value,trial->positions[int64_t(slot)]);
+                      assess(int64_t(slot),value,local_improved,local_rejected);
+                    }
+                    for (int64_t slot=0;slot<n;++slot) {
+                      if (!affected.count(Slot(slot))) {
+                        outside_changed += !finite_exact(candidate_view->positions[slot],
+                                                         trial->positions[slot]);
+                      }
+                    }
+                  }
+                  const bool exact=regional_available && !inside_mismatch && !outside_changed &&
+                      local_improved==improved && local_rejected==rejected;
+                  std::printf("[STABLE01_RC2B_ACCEPTANCE_SHADOW] result=%s slots=%llu "
+                              "inside_mismatch=%llu outside_changed=%llu local_improved=%llu "
+                              "local_rejected=%llu full_improved=%llu full_rejected=%llu "
+                              "authority=0 master_stores=0\n",
+                              !regional_available?"REFUSED":exact?"EXACT":"MISMATCH",
+                              static_cast<unsigned long long>(regional_ids.size()),
+                              static_cast<unsigned long long>(inside_mismatch),
+                              static_cast<unsigned long long>(outside_changed),
+                              static_cast<unsigned long long>(local_improved),
+                              static_cast<unsigned long long>(local_rejected),
+                              static_cast<unsigned long long>(improved),
+                              static_cast<unsigned long long>(rejected));
+                }
                 std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=0 "
                             "attempt=0 improved=%llu rejected=%llu model=ANALYTIC master_stores=0 authority=0\n",
                             static_cast<unsigned long long>(count),
