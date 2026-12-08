@@ -1150,6 +1150,8 @@ def main():
                          BLENDER_MULTIRES_LAYER_SPARSE_RC2C=str(int(args.rc2_sparse)))
         if args.xperf_recovery_probe and phase == "CHECK" and route == "STAGED":
             flags.update(xperf_probe_flags(args.xperf_recovery_probe))
+        if flags.get("BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539") == "1":
+            flags["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"] = str(d / "mutation_batch_d4.csv")
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
