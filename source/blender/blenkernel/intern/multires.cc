@@ -4235,6 +4235,161 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(regional_probes),
                           static_cast<unsigned long long>(full_probes));
             });
+            const auto assess = [&](int64_t slot, const float3 &next,
+                                    uint64_t &improved,uint64_t &rejected) {
+              const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
+              const auto progress = residual_progress(ccg.positions[slot],
+                  candidate_view->positions[slot],next,allowed);
+              improved += progress == ResidualProgress::Improved;
+              const int g=int(slot/area),i=int(slot%area);
+              const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+              const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+              const bool protected_ok=!(hidden || mask==1.0f) ||
+                  (finite_exact(old_positions[slot],ccg.positions[slot]) &&
+                   finite_exact(old_positions[slot],next));
+              rejected += progress == ResidualProgress::Rejected || !protected_ok;
+            };
+            const auto retain_group = [&]() -> const char * {
+              if (count>seam_replay.size()-seam_replay_count) return "REPLAY_BUDGET";
+              if (!accepted_groups) {
+                first_group_count=count;
+                first_group_impact=affected;
+              }
+              seam_replay_impact.insert(affected.begin(),affected.end());
+              for (size_t j=0;j<count;++j) {
+                const Write &w=writes[j];
+                seam_replay[seam_replay_count+j]={w.slot,w.dirty_i,w.sample,w.original,
+                                                float3(pages[w.dirty_i][w.sample])};
+              }
+              seam_replay_count+=count;
+              ++accepted_groups;
+              return "ACCEPTED_PRIVATE_ROLLBACK";
+            };
+            /* Optional analytic-first proposal: derive fixed-output rows
+             * from the same raw analytic response, then try one rounded
+             * step against the independent full oracle. No finite differences
+             * are needed on success; a numerical refusal falls back to the
+             * existing measured system. Never authorize publication here. */
+            const char *analytic_first_env =
+                BLI_getenv("BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01");
+            if (regional_enabled && analytic_first_env &&
+                std::strcmp(analytic_first_env,"1")==0) {
+              std::array<float,solver::max_columns> proposed_values{};
+              const auto make_analytic_proposal = [&]() -> bool {
+                solver::System proposal=system;
+                solver::Constraints fixed;
+                fixed.columns=system.columns;
+                std::vector<std::array<solver::Step,3>> response(regional_ids.size());
+                for (size_t col=0;col<system.columns;++col) {
+                  const Write &w=writes[col/3];
+                  const int axis=int(col%3);
+                  const double saved=double(w.original[axis]);
+                  const double h=std::max(1.0e-5,std::abs(saved)*1.0e-4);
+                  const double probe=saved+h;
+                  if (!std::isfinite(probe) ||
+                      std::abs(probe)>std::numeric_limits<float>::max()) return false;
+                  const double actual=double(float(probe))-saved;
+                  if (!std::isfinite(actual) || actual==0.0) return false;
+                  proposal.limits[col]=4.0*std::abs(actual);
+                  std::vector<Position> values;
+                  if (!analytic_query(grids[w.dirty_i],w.sample,axis,values) ||
+                      values.size()!=regional_ids.size()) return false;
+                  for (size_t j=0;j<values.size();++j) {
+                    for (int a=0;a<3;++a) {
+                      if (!std::isfinite(values[j][a])) return false;
+                      response[j][a][col]=double(values[j][a]);
+                    }
+                  }
+                }
+                size_t fixed_count=0;
+                for (size_t j=0;j<regional_ids.size();++j) {
+                  const Slot slot=regional_ids[j];
+                  if (admitted(slot) &&
+                      !finite_exact(ccg.positions[int64_t(slot)],
+                                    candidate_view->positions[int64_t(slot)])) continue;
+                  bool nonzero=false;
+                  for (const auto &row : response[j]) {
+                    for (size_t col=0;col<system.columns;++col) nonzero |= row[col]!=0.0;
+                  }
+                  if (!nonzero) continue;
+                  if (++fixed_count>max_fixed) return false;
+                  for (const auto &row : response[j]) {
+                    if (!fixed.add(row)) return false;
+                  }
+                }
+                for (size_t t=0;t<targets.size();++t) {
+                  const auto it=std::lower_bound(regional_ids.begin(),regional_ids.end(),targets[t]);
+                  if (it==regional_ids.end() || *it!=targets[t]) return false;
+                  for (int a=0;a<3;++a)
+                    proposal.jacobian[t*3+a]=response[size_t(it-regional_ids.begin())][a];
+                }
+                solver::Step step{},rounded{};
+                if (!solver::solve_constrained(proposal,fixed,step)) return false;
+                bool changed=false;
+                for (size_t col=0;col<system.columns;++col) {
+                  const Write &w=writes[col/3];
+                  const float saved=w.original[int(col%3)];
+                  const double value=double(saved)+step[col];
+                  if (!std::isfinite(value) ||
+                      std::abs(value)>std::numeric_limits<float>::max()) return false;
+                  proposed_values[col]=step[col]==0.0?saved:float(value);
+                  rounded[col]=double(proposed_values[col])-double(saved);
+                  changed |= std::memcmp(&saved,&proposed_values[col],sizeof(float))!=0;
+                }
+                return changed && solver::predicted_error_squared(proposal,rounded) <
+                                  solver::predicted_error_squared(proposal,solver::Step{});
+              };
+              bool proposal_ready=false;
+              try {
+                proposal_ready=make_analytic_proposal();
+              }
+              catch (const std::bad_alloc &) {
+                proposal_ready=false;
+              }
+              if (proposal_ready) {
+                for (size_t j=0;j<count;++j) {
+                  if (!admitted(writes[j].slot) ||
+                      !finite_exact(float3(pages[writes[j].dirty_i][writes[j].sample]),
+                                    writes[j].original)) return "STALE_PAYLOAD";
+                }
+                BLI_SCOPED_DEFER([&]() {
+                  for (size_t j=0;j<count;++j) {
+                    const Write &w=writes[j];
+                    copy_v3_v3(pages[w.dirty_i][w.sample],w.original);
+                  }
+                });
+                for (size_t col=0;col<system.columns;++col) {
+                  const Write &w=writes[col/3];
+                  pages[w.dirty_i][w.sample][int(col%3)]=proposed_values[col];
+                }
+                ++full_trials_total;
+                auto trial=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+                if (!trial || trial->positions.size()!=n) {
+                  std::printf("[STABLE01_S02_ANALYTIC_FIRST] result=REBUILD_FAILED skipped_probes=0 authority=0 master_stores=0\n");
+                  return "TRIAL_FAILED";
+                }
+                uint64_t improved=0,rejected=0;
+                for (int64_t slot=0;slot<n;++slot) assess(slot,trial->positions[slot],improved,rejected);
+                std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=0 "
+                            "attempt=0 improved=%llu rejected=%llu model=ANALYTIC master_stores=0 authority=0\n",
+                            static_cast<unsigned long long>(count),
+                            static_cast<unsigned long long>(targets.size()),
+                            static_cast<unsigned long long>(improved),
+                            static_cast<unsigned long long>(rejected));
+                if (improved && !rejected) {
+                  const char *result=retain_group();
+                  const bool accepted=std::strcmp(result,"ACCEPTED_PRIVATE_ROLLBACK")==0;
+                  std::printf("[STABLE01_S02_ANALYTIC_FIRST] result=%s skipped_probes=%llu authority=0 master_stores=0\n",
+                              accepted?"ACCEPTED":"REFUSED",
+                              static_cast<unsigned long long>(accepted?system.columns:0));
+                  return result;
+                }
+                std::printf("[STABLE01_S02_ANALYTIC_FIRST] result=REJECTED skipped_probes=0 authority=0 master_stores=0\n");
+              }
+              else {
+                std::printf("[STABLE01_S02_ANALYTIC_FIRST] result=NO_PROPOSAL skipped_probes=0 authority=0 master_stores=0\n");
+              }
+            }
             for (size_t col = 0; col < system.columns; ++col) {
               const Write &w = writes[col/3];
               const int axis = int(col%3);
@@ -4452,20 +4607,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               /* Regional replay is a rejection-only prefilter, never a
                * certificate of external invariance or publication authority.
                * Every potentially accepted trial still uses the full oracle. */
-              const auto assess = [&](int64_t slot, const float3 &next,
-                                      uint64_t &improved,uint64_t &rejected) {
-                const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
-                const auto progress = residual_progress(ccg.positions[slot],
-                    candidate_view->positions[slot],next,allowed);
-                improved += progress == ResidualProgress::Improved;
-                const int g=int(slot/area),i=int(slot%area);
-                const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
-                const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
-                const bool protected_ok=!(hidden || mask==1.0f) ||
-                    (finite_exact(old_positions[slot],ccg.positions[slot]) &&
-                     finite_exact(old_positions[slot],next));
-                rejected += progress == ResidualProgress::Rejected || !protected_ok;
-              };
               std::vector<Position> regional_trial;
               bool trial_local = false;
               uint64_t local_improved=0,local_rejected=0;
@@ -4530,20 +4671,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(improved),
                           static_cast<unsigned long long>(rejected),use_analytic?"ANALYTIC":"NUMERIC");
               if (!improved || rejected) continue;
-              if (count>seam_replay.size()-seam_replay_count) return "REPLAY_BUDGET";
-              if (!accepted_groups) {
-                first_group_count=count;
-                first_group_impact=affected;
-              }
-              seam_replay_impact.insert(affected.begin(),affected.end());
-              for (size_t j=0;j<count;++j) {
-                const Write &w=writes[j];
-                seam_replay[seam_replay_count+j]={w.slot,w.dirty_i,w.sample,w.original,
-                                                float3(pages[w.dirty_i][w.sample])};
-              }
-              seam_replay_count+=count;
-              ++accepted_groups;
-              return "ACCEPTED_PRIVATE_ROLLBACK";
+              return retain_group();
             }
             }
             return any_representable?"REJECTED_ROLLBACK":"QUANTIZED_ZERO";
