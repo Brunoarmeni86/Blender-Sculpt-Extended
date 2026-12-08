@@ -1,0 +1,45 @@
+name: RC2 Q07 private contracts
+on:
+  push:
+    branches:
+      - audit/stable01-rc2-native-preflight
+    paths:
+      - 'source/blender/blenkernel/BKE_multires_layer_residual_stable01.hh'
+      - 'source/blender/blenkernel/intern/multires.cc'
+      - 'source/blender/blenkernel/intern/subdiv_eval.cc'
+      - 'doc/sculpt_extended/tests/rc2_*.py'
+      - 'doc/sculpt_extended/tests/rc2_*.cc'
+      - 'doc/sculpt_extended/tests/Run-RC2-Float-Trace.ps1'
+      - '.github/workflows/rc2-q07-private-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Axis identity and residual carry contracts
+        run: |
+          set -eu
+          for test in rc2_axis_record_test rc2_residual_carry_test; do
+            g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel "doc/sculpt_extended/tests/${test}.cc" -o "/tmp/${test}"
+            "/tmp/${test}"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Qualification and runner syntax
+        run: |
+          python -m pip install numpy==2.2.6
+          python -m py_compile doc/sculpt_extended/tests/rc2_float_replay.py
+          python doc/sculpt_extended/tests/rc2_bound_qualification_test.py -v
+      - name: PowerShell launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $file = (Resolve-Path 'doc/sculpt_extended/tests/Run-RC2-Float-Trace.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; exit 1 }
