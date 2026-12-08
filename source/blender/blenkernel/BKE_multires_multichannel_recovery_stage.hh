@@ -59,10 +59,20 @@ class MultiChannelRecoveryStage {
   bool ready_ = false, fatal_ = false;
   size_t payload_ = 0;
   static bool valid_view(const RecoveryPageView &p) {
-    return p.generation && p.data && p.bytes &&
+    return p.generation && p.generation!=std::numeric_limits<uint64_t>::max() &&
+           p.data && p.bytes &&
            p.bytes <= std::numeric_limits<uintptr_t>::max() -
                           reinterpret_cast<uintptr_t>(p.data) &&
            static_cast<unsigned>(p.key.domain) <= static_cast<unsigned>(RecoveryDomain::BaseMask);
+  }
+  /* Detect obvious aliasing of supposedly independent byte witnesses.
+   * Non-overlap is necessary, never sufficient for independence. */
+  static bool independent_ranges(const unsigned char *a,const unsigned char *b,size_t n)
+  {
+    if (!a || !b || !n) return false;
+    const auto x=reinterpret_cast<uintptr_t>(a),y=reinterpret_cast<uintptr_t>(b);
+    const auto limit=std::numeric_limits<uintptr_t>::max();
+    return n<=limit-x && n<=limit-y && (x+n<=y || y+n<=x);
   }
   static bool disjoint(const std::vector<RecoveryPageView> &views) {
     std::vector<std::pair<uintptr_t,uintptr_t>> ranges;
@@ -100,6 +110,7 @@ class MultiChannelRecoveryStage {
     std::sort(inputs.begin(),inputs.end(),[](const auto &a,const auto &b){
       return a.live.key<b.live.key;
     });
+    try {
     std::vector<RecoveryPageView> views;
     views.reserve(inputs.size());
     size_t bytes=0;
@@ -108,13 +119,15 @@ class MultiChannelRecoveryStage {
       if (!(p.live.key==required[i]) || (i && required[i]==required[i-1]) ||
           !valid_view(p.live) || !p.candidate || !p.independent ||
           p.candidate_bytes!=p.live.bytes || p.independent_bytes!=p.live.bytes ||
-          p.live.bytes>(budget-bytes)/2) return false;
+          p.live.bytes>(budget-bytes)/2 ||
+          !independent_ranges(p.candidate,p.independent,p.live.bytes) ||
+          !independent_ranges(p.live.data,p.independent,p.live.bytes) ||
+          !independent_ranges(p.live.data,p.candidate,p.live.bytes)) return false;
       bytes+=2*p.live.bytes;
       views.push_back(p.live);
     }
     if (!disjoint(views)) return false;
     std::vector<Page> staged;
-    try {
       staged.reserve(inputs.size());
       for (const auto &p:inputs) {
         const auto n=p.live.bytes;
@@ -123,10 +136,10 @@ class MultiChannelRecoveryStage {
                           {p.live.data,p.live.data+n},
                           {p.candidate,p.candidate+n}});
       }
-    }
-    catch (...) { return false; }
     pages_=std::move(staged); scope_=scope; payload_=bytes; ready_=true;
     return true;
+    }
+    catch (...) { return false; }
   }
 
   /* No storage allocation, lookups or callbacks after first write.
@@ -141,7 +154,10 @@ class MultiChannelRecoveryStage {
     ready_=false;
     if (!(scope==scope_) || live.size()!=pages_.size()) return MultiRecoveryResult::Refused;
     std::sort(live.begin(),live.end(),[](const auto &a,const auto &b){return a.key<b.key;});
-    if (!disjoint(live)) return MultiRecoveryResult::Refused;
+    try {
+      if (!disjoint(live)) return MultiRecoveryResult::Refused;
+    }
+    catch (...) { return MultiRecoveryResult::Refused; }
     for (size_t i=0;i<live.size();++i) {
       const auto &v=live[i]; const auto &p=pages_[i];
       if (!(v.key==p.key) || v.generation!=p.generation || v.bytes!=p.original.size() ||

@@ -89,7 +89,11 @@ int main() {
     check(updated.page(fs_key)==snapshot.page(fs_key));
     check(page_to_categorical(*updated.page(vis_key),vis.domain,back) && back.exact(vis));
     auto wrong=v; wrong.samples=4;
-    check(!page_to_categorical(wrong,vis.domain,back));
+    check(!page_to_categorical(wrong,vis.domain,back) && back.exact(vis));
+    wrong=v; wrong.level=0;
+    check(!page_to_categorical(wrong,vis.domain,back) && back.exact(vis));
+    PageImage absent_face{PageEncoding::Absent,9,2,0,{}};
+    check(!page_to_categorical(absent_face,RecoveryDomain::FaceSet,back) && back.exact(vis));
     fs.storage_version=1;
     check(!categorical_to_page(fs,f));
     check(shared.restore(updated,snapshot)==PagePublishResult::Published);

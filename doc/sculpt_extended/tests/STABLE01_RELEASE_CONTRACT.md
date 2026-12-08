@@ -636,3 +636,14 @@ Record aggregate full/region probe and full trial counts for seam groups;
 these exclude baseline and other A/B lanes, not a total timing metric.
 Emit explicit combined outcomes even when interior scope or rebuild fails.
 No runtime default or native master publication change.
+
+### AUDIT-RC1-B recovery and storage refusal paths
+The detached recovery stage accepted the same candidate/reference address
+as byte evidence. Reject overlapping candidate, independent and original
+ranges for each page, and saturated generations. Catch allocations in the
+pre-write disjointness and staging checks; argument construction remains
+caller-owned. Categorical/page adapters check lattice shape and payload
+cap before copying; allocation refusal leaves the output unchanged.
+Add alias, invalid generation, shape and representation regression tests.
+These are scratch primitives: no native DNA migration, no live multichannel
+recovery authority, and non-overlap alone is not independent proof.

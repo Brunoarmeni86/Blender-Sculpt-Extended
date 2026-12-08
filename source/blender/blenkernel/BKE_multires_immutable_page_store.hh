@@ -54,7 +54,8 @@ struct PageImage {
  * versions and non-lattice page shapes are refused. No native allocator. */
 inline bool categorical_to_page(const CategoricalRecoveryImage &image,PageImage &out)
 {
-  if (!image.valid()) return false;
+  if (!image.valid() || image.bytes.size()>size_t(64)*1024*1024) return false;
+  try {
   PageImage next;
   next.encoding=image.encoding==RecoveryEncoding::Implicit?PageEncoding::Absent:
       image.encoding==RecoveryEncoding::Uniform?PageEncoding::Uniform:PageEncoding::Dense;
@@ -65,12 +66,18 @@ inline bool categorical_to_page(const CategoricalRecoveryImage &image,PageImage 
   if (!next.valid(image.domain)) return false;
   out=std::move(next);
   return true;
+  }
+  catch(const std::bad_alloc &) { return false; }
 }
 inline bool page_to_categorical(const PageImage &page,RecoveryDomain domain,
                                 CategoricalRecoveryImage &out)
 {
-  if (!page.valid(domain) ||
+  if (!page.valid(domain) || page.level<1 ||
       (domain!=RecoveryDomain::FaceSet && domain!=RecoveryDomain::Visibility)) return false;
+  const uint64_t side=(uint64_t(1)<<(page.level-1))+1;
+  if (page.samples!=side*side ||
+      (domain==RecoveryDomain::FaceSet && page.encoding==PageEncoding::Absent)) return false;
+  try {
   CategoricalRecoveryImage image;
   image.domain=domain;
   image.encoding=page.encoding==PageEncoding::Absent?RecoveryEncoding::Implicit:
@@ -82,6 +89,8 @@ inline bool page_to_categorical(const PageImage &page,RecoveryDomain domain,
   if (!image.valid() || image.sites()!=page.samples) return false;
   out=std::move(image);
   return true;
+  }
+  catch(const std::bad_alloc &) { return false; }
 }
 
 struct ImmutablePageEdit {

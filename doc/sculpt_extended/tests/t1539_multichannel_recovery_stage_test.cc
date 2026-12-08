@@ -43,7 +43,7 @@ int main() {
     check(fault?f.unchanged():f.live==f.candidate);
     check(s.commit(f.scope,v)==MultiRecoveryResult::Refused);
   }
-  for(int fault=0;fault<8;++fault) {
+  for(int fault=0;fault<12;++fault) {
     Fixture f; MultiChannelRecoveryStage s;
     if(fault==0) f.keys.pop_back();
     if(fault==1) f.keys[1]=f.keys[0];
@@ -52,6 +52,10 @@ int main() {
     if(fault==4) f.inputs[0].live.generation=0;
     if(fault==6) --f.inputs[0].candidate_bytes;
     if(fault==7) --f.inputs[0].independent_bytes;
+    if(fault==8) f.inputs[0].independent=f.inputs[0].candidate;
+    if(fault==9) f.inputs[0].independent=f.inputs[0].live.data;
+    if(fault==10) f.inputs[0].candidate=f.inputs[0].live.data;
+    if(fault==11) f.inputs[0].live.generation=std::numeric_limits<uint64_t>::max();
     check(!s.prepare(f.scope,f.keys,f.inputs,fault==5?111:128));
     check(f.unchanged());
   }
