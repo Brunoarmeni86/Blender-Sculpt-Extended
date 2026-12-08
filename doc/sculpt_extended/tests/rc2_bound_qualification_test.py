@@ -16,6 +16,24 @@ def lane(kind="CURRENT", **changes):
         "joint_exchange": "1",
         "joint_abort": "1",
         "joint_low": "3",
+        "joint_axis": "2",
+        "joint_high_axis": "6",
+        "payload": "4",
+        "tangent": "2",
+        "tangent_low_writers": "3",
+        "axis_rejected": "3",
+        "carry_private": "2",
+        "geometry_abort": "1",
+        "geometry_exchange": "1",
+        "geometry_restore": "1",
+        "geometry_changed": "12",
+        "geometry_mismatch": "0",
+        "undo_clone_states": "1",
+        "undo_clone_pages": "8",
+        "undo_clone_mismatch": "0",
+        "multi_oracle_samples": "0" if historical else "100",
+        "multi_oracle_overlap": "0" if historical else "3",
+        "multi_oracle_mismatch": "0",
     }
     row.update(changes)
     return row
@@ -29,7 +47,8 @@ class QualificationTest(unittest.TestCase):
 
     def test_research_failures_are_not_qualification(self):
         for status in ("NOT_RUN", "REFUSED_BINDING", "MISMATCH",
-                       "REFUSED_MULTI", "MULTI_MISMATCH"):
+                       "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY",
+                       "REFUSED_UNDO_CLONE"):
             with self.subTest(status=status):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(bound_result=status)]])["result"], "FAIL")
@@ -43,6 +62,28 @@ class QualificationTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(**change)]])["result"], "FAIL")
+
+    def test_geometry_oracle_and_clone_evidence(self):
+        for change in ({"geometry_abort": "0"}, {"geometry_restore": "0"},
+                       {"geometry_mismatch": "1"}, {"geometry_changed": "0"},
+                       {"undo_clone_states": "0"}, {"undo_clone_pages": "0"},
+                       {"undo_clone_mismatch": "1"}, {"multi_oracle_samples": "0"},
+                       {"multi_oracle_overlap": "0"}, {"multi_oracle_overlap": "101"},
+                       {"multi_oracle_mismatch": "1"}, {"axis_rejected": "2"},
+                       {"carry_private": "1"}, {"joint_axis": "1"},
+                       {"joint_high_axis": "5"}, {"joint_low": "2"}):
+            with self.subTest(change=change):
+                self.assertEqual(qualify_bound_residuals(
+                    [[lane(**change)]])["result"], "FAIL")
+
+    def test_missing_counter(self):
+        row = lane()
+        del row["undo_clone_pages"]
+        self.assertEqual(qualify_bound_residuals([[row]])["result"], "FAIL")
+
+    def test_historical_oracle_must_not_be_invented(self):
+        self.assertEqual(qualify_bound_residuals(
+            [[lane(), lane("HISTORICAL", multi_oracle_samples="100")]])["result"], "FAIL")
 
     def test_historical_only_cannot_qualify(self):
         self.assertEqual(qualify_bound_residuals([[lane("HISTORICAL")]])["result"], "FAIL")

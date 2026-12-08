@@ -604,6 +604,28 @@ def qualify_bound_residuals(groups):
             else:
                 reasons.append("unknown lane")
                 continue
+            # Do not qualify incomplete or stale summary records even if
+            # this helper is called independently of the full trace parser.
+            try:
+                required = {
+                    "axis_rejected": 3, "carry_private": 2,
+                    "geometry_abort": 1, "geometry_exchange": 1, "geometry_restore": 1,
+                    "geometry_mismatch": 0, "undo_clone_states": 1,
+                    "undo_clone_mismatch": 0, "multi_oracle_mismatch": 0,
+                }
+                valid = all(int(row[key]) == value for key, value in required.items())
+                valid &= int(row["geometry_changed"]) > 0 and int(row["undo_clone_pages"]) > 0
+                samples = int(row["multi_oracle_samples"])
+                overlap = int(row["multi_oracle_overlap"])
+                valid &= (0 < overlap <= samples <= 131072 if lane == "CURRENT"
+                          else samples == overlap == 0)
+                valid &= int(row["joint_axis"]) == int(row["tangent"]) > 0
+                valid &= int(row["joint_high_axis"]) == int(row["payload"]) + int(row["tangent"])
+                valid &= int(row["joint_low"]) == int(row["tangent_low_writers"]) > 0
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                reasons.append(f"{lane}: incomplete Q07F evidence")
             if (row["result"] != "MATCH_PRIVATE"
                     or row["tangent_low_result"] != "MATCH_PRIVATE"
                     or row["tangent_controls_result"] != expected_controls
