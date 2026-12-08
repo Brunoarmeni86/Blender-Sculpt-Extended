@@ -4348,6 +4348,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
            * Each failed trial restores its pages before the next group. */
           const size_t census_impact = affected.size();
           std::vector<std::vector<Slot>> attempted_groups;
+          std::unordered_set<Slot> probed_writers;
+          std::vector<std::unordered_set<Slot>> responding_writers(
+              combined_seam ? seam_targets.size() : 0);
           size_t first_group_count=0,accepted_groups=0;
           std::unordered_set<Slot> first_group_impact;
           uint64_t full_probes_total=0,regional_probes_total=0,full_trials_total=0;
@@ -4358,6 +4361,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(regional_probes_total),
                         static_cast<unsigned long long>(full_trials_total));
           });
+          std::unordered_map<int, int> private_indices;
+          bool distinct_grids = true;
+          for (const int dirty_i : grids.index_range()) {
+            distinct_grids &= private_indices.emplace(grids[dirty_i], dirty_i).second;
+          }
+          const auto admitted = [&](Slot slot) -> bool {
+            if (slot >= uint64_t(n)) return false;
+            const int g = int(slot / area), i = int(slot % area);
+            const auto it = private_indices.find(g);
+            if (it == private_indices.end()) return false;
+            const int dirty_i = it->second;
+            const bool owned = pages[dirty_i] && directory[g].disps == pages[dirty_i] &&
+                               directory[g].disps != layer.disps[g].disps;
+            const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+            const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+            return bke::multires_seam_solver::writable(owned, selected(g, i), hidden, mask);
+          };
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -4379,23 +4399,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             {
               return "SKIP_BUDGET";
             }
-            std::unordered_map<int,int> private_indices;
-            for (const int dirty_i : grids.index_range()) {
-              const int g = grids[dirty_i];
-              if (!private_indices.emplace(g,dirty_i).second) return "DUPLICATE_GRID";
-            }
-            const auto admitted = [&](Slot slot) -> bool {
-              if (slot >= uint64_t(n)) return false;
-              const int g = int(slot / area), i = int(slot % area);
-              const auto it = private_indices.find(g);
-              if (it == private_indices.end()) return false;
-              const int dirty_i = it->second;
-              const bool owned = pages[dirty_i] && directory[g].disps == pages[dirty_i] &&
-                                 directory[g].disps != layer.disps[g].disps;
-              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
-              const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
-              return solver::writable(owned,selected(g,i),hidden,mask);
-            };
+            if (!distinct_grids) return "DUPLICATE_GRID";
             struct Write {
               Slot slot;
               int dirty_i, sample;
@@ -5050,6 +5054,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 probe = rebuild();
                 if (!probe || probe->positions.size() != n) return "PROBE_FAILED";
               }
+              if (combined_seam && probe) {
+                probed_writers.insert(w.slot);
+                for (size_t j = 0; j < seam_targets.size(); ++j) {
+                  const int64_t slot = int64_t(seam_targets[j]);
+                  if (!finite_exact(candidate_view->positions[slot], probe->positions[slot])) {
+                    responding_writers[j].insert(w.slot);
+                  }
+                }
+              }
               if (analytic_ok) {
                 solver::ResponseError error;
                 for (size_t j=0;j<regional_ids.size();++j) {
@@ -5469,6 +5482,90 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           std::printf("[STABLE01_S02_SEAM_SOLVER] result=%s master_stores=0 authority=0\n",
                       trial_replay_count?"ACCEPTED_PRIVATE_ROLLBACK":seam_result);
           if (combined_seam) {
+            const auto report_writers = [&]() {
+              auto *subdiv = candidate_view->subdiv;
+              if (!subdiv || !distinct_grids || !scope_ok || boundary != seam_targets.size()) {
+                return;
+              }
+              const auto faces = mesh.faces();
+              const Span<int> offsets = bke::subdiv::face_ptex_offset_get(subdiv);
+              std::unordered_set<Slot> chosen;
+              for (const auto &group : attempted_groups) {
+                chosen.insert(group.begin(), group.end());
+              }
+              std::unordered_set<Slot> retained;
+              for (size_t j = 0; j < trial_replay_count; ++j) {
+                retained.insert(trial_replay[j].slot);
+              }
+              constexpr size_t max_raw_queries = 16384;
+              size_t raw_queries = 0;
+              const auto print_slots = [area](const char *name, const std::unordered_set<Slot> &ids) {
+                std::printf(" %s=", name);
+                if (ids.empty()) {
+                  std::printf("-");
+                  return;
+                }
+                std::vector<Slot> sorted(ids.begin(), ids.end());
+                std::sort(sorted.begin(), sorted.end());
+                for (size_t j = 0; j < sorted.size(); ++j) {
+                  std::printf("%s%d:%d", j ? "," : "", int(sorted[j] / area), int(sorted[j] % area));
+                }
+              };
+              for (size_t j = 0; j < seam_targets.size(); ++j) {
+                const Slot target_slot = seam_targets[j];
+                Plan dependency{uint64_t(n)};
+                bool complete = dependency.target(target_slot);
+                for (int stage = 5; complete && stage >= 0; --stage) {
+                  complete = dependency.reverse_stage_local(stage, lookup);
+                }
+                std::vector<Slot> inputs;
+                complete = complete && dependency.raw_members(inputs) &&
+                           inputs.size() <= max_raw_queries - raw_queries;
+                std::unordered_set<Slot> readable;
+                if (complete) {
+                  raw_queries += inputs.size();
+                  for (Slot input : inputs) {
+                    int ptex;
+                    float u, v;
+                    std::array<Slot, 4> reads;
+                    int count;
+                    if (!multires_perf06_raw_coordinates(ccg, faces, offsets, input, ptex, u, v) ||
+                        !bke::subdiv::displacement_raw_read_slots_rc2(
+                            *subdiv, directory.data(), ptex, u, v, reads, count))
+                    {
+                      complete = false;
+                      break;
+                    }
+                    readable.insert(reads.begin(), reads.begin() + count);
+                  }
+                }
+                std::unordered_set<Slot> writable, selected_writers, probed, retained_writers;
+                if (complete) {
+                  for (Slot writer : readable) {
+                    if (admitted(writer)) writable.insert(writer);
+                    if (chosen.count(writer)) selected_writers.insert(writer);
+                    if (probed_writers.count(writer)) probed.insert(writer);
+                    if (retained.count(writer)) retained_writers.insert(writer);
+                  }
+                }
+                else {
+                  readable.clear();
+                }
+                std::printf("[STABLE01_RC2_SEAM_WRITERS] grid=%d offset=%d status=%s seed=%d",
+                            int(target_slot / area),
+                            int(target_slot % area),
+                            complete ? "COMPLETE" : "INCONCLUSIVE",
+                            int(admitted(target_slot)));
+                print_slots("read", readable);
+                print_slots("writable", writable);
+                print_slots("selected", selected_writers);
+                print_slots("probed", probed);
+                print_slots("responded", responding_writers[j]);
+                print_slots("retained", retained_writers);
+                std::printf(" authority=0\n");
+              }
+            };
+            report_writers();
             const char *result = union_trial(true);
             if (std::strcmp(result, "REPORTED") != 0) {
               std::printf("[STABLE01_RC2_SEAM_SHADOW] result=%s reason=%s boundary_before=%llu "

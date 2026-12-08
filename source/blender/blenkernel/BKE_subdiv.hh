@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include "BLI_array.hh"
@@ -383,6 +384,14 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
 /* RC2-C1: structural address census of the native direct, exact-level
  * displacement reader, including its ordered same-face neighbor reads.
  * No value reads, no texture/nonquad certification, no lifetime lease. */
+bool displacement_raw_read_slots_rc2(const Subdiv &subdiv,
+                                     const MDisps *active_directory,
+                                     int ptex_face_index,
+                                     float u,
+                                     float v,
+                                     std::array<uint64_t, 4> &slots,
+                                     int &count);
+
 bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
                                        const MDisps *active_directory,
                                        int ptex_face_index,

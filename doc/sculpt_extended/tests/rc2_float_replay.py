@@ -159,6 +159,48 @@ def audit_seam_stages(path, seam):
     return groups
 
 
+def audit_seam_writers(path, seam, stages):
+    tag = "[STABLE01_RC2_SEAM_WRITERS] "
+    end_tag = "[STABLE01_RC2_SEAM_SHADOW] "
+    slot = re.compile(r"[0-9]+:[0-9]+")
+    groups, pending = [], []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(tag):
+            pending.append(dict(pair.split("=", 1) for pair in line[len(tag):].split()))
+        elif line.startswith(end_tag):
+            groups.append(pending)
+            pending = []
+    if pending or len(groups) != len(seam):
+        raise ValueError("Unpaired seam writer map")
+    for group, summary, samples in zip(groups, seam, stages, strict=True):
+        keys = {(row["grid"], row["offset"]) for row in group}
+        if (len(group) != int(summary["boundary_before"]) or len(keys) != len(group)
+                or (samples and keys != {(row["grid"], row["offset"]) for row in samples})):
+            raise ValueError("Incomplete, duplicated or mismatched seam writer coverage")
+        stage_by_slot = {(row["grid"], row["offset"]): row for row in samples}
+        for row in group:
+            if row["authority"] != "0" or row["seed"] not in {"0", "1"}:
+                raise ValueError("Invalid seam writer record")
+            for name in ("read", "writable", "selected", "probed", "responded", "retained"):
+                ids = [] if row[name] == "-" else row[name].split(",")
+                if len(set(ids)) != len(ids) or any(not slot.fullmatch(value) for value in ids):
+                    raise ValueError(f"Invalid writer addresses in {name}")
+                row[name] = ids
+            if row["status"] not in {"COMPLETE", "INCONCLUSIVE"}:
+                raise ValueError("Invalid seam writer status")
+            if row["status"] == "COMPLETE":
+                names = ("read", "writable", "selected", "probed", "responded", "retained")
+                read, writable, selected, probed, responded, retained = (set(row[name]) for name in names)
+                if not probed <= selected <= writable <= read or not retained <= selected:
+                    raise ValueError("Inconsistent seam writer coverage")
+                row["probe_outside_map"] = sorted(responded - probed)
+            sample = stage_by_slot.get((row["grid"], row["offset"]))
+            if sample:
+                row["trial_final_exact"] = sample["trial_final_exact"]
+                row["first_trial_effect"] = sample["first_trial_effect"]
+    return groups
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -238,7 +280,9 @@ def main():
                         for row in seam
                     ):
                         raise ValueError("Combined seam shadow missing or inconclusive")
-                    entry["axis_payload_seam_stages"] = audit_seam_stages(stdout, seam)
+                    stages = audit_seam_stages(stdout, seam)
+                    entry["axis_payload_seam_stages"] = stages
+                    entry["axis_payload_seam_writers"] = audit_seam_writers(stdout, seam, stages)
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):

@@ -7,7 +7,6 @@
  */
 
 #include <algorithm>
-#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -566,18 +565,18 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
   return true;
 }
 
-bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
-                                       const MDisps *active_directory,
-                                       const int ptex_face_index,
-                                       const float u,
-                                       const float v,
-                                       const Span<uint64_t> writers,
-                                       uint32_t &writer_mask)
+bool displacement_raw_read_slots_rc2(const Subdiv &subdiv,
+                                     const MDisps *active_directory,
+                                     const int ptex_face_index,
+                                     const float u,
+                                     const float v,
+                                     std::array<uint64_t, 4> &slots,
+                                     int &count)
 {
-  writer_mask=0;
+  count = 0;
   const Displacement *binding=subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement!=eval_displacement ||
-      !binding->user_data || !active_directory || writers.is_empty() || writers.size()>4 ||
+      !binding->user_data || !active_directory ||
       !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1) return false;
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (!data.is_initialized || data.subdiv!=&subdiv || data.texture.active ||
@@ -593,9 +592,6 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
   if (!active || active->grids_num!=data.mesh->corners_num ||
       active->level!=data.top_level) return false;
   const int side=data.grid_size, area=side*side;
-  for (uint64_t w : writers) {
-    if (w>=uint64_t(active->grids_num)*area) return false;
-  }
   const auto &pc=data.ptex_face_corner[ptex_face_index];
   if (!data.faces.index_range().contains(pc.face_index)) return false;
   const IndexRange face=data.faces[pc.face_index];
@@ -623,10 +619,8 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
     const MDisps &layer=active_directory[g];
     if (!layer.disps) return true;
     if (layer.level!=grid.level || layer.totdisp!=grid.totdisp) return false;
-    const uint64_t address=uint64_t(g)*area+sample;
-    for (int i=0;i<writers.size();++i) {
-      if (writers[i]==address) writer_mask |= uint32_t(1)<<i;
-    }
+    if (count >= int(slots.size())) return false;
+    slots[count++] = uint64_t(g) * area + sample;
     return true;
   };
   int index;
@@ -644,6 +638,36 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
   }
   else if (y==0) {
     if (!other(1,0,gu)) return false;
+  }
+  return true;
+}
+
+bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
+                                       const MDisps *active_directory,
+                                       const int ptex_face_index,
+                                       const float u,
+                                       const float v,
+                                       const Span<uint64_t> writers,
+                                       uint32_t &writer_mask)
+{
+  writer_mask = 0;
+  std::array<uint64_t, 4> slots{};
+  int count;
+  if (writers.is_empty() || writers.size() > 4 ||
+      !displacement_raw_read_slots_rc2(subdiv, active_directory, ptex_face_index, u, v, slots, count))
+  {
+    return false;
+  }
+  const auto &data = *static_cast<const MultiresDisplacementData *>(
+      subdiv.displacement_evaluator->user_data);
+  const uint64_t extent = uint64_t(data.mesh->corners_num) * data.grid_size * data.grid_size;
+  for (int i : writers.index_range()) {
+    if (writers[i] >= extent) return false;
+  }
+  for (int i : writers.index_range()) {
+    if (std::find(slots.begin(), slots.begin() + count, writers[i]) != slots.begin() + count) {
+      writer_mask |= uint32_t(1) << i;
+    }
   }
   return true;
 }
