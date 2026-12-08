@@ -245,6 +245,126 @@ def audit_mapped_groups(path, seam):
     return records
 
 
+def audit_raw_position_and_carry(path, seam):
+    """Validate opt-in private witness records, not carry-forward authority."""
+    raw, journal = [], []
+    raw_pending, journal_pending, payloads = None, None, []
+    triplet = re.compile(r"[0-9a-f]{8}(,[0-9a-f]{8}){2}|-")
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        tag, _, tail = line.partition("] ")
+        if tag not in {"[STABLE01_RC2_RAW_POSITION_SHADOW",
+                       "[STABLE01_RC2_CARRY_PAYLOAD", "[STABLE01_RC2_CARRY_PAYLOAD_SUMMARY",
+                       "[STABLE01_RC2_SEAM_SHADOW"}:
+            continue
+        fields = dict(pair.split("=", 1) for pair in tail.split())
+        if tag == "[STABLE01_RC2_RAW_POSITION_SHADOW":
+            if raw_pending is not None:
+                raise ValueError("Duplicate raw position witness")
+            raw_pending = fields
+        elif tag == "[STABLE01_RC2_CARRY_PAYLOAD":
+            if journal_pending is not None:
+                raise ValueError("Payload after journal summary")
+            payloads.append(fields)
+        elif tag == "[STABLE01_RC2_CARRY_PAYLOAD_SUMMARY":
+            if journal_pending is not None:
+                raise ValueError("Duplicate carry summary")
+            journal_pending = fields
+        else:
+            raw.append(raw_pending)
+            journal.append((journal_pending, payloads))
+            raw_pending, journal_pending, payloads = None, None, []
+    if raw_pending is not None or journal_pending is not None or payloads or len(raw) != len(seam):
+        raise ValueError("Unpaired raw/carry witness")
+    # Historical traces predate these optional diagnostics.
+    if all(row is None for row in raw) and all(summary is None and not rows for summary, rows in journal):
+        return [], []
+    output = []
+    for r, (summary, rows), parent in zip(raw, journal, seam, strict=True):
+        if "writes" not in parent:
+            if r is not None or summary is not None or rows:
+                raise ValueError("Unexpected raw/carry witness without seam trial")
+            output.append({"summary": None, "rows": []})
+            continue
+        if r is None or summary is None:
+            raise ValueError("Missing raw/carry witness")
+        if any(x.get("authority") != "0" or x.get("master_stores") != "0"
+               for x in (r, summary)):
+            raise ValueError("Unexpected raw/carry publication authority")
+        keys = ("boundary_before", "boundary_after", "eligible", "exact", "keys",
+                "blocked", "unstable", "unreachable", "interior_after", "outside_changed",
+                "protected_changed", "unchanged_changed")
+        counts = {k: int(r[k]) for k in keys}
+        if (min(counts.values()) < 0 or r["boundary_before"] != parent["boundary_after"]
+                or not counts["exact"] <= counts["eligible"] <= counts["boundary_before"]
+                or counts["keys"] > counts["eligible"]):
+            raise ValueError("Inconsistent raw witness counts")
+        if r["result"] not in {"INCONCLUSIVE", "REFUSED_ALIAS_CONFLICT", "NO_ADMITTED",
+                                "REBUILD_FAILED", "REJECTED", "IMPROVED_PRIVATE", "EXACT_PRIVATE"}:
+            raise ValueError("Invalid raw witness status")
+        if r["result"] != "INCONCLUSIVE" and sum(counts[k] for k in (
+                "eligible", "blocked", "unstable", "unreachable")) != counts["boundary_before"]:
+            raise ValueError("Incomplete raw position coverage")
+        if r["result"] in {"IMPROVED_PRIVATE", "EXACT_PRIVATE"}:
+            if (counts["exact"] != counts["eligible"] or counts["exact"] == 0
+                    or counts["exact"] + counts["boundary_after"] != counts["boundary_before"]
+                    or any(counts[k] for k in ("interior_after", "outside_changed",
+                                               "protected_changed", "unchanged_changed"))
+                    or (r["result"] == "EXACT_PRIVATE") != (counts["boundary_after"] == 0)):
+                raise ValueError("Raw witness acceptance violates full surface gate")
+        if summary["result"] not in {"CAPTURED", "INCONCLUSIVE"} or int(summary["rows"]) != len(rows):
+            raise ValueError("Inconsistent carry summary")
+        if (summary["result"] == "CAPTURED" and not rows) or len(rows) > 512:
+            raise ValueError("Empty or over-budget carry witness")
+        if summary["result"] == "INCONCLUSIVE" and rows:
+            raise ValueError("Partial carry journal")
+        seen = set()
+        for row in rows:
+            key = (int(row["grid"]), int(row["offset"]))
+            side, grids = int(row["side"]), int(row["grids"])
+            if (key in seen or side < 3 or not 0 <= key[0] < grids or not 0 <= key[1] < side*side
+                    or row["authority"] != "0" or row["admitted"] not in {"0", "1"}
+                    or row["retained"] not in {"0", "1"}
+                    or not re.fullmatch(r"[0-9a-f]{8}", row["strength"])
+                    or any(not triplet.fullmatch(row[k]) for k in ("master", "stage", "proposal"))
+                    or (row["retained"] == "1" and (row["admitted"] != "1"
+                        or "-" in (row["stage"], row["proposal"])))
+                    or (row["retained"] == "0" and row["stage"] != row["proposal"])):
+                raise ValueError("Invalid carry payload row")
+            seen.add(key)
+        output.append({"summary": summary, "rows": rows})
+    return raw, output
+
+
+def compare_carry_payloads(journal):
+    """Compare adjacent captures only; matching bits do not grant write authority."""
+    transitions = []
+    identity = ("layer", "strength", "level", "side", "grids", "corner_id")
+    for prior, current in zip(journal, journal[1:]):
+        observed = {(row["grid"], row["offset"]): row for row in current["rows"]}
+        matches = []
+        for before in prior["rows"]:
+            if before["retained"] != "1" or before["stage"] == before["proposal"]:
+                continue
+            key = (before["grid"], before["offset"])
+            after = observed.get(key)
+            if after is None:
+                state = "NOT_OBSERVED"
+            elif any(before[k] != after[k] for k in identity):
+                state = "IDENTITY_DIFFERS"
+            elif after["master"] == before["stage"]:
+                state = "MASTER_MATCHES_UNCORRECTED_STAGE"
+            elif after["master"] == before["proposal"]:
+                state = "MASTER_MATCHES_PROPOSAL"
+            else:
+                state = "MASTER_DIFFERS"
+            matches.append({"grid": key[0], "offset": key[1], "state": state,
+                            "corner_id": before["corner_id"],
+                            "next_admitted": after["admitted"] if after else None,
+                            "authority": 0})
+        transitions.append(matches)
+    return transitions
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -328,6 +448,12 @@ def main():
                     entry["axis_payload_seam_stages"] = stages
                     entry["axis_payload_seam_writers"] = audit_seam_writers(stdout, seam, stages)
                     entry["axis_payload_seam_group_search"] = audit_mapped_groups(stdout, seam)
+                    raw, journal = audit_raw_position_and_carry(stdout, seam)
+                    if not raw or not journal:
+                        raise ValueError("Q04/Q05 witness missing in this native build")
+                    entry["raw_position_shadow"] = raw
+                    entry["carry_payload_journal"] = journal
+                    entry["carry_payload_transitions"] = compare_carry_payloads(journal)
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):

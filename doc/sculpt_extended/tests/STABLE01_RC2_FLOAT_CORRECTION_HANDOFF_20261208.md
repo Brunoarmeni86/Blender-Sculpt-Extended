@@ -176,3 +176,20 @@ Q02/Q03 adds a separate bounded proposal generator after the existing quantized 
 Standalone C++17 generator test passed with GCC using -Wall -Wextra -Werror -pedantic -O2: 564, 2004, 4232 distinct proposals for 6, 9, 12 columns, budget and finite-value checks, four-writer and radius-8 witnesses. Compile the committed test with the blenkernel include directory and assertions enabled. Blender integration and MSVC/native testing remain pending. Run the existing Run-RC2-Float-Trace.ps1 -NativeSeamShadow on this revision and compare boundary_after, extended counters, protection and trace parity against this native report.
 
 Q04 remains a separate transactional carry-forward experiment: validate identity, exact layout, layer/strength and original payload provenance, cumulative full witness and rollback before any publication. Do not copy private corrections blindly into the live master. Q05 compensated boundary fallback remains experimental until residual reachability and alias ownership are established. Neither Q04 nor Q05 is implemented by this checkpoint.
+
+
+## Q02/Q03 native result, Q04A journal and Q05A raw-position witness
+
+The workstation archive RC2_FLOAT_20261208_182628_331.rar reproduces 8/12/6 ordinary and 4/4/8 protected boundary residuals over three commits. The extended search executed 29,356 additional local replays with zero extended hits. All six native stage comparisons match, with zero interior, protected, unchanged and outside changes. Both fixture exits are zero.
+
+- Archive SHA256: 3870f561144c315fc71ec8438c2b6a284446a6d8c8c60e5cc6f04c372cf37f8c
+- Report SHA256: dfd1acb5b9b78bc65822d3d483af75bd6d40e90112a36b192a831b787bf059ef
+- Blender SHA256: cc40588fa0f76fe7645e5f588ce56e9a86a078878d8623bf2c6c6d3da9b11d0b
+
+An offline replay of the actual 42 remaining raw position triplets verified that float32(target - raw), added to raw on nonzero axes, reaches the target bitwise in every case. All residuals are stable across the recorded stitch stages. Thirty-eight output slots have complete, fully writable mapped readers and pass seed eligibility; the four remaining observations are the two protected aliases in commits 2 and 3. This is not a tangent-space reachability proof.
+
+Q05A now exercises that fixed-state post-sum compensation on a fresh independent CCG descriptor. It keys corrections by exact ptex/u/v, deduplicates aliases with identical expected bits and delta, refuses conflicting keys, requires all mapped readers to be admissible, checks the raw reference bits before adding the delta, and checks the entire independently rebuilt surface against the retained union. It retains no descriptor or state. The original seam report is unchanged. The additional raw_position_shadow reports actual eligibility, exactness and all protection/outside counters. This is an upper-bound diagnostic, not a production proposal: the strength and lifecycle semantics of a persistent residual representation have not been established. A post-sum correction is deliberately distinct from the existing Z tangent shadow.
+
+Q04A records master, pre-trial staged and proposed payload triplets for the mapped readers, including the currently non-writable aliases. The parser compares adjacent captures by grid/sample, corner ID, layer ordinal, strength and layout. The journal and transitions are observational only; a matching ordinal and payload is not a durable identity or permission to write. The two aliases 576:63 and 579:7 must be checked in both transitions. Actual private carry-forward and publication are deferred until the journal establishes the baseline and a lifetime/identity contract is implemented.
+
+Run the existing -NativeSeamShadow launcher with this revision. Native MSVC compilation and full validation of Q04A/Q05A are pending. The 42-sample offline proof used the extracted report, not this new C++ path.

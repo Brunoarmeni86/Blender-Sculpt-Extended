@@ -2661,7 +2661,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const MultiresModifierData &mmd,
     const SubdivCCG &ccg,
     const MultiresSculptLayer *axis_layer = nullptr,
-    Span<bke::subdiv::MultiresAxisCorrection> axis_shadow = {});
+    Span<bke::subdiv::MultiresAxisCorrection> axis_shadow = {},
+    Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow = {});
 
 /* Independent full stage enumeration shared by PERF06 and RC2B.
  * This intentionally does not use the local reverse-index lookup. It is
@@ -5639,6 +5640,217 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const bool safe = improved && !rejected && !after_boundary.nonfinite &&
                                 !after_interior.nonfinite && !after_interior.bit_changed &&
                                 !protected_changed && !unchanged_changed && !outside_changed;
+              /* Q05A: isolate the last float32 addition from the tangent payload
+               * representation. This is a fixed-state raw-position witness,
+               * not a proposed persistent layer format or a strength model.
+               * Every admitted slot and every other output are checked by a
+               * fresh full CCG. No target is written directly into that CCG. */
+              using RawCorrection = bke::subdiv::MultiresRawPositionCorrection;
+              std::vector<RawCorrection> raw_corrections;
+              std::unordered_set<Slot> raw_allowed;
+              uint64_t blocked = 0, unstable = 0, unreachable = 0;
+              bool raw_conflict = false;
+              const bool raw_scope = safe && traced && union_view->subdiv &&
+                  n <= 131072 && full_sample_count <= 131072 &&
+                  bke::multires_reconstruction_audit::rebuild_payload_fits(
+                      uint64_t(n), uint64_t(full_sample_count), sizeof(float3), 16ULL * 1024 * 1024);
+              if (raw_scope) {
+                const Span<int> offsets = bke::subdiv::face_ptex_offset_get(union_view->subdiv);
+                for (size_t j = 0; j < seam_targets.size(); ++j) {
+                  const Slot slot = seam_targets[j];
+                  const float3 &target = ccg.positions[int64_t(slot)];
+                  const float3 &actual = union_view->positions[int64_t(slot)];
+                  if (finite_exact(target, actual)) continue;
+                  const auto &reads = read_sets[j];
+                  if (!admitted(slot) || !reads.complete || reads.slots.empty() ||
+                      !std::all_of(reads.slots.begin(), reads.slots.end(), admitted) ||
+                      finite_exact(old_positions[int64_t(slot)], target))
+                  {
+                    ++blocked;
+                    continue;
+                  }
+                  const auto &stages = trial_trace[j];
+                  const float3 expected(stages[0][0], stages[0][1], stages[0][2]);
+                  if (!finite_exact(actual, expected) ||
+                      !std::all_of(stages.begin(), stages.end(), [&](const Position &p) {
+                        return finite_exact(expected, p);
+                      }))
+                  {
+                    ++unstable;
+                    continue;
+                  }
+                  RawCorrection item{};
+                  if (!multires_perf06_raw_coordinates(
+                          ccg, mesh.faces(), offsets, slot, item.ptex, item.u, item.v))
+                  {
+                    ++unstable;
+                    continue;
+                  }
+                  item.expected = expected;
+                  item.delta = target - expected;
+                  float3 replay = expected;
+                  for (int axis = 0; axis < 3; ++axis) {
+                    if (item.delta[axis] != 0.0f) replay[axis] += item.delta[axis];
+                  }
+                  if (!finite_exact(target, replay)) {
+                    ++unreachable;
+                    continue;
+                  }
+                  const auto same_key = std::find_if(
+                      raw_corrections.begin(), raw_corrections.end(), [&](const auto &a) {
+                        return !a.key_less(item) && !item.key_less(a);
+                      });
+                  if (same_key != raw_corrections.end()) {
+                    if (!finite_exact(same_key->expected, item.expected) ||
+                        !finite_exact(same_key->delta, item.delta))
+                    {
+                      raw_conflict = true;
+                    }
+                  }
+                  else {
+                    raw_corrections.push_back(item);
+                  }
+                  raw_allowed.insert(slot);
+                }
+              }
+              uint64_t raw_exact = 0, raw_boundary_after = after_boundary.bit_changed;
+              uint64_t raw_interior = after_interior.bit_changed, raw_outside = 0;
+              uint64_t raw_protected = 0, raw_unchanged = 0;
+              const char *raw_result = !raw_scope ? "INCONCLUSIVE" :
+                  raw_conflict ? "REFUSED_ALIAS_CONFLICT" :
+                  raw_corrections.empty() ? "NO_ADMITTED" : "REBUILD_FAILED";
+              if (raw_scope && !raw_conflict && !raw_corrections.empty()) {
+                std::sort(raw_corrections.begin(), raw_corrections.end(),
+                          [](const auto &a, const auto &b) { return a.key_less(b); });
+                auto raw_view = multires_perf06_full_reference(
+                    mesh, candidate_mmd, ccg, axis_layer, axis_corrections.as_span(),
+                    Span<RawCorrection>(raw_corrections.data(), raw_corrections.size()));
+                if (raw_view && raw_view->positions.size() == n) {
+                  Metrics rb, ri;
+                  for (int64_t slot = 0; slot < n; ++slot) {
+                    const int g = int(slot / area), i = int(slot % area);
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                    const auto &target = ccg.positions[slot];
+                    const auto &next = raw_view->positions[slot];
+                    const bool allowed = raw_allowed.count(Slot(slot)) != 0;
+                    const bool exact = finite_exact(target, next);
+                    raw_exact += allowed && exact;
+                    raw_outside += !allowed && !finite_exact(union_view->positions[slot], next);
+                    raw_unchanged += finite_exact(old_positions[slot], target) &&
+                                     !finite_exact(old_positions[slot], next);
+                    raw_protected += (hidden || mask == 1.0f) &&
+                                     !finite_exact(old_positions[slot], next);
+                    const bool edge = i % side == 0 || i % side == side - 1 ||
+                                      i / side == 0 || i / side == side - 1;
+                    (edge ? rb : ri).add(target, next);
+                  }
+                  raw_boundary_after = rb.bit_changed;
+                  raw_interior = ri.bit_changed;
+                  const bool accepted = rb.comparable() && ri.comparable() &&
+                      raw_exact == raw_allowed.size() && !raw_interior && !raw_outside &&
+                      !raw_protected && !raw_unchanged &&
+                      raw_exact + raw_boundary_after == after_boundary.bit_changed;
+                  raw_result = !accepted ? "REJECTED" :
+                      raw_boundary_after ? "IMPROVED_PRIVATE" : "EXACT_PRIVATE";
+                }
+              }
+              std::printf("[STABLE01_RC2_RAW_POSITION_SHADOW] result=%s boundary_before=%llu "
+                          "boundary_after=%llu eligible=%llu exact=%llu keys=%llu blocked=%llu "
+                          "unstable=%llu unreachable=%llu interior_after=%llu outside_changed=%llu "
+                          "protected_changed=%llu unchanged_changed=%llu master_stores=0 authority=0\n",
+                          raw_result,
+                          static_cast<unsigned long long>(after_boundary.bit_changed),
+                          static_cast<unsigned long long>(raw_boundary_after),
+                          static_cast<unsigned long long>(raw_allowed.size()),
+                          static_cast<unsigned long long>(raw_exact),
+                          static_cast<unsigned long long>(raw_corrections.size()),
+                          static_cast<unsigned long long>(blocked),
+                          static_cast<unsigned long long>(unstable),
+                          static_cast<unsigned long long>(unreachable),
+                          static_cast<unsigned long long>(raw_interior),
+                          static_cast<unsigned long long>(raw_outside),
+                          static_cast<unsigned long long>(raw_protected),
+                          static_cast<unsigned long long>(raw_unchanged));
+
+              /* Q04A: capture actual master, uncorrected staged and private
+               * proposed bits for every mapped reader, including non-writable
+               * aliases. An ordinal/corner ID is evidence, not a durable lease.
+               * Do not replay or publish anything in this checkpoint. */
+              std::vector<Slot> journal_slots;
+              bool journal_ok = safe && traced && layer.disps;
+              for (const auto &reads : read_sets) {
+                journal_ok &= reads.complete && !reads.slots.empty();
+                journal_slots.insert(journal_slots.end(), reads.slots.begin(), reads.slots.end());
+              }
+              std::sort(journal_slots.begin(), journal_slots.end());
+              journal_slots.erase(std::unique(journal_slots.begin(), journal_slots.end()),
+                                  journal_slots.end());
+              journal_ok &= !journal_slots.empty() && journal_slots.size() <= 512;
+              const auto layout_ok = [&](const MDisps &grid) {
+                return !grid.disps || (grid.level == mmd.totlvl && grid.totdisp == area);
+              };
+              for (Slot slot : journal_slots) {
+                if (!journal_ok) break;
+                const int g = int(slot / area), i = int(slot % area);
+                if (slot >= uint64_t(n) || g >= layer.grids_num ||
+                    !layout_ok(layer.disps[g]) || !layout_ok(directory[g]))
+                {
+                  journal_ok = false;
+                  break;
+                }
+                const auto *w = std::find_if(trial_replay.begin(),
+                    trial_replay.begin() + trial_replay_count,
+                    [&](const SeamReplay &entry) { return entry.slot == slot; });
+                if (w != trial_replay.begin() + trial_replay_count &&
+                    (!directory[g].disps ||
+                     !finite_exact(float3(directory[g].disps[i]), w->proposed)))
+                {
+                  journal_ok = false;
+                  break;
+                }
+              }
+              if (journal_ok) {
+                const auto print_payload = [](const float *value) {
+                  if (!value) {
+                    std::printf("-");
+                    return;
+                  }
+                  std::array<uint32_t, 3> bits;
+                  std::memcpy(bits.data(), value, sizeof(bits));
+                  std::printf("%08x,%08x,%08x", unsigned(bits[0]), unsigned(bits[1]),
+                              unsigned(bits[2]));
+                };
+                uint32_t strength_bits;
+                std::memcpy(&strength_bits, &layer.strength, sizeof(strength_bits));
+                for (Slot slot : journal_slots) {
+                  const int g = int(slot / area), i = int(slot % area);
+                  const auto end = trial_replay.begin() + trial_replay_count;
+                  const auto *w = std::find_if(trial_replay.begin(), end,
+                      [&](const SeamReplay &entry) { return entry.slot == slot; });
+                  const bool retained = w != end;
+                  const int corner_id = mmd.sculpt_corner_ids &&
+                      mmd.sculpt_corner_ids_num == layer.grids_num ?
+                      mmd.sculpt_corner_ids[g] : -1;
+                  std::printf("[STABLE01_RC2_CARRY_PAYLOAD] grid=%d offset=%d corner_id=%d "
+                              "layer=%d strength=%08x level=%d side=%d grids=%d admitted=%d "
+                              "retained=%d master=",
+                              g, i, corner_id, int(axis_layer - stack.data()),
+                              unsigned(strength_bits), int(mmd.totlvl), side, layer.grids_num,
+                              int(admitted(slot)), int(retained));
+                  print_payload(layer.disps[g].disps ? layer.disps[g].disps[i] : nullptr);
+                  std::printf(" stage=");
+                  print_payload(retained ? &w->original.x :
+                                directory[g].disps ? directory[g].disps[i] : nullptr);
+                  std::printf(" proposal=");
+                  print_payload(directory[g].disps ? directory[g].disps[i] : nullptr);
+                  std::printf(" authority=0\n");
+                }
+              }
+              std::printf("[STABLE01_RC2_CARRY_PAYLOAD_SUMMARY] result=%s rows=%llu "
+                          "master_stores=0 authority=0\n",
+                          journal_ok ? "CAPTURED" : "INCONCLUSIVE",
+                          static_cast<unsigned long long>(journal_ok ? journal_slots.size() : 0));
               std::printf("[STABLE01_RC2_SEAM_SHADOW] result=%s boundary_before=%llu "
                           "boundary_after=%llu interior_after=%llu writes=%llu "
                           "improved=%llu rejected=%llu protected_changed=%llu "
@@ -6614,7 +6826,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const MultiresModifierData &mmd,
     const SubdivCCG &ccg,
     const MultiresSculptLayer *axis_layer,
-    const Span<bke::subdiv::MultiresAxisCorrection> axis_shadow)
+    const Span<bke::subdiv::MultiresAxisCorrection> axis_shadow,
+    const Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow)
 {
   using namespace bke::subdiv;
   const int side = ccg.grid_size;
@@ -6644,6 +6857,26 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
       !eval_begin_from_mesh(subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
   {
     return {};
+  }
+  if (!raw_shadow.is_empty()) {
+    if (!axis_layer || raw_shadow.size() > 128) return {};
+    const Span<int> offsets = face_ptex_offset_get(subdiv.get());
+    if (offsets.is_empty()) return {};
+    for (const int64_t i : raw_shadow.index_range()) {
+      const auto &item = raw_shadow[i];
+      if (item.ptex < 0 || item.ptex >= offsets.last() ||
+          !std::isfinite(item.u) || !std::isfinite(item.v) ||
+          item.u < 0.0f || item.u > 1.0f || item.v < 0.0f || item.v > 1.0f ||
+          (i && !raw_shadow[i - 1].key_less(item))) return {};
+      bool changed = false;
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(item.expected[axis]) || !std::isfinite(item.delta[axis])) return {};
+        changed |= item.delta[axis] != 0.0f;
+      }
+      if (!changed) return {};
+    }
+    subdiv->rc2_raw_position_shadow.reinitialize(raw_shadow.size());
+    std::copy(raw_shadow.begin(), raw_shadow.end(), subdiv->rc2_raw_position_shadow.begin());
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};

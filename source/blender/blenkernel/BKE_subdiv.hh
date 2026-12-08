@@ -196,6 +196,21 @@ struct LimitSampleCacheS08 {
   Array<LimitSampleS08> samples;
 };
 
+/* RC2 Q05A: exact-input raw position witness for a fresh detached descriptor.
+ * No payload, topology, layer strength, or publication authority. */
+struct MultiresRawPositionCorrection {
+  int ptex;
+  float u, v;
+  float3 expected, delta;
+
+  bool key_less(const MultiresRawPositionCorrection &other) const
+  {
+    if (ptex != other.ptex) return ptex < other.ptex;
+    if (u != other.u) return u < other.u;
+    return v < other.v;
+  }
+};
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -244,6 +259,9 @@ struct Subdiv {
   /* Transferred through the topology-only runtime entry; never consulted
    * by ordinary existing-CCG reevaluation or regional sculpt writers. */
   std::shared_ptr<const LimitSampleCacheS08> limit_samples_s08;
+
+  /* Empty in all ordinary descriptors. Set only by the independent RC2 full witness. */
+  Array<MultiresRawPositionCorrection> rc2_raw_position_shadow;
 };
 
 /* -------------------------------------------------------------------- */

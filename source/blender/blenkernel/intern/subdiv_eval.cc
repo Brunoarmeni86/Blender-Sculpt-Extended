@@ -6,6 +6,9 @@
  * \ingroup bke
  */
 
+#include <algorithm>
+#include <cstring>
+
 #include "BKE_attribute.hh"
 #include "BKE_subdiv_eval.hh"
 
@@ -405,6 +408,24 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
     eval_limit_point_and_derivatives(subdiv, ptex_face_index, u, v, r_P, dPdu, dPdv);
     eval_displacement(subdiv, ptex_face_index, u, v, dPdu, dPdv, D);
     r_P += D;
+    if (!subdiv->rc2_raw_position_shadow.is_empty()) {
+      const auto &entries = subdiv->rc2_raw_position_shadow;
+      const MultiresRawPositionCorrection key{ptex_face_index, u, v, {}, {}};
+      const auto *entry = std::lower_bound(entries.begin(), entries.end(), key,
+          [](const auto &a, const auto &b) { return a.key_less(b); });
+      if (entry != entries.end() && !key.key_less(*entry)) {
+        bool matches = true;
+        for (int axis = 0; axis < 3; ++axis) {
+          const float actual = r_P[axis], expected = entry->expected[axis];
+          matches &= std::memcmp(&actual, &expected, sizeof(float)) == 0;
+        }
+        if (matches) {
+          for (int axis = 0; axis < 3; ++axis) {
+            if (entry->delta[axis] != 0.0f) r_P[axis] += entry->delta[axis];
+          }
+        }
+      }
+    }
   }
   else {
     r_P = eval_limit_point(subdiv, ptex_face_index, u, v);
