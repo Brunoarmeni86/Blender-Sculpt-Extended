@@ -6,6 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 /* Bounded proposal generator for detached seam trials. Neither the matrix
  * nor the result grants publication authority. Hard output constraints
@@ -28,6 +31,54 @@ struct System {
   std::array<double, max_rows> residual{};
   Step limits{};
 };
+
+/* Conservative connected components of overlapping output footprints.
+ * A component is a scheduling/census hint, not independent writer authority.
+ * Fail closed on incomplete coverage or budget; no partial partition. */
+struct ComponentCensus {
+  bool complete=false;
+  std::size_t components=0,largest=0,unique_slots=0,visits=0;
+};
+template<typename Footprint>
+ComponentCensus overlap_components(std::size_t targets,std::size_t unique_budget,
+                                   std::size_t visit_budget,Footprint footprint)
+{
+  if (!targets || targets>128 || !unique_budget || !visit_budget) return {};
+  std::array<std::size_t,128> parent{},sizes{};
+  for (std::size_t i=0;i<targets;++i) parent[i]=i;
+  const auto root=[&](std::size_t i) {
+    while (parent[i]!=i) { parent[i]=parent[parent[i]]; i=parent[i]; }
+    return i;
+  };
+  std::unordered_map<uint64_t,std::size_t> owners;
+  std::vector<uint64_t> slots;
+  std::size_t visits=0;
+  for (std::size_t i=0;i<targets;++i) {
+    slots.clear();
+    if (!footprint(i,slots) || slots.empty() || slots.size()>visit_budget-visits) return {};
+    visits+=slots.size();
+    for (uint64_t slot : slots) {
+      auto it=owners.find(slot);
+      if (it==owners.end()) {
+        if (owners.size()>=unique_budget) return {};
+        owners.emplace(slot,i);
+      }
+      else {
+        const std::size_t a=root(i),b=root(it->second);
+        if (a!=b) parent[std::max(a,b)]=std::min(a,b);
+      }
+    }
+  }
+  for (std::size_t i=0;i<targets;++i) ++sizes[root(i)];
+  ComponentCensus result;
+  result.complete=true;
+  result.unique_slots=owners.size();
+  result.visits=visits;
+  for (std::size_t size : sizes) {
+    if (size) { ++result.components; result.largest=std::max(result.largest,size); }
+  }
+  return result;
+}
 
 /* Damped normal equations, scaled before accumulation. Rank-deficient
  * nonzero responses are regularized; a zero/nonfinite system is refused.
