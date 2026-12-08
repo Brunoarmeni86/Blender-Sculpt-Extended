@@ -4384,7 +4384,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 }
               }
             }
-            retained.reset();
+            const char *trial_prefilter_env =
+                BLI_getenv("BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01");
+            bool trial_prefilter_enabled = regional_enabled && perturbation_checked &&
+                trial_prefilter_env && std::strcmp(trial_prefilter_env,"1") == 0;
+            bool trial_prefilter_verified = false;
+            if (!trial_prefilter_enabled) retained.reset();
             solver::Constraints constraints;
             constraints.columns = system.columns;
             std::vector<Slot> fixed_ids;
@@ -4444,22 +4449,78 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               }
               if (!changed) break;
               any_representable=true;
-              ++full_trials_total;
-              auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
-              if (!trial || trial->positions.size()!=n) return "TRIAL_FAILED";
-              uint64_t improved=0,rejected=0;
-              for (int64_t slot=0;slot<n;++slot) {
+              /* Regional replay is a rejection-only prefilter, never a
+               * certificate of external invariance or publication authority.
+               * Every potentially accepted trial still uses the full oracle. */
+              const auto assess = [&](int64_t slot, const float3 &next,
+                                      uint64_t &improved,uint64_t &rejected) {
                 const bool allowed = affected.count(Slot(slot)) && admitted(Slot(slot));
                 const auto progress = residual_progress(ccg.positions[slot],
-                    candidate_view->positions[slot],trial->positions[slot],allowed);
+                    candidate_view->positions[slot],next,allowed);
                 improved += progress == ResidualProgress::Improved;
                 const int g=int(slot/area),i=int(slot%area);
                 const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
                 const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
                 const bool protected_ok=!(hidden || mask==1.0f) ||
                     (finite_exact(old_positions[slot],ccg.positions[slot]) &&
-                     finite_exact(old_positions[slot],trial->positions[slot]));
+                     finite_exact(old_positions[slot],next));
                 rejected += progress == ResidualProgress::Rejected || !protected_ok;
+              };
+              std::vector<Position> regional_trial;
+              bool trial_local = false;
+              uint64_t local_improved=0,local_rejected=0;
+              if (trial_prefilter_enabled) {
+                try {
+                  trial_local=regional_query(regional_trial);
+                }
+                catch (const std::bad_alloc &) {
+                  trial_local=false;
+                }
+                if (!trial_local || regional_trial.size()!=regional_ids.size()) {
+                  trial_local=false;
+                  trial_prefilter_enabled=false;
+                  retained.reset();
+                  std::printf("[STABLE01_S02_REGIONAL_TRIAL] result=FALLBACK authority=0 master_stores=0\n");
+                }
+              }
+              if (trial_local) {
+                for (size_t j=0;j<regional_ids.size();++j) {
+                  const auto &p=regional_trial[j];
+                  assess(int64_t(regional_ids[j]),float3(p[0],p[1],p[2]),
+                         local_improved,local_rejected);
+                }
+                if (trial_prefilter_verified && (local_rejected || !local_improved)) {
+                  std::printf("[STABLE01_S02_REGIONAL_TRIAL] result=REJECT_ONLY improved=%llu rejected=%llu authority=0 master_stores=0\n",
+                              static_cast<unsigned long long>(local_improved),
+                              static_cast<unsigned long long>(local_rejected));
+                  continue;
+                }
+              }
+              ++full_trials_total;
+              auto trial = multires_perf06_full_reference(mesh,candidate_mmd,ccg);
+              if (!trial || trial->positions.size()!=n) return "TRIAL_FAILED";
+              uint64_t improved=0,rejected=0;
+              for (int64_t slot=0;slot<n;++slot) {
+                assess(slot,trial->positions[slot],improved,rejected);
+              }
+              if (trial_local) {
+                bool exact=true;
+                for (size_t j=0;j<regional_ids.size();++j) {
+                  exact &= finite_exact(regional_trial[j],trial->positions[int64_t(regional_ids[j])]);
+                }
+                for (int64_t slot=0;slot<n;++slot) {
+                  if (!affected.count(Slot(slot)) &&
+                      !finite_exact(candidate_view->positions[slot],trial->positions[slot])) exact=false;
+                }
+                exact &= improved==local_improved && rejected==local_rejected;
+                std::printf("[STABLE01_S02_REGIONAL_TRIAL] result=%s authority=0 master_stores=0\n",
+                            exact?"FULL_MATCH":"FULL_MISMATCH");
+                if (!exact) {
+                  trial_prefilter_enabled=false;
+                  trial_prefilter_verified=false;
+                  retained.reset();
+                }
+                else trial_prefilter_verified=true;
               }
               std::printf("[STABLE01_S02_SEAM_TRIAL] writes=%llu targets=%llu probes=%llu "
                           "attempt=%d improved=%llu rejected=%llu model=%s master_stores=0 authority=0\n",
