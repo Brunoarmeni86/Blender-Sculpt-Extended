@@ -551,6 +551,86 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
   return true;
 }
 
+bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
+                                       const MDisps *active_directory,
+                                       const int ptex_face_index,
+                                       const float u,
+                                       const float v,
+                                       const Span<uint64_t> writers,
+                                       bool &reads_writer)
+{
+  reads_writer=false;
+  const Displacement *binding=subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement!=eval_displacement ||
+      !binding->user_data || !active_directory || writers.is_empty() || writers.size()>4 ||
+      !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1) return false;
+  const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (!data.is_initialized || data.subdiv!=&subdiv || data.texture.active ||
+      !data.mesh || !data.mdisps || !data.ptex_face_corner.index_range().contains(ptex_face_index) ||
+      data.grid_size<2 || data.grid_size>257) return false;
+  const MultiresSculptLayer *active=nullptr;
+  for (const MultiresSculptLayer *entry : data.sampled_layers) {
+    if (entry->disps==active_directory) {
+      if (active) return false;
+      active=entry;
+    }
+  }
+  if (!active || active->grids_num!=data.mesh->corners_num ||
+      active->level!=data.top_level) return false;
+  const int side=data.grid_size, area=side*side;
+  for (uint64_t w : writers) {
+    if (w>=uint64_t(active->grids_num)*area) return false;
+  }
+  const auto &pc=data.ptex_face_corner[ptex_face_index];
+  if (!data.faces.index_range().contains(pc.face_index)) return false;
+  const IndexRange face=data.faces[pc.face_index];
+  /* Certify only the native quad mapping, not the general nonquad path. */
+  if (face.size()!=4 || face.start()<0 || face.last()>=active->grids_num) return false;
+  const MDisps *current=nullptr;
+  float gu,gv;
+  const int corner=displacement_get_grid_and_coord(*binding,ptex_face_index,u,v,&current,gu,gv);
+  if (!current || corner<0 || corner>=4) return false;
+  /* Null base returns before the layer loop and disables averaging. */
+  if (!current->disps) return true;
+  const auto lattice=[&](float x,float y,int &index) {
+    if (!std::isfinite(x) || !std::isfinite(y) || x<0 || x>1 || y<0 || y>1) return false;
+    const int ix=int(roundf(x*(side-1))),iy=int(roundf(y*(side-1)));
+    if (ix<0 || ix>=side || iy<0 || iy>=side) return false;
+    index=iy*side+ix;
+    return true;
+  };
+  const auto observe=[&](const MDisps &grid,float x,float y) {
+    if (!grid.disps) return true;
+    const auto g=&grid-data.mdisps;
+    if (g<0 || g>=active->grids_num) return false;
+    int sample;
+    if (!lattice(x,y,sample) || grid.level!=data.top_level || grid.totdisp!=area) return false;
+    const MDisps &layer=active_directory[g];
+    if (!layer.disps) return true;
+    if (layer.level!=grid.level || layer.totdisp!=grid.totdisp) return false;
+    const uint64_t address=uint64_t(g)*area+sample;
+    for (uint64_t w : writers) reads_writer |= w==address;
+    return true;
+  };
+  int index;
+  if (!lattice(gu,gv,index) || !observe(*current,gu,gv)) return false;
+  const int x=index%side,y=index/side;
+  const auto other=[&](int delta,float a,float b) {
+    const MDisps *grid=displacement_get_other_grid(*binding,ptex_face_index,corner,delta);
+    return grid && observe(*grid,a,b);
+  };
+  if (x==0 && y==0) {
+    for (int delta=1;delta<4;++delta) if (!other(delta,0,0)) return false;
+  }
+  else if (x==0) {
+    if (!other(-1,gv,0)) return false;
+  }
+  else if (y==0) {
+    if (!other(1,0,gu)) return false;
+  }
+  return true;
+}
+
 static void free_displacement(Displacement *displacement)
 {
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(
