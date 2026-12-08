@@ -4578,6 +4578,30 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               ++accepted_groups;
               return "ACCEPTED_PRIVATE_ROLLBACK";
             };
+            const char *sparse_env=BLI_getenv("BLENDER_MULTIRES_LAYER_SPARSE_RC2C");
+            const bool sparse_requested=sparse_env && std::strcmp(sparse_env,"1")==0;
+            solver::SparseFactor sparse_factor;
+            const auto propose=[&](const solver::System &sys,const solver::Constraints &fixed,
+                                    solver::Step &step) {
+              if (sparse_requested) {
+                bool reused=false,ok=false;
+                try {
+                  ok=sparse_factor.solve_proposal(sys,fixed,step,reused);
+                }
+                catch (const std::bad_alloc &) {
+                  ok=false;
+                }
+                std::printf("[STABLE01_RC2C_SPARSE] result=%s rows=%llu columns=%llu "
+                            "nonzeros=%llu reused=%d authority=0 master_stores=0\n",
+                            ok?"PROPOSED":"FALLBACK",
+                            static_cast<unsigned long long>(sys.rows),
+                            static_cast<unsigned long long>(sys.columns),
+                            static_cast<unsigned long long>(sparse_factor.nonzeros()),
+                            int(reused));
+                if (ok) return true;
+              }
+              return solver::solve_constrained(sys,fixed,step);
+            };
             /* Optional analytic-first proposal: derive fixed-output rows
              * from the same raw analytic response, then try one rounded
              * step against the independent full oracle. No finite differences
@@ -4637,7 +4661,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     proposal.jacobian[t*3+a]=response[size_t(it-regional_ids.begin())][a];
                 }
                 solver::Step step{},rounded{};
-                if (!solver::solve_constrained(proposal,fixed,step)) return false;
+                if (!propose(proposal,fixed,step)) return false;
                 bool changed=false;
                 for (size_t col=0;col<system.columns;++col) {
                   const Write &w=writes[col/3];
@@ -4685,6 +4709,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 std::vector<Position> regional_acceptance;
                 bool regional_available=false, closure_exact=false;
                 bool raw_complete=false;
+                const auto observed_revisions=changes.channel_revisions;
+                const auto *observed_directory=directory.data();
+                const auto *observed_positions=ccg.positions.data();
                 uint64_t raw_scanned=0, raw_hits=0, raw_escapes=0;
                 if (certificate) {
                   try {
@@ -4759,6 +4786,28 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       }
                     }
                   }
+                  /* Local input witness only. The ChangeSet holds the
+                   * captured PBVH revisions, not a live reservation. Check
+                   * private pointer/layout and exact writer payload before
+                   * reporting; never issue a production receipt. */
+                  bool scope_matches=!observed_revisions.exhausted &&
+                      changes.channel_revisions.channel==observed_revisions.channel &&
+                      !changes.channel_revisions.exhausted &&
+                      observed_directory==directory.data() && observed_positions==ccg.positions.data() &&
+                      ccg.positions.size()==n && ccg.grid_area==area && ccg.level==mmd.totlvl;
+                  for (size_t j=0;j<count;++j) {
+                    const Write &w=writes[j];
+                    scope_matches &= admitted(w.slot) && directory[grids[w.dirty_i]].disps==pages[w.dirty_i];
+                    for (int axis=0;axis<3;++axis) {
+                      const float expected=proposed_values[j*3+axis];
+                      scope_matches &= std::memcmp(&pages[w.dirty_i][w.sample][axis],&expected,sizeof(float))==0;
+                    }
+                  }
+                  std::printf("[STABLE01_RC2C_SCOPE] result=%s revisions_exhausted=%d "
+                              "writes=%llu authority=0 master_stores=0\n",
+                              scope_matches?"LOCAL_MATCH":"REFUSED",
+                              int(observed_revisions.exhausted),
+                              static_cast<unsigned long long>(count));
                   const bool exact=regional_available && closure_exact && !inside_mismatch && !outside_changed &&
                       local_improved==improved && local_rejected==rejected;
                   std::printf("[STABLE01_RC2B_ACCEPTANCE_SHADOW] result=%s slots=%llu "
@@ -4965,10 +5014,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(constraints.rank),
                         static_cast<unsigned long long>(system.columns));
             solver::Step numeric_step{},analytic_step{};
-            const bool numeric_valid=solver::solve_constrained(system,constraints,numeric_step);
+            const bool numeric_valid=propose(system,constraints,numeric_step);
             analytic_system.limits=system.limits;
             const bool analytic_valid=analytic_columns==system.columns && perturbation_checked &&
-                solver::solve_constrained(analytic_system,constraints,analytic_step);
+                propose(analytic_system,constraints,analytic_step);
             if (!numeric_valid && !analytic_valid) return "DEGENERATE";
             const double numeric_score=numeric_valid?solver::predicted_error_squared(system,numeric_step):
                 std::numeric_limits<double>::infinity();
