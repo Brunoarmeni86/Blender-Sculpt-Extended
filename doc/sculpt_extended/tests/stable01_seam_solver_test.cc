@@ -88,5 +88,31 @@ int main()
   assert(!overlap_components(129,100,100,footprint).complete);
   assert(!overlap_components(1,5,5,[](std::size_t,std::vector<uint64_t>&){return false;}).complete);
   assert(!overlap_components(1,5,5,[](std::size_t,std::vector<uint64_t>&){return true;}).complete);
+  std::vector<uint64_t> writers{2,8};
+  assert(!append_connected_writers(writers,{1,3},false,4));
+  assert((writers==std::vector<uint64_t>{2,8}));
+  assert(!append_connected_writers(writers,{5,3},true,4));
+  assert(append_connected_writers(writers,{2,3,7,9},true,4));
+  assert((writers==std::vector<uint64_t>{2,3,7,8}));
+  assert(!append_connected_writers(writers,{10},true,4));
+  System wide;
+  wide.columns=max_columns;
+  wide.rows=max_columns;
+  Constraints wide_constraints;
+  wide_constraints.columns=wide.columns;
+  for (std::size_t j=0;j<wide.columns;++j) {
+    wide.jacobian[j][j]=1.0;
+    wide.residual[j]=1.0;
+    wide.limits[j]=2.0;
+  }
+  /* The first and fourth writer share a fixed output. */
+  Step cross{};
+  cross[0]=1.0; cross[9]=-1.0;
+  assert(wide_constraints.add(cross));
+  assert(solve_constrained(wide,wide_constraints,x));
+  assert(std::abs(x[0]-x[9])<1e-12);
+  for (std::size_t j=0;j<wide.columns;++j)
+    assert(std::abs(x[j]-1.0)<1e-6);
+  assert(predicted_error_squared(wide,x)<1e-12);
   std::puts("STABLE01_SEAM_SOLVER_PASS");
 }
