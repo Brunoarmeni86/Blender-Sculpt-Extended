@@ -23,7 +23,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
         "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
-        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL", "STABLE01_S02_SOLVER_WORK", "STABLE01_S02_REGIONAL_TRIAL")
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL", "STABLE01_S02_SOLVER_WORK", "STABLE01_S02_REGIONAL_TRIAL", "STABLE01_S02_ANALYTIC_FIRST")
 
 def matrix(suite):
     rows = []
@@ -180,7 +180,7 @@ def rc0_probe_evidence(evidence, repair, repair_requested):
                 iteration_rows=len(iterations), repair_requested=repair_requested,
                 production_authority=False)
 
-def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protected):
+def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protected, analytic_requested=False):
     """Distinguish observation completeness from actual feature exercise."""
     rows = lambda tag: evidence.get(tag, [])
     work = rows("STABLE01_S02_SOLVER_WORK")
@@ -194,11 +194,12 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
     regional = rows("STABLE01_S02_REGIONAL_WORK")
     accepted = rows("STABLE01_S02_SEAM_TRIAL")
     trial_prefilter = rows("STABLE01_S02_REGIONAL_TRIAL")
+    analytic_first = rows("STABLE01_S02_ANALYTIC_FIRST")
     total = dict(full_probes=0, regional_probes=0, full_trials=0, shared_frames=0)
     complete = False
     try:
-        diagnostic = work + scopes + groups + union + combined + solver + receipts + frames + regional + accepted + trial_prefilter
-        no_stores = work + groups + union + combined + solver + regional + accepted + trial_prefilter
+        diagnostic = work + scopes + groups + union + combined + solver + receipts + frames + regional + accepted + trial_prefilter + analytic_first
+        no_stores = work + groups + union + combined + solver + regional + accepted + trial_prefilter + analytic_first
         complete = (rc0_probe_evidence(evidence, {}, False)["complete"] and
                     len(work) == len(scopes) == len(union) == len(combined) == len(solver) == len(frames) == 3 and
                     3 <= len(groups) <= 9 and 3 <= len(receipts) <= (4 if protected else 3) and
@@ -210,7 +211,7 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
                     all(x["receipt_issued"] == "0" and int(x["copy_shadow"]) == 255 and
                         0 <= int(x["changed"]) <= 255 and 0 <= int(x["unknown"]) <= 255 and
                         not (int(x["changed"]) & int(x["unknown"])) for x in receipts))
-        for key, bound in (("full_probes",18),("regional_probes",18),("full_trials",19)):
+        for key, bound in (("full_probes",18),("regional_probes",18),("full_trials",22 if analytic_requested else 19)):
             values = [int(x[key]) for x in work]
             total[key] = sum(values)
             complete = complete and all(0 <= x <= bound for x in values)
@@ -231,15 +232,26 @@ def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protect
               (int(x["rejected"]) > 0 or int(x["improved"]) == 0)))
             for x in trial_prefilter)
         complete = complete and (regional_requested or not trial_prefilter)
+        total["analytic_first_accepted"] = sum(x.get("result") == "ACCEPTED" for x in analytic_first)
+        total["analytic_first_trials"] = sum(x.get("result") in ("ACCEPTED","REJECTED","REBUILD_FAILED","REFUSED") for x in analytic_first)
+        total["analytic_first_skipped_probes"] = sum(int(x["skipped_probes"]) for x in analytic_first)
+        complete = complete and len(analytic_first) <= 9 and all(
+            x.get("result") in ("ACCEPTED","REJECTED","REBUILD_FAILED","REFUSED","NO_PROPOSAL") and
+            (int(x["skipped_probes"]) in (3,6) if x.get("result") == "ACCEPTED" else int(x["skipped_probes"]) == 0)
+            for x in analytic_first) and (analytic_requested or not analytic_first)
+        complete = complete and total["analytic_first_trials"] <= total["full_trials"]
         # A control exercising a requested-off feature is a configuration leak.
         complete = complete and (regional_requested or total["regional_probes"] == 0)
         complete = complete and (frame_requested or total["shared_frames"] == 0)
     except (KeyError, ValueError, TypeError):
         complete = False
-    exercised = ((not regional_requested or total["regional_probes"] > 0) and
-                 (not frame_requested or total["shared_frames"] > 0))
+    exercised = ((not regional_requested or total["regional_probes"] > 0 or
+                  total.get("analytic_first_accepted",0) > 0) and
+                 (not frame_requested or total["shared_frames"] > 0) and
+                 (not analytic_requested or total.get("analytic_first_trials",0) > 0))
     return dict(complete=bool(complete), requested_exercised=bool(exercised),
                 regional_requested=regional_requested, frame_requested=frame_requested,
+                analytic_requested=analytic_requested,
                 counters=total, receipt_rows=len(receipts), group_rows=len(groups),
                  prefilter_exercised=total.get("regional_trial_checks",0) > 0,
                  prefilter_saved_full_trials=total.get("regional_trial_skips",0),
@@ -384,6 +396,8 @@ def self_test():
             assert flags["BLENDER_SCULPT_COMMIT_FRAME_CACHE"] == str(int(frame))
             assert flags["BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06"] == str(int(regional))
             assert flags["BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01"] == str(int(regional))
+            assert flags["BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01"] == "0"
+            assert rc1_control_flags({}, "CHECK", "STAGED", frame, regional, True)["BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01"] == str(int(regional))
             assert rc1_control_flags({}, "TIMING", "STAGED", frame, regional) == {}
             assert rc1_control_flags({}, "CHECK", "GLOBAL", frame, regional) == {}
     inherited = {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_LOCAL_COMMIT": "0",
@@ -467,6 +481,7 @@ def self_test():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--self-test", action="store_true")
+    p.add_argument("--analytic-first", action="store_true", help="Separate RC1 experimental analytic-first lane")
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
@@ -477,6 +492,8 @@ def main():
     if args.self_test:
         self_test()
         return 0
+    if args.analytic_first and args.suite != "stable01-rc1-recovery":
+        p.error("--analytic-first requires stable01-rc1-recovery")
     if not args.blender or not args.root or not args.binary_commit:
         p.error("--blender, --root, --binary-commit required")
     exe = args.blender.resolve()
@@ -500,7 +517,8 @@ def main():
     out = args.root.resolve()/time.strftime("PERF06_F20_NATIVE_%Y%m%d_%H%M%S")
     out.mkdir(parents=True,exist_ok=False)
     report = {"source_head":head,"binary_sha256":binary_sha,"blender":str(exe),
-              "version":version,"suite":args.suite,"production_authority":False,"cells":[]}
+              "version":version,"suite":args.suite,"analytic_first":args.analytic_first,
+              "production_authority":False,"cells":[]}
     write(out/"campaign.json",report)
     stable_origins = {}
     recovery_origins = {}
@@ -523,6 +541,9 @@ def main():
                     continue
                 cmd += ["--stable-fixture-origin", str(origin)]
         recovery_key = None
+        analytic_requested = args.analytic_first and "--retained-assets-perf06" in options
+        if analytic_requested:
+            cmd += ["--rc1-analytic-first"]
         if args.suite == "stable01-rc1-recovery":
             recovery_key = name.split("_",1)[0]
             if not name.endswith("_full_direct"):
@@ -584,11 +605,12 @@ def main():
                 row["adaptive_model"] = evidence["STABLE01_S02_ADAPTIVE_MODEL"]
                 row["solver_work"] = evidence["STABLE01_S02_SOLVER_WORK"]
                 row["regional_trial_prefilter"] = evidence["STABLE01_S02_REGIONAL_TRIAL"]
+                row["analytic_first"] = evidence["STABLE01_S02_ANALYTIC_FIRST"]
                 if args.suite == "stable01-rc1-recovery":
                     row["rc1_recovery"] = rc1_recovery_evidence(
                         evidence, "--retained-assets-perf06" in options,
                         "--shared-frame-cache-perf06" in options,
-                        "--protected-fixture-perf06" in options)
+                        "--protected-fixture-perf06" in options, analytic_requested)
                     row["fixture_sha256"] = identity.get("fixture_sha256")
                     row["fixture_hash_verified"] = (
                         bool(row["fixture_sha256"]) and (run/"factory_layer.blend").is_file() and
@@ -620,7 +642,8 @@ def main():
                     row["rc1_flags_match"] = (actual_flags.get("BLENDER_SCULPT_FAST_TANGENT_SOLVE") == frame and
                         actual_flags.get("BLENDER_SCULPT_COMMIT_FRAME_CACHE") == frame and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06") == region and
-                        actual_flags.get("BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01") == region)
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01") == region and
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01") == str(int(analytic_requested)))
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
