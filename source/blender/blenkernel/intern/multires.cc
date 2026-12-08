@@ -4684,11 +4684,34 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     std::strcmp(certificate_env,"1")==0;
                 std::vector<Position> regional_acceptance;
                 bool regional_available=false, closure_exact=false;
+                bool raw_complete=false;
+                uint64_t raw_scanned=0, raw_hits=0, raw_escapes=0;
                 if (certificate) {
                   try {
                     std::unordered_set<Slot> local_closure,global_closure;
-                    closure_exact=close_raw(writer_seed,local_closure,&global_closure) &&
-                        local_closure==affected &&
+                    const bool seeded=close_raw(writer_seed,local_closure,&global_closure);
+                    /* Independent address census over the bounded reference
+                     * fixture. The conservative raw seed may overestimate,
+                     * but must contain every structurally observed read. */
+                    if (seeded && candidate_view->subdiv && n<=262144) {
+                      const auto faces=mesh.faces();
+                      const Span<int> offsets=bke::subdiv::face_ptex_offset_get(candidate_view->subdiv);
+                      raw_complete=true;
+                      for (int64_t slot=0;slot<n;++slot) {
+                        int ptex; float u,v; bool hit=false;
+                        if (!multires_perf06_raw_coordinates(ccg,faces,offsets,Slot(slot),ptex,u,v) ||
+                            !bke::subdiv::displacement_raw_writer_reads_rc2(
+                                *candidate_view->subdiv,directory.data(),ptex,u,v,
+                                Span<uint64_t>(writer_seed.data(),writer_seed.size()),hit)) {
+                          raw_complete=false;
+                          break;
+                        }
+                        ++raw_scanned;
+                        raw_hits+=hit;
+                        raw_escapes+=hit && !global_closure.count(Slot(slot));
+                      }
+                    }
+                    closure_exact=seeded && local_closure==affected &&
                         Plan::forward_closure_global(uint64_t(n),global_closure,
                             [&](int stage,const auto &add) {
                               return multires_perf06_enumerate_seam_stage(ccg,mesh.faces(),stage,add);
@@ -4700,7 +4723,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   catch (const std::bad_alloc &) {
                     regional_available=false;
                     closure_exact=false;
+                    raw_complete=false;
                   }
+                  std::printf("[STABLE01_RC2C_RAW_COVERAGE] result=%s scanned=%llu extent=%llu "
+                              "hits=%llu escapes=%llu authority=0 master_stores=0\n",
+                              !raw_complete?"REFUSED":(raw_escapes || !raw_hits)?"MISMATCH":"COVERED",
+                              static_cast<unsigned long long>(raw_scanned),
+                              static_cast<unsigned long long>(n),
+                              static_cast<unsigned long long>(raw_hits),
+                              static_cast<unsigned long long>(raw_escapes));
                 }
                 ++full_trials_total;
                 auto trial=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
