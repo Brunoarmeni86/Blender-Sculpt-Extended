@@ -420,7 +420,7 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
     witnesses = evidence.get("STABLE01_RC2B_ACCEPTANCE_SHADOW", [])
     accepted = evidence.get("STABLE01_S02_ANALYTIC_FIRST", [])
     proposals = sum(x.get("result") in ("ACCEPTED","REJECTED","REFUSED") for x in accepted)
-    wide = exact = 0
+    wide = exact = wide_trials = wide_gate_passes = exact_acceptance = 0
     complete = True
     try:
         complete = ((coupled or not groups) and (certificate or not witnesses) and
@@ -428,6 +428,11 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
                     all(x.get("authority") == x.get("master_stores") == "0" for x in groups+witnesses))
         complete = complete and all(int(x["limit"]) == 4 and 1 <= int(x["writes"]) <= 4 for x in groups)
         wide = sum(int(x["writes"]) > 2 for x in groups)
+        trials = evidence.get("STABLE01_S02_SEAM_TRIAL", [])
+        wide_rows = [x for x in trials if int(x["writes"]) > 2]
+        wide_trials = len(wide_rows)
+        wide_gate_passes = sum(int(x["improved"]) > 0 and int(x["rejected"]) == 0 for x in wide_rows)
+        complete = complete and (coupled or not wide_rows) and all(3 <= int(x["writes"]) <= 4 for x in wide_rows)
         exact = sum(x.get("result") == "EXACT" for x in witnesses)
         complete = complete and all(
             x.get("result") in ("EXACT","REFUSED","MISMATCH") and
@@ -438,18 +443,21 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
               int(x["local_improved"]) == int(x["full_improved"]) and
               int(x["local_rejected"]) == int(x["full_rejected"]))) for x in witnesses)
         complete = complete and (not certificate or len(witnesses) == proposals)
+        exact_acceptance = sum(x.get("result") == "EXACT" and int(x["full_improved"])>0 and
+                               int(x["full_rejected"])==0 for x in witnesses)
     except (KeyError, ValueError, TypeError):
         complete = False
     return dict(complete=bool(complete), requested_exercised=bool(
-                    (not coupled or wide>0) and (not certificate or exact>0)),
-                wide_groups=wide, exact_witnesses=exact,
+                    (not coupled or (wide>0 and wide_trials>0)) and (not certificate or exact>0)),
+                wide_groups=wide, wide_trials=wide_trials, wide_gate_passes=wide_gate_passes,
+                exact_witnesses=exact, exact_acceptance_witnesses=exact_acceptance,
                 refused_witnesses=sum(x.get("result")=="REFUSED" for x in witnesses),
                 mismatched_witnesses=sum(x.get("result")=="MISMATCH" for x in witnesses),
                 group_rows=len(groups), witness_rows=len(witnesses),
                 production_authority=False)
 
 
-def rc1b_pairwise_review(cells):
+def rc1b_pairwise_review(cells, rc2=False):
     """Same fixture diagnostic comparisons, no timing or release authority."""
     by_name = {row["cell"]:row for row in cells}
     output = []
@@ -458,12 +466,16 @@ def rc1b_pairwise_review(cells):
     for family in ("ordinary","protected"):
         base = family+"_f22_c02on_11"
         pairs = []
-        for frame in ("direct","frame"):
-            for old,new in (("full","regional"),("regional","prefilter"),("prefilter","analytic")):
-                pairs.append((base+"_"+old+"_"+frame,base+"_"+new+"_"+frame))
-        for mode in ("full","regional","prefilter","analytic"):
-            pairs.append((base+"_"+mode+"_direct",base+"_"+mode+"_frame"))
-        pairs.append((base+"_regional_direct",base+"_component_census"))
+        if rc2:
+            for old,new in (("full","analytic"),("analytic","certificate"),("certificate","coupled")):
+                pairs.append((base+"_"+old+"_direct",base+"_"+new+"_direct"))
+        else:
+            for frame in ("direct","frame"):
+                for old,new in (("full","regional"),("regional","prefilter"),("prefilter","analytic")):
+                    pairs.append((base+"_"+old+"_"+frame,base+"_"+new+"_"+frame))
+            for mode in ("full","regional","prefilter","analytic"):
+                pairs.append((base+"_"+mode+"_direct",base+"_"+mode+"_frame"))
+            pairs.append((base+"_regional_direct",base+"_component_census"))
         if family == "protected":
             pairs.append((base+"_full_direct",base+"_s03_repair"))
         for old,new in pairs:
@@ -472,6 +484,11 @@ def rc1b_pairwise_review(cells):
                 and all(x.get("fixture_provenance_match") and x.get("rc1_flags_match")
                         and x.get("rc1_ordered_trials",{}).get("complete")
                         and x.get("rc1_recovery",{}).get("complete") for x in (a,b)))
+            if rc2:
+                matched = matched and all(x.get("rc2_shadow",{}).get("complete") and
+                                          x.get("rc2_shadow",{}).get("requested_exercised") and
+                                          not x.get("rc2_shadow",{}).get("mismatched_witnesses")
+                                          for x in (a,b))
             row = dict(reference=old,candidate=new,comparable=matched,
                        production_authority=False,timing_authority=False)
             if matched:
@@ -684,6 +701,7 @@ def self_test():
     assert len(audit) == len({n for n,_ in audit}) == 19
     rc2 = matrix("stable01-rc2-shadow")
     assert len(rc2) == len({n for n,_ in rc2}) == 9
+    assert len(rc1b_pairwise_review([dict(cell=n) for n,_ in rc2], rc2=True)) == 7
     assert sum("--rc2-coupled" in o for _,o in rc2) == 2
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
     assert rc2_shadow_evidence({},False,False)["complete"]
@@ -1086,8 +1104,9 @@ def main():
                 cells=len(cells), production_authority=False)
         # RC1 diagnostics do not imply a paired timing benchmark.
         report["paired_timing_authorized"] = False
-        if args.suite == "stable01-rc1b-audit":
-            report["paired_diagnostic_review"] = rc1b_pairwise_review(report["cells"])
+        if args.suite in ("stable01-rc1b-audit","stable01-rc2-shadow"):
+            report["paired_diagnostic_review"] = rc1b_pairwise_review(report["cells"],
+                rc2=args.suite=="stable01-rc2-shadow")
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
             return 2
