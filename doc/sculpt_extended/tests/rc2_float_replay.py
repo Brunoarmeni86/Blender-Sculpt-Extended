@@ -437,7 +437,9 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "joint_high_axis", "joint_low", "joint_exchange", "joint_abort",
                       "joint_axis", "axis_rejected", "carry_private", "geometry_abort",
                       "geometry_exchange", "geometry_restore", "geometry_changed",
-                      "geometry_mismatch")}
+                      "geometry_mismatch", "multi_oracle_samples", "multi_oracle_mismatch",
+                      "multi_oracle_overlap", "undo_clone_pages", "undo_clone_states",
+                      "undo_clone_mismatch")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -524,7 +526,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                 raise ValueError("Invalid tangent-low controls witness")
             bound = row["bound_result"]
             if (bound not in {"NOT_RUN", "REFUSED_BINDING", "MISMATCH",
-                              "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY", "MATCH_PRIVATE"}
+                              "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY",
+                              "REFUSED_UNDO_CLONE", "MATCH_PRIVATE"}
                     or not 0 <= counts["bound_states"] <= 9
                     or counts["bound_faces"] > 512
                     or counts["bound_multi_rejected"] > 3
@@ -556,6 +559,22 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                     or counts["geometry_restore"] != 1 or counts["geometry_mismatch"]
                     or not counts["geometry_changed"]):
                 raise ValueError("Detached geometry exchange/restore not qualified")
+            if (counts["undo_clone_states"] > 1
+                    or counts["multi_oracle_samples"] > 131072
+                    or counts["multi_oracle_mismatch"] > counts["multi_oracle_samples"]
+                    or counts["multi_oracle_overlap"] > counts["multi_oracle_samples"]):
+                raise ValueError("Invalid Q07F oracle/clone counters")
+            if bound == "MATCH_PRIVATE" and (
+                    counts["undo_clone_states"] != 1 or not counts["undo_clone_pages"]
+                    or counts["undo_clone_mismatch"]):
+                raise ValueError("Detached Undo clone not qualified")
+            if bound == "MATCH_PRIVATE" and row["lane"] == "CURRENT" and (
+                    not counts["multi_oracle_samples"] or not counts["multi_oracle_overlap"]
+                    or counts["multi_oracle_mismatch"]):
+                raise ValueError("Unindexed multilayer raw oracle not qualified")
+            if row["lane"] == "HISTORICAL" and any(counts[key] for key in
+                    ("multi_oracle_samples", "multi_oracle_overlap", "multi_oracle_mismatch")):
+                raise ValueError("Unexpected historical multilayer oracle")
             if joint_expected:
                 if (counts["joint_exchange"] != 1 or counts["joint_abort"] != 1
                         or counts["joint_axis"] != counts["tangent"]

@@ -5829,6 +5829,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t joint_axis = 0, axis_rejected = 0, carry_private = 0;
                 uint64_t geometry_abort = 0, geometry_exchange = 0, geometry_restore = 0;
                 uint64_t geometry_changed = 0, geometry_mismatch = 0;
+                uint64_t multi_oracle_samples = 0, multi_oracle_mismatch = 0;
+                uint64_t multi_oracle_overlap = 0, undo_clone_pages = 0;
+                uint64_t undo_clone_states = 0, undo_clone_mismatch = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6730,6 +6733,88 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         };
                         if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !geometry_probe())
                           bound_result = "REFUSED_GEOMETRY";
+                        /* Q07F7a: exercise the same detached clone primitive
+                         * used by focused layer Undo, including materialized
+                         * High pages and owned Low storage. Axis is still a
+                         * separate private array, not serialized Undo data. */
+                        const auto undo_clone_probe = [&]() -> bool {
+                          constexpr size_t budget = 32 * 1024 * 1024;
+                          size_t bytes = 0;
+                          const auto charge = [&](size_t count) {
+                            if (count > budget - bytes) return false;
+                            bytes += count;
+                            return true;
+                          };
+                          if (replay_layer->base_deltas || replay_layer->base_verts_num ||
+                              !replay_layer->disps || replay_layer->grids_num != mesh.corners_num ||
+                              !charge(size_t(replay_layer->grids_num) * sizeof(MDisps)) ||
+                              !charge(size_t(replay_layer->residual_stage_num) *
+                                      sizeof(MultiresLayerResidualStage)) ||
+                              !charge(stored_axis.size() * sizeof(storage::AxisRecord)))
+                            return false;
+                          for (int g = 0; g < replay_layer->grids_num; ++g) {
+                            const auto &page = replay_layer->disps[g];
+                            if (page.disps && (page.level != ccg.level || page.totdisp != area ||
+                                MEM_allocN_len(page.disps) < grid_bytes ||
+                                !charge(MEM_allocN_len(page.disps)))) return false;
+                            if (page.hidden && !charge(MEM_allocN_len(page.hidden))) return false;
+                          }
+                          auto *snapshot = bke::multires_layers::clone_detached(*replay_layer);
+                          if (!snapshot) return false;
+                          BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*snapshot); });
+                          if (snapshot->sculpt_uid != uid || snapshot->level != ccg.level ||
+                              snapshot->grids_num != replay_layer->grids_num ||
+                              snapshot->disps == replay_layer->disps || !snapshot->disps ||
+                              snapshot->residual_stage == replay_layer->residual_stage ||
+                              !bke::multires_layers::residual_stage_valid(*snapshot) ||
+                              snapshot->residual_stage_num != replay_layer->residual_stage_num ||
+                              std::memcmp(snapshot->residual_stage, replay_layer->residual_stage,
+                                  size_t(snapshot->residual_stage_num) *
+                                  sizeof(MultiresLayerResidualStage)) != 0) return false;
+                          for (int g = 0; g < snapshot->grids_num; ++g) {
+                            const auto &src = replay_layer->disps[g], &dst = snapshot->disps[g];
+                            if (src.level != dst.level || src.totdisp != dst.totdisp ||
+                                bool(src.disps) != bool(dst.disps) ||
+                                bool(src.hidden) != bool(dst.hidden)) return false;
+                            if (src.disps) {
+                              if (src.disps == dst.disps ||
+                                  MEM_allocN_len(src.disps) != MEM_allocN_len(dst.disps) ||
+                                  std::memcmp(src.disps, dst.disps, MEM_allocN_len(src.disps)) != 0)
+                                return false;
+                              ++undo_clone_pages;
+                            }
+                            if (src.hidden && (src.hidden == dst.hidden ||
+                                MEM_allocN_len(src.hidden) != MEM_allocN_len(dst.hidden) ||
+                                std::memcmp(src.hidden, dst.hidden, MEM_allocN_len(src.hidden)) != 0))
+                              return false;
+                          }
+                          std::vector<storage::AxisRecord> axis_snapshot(stored_axis);
+                          /* Resolve the cloned High/Low and copied Axis through
+                           * the same UID, without changing the stack links. */
+                          const auto exchange_snapshot = [&]() noexcept {
+                            std::swap(replay_layer->disps, snapshot->disps);
+                            std::swap(replay_layer->residual_stage, snapshot->residual_stage);
+                            std::swap(replay_layer->residual_stage_num, snapshot->residual_stage_num);
+                            stored_axis.swap(axis_snapshot);
+                          };
+                          exchange_snapshot();
+                          BLI_SCOPED_DEFER([&]() { exchange_snapshot(); });
+                          auto restored = bound_reference();
+                          if (!restored || restored->positions.size() != n) return false;
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            const float3 &expected = exact_view ? exact_view->positions[slot] :
+                                raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                                union_view->positions[slot];
+                            undo_clone_mismatch += !finite_exact(restored->positions[slot], expected);
+                          }
+                          restored.reset();
+                          if (undo_clone_mismatch || !undo_clone_pages ||
+                              !captured.matches(current_scope())) return false;
+                          ++undo_clone_states;
+                          return true;
+                        };
+                        if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !undo_clone_probe())
+                          bound_result = "REFUSED_UNDO_CLONE";
                         /* Q07C/D: an accepted original-state tangent-low candidate
                          * is necessary but not sufficient for layer semantics.
                          * Probe only CURRENT here; historical still exercises
@@ -6930,6 +7015,73 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             for (const auto &r : combined->subdiv->rc2_bound_residuals)
                               second_bound |= r.directory == other->disps;
                             if (!second_bound) return false;
+                            /* Q07F6a: unindexed raw numerical oracle. Enumerate
+                             * the original input terms, not bound records or
+                             * PTEX ranges. Native reader order and linear
+                             * response are shared primitives; accumulation and
+                             * final rounding are independent of eval_final_point.
+                             * Compare all raw CCG coordinates before stitching. */
+                            const auto oracle_offsets = bke::subdiv::face_ptex_offset_get(combined->subdiv);
+                            for (int64_t slot = 0; slot < n; ++slot) {
+                              int ptex;
+                              float u, v;
+                              if (!multires_perf06_raw_coordinates(ccg, mesh.faces(), oracle_offsets,
+                                      Slot(slot), ptex, u, v)) return false;
+                              float3 limit, du, dv, displacement;
+                              bke::subdiv::eval_limit_point_and_derivatives(
+                                  combined->subdiv, ptex, u, v, limit, du, dv);
+                              bke::subdiv::eval_displacement(
+                                  combined->subdiv, ptex, u, v, du, dv, displacement);
+                              std::array<double, 3> sum{};
+                              bool first_read = false, second_read = false;
+                              for (const auto &entry : replay_mmd.sculpt_layers) {
+                                if (&entry != replay_layer && &entry != other) continue;
+                                std::array<uint64_t, 4> readers{};
+                                int count = 0;
+                                if (!bke::subdiv::displacement_raw_read_slots_rc2(
+                                        *combined->subdiv, entry.disps, ptex, u, v, readers, count))
+                                  return false;
+                                for (int j = 0; j < count; ++j) {
+                                  const uint64_t writer = readers[j];
+                                  float3 term(0.0f);
+                                  if (&entry == replay_layer) {
+                                    for (const auto &input : low) {
+                                      if (input.slot == writer) {
+                                        term = input.low;
+                                        first_read = true;
+                                        break;
+                                      }
+                                    }
+                                  }
+                                  else if (writer == overlap_slot) {
+                                    term = float3(record.low);
+                                    second_read = true;
+                                  }
+                                  for (int axis = 0; axis < 3; ++axis) {
+                                    if (term[axis] == 0.0f) continue;
+                                    float3 response;
+                                    if (!bke::subdiv::displacement_raw_layer_response_stable01(
+                                            *combined->subdiv, entry.disps, ptex, u, v,
+                                            int(writer / area), int(writer % area), axis, response))
+                                      return false;
+                                    for (int a = 0; a < 3; ++a)
+                                      sum[a] += double(term[axis]) * double(response[a]);
+                                  }
+                                }
+                              }
+                              float3 expected = limit + displacement;
+                              for (int a = 0; a < 3; ++a) {
+                                if (sum[a] != 0.0)
+                                  expected[a] = float((double(limit[a]) + double(displacement[a])) + sum[a]);
+                              }
+                              const auto actual = bke::subdiv::eval_final_point(
+                                  combined->subdiv, ptex, u, v);
+                              ++multi_oracle_samples;
+                              multi_oracle_overlap += first_read && second_read;
+                              multi_oracle_mismatch += !finite_exact(expected, actual);
+                            }
+                            if (multi_oracle_mismatch || !multi_oracle_overlap ||
+                                multi_oracle_samples != uint64_t(n)) return false;
                             for (int64_t slot = 0; slot < n; ++slot) {
                               const auto &a = single_positions[slot], &b = combined->positions[slot];
                               if (!finite_exact(b, b)) return false;
@@ -7310,6 +7462,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "joint_axis=%llu axis_rejected=%llu carry_private=%llu "
                             "geometry_abort=%llu geometry_exchange=%llu geometry_restore=%llu "
                             "geometry_changed=%llu geometry_mismatch=%llu "
+                            "multi_oracle_samples=%llu multi_oracle_mismatch=%llu multi_oracle_overlap=%llu "
+                            "undo_clone_pages=%llu undo_clone_states=%llu undo_clone_mismatch=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7367,7 +7521,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(geometry_exchange),
                             static_cast<unsigned long long>(geometry_restore),
                             static_cast<unsigned long long>(geometry_changed),
-                            static_cast<unsigned long long>(geometry_mismatch));
+                            static_cast<unsigned long long>(geometry_mismatch),
+                            static_cast<unsigned long long>(multi_oracle_samples),
+                            static_cast<unsigned long long>(multi_oracle_mismatch),
+                            static_cast<unsigned long long>(multi_oracle_overlap),
+                            static_cast<unsigned long long>(undo_clone_pages),
+                            static_cast<unsigned long long>(undo_clone_states),
+                            static_cast<unsigned long long>(undo_clone_mismatch));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
