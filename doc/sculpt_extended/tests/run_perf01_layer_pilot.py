@@ -632,17 +632,22 @@ def stable_fixture_origin(origin, identity, fixture):
         raise RuntimeError("Common fixture copy mismatch")
     return expected
 
-def rc1_control_flags(flags, phase, route, frame, regional, analytic_first=False):
+def rc1_control_flags(flags, phase, route, frame, regional, analytic_first=False,
+                      *, prefilter=None, component_census=None, isolated_frame=False):
     result = dict(flags)
     if phase == "PREPARE":
         return {k: v for k, v in result.items() if not k.upper().startswith("BLENDER_")}
     if phase == "CHECK" and route == "STAGED":
-        result.update(BLENDER_SCULPT_FAST_TANGENT_SOLVE="1" if frame else "0",
+        prefilter = regional if prefilter is None else regional and prefilter
+        component_census = regional if component_census is None else regional and component_census
+        result.update(BLENDER_SCULPT_FAST_TANGENT_SOLVE="1" if frame or isolated_frame else "0",
                       BLENDER_SCULPT_COMMIT_FRAME_CACHE="1" if frame else "0",
                       BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1" if regional else "0",
-                      BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01="1" if regional else "0",
+                      BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01="1" if prefilter else "0",
                       BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01="1" if regional and analytic_first else "0",
-                      BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01="1" if regional else "0")
+                      BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01="1" if component_census else "0")
+        if isolated_frame:
+            result["BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02"] = str(int(regional))
     return result
 
 
@@ -733,7 +738,16 @@ def main():
                    help="Neutral RC1 fixture and explicit STAGED CHECK controls")
     p.add_argument("--rc1-analytic-first", action="store_true",
                    help="Try a fully verified analytic proposal before numeric probes")
+    p.add_argument("--rc1-isolated-controls", action="store_true",
+                   help="Keep fast tangent fixed ON; explicit regional prefilter and census gates")
+    p.add_argument("--rc1-prefilter", action="store_true")
+    p.add_argument("--rc1-component-census", action="store_true")
     args = p.parse_args()
+    if args.rc1_isolated_controls and not args.rc1_shared_fixture:
+        p.error("Isolated controls require RC1 shared fixture")
+    if (args.rc1_prefilter or args.rc1_component_census) and not (
+            args.rc1_isolated_controls and args.retained_assets_perf06):
+        p.error("Explicit regional features require isolated RC1 regional controls")
     if args.rc1_analytic_first and not (args.rc1_shared_fixture and args.retained_assets_perf06):
         p.error("Analytic-first requires RC1 regional controls")
     if args.rc1_shared_fixture and (args.stable_profile or not args.candidate_ab or
@@ -1103,7 +1117,10 @@ def main():
             flags = stable_profile_flags(flags, args.stable_profile, phase, args.reconstruction)
         if args.rc1_shared_fixture:
             flags = rc1_control_flags(flags, phase, route, args.shared_frame_cache_perf06,
-                                      args.retained_assets_perf06, args.rc1_analytic_first)
+                                      args.retained_assets_perf06, args.rc1_analytic_first,
+                                      prefilter=args.rc1_prefilter if args.rc1_isolated_controls else None,
+                                      component_census=args.rc1_component_census if args.rc1_isolated_controls else None,
+                                      isolated_frame=args.rc1_isolated_controls)
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
