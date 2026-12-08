@@ -421,7 +421,8 @@ def audit_correction_registry(path, raw, carry):
             counts = {k: int(row[k]) for k in ("payload", "tangent", "raw", "mismatch",
                       "payload_replayed", "replay_pages", "page_mismatch", "semantic_states",
                       "semantic_failures", "zero_changed", "tiny_changed", "hidden_changed",
-                      "negative_changed")}
+                      "negative_changed", "low_keys", "low_solved", "low_mismatch",
+                      "private_exchange", "stale_refused")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -437,6 +438,17 @@ def audit_correction_registry(path, raw, carry):
                                                  "tiny_changed", "hidden_changed"))
                     or (row["lane"] == "HISTORICAL" and counts["negative_changed"])):
                 raise ValueError("Correction semantics witness failed")
+            if counts["private_exchange"] != 1 or counts["stale_refused"] != 1:
+                raise ValueError("Private transaction contract not exercised")
+            status = row["low_result"]
+            if (status not in {"UNREACHABLE", "REBUILD_FAILED", "MISMATCH", "MATCH_PRIVATE"}
+                    or not 0 <= counts["low_solved"] <= counts["low_keys"] <= counts["raw"]
+                    or (status == "MATCH_PRIVATE" and
+                        (not counts["low_keys"] or counts["low_solved"] != counts["low_keys"]
+                         or counts["low_mismatch"]))
+                    or (status == "MISMATCH" and not counts["low_mismatch"])
+                    or (status in {"REBUILD_FAILED", "UNREACHABLE"} and counts["low_mismatch"])):
+                raise ValueError("Invalid weighted low witness")
     return groups
 
 

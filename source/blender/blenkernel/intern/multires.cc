@@ -92,6 +92,7 @@
 #include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_seam_quantized_stable01.hh"
 #include "BKE_multires_correction_registry_stable01.hh"
+#include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -5798,6 +5799,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t payload_replayed = 0, replay_page_count = 0, page_mismatch = 0;
                 uint64_t semantic_states = 0, semantic_failures = 0;
                 std::array<uint64_t, 4> semantic_changed{};
+                uint64_t low_keys = 0, low_solved = 0, low_mismatch = 0;
+                const char *low_result = "NOT_RUN";
+                uint64_t private_exchange = 0, stale_refused = 0;
                 const char *status = "REFUSED_SCOPE";
                 const auto run = [&]() -> const char * {
                   if (!exact_view && std::strcmp(raw_result, "EXACT_PRIVATE") != 0 &&
@@ -6138,6 +6142,59 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                      * for a negative active weight only measure finite influence,
                      * not equality with the old sculpt target. */
                     replay_view.reset();
+                    /* Q06F/G: a separate post-transform low-term candidate.
+                     * Capture L and D from a fresh uncorrected raw evaluator.
+                     * Do not derive the low term by subtracting two rounded
+                     * final positions alone. Independent full CCG parity is
+                     * mandatory before calling this alternative equivalent.
+                     * Refusal leaves the already validated raw lane intact. */
+                    low_keys = replay_raw.size();
+                    low_result = "UNREACHABLE";
+                    {
+                      auto plain = multires_perf06_full_reference(
+                          mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
+                      std::vector<RawCorrection> low;
+                      if (plain && plain->subdiv) {
+                        for (const auto &raw : replay_raw) {
+                          float3 limit, du, dv, displacement;
+                          bke::subdiv::eval_limit_point_and_derivatives(
+                              plain->subdiv, raw.ptex, raw.u, raw.v, limit, du, dv);
+                          bke::subdiv::eval_displacement(
+                              plain->subdiv, raw.ptex, raw.u, raw.v, du, dv, displacement);
+                          if (!finite_exact(limit + displacement, raw.expected)) break;
+                          RawCorrection item = raw;
+                          item.weighted_low_strength = replay_layer->strength;
+                          bool solved = true;
+                          for (int axis = 0; axis < 3; ++axis) {
+                            const float target = raw.delta[axis] == 0.0f ?
+                                                     raw.expected[axis] :
+                                                     raw.expected[axis] + raw.delta[axis];
+                            solved &= corr::solve_weighted_low(
+                                limit[axis], displacement[axis], target,
+                                item.weighted_low_strength, item.delta[axis]);
+                          }
+                          if (!solved) break;
+                          low.push_back(item);
+                        }
+                      }
+                      plain.reset();
+                      low_solved = low.size();
+                      if (low_solved == low_keys && low_keys) {
+                        low_result = "REBUILD_FAILED";
+                        auto alternative = multires_perf06_full_reference(
+                            mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(),
+                            Span<RawCorrection>(low.data(), low.size()));
+                        if (alternative && alternative->positions.size() == n) {
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            const float3 &expected = exact_view ? exact_view->positions[slot] :
+                                raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                                union_view->positions[slot];
+                            low_mismatch += !finite_exact(expected, alternative->positions[slot]);
+                          }
+                          low_result = low_mismatch ? "MISMATCH" : "MATCH_PRIVATE";
+                        }
+                      }
+                    }
                     if (!historical) {
                       const float original_strength = replay_layer->strength;
                       const int original_flag = replay_layer->flag;
@@ -6241,6 +6298,39 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   std::vector<corr::Record> copy;
                   if (!registry.copy_evidence(current_scope(), copy) ||
                       copy.size() != records.size()) return "STALE";
+                  /* Q06I: exercise the existing channel transaction contract
+                   * with an owned evidence buffer and a private revision copy.
+                   * Never touch the real master revisions or native pointers.
+                   * A stale plan must refuse before its exchange callback. */
+                  using namespace bke::multires_changes;
+                  using bke::multires_transaction::ChannelPlan;
+                  constexpr ChannelMask writes = bit(Channel::Positions);
+                  constexpr ChannelMask reads = corr::dependencies;
+                  auto private_revisions = captured.revisions;
+                  std::vector<corr::Record> exchanged;
+                  ChannelPlan plan(corr::Registry::default_budget, captured.ticket.owner,
+                                   private_revisions, writes, reads);
+                  if (!plan.reserve(Channel::Positions, copy.size(), sizeof(corr::Record)) ||
+                      !plan.prepared(Channel::Positions, true) ||
+                      !plan.seal(captured.ticket.owner, private_revisions,
+                                 captured.matches(current_scope()))) return "REFUSED_TRANSACTION";
+                  if (!plan.publish(captured.ticket.owner, private_revisions, [&]() noexcept {
+                        exchanged.swap(copy);
+                      }) || exchanged.size() != records.size() || !copy.empty())
+                    return "REFUSED_TRANSACTION";
+                  ++private_exchange;
+                  ChannelPlan stale(corr::Registry::default_budget, captured.ticket.owner,
+                                    private_revisions, writes, reads);
+                  if (!stale.reserve(Channel::Positions, 0, sizeof(corr::Record)) ||
+                      !stale.prepared(Channel::Positions, true) ||
+                      !stale.seal(captured.ticket.owner, private_revisions, true) ||
+                      !private_revisions.notify(bit(Channel::Masks))) return "REFUSED_TRANSACTION";
+                  bool called = false;
+                  if (stale.publish(captured.ticket.owner, private_revisions,
+                                    [&]() noexcept { called = true; }) || called)
+                    return "REFUSED_TRANSACTION";
+                  ++stale_refused;
+                  if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
                   return "MATCH_PRIVATE";
                 };
@@ -6254,7 +6344,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "tangent=%llu raw=%llu mismatch=%llu payload_replayed=%llu "
                             "replay_pages=%llu page_mismatch=%llu semantic_states=%llu "
                             "semantic_failures=%llu zero_changed=%llu tiny_changed=%llu "
-                            "hidden_changed=%llu negative_changed=%llu master_stores=0 authority=0\n",
+                            "hidden_changed=%llu negative_changed=%llu low_result=%s low_keys=%llu "
+                            "low_solved=%llu low_mismatch=%llu private_exchange=%llu stale_refused=%llu "
+                            "master_stores=0 authority=0\n",
                             lane, status, static_cast<unsigned long long>(payload_count),
                             static_cast<unsigned long long>(tangent_count),
                             static_cast<unsigned long long>(raw_count),
@@ -6267,7 +6359,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(semantic_changed[0]),
                             static_cast<unsigned long long>(semantic_changed[1]),
                             static_cast<unsigned long long>(semantic_changed[2]),
-                            static_cast<unsigned long long>(semantic_changed[3]));
+                            static_cast<unsigned long long>(semantic_changed[3]), low_result,
+                            static_cast<unsigned long long>(low_keys),
+                            static_cast<unsigned long long>(low_solved),
+                            static_cast<unsigned long long>(low_mismatch),
+                            static_cast<unsigned long long>(private_exchange),
+                            static_cast<unsigned long long>(stale_refused));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr);
 
@@ -7553,6 +7650,10 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
           !std::isfinite(item.u) || !std::isfinite(item.v) ||
           item.u < 0.0f || item.u > 1.0f || item.v < 0.0f || item.v > 1.0f ||
           (i && !raw_shadow[i - 1].key_less(item))) return {};
+      if (!std::isfinite(item.weighted_low_strength) ||
+          (item.weighted_low_strength != 0.0f &&
+           (!bke::multires_layers::is_effective(*axis_layer) ||
+            item.weighted_low_strength != axis_layer->strength))) return {};
       bool changed = false;
       for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(item.expected[axis]) || !std::isfinite(item.delta[axis])) return {};

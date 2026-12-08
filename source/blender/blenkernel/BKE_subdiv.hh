@@ -202,6 +202,9 @@ struct MultiresRawPositionCorrection {
   int ptex;
   float u, v;
   float3 expected, delta;
+  /* Q06F: zero selects the existing post-sum shadow. Nonzero selects a
+   * weighted low term before final rounding; fixed snapshot only. */
+  float weighted_low_strength = 0.0f;
 
   bool key_less(const MultiresRawPositionCorrection &other) const
   {

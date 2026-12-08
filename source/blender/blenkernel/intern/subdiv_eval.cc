@@ -20,6 +20,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_mesh.hh"
 #include "BKE_subdiv.hh"
+#include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 
 #include "MEM_guardedalloc.h"
@@ -407,6 +408,7 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
     float3 D;
     eval_limit_point_and_derivatives(subdiv, ptex_face_index, u, v, r_P, dPdu, dPdv);
     eval_displacement(subdiv, ptex_face_index, u, v, dPdu, dPdv, D);
+    const float3 limit = r_P;
     r_P += D;
     if (!subdiv->rc2_raw_position_shadow.is_empty()) {
       const auto &entries = subdiv->rc2_raw_position_shadow;
@@ -421,7 +423,13 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
         }
         if (matches) {
           for (int axis = 0; axis < 3; ++axis) {
-            if (entry->delta[axis] != 0.0f) r_P[axis] += entry->delta[axis];
+            if (entry->weighted_low_strength != 0.0f) {
+              r_P[axis] = multires_corrections::weighted_low_sum(
+                  limit[axis], D[axis], entry->delta[axis], entry->weighted_low_strength);
+            }
+            else if (entry->delta[axis] != 0.0f) {
+              r_P[axis] += entry->delta[axis];
+            }
           }
         }
       }

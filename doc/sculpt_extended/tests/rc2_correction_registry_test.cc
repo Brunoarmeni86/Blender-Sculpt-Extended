@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_correction_registry_stable01.hh"
+#include "BKE_multires_weighted_low_stable01.hh"
 
 #include <cassert>
 #include <iostream>
@@ -74,7 +75,23 @@ int main()
          Result::Refused);
   assert(registry.prepare(live, input, Registry::default_budget, verify, read) ==
          Result::Prepared);
+  // A level/layout change is refusal, not interpolation of fixed-state evidence.
+  other = live;
+  ++other.ticket.level;
+  other.ticket.area = 289;
+  assert(!registry.current(other));
   registry.invalidate();
   assert(!registry.copy_evidence(live, evidence));
+  // Isolated pre-round low solver: one-ULP target, positive/negative weights.
+  for (const float weight : {0.75f, -0.75f}) {
+    const float limit = 1.0f, displacement = 0.00001f;
+    const float target = std::nextafter(limit + displacement, 2.0f);
+    float low;
+    assert(solve_weighted_low(limit, displacement, target, weight, low));
+    assert(same_float(weighted_low_sum(limit, displacement, low, weight), target));
+    assert(same_float(weighted_low_sum(limit, displacement, low, 0.0f), limit + displacement));
+  }
+  float rejected;
+  assert(!solve_weighted_low(1.0f, 0.0f, 2.0f, 5e-7f, rejected));
   std::cout << "Q06 registry contract PASS\n";
 }
