@@ -557,9 +557,9 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
                                        const float u,
                                        const float v,
                                        const Span<uint64_t> writers,
-                                       bool &reads_writer)
+                                       uint32_t &writer_mask)
 {
-  reads_writer=false;
+  writer_mask=0;
   const Displacement *binding=subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement!=eval_displacement ||
       !binding->user_data || !active_directory || writers.is_empty() || writers.size()>4 ||
@@ -609,7 +609,9 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
     if (!layer.disps) return true;
     if (layer.level!=grid.level || layer.totdisp!=grid.totdisp) return false;
     const uint64_t address=uint64_t(g)*area+sample;
-    for (uint64_t w : writers) reads_writer |= w==address;
+    for (int i=0;i<writers.size();++i) {
+      if (writers[i]==address) writer_mask |= uint32_t(1)<<i;
+    }
     return true;
   };
   int index;
