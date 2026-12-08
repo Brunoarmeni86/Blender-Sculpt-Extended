@@ -520,8 +520,11 @@ def rc2c_evidence(evidence, certificate, sparse):
         complete = complete and all(
             x.get("result") in ("COVERED","REFUSED","MISMATCH") and
             0<=int(x["escapes"])<=int(x["hits"])<=int(x["scanned"])<=int(x["extent"])<=262144 and
+            int(x["expected_mask"]) in (1,3,7,15) and
+            0<=int(x["writer_mask"])<=int(x["expected_mask"]) and
             (x.get("result")!="COVERED" or
-             (int(x["scanned"])==int(x["extent"]) and int(x["hits"])>0 and int(x["escapes"])==0))
+             (int(x["scanned"])==int(x["extent"]) and int(x["hits"])>0 and int(x["escapes"])==0 and
+              x["writer_mask"]==x["expected_mask"]))
             for x in raw)
         complete = complete and all(
             x.get("result") in ("LOCAL_MATCH","REFUSED") and x.get("revisions_exhausted") in ("0","1") and
@@ -537,18 +540,26 @@ def rc2c_evidence(evidence, certificate, sparse):
             for x in factors)
     except (KeyError,ValueError,TypeError):
         complete=False
+    joint=0
+    if complete:
+        for a,b,c in zip(raw,scope,witness):
+            same = (a["expected_mask"]==str((1<<int(b["writes"]))-1) and
+                    a["result"]=="COVERED" and b["result"]=="LOCAL_MATCH" and c.get("result")=="EXACT")
+            if c.get("joint_exact") not in ("0","1") or (c["joint_exact"]=="1")!=same:
+                complete=False
+            joint+=same
     covered=sum(x.get("result")=="COVERED" for x in raw)
     local_matches=sum(x.get("result")=="LOCAL_MATCH" for x in scope)
     proposals=sum(x.get("result")=="PROPOSED" for x in factors)
     return dict(complete=bool(complete),
-                requested_exercised=bool((not certificate or (covered>0 and local_matches>0)) and
+                requested_exercised=bool((not certificate or joint>0) and
                                         (not sparse or proposals>0)),
                 raw_rows=len(raw), raw_covered=covered,
                 raw_mismatches=sum(x.get("result")=="MISMATCH" for x in raw),
                 local_scope_matches=local_matches, sparse_proposals=proposals,
                 sparse_factor_reuses=sum(x.get("reused")=="1" and x.get("result")=="PROPOSED" for x in factors),
-                all_local_witnesses=bool(certificate and witness and complete and
-                                         covered==local_matches==len(witness)),
+                joint_exact_witnesses=joint,
+                all_local_witnesses=bool(certificate and witness and complete and joint==len(witness)),
                 production_authority=False)
 
 
@@ -833,11 +844,11 @@ def self_test():
     assert sum("--rc2-sparse" in o for _,o in rc2) == 2
     assert rc2c_evidence({},False,False)["complete"]
     assert not rc2c_evidence({},True,True)["requested_exercised"]
-    raw_good = dict(result="COVERED",scanned="10",extent="10",hits="2",escapes="0",authority="0",master_stores="0")
+    raw_good = dict(result="COVERED",scanned="10",extent="10",hits="2",escapes="0",writer_mask="15",expected_mask="15",authority="0",master_stores="0")
     scope_good = dict(result="LOCAL_MATCH",revisions_exhausted="0",owner="1",view="2",writes="4",authority="0",master_stores="0")
     factor_good = dict(result="PROPOSED",rows="12",columns="12",nonzeros="12",reused="0",authority="0",master_stores="0")
     cproof = {"STABLE01_RC2C_RAW_COVERAGE":[raw_good],"STABLE01_RC2C_SCOPE":[scope_good],
-              "STABLE01_RC2C_SPARSE":[factor_good],"STABLE01_RC2B_ACCEPTANCE_SHADOW":[{}]}
+              "STABLE01_RC2C_SPARSE":[factor_good],"STABLE01_RC2B_ACCEPTANCE_SHADOW":[dict(result="EXACT",joint_exact="1")]}
     assert rc2c_evidence(cproof,True,True)["all_local_witnesses"]
     ordered_c="[STABLE01_RC2C_RAW_COVERAGE]\n[STABLE01_RC2C_SCOPE]\n[STABLE01_RC2B_ACCEPTANCE_SHADOW]"
     assert rc2c_ordered_witness(ordered_c,True)["matched"]==1
@@ -845,6 +856,8 @@ def self_test():
     assert not rc2c_ordered_witness(ordered_c.replace("[STABLE01_RC2C_SCOPE]\n",""),True)["complete"]
     assert rc2c_evidence(cproof,True,True)["sparse_factor_reuses"] == 0
     assert not rc2c_evidence(cproof,False,False)["complete"]
+    cproof["STABLE01_RC2C_RAW_COVERAGE"]=[dict(raw_good,writer_mask="7")]
+    assert not rc2c_evidence(cproof,True,True)["complete"]
     cproof["STABLE01_RC2C_RAW_COVERAGE"]=[dict(raw_good,escapes="1")]
     assert not rc2c_evidence(cproof,True,True)["complete"]
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
