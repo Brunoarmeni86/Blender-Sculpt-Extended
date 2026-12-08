@@ -222,6 +222,17 @@ struct MultiresTangentLowCorrection {
   float3 low;
 };
 
+/* Q07E4: immutable sparse face index for a detached reference descriptor.
+ * Directory pointer is borrowed from the private modifier for its lifetime.
+ * UID/corner/high-bit admission is completed before attaching this index. */
+struct MultiresBoundResidual {
+  int ptex;
+  int ordinal;
+  const MDisps *directory;
+  uint64_t slot;
+  float3 low;
+};
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -276,6 +287,8 @@ struct Subdiv {
   Array<MultiresTangentLowCorrection> rc2_tangent_low_shadow;
   const MDisps *rc2_tangent_low_directory = nullptr;
   int rc2_tangent_low_area = 0;
+  Array<MultiresBoundResidual> rc2_bound_residuals;
+  int rc2_bound_residual_area = 0;
 };
 
 /* -------------------------------------------------------------------- */

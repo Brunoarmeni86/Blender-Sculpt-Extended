@@ -446,6 +446,49 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
         if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
       }
     }
+    if (!subdiv->rc2_bound_residuals.is_empty()) {
+      /* One sparse lookup per raw PTEX sample. No reader census or tangent
+       * response evaluation on a face without bound terms. Process layers
+       * in stack order and native readers in their existing order. */
+      const auto &records = subdiv->rc2_bound_residuals;
+      auto *first = std::lower_bound(records.begin(), records.end(), ptex_face_index,
+          [](const MultiresBoundResidual &r, int ptex) { return r.ptex < ptex; });
+      std::array<double, 3> residual{};
+      bool valid = subdiv->rc2_bound_residual_area > 0;
+      while (valid && first != records.end() && first->ptex == ptex_face_index) {
+        auto *last = first + 1;
+        while (last != records.end() && last->ptex == ptex_face_index &&
+               last->ordinal == first->ordinal) ++last;
+        std::array<uint64_t, 4> readers{};
+        int count = 0;
+        valid = displacement_raw_read_slots_rc2(
+            *subdiv, first->directory, ptex_face_index, u, v, readers, count);
+        for (int j = 0; valid && j < count; ++j) {
+          const uint64_t slot = readers[j];
+          const auto *entry = std::lower_bound(first, last, slot,
+              [](const MultiresBoundResidual &r, uint64_t key) { return r.slot < key; });
+          if (entry == last || entry->slot != slot) continue;
+          for (int axis = 0; axis < 3; ++axis) {
+            if (entry->low[axis] == 0.0f) continue;
+            float3 response;
+            if (!displacement_raw_layer_response_stable01(
+                    *subdiv, first->directory, ptex_face_index, u, v,
+                    int(slot / subdiv->rc2_bound_residual_area),
+                    int(slot % subdiv->rc2_bound_residual_area), axis, response)) {
+              valid = false;
+              break;
+            }
+            for (int a = 0; a < 3; ++a)
+              residual[a] += double(response[a]) * double(entry->low[axis]);
+          }
+        }
+        first = last;
+      }
+      if (!valid) return float3(std::numeric_limits<float>::quiet_NaN());
+      for (int a = 0; a < 3; ++a) {
+        if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
+      }
+    }
     if (!subdiv->rc2_raw_position_shadow.is_empty()) {
       const auto &entries = subdiv->rc2_raw_position_shadow;
       const MultiresRawPositionCorrection key{ptex_face_index, u, v, {}, {}};

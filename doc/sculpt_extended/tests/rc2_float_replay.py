@@ -431,7 +431,9 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "tangent_controls_outside", "tangent_controls_protected",
                       "tangent_controls_inactive", "tangent_controls_nonfinite",
                       "tangent_controls_restore", "tangent_closure", "tangent_overlap_changed",
-                      "sparse_roundtrip", "sparse_owned_roundtrip")}
+                      "sparse_roundtrip", "sparse_owned_roundtrip", "bound_states",
+                      "bound_mismatch", "bound_faces", "bound_multi_changed", "bound_multi_outside",
+                      "bound_multi_protected", "bound_multi_hidden_mismatch", "bound_multi_rejected")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -516,6 +518,29 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                          or not counts["tangent_overlap_changed"]))
                     or (controls == "MISMATCH" and (states != 8 or not failures))):
                 raise ValueError("Invalid tangent-low controls witness")
+            bound = row["bound_result"]
+            if (bound not in {"NOT_RUN", "REFUSED_BINDING", "MISMATCH",
+                              "REFUSED_MULTI", "MULTI_MISMATCH", "MATCH_PRIVATE"}
+                    or not 0 <= counts["bound_states"] <= 9
+                    or counts["bound_faces"] > 512
+                    or counts["bound_multi_rejected"] > 3
+                    or any(counts[k] > counts["bound_multi_changed"] for k in
+                           ("bound_multi_outside", "bound_multi_protected"))
+                    or (bound == "NOT_RUN" and any(counts[k] for k in
+                         ("bound_states", "bound_mismatch", "bound_faces", "bound_multi_changed",
+                          "bound_multi_rejected", "bound_multi_hidden_mismatch")))
+                    or (bound == "MATCH_PRIVATE" and
+                        (counts["bound_mismatch"] or not counts["bound_faces"]
+                         or not counts["bound_states"]))
+                    or (bound == "MATCH_PRIVATE" and row["lane"] == "CURRENT" and
+                        controls == "MATCH_PRIVATE" and
+                        (counts["bound_states"] != 9 or not counts["bound_multi_changed"]
+                         or counts["bound_multi_rejected"] != 3
+                         or any(counts[k] for k in ("bound_multi_outside",
+                              "bound_multi_protected", "bound_multi_hidden_mismatch"))))
+                    or (bound == "MATCH_PRIVATE" and row["lane"] == "HISTORICAL" and
+                        counts["bound_states"] != 1)):
+                raise ValueError("Invalid bound residual witness")
     return groups
 
 

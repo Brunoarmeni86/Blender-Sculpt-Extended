@@ -2669,7 +2669,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const MultiresSculptLayer *axis_layer = nullptr,
     Span<bke::subdiv::MultiresAxisCorrection> axis_shadow = {},
     Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow = {},
-    Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low = {});
+    Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low = {},
+    bool bind_staged_residuals = false);
 
 /* Independent full stage enumeration shared by PERF06 and RC2B.
  * This intentionally does not use the local reverse-index lookup. It is
@@ -5816,6 +5817,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t tangent_controls_nonfinite = 0, tangent_closure = 0;
                 uint64_t tangent_overlap_changed = 0;
                 uint64_t sparse_roundtrip = 0, sparse_owned_roundtrip = 0;
+                uint64_t bound_states = 0, bound_mismatch = 0, bound_faces = 0;
+                uint64_t bound_multi_changed = 0, bound_multi_outside = 0, bound_multi_protected = 0;
+                uint64_t bound_multi_hidden_mismatch = 0, bound_multi_rejected = 0;
+                const char *bound_result = "NOT_RUN";
                 const char *sparse_identity = "NOT_RUN";
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
@@ -6452,6 +6457,42 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                                   !finite_exact(old_positions[slot], next);
                         }
                         if (tangent_low_mismatch || tangent_low_protected) return "MISMATCH";
+                        /* Attach the clone's staging ONLY to the detached replay
+                         * stack. Both owners outlive every reference evaluator.
+                         * The active UID is provisional when the fixture is legacy. */
+                        if (bke::multires_layers::residual_stage_present(*replay_layer))
+                          return "REFUSED_STORAGE";
+                        const int saved_uid = replay_layer->sculpt_uid;
+                        const int saved_high_water = replay_mmd.sculpt_layer_uid_high_water;
+                        replay_layer->sculpt_uid = uid;
+                        replay_mmd.sculpt_layer_uid_high_water = std::max(saved_high_water, uid);
+                        replay_layer->residual_stage = clone->residual_stage;
+                        replay_layer->residual_stage_num = clone->residual_stage_num;
+                        BLI_SCOPED_DEFER([&]() {
+                          replay_layer->residual_stage = nullptr;
+                          replay_layer->residual_stage_num = 0;
+                          replay_layer->sculpt_uid = saved_uid;
+                          replay_mmd.sculpt_layer_uid_high_water = saved_high_water;
+                        });
+                        const auto compare_bound = [&](const SubdivCCG &oracle,
+                                                       Span<bke::subdiv::MultiresAxisCorrection> axis) {
+                          auto indexed = multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, replay_layer, axis, {}, {}, true);
+                          if (!indexed || !indexed->subdiv || indexed->positions.size() != n)
+                            return false;
+                          for (int64_t slot = 0; slot < n; ++slot)
+                            bound_mismatch += !finite_exact(oracle.positions[slot], indexed->positions[slot]);
+                          int last_face = -1;
+                          uint64_t faces = 0;
+                          for (const auto &r : indexed->subdiv->rc2_bound_residuals) {
+                            if (r.ptex != last_face) { ++faces; last_face = r.ptex; }
+                          }
+                          bound_faces = std::max(bound_faces, faces);
+                          ++bound_states;
+                          return true;
+                        };
+                        bound_result = compare_bound(*alternative, replay_axis.as_span()) ?
+                            (bound_mismatch ? "MISMATCH" : "MATCH_PRIVATE") : "REFUSED_BINDING";
                         alternative.reset();
                         /* Q07C/D: an accepted original-state tangent-low candidate
                          * is necessary but not sufficient for layer semantics.
@@ -6533,6 +6574,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             auto compensated = multires_perf06_full_reference(
                                 mesh, replay_mmd, ccg, replay_layer, axis, {}, terms);
                             if (!compensated || compensated->positions.size() != n) return false;
+                            /* Independent original single-layer oracle at this
+                             * exact control state; bound records remain attached
+                             * even when the owner is ineffective. */
+                            if (!compare_bound(*compensated, axis)) bound_result = "REFUSED_BINDING";
+                            else if (bound_mismatch) bound_result = "MISMATCH";
                             for (int64_t slot = 0; slot < n; ++slot) {
                               const auto &a = high_positions[slot], &b = compensated->positions[slot];
                               if (!finite_exact(a, a) || !finite_exact(b, b)) {
@@ -6584,6 +6630,130 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             if (other) break;
                           }
                           if (!other) return "NO_OVERLAP_LAYER";
+                          /* Second layer witness: actual materialized sample in
+                           * the same reader closure. Independently validate the
+                           * second owner's high bits and identity; exercise group
+                           * suppression against the original explicit lane.
+                           * Synthetic low is deliberately larger than rounding
+                           * noise, so a no-op cannot pass as multi-layer coverage. */
+                          const auto multi = [&]() -> bool {
+                            if (bke::multires_layers::residual_stage_present(*other)) return false;
+                            const int g = int(overlap_slot / area), i = int(overlap_slot % area);
+                            const int other_uid = other->sculpt_uid;
+                            const int high_water = replay_mmd.sculpt_layer_uid_high_water;
+                            std::vector<int> live_ids;
+                            for (const auto &item : replay_mmd.sculpt_layers)
+                              live_ids.push_back(item.sculpt_uid);
+                            const auto id_audit = storage::inspect_ids(std::move(live_ids), high_water);
+                            const int fresh = other_uid ? other_uid : storage::next_id(id_audit);
+                            if (!id_audit.valid || fresh <= 0) return false;
+                            MultiresLayerResidualStage record;
+                            record.corner_id = mmd.sculpt_corner_ids[g];
+                            record.sample = i;
+                            std::memcpy(record.high, other->disps[g].disps[i], sizeof(record.high));
+                            record.low[2] = 1.0e-5f;
+                            auto *stage = MEM_new<MultiresSculptLayer>("RC2 bound second stage");
+                            if (!stage) return false;
+                            BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*stage); });
+                            stage->sculpt_uid = fresh;
+                            stage->level = ccg.level;
+                            if (!bke::multires_layers::residual_stage_set_detached(
+                                    *stage, Span<MultiresLayerResidualStage>(&record, 1))) return false;
+                            auto single = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
+                                Span<Low>(low.data(), low.size()));
+                            if (!single || single->positions.size() != n) return false;
+                            Array<float3> single_positions = std::move(single->positions);
+                            single.reset();
+                            const int original_group_flag = other->group_flag;
+                            const int original_group_id = other->group_id;
+                            const int original_flag = other->flag;
+                            const int original_recording = replay_mmd.sculpt_layer_recording;
+                            other->sculpt_uid = fresh;
+                            replay_mmd.sculpt_layer_uid_high_water = std::max(high_water, fresh);
+                            other->residual_stage = stage->residual_stage;
+                            other->residual_stage_num = stage->residual_stage_num;
+                            BLI_SCOPED_DEFER([&]() {
+                              other->residual_stage = nullptr;
+                              other->residual_stage_num = 0;
+                              other->sculpt_uid = other_uid;
+                              other->group_flag = original_group_flag;
+                              other->group_id = original_group_id;
+                              other->flag = original_flag;
+                              replay_mmd.sculpt_layer_recording = original_recording;
+                              replay_mmd.sculpt_layer_uid_high_water = high_water;
+                            });
+                            auto combined = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            if (!combined || !combined->subdiv || combined->positions.size() != n)
+                              return false;
+                            bool second_bound = false;
+                            for (const auto &r : combined->subdiv->rc2_bound_residuals)
+                              second_bound |= r.directory == other->disps;
+                            if (!second_bound) return false;
+                            for (int64_t slot = 0; slot < n; ++slot) {
+                              const auto &a = single_positions[slot], &b = combined->positions[slot];
+                              if (!finite_exact(b, b)) return false;
+                              if (finite_exact(a, b)) continue;
+                              ++bound_multi_changed;
+                              bound_multi_outside += !closure.count(Slot(slot));
+                              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                              const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                                   bool(ccg.grid_hidden[slot / area][slot % area]);
+                              bound_multi_protected += hidden || mask == 1.0f;
+                            }
+                            combined.reset();
+                            single_positions = {};
+                            /* Reject a stale high witness, a duplicate UID and
+                             * an invalid corner without making any geometry. */
+                            auto &probe = stage->residual_stage[0];
+                            const float saved_high = probe.high[0];
+                            probe.high[0] = saved_high == 0.0f ? 1.0f : 0.0f;
+                            bound_multi_rejected += !multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            probe.high[0] = saved_high;
+                            other->sculpt_uid = uid;
+                            bound_multi_rejected += !multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            other->sculpt_uid = fresh;
+                            const int corner = probe.corner_id;
+                            probe.corner_id = 0;
+                            bound_multi_rejected += !multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            probe.corner_id = corner;
+                            /* Exercise the actual group toggle on a private,
+                             * isolated temporary group, not just its UI flag:
+                             * the native evaluator consults layer visibility. */
+                            int group_id = 1;
+                            for (const auto &entry : replay_mmd.sculpt_layers) {
+                              if (entry.group_id == std::numeric_limits<int>::max()) return false;
+                              group_id = std::max(group_id, entry.group_id + 1);
+                            }
+                            other->group_id = group_id;
+                            other->group_flag &= ~MULTIRES_SCULPT_LAYER_GROUP_HIDDEN;
+                            if (!bke::multires_layers::group_toggle_visibility(replay_mmd, group_id) ||
+                                bke::multires_layers::is_effective(*other)) return false;
+                            auto hidden_single = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
+                                Span<Low>(low.data(), low.size()));
+                            auto hidden_bound = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {}, {}, true);
+                            if (!hidden_single || !hidden_bound || !hidden_bound->subdiv ||
+                                hidden_single->positions.size() != n || hidden_bound->positions.size() != n)
+                              return false;
+                            for (const auto &r : hidden_bound->subdiv->rc2_bound_residuals)
+                              if (r.directory == other->disps) return false;
+                            for (int64_t slot = 0; slot < n; ++slot)
+                              bound_multi_hidden_mismatch += !finite_exact(
+                                  hidden_single->positions[slot], hidden_bound->positions[slot]);
+                            return true;
+                          };
+                          if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0) {
+                            if (!multi()) bound_result = "REFUSED_MULTI";
+                            else if (!bound_multi_changed || bound_multi_outside ||
+                                     bound_multi_protected || bound_multi_hidden_mismatch ||
+                                     bound_multi_rejected != 3) bound_result = "MULTI_MISMATCH";
+                          }
                           {
                             const float other_strength = other->strength;
                             BLI_SCOPED_DEFER([&]() { other->strength = other_strength; });
@@ -6839,6 +7009,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "tangent_controls_nonfinite=%llu tangent_controls_restore=%llu "
                             "tangent_closure=%llu tangent_overlap_changed=%llu "
                             "sparse_identity=%s sparse_roundtrip=%llu sparse_owned_roundtrip=%llu "
+                            "bound_result=%s bound_states=%llu bound_mismatch=%llu bound_faces=%llu "
+                            "bound_multi_changed=%llu bound_multi_outside=%llu bound_multi_protected=%llu "
+                            "bound_multi_hidden_mismatch=%llu bound_multi_rejected=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -6876,7 +7049,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(tangent_closure),
                             static_cast<unsigned long long>(tangent_overlap_changed), sparse_identity,
                             static_cast<unsigned long long>(sparse_roundtrip),
-                            static_cast<unsigned long long>(sparse_owned_roundtrip));
+                            static_cast<unsigned long long>(sparse_owned_roundtrip), bound_result,
+                            static_cast<unsigned long long>(bound_states),
+                            static_cast<unsigned long long>(bound_mismatch),
+                            static_cast<unsigned long long>(bound_faces),
+                            static_cast<unsigned long long>(bound_multi_changed),
+                            static_cast<unsigned long long>(bound_multi_outside),
+                            static_cast<unsigned long long>(bound_multi_protected),
+                            static_cast<unsigned long long>(bound_multi_hidden_mismatch),
+                            static_cast<unsigned long long>(bound_multi_rejected));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
@@ -8122,7 +8303,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const MultiresSculptLayer *axis_layer,
     const Span<bke::subdiv::MultiresAxisCorrection> axis_shadow,
     const Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow,
-    const Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low)
+    const Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low,
+    const bool bind_staged_residuals)
 {
   using namespace bke::subdiv;
   const int side = ccg.grid_size;
@@ -8199,6 +8381,77 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     std::copy(tangent_low.begin(), tangent_low.end(), subdiv->rc2_tangent_low_shadow.begin());
     subdiv->rc2_tangent_low_directory = axis_layer->disps;
     subdiv->rc2_tangent_low_area = ccg.grid_area;
+  }
+  if (bind_staged_residuals) {
+    /* Explicit detached-reference admission only. No ordinary caller may
+     * implicitly consume dormant file staging or bypass mutation policy. */
+    if (!tangent_low.is_empty() || !raw_shadow.is_empty() || !mmd.sculpt_corner_ids ||
+        mmd.sculpt_corner_ids_num != mesh.corners_num ||
+        MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int)) return {};
+    const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
+    if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected) return {};
+    const auto faces = mesh.faces();
+    const auto offsets = face_ptex_offset_get(subdiv.get());
+    if (offsets.size() != faces.size() + 1 || ccg.grid_to_face_map.size() != mesh.corners_num)
+      return {};
+    std::unordered_map<int, int> corner_grid;
+    for (int g = 0; g < mesh.corners_num; ++g) {
+      const int id = mmd.sculpt_corner_ids[g];
+      if (id <= 0 || !corner_grid.emplace(id, g).second) return {};
+    }
+    std::vector<int> uids;
+    for (const auto &layer : mmd.sculpt_layers) uids.push_back(layer.sculpt_uid);
+    if (!bke::multires_layer_residual::inspect_ids(
+             std::move(uids), mmd.sculpt_layer_uid_high_water).valid) return {};
+    const auto *base = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+    if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) return {};
+    std::vector<MultiresBoundResidual> records;
+    size_t total = 0;
+    int ordinal = 0;
+    for (const auto &layer : mmd.sculpt_layers) {
+      const int current = ordinal++;
+      if (!bke::multires_layers::residual_stage_present(layer)) continue;
+      if (!bke::multires_layers::residual_stage_valid(layer) ||
+          layer.sculpt_uid <= 0 || layer.level != ccg.level || !layer.disps ||
+          layer.grids_num != mesh.corners_num ||
+          MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps) ||
+          !std::isfinite(layer.strength)) return {};
+      total += size_t(layer.residual_stage_num);
+      if (total > 512) return {};
+      for (int j = 0; j < layer.residual_stage_num; ++j) {
+        const auto &r = layer.residual_stage[j];
+        const auto found = corner_grid.find(r.corner_id);
+        if (found == corner_grid.end()) return {};
+        const int g = found->second, f = ccg.grid_to_face_map[g];
+        if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
+            !faces[f].contains(g) || offsets[f + 1] != offsets[f] + 1) return {};
+        const auto &grid = layer.disps[g];
+        const auto &native = base[g];
+        if (!grid.disps || !native.disps || grid.level != ccg.level ||
+            native.level != ccg.level || grid.totdisp != ccg.grid_area ||
+            native.totdisp != ccg.grid_area ||
+            MEM_allocN_len(grid.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
+            MEM_allocN_len(native.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
+            std::memcmp(grid.disps[r.sample], r.high, sizeof(r.high)) != 0) return {};
+        if (bke::multires_layers::is_effective(layer)) {
+          records.push_back({offsets[f], current, layer.disps,
+                             uint64_t(g) * ccg.grid_area + uint64_t(r.sample), float3(r.low)});
+        }
+      }
+    }
+    std::sort(records.begin(), records.end(), [](const auto &a, const auto &b) {
+      if (a.ptex != b.ptex) return a.ptex < b.ptex;
+      if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
+      return a.slot < b.slot;
+    });
+    for (size_t j = 1; j < records.size(); ++j) {
+      if (records[j-1].ptex == records[j].ptex && records[j-1].ordinal == records[j].ordinal &&
+          records[j-1].slot == records[j].slot) return {};
+    }
+    subdiv->rc2_bound_residuals.reinitialize(records.size());
+    std::copy(records.begin(), records.end(), subdiv->rc2_bound_residuals.begin());
+    subdiv->rc2_bound_residual_area = ccg.grid_area;
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};
