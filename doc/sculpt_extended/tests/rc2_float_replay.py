@@ -418,15 +418,25 @@ def audit_correction_registry(path, raw, carry):
         if [row.get("lane") for row in group] != expected:
             raise ValueError("Missing or duplicated correction registry witness")
         for row in group:
-            counts = {k: int(row[k]) for k in ("payload", "tangent", "raw", "mismatch")}
+            counts = {k: int(row[k]) for k in ("payload", "tangent", "raw", "mismatch",
+                      "payload_replayed", "replay_pages", "page_mismatch", "semantic_states",
+                      "semantic_failures", "zero_changed", "tiny_changed", "hidden_changed",
+                      "negative_changed")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
             if row["result"] != "MATCH_PRIVATE":
                 raise ValueError("Correction registry needs review: " + row["result"])
             if (counts["mismatch"] or not counts["payload"] or not counts["tangent"]
-                    or counts["raw"] != int(r["eligible"])):
+                    or counts["raw"] != int(r["eligible"])
+                    or counts["payload_replayed"] != counts["payload"]
+                    or not counts["replay_pages"] or counts["page_mismatch"]):
                 raise ValueError("Incomplete or mismatching registry replay")
+            if (counts["semantic_states"] != (4 if row["lane"] == "CURRENT" else 0)
+                    or any(counts[key] for key in ("semantic_failures", "zero_changed",
+                                                 "tiny_changed", "hidden_changed"))
+                    or (row["lane"] == "HISTORICAL" and counts["negative_changed"])):
+                raise ValueError("Correction semantics witness failed")
     return groups
 
 

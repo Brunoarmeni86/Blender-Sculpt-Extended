@@ -5782,8 +5782,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                * All payload pages stay private. Reconstruct the tangent/raw
                * evaluator inputs FROM the sorted registry, not from the source
                * vectors, then compare every output with the accepted native witness.
-               * Payload replacements are already installed in the detached pages;
-               * this pass verifies their bits, not a second application.
+               * Q06E: build another private directory from master + immutable stage,
+               * apply registry payload replacements exactly once, compare its bytes,
+               * and rebuild with the registry's tangent/raw terms.
                */
               const auto review_registry = [&](const char *lane,
                                                const bool historical,
@@ -5794,6 +5795,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 namespace corr = bke::multires_corrections;
                 using bke::multires_reconstruction_audit::finite_exact;
                 uint64_t payload_count = 0, tangent_count = 0, raw_count = 0, mismatch = 0;
+                uint64_t payload_replayed = 0, replay_page_count = 0, page_mismatch = 0;
+                uint64_t semantic_states = 0, semantic_failures = 0;
+                std::array<uint64_t, 4> semantic_changed{};
                 const char *status = "REFUSED_SCOPE";
                 const auto run = [&]() -> const char * {
                   if (!exact_view && std::strcmp(raw_result, "EXACT_PRIVATE") != 0 &&
@@ -5985,6 +5989,70 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                           const std::vector<corr::Record> &rows) {
                     if (!scope.matches(current_scope()) || rows.size() != records.size() ||
                         !union_view->subdiv) return false;
+                    /* No dependence on the corrected private pages as a source.
+                     * Only original layer descriptors and the validated stage
+                     * are used to initialize a second owned page set. Borrowed
+                     * clean master pages remain read-only. Bound all new page
+                     * allocations before the first copy. */
+                    constexpr uint64_t replay_page_budget = 16ULL * 1024 * 1024;
+                    if (!grid_bytes || uint64_t(grids.size()) + uint64_t(historical) >
+                                           replay_page_budget / grid_bytes)
+                      return false;
+                    Array<MDisps> replay_directory(layer.grids_num);
+                    Array<Grid *> replay_pages(layer.grids_num, nullptr);
+                    BLI_SCOPED_DEFER([&]() {
+                      for (Grid *page : replay_pages) MEM_SAFE_DELETE(page);
+                    });
+                    for (int g = 0; g < layer.grids_num; ++g) {
+                      replay_directory[g] = layer.disps[g];
+                    }
+                    const auto make_page = [&](const int g) {
+                      if (g < 0 || g >= layer.grids_num) return false;
+                      if (replay_pages[g]) return true;
+                      const MDisps &master = layer.disps[g];
+                      if (master.disps && (master.level != mmd.totlvl || master.totdisp != area))
+                        return false;
+                      Grid *page = MEM_new_array_zeroed<Grid>(area, "RC2 registry independent replay");
+                      if (!page) return false;
+                      replay_pages[g] = page;
+                      if (master.disps) std::memcpy(page, master.disps, grid_bytes);
+                      replay_directory[g].disps = page;
+                      ++replay_page_count;
+                      return true;
+                    };
+                    for (const int dirty_i : grids.index_range()) {
+                      const int g = grids[dirty_i];
+                      if (!make_page(g)) return false;
+                      bke::multires_layers::exact_stage_slice_store(
+                          area, offset(dirty_i), compact_staging,
+                          [&](int i) { return selected(g, i); },
+                          [&](int i, uint64_t src) {
+                            copy_v3_v3(replay_pages[g][i], staged[int64_t(src)]);
+                          });
+                    }
+                    if (historical && (historical_slot >= uint64_t(n) ||
+                                       !make_page(int(historical_slot / area)))) return false;
+                    MultiresModifierData replay_mmd = dna::shallow_copy(mmd);
+                    Array<MultiresSculptLayer> replay_stack(mmd.sculpt_layers.count());
+                    MultiresSculptLayer *replay_layer = nullptr;
+                    int stack_i = 0;
+                    for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+                      if (stack_i >= replay_stack.size()) return false;
+                      replay_stack[stack_i] = entry;
+                      replay_stack[stack_i].prev = stack_i ? &replay_stack[stack_i - 1] : nullptr;
+                      replay_stack[stack_i].next = stack_i + 1 < replay_stack.size() ?
+                                                         &replay_stack[stack_i + 1] : nullptr;
+                      if (&entry == &layer) {
+                        if (replay_layer) return false;
+                        replay_layer = &replay_stack[stack_i];
+                        replay_layer->disps = replay_directory.data();
+                      }
+                      ++stack_i;
+                    }
+                    if (!replay_layer || stack_i != replay_stack.size()) return false;
+                    replay_mmd.sculpt_layers.first = &replay_stack.first();
+                    replay_mmd.sculpt_layers.last = &replay_stack.last();
+
                     Vector<bke::subdiv::MultiresAxisCorrection> replay_axis;
                     std::vector<RawCorrection> replay_raw;
                     const Span<int> offsets = bke::subdiv::face_ptex_offset_get(union_view->subdiv);
@@ -5996,8 +6064,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       const Slot slot = Slot(g) * area + i;
                       const float3 expected = value(row.expected), proposed = value(row.proposed);
                       if (row.key.domain == corr::Domain::Payload) {
-                        if (!directory[g].disps ||
+                        const bool historical_writer = historical && slot == historical_slot;
+                        if ((!historical_writer && !admitted(slot)) ||
+                            (historical_writer && (!finite_exact(expected, historical_expected) ||
+                                                   !finite_exact(proposed, historical_proposed))) ||
+                            !replay_pages[g] || replay_directory[g].disps != replay_pages[g] ||
+                            !finite_exact(float3(replay_pages[g][i]), expected) ||
+                            !directory[g].disps ||
                             !finite_exact(float3(directory[g].disps[i]), proposed)) return false;
+                        copy_v3_v3(replay_pages[g][i], proposed);
+                        ++payload_replayed;
                       }
                       else if (row.key.domain == corr::Domain::Tangent) {
                         if (!finite_exact(expected, float3(0.0f)) ||
@@ -6031,8 +6107,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               [](const auto &a, const auto &b) { return a.key_less(b); });
                     if (replay_axis.size() != axis_corrections.size() ||
                         replay_raw.size() != raw_corrections.size()) return false;
+                    for (int g = 0; g < layer.grids_num; ++g) {
+                      const MDisps &a = replay_directory[g], &b = directory[g];
+                      bool same = a.level == b.level && a.totdisp == b.totdisp &&
+                                  a.hidden == b.hidden && bool(a.disps) == bool(b.disps);
+                      if (same && a.disps) {
+                        same = a.level == mmd.totlvl && a.totdisp == area &&
+                               std::memcmp(a.disps, b.disps, grid_bytes) == 0;
+                      }
+                      page_mismatch += !same;
+                    }
+                    if (page_mismatch || payload_replayed != payload_count) return false;
                     auto replay_view = multires_perf06_full_reference(
-                        mesh, candidate_mmd, ccg, axis_layer, replay_axis.as_span(),
+                        mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(),
                         Span<RawCorrection>(replay_raw.data(), replay_raw.size()));
                     if (!replay_view || replay_view->positions.size() != n) return false;
                     for (int64_t slot = 0; slot < n; ++slot) {
@@ -6041,7 +6128,109 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                                           union_view->positions[slot];
                       mismatch += !finite_exact(expected, replay_view->positions[slot]);
                     }
-                    return mismatch == 0;
+                    if (mismatch) return false;
+                    /* Release the borrowed evaluator BEFORE changing its
+                     * private layer stack or pages. Raw-position records are
+                     * fixed-state evidence: no raw override is attached to
+                     * ANY changed-weight/visibility reconstruction below.
+                     * Compare equal-state surfaces with/without corrections.
+                     * For an ineffective layer the effect must be exactly zero;
+                     * for a negative active weight only measure finite influence,
+                     * not equality with the old sculpt target. */
+                    replay_view.reset();
+                    if (!historical) {
+                      const float original_strength = replay_layer->strength;
+                      const int original_flag = replay_layer->flag;
+                      const std::array<float, 4> weights{
+                          0.0f, 5.0e-7f, original_strength, -std::abs(original_strength)};
+                      const auto set_payload = [&](bool proposed) {
+                        /* Resolve and check all records before writing any
+                         * bytes, even though all destinations are private. */
+                        for (const auto &row : rows) {
+                          if (row.key.domain != corr::Domain::Payload) continue;
+                          const int g = corner_grid.at(row.key.corner);
+                          const int i = int(row.key.sample);
+                          if (!replay_pages[g] ||
+                              !finite_exact(float3(replay_pages[g][i]),
+                                            value(proposed ? row.expected : row.proposed)))
+                            return false;
+                        }
+                        for (const auto &row : rows) {
+                          if (row.key.domain != corr::Domain::Payload) continue;
+                          const int g = corner_grid.at(row.key.corner);
+                          copy_v3_v3(replay_pages[g][int(row.key.sample)],
+                                     value(proposed ? row.proposed : row.expected));
+                        }
+                        return true;
+                      };
+                      for (size_t j = 0; j < weights.size(); ++j) {
+                        replay_layer->strength = weights[j];
+                        replay_layer->flag = j == 2 ? original_flag & ~MULTIRES_SCULPT_LAYER_VISIBLE :
+                                                      original_flag;
+                        const bool effective = bke::multires_layers::is_effective(*replay_layer);
+                        if (effective != (j == 3)) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                        const Span<bke::subdiv::MultiresAxisCorrection> weight_axis =
+                            effective ? replay_axis.as_span() :
+                                        Span<bke::subdiv::MultiresAxisCorrection>();
+                        auto weighted = multires_perf06_full_reference(
+                            mesh, replay_mmd, ccg, replay_layer, weight_axis);
+                        if (!weighted || weighted->positions.size() != n) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                        /* Retain numeric positions only, not the evaluator. */
+                        Array<float3> weighted_positions = std::move(weighted->positions);
+                        weighted.reset();
+                        if (!set_payload(false)) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                        auto baseline = multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                        if (!baseline || baseline->positions.size() != n) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                        Metrics weight_delta;
+                        for (int64_t slot = 0; slot < n; ++slot) {
+                          weight_delta.add(baseline->positions[slot], weighted_positions[slot]);
+                        }
+                        baseline.reset();
+                        if (!set_payload(true)) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                        ++semantic_states;
+                        semantic_changed[j] = weight_delta.bit_changed;
+                        if (!weight_delta.comparable() || (!effective && weight_delta.bit_changed)) {
+                          ++semantic_failures;
+                          return false;
+                        }
+                      }
+                      replay_layer->strength = original_strength;
+                      replay_layer->flag = original_flag;
+                      /* Restoration must recover the previously accepted
+                       * full result with the original fixed-state raw terms. */
+                      auto restored = multires_perf06_full_reference(
+                          mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(),
+                          Span<RawCorrection>(replay_raw.data(), replay_raw.size()));
+                      if (!restored || restored->positions.size() != n) {
+                        ++semantic_failures;
+                        return false;
+                      }
+                      for (int64_t slot = 0; slot < n; ++slot) {
+                        const float3 &expected = raw_allowed.count(Slot(slot)) ?
+                            ccg.positions[slot] : union_view->positions[slot];
+                        mismatch += !finite_exact(expected, restored->positions[slot]);
+                      }
+                      if (mismatch) {
+                        ++semantic_failures;
+                        return false;
+                      }
+                    }
+                    return true;
                   };
                   const auto result = registry.prepare(captured, records, corr::Registry::default_budget,
                                                        verify, current_scope);
@@ -6062,11 +6251,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   status = "REFUSED_ALLOCATION";
                 }
                 std::printf("[STABLE01_RC2_CORRECTION_REGISTRY] lane=%s result=%s payload=%llu "
-                            "tangent=%llu raw=%llu mismatch=%llu master_stores=0 authority=0\n",
+                            "tangent=%llu raw=%llu mismatch=%llu payload_replayed=%llu "
+                            "replay_pages=%llu page_mismatch=%llu semantic_states=%llu "
+                            "semantic_failures=%llu zero_changed=%llu tiny_changed=%llu "
+                            "hidden_changed=%llu negative_changed=%llu master_stores=0 authority=0\n",
                             lane, status, static_cast<unsigned long long>(payload_count),
                             static_cast<unsigned long long>(tangent_count),
                             static_cast<unsigned long long>(raw_count),
-                            static_cast<unsigned long long>(mismatch));
+                            static_cast<unsigned long long>(mismatch),
+                            static_cast<unsigned long long>(payload_replayed),
+                            static_cast<unsigned long long>(replay_page_count),
+                            static_cast<unsigned long long>(page_mismatch),
+                            static_cast<unsigned long long>(semantic_states),
+                            static_cast<unsigned long long>(semantic_failures),
+                            static_cast<unsigned long long>(semantic_changed[0]),
+                            static_cast<unsigned long long>(semantic_changed[1]),
+                            static_cast<unsigned long long>(semantic_changed[2]),
+                            static_cast<unsigned long long>(semantic_changed[3]));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr);
 
