@@ -98,7 +98,7 @@ def matrix(suite):
                         extra = ("--retained-assets-perf06",) if regional else ()
                         if frame:
                             extra += ("--shared-frame-cache-perf06",)
-                        rows.append((name+suffix,opts+extra+("--shared-receipt-probe",)))
+                        rows.append((name+suffix,opts+extra+("--shared-receipt-probe", "--rc1-shared-fixture")))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -362,7 +362,16 @@ def self_test():
     assert len(matrix("f22")) == 14
     assert len(matrix("stable01")) == 12 and len(matrix("stable01-all")) == 26
     assert len({name for name, _ in matrix("stable01-all")}) == 26
-    from run_perf01_layer_pilot import stable_profile_flags
+    from run_perf01_layer_pilot import stable_profile_flags, rc1_control_flags
+    assert rc1_control_flags({"BLENDER_TEST":"1","BSE_TEST":"1"}, "PREPARE", "GLOBAL", True, True) == {"BSE_TEST":"1"}
+    for frame in (False, True):
+        for regional in (False, True):
+            flags = rc1_control_flags({}, "CHECK", "STAGED", frame, regional)
+            assert flags["BLENDER_SCULPT_FAST_TANGENT_SOLVE"] == str(int(frame))
+            assert flags["BLENDER_SCULPT_COMMIT_FRAME_CACHE"] == str(int(frame))
+            assert flags["BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06"] == str(int(regional))
+            assert rc1_control_flags({}, "TIMING", "STAGED", frame, regional) == {}
+            assert rc1_control_flags({}, "CHECK", "GLOBAL", frame, regional) == {}
     inherited = {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_LOCAL_COMMIT": "0",
                  "BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02": "1"}
     assert stable_profile_flags(inherited, "default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
@@ -480,6 +489,7 @@ def main():
               "version":version,"suite":args.suite,"production_authority":False,"cells":[]}
     write(out/"campaign.json",report)
     stable_origins = {}
+    recovery_origins = {}
     for name,options in matrix(args.suite):
         cell = out/name
         cell.mkdir()
@@ -498,6 +508,16 @@ def main():
                     write(out/"campaign.json",report)
                     continue
                 cmd += ["--stable-fixture-origin", str(origin)]
+        recovery_key = None
+        if args.suite == "stable01-rc1-recovery":
+            recovery_key = name.split("_",1)[0]
+            if not name.endswith("_full_direct"):
+                origin = recovery_origins.get(recovery_key)
+                if origin is None:
+                    report["cells"].append(dict(cell=name,status="COMMON_FIXTURE_UNAVAILABLE"))
+                    write(out/"campaign.json",report)
+                    continue
+                cmd += ["--stable-fixture-origin",str(origin)]
         print("F20 CELL",name,flush=True)
         started = time.monotonic()
         with (cell/"runner.log").open("w",encoding="utf-8") as log:
@@ -558,6 +578,33 @@ def main():
                     row["fixture_hash_verified"] = (
                         bool(row["fixture_sha256"]) and (run/"factory_layer.blend").is_file() and
                         digest(run/"factory_layer.blend") == row["fixture_sha256"])
+                    prepared = origin if origin is not None else run
+                    prep_identity = load(prepared/"identity.json") or {}
+                    prep_phase = prep_identity.get("fixture_prepare_phase")
+                    prep_results = load(prepared/"results.json") or {}
+                    prep_flags = (load(prepared/prep_phase/"flags.json")
+                                  if prep_phase in ("GLOBAL_PREPARE","GLOBAL_PREPARE_RETRY1","GLOBAL_PREPARE_RETRY2") else None)
+                    row["fixture_provenance_match"] = bool(
+                        row["identity_matches"] and row["fixture_hash_verified"] and
+                        identity.get("stable_fixture_policy") == "rc1-neutral-shared-v1" and
+                        identity.get("fixture_origin") == ("VERIFIED_COPY" if origin is not None else "PREPARED_NEUTRAL") and
+                        prep_identity.get("source_head") == head and prep_identity.get("binary_sha256") == binary_sha and
+                        prep_identity.get("fixture_origin") == "PREPARED_NEUTRAL" and
+                        prep_identity.get("fixture_sha256") == row["fixture_sha256"] and
+                        prep_results.get(prep_phase,{}).get("result") == "COMPLETE_REVIEW_REQUIRED" and
+                        isinstance(prep_flags,dict) and not any(k.upper().startswith("BLENDER_") for k in prep_flags) and
+                        prep_flags.get("BSE_PERF06_PROTECTED_FIXTURE","0") == str(int(recovery_key=="protected")) and
+                        prep_flags.get("BSE_PERF01_RECONSTRUCTION") == "1" and
+                        (prepared/"factory_layer.blend").is_file() and
+                        digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
+                    if origin is None and row["fixture_provenance_match"]:
+                        recovery_origins[recovery_key] = run
+                    actual_flags = load(run/"STAGED_CHECK"/"flags.json") or {}
+                    frame = str(int("--shared-frame-cache-perf06" in options))
+                    region = str(int("--retained-assets-perf06" in options))
+                    row["rc1_flags_match"] = (actual_flags.get("BLENDER_SCULPT_FAST_TANGENT_SOLVE") == frame and
+                        actual_flags.get("BLENDER_SCULPT_COMMIT_FRAME_CACHE") == frame and
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06") == region)
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
@@ -654,7 +701,9 @@ def main():
                 row["status"]="F22_OBSERVATION_INCOMPLETE"
             if row.get("rc0_probe", {}).get("complete") is False:
                 row["status"]="RC0_PROBE_INCOMPLETE"
-            if row.get("rc1_recovery", {}).get("complete") is False:
+            if recovery_key is not None and not (row.get("fixture_provenance_match") and row.get("rc1_flags_match")):
+                row["status"]="RC1_CONTROL_INCOMPLETE"
+            elif row.get("rc1_recovery", {}).get("complete") is False:
                 row["status"]="RC1_RECOVERY_INCOMPLETE"
             elif row.get("rc1_recovery", {}).get("requested_exercised") is False:
                 row["status"]="RC1_FEATURE_NOT_EXERCISED"
@@ -674,13 +723,15 @@ def main():
             cells = [c for c in report["cells"] if c["cell"].startswith(prefix)]
             hashes = {c.get("fixture_sha256") for c in cells}
             matched = (len(cells) == 4 and len(hashes) == 1 and
-                       all(c.get("fixture_hash_verified") for c in cells))
+                       all(c.get("fixture_hash_verified") and c.get("fixture_provenance_match") for c in cells))
             report["fixture_pairing"][prefix.rstrip("_")] = dict(
                 byte_identical=bool(matched), hashes=sorted(h for h in hashes if h),
                 cells=len(cells), production_authority=False)
         # RC1 diagnostics do not imply a paired timing benchmark.
         report["paired_timing_authorized"] = False
         write(out/"campaign.json",report)
+        if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
+            return 2
     print("F20 REPORT:",out,flush=True)
     return 0 if all(c["status"]=="COMPLETE_REVIEW_REQUIRED" for c in report["cells"]) else 2
 
