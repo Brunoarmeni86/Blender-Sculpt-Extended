@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
+#include "BKE_multires_master_write_observations.hh"
 
 #include <cassert>
 #include <iostream>
@@ -9,6 +10,41 @@ using namespace blender::bke::multires_corrections;
 
 int main()
 {
+  using blender::bke::multires_owner::ObservedWriteEpoch;
+  using blender::bke::multires_owner::WriteObservation;
+  using blender::bke::multires_owner::WriteObservationState;
+  using blender::bke::multires_owner::MasterWriteObservations;
+  constexpr WriteObservation exhausted{std::numeric_limits<uint64_t>::max()};
+  static_assert(exhausted.state() == WriteObservationState::Exhausted);
+  static_assert(!exhausted.usable_private());
+  static_assert(WriteObservation{}.state() == WriteObservationState::Unobserved);
+  static_assert(WriteObservation{}.usable_private());
+  ObservedWriteEpoch epoch;
+  assert(epoch.snapshot().state() == WriteObservationState::Unobserved && epoch.read() == 0);
+  epoch.advance();
+  const auto first = epoch.snapshot();
+  assert(first.state() == WriteObservationState::Observed && first.token == epoch.read());
+  epoch.advance();
+  assert(!(epoch.snapshot() == first) && epoch.read() > first.token);
+  MasterWriteObservations master;
+  const auto before_write = master.correction_observations();
+  for (const auto &value : before_write) assert(value.state() == WriteObservationState::Unobserved);
+  master.visibility.advance();
+  assert(master.correction_observations() != before_write);
+  const auto before_color = master.correction_observations();
+  master.colors.advance();
+  assert(master.correction_observations() == before_color);
+  // Exhaustion injection in the standalone process only; restore global allocator
+  // before the other isolated tests, never do this in Blender runtime.
+  auto &generation = blender::bke::multires_journal::next_lifetime_generation;
+  const auto saved_generation = generation.load();
+  generation.store(std::numeric_limits<uint64_t>::max());
+  epoch.advance();
+  assert(epoch.read() == 0 && epoch.snapshot().state() == WriteObservationState::Exhausted);
+  generation.store(saved_generation);
+  epoch.advance();
+  assert(epoch.snapshot().state() == WriteObservationState::Exhausted);
+
   Scope live;
   live.ticket = {11, 12, 13, 4, 1156, 81};
   live.stack_epoch = 14;

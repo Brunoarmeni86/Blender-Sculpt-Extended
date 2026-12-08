@@ -401,7 +401,7 @@ def audit_carry_pair(path, raw, requested):
     return rows
 
 
-def audit_correction_registry(path, raw, carry):
+def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
     tag = "[STABLE01_RC2_CORRECTION_REGISTRY] "
     end_tag = "[STABLE01_RC2_CARRY_PAIR] "
     groups, pending = [], []
@@ -411,9 +411,11 @@ def audit_correction_registry(path, raw, carry):
         elif line.startswith(end_tag):
             groups.append(pending)
             pending = []
-    if pending or len(groups) != len(raw) or len(groups) != len(carry):
+    if pending or len(groups) != len(raw) or len(groups) != len(carry) or len(groups) != len(combined):
         raise ValueError("Unpaired registry witness")
-    for group, r, c in zip(groups, raw, carry, strict=True):
+    if evidence is not None:
+        evidence.extend(groups)
+    for group, r, c, a in zip(groups, raw, carry, combined, strict=True):
         expected = ["CURRENT", "HISTORICAL"] if c["result"] == "EXACT_PRIVATE" else ["CURRENT"]
         if [row.get("lane") for row in group] != expected:
             raise ValueError("Missing or duplicated correction registry witness")
@@ -422,13 +424,19 @@ def audit_correction_registry(path, raw, carry):
                       "payload_replayed", "replay_pages", "page_mismatch", "semantic_states",
                       "semantic_failures", "zero_changed", "tiny_changed", "hidden_changed",
                       "negative_changed", "low_keys", "low_solved", "low_mismatch",
-                      "private_exchange", "stale_refused")}
+                      "private_exchange", "stale_refused", "master_unobserved",
+                      "master_observed", "master_exhausted")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
             if row["result"] != "MATCH_PRIVATE":
-                raise ValueError("Correction registry needs review: " + row["result"])
-            if (counts["mismatch"] or not counts["payload"] or not counts["tangent"]
+                raise ValueError("Correction registry needs review: " + row["result"]
+                                 + " at " + row.get("detail", "unknown"))
+            if (row.get("detail") != "complete"
+                    or counts["master_exhausted"]
+                    or counts["master_unobserved"] + counts["master_observed"] != 6
+                    or counts["mismatch"] or not (counts["payload"] + counts["tangent"] + counts["raw"])
+                    or counts["tangent"] != int(a["selected"])
                     or counts["raw"] != int(r["eligible"])
                     or counts["payload_replayed"] != counts["payload"]
                     or not counts["replay_pages"] or counts["page_mismatch"]):
@@ -441,13 +449,17 @@ def audit_correction_registry(path, raw, carry):
             if counts["private_exchange"] != 1 or counts["stale_refused"] != 1:
                 raise ValueError("Private transaction contract not exercised")
             status = row["low_result"]
-            if (status not in {"UNREACHABLE", "REBUILD_FAILED", "MISMATCH", "MATCH_PRIVATE"}
+            if (status not in {"NOT_NEEDED", "BASELINE_MISMATCH", "UNREACHABLE",
+                               "REBUILD_FAILED", "MISMATCH", "MATCH_PRIVATE"}
+                    or counts["low_keys"] != int(r["keys"])
                     or not 0 <= counts["low_solved"] <= counts["low_keys"] <= counts["raw"]
+                    or (status == "NOT_NEEDED") != (counts["low_keys"] == 0)
                     or (status == "MATCH_PRIVATE" and
                         (not counts["low_keys"] or counts["low_solved"] != counts["low_keys"]
                          or counts["low_mismatch"]))
                     or (status == "MISMATCH" and not counts["low_mismatch"])
-                    or (status in {"REBUILD_FAILED", "UNREACHABLE"} and counts["low_mismatch"])):
+                    or (status in {"NOT_NEEDED", "BASELINE_MISMATCH", "REBUILD_FAILED",
+                                   "UNREACHABLE"} and counts["low_mismatch"])):
                 raise ValueError("Invalid weighted low witness")
     return groups
 
@@ -549,7 +561,10 @@ def main():
                         for row in first_raw):
                     raise ValueError("Unsafe or incomplete raw discovery witness")
                 first_carry = audit_carry_pair(stdout, first_raw, False)
-                first_registry = audit_correction_registry(stdout, first_raw, first_carry)
+                entry["discovery_registry"] = []
+                first_registry = audit_correction_registry(
+                    stdout, first_raw, first_carry, first_combined,
+                    evidence=entry["discovery_registry"])
                 discovery = derive_pair_manifest(first_raw, first_journal, first_stages, first_writers)
                 entry["carry_discovery"] = discovery
                 entry["discovery_exit"] = entry["exit"]
@@ -601,8 +616,9 @@ def main():
                     entry["carry_payload_journal"] = journal
                     entry["carry_payload_transitions"] = compare_carry_payloads(journal)
                     entry["carry_pair_shadow"] = audit_carry_pair(stdout, raw, bool(carry_manifest))
-                    entry["correction_registry"] = audit_correction_registry(
-                        stdout, raw, entry["carry_pair_shadow"])
+                    entry["correction_registry"] = []
+                    audit_correction_registry(stdout, raw, entry["carry_pair_shadow"], combined,
+                                              evidence=entry["correction_registry"])
                     if discovery_evidence is not None:
                         replay_evidence = (entry["commits"], axis, combined, seam, stages, 
                                            entry["axis_payload_seam_writers"],

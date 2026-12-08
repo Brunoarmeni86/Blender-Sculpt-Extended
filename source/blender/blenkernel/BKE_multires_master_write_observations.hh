@@ -23,6 +23,22 @@ inline bool master_generation_probe_enabled()
   return enabled;
 }
 
+/* Q06K: distinguish no write observation from exhausted observation.
+ * Legacy read() intentionally retains its original zero-on-both contract.
+ * A snapshot is only a revocation witness, never a generation lease. */
+enum class WriteObservationState { Unobserved, Observed, Exhausted };
+
+struct WriteObservation {
+  uint64_t token = 0;
+  constexpr WriteObservationState state() const
+  {
+    return token == std::numeric_limits<uint64_t>::max() ? WriteObservationState::Exhausted :
+           token ? WriteObservationState::Observed : WriteObservationState::Unobserved;
+  }
+  constexpr bool usable_private() const { return state() != WriteObservationState::Exhausted; }
+  constexpr bool operator==(const WriteObservation &other) const { return token == other.token; }
+};
+
 class ObservedWriteEpoch {
   std::atomic<uint64_t> token_{0};
 
@@ -46,10 +62,15 @@ class ObservedWriteEpoch {
                                          std::memory_order_relaxed)) {}
   }
 
+  WriteObservation snapshot() const
+  {
+    return {token_.load(std::memory_order_acquire)};
+  }
+
   uint64_t read() const
   {
-    const uint64_t token = token_.load(std::memory_order_acquire);
-    return token == std::numeric_limits<uint64_t>::max() ? 0 : token;
+    const auto value = snapshot();
+    return value.usable_private() ? value.token : 0;
   }
 };
 
@@ -125,6 +146,15 @@ struct MasterWriteObservations {
   {
     return {layout.read(),grid_mask.read(),base_mask.read(),displacement.read(),
             layer_payload.read(),colors.read(),face_sets.read(),visibility.read()};
+  }
+
+  /* Q06K: one observation per slot. Caller must hold the native
+   * quiescent boundary; this array is not an atomic multi-slot snapshot.
+   * Positions, layout, Mask and Visibility all affect admission. */
+  std::array<WriteObservation, 6> correction_observations() const
+  {
+    return {layout.snapshot(), displacement.snapshot(), layer_payload.snapshot(),
+            grid_mask.snapshot(), base_mask.snapshot(), visibility.snapshot()};
   }
 
   void before_grid_mask_write()

@@ -5792,6 +5792,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                                const Slot historical_slot,
                                                const float3 &historical_expected,
                                                const float3 &historical_proposed,
+                                               const Grid *historical_before_page,
                                                const SubdivCCG *exact_view) {
                 namespace corr = bke::multires_corrections;
                 using bke::multires_reconstruction_audit::finite_exact;
@@ -5803,6 +5804,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
                 const char *status = "REFUSED_SCOPE";
+                const char *detail = "scope";
+                uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
                 const auto run = [&]() -> const char * {
                   if (!exact_view && std::strcmp(raw_result, "EXACT_PRIVATE") != 0 &&
                       std::strcmp(raw_result, "IMPROVED_PRIVATE") != 0) return "REFUSED_BASELINE";
@@ -5840,11 +5843,24 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   const auto *positions = ccg.positions.data();
                   const auto *native_directory = layer.disps;
                   const auto &master_writes = mesh.runtime->multires_master_writes;
-                  const uint64_t master_layout = master_writes.layout.read();
-                  const uint64_t master_displacement = master_writes.displacement.read();
-                  const uint64_t master_layer = master_writes.layer_payload.read();
+                  detail = "master_observations";
+                  if (!bke::multires_owner::master_generation_probe_enabled()) return "REFUSED_MASTER_DISABLED";
+                  const auto master_snapshot = master_writes.correction_observations();
+                  using bke::multires_owner::WriteObservationState;
+                  for (const auto &observation : master_snapshot) {
+                    switch (observation.state()) {
+                      case WriteObservationState::Unobserved: ++master_unobserved; break;
+                      case WriteObservationState::Observed: ++master_observed; break;
+                      case WriteObservationState::Exhausted: ++master_exhausted; break;
+                    }
+                  }
+                  if (master_exhausted) return "REFUSED_MASTER_EXHAUSTED";
+                  /* Unobserved is allowed ONLY in this quiescent private
+                   * oracle. No fake initialization/advance, and no authority.
+                   * Re-read raw observations, including zero->nonzero and
+                   * exhaustion, before and after the independent replay. */
                   const uint64_t recipe = multires_perf03_layer_recipe(mmd);
-                  if (!master_layout || !master_displacement || !master_layer) return "REFUSED_MASTER";
+                  detail = "coarse_snapshot";
                   /* Recheck the actual coarse geometry and ordered topology, not
                    * only a hash or the locally allocated cage epoch. */
                   const auto cage_pos = mesh.vert_positions();
@@ -5900,9 +5916,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         ccg.grid_area != area || mmd.totlvl != captured.ticket.level ||
                         layer.disps != native_directory || current_strength != strength_bits ||
                         !bke::multires_layers::is_effective(layer) ||
-                        master_writes.layout.read() != master_layout ||
-                        master_writes.displacement.read() != master_displacement ||
-                        master_writes.layer_payload.read() != master_layer ||
+                        master_writes.correction_observations() != master_snapshot ||
                         multires_perf03_layer_recipe(mmd) != recipe ||
                         !mmd.sculpt_corner_ids || size_t(mmd.sculpt_corner_ids_num) != saved_ids.size() ||
                         !std::equal(saved_ids.begin(), saved_ids.end(), mmd.sculpt_corner_ids) ||
@@ -5913,6 +5927,26 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     corr::Scope now = captured;
                     now.revisions = live_pbvh.channel_revisions();
                     return now;
+                  };
+                  detail = "corner_binding";
+                  /* Q06K: Q04B temporarily installs a different PRIVATE
+                   * page for the historical grid. Preserve the original
+                   * current-selection admission on that grid only when the
+                   * pre-swap page was the actual owned dirty page. Never
+                   * admit the historical writer through this exception. */
+                  const auto registry_admitted = [&](Slot slot) {
+                    if (admitted(slot)) return true;
+                    if (!historical || !historical_before_page || slot == historical_slot ||
+                        slot >= uint64_t(n) || slot / area != historical_slot / area) return false;
+                    const int g = int(slot / area), i = int(slot % area);
+                    const auto found = private_indices.find(g);
+                    if (found == private_indices.end() ||
+                        pages[found->second] != historical_before_page ||
+                        !directory[g].disps || directory[g].disps == layer.disps[g].disps ||
+                        directory[g].disps == historical_before_page) return false;
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+                    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                    return bke::multires_seam_solver::writable(true, selected(g, i), hidden, mask);
                   };
                   std::unordered_map<uint64_t, int> corner_grid;
                   for (int g = 0; g < layer.grids_num; ++g) {
@@ -5938,6 +5972,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     }
                     return out;
                   };
+                  detail = "records";
                   std::vector<corr::Record> records;
                   bool records_valid = true;
                   const auto add = [&](Slot slot, corr::Domain domain,
@@ -5954,9 +5989,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     if (finite_exact(expected, proposed)) return;
                     /* Group 1 is the entire verified union, not an assertion
                      * that the individual seam components are independent. */
-                    records.push_back({{layer_epoch, uint64_t(mmd.sculpt_corner_ids[g]),
-                                        uint32_t(i), domain},
-                                       1, bits(expected), bits(proposed), strength_bits});
+                    const corr::Key key{layer_epoch, uint64_t(mmd.sculpt_corner_ids[g]),
+                                        uint32_t(i), domain};
+                    const auto prior = std::find_if(records.begin(), records.end(),
+                        [&](const auto &row) { return row.key == key; });
+                    if (prior != records.end()) {
+                      if (domain != corr::Domain::Payload || prior->proposed != bits(expected)) {
+                        records_valid = false;
+                        return;
+                      }
+                      prior->proposed = bits(proposed);
+                      if (prior->expected == prior->proposed) {
+                        records.erase(prior);
+                        --payload_count;
+                      }
+                      return;
+                    }
+                    records.push_back({key, 1, bits(expected), bits(proposed), strength_bits});
                     payload_count += domain == corr::Domain::Payload;
                     tangent_count += domain == corr::Domain::Tangent;
                     raw_count += domain == corr::Domain::RawPosition;
@@ -5991,8 +6040,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   corr::Registry registry;
                   const auto verify = [&](const corr::Scope &scope,
                                           const std::vector<corr::Record> &rows) {
+                    detail = "verify_scope";
                     if (!scope.matches(current_scope()) || rows.size() != records.size() ||
                         !union_view->subdiv) return false;
+                    detail = "replay_pages";
                     /* No dependence on the corrected private pages as a source.
                      * Only original layer descriptors and the validated stage
                      * are used to initialize a second owned page set. Borrowed
@@ -6060,6 +6111,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     Vector<bke::subdiv::MultiresAxisCorrection> replay_axis;
                     std::vector<RawCorrection> replay_raw;
                     const Span<int> offsets = bke::subdiv::face_ptex_offset_get(union_view->subdiv);
+                    detail = "replay_records";
                     for (const auto &row : rows) {
                       const auto found = corner_grid.find(row.key.corner);
                       if (found == corner_grid.end() || row.key.layer != layer_epoch ||
@@ -6069,7 +6121,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       const float3 expected = value(row.expected), proposed = value(row.proposed);
                       if (row.key.domain == corr::Domain::Payload) {
                         const bool historical_writer = historical && slot == historical_slot;
-                        if ((!historical_writer && !admitted(slot)) ||
+                        if ((!historical_writer && !registry_admitted(slot)) ||
                             (historical_writer && (!finite_exact(expected, historical_expected) ||
                                                    !finite_exact(proposed, historical_proposed))) ||
                             !replay_pages[g] || replay_directory[g].disps != replay_pages[g] ||
@@ -6082,11 +6134,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       else if (row.key.domain == corr::Domain::Tangent) {
                         if (!finite_exact(expected, float3(0.0f)) ||
                             proposed.x != 0.0f || proposed.y != 0.0f ||
-                            proposed.z == 0.0f || !admitted(slot)) return false;
+                            proposed.z == 0.0f || !registry_admitted(slot)) return false;
                         replay_axis.append({int64_t(slot), proposed.z});
                       }
                       else {
-                        if (!raw_allowed.count(slot) || !admitted(slot) ||
+                        if (!raw_allowed.count(slot) || !registry_admitted(slot) ||
                             !finite_exact(ccg.positions[int64_t(slot)], proposed)) return false;
                         RawCorrection item{};
                         if (!multires_perf06_raw_coordinates(
@@ -6111,6 +6163,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               [](const auto &a, const auto &b) { return a.key_less(b); });
                     if (replay_axis.size() != axis_corrections.size() ||
                         replay_raw.size() != raw_corrections.size()) return false;
+                    detail = "page_parity";
                     for (int g = 0; g < layer.grids_num; ++g) {
                       const MDisps &a = replay_directory[g], &b = directory[g];
                       bool same = a.level == b.level && a.totdisp == b.totdisp &&
@@ -6122,6 +6175,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       page_mismatch += !same;
                     }
                     if (page_mismatch || payload_replayed != payload_count) return false;
+                    detail = "surface_parity";
                     auto replay_view = multires_perf06_full_reference(
                         mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(),
                         Span<RawCorrection>(replay_raw.data(), replay_raw.size()));
@@ -6149,19 +6203,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                      * mandatory before calling this alternative equivalent.
                      * Refusal leaves the already validated raw lane intact. */
                     low_keys = replay_raw.size();
-                    low_result = "UNREACHABLE";
-                    {
+                    low_result = low_keys ? "REBUILD_FAILED" : "NOT_NEEDED";
+                    if (low_keys) {
                       auto plain = multires_perf06_full_reference(
                           mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
                       std::vector<RawCorrection> low;
                       if (plain && plain->subdiv) {
+                        low_result = "UNREACHABLE";
                         for (const auto &raw : replay_raw) {
                           float3 limit, du, dv, displacement;
                           bke::subdiv::eval_limit_point_and_derivatives(
                               plain->subdiv, raw.ptex, raw.u, raw.v, limit, du, dv);
                           bke::subdiv::eval_displacement(
                               plain->subdiv, raw.ptex, raw.u, raw.v, du, dv, displacement);
-                          if (!finite_exact(limit + displacement, raw.expected)) break;
+                          if (!finite_exact(limit + displacement, raw.expected)) {
+                            low_result = "BASELINE_MISMATCH";
+                            break;
+                          }
                           RawCorrection item = raw;
                           item.weighted_low_strength = replay_layer->strength;
                           bool solved = true;
@@ -6195,6 +6253,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         }
                       }
                     }
+                    detail = "weight_semantics";
                     if (!historical) {
                       const float original_strength = replay_layer->strength;
                       const int original_flag = replay_layer->flag;
@@ -6266,6 +6325,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           return false;
                         }
                       }
+                      detail = "restore_semantics";
                       replay_layer->strength = original_strength;
                       replay_layer->flag = original_flag;
                       /* Restoration must recover the previously accepted
@@ -6295,6 +6355,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     return result == corr::Result::Stale ? "STALE" :
                            result == corr::Result::Unverified ? "UNVERIFIED" : "REFUSED_REGISTRY";
                   }
+                  detail = "copy_evidence";
                   std::vector<corr::Record> copy;
                   if (!registry.copy_evidence(current_scope(), copy) ||
                       copy.size() != records.size()) return "STALE";
@@ -6306,6 +6367,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   using bke::multires_transaction::ChannelPlan;
                   constexpr ChannelMask writes = bit(Channel::Positions);
                   constexpr ChannelMask reads = corr::dependencies;
+                  detail = "private_transaction";
                   auto private_revisions = captured.revisions;
                   std::vector<corr::Record> exchanged;
                   ChannelPlan plan(corr::Registry::default_budget, captured.ticket.owner,
@@ -6332,6 +6394,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   ++stale_refused;
                   if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
+                  detail = "complete";
                   return "MATCH_PRIVATE";
                 };
                 try {
@@ -6340,14 +6403,19 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 catch (...) {
                   status = "REFUSED_ALLOCATION";
                 }
-                std::printf("[STABLE01_RC2_CORRECTION_REGISTRY] lane=%s result=%s payload=%llu "
+                std::printf("[STABLE01_RC2_CORRECTION_REGISTRY] lane=%s result=%s detail=%s "
+                            "master_unobserved=%llu master_observed=%llu master_exhausted=%llu payload=%llu "
                             "tangent=%llu raw=%llu mismatch=%llu payload_replayed=%llu "
                             "replay_pages=%llu page_mismatch=%llu semantic_states=%llu "
                             "semantic_failures=%llu zero_changed=%llu tiny_changed=%llu "
                             "hidden_changed=%llu negative_changed=%llu low_result=%s low_keys=%llu "
                             "low_solved=%llu low_mismatch=%llu private_exchange=%llu stale_refused=%llu "
                             "master_stores=0 authority=0\n",
-                            lane, status, static_cast<unsigned long long>(payload_count),
+                            lane, status, detail,
+                            static_cast<unsigned long long>(master_unobserved),
+                            static_cast<unsigned long long>(master_observed),
+                            static_cast<unsigned long long>(master_exhausted),
+                            static_cast<unsigned long long>(payload_count),
                             static_cast<unsigned long long>(tangent_count),
                             static_cast<unsigned long long>(raw_count),
                             static_cast<unsigned long long>(mismatch),
@@ -6366,7 +6434,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(private_exchange),
                             static_cast<unsigned long long>(stale_refused));
               };
-              review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr);
+              review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
               /* Q04B: replay ONE earlier independently verified writer in a fresh
                * private page, after the current seam and raw trials. The external
@@ -6537,7 +6605,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                      !carry_protected;
                   if (exact) {
                     review_registry("HISTORICAL", true, aliases[writer], expected_payload[writer],
-                                    proposal, carry_view.get());
+                                    proposal, original, carry_view.get());
                   }
                   return exact ? "EXACT_PRIVATE" : "REJECTED_ROLLBACK";
                 };
