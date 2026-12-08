@@ -436,10 +436,11 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
         exact = sum(x.get("result") == "EXACT" for x in witnesses)
         complete = complete and all(
             x.get("result") in ("EXACT","REFUSED","MISMATCH") and
+            x.get("closure_exact") in ("0","1") and
             0 < int(x["slots"]) <= 4096 and
             all(int(x[k]) >= 0 for k in ("inside_mismatch","outside_changed","local_improved","local_rejected","full_improved","full_rejected")) and
             (x.get("result") != "EXACT" or
-             (int(x["inside_mismatch"]) == int(x["outside_changed"]) == 0 and
+             (x["closure_exact"] == "1" and int(x["inside_mismatch"]) == int(x["outside_changed"]) == 0 and
               int(x["local_improved"]) == int(x["full_improved"]) and
               int(x["local_rejected"]) == int(x["full_rejected"]))) for x in witnesses)
         complete = complete and (not certificate or len(witnesses) == proposals)
@@ -451,6 +452,8 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
                     (not coupled or (wide>0 and wide_trials>0)) and (not certificate or exact>0)),
                 wide_groups=wide, wide_trials=wide_trials, wide_gate_passes=wide_gate_passes,
                 exact_witnesses=exact, exact_acceptance_witnesses=exact_acceptance,
+                all_proposals_exact=bool(certificate and proposals>0 and exact==proposals and complete),
+                independent_closure_matches=sum(x.get("closure_exact")=="1" for x in witnesses),
                 refused_witnesses=sum(x.get("result")=="REFUSED" for x in witnesses),
                 mismatched_witnesses=sum(x.get("result")=="MISMATCH" for x in witnesses),
                 group_rows=len(groups), witness_rows=len(witnesses),
@@ -751,6 +754,16 @@ def self_test():
     assert sum("--rc2-coupled" in o for _,o in rc2) == 2
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
     assert rc2_shadow_evidence({},False,False)["complete"]
+    good = {"result":"EXACT","closure_exact":"1","slots":"12","inside_mismatch":"0",
+            "outside_changed":"0","local_improved":"2","local_rejected":"0",
+            "full_improved":"2","full_rejected":"0","authority":"0","master_stores":"0"}
+    proof = {"STABLE01_RC2B_ACCEPTANCE_SHADOW":[good],
+             "STABLE01_S02_ANALYTIC_FIRST":[{"result":"ACCEPTED"}]}
+    assert rc2_shadow_evidence(proof,False,True)["all_proposals_exact"]
+    proof["STABLE01_RC2B_ACCEPTANCE_SHADOW"] = [dict(good,closure_exact="0")]
+    assert not rc2_shadow_evidence(proof,False,True)["complete"]
+    proof["STABLE01_RC2B_ACCEPTANCE_SHADOW"] = [dict(good,result="REFUSED",closure_exact="0")]
+    assert not rc2_shadow_evidence(proof,False,True)["all_proposals_exact"]
     ordered = ("[STABLE01_RC2B_ACCEPTANCE_SHADOW] full_improved=2 full_rejected=0\n"
                "[STABLE01_S02_SEAM_TRIAL] model=ANALYTIC probes=0 improved=2 rejected=0\n"
                "[STABLE01_S02_ANALYTIC_FIRST] result=ACCEPTED\n")
