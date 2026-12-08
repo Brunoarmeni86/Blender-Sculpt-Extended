@@ -5773,6 +5773,188 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           static_cast<unsigned long long>(raw_protected),
                           static_cast<unsigned long long>(raw_unchanged));
 
+              /* Q04B: replay ONE earlier independently verified writer in a fresh
+               * private page, after the current seam and raw trials. The external
+               * fixture witness has no durable identity or publication authority.
+               * The current transaction must NOT be selecting either old alias.
+               * The two slots are the only exceptions to comparison with the
+               * already validated raw witness; all other positions must match it. */
+              const char *carry_env = BLI_getenv("BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2");
+              const bool carry_requested = carry_env && carry_env[0];
+              uint64_t carry_exact = 0, carry_outside = 0, carry_protected = 0;
+              uint64_t carry_interior = raw_interior, carry_boundary = raw_boundary_after;
+              const char *carry_result = !carry_requested ? "NOT_REQUESTED" : "NOT_APPLICABLE";
+              if (carry_requested && raw_boundary_after != 0) {
+                carry_result = "REFUSED_PROVENANCE";
+                const auto run_carry_pair = [&]() -> const char * {
+                  if (std::strcmp(raw_result, "IMPROVED_PRIVATE") != 0 ||
+                      raw_boundary_after != 2 || blocked != 2 || unstable || unreachable ||
+                      !axis_layer || !layer.disps || !mmd.sculpt_corner_ids ||
+                      mmd.sculpt_corner_ids_num != layer.grids_num)
+                  {
+                    return "REFUSED_SCOPE";
+                  }
+                  /* Fixed width hexadecimal words, parsed without unbounded
+                   * allocation, locale conversion, or signed integer overflow. */
+                  std::array<uint32_t, 28> words{};
+                  if (std::strlen(carry_env) != words.size() * 9 - 1) {
+                    return "REFUSED_INPUT";
+                  }
+                  for (size_t j = 0; j < words.size(); ++j) {
+                    for (int digit = 0; digit < 8; ++digit) {
+                      const char c = carry_env[j * 9 + digit];
+                      uint32_t v;
+                      if (c >= '0' && c <= '9') v = uint32_t(c - '0');
+                      else if (c >= 'a' && c <= 'f') v = uint32_t(c - 'a' + 10);
+                      else return "REFUSED_INPUT";
+                      words[j] = (words[j] << 4) | v;
+                    }
+                    if (j + 1 < words.size() && carry_env[j * 9 + 8] != ',') {
+                      return "REFUSED_INPUT";
+                    }
+                  }
+                  uint32_t strength_bits;
+                  std::memcpy(&strength_bits, &layer.strength, sizeof(strength_bits));
+                  if (words[0] != 1 || words[1] != uint32_t(axis_layer - stack.data()) ||
+                      words[2] != strength_bits || words[3] != uint32_t(mmd.totlvl) ||
+                      words[4] != uint32_t(side) || words[5] != uint32_t(layer.grids_num) ||
+                      words[12] > 1)
+                  {
+                    return "REFUSED_IDENTITY";
+                  }
+                  const auto vector_at = [&](size_t offset) {
+                    float3 v;
+                    for (int axis = 0; axis < 3; ++axis) {
+                      float x;
+                      std::memcpy(&x, &words[offset + axis], sizeof(x));
+                      v[axis] = x;
+                    }
+                    return v;
+                  };
+                  const std::array<float3, 2> expected_payload{vector_at(13), vector_at(16)};
+                  const float3 proposal = vector_at(19);
+                  const float3 target = vector_at(22);
+                  const float3 previous_raw = vector_at(25);
+                  const int writer = int(words[12]);
+                  if (!finite_exact(proposal, proposal) || !finite_exact(target, target) ||
+                      !finite_exact(previous_raw, previous_raw) ||
+                      finite_exact(expected_payload[writer], proposal) ||
+                      finite_exact(target, previous_raw))
+                  {
+                    return "REFUSED_INPUT";
+                  }
+                  std::array<Slot, 2> aliases{};
+                  std::array<int, 2> gs{}, samples{};
+                  for (int j = 0; j < 2; ++j) {
+                    const size_t field = 6 + 3 * j;
+                    if (words[field] >= uint32_t(layer.grids_num) ||
+                        words[field + 1] >= uint32_t(area) ||
+                        words[field + 2] == 0 ||
+                        words[field + 2] > uint32_t(std::numeric_limits<int>::max()))
+                    {
+                      return "REFUSED_IDENTITY";
+                    }
+                    const int g = gs[j] = int(words[field]);
+                    const int i = samples[j] = int(words[field + 1]);
+                    const int cid = int(words[field + 2]);
+                    const Slot slot = aliases[j] = Slot(g) * area + i;
+                    if (slot >= uint64_t(n) || mmd.sculpt_corner_ids[g] != cid ||
+                        std::count(mmd.sculpt_corner_ids,
+                                   mmd.sculpt_corner_ids + mmd.sculpt_corner_ids_num, cid) != 1)
+                    {
+                      return "REFUSED_IDENTITY";
+                    }
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+                    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                    const MDisps &master = layer.disps[g];
+                    const MDisps &staged_grid = directory[g];
+                    if (admitted(slot) || (staged_grids.count(g) && selected(g, i)) ||
+                        !bke::multires_seam_solver::writable(true, true, hidden, mask) ||
+                        !master.disps || !staged_grid.disps ||
+                        master.level != mmd.totlvl || staged_grid.level != master.level ||
+                        master.totdisp != area || staged_grid.totdisp != area ||
+                        !finite_exact(expected_payload[j], float3(master.disps[i])) ||
+                        !finite_exact(expected_payload[j], float3(staged_grid.disps[i])) ||
+                        !finite_exact(target, ccg.positions[int64_t(slot)]) ||
+                        !finite_exact(previous_raw, union_view->positions[int64_t(slot)]) ||
+                        raw_allowed.count(slot))
+                    {
+                      return "REFUSED_PROVENANCE";
+                    }
+                  }
+                  if (aliases[0] == aliases[1]) return "REFUSED_IDENTITY";
+                  for (Slot slot : aliases) {
+                    const auto it = std::find(seam_targets.begin(), seam_targets.end(), slot);
+                    if (it == seam_targets.end()) return "REFUSED_DEPENDENCY";
+                    const size_t j = size_t(it - seam_targets.begin());
+                    const auto &reads = read_sets[j];
+                    if (!reads.complete || reads.slots.size() != 2 ||
+                        !reads.slots.count(aliases[0]) || !reads.slots.count(aliases[1]) ||
+                        !std::all_of(trial_trace[j].begin(), trial_trace[j].end(),
+                            [&](const Position &v) { return finite_exact(previous_raw, v); }))
+                    {
+                      return "REFUSED_DEPENDENCY";
+                    }
+                  }
+                  const int g = gs[writer], i = samples[writer];
+                  Grid *original = directory[g].disps;
+                  Grid *private_page = MEM_new_array_zeroed<Grid>(area, "RC2 private carry pair");
+                  if (!private_page) return "REBUILD_FAILED";
+                  std::memcpy(private_page, original, grid_bytes);
+                  copy_v3_v3(private_page[i], proposal);
+                  directory[g].disps = private_page;
+                  BLI_SCOPED_DEFER([&]() {
+                    directory[g].disps = original;
+                    MEM_SAFE_DELETE(private_page);
+                  });
+                  /* Existing borrowed evaluators are not queried while their
+                   * directory points at the private page. Only their immutable
+                   * position buffers are used as comparison values. */
+                  auto carry_view = multires_perf06_full_reference(
+                      mesh, candidate_mmd, ccg, axis_layer, axis_corrections.as_span(),
+                      Span<RawCorrection>(raw_corrections.data(), raw_corrections.size()));
+                  if (!carry_view || carry_view->positions.size() != n) {
+                    return "REBUILD_FAILED";
+                  }
+                  Metrics cb, ci;
+                  for (int64_t slot = 0; slot < n; ++slot) {
+                    const int grid = int(slot / area), sample = int(slot % area);
+                    const bool alias = Slot(slot) == aliases[0] || Slot(slot) == aliases[1];
+                    const auto &live = ccg.positions[slot];
+                    const auto &next = carry_view->positions[slot];
+                    const auto &expected = raw_allowed.count(Slot(slot)) ? live :
+                                                                         union_view->positions[slot];
+                    carry_exact += alias && finite_exact(live, next);
+                    carry_outside += !alias && !finite_exact(expected, next);
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                    const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                        bool(ccg.grid_hidden[grid][sample]);
+                    carry_protected += (hidden || mask == 1.0f) &&
+                                       !finite_exact(old_positions[slot], next);
+                    const bool edge = sample % side == 0 || sample % side == side - 1 ||
+                                      sample / side == 0 || sample / side == side - 1;
+                    (edge ? cb : ci).add(live, next);
+                  }
+                  carry_boundary = cb.bit_changed;
+                  carry_interior = ci.bit_changed;
+                  const bool exact = cb.comparable() && ci.comparable() && carry_exact == 2 &&
+                                     !carry_boundary && !carry_interior && !carry_outside &&
+                                     !carry_protected;
+                  return exact ? "EXACT_PRIVATE" : "REJECTED_ROLLBACK";
+                };
+                carry_result = run_carry_pair();
+              }
+              std::printf("[STABLE01_RC2_CARRY_PAIR] result=%s boundary_before=%llu "
+                          "boundary_after=%llu exact_aliases=%llu interior_after=%llu "
+                          "outside_changed=%llu protected_changed=%llu master_stores=0 authority=0\n",
+                          carry_result,
+                          static_cast<unsigned long long>(raw_boundary_after),
+                          static_cast<unsigned long long>(carry_boundary),
+                          static_cast<unsigned long long>(carry_exact),
+                          static_cast<unsigned long long>(carry_interior),
+                          static_cast<unsigned long long>(carry_outside),
+                          static_cast<unsigned long long>(carry_protected));
+
               /* Q04A: capture actual master, uncorrected staged and private
                * proposed bits for every mapped reader, including non-writable
                * aliases. An ordinal/corner ID is evidence, not a durable lease.

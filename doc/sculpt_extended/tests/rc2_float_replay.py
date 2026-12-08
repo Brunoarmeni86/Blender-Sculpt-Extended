@@ -365,6 +365,63 @@ def compare_carry_payloads(journal):
     return transitions
 
 
+# Q04B is deliberately a single fixture-pinned provenance experiment.
+# Source: RC2_FLOAT_20261208_184321_569.rar, native report SHA256
+# 6da8b74913953bc82abafd26324e909831aaa30c01f7b2d1df471cb1bc752939.
+CARRY_PAIR_FIXTURE = "2a0ef52ed96ede394fb9ac6ccaec957f29abadb99bf52f69554c76dbb6078fcb"
+
+
+def carry_pair_manifest(fixture_sha):
+    if fixture_sha != CARRY_PAIR_FIXTURE:
+        return None
+    words = [
+        1, 2, 0x3f400000, 4, 9, 1156,  # schema, layer, weight, level, side, grids
+        576, 63, 577, 579, 7, 580,  # both grid/sample/corner IDs
+        1,  # writer is the second alias
+        0xb84a0c14, 0x37f52aab, 0x3a1b3d0d,  # first uncorrected stage
+        0x37f52aab, 0x384a0c14, 0x3a1b3d0d,  # second uncorrected stage
+        0x37f52aab, 0x384a0c13, 0x3a1b3d0d,  # first-commit retained proposal
+        0xbd52e862, 0x37d6e652, 0x3aee19f3,  # earlier exact target
+        0xbd52e862, 0x37d6e653, 0x3aee19f3,  # later unchanged raw residual
+    ]
+    assert len(words) == 28
+    return ",".join(f"{word:08x}" for word in words)
+
+
+def audit_carry_pair(path, raw, requested):
+    tag = "[STABLE01_RC2_CARRY_PAIR] "
+    rows = [dict(pair.split("=", 1) for pair in line[len(tag):].split())
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.startswith(tag)]
+    if len(rows) != len(raw) or any(row is None for row in raw):
+        raise ValueError("Missing or unpaired Q04B carry witness")
+    statuses = {"NOT_REQUESTED", "NOT_APPLICABLE", "REFUSED_SCOPE", "REFUSED_INPUT",
+                "REFUSED_IDENTITY", "REFUSED_PROVENANCE", "REFUSED_DEPENDENCY",
+                "REBUILD_FAILED", "REJECTED_ROLLBACK", "EXACT_PRIVATE"}
+    for row, parent in zip(rows, raw, strict=True):
+        counts = {key: int(row[key]) for key in ("boundary_before", "boundary_after",
+                   "exact_aliases", "interior_after", "outside_changed", "protected_changed")}
+        status = row["result"]
+        if (status not in statuses or min(counts.values()) < 0
+                or row["authority"] != "0" or row["master_stores"] != "0"
+                or row["boundary_before"] != parent["boundary_after"]
+                or counts["exact_aliases"] > 2
+                or (not requested) != (status == "NOT_REQUESTED")):
+            raise ValueError("Invalid Q04B carry witness")
+        if requested and (counts["boundary_before"] == 0) != (status == "NOT_APPLICABLE"):
+            raise ValueError("Invalid carry exercise status")
+        if status == "EXACT_PRIVATE" and (
+                counts["boundary_before"] != 2 or counts["exact_aliases"] != 2
+                or any(counts[key] for key in ("boundary_after", "interior_after",
+                                              "outside_changed", "protected_changed"))):
+            raise ValueError("Carry pair violates full-surface gate")
+        if status not in {"EXACT_PRIVATE", "REJECTED_ROLLBACK"} and (
+                counts["boundary_before"] != counts["boundary_after"] or counts["exact_aliases"]
+                or counts["outside_changed"] or counts["protected_changed"]):
+            raise ValueError("Unexecuted carry witness changed counters")
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -415,8 +472,13 @@ def main():
                      BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE="1")
         if args.native_axis_shadow or args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_AXIS_SHADOW_STABLE01"] = "1"
+        carry_manifest = carry_pair_manifest(fixture_sha) if args.native_seam_shadow else None
         if args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_COMBINED_SEAM_STABLE01"] = "1"
+        # Never inherit an arbitrary previous witness from the original flags.
+        flags.pop("BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2", None)
+        if carry_manifest:
+            flags["BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2"] = carry_manifest
         (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
         inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
@@ -454,6 +516,7 @@ def main():
                     entry["raw_position_shadow"] = raw
                     entry["carry_payload_journal"] = journal
                     entry["carry_payload_transitions"] = compare_carry_payloads(journal)
+                    entry["carry_pair_shadow"] = audit_carry_pair(stdout, raw, bool(carry_manifest))
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
