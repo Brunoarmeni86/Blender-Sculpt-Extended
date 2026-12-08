@@ -99,6 +99,13 @@ def matrix(suite):
                         if frame:
                             extra += ("--shared-frame-cache-perf06",)
                         rows.append((name+suffix,opts+extra+("--shared-receipt-probe", "--rc1-shared-fixture")))
+    if suite == "stable01-xperf-audit":
+        for name, opts in matrix("f22"):
+            if name in ("ordinary_f22_c02on_11", "protected_f22_c02on_11"):
+                common = opts + ("--shared-receipt-probe", "--rc1-shared-fixture", "--rc1-isolated-controls")
+                for mode in ("control","pbvh","word","journal","topology","combined"):
+                    suffix = "full_direct" if mode == "control" else "xp_"+mode
+                    rows.append((name+"_"+suffix, common+("--xperf-recovery-probe",mode)))
     if suite == "stable01-rc1b-audit":
         # One neutral source per fixture family for ALL paired controls.
         for name, opts in matrix("f22"):
@@ -152,6 +159,49 @@ def parse_evidence(log):
         row = dict(re.findall(r"(\w+)=([^\s]+)", m[2]))
         result[m[1]].append(row)
     return result
+
+def xperf_recovery_evidence(log, mode):
+    tags = ("S300_P1_BOUNDS","S300_P1_BOUNDS_VERIFY","XPERF_WORD_CLEAR",
+            "XPERF_JOURNAL_REPLAY","VSE01_TOPOLOGY")
+    rows = {tag:[] for tag in tags}
+    for line in log.splitlines():
+        m = re.search(r"\[([A-Z0-9_]+)\]\s+(.*)",line)
+        if m and m[1] in rows:
+            rows[m[1]].append(dict(re.findall(r"(\w+)=([^\s]+)",m[2])))
+    wanted = {"S300_P1_BOUNDS": mode in ("pbvh","combined"),
+              "S300_P1_BOUNDS_VERIFY": mode in ("pbvh","combined"),
+              "XPERF_WORD_CLEAR": mode in ("word","combined"),
+              "XPERF_JOURNAL_REPLAY": mode in ("journal","combined"),
+              "VSE01_TOPOLOGY": mode in ("topology","combined")}
+    exercised = {}
+    valid = True
+    try:
+        valid = all(x.get("authority") == "0" for rr in rows.values() for x in rr)
+        valid = valid and all(wanted[k] or not rr for k,rr in rows.items())
+        valid = valid and all(x.get("route") in ("VERIFY","FALLBACK_LAYOUT","FALLBACK_BUDGET")
+                              for x in rows["S300_P1_BOUNDS"])
+        valid = valid and all(x.get("result") == "EXACT" and int(x["nodes"]) > 0 and
+                              int(x["mismatch_nodes"]) == 0 for x in rows["S300_P1_BOUNDS_VERIFY"])
+        valid = valid and all(x.get("route") in ("WORD","LEGACY") and int(x["grids"]) >= 0 and
+                              int(x["slots"]) >= int(x["grids"]) for x in rows["XPERF_WORD_CLEAR"])
+        valid = valid and all(x.get("result") in ("MATCH","REFUSED","SKIP_LAYOUT","SKIP_BUDGET","SKIP_WORK_BUDGET")
+                              and (x.get("result") != "MATCH" or int(x["mismatch_words"]) == 0)
+                              for x in rows["XPERF_JOURNAL_REPLAY"])
+        valid = valid and all(x.get("result") in ("OBSERVED","REFUSED_LAYOUT","REFUSED_BUDGET","REFUSED_ALLOCATION")
+                              and (x.get("result") != "OBSERVED" or
+                                   (int(x["grids"]) > 0 and int(x["slots"]) == int(x["grids"])*int(x["side"])**2))
+                              for x in rows["VSE01_TOPOLOGY"])
+        exercised = {
+            "S300_P1_BOUNDS":any(x.get("route")=="VERIFY" for x in rows["S300_P1_BOUNDS"]),
+            "S300_P1_BOUNDS_VERIFY":bool(rows["S300_P1_BOUNDS_VERIFY"]),
+            "XPERF_WORD_CLEAR":any(x.get("route")=="WORD" and int(x["grids"])>0 for x in rows["XPERF_WORD_CLEAR"]),
+            "XPERF_JOURNAL_REPLAY":any(x.get("result")=="MATCH" and int(x["pages"])>0 for x in rows["XPERF_JOURNAL_REPLAY"]),
+            "VSE01_TOPOLOGY":any(x.get("result")=="OBSERVED" for x in rows["VSE01_TOPOLOGY"])}
+    except (KeyError,ValueError,TypeError):
+        valid = False
+    return dict(complete=bool(valid), requested_exercised=all(not v or exercised.get(k,False) for k,v in wanted.items()),
+                mode=mode, rows=rows, exercised=exercised, production_authority=False,timing_authority=False)
+
 
 def rc1_ordered_trial_evidence(log):
     """Verify group-local prefilter witness ordering and full trial accounting.
@@ -585,6 +635,14 @@ def self_test():
     assert len(recovery) == 8
     audit = matrix("stable01-rc1b-audit")
     assert len(audit) == len({n for n,_ in audit}) == 19
+    xp = matrix("stable01-xperf-audit")
+    assert len(xp) == len({n for n,_ in xp}) == 12
+    assert xperf_recovery_evidence("", "control")["complete"]
+    assert not xperf_recovery_evidence("", "combined")["requested_exercised"]
+    word_log="[XPERF_WORD_CLEAR] route=WORD grids=1 slots=289 authority=0"
+    assert xperf_recovery_evidence(word_log,"word")["requested_exercised"]
+    assert not xperf_recovery_evidence(word_log,"control")["complete"]
+    assert not xperf_recovery_evidence("[S300_P1_BOUNDS_VERIFY] result=MISMATCH nodes=1 mismatch_nodes=1 authority=0","pbvh")["complete"]
     pair_review = rc1b_pairwise_review([dict(cell=n) for n,_ in audit])
     assert len(pair_review) == 23 and not any(x["comparable"] for x in pair_review)
     assert sum("--rc1-analytic-first" in o for _,o in audit) == 4
@@ -641,7 +699,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -697,7 +755,7 @@ def main():
                     continue
                 cmd += ["--stable-fixture-origin", str(origin)]
         recovery_key = None
-        isolated = args.suite == "stable01-rc1b-audit"
+        isolated = args.suite in ("stable01-rc1b-audit","stable01-xperf-audit")
         regional_requested = "--retained-assets-perf06" in options
         analytic_requested = ("--rc1-analytic-first" in options if isolated else
                               args.analytic_first and regional_requested)
@@ -705,7 +763,7 @@ def main():
         census_requested = "--rc1-component-census" in options if isolated else regional_requested
         if analytic_requested and not isolated:
             cmd += ["--rc1-analytic-first"]
-        if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
+        if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit"):
             recovery_key = name.split("_",1)[0]
             if not name.endswith("_full_direct"):
                 origin = recovery_origins.get(recovery_key)
@@ -768,7 +826,7 @@ def main():
                 row["regional_trial_prefilter"] = evidence["STABLE01_S02_REGIONAL_TRIAL"]
                 row["analytic_first"] = evidence["STABLE01_S02_ANALYTIC_FIRST"]
                 row["component_census"] = evidence["STABLE01_S02_COMPONENT_CENSUS"]
-                if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
+                if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit"):
                     row["rc1_recovery"] = rc1_recovery_evidence(
                         evidence, "--retained-assets-perf06" in options,
                         "--shared-frame-cache-perf06" in options,
@@ -810,6 +868,11 @@ def main():
                         actual_flags.get("BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01") == str(int(analytic_requested)) and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01") == str(int(census_requested)) and
                         (not isolated or actual_flags.get("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02") == region))
+                    if args.suite == "stable01-xperf-audit":
+                        from run_perf01_layer_pilot import xperf_probe_flags
+                        xp_mode = options[options.index("--xperf-recovery-probe")+1]
+                        row["xperf_recovery"] = xperf_recovery_evidence(staged_log,xp_mode)
+                        row["xperf_flags_match"] = all(actual_flags.get(k)==v for k,v in xperf_probe_flags(xp_mode).items())
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
@@ -824,14 +887,14 @@ def main():
                     row["c02"][route]=parsed["PERF06_KEEP_IMPLICIT_ZERO"]
                     row["global_protection"][route]=parsed["PERF06_F22_GLOBAL_PROTECTION"]
                     row["protected_repair"][route]=parsed["STABLE01_S03_REPAIR"]
-                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit"):
+                if args.suite in ("f21", "f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit", "stable01-xperf-audit"):
                     expected = (None if "--xperf-refresh-pair" in options else
                                 "GEOMETRY" if "--xperf-rebuild-ccg" in options else "DEFERRED")
                     row["refresh_control"] = refresh_sequence(row["refresh"]["STAGED"],
                         "--protected-fixture-perf06" in options, expected)
                     row["refresh_control_observed"] = row["refresh_control"]["observed"]
                     # No inferred numerical acceptance from process exit or refresh evidence.
-                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit"):
+                if args.suite in ("f22", "stable01-all", "stable01-rc0-probe", "stable01-rc1-recovery", "stable01-rc1b-audit", "stable01-xperf-audit"):
                     row["f22_observation"] = f22_observation(evidence, row["global_protection"],
                         "--protected-fixture-perf06" in options)
                 if args.suite in ("stable01-rc0-probe","stable01-rc1b-audit"):
@@ -914,6 +977,11 @@ def main():
                 row["status"]="RC1_RECOVERY_INCOMPLETE"
             elif row.get("rc1_recovery", {}).get("requested_exercised") is False:
                 row["status"]="RC1_FEATURE_NOT_EXERCISED"
+            if args.suite == "stable01-xperf-audit":
+                if not row.get("xperf_flags_match") or not row.get("xperf_recovery",{}).get("complete"):
+                    row["status"]="XPERF_CONTROL_OR_EVIDENCE_INCOMPLETE"
+                elif not row["xperf_recovery"]["requested_exercised"]:
+                    row["status"]="XPERF_FEATURE_NOT_EXERCISED"
         else:
             row["status"] = "INCOMPLETE"
         report["cells"].append(row)
@@ -924,7 +992,7 @@ def main():
             report["aborted"]="binary or source changed"
             write(out/"campaign.json",report)
             return 2
-    if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit"):
+    if args.suite in ("stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit"):
         report["fixture_pairing"] = {}
         for prefix in ("ordinary_", "protected_"):
             cells = [c for c in report["cells"] if c["cell"].startswith(prefix)]
