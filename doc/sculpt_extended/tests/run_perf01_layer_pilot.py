@@ -639,7 +639,8 @@ def rc1_control_flags(flags, phase, route, frame, regional):
     if phase == "CHECK" and route == "STAGED":
         result.update(BLENDER_SCULPT_FAST_TANGENT_SOLVE="1" if frame else "0",
                       BLENDER_SCULPT_COMMIT_FRAME_CACHE="1" if frame else "0",
-                      BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1" if regional else "0")
+                      BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1" if regional else "0",
+                      BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01="1" if regional else "0")
     return result
 
 
