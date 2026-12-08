@@ -9,6 +9,8 @@
 #include <tuple>
 #include <string_view>
 #include <vector>
+#include <optional>
+#include <utility>
 
 namespace blender::bke::multires_layer_residual {
 
@@ -95,6 +97,99 @@ bool validate_records(const std::vector<Record> &records,
         (i && !key_less(records[i - 1], r)) || !resolve(r)) return false;
   }
   return true;
+}
+
+/* Q07F3a: private carry reconciliation. Affected keys are the caller's
+ * conservative residual-relevant writer set, NOT a final surface closure.
+ * The native owner must separately validate scope, eligibility, topology,
+ * and the complete reconstructed surface before any transaction. */
+using ResidualKey = std::pair<int, uint32_t>;
+
+inline ResidualKey record_key(const Record &r)
+{
+  return {r.corner_id, r.sample};
+}
+
+inline bool same_record(const Record &a, const Record &b)
+{
+  return a.layer_uid == b.layer_uid && a.level == b.level &&
+         record_key(a) == record_key(b) && a.expected_high == b.expected_high && a.low == b.low;
+}
+
+struct ResidualEdit {
+  std::optional<Record> expected, proposed;
+};
+
+inline ResidualKey edit_key(const ResidualEdit &edit)
+{
+  return record_key(edit.expected ? *edit.expected : *edit.proposed);
+}
+
+/* No implicit deletion, resampling, or rebinding. Every affected old key
+ * requires an explicit edit (including intentional exact retention).
+ * All retained high bits must still resolve after the proposed High changes.
+ * Inputs and output remain unchanged on refusal; output is exchanged only
+ * after all checks. This is preparation, not publication or a live lease. */
+template<typename Before, typename After>
+bool reconcile_records(const std::vector<Record> &prior,
+                       const std::vector<ResidualKey> &affected,
+                       const std::vector<ResidualEdit> &edits,
+                       int uid, int level, uint32_t area,
+                       Before resolve_before, After resolve_after,
+                       std::vector<Record> &out)
+{
+  if (uid <= 0 || level < 1 || level > 13 || prior.size() > 128 || edits.size() > 128)
+    return false;
+  const uint32_t side = (uint32_t(1) << (level - 1)) + 1;
+  if (area != side * side || !std::is_sorted(affected.begin(), affected.end()) ||
+      std::adjacent_find(affected.begin(), affected.end()) != affected.end()) return false;
+  for (const auto &key : affected) {
+    if (key.first <= 0 || key.second >= area) return false;
+  }
+  try {
+    if (!prior.empty() && !validate_records(prior, uid, level, area, resolve_before))
+      return false;
+    for (size_t j = 0; j < edits.size(); ++j) {
+      const auto &edit = edits[j];
+      if ((!edit.expected && !edit.proposed) ||
+          (edit.expected && edit.proposed &&
+           record_key(*edit.expected) != record_key(*edit.proposed))) return false;
+      const auto key = edit_key(edit);
+      if ((j && !(edit_key(edits[j - 1]) < key)) ||
+          !std::binary_search(affected.begin(), affected.end(), key)) return false;
+    }
+    for (const auto &record : prior) {
+      const auto key = record_key(record);
+      if (!std::binary_search(affected.begin(), affected.end(), key)) continue;
+      const auto found = std::lower_bound(edits.begin(), edits.end(), key,
+          [](const ResidualEdit &edit, const ResidualKey &k) { return edit_key(edit) < k; });
+      if (found == edits.end() || edit_key(*found) != key) return false;
+    }
+    std::vector<Record> candidate(prior);
+    for (const auto &edit : edits) {
+      const auto key = edit_key(edit);
+      const auto found = std::lower_bound(candidate.begin(), candidate.end(), key,
+          [](const Record &r, const ResidualKey &k) { return record_key(r) < k; });
+      const bool present = found != candidate.end() && record_key(*found) == key;
+      if (present != bool(edit.expected) ||
+          (present && !same_record(*found, *edit.expected))) return false;
+      if (edit.proposed) {
+        if (present) *found = *edit.proposed;
+        else candidate.insert(found, *edit.proposed);
+      }
+      else {
+        candidate.erase(found);
+      }
+    }
+    if (candidate.size() > 128 ||
+        (!candidate.empty() && !validate_records(candidate, uid, level, area, resolve_after)))
+      return false;
+    out.swap(candidate);
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
 }
 
 }  // namespace blender::bke::multires_layer_residual
