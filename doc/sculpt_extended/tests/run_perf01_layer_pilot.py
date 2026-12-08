@@ -632,7 +632,7 @@ def stable_fixture_origin(origin, identity, fixture):
         raise RuntimeError("Common fixture copy mismatch")
     return expected
 
-def rc1_control_flags(flags, phase, route, frame, regional):
+def rc1_control_flags(flags, phase, route, frame, regional, analytic_first=False):
     result = dict(flags)
     if phase == "PREPARE":
         return {k: v for k, v in result.items() if not k.upper().startswith("BLENDER_")}
@@ -640,7 +640,8 @@ def rc1_control_flags(flags, phase, route, frame, regional):
         result.update(BLENDER_SCULPT_FAST_TANGENT_SOLVE="1" if frame else "0",
                       BLENDER_SCULPT_COMMIT_FRAME_CACHE="1" if frame else "0",
                       BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06="1" if regional else "0",
-                      BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01="1" if regional else "0")
+                      BLENDER_MULTIRES_LAYER_REGIONAL_TRIAL_PREFILTER_STABLE01="1" if regional else "0",
+                      BLENDER_MULTIRES_LAYER_ANALYTIC_FIRST_STABLE01="1" if regional and analytic_first else "0")
     return result
 
 
@@ -729,7 +730,11 @@ def main():
                    help="Reuse a verified neutral LEGACY run fixture; no artist files")
     p.add_argument("--rc1-shared-fixture", action="store_true",
                    help="Neutral RC1 fixture and explicit STAGED CHECK controls")
+    p.add_argument("--rc1-analytic-first", action="store_true",
+                   help="Try a fully verified analytic proposal before numeric probes")
     args = p.parse_args()
+    if args.rc1_analytic_first and not (args.rc1_shared_fixture and args.retained_assets_perf06):
+        p.error("Analytic-first requires RC1 regional controls")
     if args.rc1_shared_fixture and (args.stable_profile or not args.candidate_ab or
             not args.reconstruction or not args.canonical_oracle_perf06):
         p.error("RC1 shared fixture requires canonical reconstruction A/B")
@@ -920,6 +925,7 @@ def main():
                     live_compare_perf06=args.live_compare_perf06,
                     retained_assets_perf06=args.retained_assets_perf06,
                     shared_frame_cache_perf06=args.shared_frame_cache_perf06,
+                     rc1_analytic_first=args.rc1_analytic_first,
                     shared_receipt_probe=args.shared_receipt_probe,
                     keep_implicit_zero=args.keep_implicit_zero,
                     xperf_normal_mode=args.xperf_normal_mode,
@@ -1096,7 +1102,7 @@ def main():
             flags = stable_profile_flags(flags, args.stable_profile, phase, args.reconstruction)
         if args.rc1_shared_fixture:
             flags = rc1_control_flags(flags, phase, route, args.shared_frame_cache_perf06,
-                                      args.retained_assets_perf06)
+                                      args.retained_assets_perf06, args.rc1_analytic_first)
         env.update(flags)
         write(d / "flags.json", flags)
         command = [str(exe), "--factory-startup", "--disable-autoexec"]
