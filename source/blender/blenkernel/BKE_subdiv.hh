@@ -369,6 +369,17 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
                                               int axis,
                                               float3 &response);
 
+/* RC2-C1: structural address census of the native direct, exact-level
+ * displacement reader, including its ordered same-face neighbor reads.
+ * No value reads, no texture/nonquad certification, no lifetime lease. */
+bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
+                                       const MDisps *active_directory,
+                                       int ptex_face_index,
+                                       float u,
+                                       float v,
+                                       Span<uint64_t> writers,
+                                       bool &reads_writer);
+
 void displacement_detach(Subdiv *subdiv);
 
 /** Identity-only query at an existing live-owner boundary. Does not read
