@@ -4194,6 +4194,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             };
             std::array<Write,solver::max_writes> writes{};
             size_t count = 0;
+            const char *coupled_env = BLI_getenv("BLENDER_MULTIRES_LAYER_COUPLED_RC2A");
+            const bool coupled = coupled_env && std::strcmp(coupled_env,"1")==0;
+            const size_t writer_limit = coupled ? solver::max_writes : solver::legacy_max_writes;
             /* Pick a single seed and its native reverse dependency group.
              * This is a bounded group, not a proof of disjoint components:
              * coarse-face cross-grid reads may couple separate groups. */
@@ -4230,7 +4233,47 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               }
               /* raw_members is sorted; canonicalize the actual write subset
                * rather than counting equivalent target aliases as retries. */
-              if (eligible.size() > solver::max_writes) eligible.resize(solver::max_writes);
+              if (eligible.size() > writer_limit) eligible.resize(writer_limit);
+              /* Expand only across intersecting conservative output footprints.
+               * Every added writer is independently admitted on a detached page.
+               * Bounded candidate scans; reuse the native reverse/forward plan. */
+              if (coupled && !eligible.empty() && eligible.size() < writer_limit) {
+                std::unordered_set<Slot> footprint;
+                if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                  return "COUPLED_SCOPE_REFUSED";
+                size_t visits=0;
+                for (Slot other : ranked_targets) {
+                  if (other==target_slot || !admitted(other)) continue;
+                  if (++visits>16 || eligible.size()==writer_limit) break;
+                  Plan other_plan{uint64_t(n)};
+                  if (!other_plan.target(other)) return "COUPLED_SCOPE_REFUSED";
+                  for (int stage=5;stage>=0;--stage) {
+                    if (!other_plan.reverse_stage_local(stage,lookup))
+                      return "COUPLED_SCOPE_REFUSED";
+                  }
+                  std::vector<Slot> members, next;
+                  if (!other_plan.raw_members(members)) return "COUPLED_SCOPE_REFUSED";
+                  for (Slot slot : members) {
+                    if (!admitted(slot)) continue;
+                    bool retained_writer=false;
+                    for (size_t j=0;j<seam_replay_count;++j)
+                      retained_writer |= seam_replay[j].slot==slot;
+                    if (!retained_writer) next.push_back(slot);
+                  }
+                  if (next.empty()) continue;
+                  std::unordered_set<Slot> impact;
+                  if (!close_raw(next,impact) || impact.size()>4096)
+                    return "COUPLED_SCOPE_REFUSED";
+                  bool overlaps=false;
+                  for (Slot slot : impact) {
+                    if (footprint.count(slot)) { overlaps=true; break; }
+                  }
+                  if (solver::append_connected_writers(eligible,next,overlaps,writer_limit)) {
+                    if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                      return "COUPLED_SCOPE_REFUSED";
+                  }
+                }
+              }
               if (eligible.empty() ||
                   std::find(attempted_groups.begin(),attempted_groups.end(),eligible) !=
                       attempted_groups.end()) continue;
@@ -4252,6 +4295,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               if (count == writes.size()) break;
             }
             if (!count) return "NO_WRITABLE_SAMPLE";
+            if (coupled) {
+              std::printf("[STABLE01_RC2A_COUPLED] writes=%llu limit=%llu authority=0 master_stores=0\n",
+                          static_cast<unsigned long long>(count),
+                          static_cast<unsigned long long>(writer_limit));
+            }
             std::vector<Slot> writer_seed;
             for (size_t j=0;j<count;++j) writer_seed.push_back(writes[j].slot);
             if (!close_raw(writer_seed,affected)) return "WRITER_CLOSURE_FAILED";
