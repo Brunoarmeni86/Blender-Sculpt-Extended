@@ -4720,6 +4720,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 const auto *observed_directory=directory.data();
                 const auto *observed_positions=ccg.positions.data();
                 uint64_t raw_scanned=0, raw_hits=0, raw_escapes=0;
+                uint32_t seen_writers=0;
+                const uint32_t expected_writers=(uint32_t(1)<<count)-1;
                 if (certificate) {
                   try {
                     std::unordered_set<Slot> local_closure,global_closure;
@@ -4732,7 +4734,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       const Span<int> offsets=bke::subdiv::face_ptex_offset_get(candidate_view->subdiv);
                       raw_complete=true;
                       for (int64_t slot=0;slot<n;++slot) {
-                        int ptex; float u,v; bool hit=false;
+                        int ptex; float u,v; uint32_t hit=0;
                         if (!multires_perf06_raw_coordinates(ccg,faces,offsets,Slot(slot),ptex,u,v) ||
                             !bke::subdiv::displacement_raw_writer_reads_rc2(
                                 *candidate_view->subdiv,directory.data(),ptex,u,v,
@@ -4741,7 +4743,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           break;
                         }
                         ++raw_scanned;
-                        raw_hits+=hit;
+                        seen_writers|=hit;
+                        raw_hits+=hit!=0;
                         raw_escapes+=hit && !global_closure.count(Slot(slot));
                       }
                     }
@@ -4760,12 +4763,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     raw_complete=false;
                   }
                   std::printf("[STABLE01_RC2C_RAW_COVERAGE] result=%s scanned=%llu extent=%llu "
-                              "hits=%llu escapes=%llu authority=0 master_stores=0\n",
-                              !raw_complete?"REFUSED":(raw_escapes || !raw_hits)?"MISMATCH":"COVERED",
+                              "hits=%llu escapes=%llu writer_mask=%u expected_mask=%u authority=0 master_stores=0\n",
+                              !raw_complete?"REFUSED":(raw_escapes || seen_writers!=expected_writers)?"MISMATCH":"COVERED",
                               static_cast<unsigned long long>(raw_scanned),
                               static_cast<unsigned long long>(n),
                               static_cast<unsigned long long>(raw_hits),
-                              static_cast<unsigned long long>(raw_escapes));
+                              static_cast<unsigned long long>(raw_escapes),
+                              unsigned(seen_writers),unsigned(expected_writers));
                 }
                 ++full_trials_total;
                 auto trial=multires_perf06_full_reference(mesh,candidate_mmd,ccg);
@@ -4824,13 +4828,15 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               static_cast<unsigned long long>(count));
                   const bool exact=regional_available && closure_exact && !inside_mismatch && !outside_changed &&
                       local_improved==improved && local_rejected==rejected;
+                  const bool joint_exact=exact && raw_complete && !raw_escapes &&
+                      seen_writers==expected_writers && scope_matches;
                   std::printf("[STABLE01_RC2B_ACCEPTANCE_SHADOW] result=%s slots=%llu "
-                              "closure_exact=%d inside_mismatch=%llu outside_changed=%llu local_improved=%llu "
+                              "closure_exact=%d joint_exact=%d inside_mismatch=%llu outside_changed=%llu local_improved=%llu "
                               "local_rejected=%llu full_improved=%llu full_rejected=%llu "
                               "authority=0 master_stores=0\n",
                               !regional_available?"REFUSED":exact?"EXACT":"MISMATCH",
                               static_cast<unsigned long long>(regional_ids.size()),
-                              int(closure_exact),
+                              int(closure_exact),int(joint_exact),
                               static_cast<unsigned long long>(inside_mismatch),
                               static_cast<unsigned long long>(outside_changed),
                               static_cast<unsigned long long>(local_improved),
