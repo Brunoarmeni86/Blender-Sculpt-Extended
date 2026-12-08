@@ -114,5 +114,30 @@ int main()
   for (std::size_t j=0;j<wide.columns;++j)
     assert(std::abs(x[j]-1.0)<1e-6);
   assert(predicted_error_squared(wide,x)<1e-12);
+  SparseFactor sparse;
+  bool reused=false;
+  Step dense=x,sparse_step{};
+  assert(sparse.solve_proposal(wide,wide_constraints,sparse_step,reused) && !reused);
+  assert(sparse.nonzeros()>0 && sparse.nonzeros()<wide.rows*wide.columns);
+  for (std::size_t j=0;j<wide.columns;++j)
+    assert(std::abs(sparse_step[j]-dense[j])<1e-10);
+  wide.residual[1]=0.5;
+  assert(sparse.solve_proposal(wide,wide_constraints,sparse_step,reused) && reused);
+  assert(solve_constrained(wide,wide_constraints,dense));
+  for (std::size_t j=0;j<wide.columns;++j)
+    assert(std::abs(sparse_step[j]-dense[j])<1e-10);
+  wide.jacobian[1][1]=2.0;
+  assert(sparse.solve_proposal(wide,wide_constraints,sparse_step,reused) && !reused);
+  assert(solve_constrained(wide,wide_constraints,dense));
+  for (std::size_t j=0;j<wide.columns;++j)
+    assert(std::abs(sparse_step[j]-dense[j])<1e-10);
+  const Step saved_step=sparse_step;
+  wide.residual[2]=std::numeric_limits<double>::quiet_NaN();
+  assert(!sparse.solve_proposal(wide,wide_constraints,sparse_step,reused));
+  assert(sparse_step==saved_step);
+  wide.residual[2]=1.0;
+  wide.jacobian[2][2]=std::numeric_limits<double>::infinity();
+  assert(!sparse.solve_proposal(wide,wide_constraints,sparse_step,reused));
+  assert(sparse_step==saved_step);
   std::puts("STABLE01_SEAM_SOLVER_PASS");
 }
