@@ -184,6 +184,31 @@ TEST(bit_span, SetSliced)
   }
 }
 
+/* Multires dirty grids can begin/end within words shared by adjacent
+ * grids. Compare the actual native bulk primitive with scalar reset. */
+TEST(bit_span, MultiresDirtyGridWordClear)
+{
+  for (const int64_t offset : IndexRange(64)) {
+    for (const int64_t length : {int64_t(0), int64_t(1), int64_t(9), int64_t(63),
+                                 int64_t(64), int64_t(65), int64_t(81), int64_t(129),
+                                 int64_t(289), int64_t(1089)})
+    {
+      std::array<uint64_t, 20> scalar, bulk;
+      for (const int64_t word : IndexRange(scalar.size())) {
+        scalar[word] = word % 2 ? uint64_t(0xAAAAAAAAAAAAAAAAULL) : uint64_t(-1);
+      }
+      bulk = scalar;
+      MutableBitSpan scalar_bits(scalar.data(), scalar.size() * 64);
+      MutableBitSpan bulk_bits(bulk.data(), bulk.size() * 64);
+      for (const int64_t i : IndexRange(length)) {
+        scalar_bits[offset + i].reset();
+      }
+      bulk_bits.slice(IndexRange(offset, length)).reset_all();
+      EXPECT_EQ(scalar, bulk);
+    }
+  }
+}
+
 TEST(bit_span, IsBounded)
 {
   std::array<uint64_t, 10> data;
