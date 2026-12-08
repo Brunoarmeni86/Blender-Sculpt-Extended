@@ -1,8 +1,6 @@
 """Diagnostic only: independent reopen repeatability and spatial residual localization."""
 import json
 from pathlib import Path
-import numpy as np
-from audit03_surface_compare import load_surface, compare, file_sha256
 
 
 def require(condition, message):
@@ -11,10 +9,12 @@ def require(condition, message):
 
 
 def changed(p, q):
-    return np.any(p.view("<u4") != q.view("<u4"), axis=-1)
+    return (p.view("<u4") != q.view("<u4")).any(axis=-1)
 
 
 def residual_support(initial, edited, live, fine, reopen, replay, saved=None):
+    import numpy as np
+    from audit03_surface_compare import load_surface
     paths = (initial, edited, live, fine, reopen, replay) + ((saved,) if saved is not None else ())
     layouts, data = zip(*(load_surface(p) for p in paths))
     require(all(v == layouts[0] for v in layouts), "Mismatched surface layouts")
@@ -63,6 +63,8 @@ def residual_support(initial, edited, live, fine, reopen, replay, saved=None):
 
 def stroke_footprint(check, snapshots, grid_compare):
     """Independent bitwise observed writes; not the native admission footprint."""
+    import numpy as np
+    from audit03_surface_compare import load_surface
     rows = []
     for i in range(3):
         before = "INITIAL" if i == 0 else "AFTER_" + str(i - 1)
@@ -137,6 +139,7 @@ def reconstruction_classification(support, repeat_exact, repeat_payload, fine_pa
 
 
 def analyze_route(root, route, snapshots, grid_compare):
+    from audit03_surface_compare import compare, file_sha256
     root = Path(root)
     check = root / (route + "_CHECK")
     a = root / (route + "_REOPEN")
