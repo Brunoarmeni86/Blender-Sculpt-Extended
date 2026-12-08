@@ -14,19 +14,24 @@ def changed(p, q):
     return np.any(p.view("<u4") != q.view("<u4"), axis=-1)
 
 
-def residual_support(initial, edited, live, fine, reopen, replay):
-    paths = (initial, edited, live, fine, reopen, replay)
+def residual_support(initial, edited, live, fine, reopen, replay, saved=None):
+    paths = (initial, edited, live, fine, reopen, replay) + ((saved,) if saved is not None else ())
     layouts, data = zip(*(load_surface(p) for p in paths))
     require(all(v == layouts[0] for v in layouts), "Mismatched surface layouts")
     _, grids, area, count = layouts[0]
     totals = dict(samples=count, stroke_support=0, live_to_fine=0, live_to_reopen=0,
                   residual_outside_stroke_support=0, residual_on_protected=0,
                   canonical_repeat_diff=0, fine_vs_reopen=0, residual_on_boundary=0)
+    totals.update(shared_live_residual=0, fine_only_residual=0, reopen_only_residual=0,
+                  shared_residual_different_bits=0)
+    if saved is not None:
+        totals.update(saved_vs_live=0, saved_to_fine=0, saved_to_reopen=0,
+                      saved_reopen_protected=0, saved_reopen_boundary=0)
     side = int(area ** 0.5)
     ix = np.arange(area)
     border = (ix % side == 0) | (ix % side == side-1) | (ix // side == 0) | (ix // side == side-1)
     for start in range(0, grids, 32):
-        a,b,c,d,e,f = (v[start:start+32] for v in data)
+        a,b,c,d,e,f = (v[start:start+32] for v in data[:6])
         pa,pb,pc,pd,pe,pf = (v["positions"] for v in (a,b,c,d,e,f))
         require(all(np.isfinite(p).all() for p in (pa,pb,pc,pd,pe,pf)), "Nonfinite position")
         stroke = changed(pa,pb)
@@ -36,6 +41,21 @@ def residual_support(initial, edited, live, fine, reopen, replay):
                       live_to_reopen=residual, residual_outside_stroke_support=residual & ~stroke,
                       residual_on_protected=residual & protected, canonical_repeat_diff=changed(pe,pf),
                       fine_vs_reopen=changed(pd,pe), residual_on_boundary=residual & border)
+        fine_residual = changed(pc,pd)
+        shared = fine_residual & residual
+        values.update(shared_live_residual=shared,
+                      fine_only_residual=fine_residual & ~residual,
+                      reopen_only_residual=residual & ~fine_residual,
+                      shared_residual_different_bits=shared & changed(pd,pe))
+        if saved is not None:
+            saved_rows = data[6][start:start+32]
+            ps = saved_rows["positions"]
+            require(np.isfinite(ps).all(), "Nonfinite saved position")
+            sr = changed(ps,pe)
+            saved_protected = (saved_rows["masks"] >= 1) | (saved_rows["hidden"] != 0)
+            values.update(saved_vs_live=changed(ps,pc), saved_to_fine=changed(ps,pd),
+                          saved_to_reopen=sr, saved_reopen_protected=sr & saved_protected,
+                          saved_reopen_boundary=sr & border)
         for k,v in values.items():
             totals[k] += int(np.count_nonzero(v))
     return totals
@@ -90,6 +110,32 @@ def stroke_footprint(check, snapshots, grid_compare):
     return rows
 
 
+def reconstruction_classification(support, repeat_exact, repeat_payload, fine_payload, saved_payload):
+    """Distinguish reproducible reconstruction from persistence mismatch.
+    This is an observed signature, not proof of the responsible native kernel."""
+    if not repeat_exact or not repeat_payload:
+        return "REPEAT_OR_PAYLOAD_INCOMPLETE"
+    if not fine_payload or not saved_payload:
+        return "PAYLOAD_DIFFERENCE_OR_INCOMPLETE"
+    if any(k not in support for k in ("saved_vs_live","saved_to_reopen","saved_to_fine",
+                                     "fine_vs_reopen","canonical_repeat_diff",
+                                     "saved_reopen_protected")):
+        return "SAVE_BOUNDARY_INCOMPLETE"
+    if support["saved_reopen_protected"]:
+        return "PROTECTED_RECONSTRUCTION_DRIFT"
+    if support["canonical_repeat_diff"]:
+        return "REPLAY_GEOMETRY_MISMATCH"
+    if support["saved_vs_live"]:
+        return "LIVE_SAVE_BOUNDARY_DIFFERS"
+    if (support["saved_to_reopen"] > 0 and
+            support["saved_to_fine"] == support["saved_to_reopen"] and
+            support["fine_vs_reopen"] == 0):
+        return "SHARED_DETERMINISTIC_RECONSTRUCTION_DRIFT"
+    if support["saved_to_reopen"] or support["saved_to_fine"] or support["fine_vs_reopen"]:
+        return "DISTINCT_RECONSTRUCTION_BOUNDARIES"
+    return "OBSERVED_EXACT_BOUNDARIES"
+
+
 def analyze_route(root, route, snapshots, grid_compare):
     root = Path(root)
     check = root / (route + "_CHECK")
@@ -116,7 +162,8 @@ def analyze_route(root, route, snapshots, grid_compare):
                  saved=grid_compare(cs.get("AFTER_SAVE"), sa.get("REOPEN")))
     support = residual_support(check / "INITIAL.mrgeo", check / "EDITED_2.mrgeo",
                                check / "LIFECYCLE_REDO.mrgeo", check / "LIFECYCLE_FINE.mrgeo",
-                               a / "REOPEN.mrgeo", b / "REOPEN.mrgeo")
+                               a / "REOPEN.mrgeo", b / "REOPEN.mrgeo",
+                               saved=check / "AFTER_SAVE.mrgeo")
     # Net cumulative edited support is not the certified dirty/seam footprint.
     # Do not equate spatial overlap with correctness or waive existing failures.
     repeat_exact = rep["exact_geometry"] and rep["exact_protection"] and same_channels
@@ -137,6 +184,8 @@ def analyze_route(root, route, snapshots, grid_compare):
                 published_sha256=file_sha256(check / "published.blend"),
                 canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
                 grids=grids, support=support,
+                reconstruction_signature=reconstruction_classification(
+                    support,repeat_exact,repeat_payload,fine_payload,saved_payload),
                 strokes=stroke_footprint(check, cs, grid_compare),
                 repeat_payload_exact=repeat_payload, fine_payload_exact=fine_payload,
                 saved_payload_exact=saved_payload,
