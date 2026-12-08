@@ -3,12 +3,16 @@ param(
     [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
     [switch]$NativeAxisShadow,
     [switch]$NativeSeamShadow,
+    [switch]$RequireBoundResiduals,
     [switch]$ResidualIO,
     [switch]$ResidualIOOnly,
     [string]$Campaign = 'C:\BlenderDev\STABLE01_RC2_NATIVE_20261208_132055_017\stable01-rc2-shadow\PERF06_F20_NATIVE_20261208_132056'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($RequireBoundResiduals -and (!$NativeSeamShadow -or $ResidualIOOnly)) {
+    throw 'RequireBoundResiduals needs NativeSeamShadow and cannot be combined with ResidualIOOnly'
+}
 $PSNativeCommandUseErrorActionPreference = $false
 $source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $probeCommit = 'e735ccc48af26f0b51ad4643cc05d8f6265f6211'
@@ -37,6 +41,7 @@ $native = Join-Path $output 'native'
 $replayOptions = @()
 if ($NativeAxisShadow) { $replayOptions += '--native-axis-shadow' }
 if ($NativeSeamShadow) { $replayOptions += '--native-seam-shadow' }
+if ($RequireBoundResiduals) { $replayOptions += '--require-bound-residuals' }
 if ($ResidualIO) { $replayOptions += '--residual-io' }
 if ($ResidualIOOnly) { $replayOptions += '--residual-io-only' }
 & $python (Join-Path $PSScriptRoot 'rc2_float_replay.py') --blender $exe --source $source `
