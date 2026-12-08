@@ -4129,7 +4129,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           int dirty_i, sample;
           float3 original, proposed;
         };
-        constexpr size_t seam_group_budget=3;
+        constexpr size_t seam_group_budget = 3;
+        constexpr size_t mapped_group_budget = 24;
         std::array<SeamReplay,seam_group_budget*bke::multires_seam_solver::max_writes> seam_replay{};
         size_t seam_replay_count = 0;
         std::unordered_set<uint64_t> seam_replay_impact;
@@ -4205,11 +4206,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           return true;
         }
         if ((variant == 0 || combined_seam) && finite) {
-          std::array<SeamReplay, seam_group_budget * bke::multires_seam_solver::max_writes>
-              combined_replay{};
+          Array<SeamReplay> combined_replay(
+              combined_seam ? mapped_group_budget * bke::multires_seam_solver::max_writes : 0);
           size_t combined_replay_count = 0;
           std::unordered_set<uint64_t> combined_replay_impact;
-          auto &trial_replay = combined_seam ? combined_replay : seam_replay;
+          const MutableSpan<SeamReplay> trial_replay = combined_seam ?
+              combined_replay.as_mutable_span() : MutableSpan(seam_replay.data(), seam_replay.size());
           auto &trial_replay_count = combined_seam ? combined_replay_count : seam_replay_count;
           auto &trial_replay_impact = combined_seam ? combined_replay_impact : seam_replay_impact;
           /* S02c.1: reuse the native six-stage seam index and PERF06
@@ -4378,6 +4380,68 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
             return bke::multires_seam_solver::writable(owned, selected(g, i), hidden, mask);
           };
+          struct ReadSet {
+            bool complete = false;
+            std::unordered_set<Slot> slots;
+          };
+          std::vector<ReadSet> read_sets(combined_seam ? seam_targets.size() : 0);
+          std::vector<std::vector<Slot>> mapped_groups;
+          if (combined_seam && candidate_view->subdiv && distinct_grids && scope_ok &&
+              boundary == seam_targets.size())
+          {
+            auto *subdiv = candidate_view->subdiv;
+            const auto faces = mesh.faces();
+            const Span<int> offsets = bke::subdiv::face_ptex_offset_get(subdiv);
+            constexpr size_t max_raw_queries = 16384;
+            size_t raw_queries = 0;
+            for (size_t j = 0; j < seam_targets.size(); ++j) {
+              const Slot target_slot = seam_targets[j];
+              Plan dependency{uint64_t(n)};
+              bool complete = dependency.target(target_slot);
+              for (int stage = 5; complete && stage >= 0; --stage) {
+                complete = dependency.reverse_stage_local(stage, lookup);
+              }
+              std::vector<Slot> inputs;
+              complete = complete && dependency.raw_members(inputs) &&
+                         inputs.size() <= max_raw_queries - raw_queries;
+              std::unordered_set<Slot> readable;
+              if (complete) {
+                raw_queries += inputs.size();
+                for (Slot input : inputs) {
+                  int ptex;
+                  float u, v;
+                  std::array<Slot, 4> reads;
+                  int count;
+                  if (!multires_perf06_raw_coordinates(ccg, faces, offsets, input, ptex, u, v) ||
+                      !bke::subdiv::displacement_raw_read_slots_rc2(
+                          *subdiv, directory.data(), ptex, u, v, reads, count))
+                  {
+                    complete = false;
+                    break;
+                  }
+                  readable.insert(reads.begin(), reads.begin() + count);
+                }
+              }
+              if (!complete) continue;
+              std::vector<Slot> writers;
+              for (Slot writer : readable) {
+                if (admitted(writer)) writers.push_back(writer);
+              }
+              read_sets[j] = {true, std::move(readable)};
+              if (writers.empty() || writers.size() > bke::multires_seam_solver::max_writes) {
+                continue;
+              }
+              std::sort(writers.begin(), writers.end());
+              mapped_groups.push_back(std::move(writers));
+            }
+            std::sort(mapped_groups.begin(), mapped_groups.end(), [](const auto &a, const auto &b) {
+              if (a.size() != b.size()) return a.size() < b.size();
+              return a < b;
+            });
+            mapped_groups.erase(std::unique(mapped_groups.begin(), mapped_groups.end()),
+                                mapped_groups.end());
+          }
+          size_t next_mapped_group = 0;
           const auto seam_trial = [&]() -> const char * {
             namespace solver = bke::multires_seam_solver;
             using bke::multires_reconstruction_audit::finite_exact;
@@ -4428,84 +4492,104 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               return ea == eb ? a < b : ea > eb;
             });
             size_t expansion_target_visits=0, expansion_writer_checks=0;
-            for (Slot target_slot : ranked_targets) {
-              if (!admitted(target_slot)) continue;
-              Plan group_plan{uint64_t(n)};
-              if (!group_plan.target(target_slot)) return "GROUP_FAILED";
-              for (int stage = 5; stage >= 0; --stage) {
-                if (!group_plan.reverse_stage_local(stage,lookup)) return "GROUP_FAILED";
-              }
-              if (!group_plan.raw_members(group_raw)) return "GROUP_FAILED";
-              std::vector<Slot> eligible;
-              for (Slot slot : group_raw) {
-                if (!admitted(slot)) continue;
-                bool already_retained=false;
-                for (size_t j=0;j<trial_replay_count;++j) {
-                  already_retained |= trial_replay[j].slot==slot;
+            if (combined_seam) {
+              while (next_mapped_group < mapped_groups.size()) {
+                group_raw = mapped_groups[next_mapped_group++];
+                group_raw.erase(std::remove_if(group_raw.begin(), group_raw.end(), [&](Slot slot) {
+                  return std::any_of(trial_replay.begin(), trial_replay.begin() + trial_replay_count,
+                                     [&](const SeamReplay &entry) { return entry.slot == slot; });
+                }), group_raw.end());
+                if (group_raw.empty() ||
+                    std::find(attempted_groups.begin(), attempted_groups.end(), group_raw) !=
+                        attempted_groups.end())
+                {
+                  continue;
                 }
-                if (!already_retained) eligible.push_back(slot);
+                attempted_groups.push_back(group_raw);
+                seeded = true;
+                break;
               }
-              /* raw_members is sorted; canonicalize the actual write subset
-               * rather than counting equivalent target aliases as retries. */
-              if (eligible.size() > writer_limit) eligible.resize(writer_limit);
-              /* Expand only across intersecting conservative output footprints.
-               * Every added writer is independently admitted on a detached page.
-               * Bounded candidate scans; reuse the native reverse/forward plan. */
-              if (coupled && !eligible.empty() && eligible.size() < writer_limit) {
-                std::unordered_set<Slot> footprint;
-                if (!close_raw(eligible,footprint) || footprint.size()>4096)
-                  return "COUPLED_SCOPE_REFUSED";
-                for (Slot other : ranked_targets) {
-                  if (other==target_slot || !admitted(other)) continue;
-                  if (expansion_target_visits>=16 || eligible.size()==writer_limit) break;
-                  ++expansion_target_visits;
-                  Plan other_plan{uint64_t(n)};
-                  if (!other_plan.target(other)) return "COUPLED_SCOPE_REFUSED";
-                  for (int stage=5;stage>=0;--stage) {
-                    if (!other_plan.reverse_stage_local(stage,lookup))
-                      return "COUPLED_SCOPE_REFUSED";
+            }
+            else {
+              for (Slot target_slot : ranked_targets) {
+                if (!admitted(target_slot)) continue;
+                Plan group_plan{uint64_t(n)};
+                if (!group_plan.target(target_slot)) return "GROUP_FAILED";
+                for (int stage = 5; stage >= 0; --stage) {
+                  if (!group_plan.reverse_stage_local(stage,lookup)) return "GROUP_FAILED";
+                }
+                if (!group_plan.raw_members(group_raw)) return "GROUP_FAILED";
+                std::vector<Slot> eligible;
+                for (Slot slot : group_raw) {
+                  if (!admitted(slot)) continue;
+                  bool already_retained=false;
+                  for (size_t j=0;j<trial_replay_count;++j) {
+                    already_retained |= trial_replay[j].slot==slot;
                   }
-                  std::vector<Slot> members, next;
-                  if (!other_plan.raw_members(members)) return "COUPLED_SCOPE_REFUSED";
-                  for (Slot slot : members) {
-                    if (!admitted(slot)) continue;
-                    bool retained_writer=false;
-                    for (size_t j=0;j<trial_replay_count;++j)
-                      retained_writer |= trial_replay[j].slot==slot;
-                    if (!retained_writer) next.push_back(slot);
-                  }
-                  if (next.empty()) continue;
-                  /* Check the actual added writer, not the footprint of
-                   * an entire candidate group that may be truncated.
-                   * A discarded connecting writer must not justify admission. */
-                  for (Slot slot : next) {
-                    if (eligible.size()==writer_limit) break;
-                    if (std::binary_search(eligible.begin(),eligible.end(),slot)) continue;
-                    if (expansion_writer_checks>=64) break;
-                    ++expansion_writer_checks;
-                    const std::vector<Slot> single{slot};
-                    std::unordered_set<Slot> impact;
-                    if (!close_raw(single,impact) || impact.size()>4096)
-                      return "COUPLED_SCOPE_REFUSED";
-                    bool overlaps=false;
-                    for (Slot output : impact) {
-                      if (footprint.count(output)) { overlaps=true; break; }
-                    }
-                    if (solver::append_connected_writers(eligible,single,overlaps,writer_limit)) {
-                      if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                  if (!already_retained) eligible.push_back(slot);
+                }
+                /* raw_members is sorted; canonicalize the actual write subset
+                 * rather than counting equivalent target aliases as retries. */
+                if (eligible.size() > writer_limit) eligible.resize(writer_limit);
+                /* Expand only across intersecting conservative output footprints.
+                 * Every added writer is independently admitted on a detached page.
+                 * Bounded candidate scans; reuse the native reverse/forward plan. */
+                if (coupled && !eligible.empty() && eligible.size() < writer_limit) {
+                  std::unordered_set<Slot> footprint;
+                  if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                    return "COUPLED_SCOPE_REFUSED";
+                  for (Slot other : ranked_targets) {
+                    if (other==target_slot || !admitted(other)) continue;
+                    if (expansion_target_visits>=16 || eligible.size()==writer_limit) break;
+                    ++expansion_target_visits;
+                    Plan other_plan{uint64_t(n)};
+                    if (!other_plan.target(other)) return "COUPLED_SCOPE_REFUSED";
+                    for (int stage=5;stage>=0;--stage) {
+                      if (!other_plan.reverse_stage_local(stage,lookup))
                         return "COUPLED_SCOPE_REFUSED";
                     }
+                    std::vector<Slot> members, next;
+                    if (!other_plan.raw_members(members)) return "COUPLED_SCOPE_REFUSED";
+                    for (Slot slot : members) {
+                      if (!admitted(slot)) continue;
+                      bool retained_writer=false;
+                      for (size_t j=0;j<trial_replay_count;++j)
+                        retained_writer |= trial_replay[j].slot==slot;
+                      if (!retained_writer) next.push_back(slot);
+                    }
+                    if (next.empty()) continue;
+                    /* Check the actual added writer, not the footprint of
+                     * an entire candidate group that may be truncated.
+                     * A discarded connecting writer must not justify admission. */
+                    for (Slot slot : next) {
+                      if (eligible.size()==writer_limit) break;
+                      if (std::binary_search(eligible.begin(),eligible.end(),slot)) continue;
+                      if (expansion_writer_checks>=64) break;
+                      ++expansion_writer_checks;
+                      const std::vector<Slot> single{slot};
+                      std::unordered_set<Slot> impact;
+                      if (!close_raw(single,impact) || impact.size()>4096)
+                        return "COUPLED_SCOPE_REFUSED";
+                      bool overlaps=false;
+                      for (Slot output : impact) {
+                        if (footprint.count(output)) { overlaps=true; break; }
+                      }
+                      if (solver::append_connected_writers(eligible,single,overlaps,writer_limit)) {
+                        if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                          return "COUPLED_SCOPE_REFUSED";
+                      }
+                    }
+                    if (expansion_writer_checks>=64) break;
                   }
-                  if (expansion_writer_checks>=64) break;
                 }
+                if (eligible.empty() ||
+                    std::find(attempted_groups.begin(),attempted_groups.end(),eligible) !=
+                        attempted_groups.end()) continue;
+                attempted_groups.push_back(eligible);
+                group_raw = std::move(eligible);
+                seeded = true;
+                break;
               }
-              if (eligible.empty() ||
-                  std::find(attempted_groups.begin(),attempted_groups.end(),eligible) !=
-                      attempted_groups.end()) continue;
-              attempted_groups.push_back(eligible);
-              group_raw = std::move(eligible);
-              seeded = true;
-              break;
             }
             if (!seeded) return attempted_groups.empty() ? "NO_ADMITTED_TARGET" :
                                                                "GROUPS_EXHAUSTED";
@@ -5278,32 +5362,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
             return any_representable?"REJECTED_ROLLBACK":"QUANTIZED_ZERO";
           };
-          const char *seam_result = "NO_TRIAL";
-          for (int group_attempt=0;group_attempt<int(seam_group_budget);++group_attempt) {
-            seam_result = seam_trial();
-            std::printf("[STABLE01_S02_GROUP_TRIAL] group=%d distinct=%llu result=%s "
-                        "master_stores=0 authority=0\n",
-                        group_attempt,static_cast<unsigned long long>(attempted_groups.size()),
-                        seam_result);
-            /* Only retry numerical no-progress. Coverage, ownership,
-             * allocation and reconstruction failures stop the experiment. */
-            if (std::strcmp(seam_result,"ACCEPTED_PRIVATE_ROLLBACK") != 0 &&
-                std::strcmp(seam_result,"DEGENERATE") != 0 &&
-                std::strcmp(seam_result,"REJECTED_ROLLBACK") != 0 &&
-                std::strcmp(seam_result,"QUANTIZED_ZERO") != 0) {
-              /* Scope or evaluator failure is not a numerical refusal.
-               * Never replay earlier proposals after losing the witness. */
-              if (std::strcmp(seam_result,"GROUPS_EXHAUSTED")!=0) {
-                trial_replay_count=accepted_groups=0;
-                trial_replay_impact.clear();
-              }
-              break;
-            }
-          }
           /* Distinct writers need not have disjoint output effects.
            * Independently reconstruct the union from the original stage. */
-          const auto union_trial = [&](bool report = false) -> const char * {
-            if (!accepted_groups || (!report && accepted_groups < 2)) return "SINGLE_OR_EMPTY";
+          std::vector<float3> retained_targets;
+          if (combined_seam) {
+            for (Slot slot : seam_targets) retained_targets.push_back(candidate_view->positions[slot]);
+          }
+          const auto union_trial = [&](bool report = false, bool adding = false) -> const char * {
+            if (!accepted_groups || (!report && !adding && accepted_groups < 2)) {
+              return "SINGLE_OR_EMPTY";
+            }
             using bke::multires_reconstruction_audit::finite_exact;
             using bke::multires_reconstruction_audit::residual_progress;
             using bke::multires_reconstruction_audit::ResidualProgress;
@@ -5455,6 +5523,20 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           traced ? "MATCH_NATIVE" : "INCONCLUSIVE");
               return "REPORTED";
             }
+            if (adding) {
+              uint64_t addition_improved = 0;
+              for (size_t j = 0; j < seam_targets.size(); ++j) {
+                const Slot slot = seam_targets[j];
+                const auto progress = residual_progress(ccg.positions[slot],
+                    retained_targets[j], union_view->positions[slot], true);
+                addition_improved += progress == ResidualProgress::Improved;
+                rejected += progress == ResidualProgress::Rejected;
+              }
+              if (!addition_improved || rejected) return "REJECTED_ROLLBACK";
+              for (size_t j = 0; j < seam_targets.size(); ++j) {
+                retained_targets[j] = union_view->positions[seam_targets[j]];
+              }
+            }
             std::printf("[STABLE01_S02_GROUP_UNION_METRICS] groups=%llu writes=%llu "
                         "improved=%llu rejected=%llu authority=0\n",
                         static_cast<unsigned long long>(accepted_groups),
@@ -5463,6 +5545,60 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         static_cast<unsigned long long>(rejected));
             return improved && !rejected?"ACCEPTED_PRIVATE_ROLLBACK":"REJECTED_ROLLBACK";
           };
+          const char *seam_result = "NO_TRIAL";
+          size_t rejected_additions = 0;
+          const size_t group_budget = combined_seam ? mapped_group_budget : seam_group_budget;
+          for (size_t group_attempt = 0; group_attempt < group_budget; ++group_attempt) {
+            const size_t previous_count = trial_replay_count;
+            const size_t previous_groups = accepted_groups;
+            std::unordered_set<Slot> previous_impact;
+            if (combined_seam && previous_groups) {
+              previous_impact = trial_replay_impact;
+            }
+            seam_result = seam_trial();
+            if (combined_seam && std::strcmp(seam_result, "ACCEPTED_PRIVATE_ROLLBACK") == 0) {
+              const char *addition = union_trial(false, true);
+              if (std::strcmp(addition, "REJECTED_ROLLBACK") == 0) {
+                trial_replay_count = previous_count;
+                accepted_groups = previous_groups;
+                trial_replay_impact = std::move(previous_impact);
+                ++rejected_additions;
+                seam_result = addition;
+              }
+              else if (std::strcmp(addition, "ACCEPTED_PRIVATE_ROLLBACK") != 0) {
+                seam_result = addition;
+              }
+            }
+            std::printf("[STABLE01_S02_GROUP_TRIAL] group=%llu distinct=%llu result=%s "
+                        "master_stores=0 authority=0\n",
+                        static_cast<unsigned long long>(group_attempt),
+                        static_cast<unsigned long long>(attempted_groups.size()),
+                        seam_result);
+            if (std::strcmp(seam_result, "ACCEPTED_PRIVATE_ROLLBACK") == 0 ||
+                std::strcmp(seam_result, "DEGENERATE") == 0 ||
+                std::strcmp(seam_result, "REJECTED_ROLLBACK") == 0 ||
+                std::strcmp(seam_result, "QUANTIZED_ZERO") == 0)
+            {
+              continue;
+            }
+            /* A numerical refusal keeps previous proposals. Invalidate the union
+             * after a scope, ownership or evaluation failure. */
+            if (std::strcmp(seam_result, "GROUPS_EXHAUSTED") != 0) {
+              trial_replay_count = accepted_groups = 0;
+              trial_replay_impact.clear();
+            }
+            break;
+          }
+          if (combined_seam) {
+            std::printf("[STABLE01_RC2_MAPPED_GROUPS] available=%llu visited=%llu attempted=%llu "
+                        "retained=%llu rejected_additions=%llu budget=%llu authority=0\n",
+                        static_cast<unsigned long long>(mapped_groups.size()),
+                        static_cast<unsigned long long>(next_mapped_group),
+                        static_cast<unsigned long long>(attempted_groups.size()),
+                        static_cast<unsigned long long>(accepted_groups),
+                        static_cast<unsigned long long>(rejected_additions),
+                        static_cast<unsigned long long>(group_budget));
+          }
           const char *union_result=union_trial();
           if (accepted_groups>1 && std::strcmp(union_result,"ACCEPTED_PRIVATE_ROLLBACK")!=0) {
             if (std::strcmp(union_result,"REJECTED_ROLLBACK")==0) {
@@ -5483,12 +5619,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       trial_replay_count?"ACCEPTED_PRIVATE_ROLLBACK":seam_result);
           if (combined_seam) {
             const auto report_writers = [&]() {
-              auto *subdiv = candidate_view->subdiv;
-              if (!subdiv || !distinct_grids || !scope_ok || boundary != seam_targets.size()) {
-                return;
-              }
-              const auto faces = mesh.faces();
-              const Span<int> offsets = bke::subdiv::face_ptex_offset_get(subdiv);
               std::unordered_set<Slot> chosen;
               for (const auto &group : attempted_groups) {
                 chosen.insert(group.begin(), group.end());
@@ -5497,8 +5627,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               for (size_t j = 0; j < trial_replay_count; ++j) {
                 retained.insert(trial_replay[j].slot);
               }
-              constexpr size_t max_raw_queries = 16384;
-              size_t raw_queries = 0;
               const auto print_slots = [area](const char *name, const std::unordered_set<Slot> &ids) {
                 std::printf(" %s=", name);
                 if (ids.empty()) {
@@ -5513,32 +5641,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               };
               for (size_t j = 0; j < seam_targets.size(); ++j) {
                 const Slot target_slot = seam_targets[j];
-                Plan dependency{uint64_t(n)};
-                bool complete = dependency.target(target_slot);
-                for (int stage = 5; complete && stage >= 0; --stage) {
-                  complete = dependency.reverse_stage_local(stage, lookup);
-                }
-                std::vector<Slot> inputs;
-                complete = complete && dependency.raw_members(inputs) &&
-                           inputs.size() <= max_raw_queries - raw_queries;
-                std::unordered_set<Slot> readable;
-                if (complete) {
-                  raw_queries += inputs.size();
-                  for (Slot input : inputs) {
-                    int ptex;
-                    float u, v;
-                    std::array<Slot, 4> reads;
-                    int count;
-                    if (!multires_perf06_raw_coordinates(ccg, faces, offsets, input, ptex, u, v) ||
-                        !bke::subdiv::displacement_raw_read_slots_rc2(
-                            *subdiv, directory.data(), ptex, u, v, reads, count))
-                    {
-                      complete = false;
-                      break;
-                    }
-                    readable.insert(reads.begin(), reads.begin() + count);
-                  }
-                }
+                const auto &read_set = read_sets[j];
+                const bool complete = read_set.complete;
+                const auto &readable = read_set.slots;
                 std::unordered_set<Slot> writable, selected_writers, probed, retained_writers;
                 if (complete) {
                   for (Slot writer : readable) {
@@ -5547,9 +5652,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     if (probed_writers.count(writer)) probed.insert(writer);
                     if (retained.count(writer)) retained_writers.insert(writer);
                   }
-                }
-                else {
-                  readable.clear();
                 }
                 std::printf("[STABLE01_RC2_SEAM_WRITERS] grid=%d offset=%d status=%s seed=%d",
                             int(target_slot / area),

@@ -201,6 +201,34 @@ def audit_seam_writers(path, seam, stages):
     return groups
 
 
+def audit_mapped_groups(path, seam):
+    tag = "[STABLE01_RC2_MAPPED_GROUPS] "
+    end_tag = "[STABLE01_RC2_SEAM_SHADOW] "
+    count_names = ("available", "visited", "attempted", "retained", "rejected_additions", "budget")
+    records, pending = [], None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(tag):
+            if pending is not None:
+                raise ValueError("Duplicated seam group search summary")
+            fields = dict(pair.split("=", 1) for pair in line[len(tag):].split())
+            if fields.get("authority") != "0":
+                raise ValueError("Invalid seam group search summary")
+            pending = {key: int(fields[key]) for key in count_names}
+        elif line.startswith(end_tag):
+            if pending is None:
+                raise ValueError("Missing seam group search summary")
+            records.append(pending)
+            pending = None
+    if pending is not None or len(records) != len(seam):
+        raise ValueError("Unpaired seam group search summary")
+    for record in records:
+        n = record
+        if not (0 <= n["retained"] + n["rejected_additions"] <= n["attempted"]
+                <= n["visited"] <= n["available"] and n["attempted"] <= n["budget"]):
+            raise ValueError("Inconsistent mapped seam group search counts")
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -283,6 +311,7 @@ def main():
                     stages = audit_seam_stages(stdout, seam)
                     entry["axis_payload_seam_stages"] = stages
                     entry["axis_payload_seam_writers"] = audit_seam_writers(stdout, seam, stages)
+                    entry["axis_payload_seam_group_search"] = audit_mapped_groups(stdout, seam)
                 entry["axis_shadow"] = axis
                 entry["axis_payload_shadow"] = combined
                 if any(len(rows) != len(entry["commits"]) for rows in (axis, combined)):
