@@ -5815,7 +5815,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t tangent_controls_inactive = 0, tangent_controls_restore = 0;
                 uint64_t tangent_controls_nonfinite = 0, tangent_closure = 0;
                 uint64_t tangent_overlap_changed = 0;
-                uint64_t sparse_roundtrip = 0;
+                uint64_t sparse_roundtrip = 0, sparse_owned_roundtrip = 0;
                 const char *sparse_identity = "NOT_RUN";
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
@@ -6363,6 +6363,51 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                             bits(float3(replay_directory[g].disps[i])), bits(entry.low)});
                         }
                         std::sort(stored.begin(), stored.end(), storage::key_less);
+                        /* Use the actual DNA storage owner and existing focused
+                         * Undo clone/free implementation, without attaching
+                         * staging to any real modifier. Decode the CLONE,
+                         * after destroying the original independent owner. */
+                        Vector<MultiresLayerResidualStage> dna_records;
+                        for (const auto &record : stored) {
+                          MultiresLayerResidualStage item;
+                          item.corner_id = record.corner_id;
+                          item.sample = int(record.sample);
+                          const float3 high = value(record.expected_high), residual = value(record.low);
+                          copy_v3_v3(item.high, high);
+                          copy_v3_v3(item.low, residual);
+                          dna_records.append(item);
+                        }
+                        auto *owner = MEM_new<MultiresSculptLayer>("RC2 staging owner");
+                        if (!owner) return "REFUSED_STORAGE";
+                        BLI_SCOPED_DEFER([&]() {
+                          if (owner) bke::multires_layers::destroy_detached(*owner);
+                        });
+                        owner->sculpt_uid = uid;
+                        owner->level = ccg.level;
+                        if (!bke::multires_layers::residual_stage_set_detached(
+                                *owner, dna_records.as_span()) ||
+                            !bke::multires_layers::residual_stage_valid(*owner))
+                          return "REFUSED_STORAGE";
+                        auto *clone = bke::multires_layers::clone_detached(*owner);
+                        if (!clone) return "REFUSED_STORAGE";
+                        BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*clone); });
+                        if (clone->residual_stage == owner->residual_stage ||
+                            clone->sculpt_uid != uid || clone->level != ccg.level ||
+                            clone->residual_stage_num != owner->residual_stage_num ||
+                            !bke::multires_layers::residual_stage_valid(*clone) ||
+                            std::memcmp(clone->residual_stage, owner->residual_stage,
+                                        stored.size() * sizeof(MultiresLayerResidualStage)) != 0)
+                          return "REFUSED_STORAGE";
+                        bke::multires_layers::destroy_detached(*owner);
+                        owner = nullptr;
+                        stored.clear();
+                        for (int j = 0; j < clone->residual_stage_num; ++j) {
+                          const auto &item = clone->residual_stage[j];
+                          stored.push_back({clone->sculpt_uid, item.corner_id, clone->level,
+                                            uint32_t(item.sample), bits(float3(item.high)),
+                                            bits(float3(item.low))});
+                        }
+                        sparse_owned_roundtrip = stored.size();
                         std::vector<Low> decoded;
                         if (!storage::validate_records(stored, uid, ccg.level, uint32_t(area),
                             [&](const storage::Record &record) {
@@ -6793,7 +6838,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "tangent_controls_protected=%llu tangent_controls_inactive=%llu "
                             "tangent_controls_nonfinite=%llu tangent_controls_restore=%llu "
                             "tangent_closure=%llu tangent_overlap_changed=%llu "
-                            "sparse_identity=%s sparse_roundtrip=%llu master_stores=0 authority=0\n",
+                            "sparse_identity=%s sparse_roundtrip=%llu sparse_owned_roundtrip=%llu "
+                            "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
                             static_cast<unsigned long long>(master_observed),
@@ -6829,7 +6875,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(tangent_controls_restore),
                             static_cast<unsigned long long>(tangent_closure),
                             static_cast<unsigned long long>(tangent_overlap_changed), sparse_identity,
-                            static_cast<unsigned long long>(sparse_roundtrip));
+                            static_cast<unsigned long long>(sparse_roundtrip),
+                            static_cast<unsigned long long>(sparse_owned_roundtrip));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 

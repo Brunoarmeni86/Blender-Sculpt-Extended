@@ -1216,6 +1216,16 @@ enum MultiresModifierFlag : char {
 };
 ENUM_OPERATORS(MultiresModifierFlag);
 
+/* Q07E3b: staged residual evidence, deliberately NOT evaluated as geometry.
+ * Layer UID and level are supplied by the owning layer. Corner identity
+ * is independent of the current grid array index. */
+struct MultiresLayerResidualStage {
+  int corner_id = 0;
+  int sample = 0;
+  float high[3] = {};
+  float low[3] = {};
+};
+
 struct MultiresSculptLayer {
   MultiresSculptLayer *next = nullptr;
   MultiresSculptLayer *prev = nullptr;
@@ -1238,6 +1248,10 @@ struct MultiresSculptLayer {
    * Copies of the same logical layer retain it; user duplicates do not. */
   int sculpt_uid = 0;
   char _pad_sculpt_uid[4] = {};
+  MultiresLayerResidualStage *residual_stage = nullptr;
+  /* Null/zero is empty; null/negative is an invalid loaded descriptor. */
+  int residual_stage_num = 0;
+  char _pad_residual_stage[4] = {};
 
 };
 

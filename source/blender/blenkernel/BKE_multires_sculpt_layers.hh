@@ -24,6 +24,7 @@ struct Key;
 struct KeyBlock;
 struct MultiresModifierData;
 struct MultiresSculptLayer;
+struct MultiresLayerResidualStage;
 struct MultiresColorGrid;
 struct MultiresFaceSetGrid;
 
@@ -213,6 +214,14 @@ bool group_toggle_collapsed(MultiresModifierData &mmd, int group_id);
 MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLayer &source);
 /** Detached deep copy used by focused editor Undo snapshots. */
 MultiresSculptLayer *clone_detached(const MultiresSculptLayer &source);
+/* Q07E3b: dormant bounded storage, no evaluator consumption/publication.
+ * Set accepts an EMPTY detached owner only. Structural validation does not
+ * certify the corner binding or actual high payload; caller must do that. */
+constexpr int residual_stage_limit = 128;
+bool residual_stage_present(const MultiresSculptLayer &layer);
+bool residual_stage_valid(const MultiresSculptLayer &layer);
+bool residual_stage_set_detached(MultiresSculptLayer &layer,
+                                Span<MultiresLayerResidualStage> records);
 /** Free a detached layer created by #clone_detached or removed with #detach. */
 void destroy_detached(MultiresSculptLayer &layer);
 /** Transfer a live layer out of the modifier without freeing its payload. */

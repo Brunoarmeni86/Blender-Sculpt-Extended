@@ -250,6 +250,14 @@ static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const Modi
   }
   writer->write_struct_list(&mmd->sculpt_layers);
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    /* Preserve structurally readable staging even if content validation
+     * fails; it has no geometric authority. Do not dereference bad counts. */
+    if (layer.residual_stage && layer.residual_stage_num > 0 &&
+        layer.residual_stage_num <= bke::multires_layers::residual_stage_limit &&
+        MEM_allocN_len(layer.residual_stage) >=
+            size_t(layer.residual_stage_num) * sizeof(MultiresLayerResidualStage)) {
+      writer->write_struct_array(layer.residual_stage_num, layer.residual_stage);
+    }
     if (layer.base_deltas && layer.base_verts_num > 0) {
       writer->write_raw(sizeof(float) * size_t(layer.base_verts_num) * 3, layer.base_deltas);
     }
@@ -313,6 +321,17 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   }
   BLO_read_struct_list(reader, MultiresSculptLayer, &mmd->sculpt_layers);
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    if (layer.residual_stage && layer.residual_stage_num > 0 &&
+        layer.residual_stage_num <= bke::multires_layers::residual_stage_limit) {
+      if (!BLO_read_array(reader, &layer.residual_stage, layer.residual_stage_num)) {
+        layer.residual_stage = nullptr;
+        layer.residual_stage_num = -1;
+      }
+    }
+    else if (layer.residual_stage || layer.residual_stage_num != 0) {
+      layer.residual_stage = nullptr;
+      layer.residual_stage_num = -1;
+    }
     if (layer.base_deltas && layer.base_verts_num > 0) {
       if (!BLO_read_array(reader, reinterpret_cast<float **>(&layer.base_deltas),
                           layer.base_verts_num, 3)) {
