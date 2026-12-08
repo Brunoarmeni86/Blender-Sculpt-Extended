@@ -525,8 +525,9 @@ def rc2c_evidence(evidence, certificate, sparse):
             for x in raw)
         complete = complete and all(
             x.get("result") in ("LOCAL_MATCH","REFUSED") and x.get("revisions_exhausted") in ("0","1") and
-            1<=int(x["writes"])<=4 and
-            (x.get("result")!="LOCAL_MATCH" or x.get("revisions_exhausted")=="0")
+            1<=int(x["writes"])<=4 and int(x["owner"])>=0 and int(x["view"])>=0 and
+            (x.get("result")!="LOCAL_MATCH" or
+             (x.get("revisions_exhausted")=="0" and int(x["owner"])>0 and int(x["view"])>0))
             for x in scope)
         complete = complete and all(
             x.get("result") in ("PROPOSED","FALLBACK") and x.get("reused") in ("0","1") and
@@ -549,6 +550,35 @@ def rc2c_evidence(evidence, certificate, sparse):
                 all_local_witnesses=bool(certificate and witness and complete and
                                          covered==local_matches==len(witness)),
                 production_authority=False)
+
+
+def rc2c_ordered_witness(log, requested):
+    """One raw census and one scope observation per analytic acceptance witness."""
+    stage=0
+    matched=0
+    errors=[]
+    for line in log.splitlines():
+        m=re.search(r"\[(STABLE01_[A-Z0-9_]+)\]",line)
+        if not m:
+            continue
+        tag=m[1]
+        if tag in ("STABLE01_RC2C_RAW_COVERAGE","STABLE01_RC2C_SCOPE","STABLE01_RC2B_ACCEPTANCE_SHADOW"):
+            expected=("STABLE01_RC2C_RAW_COVERAGE","STABLE01_RC2C_SCOPE","STABLE01_RC2B_ACCEPTANCE_SHADOW")[stage]
+            if not requested or tag!=expected:
+                errors.append("unexpected C1/C4 observation sequence")
+                stage=0
+                continue
+            stage+=1
+            if stage==3:
+                matched+=1
+                stage=0
+        elif stage and tag in ("STABLE01_S02_SEAM_TRIAL","STABLE01_S02_ANALYTIC_FIRST",
+                               "STABLE01_S02_GROUP_TRIAL","STABLE01_S02_SOLVER_WORK"):
+            errors.append("C1/C4 observation crossed trial boundary")
+            stage=0
+    if stage:
+        errors.append("unfinished C1/C4 observation")
+    return dict(complete=not errors,matched=matched,errors=errors,production_authority=False)
 
 
 def rc1b_pairwise_review(cells, rc2=False):
@@ -804,11 +834,15 @@ def self_test():
     assert rc2c_evidence({},False,False)["complete"]
     assert not rc2c_evidence({},True,True)["requested_exercised"]
     raw_good = dict(result="COVERED",scanned="10",extent="10",hits="2",escapes="0",authority="0",master_stores="0")
-    scope_good = dict(result="LOCAL_MATCH",revisions_exhausted="0",writes="4",authority="0",master_stores="0")
+    scope_good = dict(result="LOCAL_MATCH",revisions_exhausted="0",owner="1",view="2",writes="4",authority="0",master_stores="0")
     factor_good = dict(result="PROPOSED",rows="12",columns="12",nonzeros="12",reused="0",authority="0",master_stores="0")
     cproof = {"STABLE01_RC2C_RAW_COVERAGE":[raw_good],"STABLE01_RC2C_SCOPE":[scope_good],
               "STABLE01_RC2C_SPARSE":[factor_good],"STABLE01_RC2B_ACCEPTANCE_SHADOW":[{}]}
     assert rc2c_evidence(cproof,True,True)["all_local_witnesses"]
+    ordered_c="[STABLE01_RC2C_RAW_COVERAGE]\n[STABLE01_RC2C_SCOPE]\n[STABLE01_RC2B_ACCEPTANCE_SHADOW]"
+    assert rc2c_ordered_witness(ordered_c,True)["matched"]==1
+    assert not rc2c_ordered_witness(ordered_c,False)["complete"]
+    assert not rc2c_ordered_witness(ordered_c.replace("[STABLE01_RC2C_SCOPE]\n",""),True)["complete"]
     assert rc2c_evidence(cproof,True,True)["sparse_factor_reuses"] == 0
     assert not rc2c_evidence(cproof,False,False)["complete"]
     cproof["STABLE01_RC2C_RAW_COVERAGE"]=[dict(raw_good,escapes="1")]
@@ -1078,6 +1112,11 @@ def main():
                         actual_flags.get("BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW") == str(int("--rc2-certificate-shadow" in options)) and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_SPARSE_RC2C") == str(int("--rc2-sparse" in options)))
                     row["rc2c"] = rc2c_evidence(evidence,"--rc2-certificate-shadow" in options,"--rc2-sparse" in options)
+                    row["rc2c_ordered_witness"] = rc2c_ordered_witness(staged_log,"--rc2-certificate-shadow" in options)
+                    if (not row["rc2c_ordered_witness"]["complete"] or
+                            row["rc2c_ordered_witness"]["matched"]!=row["rc2c"]["raw_rows"]):
+                        row["rc2c"]["complete"]=False
+                        row["rc2c"]["all_local_witnesses"]=False
                     row["rc2_shadow"] = rc2_shadow_evidence(evidence, "--rc2-coupled" in options,
                                                             "--rc2-certificate-shadow" in options)
                     row["rc2_ordered_acceptance"] = rc2_ordered_acceptance(staged_log,"--rc2-certificate-shadow" in options)
