@@ -4241,7 +4241,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 std::unordered_set<Slot> footprint;
                 if (!close_raw(eligible,footprint) || footprint.size()>4096)
                   return "COUPLED_SCOPE_REFUSED";
-                size_t visits=0;
+                size_t visits=0,writer_checks=0;
                 for (Slot other : ranked_targets) {
                   if (other==target_slot || !admitted(other)) continue;
                   if (++visits>16 || eligible.size()==writer_limit) break;
@@ -4261,17 +4261,27 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     if (!retained_writer) next.push_back(slot);
                   }
                   if (next.empty()) continue;
-                  std::unordered_set<Slot> impact;
-                  if (!close_raw(next,impact) || impact.size()>4096)
-                    return "COUPLED_SCOPE_REFUSED";
-                  bool overlaps=false;
-                  for (Slot slot : impact) {
-                    if (footprint.count(slot)) { overlaps=true; break; }
-                  }
-                  if (solver::append_connected_writers(eligible,next,overlaps,writer_limit)) {
-                    if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                  /* Check the actual added writer, not the footprint of
+                   * an entire candidate group that may be truncated.
+                   * A discarded connecting writer must not justify admission. */
+                  for (Slot slot : next) {
+                    if (eligible.size()==writer_limit) break;
+                    if (std::binary_search(eligible.begin(),eligible.end(),slot)) continue;
+                    if (++writer_checks>64) break;
+                    const std::vector<Slot> single{slot};
+                    std::unordered_set<Slot> impact;
+                    if (!close_raw(single,impact) || impact.size()>4096)
                       return "COUPLED_SCOPE_REFUSED";
+                    bool overlaps=false;
+                    for (Slot output : impact) {
+                      if (footprint.count(output)) { overlaps=true; break; }
+                    }
+                    if (solver::append_connected_writers(eligible,single,overlaps,writer_limit)) {
+                      if (!close_raw(eligible,footprint) || footprint.size()>4096)
+                        return "COUPLED_SCOPE_REFUSED";
+                    }
                   }
+                  if (writer_checks>64) break;
                 }
               }
               if (eligible.empty() ||
