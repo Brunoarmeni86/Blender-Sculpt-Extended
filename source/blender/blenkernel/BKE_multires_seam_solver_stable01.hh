@@ -14,7 +14,9 @@
  * nor the result grants publication authority. Hard output constraints
  * are checked by an independent reconstruction, not by this approximation. */
 namespace blender::bke::multires_seam_solver {
-constexpr std::size_t max_writes = 2;
+constexpr std::size_t legacy_max_writes = 2;
+/* RC2A: storage ceiling only; native legacy selection stays at two. */
+constexpr std::size_t max_writes = 4;
 constexpr std::size_t max_columns = 3 * max_writes;
 constexpr std::size_t max_rows = 384;
 using Step = std::array<double, max_columns>;
@@ -78,6 +80,28 @@ ComponentCensus overlap_components(std::size_t targets,std::size_t unique_budget
     if (size) { ++result.components; result.largest=std::max(result.largest,size); }
   }
   return result;
+}
+
+/* RC2A: append a deterministic subset of already admitted writers.
+ * The caller supplies conservative impact overlap; this is scheduling
+ * only, not a certificate of independence or write authority. */
+inline bool append_connected_writers(std::vector<uint64_t> &writers,
+                                     const std::vector<uint64_t> &eligible,
+                                     bool overlaps,
+                                     std::size_t limit)
+{
+  if (!overlaps || !limit || limit > max_writes || writers.empty() ||
+      writers.size() > limit ||
+      !std::is_sorted(writers.begin(), writers.end()) ||
+      std::adjacent_find(writers.begin(), writers.end()) != writers.end() ||
+      !std::is_sorted(eligible.begin(), eligible.end())) return false;
+  const std::size_t old = writers.size();
+  for (uint64_t slot : eligible) {
+    if (writers.size() == limit) break;
+    const auto it = std::lower_bound(writers.begin(), writers.end(), slot);
+    if (it == writers.end() || *it != slot) writers.insert(it, slot);
+  }
+  return writers.size() != old;
 }
 
 /* Damped normal equations, scaled before accumulation. Rank-deficient
