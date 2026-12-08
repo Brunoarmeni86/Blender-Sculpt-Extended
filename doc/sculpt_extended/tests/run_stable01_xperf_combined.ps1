@@ -1,0 +1,102 @@
+# One pinned native build; RC1B and XPERF diagnostics on the same binary.
+param(
+    [Parameter(Mandatory=$true)][string]$ExpectedCommit,
+    [string]$Root = 'C:\BlenderDev',
+    [string]$BuildDirectory = '',
+    [ValidateRange(2,32)][int]$Repeats = 11,
+    [ValidateRange(60,86400)][int]$TimeoutSeconds = 1800
+)
+$ErrorActionPreference = 'Stop'
+# Windows PowerShell ignores this setting; PS 7 must preserve diagnostic exit 2.
+$PSNativeCommandUseErrorActionPreference = $false
+$Source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$Root = (Resolve-Path -LiteralPath $Root).Path
+$Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$Campaign = Join-Path $Root "STABLE01_XPERF_$Stamp"
+$Install = Join-Path $Root "install-stable01-xperf-$Stamp"
+$Archive = "$Campaign.zip"
+New-Item -ItemType Directory -Path $Campaign -ErrorAction Stop | Out-Null
+$Failure = $null
+Push-Location $Source
+try {
+    $Head = (& git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $ExpectedCommit -notmatch '^[0-9a-f]{40}$' -or
+        $Head -ne $ExpectedCommit) { throw 'Require exact reviewed source HEAD' }
+    $Dirty = @(& git status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $Dirty.Count) { throw 'Tracked source is dirty' }
+
+    if (!$BuildDirectory) {
+        $Candidates = @(
+            Get-ChildItem -LiteralPath $Root -Directory | ForEach-Object {
+                $Cache = Join-Path $_.FullName 'CMakeCache.txt'
+                if (Test-Path -LiteralPath $Cache -PathType Leaf) {
+                    $Lines = Get-Content -LiteralPath $Cache
+                    $CacheHome = @($Lines | Where-Object { $_ -like 'CMAKE_HOME_DIRECTORY:INTERNAL=*' })
+                    $Generator = @($Lines | Where-Object { $_ -eq 'CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022' })
+                    if ($CacheHome.Count -eq 1 -and $Generator.Count -eq 1) {
+                        $CachedSource = Resolve-Path -LiteralPath ($CacheHome[0].Split('=',2)[1]) -ErrorAction SilentlyContinue
+                        if ($CachedSource -and $CachedSource.Path -eq $Source) {
+                            Get-Item -LiteralPath $Cache
+                        }
+                    }
+                }
+            }
+        )
+        if ($Candidates.Count -ne 1) {
+            $Candidates | Select-Object DirectoryName,LastWriteTime | Format-Table | Out-String |
+                Out-File (Join-Path $Campaign 'build_candidates.txt')
+            throw "Expected one compatible idle build tree; found $($Candidates.Count). Supply -BuildDirectory explicitly."
+        }
+        $BuildDirectory = $Candidates[0].DirectoryName
+    }
+
+    $Runner = Join-Path $PSScriptRoot 'run_perf06_f20_campaign.py'
+    $Python = (Get-Command python -ErrorAction Stop).Source
+    & $Python $Runner --self-test
+    if ($LASTEXITCODE -ne 0) { throw 'Campaign self-test failed' }
+    & (Join-Path $PSScriptRoot 'build_and_run_t12_candidate.ps1') -BuildDirectory $BuildDirectory -InstallDirectory $Install -Root $Campaign -BuildOnly -SkipWintab
+
+    $Exe = Join-Path $Install 'blender.exe'
+    if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw 'Installed blender.exe missing' }
+    $BinaryHash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+    Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | Format-List | Out-File (Join-Path $Campaign 'binary_sha256.txt')
+    & $Exe --version | Out-File (Join-Path $Campaign 'blender_version.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
+
+    foreach ($Suite in @('stable01-rc1b-audit','stable01-xperf-audit')) {
+        if ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $BinaryHash) { throw 'Binary changed' }
+        $Now = (& git rev-parse HEAD).Trim()
+        $Dirty = @(& git status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0 -or $Now -ne $Head -or $Dirty.Count) { throw 'Source changed' }
+        $RunRoot = Join-Path $Campaign $Suite
+        New-Item -ItemType Directory -Path $RunRoot | Out-Null
+        Write-Host "START: $Suite"
+        & $Python $Runner --blender $Exe --binary-commit $Head --root $RunRoot --suite $Suite --repeats $Repeats --timeout $TimeoutSeconds
+        $NativeExit = $LASTEXITCODE
+        "$($Suite): $NativeExit" | Out-File (Join-Path $Campaign 'campaign_exits.txt') -Append
+        Write-Host "EXIT: $NativeExit"
+    }
+    # Keep bake validation distinct: these suites do not exercise baking.
+    "BAKE: NOT_RUN (requires separate pixel-parity fixtures)" |
+        Out-File (Join-Path $Campaign 'campaign_exits.txt') -Append
+}
+catch {
+    $Failure = $_
+    $_ | Out-String | Out-File (Join-Path $Campaign 'failure.txt')
+    Write-Warning $_
+}
+finally {
+    Pop-Location
+    # Prefer system tar for ZIP64-capable archives; keep source reports if archiving fails.
+    $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if ($Tar) {
+        & $Tar.Source -a -cf $Archive -C $Campaign .
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Archive creation failed; reports remain in $Campaign" }
+    }
+    else {
+        Compress-Archive -Path "$Campaign\*" -DestinationPath $Archive -CompressionLevel Fastest
+    }
+    Write-Host "REPORTS: $Campaign"
+    if (Test-Path -LiteralPath $Archive -PathType Leaf) { Write-Host "ARCHIVE: $Archive" }
+}
+if ($Failure) { throw $Failure }
