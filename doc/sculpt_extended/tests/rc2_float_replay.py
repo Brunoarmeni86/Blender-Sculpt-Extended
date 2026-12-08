@@ -430,7 +430,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "tangent_controls_states", "tangent_controls_changed",
                       "tangent_controls_outside", "tangent_controls_protected",
                       "tangent_controls_inactive", "tangent_controls_nonfinite",
-                      "tangent_controls_restore", "tangent_closure", "tangent_overlap_changed")}
+                      "tangent_controls_restore", "tangent_closure", "tangent_overlap_changed",
+                      "sparse_roundtrip")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -469,7 +470,7 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
             tangent_status = row["tangent_low_result"]
             if (tangent_status not in {"NOT_NEEDED", "REFUSED_SCOPE", "REFUSED_DEPENDENCY",
                                        "BASELINE_MISMATCH", "NO_CANDIDATE", "REBUILD_FAILED",
-                                       "MISMATCH", "MATCH_PRIVATE"}
+                                       "REFUSED_IDENTITY", "REFUSED_STORAGE", "MISMATCH", "MATCH_PRIVATE"}
                     or (tangent_status == "NOT_NEEDED") != (counts["low_keys"] == 0)
                     or counts["tangent_low_writers"] > 128
                     or counts["tangent_low_outside"] > counts["tangent_low_mismatch"]
@@ -482,6 +483,14 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                         any(counts[k] for k in ("tangent_low_mismatch", "tangent_low_outside",
                                                 "tangent_low_protected")))):
                 raise ValueError("Invalid tangent low witness")
+            identity = row["sparse_identity"]
+            if (identity not in {"NOT_RUN", "REFUSED", "PERSISTENT_ID", "LEGACY_PRIVATE"}
+                    or counts["sparse_roundtrip"] > counts["tangent_low_writers"]
+                    or (tangent_status == "REFUSED_IDENTITY" and identity != "REFUSED")
+                    or (tangent_status in {"MATCH_PRIVATE", "MISMATCH"} and
+                        (identity not in {"PERSISTENT_ID", "LEGACY_PRIVATE"}
+                         or counts["sparse_roundtrip"] != counts["tangent_low_writers"]))):
+                raise ValueError("Invalid sparse residual roundtrip")
             controls = row["tangent_controls_result"]
             failures = sum(counts[k] for k in ("tangent_controls_outside",
                 "tangent_controls_protected", "tangent_controls_inactive",

@@ -2,6 +2,7 @@
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
+#include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_master_write_observations.hh"
 
 #include <cassert>
@@ -139,5 +140,23 @@ int main()
   assert(std::abs(0.5 * double(low[0]) + double(low[1]) - 2.0e-10) < 1e-16);
   assert(!solve_tangent_low({{0.0}}, {1.0e-10}, low));
   assert(!solve_tangent_low({{1.0}}, {0.0}, low));
-  std::cout << "Q06 registry / Q07 tangent low contract PASS\n";
+  namespace storage = blender::bke::multires_layer_residual;
+  const auto ids = storage::inspect_ids({0, 0, 7, 3}, 11);
+  assert(ids.valid && ids.unassigned == 2 && storage::next_id(ids) == 12);
+  assert(storage::next_id(storage::inspect_ids({9, 3}, 2)) == 10);
+  assert(storage::next_id(storage::inspect_ids({3, 3}, 5)) == 0);
+  assert(storage::next_id(storage::inspect_ids({-1}, 5)) == 0);
+  assert(storage::next_id(storage::inspect_ids({}, std::numeric_limits<int>::max())) == 0);
+  storage::Record residual{12, 577, 4, 63, {0, 0, 0}, {0x33800000u, 0, 0}};
+  const auto resolve = [](const storage::Record &r) { return r.corner_id == 577; };
+  assert(storage::validate_records({residual}, 12, 4, 81, resolve));
+  assert(!storage::validate_records({residual, residual}, 12, 4, 81, resolve));
+  assert(!storage::validate_records({residual}, 13, 4, 81, resolve));
+  assert(!storage::validate_records({residual}, 12, 5, 289, resolve));
+  residual.corner_id = 580;
+  assert(!storage::validate_records({residual}, 12, 4, 81, resolve));
+  residual.corner_id = 577;
+  residual.low[0] = 0x7fc00000u;
+  assert(!storage::validate_records({residual}, 12, 4, 81, resolve));
+  std::cout << "Q06 registry / Q07 tangent low and storage contract PASS\n";
 }

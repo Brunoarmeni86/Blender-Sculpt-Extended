@@ -16,6 +16,7 @@
 #include <cstdlib>
 
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_graph_output_probe.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -4007,6 +4008,30 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   return true;
 }
 
+/* Q07E1: preserve existing legacy behavior if identity cannot be allocated.
+ * Only new authoring layers get IDs; read/eval does not rewrite legacy data.
+ * Invalid duplicate/negative IDs or exhaustion leave the new layer unbound,
+ * and any future residual admission must refuse that stack. */
+static void assign_new_layer_uid(MultiresModifierData &mmd, MultiresSculptLayer &layer)
+{
+  layer.sculpt_uid = 0;
+  try {
+    std::vector<int> ids;
+    ids.reserve(mmd.sculpt_layers.count());
+    for (const MultiresSculptLayer &entry : mmd.sculpt_layers) ids.push_back(entry.sculpt_uid);
+    const auto audit = multires_layer_residual::inspect_ids(
+        std::move(ids), mmd.sculpt_layer_uid_high_water);
+    const int uid = multires_layer_residual::next_id(audit);
+    if (uid) {
+      layer.sculpt_uid = uid;
+      mmd.sculpt_layer_uid_high_water = uid;
+    }
+  }
+  catch (const std::bad_alloc &) {
+    /* Identity allocation is not yet a requirement for ordinary sculpt layers. */
+  }
+}
+
 MultiresSculptLayer *add(MultiresModifierData &mmd,
                          const char *name,
                          const int level,
@@ -4024,6 +4049,7 @@ MultiresSculptLayer *add(MultiresModifierData &mmd,
   layer->group_flag = 0;
   layer->group_name[0] = '\0';
   allocate_layer_grids(*layer, level, grids_num);
+  assign_new_layer_uid(mmd, *layer);
   BLI_addtail(&mmd.sculpt_layers, layer);
   BLI_uniquename(&mmd.sculpt_layers,
                  layer,
@@ -4807,6 +4833,7 @@ static void copy_layer(MultiresSculptLayer &dst,
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
   dst.flag = src.flag;
+  dst.sculpt_uid = src.sculpt_uid;
   dst.group_id = src.group_id;
   dst.group_flag = src.group_flag;
   BLI_strncpy(dst.group_name, src.group_name, sizeof(dst.group_name));
@@ -4856,6 +4883,7 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
   mmd.sculpt_layer_recording = 0;
   auto *layer = MEM_new<MultiresSculptLayer>("multires sculpt layer duplicate");
   copy_layer(*layer, source);
+  assign_new_layer_uid(mmd, *layer);
   BLI_insertlinkafter(&mmd.sculpt_layers, const_cast<MultiresSculptLayer *>(&source), layer);
   BLI_uniquename(&mmd.sculpt_layers,
                  layer,
@@ -4912,6 +4940,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   dst.sculpt_face_set_level = 0;
   dst.sculpt_layer_active = src.sculpt_layer_active;
   dst.sculpt_layer_recording = src.sculpt_layer_recording;
+  dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
     copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr);

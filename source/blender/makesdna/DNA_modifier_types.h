@@ -1234,6 +1234,10 @@ struct MultiresSculptLayer {
   int group_id = 0;
   int group_flag = 0;
   char group_name[64] = "";
+  /* Q07E1: stable logical ID within this modifier. Zero denotes legacy.
+   * Copies of the same logical layer retain it; user duplicates do not. */
+  int sculpt_uid = 0;
+  char _pad_sculpt_uid[4] = {};
 
 };
 
@@ -1301,6 +1305,10 @@ struct MultiresModifierData {
   int sculpt_layer_active = 0;
   /** Explicit recording state. Old files default to recording disabled. */
   int sculpt_layer_recording = 0;
+  /* Retained across layer deletion/clear in this modifier. Memfile undo may
+   * restore an earlier history, so UID alone never grants runtime authority. */
+  int sculpt_layer_uid_high_water = 0;
+  char _pad_sculpt_layer_uid_high_water[4] = {};
 
   /* Persistent per-grid RGBA paint data for multires sculpting. */
   MultiresColorGrid *sculpt_color_grids = nullptr;

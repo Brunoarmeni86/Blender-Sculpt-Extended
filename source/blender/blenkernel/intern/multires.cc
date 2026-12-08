@@ -94,6 +94,7 @@
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
+#include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -1382,6 +1383,7 @@ static uint64_t multires_perf03_layer_recipe(const MultiresModifierData &mmd)
   word(uint64_t(mmd.modifier.persistent_uid));
   word(uint64_t(mmd.sculpt_layer_active));
   word(uint64_t(mmd.sculpt_layer_recording));
+  word(uint64_t(mmd.sculpt_layer_uid_high_water));
   word(uint64_t(mmd.sculptlvl));
   word(uint64_t(mmd.totlvl));
   word(uint64_t(mmd.flags));
@@ -1394,6 +1396,7 @@ static uint64_t multires_perf03_layer_recipe(const MultiresModifierData &mmd)
     word(uintptr_t(layer.disps));
     word(uintptr_t(layer.base_deltas));
     word(uint64_t(layer.flag));
+    word(uint64_t(layer.sculpt_uid));
     word(uint64_t(layer.level));
     word(uint64_t(layer.grids_num));
     word(uint64_t(layer.base_verts_num));
@@ -5812,6 +5815,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t tangent_controls_inactive = 0, tangent_controls_restore = 0;
                 uint64_t tangent_controls_nonfinite = 0, tangent_closure = 0;
                 uint64_t tangent_overlap_changed = 0;
+                uint64_t sparse_roundtrip = 0;
+                const char *sparse_identity = "NOT_RUN";
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
                 const char *status = "REFUSED_SCOPE";
@@ -6335,6 +6340,53 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         }
                         if (low.empty()) return "NO_CANDIDATE";
                         tangent_low_writers = low.size();
+                        /* Q07E2: encode only layer/corner/level/sample identity
+                         * and float32 high/low bits. Rebuild the native writer
+                         * list from those records, NOT from the proposal's
+                         * runtime slots. Legacy ID is a private trial only. */
+                        namespace storage = bke::multires_layer_residual;
+                        std::vector<int> ids;
+                        for (const auto &entry : mmd.sculpt_layers) ids.push_back(entry.sculpt_uid);
+                        const auto identity = storage::inspect_ids(
+                            std::move(ids), mmd.sculpt_layer_uid_high_water);
+                        const int uid = layer.sculpt_uid ? layer.sculpt_uid : storage::next_id(identity);
+                        if (!identity.valid || uid <= 0) {
+                          sparse_identity = "REFUSED";
+                          return "REFUSED_IDENTITY";
+                        }
+                        sparse_identity = layer.sculpt_uid ? "PERSISTENT_ID" : "LEGACY_PRIVATE";
+                        std::vector<storage::Record> stored;
+                        for (const Low &entry : low) {
+                          const int g = int(entry.slot / area), i = int(entry.slot % area);
+                          if (!replay_directory[g].disps) return "REFUSED_STORAGE";
+                          stored.push_back({uid, mmd.sculpt_corner_ids[g], ccg.level, uint32_t(i),
+                                            bits(float3(replay_directory[g].disps[i])), bits(entry.low)});
+                        }
+                        std::sort(stored.begin(), stored.end(), storage::key_less);
+                        std::vector<Low> decoded;
+                        if (!storage::validate_records(stored, uid, ccg.level, uint32_t(area),
+                            [&](const storage::Record &record) {
+                              const auto found = corner_grid.find(record.corner_id);
+                              if (found == corner_grid.end()) return false;
+                              const int g = found->second;
+                              const MDisps &grid = replay_directory[g];
+                              if (!grid.disps || grid.level != ccg.level || grid.totdisp != area ||
+                                  bits(float3(grid.disps[record.sample])) != record.expected_high)
+                                return false;
+                              const Slot slot = Slot(g) * area + record.sample;
+                              if (!registry_admitted(slot)) return false;
+                              decoded.push_back({slot, value(record.low)});
+                              return true;
+                            })) return "REFUSED_STORAGE";
+                        std::sort(decoded.begin(), decoded.end(),
+                                  [](const Low &a, const Low &b) { return a.slot < b.slot; });
+                        if (decoded.size() != low.size()) return "REFUSED_STORAGE";
+                        for (size_t j = 0; j < low.size(); ++j) {
+                          if (low[j].slot != decoded[j].slot ||
+                              !finite_exact(low[j].low, decoded[j].low)) return "REFUSED_STORAGE";
+                        }
+                        sparse_roundtrip = decoded.size();
+                        low.swap(decoded);
                         plain.reset();
                         auto alternative = multires_perf06_full_reference(
                             mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
@@ -6741,7 +6793,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "tangent_controls_protected=%llu tangent_controls_inactive=%llu "
                             "tangent_controls_nonfinite=%llu tangent_controls_restore=%llu "
                             "tangent_closure=%llu tangent_overlap_changed=%llu "
-                            "master_stores=0 authority=0\n",
+                            "sparse_identity=%s sparse_roundtrip=%llu master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
                             static_cast<unsigned long long>(master_observed),
@@ -6776,7 +6828,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(tangent_controls_nonfinite),
                             static_cast<unsigned long long>(tangent_controls_restore),
                             static_cast<unsigned long long>(tangent_closure),
-                            static_cast<unsigned long long>(tangent_overlap_changed));
+                            static_cast<unsigned long long>(tangent_overlap_changed), sparse_identity,
+                            static_cast<unsigned long long>(sparse_roundtrip));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
