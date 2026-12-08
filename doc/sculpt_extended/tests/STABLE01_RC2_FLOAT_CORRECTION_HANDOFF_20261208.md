@@ -144,3 +144,20 @@ The `-NativeSeamShadow` test now searches adjacent float32 payload combinations 
 Review `axis_payload_seam_group_search` for `quantized_groups`, `quantized_replays`, `quantized_full_checks` and `quantized_hits`. A hit is an independently validated group proposal before the accumulated union test. Check the final writer map and both no-writer aliases in commit 1. A private hit cannot carry forward into commits 2 and 3 because the trial restores the detached pages. Separate persistence work is required once the correction is validated.
 
 VS2022 Release compiled the changed translation unit. An executable test verified unique enumeration of 741 candidates for six columns and 313 for twelve, and that the small search finds a two-axis combination. The report parser accepts valid search counters and rejects inconsistent ones. The linked Blender build and native exactness results remain pending.
+
+## Run the exact-payload checkpoint
+
+The most recent verified native run is `RC2_FLOAT_20261208_175457_235` at `4662172292b5eed13f3b033c834fcd402cc48b4e`. Its third commit leaves 16 ordinary and 22 protected boundary residuals. Native output for `38ef02c91b8ae8f787ebdbe42b62e73c9d65bae7` has not been collected yet. The quantized neighborhood executable and VS2022 Release compilation passed.
+
+From a clean source checkout on the Windows workstation:
+
+```powershell
+Set-Location 'C:\BlenderDev\blender-t15-20261202_215757'
+git fetch --no-tags origin refs/heads/audit/stable01-rc2-native-preflight
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+git switch --detach 38ef02c91b8ae8f787ebdbe42b62e73c9d65bae7
+if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\doc\sculpt_extended\tests\Run-RC2-Float-Trace.ps1 -NativeSeamShadow
+```
+
+Read `quantized_hits` together with `boundary_after` and the zero-regression counters. For the protected fixture, inspect `576:63` and `579:7` in commit 1. Corrections found by the detached trial are restored when the trial ends. An exact native trial therefore precedes any persistence change.
