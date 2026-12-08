@@ -754,7 +754,13 @@ def main():
     p.add_argument("--rc1-prefilter", action="store_true")
     p.add_argument("--rc1-component-census", action="store_true")
     p.add_argument("--xperf-recovery-probe", choices=("control","pbvh","word","journal","topology","combined"))
+    p.add_argument("--rc2-coupled", action="store_true")
+    p.add_argument("--rc2-certificate-shadow", action="store_true")
     args = p.parse_args()
+    if (args.rc2_coupled or args.rc2_certificate_shadow) and not (
+            args.rc1_shared_fixture and args.rc1_isolated_controls and args.rc1_analytic_first and
+            args.retained_assets_perf06):
+        p.error("RC2 requires isolated regional analytic-first CHECK")
     if args.xperf_recovery_probe and not (args.rc1_shared_fixture and args.rc1_isolated_controls):
         p.error("XPERF recovery probe requires isolated shared-fixture controls")
     if args.rc1_isolated_controls and not args.rc1_shared_fixture:
@@ -1135,6 +1141,9 @@ def main():
                                       prefilter=args.rc1_prefilter if args.rc1_isolated_controls else None,
                                       component_census=args.rc1_component_census if args.rc1_isolated_controls else None,
                                       isolated_frame=args.rc1_isolated_controls)
+        if args.rc1_shared_fixture and phase == "CHECK" and route == "STAGED":
+            flags.update(BLENDER_MULTIRES_LAYER_COUPLED_RC2A=str(int(args.rc2_coupled)),
+                         BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW=str(int(args.rc2_certificate_shadow)))
         if args.xperf_recovery_probe and phase == "CHECK" and route == "STAGED":
             flags.update(xperf_probe_flags(args.xperf_recovery_probe))
         env.update(flags)
