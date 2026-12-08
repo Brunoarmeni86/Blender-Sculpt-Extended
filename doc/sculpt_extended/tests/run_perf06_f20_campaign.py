@@ -457,6 +457,52 @@ def rc2_shadow_evidence(evidence, coupled, certificate):
                 production_authority=False)
 
 
+def rc2_ordered_acceptance(log, requested):
+    """Match the shadow to the exact analytic-first trial in the same group."""
+    pending = None
+    trial_seen = False
+    errors = []
+    matched = 0
+    for line in log.splitlines():
+        m = re.search(r"\[(STABLE01_[A-Z0-9_]+)\]\s+(.*)",line)
+        if not m:
+            continue
+        tag = m[1]
+        row = dict(re.findall(r"(\w+)=([^\s]+)",m[2]))
+        if tag == "STABLE01_RC2B_ACCEPTANCE_SHADOW":
+            if not requested or pending is not None:
+                errors.append("unexpected or repeated acceptance witness")
+            pending = row
+            trial_seen = False
+        elif tag == "STABLE01_S02_SEAM_TRIAL":
+            first = row.get("model") == "ANALYTIC" and row.get("probes") == "0"
+            if pending is not None:
+                if not first or trial_seen or pending.get("full_improved") != row.get("improved") or pending.get("full_rejected") != row.get("rejected"):
+                    errors.append("witness does not match the analytic-first full trial")
+                trial_seen = True
+            elif requested and first:
+                errors.append("analytic-first full trial missing acceptance witness")
+        elif tag == "STABLE01_S02_ANALYTIC_FIRST":
+            completed = row.get("result") in ("ACCEPTED","REJECTED","REFUSED")
+            if requested and completed:
+                if pending is None or not trial_seen:
+                    errors.append("completed proposal without matched witness")
+                else:
+                    matched += 1
+            elif pending is not None:
+                errors.append("witness without completed proposal")
+            pending = None
+            trial_seen = False
+        elif tag in ("STABLE01_S02_GROUP_TRIAL","STABLE01_S02_SOLVER_WORK") and pending is not None:
+            errors.append("acceptance witness crossed group or commit boundary")
+            pending = None
+            trial_seen = False
+    if pending is not None:
+        errors.append("unfinished acceptance witness")
+    return dict(complete=not errors, matched=matched, errors=errors,
+                production_authority=False)
+
+
 def rc1b_pairwise_review(cells, rc2=False):
     """Same fixture diagnostic comparisons, no timing or release authority."""
     by_name = {row["cell"]:row for row in cells}
@@ -705,6 +751,13 @@ def self_test():
     assert sum("--rc2-coupled" in o for _,o in rc2) == 2
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
     assert rc2_shadow_evidence({},False,False)["complete"]
+    ordered = ("[STABLE01_RC2B_ACCEPTANCE_SHADOW] full_improved=2 full_rejected=0\n"
+               "[STABLE01_S02_SEAM_TRIAL] model=ANALYTIC probes=0 improved=2 rejected=0\n"
+               "[STABLE01_S02_ANALYTIC_FIRST] result=ACCEPTED\n")
+    assert rc2_ordered_acceptance(ordered,True)["matched"] == 1
+    assert rc2_ordered_acceptance(ordered,True)["complete"]
+    assert not rc2_ordered_acceptance(ordered,False)["complete"]
+    assert not rc2_ordered_acceptance(ordered.replace("improved=2 rejected","improved=1 rejected"),True)["complete"]
     from perf05_canonical_replay import reconstruction_classification
     support = dict(saved_vs_live=0, saved_to_reopen=43, saved_to_fine=43,
                    fine_vs_reopen=0, canonical_repeat_diff=0, saved_reopen_protected=0)
@@ -951,6 +1004,10 @@ def main():
                         actual_flags.get("BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW") == str(int("--rc2-certificate-shadow" in options)))
                     row["rc2_shadow"] = rc2_shadow_evidence(evidence, "--rc2-coupled" in options,
                                                             "--rc2-certificate-shadow" in options)
+                    row["rc2_ordered_acceptance"] = rc2_ordered_acceptance(staged_log,"--rc2-certificate-shadow" in options)
+                    if (not row["rc2_ordered_acceptance"]["complete"] or
+                            row["rc2_ordered_acceptance"]["matched"] != row["rc2_shadow"]["witness_rows"]):
+                        row["rc2_shadow"]["complete"] = False
                     if args.suite == "stable01-xperf-audit":
                         from run_perf01_layer_pilot import xperf_probe_flags
                         xp_mode = options[options.index("--xperf-recovery-probe")+1]
