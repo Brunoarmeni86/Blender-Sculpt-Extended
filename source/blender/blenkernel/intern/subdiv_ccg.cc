@@ -6,6 +6,7 @@
  * \ingroup bke
  */
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cmath>
@@ -69,6 +70,96 @@ static void ccg_trace_lifecycle_t11(const char *phase, const SubdivCCG &ccg,
       static_cast<unsigned long long>(ccg.positions.size()) * sizeof(float3),
       static_cast<unsigned long long>(ccg.normals.size()) * sizeof(float3),
       static_cast<unsigned long long>(ccg.masks.size()) * sizeof(float));
+}
+
+/* VSE01: coarse topology and native CCG size, not a timing or quality
+ * certificate. Bounded metadata, no dense sample scan or mesh mutation. */
+[[maybe_unused]] static void vse01_topology_census(const Mesh &mesh, const SubdivCCG &ccg)
+{
+  const char *env = std::getenv("BLENDER_MULTIRES_SUBDIV_TOPOLOGY_TRACE_VSE01");
+  if (!env || env[0] != '1' || env[1] != '\0') return;
+  constexpr uint64_t budget = 16 * 1024 * 1024;
+  if (mesh.verts_num < 0 || mesh.edges_num < 0 ||
+      uint64_t(mesh.verts_num) * (sizeof(uint32_t) + sizeof(uint8_t)) +
+          uint64_t(mesh.edges_num) * sizeof(uint32_t) > budget)
+  {
+    std::printf("[VSE01_TOPOLOGY] result=REFUSED_BUDGET authority=0\n");
+    return;
+  }
+  try {
+    Array<uint32_t> degree(mesh.verts_num, uint32_t(0));
+    Array<uint8_t> boundary_or_nonmanifold(mesh.verts_num, uint8_t(0));
+    Array<uint32_t> incidence(mesh.edges_num, uint32_t(0));
+    const auto edges = mesh.edges();
+    const auto corner_edges = mesh.corner_edges();
+    if (edges.size() != mesh.edges_num || corner_edges.size() != mesh.corners_num) {
+      std::printf("[VSE01_TOPOLOGY] result=REFUSED_LAYOUT authority=0\n");
+      return;
+    }
+    for (const int edge : corner_edges) {
+      if (edge < 0 || edge >= mesh.edges_num) {
+        std::printf("[VSE01_TOPOLOGY] result=REFUSED_LAYOUT authority=0\n");
+        return;
+      }
+      ++incidence[edge];
+    }
+    uint64_t boundary_edges=0, nonmanifold_edges=0, loose_edges=0;
+    for (const int i : edges.index_range()) {
+      const int2 edge = edges[i];
+      if (edge[0] < 0 || edge[0] >= mesh.verts_num ||
+          edge[1] < 0 || edge[1] >= mesh.verts_num || edge[0] == edge[1]) {
+        std::printf("[VSE01_TOPOLOGY] result=REFUSED_LAYOUT authority=0\n");
+        return;
+      }
+      ++degree[edge[0]];
+      ++degree[edge[1]];
+      boundary_edges += incidence[i] == 1;
+      nonmanifold_edges += incidence[i] > 2;
+      loose_edges += incidence[i] == 0;
+      if (incidence[i] != 2) {
+        boundary_or_nonmanifold[edge[0]] = boundary_or_nonmanifold[edge[1]] = 1;
+      }
+    }
+    uint64_t regular=0, extraordinary=0, boundary_vertices=0, isolated=0;
+    uint64_t valence3=0, valence5=0, valence6plus=0, nonquad=0;
+    uint32_t max_valence=0;
+    for (const int i : degree.index_range()) {
+      const uint32_t n=degree[i];
+      max_valence=std::max(max_valence,n);
+      isolated += n == 0;
+      boundary_vertices += boundary_or_nonmanifold[i] != 0;
+      if (n != 0 && !boundary_or_nonmanifold[i]) {
+        regular += n == 4;
+        extraordinary += n != 4;
+        valence3 += n == 3;
+        valence5 += n == 5;
+        valence6plus += n >= 6;
+      }
+    }
+    const auto faces=mesh.faces();
+    for (const int i : faces.index_range()) nonquad += faces[i].size() != 4;
+    std::printf("[VSE01_TOPOLOGY] result=OBSERVED ccg=%p level=%d grids=%d side=%d "
+                "slots=%llu vertices=%d edges=%d faces=%lld nonquad=%llu "
+                "regular_interior=%llu extraordinary_interior=%llu v3=%llu v5=%llu v6plus=%llu "
+                "max_valence=%u boundary_or_nonmanifold_vertices=%llu isolated=%llu "
+                "boundary_edges=%llu nonmanifold_edges=%llu loose_edges=%llu authority=0\n",
+                static_cast<const void *>(&ccg), ccg.level, ccg.grids_num, ccg.grid_size,
+                static_cast<unsigned long long>(uint64_t(ccg.grids_num) * ccg.grid_area),
+                mesh.verts_num, mesh.edges_num, static_cast<long long>(faces.size()),
+                static_cast<unsigned long long>(nonquad),
+                static_cast<unsigned long long>(regular),
+                static_cast<unsigned long long>(extraordinary),
+                static_cast<unsigned long long>(valence3), static_cast<unsigned long long>(valence5),
+                static_cast<unsigned long long>(valence6plus), unsigned(max_valence),
+                static_cast<unsigned long long>(boundary_vertices),
+                static_cast<unsigned long long>(isolated),
+                static_cast<unsigned long long>(boundary_edges),
+                static_cast<unsigned long long>(nonmanifold_edges),
+                static_cast<unsigned long long>(loose_edges));
+  }
+  catch (const std::bad_alloc &) {
+    std::printf("[VSE01_TOPOLOGY] result=REFUSED_ALLOCATION authority=0\n");
+  }
 }
 
 /* F20-D1a: opt-in native producer boundary census. These records are
@@ -1953,6 +2044,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
   subdiv_ccg->faces = OffsetIndices<int>(subdiv_ccg->coarse_face_offsets_storage.as_span());
   subdiv_ccg->grids_num = subdiv_ccg->faces.total_size();
   subdiv_ccg->grid_to_face_map = subdiv_ccg->coarse_grid_to_face_storage.as_span();
+  vse01_topology_census(coarse_mesh, *subdiv_ccg);
   if (coarse_mesh.corners_num) {
     const double alloc_start = layer_trace ? BLI_time_now_seconds() : 0.0;
     if (subdiv_ccg->grids_num != coarse_mesh.corners_num ||
