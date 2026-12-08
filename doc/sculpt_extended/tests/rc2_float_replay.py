@@ -528,6 +528,7 @@ def main():
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--native-axis-shadow", action="store_true")
     parser.add_argument("--native-seam-shadow", action="store_true")
+    parser.add_argument("--residual-io", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
@@ -575,6 +576,8 @@ def main():
             flags["BLENDER_MULTIRES_LAYER_COMBINED_SEAM_STABLE01"] = "1"
         # Never inherit an arbitrary previous witness from the original flags.
         flags.pop("BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2", None)
+        for key in ("BSE_RC2_RESIDUAL_IO", "BSE_RC2_IO_PHASE", "BSE_RC2_IO_ROOT"):
+            flags.pop(key, None)
         (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
         inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
@@ -712,7 +715,17 @@ def main():
         print(folder.name, entry.get("error", "trace captured"), flush=True)
         (root/"float_trace_review.json").write_text(json.dumps(report, indent=2)+"\n",
                                                    encoding="utf-8")
-    return int(any("error" in row for row in report.values()))
+    failed = any("error" in row for row in report.values())
+    if args.residual_io:
+        from rc2_residual_io_runner import run_residual_io
+        # Run against the same SHA-pinned ordinary legacy fixture, independently
+        # of numerical solver outcome. Do not mutate original campaign files.
+        cell = next(cell for cell in cells if cell["cell"].startswith("ordinary"))
+        original = campaign_dir/cell["cell"]/Path(cell["output"]).name
+        io_ok = run_residual_io(exe, args.source.resolve(), original/"factory_layer.blend",
+                                cell["fixture_sha256"], root/"residual_io")
+        failed |= not io_ok
+    return int(failed)
 
 
 if __name__ == "__main__":

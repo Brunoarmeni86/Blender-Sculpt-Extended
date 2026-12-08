@@ -4065,6 +4065,18 @@ static void rna_def_modifier_multires_sculpt_layer(BlenderRNA *brna)
   RNA_def_property_update(
       prop, NC_OBJECT | ND_DRAW | NA_RENAME, "rna_MultiresSculptLayer_name_update");
 
+  prop = RNA_def_property(srna, "sculpt_uid", PROP_INT, PROP_NONE);
+  RNA_def_property_int_sdna(prop, nullptr, "sculpt_uid");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Layer UID", "Logical layer identity in this modifier; zero is legacy");
+
+  prop = RNA_def_property(srna, "residual_stage_count", PROP_INT, PROP_NONE);
+  RNA_def_property_int_sdna(prop, nullptr, "residual_stage_num");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Residual Stage Count", "Dormant diagnostic records; not evaluated");
+
   prop = RNA_def_property(srna, "strength", PROP_FLOAT, PROP_NONE);
   RNA_def_property_float_sdna(prop, nullptr, "strength");
   RNA_def_property_float_funcs(prop, nullptr, "rna_MultiresSculptLayer_strength_set", nullptr);

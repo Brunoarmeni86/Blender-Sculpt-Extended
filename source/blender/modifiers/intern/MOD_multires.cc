@@ -34,6 +34,9 @@
 #include "DNA_texture_types.h"
 
 #include "BKE_context.hh"
+#include "BKE_global.hh"
+#include <cstring>
+#include <limits>
 #include "MOD_util.hh"
 #include "BKE_customdata.hh"
 #include "BKE_attribute.hh"
@@ -240,9 +243,113 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
   DEG_add_depends_on_transform_relation(ctx->node, "Multires Shrinkwrap");
 }
 
+/* Q07E3d disposable native IO witness. No ordinary load/save mutation:
+ * only a background process explicitly opted in by the dedicated runner,
+ * and only its exact marker modifier and marker layer. Never enabled in
+ * the geometry campaign. This staging does not participate in evaluation. */
+static bool residual_io_marker(const MultiresModifierData &mmd)
+{
+  const char *mode = std::getenv("BSE_RC2_RESIDUAL_IO");
+  return G.background && mode && mode[0] &&
+         std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0;
+}
+
+static void residual_io_trace(const MultiresModifierData &mmd, const char *phase)
+{
+  if (!residual_io_marker(mmd)) return;
+  for (const auto &layer : mmd.sculpt_layers) {
+    if (std::strcmp(layer.name, "RC2_RESIDUAL_IO_LAYER") != 0) continue;
+    const bool valid = bke::multires_layers::residual_stage_valid(layer);
+    std::printf("[RC2_RESIDUAL_IO] phase=%s uid=%d level=%d count=%d valid=%d\n",
+                phase, layer.sculpt_uid, layer.level, layer.residual_stage_num, int(valid));
+    if (valid && layer.residual_stage_num > 0) {
+      for (int j = 0; j < layer.residual_stage_num; ++j) {
+        const auto &r = layer.residual_stage[j];
+        unsigned int words[6];
+        static_assert(sizeof(unsigned int) == sizeof(float));
+        std::memcpy(words, r.high, sizeof(r.high));
+        std::memcpy(words + 3, r.low, sizeof(r.low));
+        std::printf("[RC2_RESIDUAL_IO_RECORD] phase=%s uid=%d corner=%d sample=%d "
+                    "high=%08x,%08x,%08x low=%08x,%08x,%08x\n",
+                    phase, layer.sculpt_uid, r.corner_id, r.sample,
+                    words[0], words[1], words[2], words[3], words[4], words[5]);
+      }
+    }
+  }
+  std::fflush(stdout);
+}
+
+static void residual_io_seed(MultiresModifierData &mmd)
+{
+  if (!residual_io_marker(mmd)) return;
+  const char *mode = std::getenv("BSE_RC2_RESIDUAL_IO");
+  if (!mode || std::strcmp(mode, "SEED") != 0) return;
+  const char *phase = std::getenv("BSE_RC2_IO_PHASE");
+  if (!phase || std::strcmp(phase, "seed") != 0) return;
+  MultiresSculptLayer *target = nullptr;
+  for (auto &layer : mmd.sculpt_layers) {
+    if (std::strcmp(layer.name, "RC2_RESIDUAL_IO_LAYER") != 0) continue;
+    if (target) return;
+    target = &layer;
+  }
+  if (!target || target->sculpt_uid <= 0 ||
+      bke::multires_layers::residual_stage_present(*target) ||
+      target->level < 1 || target->level > 13 || !target->disps ||
+      target->grids_num <= 0 || !mmd.sculpt_corner_ids ||
+      mmd.sculpt_corner_ids_num != target->grids_num ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(target->grids_num) * sizeof(int) ||
+      MEM_allocN_len(target->disps) < size_t(target->grids_num) * sizeof(MDisps)) return;
+  const int side = bke::subdiv::grid_size_from_level(target->level);
+  const int area = side * side;
+  const int corner = mmd.sculpt_corner_ids[0];
+  const MDisps &grid = target->disps[0];
+  if (corner <= 0 || grid.level != target->level || grid.totdisp != area ||
+      (grid.disps && MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3]))) return;
+  for (int g = 1; g < target->grids_num; ++g) {
+    if (mmd.sculpt_corner_ids[g] == corner) return;
+  }
+  MultiresLayerResidualStage record;
+  record.corner_id = corner;
+  record.sample = 0;
+  if (grid.disps) std::memcpy(record.high, grid.disps[0], sizeof(record.high));
+  record.low[0] = 0x1p-25f;
+  record.low[1] = -0x1p-26f;
+  /* Exercise structural refusals on a genuinely detached owner first. */
+  auto *owner = MEM_new<MultiresSculptLayer>("RC2 IO detached staging");
+  owner->sculpt_uid = target->sculpt_uid;
+  owner->level = target->level;
+  const auto destroy = [&]() { bke::multires_layers::destroy_detached(*owner); };
+  const auto set = [&](Span<MultiresLayerResidualStage> records) {
+    return bke::multires_layers::residual_stage_set_detached(*owner, records);
+  };
+  auto bad = record;
+  bad.sample = area;
+  if (set(Span<MultiresLayerResidualStage>(&bad, 1))) { destroy(); return; }
+  bad = record;
+  bad.low[0] = std::numeric_limits<float>::quiet_NaN();
+  if (set(Span<MultiresLayerResidualStage>(&bad, 1))) { destroy(); return; }
+  MultiresLayerResidualStage duplicate[2] = {record, record};
+  if (set(Span<MultiresLayerResidualStage>(duplicate, 2))) { destroy(); return; }
+  bad = record;
+  bad.low[0] = bad.low[1] = bad.low[2] = 0.0f;
+  if (set(Span<MultiresLayerResidualStage>(&bad, 1))) { destroy(); return; }
+  if (!set(Span<MultiresLayerResidualStage>(&record, 1)) ||
+      !bke::multires_layers::residual_stage_valid(*owner)) { destroy(); return; }
+  /* The only attachment is to this disposable, explicitly named file
+   * loaded in the seed process. Transfer the independent allocation. */
+  target->residual_stage = owner->residual_stage;
+  target->residual_stage_num = owner->residual_stage_num;
+  owner->residual_stage = nullptr;
+  owner->residual_stage_num = 0;
+  destroy();
+  std::printf("[RC2_RESIDUAL_IO_SEED] rejected=4 attached=1 authority=0\n");
+  std::fflush(stdout);
+}
+
 static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const ModifierData *md)
 {
   const MultiresModifierData *mmd = reinterpret_cast<const MultiresModifierData *>(md);
+  residual_io_trace(*mmd, "WRITE");
   writer->write_struct(mmd);
   /* CORNER_STORAGE_IO_B10_V02: same owner and memfile lifetime as payloads. */
   if (mmd->sculpt_corner_ids && mmd->sculpt_corner_ids_num > 0) {
@@ -362,6 +469,8 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
       }
     }
   }
+  residual_io_seed(*mmd);
+  residual_io_trace(*mmd, "READ");
   /* Upgrade legacy dense zero payloads at the non-interactive file-load
    * boundary. This reduces resident memory without adding work to strokes. */
   bke::multires_layers::compact_legacy_zero_payloads(*mmd);
