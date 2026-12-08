@@ -26,7 +26,10 @@ $install = Join-Path $Root "install-rc2-float-$stamp"
 $changes = @(git --no-optional-locks -C $source status --porcelain --untracked-files=no)
 if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'Require a clean tracked checkout' }
 $commit = git -C $source rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}
+if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source HEAD' }
+if ($ExpectedCommit -and ($ExpectedCommit -notmatch '^[0-9a-f]{40}$' -or $commit -ne $ExpectedCommit)) {
+    throw "Source HEAD $commit does not match expected commit $ExpectedCommit"
+}
 git -C $source merge-base --is-ancestor $probeCommit $commit
 if ($LASTEXITCODE -ne 0) { throw 'The checked-out commit must contain the reviewed float probe' }
 $Campaign = (Resolve-Path -LiteralPath $Campaign -ErrorAction Stop).Path
@@ -40,7 +43,7 @@ $manifest = [ordered]@{
     install=$install; reused_install=[bool]$ExistingInstallDirectory
     strict=[bool]$RequireBoundResiduals; residual_io=[bool]$ResidualIO
     residual_io_only=[bool]$ResidualIOOnly; native_axis=[bool]$NativeAxisShadow
-    native_seam=[bool]$NativeSeamShadow; status='started'; exit=$null; error=$null
+    native_seam=[bool]$NativeSeamShadow; status='started'; exit=$null; error=$null; binary_sha256=$null
 }
 function Save-RC2LaunchStatus {
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'launch.json') -Encoding UTF8
