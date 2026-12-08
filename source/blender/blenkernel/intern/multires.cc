@@ -93,6 +93,7 @@
 #include "BKE_multires_seam_quantized_stable01.hh"
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
+#include "BKE_multires_tangent_low_stable01.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -2664,7 +2665,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const SubdivCCG &ccg,
     const MultiresSculptLayer *axis_layer = nullptr,
     Span<bke::subdiv::MultiresAxisCorrection> axis_shadow = {},
-    Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow = {});
+    Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow = {},
+    Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low = {});
 
 /* Independent full stage enumeration shared by PERF06 and RC2B.
  * This intentionally does not use the local reverse-index lookup. It is
@@ -5801,6 +5803,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t semantic_states = 0, semantic_failures = 0;
                 std::array<uint64_t, 4> semantic_changed{};
                 uint64_t low_keys = 0, low_solved = 0, low_mismatch = 0;
+                uint64_t tangent_low_writers = 0, tangent_low_mismatch = 0;
+                uint64_t tangent_low_outside = 0, tangent_low_protected = 0;
+                const char *tangent_low_result = "NOT_RUN";
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
                 const char *status = "REFUSED_SCOPE";
@@ -6253,6 +6258,100 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         }
                       }
                     }
+                    /* Q07A/B: derive one shared tangent-low proposal for
+                     * the actual raw read sets. A raw PTEX target is used to
+                     * form equations only, never stored in the new evaluator.
+                     * Coupled aliases share writer columns. The system uses
+                     * the same native tangent transform / seam response for
+                     * proposal and low evaluation; the full reconstructed CCG
+                     * is the independent acceptance boundary. No claim that
+                     * failure proves mathematical unreachability. */
+                    tangent_low_result = replay_raw.empty() ? "NOT_NEEDED" : "REFUSED_SCOPE";
+                    if (!replay_raw.empty()) {
+                      auto plain = multires_perf06_full_reference(
+                          mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
+                      using Low = bke::subdiv::MultiresTangentLowCorrection;
+                      const auto solve = [&]() -> const char * {
+                        if (!plain || !plain->subdiv) return "REBUILD_FAILED";
+                        std::vector<uint64_t> writers;
+                        for (const auto &raw : replay_raw) {
+                          std::array<uint64_t, 4> reads{};
+                          int count = 0;
+                          if (!bke::subdiv::displacement_raw_read_slots_rc2(
+                                  *plain->subdiv, replay_directory.data(), raw.ptex, raw.u, raw.v,
+                                  reads, count) || !count) return "REFUSED_DEPENDENCY";
+                          for (int j = 0; j < count; ++j) {
+                            if (!registry_admitted(reads[j])) return "REFUSED_DEPENDENCY";
+                            writers.push_back(reads[j]);
+                          }
+                        }
+                        std::sort(writers.begin(), writers.end());
+                        writers.erase(std::unique(writers.begin(), writers.end()), writers.end());
+                        if (writers.empty() || writers.size() > 128) return "REFUSED_SCOPE";
+                        std::vector<std::vector<double>> matrix(
+                            replay_raw.size() * 3, std::vector<double>(writers.size() * 3, 0.0));
+                        std::vector<double> rhs(replay_raw.size() * 3, 0.0);
+                        for (size_t j = 0; j < replay_raw.size(); ++j) {
+                          const auto &raw = replay_raw[j];
+                          float3 limit, du, dv, displacement;
+                          bke::subdiv::eval_limit_point_and_derivatives(
+                              plain->subdiv, raw.ptex, raw.u, raw.v, limit, du, dv);
+                          bke::subdiv::eval_displacement(
+                              plain->subdiv, raw.ptex, raw.u, raw.v, du, dv, displacement);
+                          if (!finite_exact(limit + displacement, raw.expected))
+                            return "BASELINE_MISMATCH";
+                          for (int a = 0; a < 3; ++a) {
+                            /* Leave an already exact axis at the native high
+                             * path (zero low), rather than moving to its center. */
+                            rhs[j * 3 + a] = raw.delta[a] == 0.0f ? 0.0 :
+                                double(raw.expected[a] + raw.delta[a]) -
+                                (double(limit[a]) + double(displacement[a]));
+                          }
+                          for (size_t c = 0; c < writers.size(); ++c) {
+                            for (int axis = 0; axis < 3; ++axis) {
+                              float3 response;
+                              if (!bke::subdiv::displacement_raw_layer_response_stable01(
+                                      *plain->subdiv, replay_directory.data(), raw.ptex, raw.u, raw.v,
+                                      int(writers[c] / area), int(writers[c] % area), axis, response))
+                                return "REFUSED_DEPENDENCY";
+                              for (int a = 0; a < 3; ++a)
+                                matrix[j * 3 + a][c * 3 + axis] = double(response[a]);
+                            }
+                          }
+                        }
+                        std::vector<float> values;
+                        if (!corr::solve_tangent_low(matrix, rhs, values)) return "NO_CANDIDATE";
+                        std::vector<Low> low;
+                        for (size_t c = 0; c < writers.size(); ++c) {
+                          const float3 v(values[c * 3], values[c * 3 + 1], values[c * 3 + 2]);
+                          if (v.x != 0.0f || v.y != 0.0f || v.z != 0.0f)
+                            low.push_back({writers[c], v});
+                        }
+                        if (low.empty()) return "NO_CANDIDATE";
+                        tangent_low_writers = low.size();
+                        plain.reset();
+                        auto alternative = multires_perf06_full_reference(
+                            mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
+                            Span<Low>(low.data(), low.size()));
+                        if (!alternative || alternative->positions.size() != n) return "REBUILD_FAILED";
+                        for (int64_t slot = 0; slot < n; ++slot) {
+                          const float3 &expected = exact_view ? exact_view->positions[slot] :
+                              raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                              union_view->positions[slot];
+                          const auto &next = alternative->positions[slot];
+                          const bool different = !finite_exact(expected, next);
+                          tangent_low_mismatch += different;
+                          tangent_low_outside += different && !raw_allowed.count(Slot(slot));
+                          const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                          const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                               bool(ccg.grid_hidden[slot / area][slot % area]);
+                          tangent_low_protected += (hidden || mask == 1.0f) &&
+                                                  !finite_exact(old_positions[slot], next);
+                        }
+                        return tangent_low_mismatch || tangent_low_protected ? "MISMATCH" : "MATCH_PRIVATE";
+                      };
+                      tangent_low_result = solve();
+                    }
                     detail = "weight_semantics";
                     if (!historical) {
                       const float original_strength = replay_layer->strength;
@@ -6410,6 +6509,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "semantic_failures=%llu zero_changed=%llu tiny_changed=%llu "
                             "hidden_changed=%llu negative_changed=%llu low_result=%s low_keys=%llu "
                             "low_solved=%llu low_mismatch=%llu private_exchange=%llu stale_refused=%llu "
+                            "tangent_low_result=%s tangent_low_writers=%llu tangent_low_mismatch=%llu "
+                            "tangent_low_outside=%llu tangent_low_protected=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -6432,7 +6533,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(low_solved),
                             static_cast<unsigned long long>(low_mismatch),
                             static_cast<unsigned long long>(private_exchange),
-                            static_cast<unsigned long long>(stale_refused));
+                            static_cast<unsigned long long>(stale_refused), tangent_low_result,
+                            static_cast<unsigned long long>(tangent_low_writers),
+                            static_cast<unsigned long long>(tangent_low_mismatch),
+                            static_cast<unsigned long long>(tangent_low_outside),
+                            static_cast<unsigned long long>(tangent_low_protected));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
@@ -7677,7 +7782,8 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     const SubdivCCG &ccg,
     const MultiresSculptLayer *axis_layer,
     const Span<bke::subdiv::MultiresAxisCorrection> axis_shadow,
-    const Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow)
+    const Span<bke::subdiv::MultiresRawPositionCorrection> raw_shadow,
+    const Span<bke::subdiv::MultiresTangentLowCorrection> tangent_low)
 {
   using namespace bke::subdiv;
   const int side = ccg.grid_size;
@@ -7731,6 +7837,29 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     }
     subdiv->rc2_raw_position_shadow.reinitialize(raw_shadow.size());
     std::copy(raw_shadow.begin(), raw_shadow.end(), subdiv->rc2_raw_position_shadow.begin());
+  }
+  if (!tangent_low.is_empty()) {
+    if (!raw_shadow.is_empty() || !axis_layer || !axis_layer->disps ||
+        !bke::multires_layers::is_effective(*axis_layer) ||
+        axis_layer->level != mmd.totlvl || axis_layer->grids_num != ccg.grids_num ||
+        tangent_low.size() > 128) return {};
+    for (const int64_t i : tangent_low.index_range()) {
+      const auto &item = tangent_low[i];
+      if (item.slot >= uint64_t(ccg.positions.size()) ||
+          (i && tangent_low[i - 1].slot >= item.slot)) return {};
+      const MDisps &grid = axis_layer->disps[item.slot / ccg.grid_area];
+      if (!grid.disps || grid.level != mmd.totlvl || grid.totdisp != ccg.grid_area) return {};
+      bool changed = false;
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(item.low[axis])) return {};
+        changed |= item.low[axis] != 0.0f;
+      }
+      if (!changed) return {};
+    }
+    subdiv->rc2_tangent_low_shadow.reinitialize(tangent_low.size());
+    std::copy(tangent_low.begin(), tangent_low.end(), subdiv->rc2_tangent_low_shadow.begin());
+    subdiv->rc2_tangent_low_directory = axis_layer->disps;
+    subdiv->rc2_tangent_low_area = ccg.grid_area;
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};

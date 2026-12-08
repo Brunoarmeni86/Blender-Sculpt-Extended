@@ -425,7 +425,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "semantic_failures", "zero_changed", "tiny_changed", "hidden_changed",
                       "negative_changed", "low_keys", "low_solved", "low_mismatch",
                       "private_exchange", "stale_refused", "master_unobserved",
-                      "master_observed", "master_exhausted")}
+                      "master_observed", "master_exhausted", "tangent_low_writers",
+                      "tangent_low_mismatch", "tangent_low_outside", "tangent_low_protected")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -461,6 +462,22 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                     or (status in {"NOT_NEEDED", "BASELINE_MISMATCH", "REBUILD_FAILED",
                                    "UNREACHABLE"} and counts["low_mismatch"])):
                 raise ValueError("Invalid weighted low witness")
+            tangent_status = row["tangent_low_result"]
+            if (tangent_status not in {"NOT_NEEDED", "REFUSED_SCOPE", "REFUSED_DEPENDENCY",
+                                       "BASELINE_MISMATCH", "NO_CANDIDATE", "REBUILD_FAILED",
+                                       "MISMATCH", "MATCH_PRIVATE"}
+                    or (tangent_status == "NOT_NEEDED") != (counts["low_keys"] == 0)
+                    or counts["tangent_low_writers"] > 128
+                    or counts["tangent_low_outside"] > counts["tangent_low_mismatch"]
+                    or (tangent_status == "MATCH_PRIVATE" and
+                        (not counts["tangent_low_writers"] or counts["tangent_low_mismatch"]
+                         or counts["tangent_low_protected"]))
+                    or (tangent_status == "MISMATCH" and not
+                        (counts["tangent_low_mismatch"] or counts["tangent_low_protected"]))
+                    or (tangent_status not in {"MATCH_PRIVATE", "MISMATCH"} and
+                        any(counts[k] for k in ("tangent_low_mismatch", "tangent_low_outside",
+                                                "tangent_low_protected")))):
+                raise ValueError("Invalid tangent low witness")
     return groups
 
 

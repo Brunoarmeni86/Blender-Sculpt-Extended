@@ -214,6 +214,14 @@ struct MultiresRawPositionCorrection {
   }
 };
 
+/* Q07A/B: a low component in the native layer corner/sample tangent frame.
+ * This descriptor-only witness borrows the detached active directory.
+ * No PTEX target coordinates or final position overrides are stored. */
+struct MultiresTangentLowCorrection {
+  uint64_t slot;
+  float3 low;
+};
+
 struct Subdiv {
   /**
    * Settings this subdivision surface is created for.
@@ -265,6 +273,9 @@ struct Subdiv {
 
   /* Empty in all ordinary descriptors. Set only by the independent RC2 full witness. */
   Array<MultiresRawPositionCorrection> rc2_raw_position_shadow;
+  Array<MultiresTangentLowCorrection> rc2_tangent_low_shadow;
+  const MDisps *rc2_tangent_low_directory = nullptr;
+  int rc2_tangent_low_area = 0;
 };
 
 /* -------------------------------------------------------------------- */

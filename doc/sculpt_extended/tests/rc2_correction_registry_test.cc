@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
+#include "BKE_multires_tangent_low_stable01.hh"
 #include "BKE_multires_master_write_observations.hh"
 
 #include <cassert>
@@ -129,5 +130,14 @@ int main()
   }
   float rejected;
   assert(!solve_weighted_low(1.0f, 0.0f, 2.0f, 5e-7f, rejected));
-  std::cout << "Q06 registry contract PASS\n";
+  // Two coupled raw readers share a tangent writer; tiny RHS must not
+  // be discarded by a unit-scale regularization threshold.
+  std::vector<float> low;
+  assert(solve_tangent_low({{1.0, 0.5}, {0.5, 1.0}}, {1.0e-10, 2.0e-10}, low));
+  assert(low.size() == 2);
+  assert(std::abs(double(low[0]) + 0.5 * double(low[1]) - 1.0e-10) < 1e-16);
+  assert(std::abs(0.5 * double(low[0]) + double(low[1]) - 2.0e-10) < 1e-16);
+  assert(!solve_tangent_low({{0.0}}, {1.0e-10}, low));
+  assert(!solve_tangent_low({{1.0}}, {0.0}, low));
+  std::cout << "Q06 registry / Q07 tangent low contract PASS\n";
 }

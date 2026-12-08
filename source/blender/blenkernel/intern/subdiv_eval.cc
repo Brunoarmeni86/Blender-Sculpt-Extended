@@ -21,6 +21,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
+#include <limits>
 #include "BKE_sculpt_cold_start_profile.hh"
 
 #include "MEM_guardedalloc.h"
@@ -410,6 +411,41 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
     eval_displacement(subdiv, ptex_face_index, u, v, dPdu, dPdv, D);
     const float3 limit = r_P;
     r_P += D;
+    if (!subdiv->rc2_tangent_low_shadow.is_empty()) {
+      /* Independently map every native raw reader, not just target PTEX keys.
+       * The low term is transformed/averaged using the native linear
+       * response of each contributing writer, in double accumulation.
+       * Preserve the original rounded displacement high path. */
+      std::array<uint64_t, 4> readers{};
+      int count = 0;
+      const auto &entries = subdiv->rc2_tangent_low_shadow;
+      bool valid = subdiv->rc2_tangent_low_area > 0 &&
+          displacement_raw_read_slots_rc2(*subdiv, subdiv->rc2_tangent_low_directory,
+                                          ptex_face_index, u, v, readers, count);
+      std::array<double, 3> residual{};
+      for (int j = 0; valid && j < count; ++j) {
+        const uint64_t slot = readers[j];
+        const auto *entry = std::lower_bound(entries.begin(), entries.end(), slot,
+            [](const auto &a, uint64_t key) { return a.slot < key; });
+        if (entry == entries.end() || entry->slot != slot) continue;
+        for (int axis = 0; axis < 3; ++axis) {
+          if (entry->low[axis] == 0.0f) continue;
+          float3 response;
+          if (!displacement_raw_layer_response_stable01(
+                  *subdiv, subdiv->rc2_tangent_low_directory, ptex_face_index, u, v,
+                  int(slot / subdiv->rc2_tangent_low_area),
+                  int(slot % subdiv->rc2_tangent_low_area), axis, response)) {
+            valid = false;
+            break;
+          }
+          for (int a = 0; a < 3; ++a) residual[a] += double(response[a]) * double(entry->low[axis]);
+        }
+      }
+      if (!valid) return float3(std::numeric_limits<float>::quiet_NaN());
+      for (int a = 0; a < 3; ++a) {
+        if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
+      }
+    }
     if (!subdiv->rc2_raw_position_shadow.is_empty()) {
       const auto &entries = subdiv->rc2_raw_position_shadow;
       const MultiresRawPositionCorrection key{ptex_face_index, u, v, {}, {}};
