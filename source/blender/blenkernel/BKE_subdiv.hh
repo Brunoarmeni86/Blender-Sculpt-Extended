@@ -23,6 +23,7 @@ namespace blender {
 struct Mesh;
 struct MDisps;
 struct MultiresModifierData;
+struct MultiresSculptLayer;
 namespace opensubdiv {
 class TopologyRefinerImpl;
 }
@@ -346,6 +347,16 @@ void displacement_attach_from_multires(Subdiv *subdiv,
                                        const Mesh *mesh,
                                        const MultiresModifierData *mmd,
                                        const float4x4 &texture_matrix = float4x4::identity());
+struct MultiresAxisCorrection {
+  int64_t slot;
+  float tangent_z;
+};
+
+/* Own the bounded correction list inside a freshly attached private binding. */
+bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
+                                            const MultiresSculptLayer &layer,
+                                            Span<MultiresAxisCorrection> corrections);
+
 /* T15 diagnostic evaluator on a fresh Subdiv. Borrowed descriptor array and
  * its payload must stay alive and immutable until the evaluator is freed.
  * Only local, native-base exact-level storage; no external read or write. */

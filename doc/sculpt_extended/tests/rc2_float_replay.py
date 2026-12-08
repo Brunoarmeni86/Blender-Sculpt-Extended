@@ -101,6 +101,15 @@ def audit_log(path, radius, *, assess_sample=assess):
     return groups
 
 
+def audit_axis_shadow(path):
+    records = []
+    tag = "[STABLE01_RC2_AXIS_SHADOW] "
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(tag):
+            records.append(dict(pair.split("=", 1) for pair in line[len(tag):].split()))
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--blender", required=True, type=Path)
@@ -108,6 +117,7 @@ def main():
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--campaign", required=True, type=Path)
+    parser.add_argument("--native-axis-shadow", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
@@ -147,6 +157,8 @@ def main():
                      BLENDER_SCULPT_COLD_START_LOG=str(folder/"cold.log"),
                      BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539=str(folder/"d4.csv"),
                      BLENDER_MULTIRES_LAYER_F22_FLOAT_TRACE="1")
+        if args.native_axis_shadow:
+            flags["BLENDER_MULTIRES_LAYER_AXIS_SHADOW_STABLE01"] = "1"
         (folder/"flags.json").write_text(json.dumps(flags, indent=2), encoding="utf-8")
         inherited = ("BLENDER_", "BSE_", "T153", "T13_", "T15_", "T12_", "T09_", "AUDIT17_")
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(inherited)}
@@ -163,6 +175,17 @@ def main():
             if entry["exit"]:
                 raise RuntimeError(f"Native CHECK exit {entry['exit']}")
             entry["commits"] = audit_log(stdout, args.radius)
+            if args.native_axis_shadow:
+                rows = audit_axis_shadow(stdout)
+                entry["axis_shadow"] = rows
+                if len(rows) != len(entry["commits"]) or any(
+                    row.get("result") not in {"EXACT", "MISMATCH"}
+                    or int(row.get("selected", "0")) <= 0
+                    or row.get("master_stores") != "0"
+                    or row.get("authority") != "0"
+                    for row in rows
+                ):
+                    raise ValueError("Axis shadow missing, unexercised, or inconclusive")
         except (ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             entry["error"] = str(exc)
         print(folder.name, entry.get("error", "trace captured"), flush=True)

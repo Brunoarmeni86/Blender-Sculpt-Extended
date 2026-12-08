@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -67,6 +68,8 @@ struct MultiresDisplacementData {
    * Controls that initialize() was called prior to eval_displacement(). */
   bool is_initialized = false;
   bool borrowed_native_shadow = false;
+  Vector<MultiresAxisCorrection> axis_shadow;
+  float axis_shadow_strength = 0.0f;
 };
 
 /* Denotes which grid to use to average value of the displacement read from the
@@ -170,6 +173,18 @@ BLI_INLINE AverageWith read_displacement_grid(const MultiresDisplacementData &da
       {
         r_tangent_D += float3(delta);
       }
+    }
+  }
+  if (!data.axis_shadow.is_empty()) {
+    const int64_t slot = (&displacement_grid - data.mdisps) * int64_t(grid_size) * grid_size +
+                         y * grid_size + x;
+    const auto *entry = std::lower_bound(
+        data.axis_shadow.begin(),
+        data.axis_shadow.end(),
+        slot,
+        [](const MultiresAxisCorrection &item, int64_t key) { return item.slot < key; });
+    if (entry != data.axis_shadow.end() && entry->slot == slot) {
+      r_tangent_D.z += entry->tangent_z * data.axis_shadow_strength;
     }
   }
   if (x == 0 && y == 0) {
@@ -756,6 +771,51 @@ void displacement_attach_from_multires(Subdiv *subdiv,
   /* Finish only after the detached binding is completely prepared. */
   subdiv->displacement_evaluator = displacement_build_multires_binding(
       *subdiv, *mesh, *mmd, texture_matrix);
+}
+
+bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
+                                            const MultiresSculptLayer &layer,
+                                            const Span<MultiresAxisCorrection> corrections)
+{
+  Displacement *binding = subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement != eval_displacement || !binding->user_data) {
+    return false;
+  }
+  auto &data = *static_cast<MultiresDisplacementData *>(binding->user_data);
+  if (data.is_initialized || !data.axis_shadow.is_empty() || !data.mdisps ||
+      corrections.is_empty() || corrections.size() > 128 ||
+      !data.sampled_layers.contains(&layer) || layer.level != data.top_level)
+  {
+    return false;
+  }
+  const int side = data.grid_size;
+  const int area = side * side;
+  int64_t previous = -1;
+  for (const MultiresAxisCorrection &item : corrections) {
+    if (item.slot <= previous || item.slot >= int64_t(data.mesh->corners_num) * area ||
+        !std::isfinite(item.tangent_z) || item.tangent_z == 0.0f)
+    {
+      return false;
+    }
+    const int grid = int(item.slot / area);
+    const int sample = int(item.slot % area);
+    if (sample % side == 0 || sample % side == side - 1 ||
+        sample / side == 0 || sample / side == side - 1 || grid >= layer.grids_num)
+    {
+      return false;
+    }
+    const MDisps &base = data.mdisps[grid];
+    const MDisps &active = layer.disps[grid];
+    if (!base.disps || !active.disps || base.level != data.top_level ||
+        active.level != base.level || base.totdisp != area || active.totdisp != area)
+    {
+      return false;
+    }
+    previous = item.slot;
+  }
+  data.axis_shadow.extend(corrections);
+  data.axis_shadow_strength = layer.strength;
+  return true;
 }
 
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)

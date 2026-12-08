@@ -2656,7 +2656,11 @@ bool bke::multires_layers::visible_direct_delta(Object &object,
 }
 
 static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
-    const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg);
+    const Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const MultiresSculptLayer *axis_layer = nullptr,
+    Span<bke::subdiv::MultiresAxisCorrection> axis_shadow = {});
 
 /* Independent full stage enumeration shared by PERF06 and RC2B.
  * This intentionally does not use the local reverse-index lookup. It is
@@ -3712,6 +3716,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     size_t correction_count = 0;
     const char *preview_env = BLI_getenv("BLENDER_MULTIRES_LAYER_PREPUBLICATION_STABLE01");
     const bool preview_requested = preview_env && std::strcmp(preview_env, "1") == 0;
+    const char *axis_env = BLI_getenv("BLENDER_MULTIRES_LAYER_AXIS_SHADOW_STABLE01");
+    const bool axis_requested = preview_requested && axis_env && std::strcmp(axis_env, "1") == 0;
+    Vector<bke::subdiv::MultiresAxisCorrection> axis_corrections;
     const bool correction_channels_valid =
         preview_requested &&
         (ccg.masks.is_empty() || ccg.masks.size() == ccg.positions.size()) &&
@@ -3815,7 +3822,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
               const float3 &target = ccg.positions[int64_t(g) * area + i];
               float3 reconstructed;
               ForwardTrace trace;
-              if (replay(candidate, reconstructed, trace_float ? &trace : nullptr)) {
+              if (replay(candidate, reconstructed, (trace_float || axis_requested) ? &trace : nullptr)) {
                 const uint64_t old_changed = forward.bit_changed;
                 forward.add(target, reconstructed);
                 if (forward.bit_changed != old_changed && neighbor_tested < 128) {
@@ -3911,6 +3918,25 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   neighbor_exact += uint64_t(found);
                   if (found) {
                     choice.offer(float3(witness.value[0], witness.value[1], witness.value[2]), 4, true);
+                  }
+                  if (axis_requested && !choice.found && correction_channels_valid &&
+                      axis_corrections.size() < 128 && tangent.x_axis().z == 0.0f &&
+                      tangent.y_axis().z == 0.0f &&
+                      tangent.z_axis() == float3(0.0f, 0.0f, 1.0f) && P.z == 0.0f)
+                  {
+                    using bke::multires_reconstruction_audit::finite_exact;
+                    const int64_t slot = int64_t(g) * area + i;
+                    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+                    const float correction = (target.z - trace.composed.z) / layer.strength;
+                    float3 composed = trace.composed;
+                    composed.z += correction * layer.strength;
+                    if (bke::multires_seam_solver::writable(true, true, hidden, mask) &&
+                        std::isfinite(correction) && correction != 0.0f &&
+                        finite_exact(target, P + math::transform_direction(tangent, composed)))
+                    {
+                      axis_corrections.append({slot, correction});
+                    }
                   }
                   if (trace_float && !choice.found) {
                     ++traced;
@@ -4076,12 +4102,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         MultiresModifierData candidate_mmd = dna::shallow_copy(mmd);
         Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
         int k = 0, active_count = 0;
+        const MultiresSculptLayer *axis_layer = nullptr;
         for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
           stack[k] = entry;
           stack[k].prev = k ? &stack[k - 1] : nullptr;
           stack[k].next = k + 1 < stack.size() ? &stack[k + 1] : nullptr;
           if (&entry == &layer) {
             stack[k].disps = directory.data();
+            axis_layer = &stack[k];
             ++active_count;
           }
           ++k;
@@ -4106,6 +4134,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         std::array<SeamReplay,seam_group_budget*bke::multires_seam_solver::max_writes> seam_replay{};
         size_t seam_replay_count = 0;
         std::unordered_set<uint64_t> seam_replay_impact;
+        Array<float3> axis_baseline;
         const auto measure_candidate = [&](int variant) -> bool {
         auto candidate_view = multires_perf06_full_reference(mesh, candidate_mmd, ccg);
         if (!candidate_view || candidate_view->positions.size() != n) return false;
@@ -5326,9 +5355,87 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
             }
           }
         }
+        if (variant == 0 && finite && !axis_corrections.is_empty()) {
+          axis_baseline = std::move(candidate_view->positions);
+        }
         return true;
         };
         if (!measure_candidate(0)) return false;
+        if (axis_requested) {
+          using bke::multires_reconstruction_audit::finite_exact;
+          std::sort(axis_corrections.begin(), axis_corrections.end(), [](const auto &a, const auto &b) {
+            return a.slot < b.slot;
+          });
+          constexpr uint64_t budget = 64ULL * 1024 * 1024;
+          const uint64_t baseline_bytes = uint64_t(axis_baseline.size()) * sizeof(float3);
+          std::unique_ptr<SubdivCCG> corrected;
+          if (!axis_baseline.is_empty() && baseline_bytes < budget &&
+              bke::multires_reconstruction_audit::rebuild_payload_fits(
+                  uint64_t(n), uint64_t(full_sample_count), sizeof(float3), budget - baseline_bytes))
+          {
+            corrected = multires_perf06_full_reference(
+                mesh, candidate_mmd, ccg, axis_layer, axis_corrections.as_span());
+          }
+          if (corrected) {
+            Metrics before_target, after_target, outside, unchanged, protected_slots;
+            uint64_t exact_selected = 0, boundary = 0;
+            int64_t cursor = 0;
+            for (int64_t slot = 0; slot < n; ++slot) {
+              const int i = int(slot % area);
+              const float3 &target = ccg.positions[slot];
+              const float3 &next = corrected->positions[slot];
+              const bool selected_axis = cursor < axis_corrections.size() &&
+                                         axis_corrections[cursor].slot == slot;
+              before_target.add(target, axis_baseline[slot]);
+              const uint64_t changed_before = after_target.bit_changed;
+              after_target.add(target, next);
+              const bool edge = i % side == 0 || i % side == side - 1 ||
+                                i / side == 0 || i / side == side - 1;
+              boundary += edge && after_target.bit_changed != changed_before;
+              if (selected_axis) {
+                ++cursor;
+                exact_selected += finite_exact(target, next);
+              }
+              else {
+                outside.add(axis_baseline[slot], next);
+              }
+              if (finite_exact(old_positions[slot], target)) {
+                unchanged.add(old_positions[slot], next);
+              }
+              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+              const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                  bool(ccg.grid_hidden[slot / area][i]);
+              if (hidden || mask == 1.0f) {
+                protected_slots.add(old_positions[slot], next);
+              }
+            }
+            const bool valid = after_target.comparable() && !outside.nonfinite &&
+                               !unchanged.nonfinite && !protected_slots.nonfinite &&
+                               cursor == axis_corrections.size();
+            const bool exact = valid && !after_target.bit_changed && !outside.bit_changed &&
+                               !unchanged.bit_changed && !protected_slots.bit_changed;
+            std::printf("[STABLE01_RC2_AXIS_SHADOW] result=%s selected=%llu selected_exact=%llu "
+                        "target_before=%llu target_after=%llu boundary_after=%llu "
+                        "outside_changed=%llu unchanged_changed=%llu protected_changed=%llu "
+                        "master_stores=0 authority=0\n",
+                        !valid ? "INCONCLUSIVE" : exact ? "EXACT" : "MISMATCH",
+                        static_cast<unsigned long long>(axis_corrections.size()),
+                        static_cast<unsigned long long>(exact_selected),
+                        static_cast<unsigned long long>(before_target.bit_changed),
+                        static_cast<unsigned long long>(after_target.bit_changed),
+                        static_cast<unsigned long long>(boundary),
+                        static_cast<unsigned long long>(outside.bit_changed),
+                        static_cast<unsigned long long>(unchanged.bit_changed),
+                        static_cast<unsigned long long>(protected_slots.bit_changed));
+          }
+          else {
+            std::printf("[STABLE01_RC2_AXIS_SHADOW] result=%s selected=%llu "
+                        "master_stores=0 authority=0\n",
+                        axis_corrections.is_empty() ? "SKIP_NO_CANDIDATES" : "INCONCLUSIVE",
+                        static_cast<unsigned long long>(axis_corrections.size()));
+          }
+          axis_baseline = {};
+        }
         /* First evaluator has been destroyed. Reuse exactly the same private
          * pages for the corrected variant; persistent stage is untouched. */
         std::array<unsigned, 5> choices{};
@@ -5984,7 +6091,11 @@ static bool multires_perf06_capture_protection(const SubdivCCG &ccg,
 }
 
 static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
-    const Mesh &mesh, const MultiresModifierData &mmd, const SubdivCCG &ccg)
+    const Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const MultiresSculptLayer *axis_layer,
+    const Span<bke::subdiv::MultiresAxisCorrection> axis_shadow)
 {
   using namespace bke::subdiv;
   const int side = ccg.grid_size;
@@ -6008,7 +6119,9 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
       new_from_mesh(&settings, &mesh), bke::subdiv::free);
   if (!subdiv) return {};
   displacement_attach_from_multires(subdiv.get(), &mesh, &mmd, float4x4::identity());
-  if (!subdiv->displacement_evaluator ||
+  if ((!axis_shadow.is_empty() &&
+       (!axis_layer || !displacement_set_multires_axis_shadow(*subdiv, *axis_layer, axis_shadow))) ||
+      !subdiv->displacement_evaluator ||
       !eval_begin_from_mesh(subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
   {
     return {};

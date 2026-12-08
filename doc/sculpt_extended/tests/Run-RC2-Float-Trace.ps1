@@ -1,6 +1,7 @@
 param(
     [string]$Root = 'C:\BlenderDev',
     [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
+    [switch]$NativeAxisShadow,
     [string]$Campaign = 'C:\BlenderDev\STABLE01_RC2_NATIVE_20261208_132055_017\stable01-rc2-shadow\PERF06_F20_NATIVE_20261208_132056'
 )
 
@@ -30,8 +31,10 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $exe = Join-Path $install 'blender.exe'
 $python = Join-Path $install '5.2\python\bin\python.exe'
 $native = Join-Path $output 'native'
+$replayOptions = @()
+if ($NativeAxisShadow) { $replayOptions += '--native-axis-shadow' }
 & $python (Join-Path $PSScriptRoot 'rc2_float_replay.py') --blender $exe --source $source `
-    --commit $commit --campaign $Campaign --root $native
+    --commit $commit --campaign $Campaign --root $native @replayOptions
 $rc = $LASTEXITCODE
 Write-Host "REPORTS $output"
 if ($rc -ne 0) { throw "Float trace needs review. Exit $rc" }
