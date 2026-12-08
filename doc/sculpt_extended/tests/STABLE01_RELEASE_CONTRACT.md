@@ -647,3 +647,15 @@ cap before copying; allocation refusal leaves the output unchanged.
 Add alias, invalid generation, shape and representation regression tests.
 These are scratch primitives: no native DNA migration, no live multichannel
 recovery authority, and non-overlap alone is not independent proof.
+
+### AUDIT-RC1-C evidence and exercise accounting
+RC1 recovery previously collected solver/frame/receipt logs without a
+separate completeness gate. Require the existing RC0 observations,
+three per-commit solver work/scope/union/combined/solver/frame records,
+bounded group and probe counts, and conservative receipt observations.
+Separate missing/malformed evidence from requested feature not exercised;
+a safe refusal is not proof of optimization exercise. Controls must not
+observe requested-off regional/frame work. Record fixture hashes and
+verify each on disk; report whether the four cells of each fixture type
+are byte-identical. The current recovery suite does not enforce a shared
+fixture or constitute a paired timing benchmark. No production authority.

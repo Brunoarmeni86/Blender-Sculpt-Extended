@@ -23,7 +23,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
         "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
-        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL")
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL", "STABLE01_S02_SOLVER_WORK")
 
 def matrix(suite):
     rows = []
@@ -179,6 +179,58 @@ def rc0_probe_evidence(evidence, repair, repair_requested):
                 corrected_count=len(corrected), anchored_count=len(anchored_preview),
                 iteration_rows=len(iterations), repair_requested=repair_requested,
                 production_authority=False)
+
+def rc1_recovery_evidence(evidence, regional_requested, frame_requested, protected):
+    """Distinguish observation completeness from actual feature exercise."""
+    rows = lambda tag: evidence.get(tag, [])
+    work = rows("STABLE01_S02_SOLVER_WORK")
+    scopes = rows("STABLE01_S02_SEAM_SCOPE")
+    groups = rows("STABLE01_S02_GROUP_TRIAL")
+    union = rows("STABLE01_S02_GROUP_UNION")
+    combined = rows("STABLE01_S02_COMBINED")
+    solver = rows("STABLE01_S02_SEAM_SOLVER")
+    receipts = rows("STABLE01_UNIFY03_RECEIPT")
+    frames = rows("STABLE01_S02_SHARED_FRAMES")
+    regional = rows("STABLE01_S02_REGIONAL_WORK")
+    accepted = rows("STABLE01_S02_SEAM_TRIAL")
+    total = dict(full_probes=0, regional_probes=0, full_trials=0, shared_frames=0)
+    complete = False
+    try:
+        diagnostic = work + scopes + groups + union + combined + solver + receipts + frames + regional + accepted
+        no_stores = work + groups + union + combined + solver + regional + accepted
+        complete = (rc0_probe_evidence(evidence, {}, False)["complete"] and
+                    len(work) == len(scopes) == len(union) == len(combined) == len(solver) == len(frames) == 3 and
+                    3 <= len(groups) <= 9 and 3 <= len(receipts) <= (4 if protected else 3) and
+                    all(x.get("authority") == "0" for x in diagnostic) and
+                    all(x.get("master_stores") == "0" for x in no_stores) and
+                    all(0 <= int(x["retained_groups"]) <= 3 and
+                        int(x["retained_groups"]) <= int(x["retained_writes"]) <= 2*int(x["retained_groups"])
+                        for x in union) and
+                    all(x["receipt_issued"] == "0" and int(x["copy_shadow"]) == 255 and
+                        0 <= int(x["changed"]) <= 255 and 0 <= int(x["unknown"]) <= 255 and
+                        not (int(x["changed"]) & int(x["unknown"])) for x in receipts))
+        for key, bound in (("full_probes",18),("regional_probes",18),("full_trials",19)):
+            values = [int(x[key]) for x in work]
+            total[key] = sum(values)
+            complete = complete and all(0 <= x <= bound for x in values)
+        total["shared_frames"] = sum(int(x["shared"]) for x in frames)
+        complete = complete and all(0 <= int(x["shared"]) and 0 <= int(x["local"]) and
+                                    0 <= int(x["builds"]) <= 128 for x in frames)
+        complete = complete and all(total[k] == sum(int(x[k]) for x in regional)
+                                    for k in ("full_probes","regional_probes"))
+        complete = complete and all(0 <= int(x["improved"]) and 0 <= int(x["rejected"]) and
+                                    x.get("model") in ("ANALYTIC","NUMERIC") for x in accepted)
+        # A control exercising a requested-off feature is a configuration leak.
+        complete = complete and (regional_requested or total["regional_probes"] == 0)
+        complete = complete and (frame_requested or total["shared_frames"] == 0)
+    except (KeyError, ValueError, TypeError):
+        complete = False
+    exercised = ((not regional_requested or total["regional_probes"] > 0) and
+                 (not frame_requested or total["shared_frames"] > 0))
+    return dict(complete=bool(complete), requested_exercised=bool(exercised),
+                regional_requested=regional_requested, frame_requested=frame_requested,
+                counters=total, receipt_rows=len(receipts), group_rows=len(groups),
+                protected=protected, production_authority=False)
 
 def hybrid_state(rows, expected_mode):
     if not rows:
@@ -346,6 +398,9 @@ def self_test():
     observation["PERF06_F22_SHADOW_GRID"].pop()
     assert not f22_observation(observation, protection, True)["complete"]
     assert not rc0_probe_evidence({}, {}, True)["complete"]
+    assert not rc1_recovery_evidence({},True,True,False)["complete"]
+    assert not rc1_recovery_evidence({},True,True,False)["requested_exercised"]
+    assert rc1_recovery_evidence({},False,False,False)["requested_exercised"]
     probe = matrix("stable01-rc0-probe")
     assert len(probe) == 3 and sum("--stable-protected-repair" in o for _,o in probe) == 1
     recovery = matrix("stable01-rc1-recovery")
@@ -493,6 +548,16 @@ def main():
                 row["seam_group_union_metrics"] = evidence["STABLE01_S02_GROUP_UNION_METRICS"]
                 row["publication_receipt_shadow"] = evidence["STABLE01_UNIFY03_RECEIPT"]
                 row["adaptive_model"] = evidence["STABLE01_S02_ADAPTIVE_MODEL"]
+                row["solver_work"] = evidence["STABLE01_S02_SOLVER_WORK"]
+                if args.suite == "stable01-rc1-recovery":
+                    row["rc1_recovery"] = rc1_recovery_evidence(
+                        evidence, "--retained-assets-perf06" in options,
+                        "--shared-frame-cache-perf06" in options,
+                        "--protected-fixture-perf06" in options)
+                    row["fixture_sha256"] = identity.get("fixture_sha256")
+                    row["fixture_hash_verified"] = (
+                        bool(row["fixture_sha256"]) and (run/"factory_layer.blend").is_file() and
+                        digest(run/"factory_layer.blend") == row["fixture_sha256"])
                 row["residuals"]=residual_summary(reconstruction.get("comparisons",{}))
                 row["persistence"]={k:v.get("result") for k,v in reconstruction.get("persistence",{}).items()}
                 row["refresh"]={}
@@ -589,6 +654,10 @@ def main():
                 row["status"]="F22_OBSERVATION_INCOMPLETE"
             if row.get("rc0_probe", {}).get("complete") is False:
                 row["status"]="RC0_PROBE_INCOMPLETE"
+            if row.get("rc1_recovery", {}).get("complete") is False:
+                row["status"]="RC1_RECOVERY_INCOMPLETE"
+            elif row.get("rc1_recovery", {}).get("requested_exercised") is False:
+                row["status"]="RC1_FEATURE_NOT_EXERCISED"
         else:
             row["status"] = "INCOMPLETE"
         report["cells"].append(row)
@@ -599,6 +668,19 @@ def main():
             report["aborted"]="binary or source changed"
             write(out/"campaign.json",report)
             return 2
+    if args.suite == "stable01-rc1-recovery":
+        report["fixture_pairing"] = {}
+        for prefix in ("ordinary_", "protected_"):
+            cells = [c for c in report["cells"] if c["cell"].startswith(prefix)]
+            hashes = {c.get("fixture_sha256") for c in cells}
+            matched = (len(cells) == 4 and len(hashes) == 1 and
+                       all(c.get("fixture_hash_verified") for c in cells))
+            report["fixture_pairing"][prefix.rstrip("_")] = dict(
+                byte_identical=bool(matched), hashes=sorted(h for h in hashes if h),
+                cells=len(cells), production_authority=False)
+        # RC1 diagnostics do not imply a paired timing benchmark.
+        report["paired_timing_authorized"] = False
+        write(out/"campaign.json",report)
     print("F20 REPORT:",out,flush=True)
     return 0 if all(c["status"]=="COMPLETE_REVIEW_REQUIRED" for c in report["cells"]) else 2
 
