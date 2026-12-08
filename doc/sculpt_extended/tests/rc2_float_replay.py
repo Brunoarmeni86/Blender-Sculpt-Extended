@@ -426,7 +426,11 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "negative_changed", "low_keys", "low_solved", "low_mismatch",
                       "private_exchange", "stale_refused", "master_unobserved",
                       "master_observed", "master_exhausted", "tangent_low_writers",
-                      "tangent_low_mismatch", "tangent_low_outside", "tangent_low_protected")}
+                      "tangent_low_mismatch", "tangent_low_outside", "tangent_low_protected",
+                      "tangent_controls_states", "tangent_controls_changed",
+                      "tangent_controls_outside", "tangent_controls_protected",
+                      "tangent_controls_inactive", "tangent_controls_nonfinite",
+                      "tangent_controls_restore", "tangent_closure", "tangent_overlap_changed")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -478,6 +482,29 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                         any(counts[k] for k in ("tangent_low_mismatch", "tangent_low_outside",
                                                 "tangent_low_protected")))):
                 raise ValueError("Invalid tangent low witness")
+            controls = row["tangent_controls_result"]
+            failures = sum(counts[k] for k in ("tangent_controls_outside",
+                "tangent_controls_protected", "tangent_controls_inactive",
+                "tangent_controls_nonfinite", "tangent_controls_restore"))
+            states = counts["tangent_controls_states"]
+            if (controls not in {"NOT_ADMITTED", "HISTORICAL_ONLY", "REFUSED_SCOPE",
+                                 "REFUSED_DEPENDENCY", "REBUILD_FAILED", "NO_OVERLAP_LAYER",
+                                 "NO_OVERLAP_EFFECT", "MISMATCH", "MATCH_PRIVATE"}
+                    or not 0 <= states <= 8
+                    or any(counts[k] > counts["tangent_controls_changed"] for k in
+                           ("tangent_controls_outside", "tangent_controls_protected",
+                            "tangent_controls_inactive"))
+                    or (controls == "NOT_ADMITTED") != (tangent_status != "MATCH_PRIVATE")
+                    or (controls == "HISTORICAL_ONLY") !=
+                        (tangent_status == "MATCH_PRIVATE" and row["lane"] == "HISTORICAL")
+                    or (controls in {"NOT_ADMITTED", "HISTORICAL_ONLY"} and
+                        (states or failures or counts["tangent_closure"]
+                         or counts["tangent_controls_changed"] or counts["tangent_overlap_changed"]))
+                    or (controls == "MATCH_PRIVATE" and
+                        (states != 8 or failures or not counts["tangent_closure"]
+                         or not counts["tangent_overlap_changed"]))
+                    or (controls == "MISMATCH" and (states != 8 or not failures))):
+                raise ValueError("Invalid tangent-low controls witness")
     return groups
 
 

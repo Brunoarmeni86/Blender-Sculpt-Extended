@@ -5806,6 +5806,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t tangent_low_writers = 0, tangent_low_mismatch = 0;
                 uint64_t tangent_low_outside = 0, tangent_low_protected = 0;
                 const char *tangent_low_result = "NOT_RUN";
+                const char *tangent_controls_result = "NOT_RUN";
+                uint64_t tangent_controls_states = 0, tangent_controls_changed = 0;
+                uint64_t tangent_controls_outside = 0, tangent_controls_protected = 0;
+                uint64_t tangent_controls_inactive = 0, tangent_controls_restore = 0;
+                uint64_t tangent_controls_nonfinite = 0, tangent_closure = 0;
+                uint64_t tangent_overlap_changed = 0;
                 const char *low_result = "NOT_RUN";
                 uint64_t private_exchange = 0, stale_refused = 0;
                 const char *status = "REFUSED_SCOPE";
@@ -6348,9 +6354,228 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           tangent_low_protected += (hidden || mask == 1.0f) &&
                                                   !finite_exact(old_positions[slot], next);
                         }
-                        return tangent_low_mismatch || tangent_low_protected ? "MISMATCH" : "MATCH_PRIVATE";
+                        if (tangent_low_mismatch || tangent_low_protected) return "MISMATCH";
+                        alternative.reset();
+                        /* Q07C/D: an accepted original-state tangent-low candidate
+                         * is necessary but not sufficient for layer semantics.
+                         * Probe only CURRENT here; historical still exercises
+                         * the independent original-state reconstruction above.
+                         * All descriptors and pages mutated below are private.
+                         * No raw target override or re-solving at new weights. */
+                        if (historical) {
+                          tangent_controls_result = "HISTORICAL_ONLY";
+                          return "MATCH_PRIVATE";
+                        }
+                        const auto controls = [&]() -> const char * {
+                          const float original_strength = replay_layer->strength;
+                          const int original_flag = replay_layer->flag;
+                          const auto restore_order = [&]() {
+                            for (int j = 0; j < replay_stack.size(); ++j) {
+                              replay_stack[j].prev = j ? &replay_stack[j - 1] : nullptr;
+                              replay_stack[j].next = j + 1 < replay_stack.size() ?
+                                                         &replay_stack[j + 1] : nullptr;
+                            }
+                            replay_mmd.sculpt_layers.first = &replay_stack.first();
+                            replay_mmd.sculpt_layers.last = &replay_stack.last();
+                          };
+                          BLI_SCOPED_DEFER([&]() {
+                            replay_layer->strength = original_strength;
+                            replay_layer->flag = original_flag;
+                            restore_order();
+                          });
+                          /* Independently census ALL raw readers, then use
+                           * global six-stage forward propagation. A raw seed
+                           * is not a final output footprint. */
+                          std::unordered_set<Slot> closure;
+                          auto census = multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
+                          if (!census || !census->subdiv) return "REBUILD_FAILED";
+                          const Span<int> offsets = bke::subdiv::face_ptex_offset_get(census->subdiv);
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            int ptex;
+                            float u, v;
+                            std::array<uint64_t, 4> reads{};
+                            int count = 0;
+                            if (!multires_perf06_raw_coordinates(
+                                    ccg, mesh.faces(), offsets, Slot(slot), ptex, u, v) ||
+                                !bke::subdiv::displacement_raw_read_slots_rc2(
+                                    *census->subdiv, replay_directory.data(), ptex, u, v,
+                                    reads, count)) return "REFUSED_DEPENDENCY";
+                            for (int j = 0; j < count; ++j) {
+                              const auto found = std::lower_bound(low.begin(), low.end(), reads[j],
+                                  [](const Low &a, uint64_t key) { return a.slot < key; });
+                              if (found != low.end() && found->slot == reads[j]) closure.insert(Slot(slot));
+                            }
+                          }
+                          census.reset();
+                          if (closure.empty() || !Plan::forward_closure_global(
+                                  uint64_t(n), closure,
+                                  [&](int stage, const auto &add) {
+                                    return multires_perf06_enumerate_seam_stage(
+                                        ccg, mesh.faces(), stage, add);
+                                  })) return "REFUSED_DEPENDENCY";
+                          tangent_closure = closure.size();
+                          /* All comparisons are against the high path at the
+                           * SAME altered state, not the original sculpt target.
+                           * Inactive layers suppress both axis and low terms.
+                           * This tests policy as well as native active weighting,
+                           * not an ability to reuse a fixed-state raw override. */
+                          const auto compare_state = [&](bool effective) {
+                            if (bke::multires_layers::is_effective(*replay_layer) != effective)
+                              return false;
+                            const Span<bke::subdiv::MultiresAxisCorrection> axis =
+                                effective ? replay_axis.as_span() :
+                                            Span<bke::subdiv::MultiresAxisCorrection>();
+                            const Span<Low> terms = effective ? Span<Low>(low.data(), low.size()) :
+                                                              Span<Low>();
+                            auto high = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, axis);
+                            if (!high || high->positions.size() != n) return false;
+                            Array<float3> high_positions = std::move(high->positions);
+                            high.reset();
+                            auto compensated = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, axis, {}, terms);
+                            if (!compensated || compensated->positions.size() != n) return false;
+                            for (int64_t slot = 0; slot < n; ++slot) {
+                              const auto &a = high_positions[slot], &b = compensated->positions[slot];
+                              if (!finite_exact(a, a) || !finite_exact(b, b)) {
+                                ++tangent_controls_nonfinite;
+                                continue;
+                              }
+                              if (finite_exact(a, b)) continue;
+                              ++tangent_controls_changed;
+                              tangent_controls_inactive += !effective;
+                              tangent_controls_outside += !closure.count(Slot(slot));
+                              const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                              const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                                   bool(ccg.grid_hidden[slot / area][slot % area]);
+                              tangent_controls_protected += hidden || mask == 1.0f;
+                            }
+                            ++tangent_controls_states;
+                            return true;
+                          };
+                          const std::array<float, 5> weights{
+                              0.0f, 5.0e-7f, original_strength,
+                              -std::abs(original_strength), original_strength * 0.5f};
+                          for (size_t j = 0; j < weights.size(); ++j) {
+                            replay_layer->strength = weights[j];
+                            replay_layer->flag = j == 2 ? original_flag & ~MULTIRES_SCULPT_LAYER_VISIBLE :
+                                                          original_flag;
+                            if (!compare_state(j >= 3)) return "REBUILD_FAILED";
+                          }
+                          replay_layer->strength = original_strength;
+                          replay_layer->flag = original_flag;
+                          /* Select an effective non-active layer with actual
+                           * materialized data at one low writer. No invented
+                           * overlap or newly materialized persistent storage. */
+                          MultiresSculptLayer *other = nullptr;
+                          Slot overlap_slot = 0;
+                          for (auto &entry : replay_stack) {
+                            if (&entry == replay_layer || !bke::multires_layers::is_effective(entry) ||
+                                !entry.disps || entry.level != mmd.totlvl ||
+                                entry.grids_num != layer.grids_num) continue;
+                            for (const auto &term : low) {
+                              const auto &grid = entry.disps[term.slot / area];
+                              if (grid.disps && grid.level == mmd.totlvl && grid.totdisp == area &&
+                                  finite_exact(float3(grid.disps[term.slot % area]),
+                                               float3(grid.disps[term.slot % area]))) {
+                                other = &entry;
+                                overlap_slot = term.slot;
+                                break;
+                              }
+                            }
+                            if (other) break;
+                          }
+                          if (!other) return "NO_OVERLAP_LAYER";
+                          {
+                            const float other_strength = other->strength;
+                            BLI_SCOPED_DEFER([&]() { other->strength = other_strength; });
+                            other->strength = 0.0f;
+                            if (!compare_state(true)) return "REBUILD_FAILED";
+                          }
+                          /* Reorder the private stack without moving any
+                           * descriptors or changing the active pointer. */
+                          for (int j = 0; j < replay_stack.size(); ++j) {
+                            replay_stack[j].prev = j + 1 < replay_stack.size() ?
+                                                       &replay_stack[j + 1] : nullptr;
+                            replay_stack[j].next = j ? &replay_stack[j - 1] : nullptr;
+                          }
+                          replay_mmd.sculpt_layers.first = &replay_stack.last();
+                          replay_mmd.sculpt_layers.last = &replay_stack.first();
+                          /* Active ordinal is part of the private recipe. */
+                          const int original_active = replay_mmd.sculpt_layer_active;
+                          {
+                            BLI_SCOPED_DEFER([&]() {
+                              replay_mmd.sculpt_layer_active = original_active;
+                              restore_order();
+                            });
+                            replay_mmd.sculpt_layer_active =
+                                int(replay_stack.size()) - 1 - int(replay_layer - replay_stack.data());
+                            if (!compare_state(true)) return "REBUILD_FAILED";
+                          }
+                          /* Overlap: one independent private page in another
+                           * layer, at an existing low writer. Prove actual
+                           * exercise by measuring the high path before/after.
+                           * Never write to the original layer directory. */
+                          {
+                            const int g = int(overlap_slot / area), i = int(overlap_slot % area);
+                            if (grid_bytes > 16ULL * 1024 * 1024) return "REFUSED_SCOPE";
+                            auto before_overlap = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
+                            if (!before_overlap || before_overlap->positions.size() != n)
+                              return "REBUILD_FAILED";
+                            Array<float3> before_positions = std::move(before_overlap->positions);
+                            before_overlap.reset();
+                            Array<MDisps> other_directory(other->grids_num);
+                            std::copy(other->disps, other->disps + other->grids_num, other_directory.begin());
+                            Grid *page = MEM_new_array_zeroed<Grid>(area, "Q07 private overlap");
+                            if (!page) return "REBUILD_FAILED";
+                            MDisps *previous = other->disps;
+                            BLI_SCOPED_DEFER([&]() {
+                              other->disps = previous;
+                              MEM_SAFE_DELETE(page);
+                            });
+                            std::memcpy(page, previous[g].disps, grid_bytes);
+                            const float old = page[i][2];
+                            const float next = old + 1.0e-4f;
+                            if (!std::isfinite(next) || next == old) return "NO_OVERLAP_EFFECT";
+                            page[i][2] = next;
+                            other_directory[g].disps = page;
+                            other->disps = other_directory.data();
+                            auto changed = multires_perf06_full_reference(
+                                mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span());
+                            if (!changed || changed->positions.size() != n) return "REBUILD_FAILED";
+                            for (Slot slot : closure) {
+                              if (!finite_exact(before_positions[int64_t(slot)],
+                                                changed->positions[int64_t(slot)]))
+                                ++tangent_overlap_changed;
+                            }
+                            changed.reset();
+                            before_positions = {};
+                            if (!tangent_overlap_changed) return "NO_OVERLAP_EFFECT";
+                            if (!compare_state(true)) return "REBUILD_FAILED";
+                          }
+                          auto restored = multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, replay_layer, replay_axis.as_span(), {},
+                              Span<Low>(low.data(), low.size()));
+                          if (!restored || restored->positions.size() != n) return "REBUILD_FAILED";
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            const float3 &expected = raw_allowed.count(Slot(slot)) ?
+                                ccg.positions[slot] : union_view->positions[slot];
+                            tangent_controls_restore += !finite_exact(expected, restored->positions[slot]);
+                          }
+                          return tangent_controls_outside || tangent_controls_protected ||
+                                         tangent_controls_inactive || tangent_controls_nonfinite ||
+                                         tangent_controls_restore ?
+                                     "MISMATCH" : "MATCH_PRIVATE";
+                        };
+                        tangent_controls_result = controls();
+                        return "MATCH_PRIVATE";
                       };
                       tangent_low_result = solve();
+                    }
+                    if (std::strcmp(tangent_low_result, "MATCH_PRIVATE") != 0) {
+                      tangent_controls_result = "NOT_ADMITTED";
                     }
                     detail = "weight_semantics";
                     if (!historical) {
@@ -6511,6 +6736,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "low_solved=%llu low_mismatch=%llu private_exchange=%llu stale_refused=%llu "
                             "tangent_low_result=%s tangent_low_writers=%llu tangent_low_mismatch=%llu "
                             "tangent_low_outside=%llu tangent_low_protected=%llu "
+                            "tangent_controls_result=%s tangent_controls_states=%llu "
+                            "tangent_controls_changed=%llu tangent_controls_outside=%llu "
+                            "tangent_controls_protected=%llu tangent_controls_inactive=%llu "
+                            "tangent_controls_nonfinite=%llu tangent_controls_restore=%llu "
+                            "tangent_closure=%llu tangent_overlap_changed=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -6537,7 +6767,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(tangent_low_writers),
                             static_cast<unsigned long long>(tangent_low_mismatch),
                             static_cast<unsigned long long>(tangent_low_outside),
-                            static_cast<unsigned long long>(tangent_low_protected));
+                            static_cast<unsigned long long>(tangent_low_protected), tangent_controls_result,
+                            static_cast<unsigned long long>(tangent_controls_states),
+                            static_cast<unsigned long long>(tangent_controls_changed),
+                            static_cast<unsigned long long>(tangent_controls_outside),
+                            static_cast<unsigned long long>(tangent_controls_protected),
+                            static_cast<unsigned long long>(tangent_controls_inactive),
+                            static_cast<unsigned long long>(tangent_controls_nonfinite),
+                            static_cast<unsigned long long>(tangent_controls_restore),
+                            static_cast<unsigned long long>(tangent_closure),
+                            static_cast<unsigned long long>(tangent_overlap_changed));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
