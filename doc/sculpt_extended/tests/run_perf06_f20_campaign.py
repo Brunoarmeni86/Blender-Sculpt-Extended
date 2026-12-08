@@ -23,7 +23,7 @@ TAGS = ("PERF06_F18_TANGENT", "PERF06_F18_HISTORY", "PERF06_F18_NORMAL_BAND",
         "PERF06_F22_GLOBAL_PROTECTION", "PERF06_F22_GLOBAL_PROTECTION_SAMPLE",
         "PERF06_F22_SHADOW_NORMALS", "PERF06_F22_SHADOW_GRID",
         "STABLE01_S02_PREPUBLICATION", "STABLE01_S02_CORRECTED", "STABLE01_S02_CORRECTIONS", "STABLE01_S03_REPAIR",
-        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL", "STABLE01_S02_SOLVER_WORK", "STABLE01_S02_REGIONAL_TRIAL", "STABLE01_S02_ANALYTIC_FIRST", "STABLE01_S02_COMPONENT_CENSUS", "STABLE01_RC2A_COUPLED", "STABLE01_RC2B_ACCEPTANCE_SHADOW")
+        "STABLE01_S02_ANCHORED", "STABLE01_S02_ANCHORED_COUNTS", "STABLE01_S02_ITERATION", "STABLE01_S02_SELECTIVE", "STABLE01_S02_SEAM_SCOPE", "STABLE01_S02_SEAM_TRIAL", "STABLE01_S02_SEAM_SOLVER", "STABLE01_S02_SEAM_CONSTRAINT", "STABLE01_S02_COMBINED", "STABLE01_S02_COMBINED_METRICS", "STABLE01_S02_REGIONAL_BASELINE", "STABLE01_S02_REGIONAL_WORK", "STABLE01_S02_WRITER_CLOSURE", "STABLE01_S02_REGIONAL_PERTURBATION", "STABLE01_S02_SHARED_FRAMES", "STABLE01_S02_GROUP_TRIAL", "STABLE01_S02_ANALYTIC_RESPONSE", "STABLE01_S02_GROUP_UNION", "STABLE01_S02_GROUP_UNION_METRICS", "STABLE01_UNIFY03_RECEIPT", "STABLE01_S02_ADAPTIVE_MODEL", "STABLE01_S02_SOLVER_WORK", "STABLE01_S02_REGIONAL_TRIAL", "STABLE01_S02_ANALYTIC_FIRST", "STABLE01_S02_COMPONENT_CENSUS", "STABLE01_RC2A_COUPLED", "STABLE01_RC2B_ACCEPTANCE_SHADOW", "STABLE01_RC2C_RAW_COVERAGE", "STABLE01_RC2C_SCOPE", "STABLE01_RC2C_SPARSE")
 
 def matrix(suite):
     rows = []
@@ -115,7 +115,8 @@ def matrix(suite):
             rows += [(name+"_full_direct",common),
                      (name+"_analytic_direct",regional),
                      (name+"_certificate_direct",regional+("--rc2-certificate-shadow",)),
-                     (name+"_coupled_direct",regional+("--rc2-certificate-shadow","--rc2-coupled"))]
+                     (name+"_coupled_direct",regional+("--rc2-certificate-shadow","--rc2-coupled")),
+                     (name+"_sparse_direct",regional+("--rc2-certificate-shadow","--rc2-coupled","--rc2-sparse"))]
             if name.startswith("protected_"):
                 rows.append((name+"_s03_repair",common+("--stable-protected-repair",)))
     if suite == "stable01-rc1b-audit":
@@ -506,6 +507,50 @@ def rc2_ordered_acceptance(log, requested):
                 production_authority=False)
 
 
+def rc2c_evidence(evidence, certificate, sparse):
+    raw = evidence.get("STABLE01_RC2C_RAW_COVERAGE", [])
+    scope = evidence.get("STABLE01_RC2C_SCOPE", [])
+    factors = evidence.get("STABLE01_RC2C_SPARSE", [])
+    witness = evidence.get("STABLE01_RC2B_ACCEPTANCE_SHADOW", [])
+    complete = False
+    try:
+        complete = (certificate or not (raw or scope)) and (sparse or not factors)
+        complete = complete and len(raw)==len(scope)==len(witness) and len(factors)<=27
+        complete = complete and all(x.get("authority")==x.get("master_stores")=="0" for x in raw+scope+factors)
+        complete = complete and all(
+            x.get("result") in ("COVERED","REFUSED","MISMATCH") and
+            0<=int(x["escapes"])<=int(x["hits"])<=int(x["scanned"])<=int(x["extent"])<=262144 and
+            (x.get("result")!="COVERED" or
+             (int(x["scanned"])==int(x["extent"]) and int(x["hits"])>0 and int(x["escapes"])==0))
+            for x in raw)
+        complete = complete and all(
+            x.get("result") in ("LOCAL_MATCH","REFUSED") and x.get("revisions_exhausted") in ("0","1") and
+            1<=int(x["writes"])<=4 and
+            (x.get("result")!="LOCAL_MATCH" or x.get("revisions_exhausted")=="0")
+            for x in scope)
+        complete = complete and all(
+            x.get("result") in ("PROPOSED","FALLBACK") and x.get("reused") in ("0","1") and
+            1<=int(x["rows"])<=384 and int(x["columns"]) in (3,6,9,12) and
+            0<=int(x["nonzeros"])<=int(x["rows"])*int(x["columns"]) and
+            (x.get("result")!="PROPOSED" or int(x["nonzeros"])>0)
+            for x in factors)
+    except (KeyError,ValueError,TypeError):
+        complete=False
+    covered=sum(x.get("result")=="COVERED" for x in raw)
+    local_matches=sum(x.get("result")=="LOCAL_MATCH" for x in scope)
+    proposals=sum(x.get("result")=="PROPOSED" for x in factors)
+    return dict(complete=bool(complete),
+                requested_exercised=bool((not certificate or (covered>0 and local_matches>0)) and
+                                        (not sparse or proposals>0)),
+                raw_rows=len(raw), raw_covered=covered,
+                raw_mismatches=sum(x.get("result")=="MISMATCH" for x in raw),
+                local_scope_matches=local_matches, sparse_proposals=proposals,
+                sparse_factor_reuses=sum(x.get("reused")=="1" and x.get("result")=="PROPOSED" for x in factors),
+                all_local_witnesses=bool(certificate and witness and complete and
+                                         covered==local_matches==len(witness)),
+                production_authority=False)
+
+
 def rc1b_pairwise_review(cells, rc2=False):
     """Same fixture diagnostic comparisons, no timing or release authority."""
     by_name = {row["cell"]:row for row in cells}
@@ -516,7 +561,7 @@ def rc1b_pairwise_review(cells, rc2=False):
         base = family+"_f22_c02on_11"
         pairs = []
         if rc2:
-            for old,new in (("full","analytic"),("analytic","certificate"),("certificate","coupled")):
+            for old,new in (("full","analytic"),("analytic","certificate"),("certificate","coupled"),("coupled","sparse")):
                 pairs.append((base+"_"+old+"_direct",base+"_"+new+"_direct"))
         else:
             for frame in ("direct","frame"):
@@ -536,7 +581,10 @@ def rc1b_pairwise_review(cells, rc2=False):
             if rc2:
                 matched = matched and all(x.get("rc2_shadow",{}).get("complete") and
                                           x.get("rc2_shadow",{}).get("requested_exercised") and
-                                          not x.get("rc2_shadow",{}).get("mismatched_witnesses")
+                                          not x.get("rc2_shadow",{}).get("mismatched_witnesses") and
+                                          x.get("rc2c",{}).get("complete") and
+                                          x.get("rc2c",{}).get("requested_exercised") and
+                                          not x.get("rc2c",{}).get("raw_mismatches")
                                           for x in (a,b))
             row = dict(reference=old,candidate=new,comparable=matched,
                        production_authority=False,timing_authority=False)
@@ -749,9 +797,22 @@ def self_test():
     audit = matrix("stable01-rc1b-audit")
     assert len(audit) == len({n for n,_ in audit}) == 19
     rc2 = matrix("stable01-rc2-shadow")
-    assert len(rc2) == len({n for n,_ in rc2}) == 9
-    assert len(rc1b_pairwise_review([dict(cell=n) for n,_ in rc2], rc2=True)) == 7
-    assert sum("--rc2-coupled" in o for _,o in rc2) == 2
+    assert len(rc2) == len({n for n,_ in rc2}) == 11
+    assert len(rc1b_pairwise_review([dict(cell=n) for n,_ in rc2], rc2=True)) == 9
+    assert sum("--rc2-coupled" in o for _,o in rc2) == 4
+    assert sum("--rc2-sparse" in o for _,o in rc2) == 2
+    assert rc2c_evidence({},False,False)["complete"]
+    assert not rc2c_evidence({},True,True)["requested_exercised"]
+    raw_good = dict(result="COVERED",scanned="10",extent="10",hits="2",escapes="0",authority="0",master_stores="0")
+    scope_good = dict(result="LOCAL_MATCH",revisions_exhausted="0",writes="4",authority="0",master_stores="0")
+    factor_good = dict(result="PROPOSED",rows="12",columns="12",nonzeros="12",reused="0",authority="0",master_stores="0")
+    cproof = {"STABLE01_RC2C_RAW_COVERAGE":[raw_good],"STABLE01_RC2C_SCOPE":[scope_good],
+              "STABLE01_RC2C_SPARSE":[factor_good],"STABLE01_RC2B_ACCEPTANCE_SHADOW":[{}]}
+    assert rc2c_evidence(cproof,True,True)["all_local_witnesses"]
+    assert rc2c_evidence(cproof,True,True)["sparse_factor_reuses"] == 0
+    assert not rc2c_evidence(cproof,False,False)["complete"]
+    cproof["STABLE01_RC2C_RAW_COVERAGE"]=[dict(raw_good,escapes="1")]
+    assert not rc2c_evidence(cproof,True,True)["complete"]
     assert not rc2_shadow_evidence({},True,True)["requested_exercised"]
     assert rc2_shadow_evidence({},False,False)["complete"]
     good = {"result":"EXACT","closure_exact":"1","slots":"12","inside_mismatch":"0",
@@ -1014,7 +1075,9 @@ def main():
                         actual_flags.get("BLENDER_MULTIRES_LAYER_COMPONENT_CENSUS_STABLE01") == str(int(census_requested)) and
                         (not isolated or actual_flags.get("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02") == region) and
                         actual_flags.get("BLENDER_MULTIRES_LAYER_COUPLED_RC2A") == str(int("--rc2-coupled" in options)) and
-                        actual_flags.get("BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW") == str(int("--rc2-certificate-shadow" in options)))
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_RC2_CERTIFICATE_SHADOW") == str(int("--rc2-certificate-shadow" in options)) and
+                        actual_flags.get("BLENDER_MULTIRES_LAYER_SPARSE_RC2C") == str(int("--rc2-sparse" in options)))
+                    row["rc2c"] = rc2c_evidence(evidence,"--rc2-certificate-shadow" in options,"--rc2-sparse" in options)
                     row["rc2_shadow"] = rc2_shadow_evidence(evidence, "--rc2-coupled" in options,
                                                             "--rc2-certificate-shadow" in options)
                     row["rc2_ordered_acceptance"] = rc2_ordered_acceptance(staged_log,"--rc2-certificate-shadow" in options)
@@ -1144,6 +1207,11 @@ def main():
                     row["status"]="RC2_SHADOW_INCOMPLETE_OR_MISMATCH"
                 elif not shadow.get("requested_exercised"):
                     row["status"]="RC2_FEATURE_NOT_EXERCISED"
+                cproof = row.get("rc2c",{})
+                if not cproof.get("complete") or cproof.get("raw_mismatches",0):
+                    row["status"]="RC2C_EVIDENCE_INCOMPLETE_OR_MISMATCH"
+                elif not cproof.get("requested_exercised"):
+                    row["status"]="RC2C_FEATURE_NOT_EXERCISED"
                 if args.suite == "stable01-rc2-shadow" and (set(row.get("rc2_reconstruction",{})) != {"GLOBAL","STAGED","REJECT"} or any(not v.get("reconstruction_signature") for v in row["rc2_reconstruction"].values())):
                     row["status"]="RC2_RECONSTRUCTION_EVIDENCE_INCOMPLETE"
             if args.suite == "stable01-xperf-audit":
