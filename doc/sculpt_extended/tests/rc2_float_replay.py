@@ -67,7 +67,7 @@ def assess(sample, layers, radius):
     return {"result": "NO_CANDIDATE_WITHIN_RADIUS", "radius": radius}
 
 
-def audit_log(path, radius):
+def audit_log(path, radius, *, assess_sample=assess):
     groups, rows = [], []
     sample, layers = None, []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -89,7 +89,7 @@ def audit_log(path, radius):
             if sample is None or any(sample[k] != fields[k] for k in ("grid", "offset")):
                 raise ValueError("Sample footer does not match header")
             rows.append(dict(grid=int(fields["grid"]), offset=int(fields["offset"]),
-                             **assess(sample, layers, radius)))
+                             **assess_sample(sample, layers, radius)))
             sample = None
         elif tag.endswith("_SUMMARY"):
             if sample is not None or len(rows) != int(fields["traced"]):

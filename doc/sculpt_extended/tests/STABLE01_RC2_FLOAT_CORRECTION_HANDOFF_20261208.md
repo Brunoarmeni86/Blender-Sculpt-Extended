@@ -1,0 +1,34 @@
+# STABLE01 RC2 native float proof and correction handoff
+
+The diagnostic build at `edb789b26a8ca3299332d431e5e25d6fee61867a` completed both Full Direct fixture runs with exit 0. The native trace contains 77 strict-interior samples across three commits, with zero untested entries or bit mismatches in the forward replay. The maximum Z difference in these records was `9.313225746154785e-10`. The [first-divergence review](STABLE01_RC2_FIRST_DIVERGENCE_20261208.md) records 45 ordinary and 36 protected reopen differences overall, including sites outside this proof. The previous [launcher handoff](STABLE01_RC2_FLOAT_TRACE_HANDOFF_20261208.md) describes the build and fixture pinning.
+
+## Reproduce the offline proof
+
+Extract `RC2_FLOAT_20261208_162327_842.rar`. It contains the native report and both stdout traces. Archive SHA256 is `544a9150d1c0c353ed9e49d3d7e97793d16f74eff3d5521088bf228211890807`. Blender binary SHA256 is `3570a4934e7941f4a9b0718146cccd9508d8dfe5d8a50a55d5f64e99103c1b36`.
+
+Run from the audit checkout with Python and NumPy. The diagnostic install's bundled Python also works.
+
+```powershell
+python .\doc\sculpt_extended\tests\rc2_float_axis_proof.py C:\BlenderDev\RC2_FLOAT_20261208_162327_842\native
+```
+
+The script verifies the native intermediate bits and matches trace coverage against the original report. For each sample the basis maps tangent Z directly to object Z, the limit Z is zero and target X/Y already match. With the base, other layers, weights and basis fixed, rounded Z composition is monotone in the active payload. Binary search brackets the target with adjacent finite float32 inputs across the full domain. Their outputs straddle the target in all 77 cases. For example, ordinary grid 576 offset 47 at commit 3 maps payloads `3b520821` and `3b520822` to Z bits `3b54a660` and `3b54a662`, skipping target `3b54a661`.
+
+| Fixture | Commit | Traced | Current Z reachable | Wide step Z reachable | Wide stack Z reachable | Corrected XYZ exact |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 1 | 18 | 0 | 11 | 11 | 18 |
+| Ordinary | 2 | 21 | 0 | 16 | 15 | 21 |
+| Ordinary | 3 | 11 | 0 | 5 | 8 | 11 |
+| Protected | 1 | 9 | 0 | 3 | 6 | 9 |
+| Protected | 2 | 12 | 0 | 7 | 9 | 12 |
+| Protected | 3 | 6 | 0 | 5 | 4 | 6 |
+
+Wide step uses float64 multiplication and addition with float32 rounding after each layer. Wide stack rounds at the end of the stack. Both experiments retain float32 payloads. The correction adds a separate float32 term in tangent space after composing the stack and before transforming the displacement. In these fixtures its Z is `float32((target_z - composed_z) / active_strength)`, and reconstruction adds `float32(correction_z * active_strength)` to the composed Z. The corrected column checks all three reconstructed coordinates bitwise. Both fixtures exercised strength 0.75. The existing radius-eight replay still returns the same results on both traces. This is offline evidence for these axis-aligned records. The engine path, general frames, seams and the full edited surface still require validation.
+
+## Resume in native Blender
+
+1. Reuse the pre-publication detached witness and keep the correction in private scratch at first. Associate it with the edited layer and the validated grid, sample and layout. Evaluate it at the displacement composition boundary in `source/blender/blenkernel/intern/subdiv_displacement_multires.cc`. The F22 forward trace in `source/blender/blenkernel/intern/multires.cc` provides the existing inputs and target.
+2. Run the same ordinary and protected Full Direct fixtures. Compare the edited surface against the full independent reconstruction immediately before publication and after the level round-trip. Include all interior and boundary samples, check protected channels and unchanged samples, and exercise an off-weight case. Keep the existing bitwise gates. The canonical oracle is a comparison path and its agreement with its own inputs alone does not establish parity to the edited surface.
+3. After the whole-surface witness passes, test reopen, Undo/Redo, strength changes and Preserve Other Layers. Decide whether the correction can be regenerated from persisted state or must be stored with the layer. The offline result does not specify persistence semantics or a Blender file format change.
+
+No native correction implementation is included in this checkpoint. The managed session could replay the captured logs with bundled Python, but launching Blender returned Windows `0xC0000022`. The diagnostic build and successful fixture runs came from the workstation.
