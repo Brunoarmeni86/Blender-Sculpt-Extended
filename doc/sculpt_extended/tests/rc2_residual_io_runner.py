@@ -324,6 +324,16 @@ def validate_pending_evidence(lines, stderr, case, uid):
     byte_rows = [bytes_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BYTES]")]
     if len(byte_rows) != 1 or not byte_rows[0] or not 0 < int(byte_rows[0][1]) <= 32*1024*1024:
         raise ValueError("Missing or invalid exact geometry witness")
+    alloc_re=re.compile(r"^\[STABLE01_RC2_MASTER_ALLOCATION_CENSUS\] result=STABLE occurrences=(\d+) duplicates=(\d+) complete=([01]) master_stores=0 authority=0$")
+    alloc=[alloc_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MASTER_ALLOCATION_CENSUS]")]
+    if len(alloc)!=1 or not alloc[0]:
+        raise ValueError("Missing or unstable master allocation census")
+    occurrences,duplicates,allocation_complete=map(int,alloc[0].groups())
+    if not 0<=duplicates<occurrences<=262144:
+        raise ValueError("Invalid master allocation census counts")
+    boundary["master_allocation_census"]=dict(occurrences=occurrences,duplicates=duplicates,
+                                                observed_complete=bool(allocation_complete),
+                                                authority=False)
     boundary["geometry_bytes"] = int(byte_rows[0][1])
     boundary["stale_witness_refused"] = True
     multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")

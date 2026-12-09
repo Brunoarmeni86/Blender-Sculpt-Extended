@@ -14338,14 +14338,34 @@ static const char *multires_rc2_multilayer_trial(
  * epochs are incomplete; equality alone does not establish payload equality.
  * This diagnostic requires the existing synchronous caller lifetime, and
  * compares current storage through current pointers, never saved addresses. */
+struct RC2MasterAllocationCensus {
+  size_t occurrences = 0, duplicates = 0;
+  bool complete = true;
+};
+
 static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 const SubdivCCG &ccg,
                                                 std::vector<unsigned char> &bytes,
                                                 const bool compare,
-                                                size_t *r_payload_offset = nullptr)
+                                                size_t *r_payload_offset = nullptr,
+                                                RC2MasterAllocationCensus *r_allocations = nullptr)
 {
   if (r_payload_offset) *r_payload_offset = 0;
+  if (r_allocations) *r_allocations = {};
+  std::vector<uintptr_t> allocation_keys;
+  /* D4D5B: record owning allocation identities during the existing byte
+   * witness traversal. This covers the explicit persistent allocations
+   * visited below, not all Blender memory or interior/range aliasing.
+   * Never treat an empty duplicate set as exclusive access. */
+  const auto record_owner = [&](const void *ptr) {
+    if (!r_allocations || !ptr || !r_allocations->complete) return;
+    if (allocation_keys.size()>=262144) {
+      r_allocations->complete=false;
+      return;
+    }
+    allocation_keys.push_back(uintptr_t(ptr));
+  };
   constexpr size_t budget = 32ULL * 1024 * 1024;
   size_t cursor = 0;
   if (!compare) bytes.clear();
@@ -14364,6 +14384,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   };
   const auto value = [&](const auto &v) { return append(&v,sizeof(v)); };
   const auto block = [&](const void *p, size_t count) {
+    record_owner(p);
     const uintptr_t address = uintptr_t(p);
     return value(address) && value(count) && append(p,count);
   };
@@ -14380,6 +14401,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected)
     return false;
   const auto grids = [&](const MDisps *directory, int count) {
+    record_owner(directory);
     if (!value(uintptr_t(directory)) || !value(count) || count < 0 ||
         count > mesh.corners_num ||
         (count && (!directory || MEM_allocN_len(directory) < size_t(count)*sizeof(MDisps))))
@@ -14424,6 +14446,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   }
   if (!value(mmd.sculpt_layers.count())) return false;
   for (const auto &layer : mmd.sculpt_layers) {
+    record_owner(&layer);
     if (layer.base_deltas || layer.base_verts_num ||
         !value(uintptr_t(&layer)) || !value(layer.sculpt_uid) || !value(layer.level) ||
         !value(layer.flag) || !value(layer.strength) ||
@@ -14440,6 +14463,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
    * comparing logical bytes; absence is distinct from a materialized zero. */
   const auto *masks=static_cast<const GridPaintMask *>(
       CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
+  record_owner(masks);
   if (!value(uintptr_t(masks))) return false;
   if (masks) {
     if (MEM_allocN_len(masks)<size_t(mesh.corners_num)*sizeof(GridPaintMask)) return false;
@@ -14457,6 +14481,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
     }
   }
   const auto colors=[&](const MultiresColorGrid *grids,int count,int level) {
+    record_owner(grids);
     if (!value(uintptr_t(grids)) || !value(count) || !value(level)) return false;
     if (!grids) return count==0;
     if (count!=mesh.corners_num ||
@@ -14475,10 +14500,12 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       !colors(mmd.sculpt_color_grids,mmd.sculpt_color_grids_num,mmd.sculpt_color_level) ||
       !value(mmd.sculpt_color_attributes.count())) return false;
   for (const auto &attribute:mmd.sculpt_color_attributes) {
+    record_owner(&attribute);
     if (!value(uintptr_t(&attribute)) || !append(attribute.name,sizeof(attribute.name)) ||
         !colors(attribute.grids,attribute.grids_num,attribute.level)) return false;
   }
   const auto *face_sets=mmd.sculpt_face_set_grids;
+  record_owner(face_sets);
   if (!value(uintptr_t(face_sets)) || !value(mmd.sculpt_face_set_grids_num) ||
       !value(mmd.sculpt_face_set_level)) return false;
   if (face_sets) {
@@ -14512,6 +14539,12 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       !attribute(attributes.lookup<bool>(".hide_poly",bke::AttrDomain::Face),mesh.faces_num) ||
       !attribute(attributes.lookup<int>(".sculpt_face_set",bke::AttrDomain::Face),mesh.faces_num))
     return false;
+  if (r_allocations) {
+    std::sort(allocation_keys.begin(),allocation_keys.end());
+    r_allocations->occurrences=allocation_keys.size();
+    for (size_t j=1;j<allocation_keys.size();++j)
+      r_allocations->duplicates+=allocation_keys[j]==allocation_keys[j-1];
+  }
   return !compare || cursor == bytes.size();
 }
 
@@ -14653,9 +14686,10 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           std::vector<uint32_t> packet_words;
           std::vector<unsigned char> geometry_witness;
           size_t payload_offset = 0;
+          RC2MasterAllocationCensus allocations_before,allocations_after;
           const bool captured = !exhausted &&
               multires_rc2_carry_geometry_witness(
-                  *prior_mesh,*mmd,*ccg,geometry_witness,false,&payload_offset) &&
+                  *prior_mesh,*mmd,*ccg,geometry_witness,false,&payload_offset,&allocations_before) &&
               payload_offset > 0 && payload_offset < geometry_witness.size();
           const char *result = exhausted ? "REFUSED_EXHAUSTED_BOUNDARY" :
               !captured ? "REFUSED_GEOMETRY_WITNESS" : multi ?
@@ -14694,7 +14728,19 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           };
           const bool boundary_ok = boundary_matches();
           const bool geometry_ok = boundary_ok && captured &&
-              multires_rc2_carry_geometry_witness(*prior_mesh,*mmd,*ccg,geometry_witness,true);
+              multires_rc2_carry_geometry_witness(
+                  *prior_mesh,*mmd,*ccg,geometry_witness,true,nullptr,&allocations_after);
+          const bool allocations_stable=geometry_ok && allocations_before.occurrences>0 &&
+              allocations_before.occurrences==allocations_after.occurrences &&
+              allocations_before.duplicates==allocations_after.duplicates &&
+              allocations_before.complete==allocations_after.complete;
+          std::printf("[STABLE01_RC2_MASTER_ALLOCATION_CENSUS] result=%s occurrences=%llu "
+                      "duplicates=%llu complete=%d master_stores=0 authority=0\n",
+                      allocations_stable?"STABLE":"REFUSED",
+                      static_cast<unsigned long long>(allocations_after.occurrences),
+                      static_cast<unsigned long long>(allocations_after.duplicates),
+                      int(allocations_after.complete));
+          if (!allocations_stable) result="REFUSED_MASTER_ALLOCATION_CENSUS";
           if (census_requested) {
             const bool observed=boundary_ok && reader_captured &&
                 ccg->subdiv==observed_subdiv &&
