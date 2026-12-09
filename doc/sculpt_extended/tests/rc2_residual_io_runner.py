@@ -10,6 +10,55 @@ def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
+def axis_evidence(path):
+    records = {"READ": [], "WRITE": []}
+    headers = {"READ": [], "WRITE": []}
+    record_re = re.compile(r"^\[RC2_AXIS_IO_RECORD\] phase=(READ|WRITE) uid=(\d+) corner=(\d+) sample=(\d+) high=([0-9a-f]{8},[0-9a-f]{8},[0-9a-f]{8}) axis=([0-9a-f]{8})$")
+    header_re = re.compile(r"^\[RC2_AXIS_IO\] phase=(READ|WRITE) uid=(\d+) level=(\d+) count=(-?\d+) valid=([01])$")
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("[RC2_AXIS_IO_RECORD]"):
+            match = record_re.fullmatch(line)
+            if not match:
+                raise RuntimeError("Malformed Axis record")
+            records[match[1]].append(match.groups()[1:])
+        elif line.startswith("[RC2_AXIS_IO]"):
+            match = header_re.fullmatch(line)
+            if not match:
+                raise RuntimeError("Malformed Axis header")
+            headers[match[1]].append(tuple(map(int, match.groups()[1:])))
+    return records, headers
+
+
+def validate_axis_phase(phase, uid, row, expected=None):
+    records, headers = row["axis_records"], row["axis_headers"]
+    read, write = records["READ"], records["WRITE"]
+    if phase == "prepare":
+        if read or write or not headers["WRITE"] or any(
+                h[0] != uid or h[2:] != (0, 1) for h in headers["WRITE"]):
+            raise RuntimeError("Prepared Axis staging is not empty")
+        return None
+    if phase == "seed":
+        if row.get("axis_seed_count") != 1 or len(read) != 1 or len(write) < 2:
+            raise RuntimeError("Missing Axis seed or copy evidence")
+        expected = read[0]
+        if (int(expected[0]) != uid or int(expected[1]) <= 0 or
+                expected[4] != "b3800000"):
+            raise RuntimeError("Unexpected Axis seed bits")
+    elif phase == "reopen" and len(read) != 2:
+        raise RuntimeError("Missing source/copy Axis read")
+    elif phase == "undo" and len(read) < 3:
+        raise RuntimeError("Missing memfile Axis reads")
+    if expected is None or not read or not write or any(r != expected for r in read + write):
+        raise RuntimeError("Axis staging bitwise mismatch: " + phase)
+    for key in ("READ", "WRITE"):
+        if len(headers[key]) != len(records[key]) or any(
+                h[0] != uid or not 1 <= h[1] <= 13 or h[2:] != (1, 1) or
+                int(expected[2]) != (1 << (h[1] - 1)) + 2
+                for h in headers[key]):
+            raise RuntimeError("Invalid Axis header or interior sample: " + phase)
+    return expected
+
+
 def run_residual_io(exe, source, fixture, fixture_sha, root):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "fixture_sha256": fixture_sha, "phases": {}}
@@ -39,6 +88,7 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
                 result[match[1]].append(tuple(map(int, match.groups()[1:])))
         return result
     expected = None
+    axis_expected = None
     try:
         if digest(fixture) != fixture_sha:
             raise RuntimeError("Input fixture hash changed")
@@ -57,6 +107,10 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
                 row["native"] = json.loads(result.read_bytes())
             row["records"] = records(stdout)
             row["headers"] = headers(stdout)
+            row["axis_records"], row["axis_headers"] = axis_evidence(stdout)
+            row["axis_seed_count"] = stdout.read_text(
+                encoding="utf-8", errors="replace").count(
+                    "[RC2_AXIS_IO_SEED] rejected=4 attached=1 authority=0")
             row["background_no_stack_scopes"] = stdout.read_text(
                 encoding="utf-8", errors="replace").count(
                     "[LAYER_METADATA_UNDO_SCOPE] mode=BACKGROUND_NO_STACK")
@@ -97,6 +151,7 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
                     raise RuntimeError("Invalid or missing staged owner header: " + phase)
                 if not read or not write or any(r != expected for r in read + write):
                     raise RuntimeError("Staging bitwise mismatch: " + phase)
+            axis_expected = validate_axis_phase(phase, uid, row, axis_expected)
         if digest(fixture) != fixture_sha:
             raise RuntimeError("Input fixture was modified")
         report["result"] = "PASS"
