@@ -14104,6 +14104,23 @@ static bool multires_rc2_write_carry_packet(const char *path,
   return bool(out);
 }
 
+/* D4D8A0: retain alternate original payloads without retaining native slot
+ * addresses across depsgraph evaluation. This is diagnostic escrow, not
+ * shared page ownership or authority to resume after a failed rebuild. */
+struct RC2OriginalExchange {
+  using Grid=RC2OwnedCarryProposal::Grid;
+  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
+  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); } };
+  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); } };
+  using PageSwap=bke::multires_transaction::SparseOwnedExchange<Grid,PageRelease>;
+  using AxisSwap=bke::multires_transaction::SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
+  using LowSwap=bke::multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  PageSwap pages;
+  AxisSwap axis;
+  LowSwap low;
+  int next_axis_count=0, next_low_count=0;
+};
+
 /* D4D5B2: bind the actual original master slots without publishing.
  * The proposal is consumed only after all private readers and the wire
  * encoder have finished. The exchange owns only NEW allocations, and
@@ -14113,7 +14130,8 @@ static bool multires_rc2_write_carry_packet(const char *path,
 static bool multires_rc2_prepare_original_slots(
     MultiresModifierData &mmd, RC2OwnedCarryProposal &proposal,
     Mesh *rehearsal_mesh = nullptr, const SubdivCCG *rehearsal_ccg = nullptr,
-    std::vector<float3> *publish_normals = nullptr)
+    std::vector<float3> *publish_normals = nullptr,
+    RC2OriginalExchange *retained = nullptr)
 {
   const bool rehearse=rehearsal_mesh && rehearsal_ccg;
   const auto fail=[&](const char *reason) {
@@ -14123,15 +14141,13 @@ static bool multires_rc2_prepare_original_slots(
     }
     return false;
   };
-  if (bool(rehearsal_mesh)!=bool(rehearsal_ccg)) return fail("scope");
-  using namespace bke::multires_transaction;
-  using Grid=RC2OwnedCarryProposal::Grid;
-  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
-  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); } };
-  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); } };
-  using PageSwap=SparseOwnedExchange<Grid,PageRelease>;
-  using AxisSwap=SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
-  using LowSwap=SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  if (bool(rehearsal_mesh)!=bool(rehearsal_ccg) ||
+      bool(publish_normals)!=bool(retained) || (retained && !rehearse))
+    return fail("scope");
+  using Grid=RC2OriginalExchange::Grid;
+  using PageSwap=RC2OriginalExchange::PageSwap;
+  using AxisSwap=RC2OriginalExchange::AxisSwap;
+  using LowSwap=RC2OriginalExchange::LowSwap;
   auto *layer=bke::multires_layers::active(mmd);
   if (!layer || !proposal.terms || proposal.pages.empty() ||
       layer->sculpt_uid!=proposal.uid || layer->disps!=proposal.original_directory ||
@@ -14175,9 +14191,12 @@ static bool multires_rc2_prepare_original_slots(
   }
   auto *const next_axis_ptr=proposal.terms->axis_stage;
   auto *const next_low_ptr=proposal.terms->residual_stage;
-  PageSwap pages;
-  AxisSwap axis;
-  LowSwap low;
+  RC2OriginalExchange local;
+  RC2OriginalExchange &exchange_owner=retained ? *retained : local;
+  auto &pages=exchange_owner.pages;
+  auto &axis=exchange_owner.axis;
+  auto &low=exchange_owner.low;
+  if (pages.size() || axis.size() || low.size()) return fail("exchange_not_empty");
   for (auto &page:proposal.pages) {
     auto *slot=resolve_page(uint64_t(page.corner));
     if (!slot) return fail("page_resolve");
@@ -14403,11 +14422,12 @@ static bool multires_rc2_prepare_original_slots(
       /* Only the dedicated D4D7 fixture requests this route. The previous
        * real evaluator owns its independent snapshot, the reference has
        * already been destroyed, and the original slots have no observed
-       * reader aliases. Release bindings before retirement. The exchange
-       * destructor retires OLD original allocations, not the new master.
-       * Any failure beyond this point must terminate the disposable
-       * process; this is not yet a production recovery transaction. */
-      if (!ready()) fatal();
+       * reader aliases. Release bindings before retirement but keep OLD
+       * original allocations in the outer escrow until the rebuilt view
+       * is independently qualified. Failure still terminates the fixture. */
+      if (!ready() || !retained) fatal();
+      retained->next_axis_count=next_axis_count;
+      retained->next_low_count=next_low_count;
       pages.release_binding();
       axis.release_binding();
       low.release_binding();
@@ -15047,8 +15067,9 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
     }
     const auto owner_uid=mmd->modifier.persistent_uid;
     const auto layer_uid=proposal->uid;
+    RC2OriginalExchange retained;
     const bool restored=multires_rc2_prepare_original_slots(
-        *mmd,*proposal,mesh,&ccg,publish?&expected_normals:nullptr);
+        *mmd,*proposal,mesh,&ccg,publish?&expected_normals:nullptr,publish?&retained:nullptr);
     installed=publish && restored;
     const bool boundary_ok=object.data==&mesh->id && object.runtime->sculpt_session==ss &&
         ss->subdiv_ccg==&ccg && ss->multires_ccg_view_valid() && ss->multires_modifier==mmd &&
@@ -15103,7 +15124,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           !next_ss->multires_ccg_view_valid() || next_ss->multires_modifier!=next_mmd ||
           !next_ss->subdiv_ccg) fatal("rebuilt_session");
       auto &next=*next_ss->subdiv_ccg;
-      const auto *next_layer=bke::multires_layers::active(*next_mmd);
+      auto *next_layer=bke::multires_layers::active(*next_mmd);
       bke::subdiv::MultiresReaderObservation next_reader;
       if (!next_layer || next_layer->sculpt_uid!=layer_uid || !next.subdiv ||
           next.dirty.coords || next.dirty.masks || next.dirty.hidden ||
@@ -15125,6 +15146,51 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,companion,true,nullptr,nullptr,true) ||
           !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,forward_bytes,true))
         fatal("rebuilt_exactness");
+      /* Resolve only fresh original slots after retirement. The escrow's
+       * expected identities refer to the installed NEW allocations; its
+       * alternate allocations are still the OLD payloads. Do not write. */
+      if (!next_layer->disps || !next_mmd->sculpt_corner_ids ||
+          next_mmd->sculpt_corner_ids_num!=proposal->grids ||
+          next_layer->grids_num!=proposal->grids || next_layer->level!=proposal->level ||
+          next_mmd->totlvl!=proposal->level ||
+          next_layer->axis_stage_num!=retained.next_axis_count ||
+          next_layer->residual_stage_num!=retained.next_low_count ||
+          next_reader.bindings!=1 || !next_reader.matching.empty() ||
+          next_reader.same_mesh || next_reader.same_modifier || next_reader.self_matches ||
+          retained.pages.size()!=pages || retained.pages.ready() ||
+          retained.axis.ready() || retained.low.ready())
+        fatal("escrow_admission");
+      const auto resolve_page=[&](uint64_t key) -> RC2OriginalExchange::Grid ** {
+        for (const auto &page:proposal->pages) {
+          if (uint64_t(page.corner)==key && page.grid>=0 && page.grid<proposal->grids &&
+              next_mmd->sculpt_corner_ids[page.grid]==page.corner)
+            return &next_layer->disps[page.grid].disps;
+        }
+        return nullptr;
+      };
+      const auto resolve_axis=[&](uint64_t key) -> MultiresLayerAxisStage ** {
+        return key==0 ? &next_layer->axis_stage : nullptr;
+      };
+      const auto resolve_low=[&](uint64_t key) -> MultiresLayerResidualStage ** {
+        return key==0 ? &next_layer->residual_stage : nullptr;
+      };
+      const auto rebind_without_store=[](auto &exchange,const auto &resolve) {
+        if (!exchange.size()) return true;
+        if (exchange.ready() ||
+            exchange.rebind([&](uint64_t key) -> decltype(resolve(key)) { return nullptr; }) ||
+            exchange.ready() || !exchange.rebind(resolve) || !exchange.ready())
+          return false;
+        exchange.release_binding();
+        return !exchange.ready();
+      };
+      if (!rebind_without_store(retained.pages,resolve_page) ||
+          !rebind_without_store(retained.axis,resolve_axis) ||
+          !rebind_without_store(retained.low,resolve_low) ||
+          !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,forward_bytes,true))
+        fatal("escrow_rebind");
+      std::printf("[STABLE01_RC2_LIVE_ESCROW] result=REBOUND_NO_STORE pages=%llu "
+                  "stale_refused=1 released=1 master_diff=0 authority=0\n",
+                  static_cast<unsigned long long>(retained.pages.size()));
       std::printf("[STABLE01_RC2_LIVE_METRICS] prepared_ms=%.6f rebuild_ms=%.6f "
                   "changed_high_bytes=%llu layer_write_observed=1 scope=DIAGNOSTIC authority=0\n",
                   prepared_ms,(BLI_time_now_seconds()-rebuild_start)*1000.0,

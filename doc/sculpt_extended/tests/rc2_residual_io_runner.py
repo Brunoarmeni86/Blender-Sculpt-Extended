@@ -712,17 +712,25 @@ def validate_live_publication(lines, case, evidence, receipt):
         or any(s.startswith(("[STABLE01_RC2_LIVE_FATAL]", "[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED]",
                             "[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED]","[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]")) for s in lines)):
         raise ValueError("Missing or invalid native committed fixture receipt")
+    escrow=re.compile(r"^\[STABLE01_RC2_LIVE_ESCROW\] result=REBOUND_NO_STORE pages=(\d+) stale_refused=1 released=1 master_diff=0 authority=0$")
+    escrows=[(i,escrow.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_ESCROW]")]
+    if (len(escrows)!=1 or not escrows[0][1] or
+        not installed[0][0]<escrows[0][0]<committed[0][0] or
+        int(escrows[0][1][1])!=receipt["pages"] or
+        not any(s==view for s in lines[installed[0][0]:escrows[0][0]])):
+        raise ValueError("Missing or invalid post-rebuild escrow rebind")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
     if (len(metrics)!=1 or not metrics[0][1] or
-        not installed[0][0]<metrics[0][0]<committed[0][0] or
+        not escrows[0][0]<metrics[0][0]<committed[0][0] or
         int(metrics[0][1][3])!=expected_bytes):
         raise ValueError("Missing or invalid diagnostic publication metrics")
     return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
                 pages=receipt["pages"],samples=receipt["samples"],
                 prepared_ms=float(metrics[0][1][1]),rebuild_ms=float(metrics[0][1][2]),
-                changed_high_bytes=expected_bytes,layer_write_observed=True)
+                changed_high_bytes=expected_bytes,layer_write_observed=True,
+                escrow_rebind="REBOUND_NO_STORE")
 
 
 def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
