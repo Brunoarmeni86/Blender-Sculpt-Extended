@@ -5832,6 +5832,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t multi_oracle_samples = 0, multi_oracle_mismatch = 0;
                 uint64_t multi_oracle_overlap = 0, undo_clone_pages = 0;
                 uint64_t undo_clone_states = 0, undo_clone_mismatch = 0;
+                uint64_t typed_pages = 0, typed_exchange = 0, typed_restore = 0;
+                uint64_t typed_abort = 0, typed_rejected = 0, typed_mismatch = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6815,6 +6817,162 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         };
                         if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !undo_clone_probe())
                           bound_result = "REFUSED_UNDO_CLONE";
+                        /* Q08B1a: exercise sparse page-pointer exchange with
+                         * actual typed Axis AND Low descriptors. The private
+                         * directory keeps its address throughout; only changed
+                         * page pointers are exchanged. Existing owners retain
+                         * the allocations, so this is not live ownership transfer. */
+                        const auto typed_probe = [&]() -> bool {
+                          using namespace bke::multires_changes;
+                          using bke::multires_transaction::ChannelPlan;
+                          constexpr ChannelMask writes = bit(Channel::Positions);
+                          constexpr ChannelMask reads = corr::dependencies;
+                          constexpr size_t budget = 32 * 1024 * 1024;
+                          if (!captured.matches(current_scope()) ||
+                              replay_layer->disps != replay_directory.data() ||
+                              replay_layer->residual_stage != clone->residual_stage ||
+                              bke::multires_layers::axis_stage_present(*replay_layer) ||
+                              bke::multires_layers::correction_stage_present(layer))
+                            return false;
+                          Vector<MultiresLayerAxisStage> dna_axis;
+                          for (const auto &r : stored_axis) {
+                            MultiresLayerAxisStage item;
+                            item.corner_id = r.corner_id;
+                            item.sample = int(r.sample);
+                            copy_v3_v3(item.high, value(r.expected_high));
+                            std::memcpy(&item.tangent_z, &r.tangent_z, sizeof(item.tangent_z));
+                            dna_axis.append(item);
+                          }
+                          auto *axis_owner = MEM_new<MultiresSculptLayer>("RC2 typed Axis owner");
+                          if (!axis_owner) return false;
+                          BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*axis_owner); });
+                          axis_owner->sculpt_uid = uid;
+                          axis_owner->level = ccg.level;
+                          if (!bke::multires_layers::axis_stage_set_detached(*axis_owner, dna_axis.as_span()) ||
+                              !bke::multires_layers::axis_stage_valid(*axis_owner)) return false;
+                          std::vector<std::pair<int, Grid *>> pages_to_exchange;
+                          for (int g = 0; g < layer.grids_num; ++g) {
+                            if (!replay_pages[g]) {
+                              if (replay_directory[g].disps != layer.disps[g].disps) return false;
+                              continue;
+                            }
+                            if (replay_directory[g].disps != replay_pages[g] ||
+                                replay_directory[g].disps == layer.disps[g].disps ||
+                                replay_directory[g].level != layer.disps[g].level ||
+                                replay_directory[g].totdisp != layer.disps[g].totdisp) return false;
+                            pages_to_exchange.emplace_back(g, layer.disps[g].disps);
+                          }
+                          if (pages_to_exchange.empty() || pages_to_exchange.size() != replay_page_count)
+                            return false;
+                          MultiresLayerResidualStage *other_low = nullptr;
+                          int other_low_num = 0;
+                          bool candidate_installed = true;
+                          const auto exchange_pages = [&]() noexcept {
+                            for (auto &page : pages_to_exchange)
+                              std::swap(replay_directory[page.first].disps, page.second);
+                            std::swap(replay_layer->residual_stage, other_low);
+                            std::swap(replay_layer->residual_stage_num, other_low_num);
+                            candidate_installed = !candidate_installed;
+                          };
+                          /* The candidate starts with Low attached but Axis is
+                           * still in the separate private owner. Swap High and
+                           * Low back to before, then install all three together. */
+                          exchange_pages();
+                          BLI_SCOPED_DEFER([&]() {
+                            if (bke::multires_layers::axis_stage_present(*replay_layer)) {
+                              std::swap(replay_layer->axis_stage, axis_owner->axis_stage);
+                              std::swap(replay_layer->axis_stage_num, axis_owner->axis_stage_num);
+                            }
+                            if (!candidate_installed) exchange_pages();
+                          });
+                          const auto exchange = [&]() noexcept {
+                            exchange_pages();
+                            std::swap(replay_layer->axis_stage, axis_owner->axis_stage);
+                            std::swap(replay_layer->axis_stage_num, axis_owner->axis_stage_num);
+                          };
+                          const auto before_valid = [&]() {
+                            if (candidate_installed || replay_layer->disps != replay_directory.data() ||
+                                bke::multires_layers::correction_stage_present(*replay_layer) ||
+                                other_low != clone->residual_stage ||
+                                other_low_num != clone->residual_stage_num ||
+                                !bke::multires_layers::axis_stage_valid(*axis_owner) ||
+                                axis_owner->axis_stage_num != int(stored_axis.size())) return false;
+                            for (const auto &page : pages_to_exchange)
+                              if (replay_directory[page.first].disps != layer.disps[page.first].disps ||
+                                  page.second != replay_pages[page.first]) return false;
+                            return true;
+                          };
+                          if (!before_valid()) return false;
+                          auto before = multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                          if (!before || before->positions.size() != n) return false;
+                          Array<float3> before_positions = std::move(before->positions);
+                          before.reset();
+                          auto revisions = captured.revisions;
+                          const auto prepare = [&](ChannelPlan &plan) {
+                            return plan.reserve(Channel::Positions, pages_to_exchange.size(), grid_bytes) &&
+                                   plan.reserve(Channel::Positions, stored_axis.size(),
+                                                sizeof(MultiresLayerAxisStage)) &&
+                                   plan.reserve(Channel::Positions, stored.size(),
+                                                sizeof(MultiresLayerResidualStage)) &&
+                                   plan.prepared(Channel::Positions, true) &&
+                                   plan.seal(captured.ticket.owner, revisions,
+                                             captured.matches(current_scope()));
+                          };
+                          ChannelPlan abort(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(abort) || !abort.abort() ||
+                              abort.publish(captured.ticket.owner, revisions, exchange) ||
+                              !before_valid() || !captured.revisions.matches(revisions, writes | reads))
+                            return false;
+                          ++typed_abort;
+                          ChannelPlan forward(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(forward) ||
+                              !forward.publish(captured.ticket.owner, revisions, exchange) ||
+                              !candidate_installed || axis_owner->axis_stage ||
+                              replay_layer->axis_stage_num != int(stored_axis.size()) ||
+                              replay_layer->residual_stage != clone->residual_stage) return false;
+                          for (const auto &page : pages_to_exchange) {
+                            if (replay_directory[page.first].disps != replay_pages[page.first] ||
+                                page.second != layer.disps[page.first].disps) return false;
+                          }
+                          auto candidate = multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, nullptr, {}, {}, {}, true);
+                          if (!candidate || candidate->positions.size() != n) return false;
+                          for (int64_t slot = 0; slot < n; ++slot) {
+                            const float3 &expected = exact_view ? exact_view->positions[slot] :
+                                raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                                union_view->positions[slot];
+                            typed_mismatch += !finite_exact(candidate->positions[slot], expected);
+                          }
+                          candidate.reset();
+                          if (typed_mismatch) return false;
+                          /* Typed resolver must refuse a stale High witness
+                           * and the non-explicit path must refuse Axis entirely. */
+                          auto &first = replay_layer->axis_stage[0];
+                          const float saved_high = first.high[0];
+                          first.high[0] = saved_high == 0.0f ? 1.0f : 0.0f;
+                          const bool stale = !multires_perf06_full_reference(
+                              mesh, replay_mmd, ccg, nullptr, {}, {}, {}, true);
+                          first.high[0] = saved_high;
+                          typed_rejected += stale;
+                          typed_rejected += !multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                          if (typed_rejected != 2) return false;
+                          ++typed_exchange;
+                          typed_pages = pages_to_exchange.size();
+                          ChannelPlan reverse(budget, captured.ticket.owner, revisions, writes, reads);
+                          if (!prepare(reverse) ||
+                              !reverse.publish(captured.ticket.owner, revisions, exchange) ||
+                              !before_valid()) return false;
+                          auto restored = multires_perf06_full_reference(mesh, replay_mmd, ccg);
+                          if (!restored || restored->positions.size() != n) return false;
+                          for (int64_t slot = 0; slot < n; ++slot)
+                            typed_mismatch += !finite_exact(before_positions[slot], restored->positions[slot]);
+                          restored.reset();
+                          if (typed_mismatch || !captured.matches(current_scope())) return false;
+                          ++typed_restore;
+                          return true;
+                        };
+                        if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !typed_probe())
+                          bound_result = "REFUSED_TYPED_EXCHANGE";
                         /* Q07C/D: an accepted original-state tangent-low candidate
                          * is necessary but not sufficient for layer semantics.
                          * Probe only CURRENT here; historical still exercises
@@ -7464,6 +7622,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "geometry_changed=%llu geometry_mismatch=%llu "
                             "multi_oracle_samples=%llu multi_oracle_mismatch=%llu multi_oracle_overlap=%llu "
                             "undo_clone_pages=%llu undo_clone_states=%llu undo_clone_mismatch=%llu "
+                            "typed_pages=%llu typed_exchange=%llu typed_restore=%llu "
+                            "typed_abort=%llu typed_rejected=%llu typed_mismatch=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7527,7 +7687,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(multi_oracle_overlap),
                             static_cast<unsigned long long>(undo_clone_pages),
                             static_cast<unsigned long long>(undo_clone_states),
-                            static_cast<unsigned long long>(undo_clone_mismatch));
+                            static_cast<unsigned long long>(undo_clone_mismatch),
+                            static_cast<unsigned long long>(typed_pages),
+                            static_cast<unsigned long long>(typed_exchange),
+                            static_cast<unsigned long long>(typed_restore),
+                            static_cast<unsigned long long>(typed_abort),
+                            static_cast<unsigned long long>(typed_rejected),
+                            static_cast<unsigned long long>(typed_mismatch));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
@@ -8797,8 +8963,57 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> subdiv(
       new_from_mesh(&settings, &mesh), bke::subdiv::free);
   if (!subdiv) return {};
+  /* Q08B1a: resolve typed Axis from the detached modifier itself.
+   * Do not enable file staging in any ordinary evaluation path.
+   * Single-owner Axis is the only algebra certified by Q07. */
+  Vector<MultiresAxisCorrection> typed_axis;
+  const MultiresSculptLayer *typed_owner = nullptr;
+  for (const auto &entry : mmd.sculpt_layers) {
+    if (!bke::multires_layers::axis_stage_present(entry)) continue;
+    if (!bind_staged_residuals || typed_owner || axis_layer || !axis_shadow.is_empty() ||
+        !raw_shadow.is_empty() || !tangent_low.is_empty() ||
+        !bke::multires_layers::axis_stage_valid(entry) ||
+        entry.level != ccg.level || entry.grids_num != mesh.corners_num || !entry.disps ||
+        !std::isfinite(entry.strength) ||
+        MEM_allocN_len(entry.disps) < size_t(entry.grids_num) * sizeof(MDisps) ||
+        !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
+        MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int) ||
+        ccg.grid_to_face_map.size() != mesh.corners_num) return {};
+    typed_owner = &entry;
+    std::unordered_map<int, int> by_corner;
+    for (int g = 0; g < mesh.corners_num; ++g) {
+      const int id = mmd.sculpt_corner_ids[g];
+      if (id <= 0 || !by_corner.emplace(id, g).second) return {};
+    }
+    const auto *base = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+    if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) return {};
+    const auto faces = mesh.faces();
+    for (int j = 0; j < entry.axis_stage_num; ++j) {
+      const auto &record = entry.axis_stage[j];
+      const auto it = by_corner.find(record.corner_id);
+      if (it == by_corner.end()) return {};
+      const int g = it->second, f = ccg.grid_to_face_map[g];
+      if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
+          !faces[f].contains(g)) return {};
+      const auto &grid = entry.disps[g], &native = base[g];
+      if (!grid.disps || !native.disps || grid.level != ccg.level ||
+          native.level != ccg.level || grid.totdisp != ccg.grid_area ||
+          native.totdisp != ccg.grid_area ||
+          MEM_allocN_len(grid.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
+          MEM_allocN_len(native.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
+          std::memcmp(grid.disps[record.sample], record.high, sizeof(record.high)) != 0)
+        return {};
+      typed_axis.append({int64_t(g) * ccg.grid_area + record.sample, record.tangent_z});
+    }
+    std::sort(typed_axis.begin(), typed_axis.end(),
+              [](const auto &a, const auto &b) { return a.slot < b.slot; });
+    if (!bke::multires_layers::is_effective(entry)) typed_axis.clear();
+  }
   displacement_attach_from_multires(subdiv.get(), &mesh, &mmd, float4x4::identity());
-  if ((!axis_shadow.is_empty() &&
+  if ((!typed_axis.is_empty() &&
+       !displacement_set_multires_axis_shadow(*subdiv, *typed_owner, typed_axis.as_span())) ||
+      (!axis_shadow.is_empty() &&
        (!axis_layer || !displacement_set_multires_axis_shadow(*subdiv, *axis_layer, axis_shadow))) ||
       !subdiv->displacement_evaluator ||
       !eval_begin_from_mesh(subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
