@@ -121,6 +121,7 @@ class PendingGate(unittest.TestCase):
              if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
             "[STABLE01_RC2_CARRY_BYTES] result=MATCH bytes=123456 stale_refused=1 master_stores=0 authority=0",
             "[STABLE01_RC2_MASTER_ALLOCATION_CENSUS] result=STABLE occurrences=100 duplicates=0 complete=1 master_stores=0 authority=0",
+            *([f"[STABLE01_RC2_ORIGINAL_PREPARE] result=PREPARED pages={changed} axis=1 low=1 stale_refused=1 released=1 copied_payloads=0 master_stores=0 authority=0"] if case in (0,1,3,4) else []),
             f"[STABLE01_RC2_CARRY_BOUNDARY] result=MATCH exhausted=0 detached={int(case in (6,7))} master_stores=0 authority=0",
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
@@ -278,7 +279,9 @@ class PendingGate(unittest.TestCase):
                     [s.replace("bindings=1 matches=1", "bindings=1 matches=2") for s in self.rows()]):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(bad,self.guard,0,7)
-        incomplete=[s.replace("complete=1 master_stores", "complete=0 master_stores") for s in self.rows()]
+        incomplete=[s.replace("complete=1 master_stores", "complete=0 master_stores")
+                    if s.startswith(("[STABLE01_RC2_LIVE_READER_CENSUS]","[STABLE01_RC2_STACK_READER_CENSUS]"))
+                    else s for s in self.rows()]
         row=validate_pending_evidence(incomplete,self.guard,0,7)
         self.assertFalse(row["carry_boundary"]["reader_census"]["observed_complete"])
         self.assertFalse(row["carry_boundary"]["reader_census"]["authority"])
@@ -325,9 +328,34 @@ class PendingGate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(bad,self.guard,0,7)
         aliased=[s.replace("occurrences=100 duplicates=0","occurrences=100 duplicates=1") for s in self.rows()]
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(aliased,self.guard,0,7)
+        refused="[STABLE01_RC2_ORIGINAL_PREPARE] result=REFUSED_ALIAS pages=0 axis=0 low=0 stale_refused=0 released=0 copied_payloads=0 master_stores=0 authority=0"
+        aliased=[refused if s.startswith("[STABLE01_RC2_ORIGINAL_PREPARE]") else s for s in aliased]
         row=validate_pending_evidence(aliased,self.guard,0,7)
+        self.assertEqual(row["carry_boundary"]["original_prepare"]["result"],"REFUSED_ALIAS")
         self.assertEqual(row["carry_boundary"]["master_allocation_census"]["duplicates"],1)
         self.assertFalse(row["carry_boundary"]["master_allocation_census"]["authority"])
+
+    def test_original_prepare(self):
+        for case in range(8):
+            row=validate_pending_evidence(self.rows(case),self.guard,case,7)
+            self.assertEqual(row["carry_boundary"]["original_prepare"]["result"],
+                             "PREPARED" if case in (0,1,3,4) else "NOT_ADMITTED")
+            self.assertFalse(row["carry_boundary"]["original_prepare"]["authority"])
+        for bad in (
+            [s for s in self.rows() if not s.startswith("[STABLE01_RC2_ORIGINAL_PREPARE]")],
+            [s.replace("released=1","released=0") for s in self.rows()],
+            [s.replace("copied_payloads=0","copied_payloads=1") for s in self.rows()],
+            [s.replace("complete=1","complete=0") if s.startswith("[STABLE01_RC2_MASTER_ALLOCATION_CENSUS]") else s for s in self.rows()],
+        ):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad,self.guard,0,7)
+        marker=next(s for s in self.rows() if s.startswith("[STABLE01_RC2_ORIGINAL_PREPARE]"))
+        bad=self.rows(6)
+        bad.insert(-1,marker)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(bad,self.guard,6,7)
 
     def test_retained_reader(self):
         for case in range(8):

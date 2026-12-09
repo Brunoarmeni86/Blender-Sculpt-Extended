@@ -14102,6 +14102,114 @@ static bool multires_rc2_write_carry_packet(const char *path,
   return bool(out);
 }
 
+/* D4D5B2: bind the actual original master slots without publishing.
+ * The proposal is consumed only after all private readers and the wire
+ * encoder have finished. The exchange owns only NEW allocations, and
+ * its destruction discards them. No exchange_unchecked call is allowed
+ * here. The outer caller independently checks unchanged master bytes.
+ * This synchronous diagnostic is not a lifetime lease or commit ticket. */
+static bool multires_rc2_prepare_original_slots(
+    MultiresModifierData &mmd, RC2OwnedCarryProposal &proposal)
+{
+  using namespace bke::multires_transaction;
+  using Grid=RC2OwnedCarryProposal::Grid;
+  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
+  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); } };
+  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); } };
+  using PageSwap=SparseOwnedExchange<Grid,PageRelease>;
+  using AxisSwap=SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
+  using LowSwap=SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  auto *layer=bke::multires_layers::active(mmd);
+  if (!layer || !proposal.terms || proposal.pages.empty() ||
+      layer->sculpt_uid!=proposal.uid || layer->disps!=proposal.original_directory ||
+      !layer->disps || !mmd.sculpt_corner_ids || proposal.grids<=0 ||
+      layer->grids_num!=proposal.grids || mmd.sculpt_corner_ids_num!=proposal.grids ||
+      layer->level!=proposal.level || mmd.totlvl!=proposal.level ||
+      proposal.terms->axis_stage_num<0 || proposal.terms->residual_stage_num<0 ||
+      std::memcmp(&layer->strength,&proposal.strength,sizeof(float))!=0)
+    return false;
+  const auto resolve_page=[&](uint64_t key) -> Grid ** {
+    if (bke::multires_layers::active(mmd)!=layer ||
+        layer->disps!=proposal.original_directory) return nullptr;
+    for (const auto &page:proposal.pages) {
+      if (uint64_t(page.corner)!=key) continue;
+      if (page.grid<0 || page.grid>=proposal.grids ||
+          mmd.sculpt_corner_ids[page.grid]!=page.corner ||
+          layer->disps[page.grid].disps!=page.original) return nullptr;
+      return &layer->disps[page.grid].disps;
+    }
+    return nullptr;
+  };
+  const int next_axis_count=proposal.terms->axis_stage_num;
+  const int next_low_count=proposal.terms->residual_stage_num;
+  const int old_axis_count=layer->axis_stage_num;
+  const int old_low_count=layer->residual_stage_num;
+  auto *const old_axis=layer->axis_stage;
+  auto *const old_low=layer->residual_stage;
+  if (bool(old_axis)!=bool(old_axis_count) || bool(old_low)!=bool(old_low_count) ||
+      bool(proposal.terms->axis_stage)!=bool(next_axis_count) ||
+      bool(proposal.terms->residual_stage)!=bool(next_low_count)) return false;
+  for (const auto &page:proposal.pages)
+    if (!resolve_page(uint64_t(page.corner)) || !page.replacement ||
+        page.replacement==page.original) return false;
+
+  PageSwap pages;
+  AxisSwap axis;
+  LowSwap low;
+  for (auto &page:proposal.pages) {
+    auto *slot=resolve_page(uint64_t(page.corner));
+    if (!slot) return false;
+    PageSwap::Pointer next(page.replacement);
+    page.replacement=nullptr;
+    if (!pages.add(uint64_t(page.corner),*slot,next)) return false;
+  }
+  AxisSwap::Pointer next_axis(proposal.terms->axis_stage);
+  proposal.terms->axis_stage=nullptr;
+  proposal.terms->axis_stage_num=0;
+  LowSwap::Pointer next_low(proposal.terms->residual_stage);
+  proposal.terms->residual_stage=nullptr;
+  proposal.terms->residual_stage_num=0;
+  const bool axis_used=old_axis || next_axis;
+  const bool low_used=old_low || next_low;
+  if (!pages.seal() ||
+      (axis_used && (!axis.add(layer->axis_stage,next_axis) || !axis.seal())) ||
+      (low_used && (!low.add(layer->residual_stage,next_low) || !low.seal())))
+    return false;
+  const auto resolve_axis=[&](uint64_t key) -> MultiresLayerAxisStage ** {
+    return key==0 && bke::multires_layers::active(mmd)==layer &&
+        layer->axis_stage==old_axis && layer->axis_stage_num==old_axis_count ?
+        &layer->axis_stage : nullptr;
+  };
+  const auto resolve_low=[&](uint64_t key) -> MultiresLayerResidualStage ** {
+    return key==0 && bke::multires_layers::active(mmd)==layer &&
+        layer->residual_stage==old_low && layer->residual_stage_num==old_low_count ?
+        &layer->residual_stage : nullptr;
+  };
+  /* Exercise stale-key refusal without altering the installed slots.
+   * Rebind only while the same synchronous original scope is alive. */
+  const auto cycle=[](auto &exchange,const auto &resolve) {
+    if (!exchange.ready()) return false;
+    exchange.release_binding();
+    if (exchange.ready() ||
+        exchange.rebind([&](uint64_t key) -> decltype(resolve(key)) { return nullptr; }) ||
+        exchange.ready() || !exchange.rebind(resolve) || !exchange.ready()) return false;
+    exchange.release_binding();
+    return !exchange.ready();
+  };
+  if (!cycle(pages,resolve_page) ||
+      (axis_used && !cycle(axis,resolve_axis)) ||
+      (low_used && !cycle(low,resolve_low)) ||
+      layer->axis_stage!=old_axis || layer->residual_stage!=old_low ||
+      layer->axis_stage_num!=old_axis_count || layer->residual_stage_num!=old_low_count)
+    return false;
+  for (const auto &page:proposal.pages)
+    if (!resolve_page(uint64_t(page.corner))) return false;
+  std::printf("[STABLE01_RC2_ORIGINAL_PREPARE] result=PREPARED pages=%llu axis=%d low=%d "
+              "stale_refused=1 released=1 copied_payloads=0 master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(pages.size()),next_axis_count,next_low_count);
+  return true;
+}
+
 static const char *multires_rc2_second_stroke_trial(
     Mesh &mesh,
     const MultiresModifierData &mmd,
@@ -14110,7 +14218,9 @@ static const char *multires_rc2_second_stroke_trial(
     uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
     uint64_t &r_mismatch, uint64_t &r_protected,
     const bool verify_other_layers = false,
-    std::vector<uint32_t> *r_packet = nullptr)
+    std::vector<uint32_t> *r_packet = nullptr,
+    MultiresModifierData *prepare_master = nullptr,
+    const bool prepare_allowed = false)
 {
   if (r_packet) r_packet->clear();
   std::unique_ptr<RC2OwnedCarryProposal> owned;
@@ -14131,6 +14241,15 @@ static const char *multires_rc2_second_stroke_trial(
   if (valid && exact && r_packet &&
       !multires_rc2_make_carry_packet(mmd,ccg,*owned,prior,*r_packet))
     return "REFUSED_TRANSFER_CODEC";
+  if (valid && exact && prepare_master) {
+    if (prepare_master!=&mmd || !r_packet) return "REFUSED_MASTER_PREPARE_SCOPE";
+    if (!prepare_allowed) {
+      std::printf("[STABLE01_RC2_ORIGINAL_PREPARE] result=REFUSED_ALIAS pages=0 axis=0 low=0 "
+                  "stale_refused=0 released=0 copied_payloads=0 master_stores=0 authority=0\n");
+    }
+    else if (!multires_rc2_prepare_original_slots(*prepare_master,*owned))
+      return "REFUSED_MASTER_PREPARE";
+  }
   return valid ? result : "REFUSED_OWNED_ORACLE";
 }
 
@@ -14698,7 +14817,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                   changed,pages,revoked,mismatch,protected_mismatch) :
               multires_rc2_second_stroke_trial(
                   *prior_mesh,*mmd,*ccg,prior,changed,pages,revoked,mismatch,protected_mismatch,
-                  false,export_requested ? &packet_words : nullptr);
+                  false,export_requested ? &packet_words : nullptr,
+                  export_requested ? mmd : nullptr,
+                  allocations_before.complete && allocations_before.duplicates==0);
           const auto boundary_matches = [&]() {
             if (exhausted || !BLI_thread_is_main() ||
                 object->runtime->sculpt_session != &ss ||

@@ -334,6 +334,23 @@ def validate_pending_evidence(lines, stderr, case, uid):
     boundary["master_allocation_census"]=dict(occurrences=occurrences,duplicates=duplicates,
                                                 observed_complete=bool(allocation_complete),
                                                 authority=False)
+    prepare_re=re.compile(r"^\[STABLE01_RC2_ORIGINAL_PREPARE\] result=(PREPARED|REFUSED_ALIAS) pages=(\d+) axis=(\d+) low=(\d+) stale_refused=([01]) released=([01]) copied_payloads=0 master_stores=0 authority=0$")
+    prepare=[prepare_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_ORIGINAL_PREPARE]")]
+    if case in (0,1,3,4):
+        if len(prepare)!=1 or not prepare[0]:
+            raise ValueError("Missing or invalid original slot preparation")
+        prep_state=prepare[0][1]
+        fields=tuple(map(int,prepare[0].groups()[1:]))
+        if allocation_complete and duplicates==0:
+            if prep_state!="PREPARED" or fields!=(owned_pages,owned_axis,owned_low,1,1):
+                raise ValueError("Original slot preparation did not match owned proposal")
+        elif prep_state!="REFUSED_ALIAS" or fields!=(0,0,0,0,0):
+            raise ValueError("Aliased or incomplete master entered slot preparation")
+    else:
+        if prepare:
+            raise ValueError("Protected or detached fixture entered original slot preparation")
+        prep_state="NOT_ADMITTED"
+    boundary["original_prepare"]=dict(result=prep_state,authority=False)
     boundary["geometry_bytes"] = int(byte_rows[0][1])
     boundary["stale_witness_refused"] = True
     multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")
