@@ -243,6 +243,11 @@ def validate_pending_evidence(lines, stderr, case, uid):
     elif owned_state != "MATCH" or present != 1 or owned_pages != int(pages):
         raise ValueError("Owned carry did not reconstruct or page count differs")
     owned = dict(result=owned_state, pages=owned_pages, axis=owned_axis, low=owned_low)
+    boundary_re = re.compile(r"^\[STABLE01_RC2_CARRY_BOUNDARY\] result=MATCH exhausted=0 detached=([01]) master_stores=0 authority=0$")
+    boundaries = [boundary_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BOUNDARY]")]
+    if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
+        raise ValueError("Missing or stale original session boundary")
+    boundary = dict(result="MATCH", detached=bool(int(boundaries[0][1])))
     multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")
     multi_carry_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_CARRY\] result=(EXACT_PRIVATE|EXACT_PRIVATE_LOW) other_unchanged=1 master_stores=0 authority=0$")
     oracles = [multi_oracle_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")]
@@ -265,7 +270,7 @@ def validate_pending_evidence(lines, stderr, case, uid):
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
                 corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
                 mask_origin=origin, mask_samples=samples, mask_preserved=True,
-                seam_pairs=expected_pairs, reader_census=reader, multilayer=multi, owned_carry=owned,
+                seam_pairs=expected_pairs, reader_census=reader, multilayer=multi, owned_carry=owned, carry_boundary=boundary,
                 coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
 
