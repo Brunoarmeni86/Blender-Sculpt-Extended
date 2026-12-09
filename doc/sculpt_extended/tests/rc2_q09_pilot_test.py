@@ -110,7 +110,7 @@ class PendingGate(unittest.TestCase):
             *([f"[STABLE01_RC2_MULTILAYER_ORACLE] result=MATCH weight={'0.5' if case==6 else '-0.5'} owners=2 samples=93636 mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0",
                "[STABLE01_RC2_OTHER_SURFACE] result=MATCH samples=93636 mismatch=0 master_stores=0 authority=0",
                f"[STABLE01_RC2_MULTILAYER_CARRY] result={state} other_unchanged=1 master_stores=0 authority=0"] if case in (6,7) else []),
-            *([] if protected else [f"[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 pages={changed} master_stores=0 authority=0"]),
+            *([] if protected else ["[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 payload_states=3 retired_refusals=3 master_stores=0 authority=0", f"[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 pages={changed} master_stores=0 authority=0"]),
             (f"[STABLE01_RC2_OWNED_CARRY] result=MATCH proposal=1 pages={changed} axis=1 low=1 master_stores=0 authority=0"
              if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
             "[STABLE01_RC2_CARRY_BYTES] result=MATCH bytes=123456 stale_refused=1 master_stores=0 authority=0",
@@ -217,6 +217,22 @@ class PendingGate(unittest.TestCase):
                 validate_pending_evidence(bad, self.guard, 0, 7)
         bad = self.rows(2)
         bad.insert(-1, "[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 pages=1 master_stores=0 authority=0")
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(bad, self.guard, 2, 7)
+
+    def test_private_rollback_witness(self):
+        for case in range(8):
+            row = validate_pending_evidence(self.rows(case), self.guard, case, 7)
+            self.assertEqual(row["owned_carry"]["private_rollback"],
+                             "NOT_ADMITTED" if case in (2,5) else "MATCH")
+        for bad in ([s for s in self.rows() if not s.startswith("[STABLE01_RC2_PRIVATE_ROLLBACK]")],
+                    [s.replace("wrong_surface_refused=1", "wrong_surface_refused=0") for s in self.rows()],
+                    [s.replace("payload_states=3", "payload_states=2") for s in self.rows()],
+                    [s.replace("retired_refusals=3", "retired_refusals=2") for s in self.rows()]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad, self.guard, 0, 7)
+        bad = self.rows(2)
+        bad.insert(-1, "[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 payload_states=3 retired_refusals=3 master_stores=0 authority=0")
         with self.assertRaises(ValueError):
             validate_pending_evidence(bad, self.guard, 2, 7)
 
