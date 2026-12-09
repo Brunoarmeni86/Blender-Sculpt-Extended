@@ -31,6 +31,13 @@ def lane(kind="CURRENT", **changes):
         "undo_clone_states": "1",
         "undo_clone_pages": "8",
         "undo_clone_mismatch": "0",
+        "replay_pages": "8",
+        "typed_pages": "8",
+        "typed_abort": "1",
+        "typed_exchange": "1",
+        "typed_restore": "1",
+        "typed_rejected": "2",
+        "typed_mismatch": "0",
         "multi_oracle_samples": "0" if historical else "100",
         "multi_oracle_overlap": "0" if historical else "3",
         "multi_oracle_mismatch": "0",
@@ -48,7 +55,7 @@ class QualificationTest(unittest.TestCase):
     def test_research_failures_are_not_qualification(self):
         for status in ("NOT_RUN", "REFUSED_BINDING", "MISMATCH",
                        "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY",
-                       "REFUSED_UNDO_CLONE"):
+                       "REFUSED_UNDO_CLONE", "REFUSED_TYPED_EXCHANGE"):
             with self.subTest(status=status):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(bound_result=status)]])["result"], "FAIL")
@@ -75,6 +82,20 @@ class QualificationTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(**change)]])["result"], "FAIL")
+
+    def test_typed_exchange_evidence(self):
+        for change in ({"typed_pages": "0"}, {"typed_pages": "7"},
+                       {"replay_pages": "9"}, {"typed_abort": "0"},
+                       {"typed_exchange": "0"}, {"typed_restore": "0"},
+                       {"typed_rejected": "1"}, {"typed_mismatch": "1"}):
+            with self.subTest(change=change):
+                self.assertEqual(qualify_bound_residuals(
+                    [[lane(**change)]])["result"], "FAIL")
+
+    def test_missing_typed_counter(self):
+        row = lane()
+        del row["typed_pages"]
+        self.assertEqual(qualify_bound_residuals([[row]])["result"], "FAIL")
 
     def test_missing_counter(self):
         row = lane()

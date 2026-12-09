@@ -439,7 +439,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "geometry_exchange", "geometry_restore", "geometry_changed",
                       "geometry_mismatch", "multi_oracle_samples", "multi_oracle_mismatch",
                       "multi_oracle_overlap", "undo_clone_pages", "undo_clone_states",
-                      "undo_clone_mismatch")}
+                      "undo_clone_mismatch", "typed_pages", "typed_exchange", "typed_restore",
+                      "typed_abort", "typed_rejected", "typed_mismatch")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -527,7 +528,7 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
             bound = row["bound_result"]
             if (bound not in {"NOT_RUN", "REFUSED_BINDING", "MISMATCH",
                               "REFUSED_MULTI", "MULTI_MISMATCH", "REFUSED_GEOMETRY",
-                              "REFUSED_UNDO_CLONE", "MATCH_PRIVATE"}
+                              "REFUSED_UNDO_CLONE", "REFUSED_TYPED_EXCHANGE", "MATCH_PRIVATE"}
                     or not 0 <= counts["bound_states"] <= 9
                     or counts["bound_faces"] > 512
                     or counts["bound_multi_rejected"] > 3
@@ -559,6 +560,16 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                     or counts["geometry_restore"] != 1 or counts["geometry_mismatch"]
                     or not counts["geometry_changed"]):
                 raise ValueError("Detached geometry exchange/restore not qualified")
+            if (not 0 <= counts["typed_restore"] <= counts["typed_exchange"]
+                    <= counts["typed_abort"] <= 1 or counts["typed_rejected"] > 2
+                    or counts["typed_pages"] > counts["replay_pages"]):
+                raise ValueError("Invalid Q08 typed exchange counters")
+            if bound == "MATCH_PRIVATE" and (
+                    counts["typed_abort"] != 1 or counts["typed_exchange"] != 1
+                    or counts["typed_restore"] != 1 or counts["typed_rejected"] != 2
+                    or counts["typed_mismatch"] or not counts["typed_pages"]
+                    or counts["typed_pages"] != counts["replay_pages"]):
+                raise ValueError("Typed sparse page exchange not qualified")
             if (counts["undo_clone_states"] > 1
                     or counts["multi_oracle_samples"] > 131072
                     or counts["multi_oracle_mismatch"] > counts["multi_oracle_samples"]
@@ -612,9 +623,12 @@ def qualify_bound_residuals(groups):
                     "geometry_abort": 1, "geometry_exchange": 1, "geometry_restore": 1,
                     "geometry_mismatch": 0, "undo_clone_states": 1,
                     "undo_clone_mismatch": 0, "multi_oracle_mismatch": 0,
+                    "typed_abort": 1, "typed_exchange": 1, "typed_restore": 1,
+                    "typed_rejected": 2, "typed_mismatch": 0,
                 }
                 valid = all(int(row[key]) == value for key, value in required.items())
                 valid &= int(row["geometry_changed"]) > 0 and int(row["undo_clone_pages"]) > 0
+                valid &= int(row["typed_pages"]) == int(row["replay_pages"]) > 0
                 samples = int(row["multi_oracle_samples"])
                 overlap = int(row["multi_oracle_overlap"])
                 valid &= (0 < overlap <= samples <= 131072 if lane == "CURRENT"
