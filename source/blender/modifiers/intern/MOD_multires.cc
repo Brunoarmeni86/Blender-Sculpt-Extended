@@ -406,7 +406,8 @@ static bool q09_read_carry(carry_wire::Packet &packet)
 
 static bool q09_carry_replace(MultiresModifierData &mmd,
                               const carry_wire::Packet &p,
-                              const bool rollback)
+                              const bool rollback,
+                              const bool reopen)
 {
   using namespace bke::multires_transaction;
   using Grid=float[3];
@@ -507,6 +508,12 @@ static bool q09_carry_replace(MultiresModifierData &mmd,
     }
     return true;
   };
+  if (reopen) {
+    if (!pages_match(true) || !state_matches(p.after)) return false;
+    std::printf("[RC2_Q09_CARRY_IMPORT] result=VERIFIED pages=%llu scope=FILE_LOAD live_readers=0\n",
+                static_cast<unsigned long long>(p.pages.size()));
+    return true;
+  }
   if (!pages_match(false) || !state_matches(p.before)) return false;
   /* Validate retained correction keys against the actual unchanged High
    * pages, not only the records covered by the packet. */
@@ -592,10 +599,13 @@ static bool q09_carry_replace(MultiresModifierData &mmd,
 static void q09_import_master(MultiresModifierData &mmd)
 {
   if (!q09_corrected_fixture(mmd) ||
-      (!q09_carry_phase("q09_import") && !q09_carry_phase("q09_import_rollback"))) return;
+      (!q09_carry_phase("q09_import") && !q09_carry_phase("q09_import_rollback") &&
+       !q09_carry_phase("q09_import_reopen"))) return;
   try {
     carry_wire::Packet packet;
-    if (q09_read_carry(packet) && q09_carry_replace(mmd,packet,q09_carry_phase("q09_import_rollback")))
+    if (q09_read_carry(packet) &&
+        q09_carry_replace(mmd,packet,q09_carry_phase("q09_import_rollback"),
+                          q09_carry_phase("q09_import_reopen")))
       return;
   }
   catch (...) {}
