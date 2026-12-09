@@ -243,6 +243,16 @@ def validate_pending_evidence(lines, stderr, case, uid):
     elif owned_state != "MATCH" or present != 1 or owned_pages != int(pages):
         raise ValueError("Owned carry did not reconstruct or page count differs")
     owned = dict(result=owned_state, pages=owned_pages, axis=owned_axis, low=owned_low)
+    generations_re = re.compile(r"^\[STABLE01_RC2_READER_GENERATIONS\] result=MATCH readers=2 raw_samples=(\d+) old_stable=1 next_after_retire=1 master_stores=0 authority=0$")
+    generations = [generations_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_READER_GENERATIONS]")]
+    if protected_case:
+        if generations:
+            raise ValueError("Protected input entered reader generation trial")
+    elif (len(generations) != 1 or not generations[0]
+          or not 0 < int(generations[0][1]) <= 128 or int(generations[0][1]) != int(changed)):
+        raise ValueError("Missing or invalid independent reader generation evidence")
+    owned["reader_generations"] = "NOT_ADMITTED" if protected_case else "MATCH"
+    owned["reader_raw_samples"] = 0 if protected_case else int(generations[0][1])
     exchange_re = re.compile(r"^\[STABLE01_RC2_PRIVATE_EXCHANGE\] result=MATCH states=3 stale_refused=1 pages=(\d+) master_stores=0 authority=0$")
     exchanges = [exchange_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_PRIVATE_EXCHANGE]")]
     if protected_case:
