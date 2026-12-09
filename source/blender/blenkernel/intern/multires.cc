@@ -13948,6 +13948,9 @@ bool multires_flush_mask_brush_updates(Object &object)
 bool multires_refresh_sculpt_ccg(Object *object, MultiresModifierData *mmd)
 {
   blender::bke::sculpt_cold_v01::Scope t15_trace("t15.refresh_sculpt_ccg", object);
+  /* A legacy in-place refresh would detach the typed correction binding.
+   * Require a new admitted modifier view instead of silently losing Low. */
+  if (mmd && bke::multires_layers::correction_stage_present(*mmd)) return false;
   if (object == nullptr || mmd == nullptr || object->runtime->sculpt_session == nullptr) {
     return false;
   }

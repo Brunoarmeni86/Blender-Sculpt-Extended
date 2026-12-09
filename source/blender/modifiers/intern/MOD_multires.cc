@@ -14,6 +14,7 @@
 #include <atomic>
 #include <string>
 #include <new>
+#include <memory>
 
 #include "MEM_guardedalloc.h"
 
@@ -46,6 +47,9 @@
 #include "BKE_multires.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_sparse_owned_exchange.hh"
+#include "BKE_multires_transaction.hh"
+#include "BKE_subdiv_eval.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_paint.hh"
 #include "BKE_subdiv.hh"
@@ -252,6 +256,110 @@ static bool residual_io_marker(const MultiresModifierData &mmd)
   const char *mode = std::getenv("BSE_RC2_RESIDUAL_IO");
   return G.background && mode && mode[0] &&
          std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0;
+}
+
+/* Q09 pilot is restricted to the disposable background fixture, with
+ * an explicit process opt-in. It is not a production feature flag. */
+static bool q09_corrected_fixture(const MultiresModifierData &mmd)
+{
+  const char *value = std::getenv("BSE_RC2_CORRECTED_EVAL");
+  return G.background && value && std::strcmp(value, "1") == 0 &&
+         std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0;
+}
+
+/* Original decoded modifier storage, before evaluated readers exist.
+ * Only materialize a previously implicit page; never replace/free an
+ * existing file-reader allocation here. This is a one-shot synthetic
+ * native master transaction, NOT a sculpt stroke or live Undo. */
+static void q09_seed_master(MultiresModifierData &mmd)
+{
+  if (!q09_corrected_fixture(mmd)) return;
+  const char *phase = std::getenv("BSE_RC2_IO_PHASE");
+  if (!phase || std::strcmp(phase, "q09_seed") != 0 ||
+      bke::multires_layers::correction_stage_present(mmd) ||
+      mmd.totlvl < 3 || mmd.totlvl > 9 || mmd.sculptlvl != mmd.totlvl) return;
+  MultiresSculptLayer *target = nullptr;
+  for (auto &entry : mmd.sculpt_layers) {
+    if (std::strcmp(entry.name, "RC2_RESIDUAL_IO_LAYER") != 0) continue;
+    if (target) return;
+    target = &entry;
+  }
+  if (!target || target->sculpt_uid <= 0 ||
+      !bke::multires_layers::is_effective(*target) ||
+      target->level != mmd.totlvl || !target->disps || target->grids_num <= 0 ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != target->grids_num ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(target->grids_num) * sizeof(int) ||
+      MEM_allocN_len(target->disps) < size_t(target->grids_num) * sizeof(MDisps)) return;
+  const int side = bke::subdiv::grid_size_from_level(mmd.totlvl);
+  const int area = side * side;
+  if (int64_t(target->grids_num) * area > 131072) return;
+  int g = -1;
+  for (int i = 0; i < target->grids_num; ++i) {
+    const auto &page = target->disps[i];
+    if (!page.disps && !page.hidden && page.level == target->level && page.totdisp == area) {
+      g = i;
+      break;
+    }
+  }
+  if (g < 0 || mmd.sculpt_corner_ids[g] <= 0) return;
+  const int corner = mmd.sculpt_corner_ids[g];
+  for (int i = 0; i < target->grids_num; ++i)
+    if (i != g && mmd.sculpt_corner_ids[i] == corner) return;
+  using Grid = float[3];
+  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
+  struct AxisRelease {
+    void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); }
+  };
+  struct LowRelease {
+    void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); }
+  };
+  using namespace bke::multires_transaction;
+  using PageSwap = SparseOwnedExchange<Grid, PageRelease>;
+  using AxisSwap = SparseOwnedExchange<MultiresLayerAxisStage, AxisRelease>;
+  using LowSwap = SparseOwnedExchange<MultiresLayerResidualStage, LowRelease>;
+  Plan budget(1024 * 1024);
+  if (!budget.reserve(area, sizeof(Grid)) ||
+      !budget.reserve(1, sizeof(MultiresLayerAxisStage)) ||
+      !budget.reserve(1, sizeof(MultiresLayerResidualStage))) return;
+  PageSwap::Pointer page(MEM_new_array_zeroed<Grid>(area, "Q09 original master page"));
+  AxisSwap::Pointer axis(MEM_new_array<MultiresLayerAxisStage>(1, "Q09 original Axis"));
+  LowSwap::Pointer low(MEM_new_array<MultiresLayerResidualStage>(1, "Q09 original Low"));
+  if (!page || !axis || !low) return;
+  /* Distinct interior samples make Axis and Low independently observable. */
+  page.get()[side + 1][2] = 0x1p-5f;
+  axis.get()[0] = {};
+  axis.get()[0].corner_id = corner;
+  axis.get()[0].sample = side + 1;
+  std::memcpy(axis.get()[0].high, page.get()[side+1], sizeof(float[3]));
+  axis.get()[0].tangent_z = 0x1p-6f;
+  low.get()[0] = {};
+  low.get()[0].corner_id = corner;
+  low.get()[0].sample = side + 2;
+  std::memcpy(low.get()[0].high, page.get()[side+2], sizeof(float[3]));
+  low.get()[0].low[2] = 0x1p-7f;
+  PageSwap pages;
+  AxisSwap axes;
+  LowSwap lows;
+  if (!pages.add(uint64_t(corner), target->disps[g].disps, page) ||
+      !axes.add(target->axis_stage, axis) || !lows.add(target->residual_stage, low) ||
+      !pages.seal() || !axes.seal() || !lows.seal() ||
+      !budget.seal(pages.ready() && axes.ready() && lows.ready())) return;
+  /* No live evaluator exists at this read callback. No old allocation is
+   * retired: all three previous slots are null. No allocations or callbacks
+   * between the first pointer store and publication of both counts. */
+  bke::multires_layers::weight_hot_delta_cache_invalidate(target);
+  pages.exchange_unchecked();
+  axes.exchange_unchecked();
+  lows.exchange_unchecked();
+  target->axis_stage_num = target->residual_stage_num = 1;
+  budget.mark_published();
+  pages.release_binding();
+  axes.release_binding();
+  lows.release_binding();
+  std::printf("[RC2_Q09_MASTER] result=COMMITTED pages=1 axis=1 low=1 corner=%d "
+              "uid=%d level=%d high_sample=%d low_sample=%d live_readers=0 scope=FILE_LOAD\n",
+              corner, target->sculpt_uid, target->level, side+1, side+2);
+  std::fflush(stdout);
 }
 
 static void residual_io_trace(const MultiresModifierData &mmd, const char *phase)
@@ -532,6 +640,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     }
   }
   residual_io_seed(*mmd);
+  q09_seed_master(*mmd);
   residual_io_trace(*mmd, "READ");
   /* Upgrade legacy dense zero payloads at the non-interactive file-load
    * boundary. This reduces resident memory without adding work to strokes. */
@@ -987,8 +1096,19 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   const char *trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool trace = trace_env && trace_env[0] && trace_env[0] != '0';
   const double attach_start = trace ? BLI_time_now_seconds() : 0.0;
+  const bool corrected = q09_corrected_fixture(*mmd) &&
+                         bke::multires_layers::correction_stage_present(*mmd);
   bke::subdiv::displacement_attach_from_multires(
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *ctx->object));
+  if (corrected && (mmd->totlvl < 2 || mmd->totlvl > 9 ||
+                    ccg_settings.resolution != (1 << mmd->totlvl) + 1 ||
+                    !bke::subdiv::displacement_bind_staged_corrections(*subdiv, *mesh, *mmd))) {
+    bke::subdiv::displacement_detach(subdiv);
+    BKE_modifier_set_error(ctx->object, &mmd->modifier,
+                           "Q09 corrected CCG binding refused");
+    std::printf("[RC2_Q09_CCG] result=REFUSED reason=binding\n");
+    return nullptr;
+  }
   if (trace) {
     std::printf("[MULTIRES_DISPLACEMENT_ATTACH] total=%.3fms\n",
                 (BLI_time_now_seconds() - attach_start) * 1000.0);
@@ -1009,7 +1129,99 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   }
   if (result && result->runtime->subdiv_ccg) {
     SubdivCCG &ccg = *result->runtime->subdiv_ccg;
-    if (multires_topology_cache_s02_enabled() && ccg.subdiv) {
+    if (corrected) {
+      /* Compare the actual modifier CCG to a fresh evaluator using the
+       * prior explicit single-owner shadow (no typed binder). Axis-only
+       * and High-only references additionally require non-vacuous terms. */
+      const MultiresSculptLayer *owner = nullptr;
+      bool valid = true;
+      for (const auto &entry : mmd->sculpt_layers) {
+        if (!bke::multires_layers::correction_stage_present(entry)) continue;
+        if (owner || entry.axis_stage_num != 1 || entry.residual_stage_num != 1 ||
+            !bke::multires_layers::is_effective(entry)) { valid = false; break; }
+        owner = &entry;
+      }
+      int grid = -1;
+      if (valid && owner) {
+        for (int g = 0; g < mmd->sculpt_corner_ids_num; ++g)
+          if (mmd->sculpt_corner_ids[g] == owner->axis_stage[0].corner_id) grid = g;
+        valid = grid >= 0 && owner->axis_stage[0].corner_id == owner->residual_stage[0].corner_id;
+      }
+      else valid = false;
+      uint64_t mismatch = 0, axis_changed = 0, low_changed = 0, outside = 0;
+      if (valid) {
+        using namespace bke::subdiv;
+        Settings settings;
+        BKE_multires_subdiv_settings_init(&settings, mmd);
+        const int area = ccg.grid_area;
+        const auto &a = owner->axis_stage[0];
+        const auto &l = owner->residual_stage[0];
+        const int64_t axis_slot = int64_t(grid) * area + a.sample;
+        const int64_t low_slot = int64_t(grid) * area + l.sample;
+        const auto reference = [&](const bool use_axis, const bool use_low) {
+          std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> ref(
+              new_from_mesh(&settings, mesh), bke::subdiv::free);
+          if (!ref) return std::unique_ptr<SubdivCCG>{};
+          displacement_attach_from_multires(ref.get(), mesh, mmd,
+                                            multires_texture_mapping_matrix(*mmd, *ctx->object));
+          const MultiresAxisCorrection axis{axis_slot, a.tangent_z};
+          if (use_axis && !displacement_set_multires_axis_shadow(
+                              *ref, *owner, Span<MultiresAxisCorrection>(&axis, 1)))
+            return std::unique_ptr<SubdivCCG>{};
+          if (use_low) {
+            ref->rc2_tangent_low_shadow.reinitialize(1);
+            ref->rc2_tangent_low_shadow[0] = {uint64_t(low_slot), float3(l.low)};
+            ref->rc2_tangent_low_directory = owner->disps;
+            ref->rc2_tangent_low_area = area;
+          }
+          if (!eval_begin_from_mesh(ref.get(), mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+            return std::unique_ptr<SubdivCCG>{};
+          SubdivToCCGSettings reference_settings = ccg_settings;
+          reference_settings.need_mask = false;
+          return BKE_subdiv_to_ccg(*ref.release(), reference_settings, *mesh, nullptr, false);
+        };
+        const auto equal = [](const float3 &a, const float3 &b) {
+          for (int i = 0; i < 3; ++i) {
+            const float x = a[i], y = b[i];
+            if (!std::isfinite(x) || !std::isfinite(y) ||
+                std::memcmp(&x, &y, sizeof(float)) != 0) return false;
+          }
+          return true;
+        };
+        auto combined = reference(true, true);
+        auto axis_only = reference(true, false);
+        auto high_only = reference(false, false);
+        valid = combined && axis_only && high_only &&
+                combined->positions.size() == ccg.positions.size() &&
+                axis_only->positions.size() == ccg.positions.size() &&
+                high_only->positions.size() == ccg.positions.size();
+        if (valid) {
+          for (int64_t slot = 0; slot < ccg.positions.size(); ++slot) {
+            mismatch += !equal(ccg.positions[slot], combined->positions[slot]);
+            const bool da = !equal(axis_only->positions[slot], high_only->positions[slot]);
+            const bool dl = !equal(combined->positions[slot], axis_only->positions[slot]);
+            axis_changed += da;
+            low_changed += dl;
+            outside += (da && slot != axis_slot) || (dl && slot != low_slot);
+          }
+          valid = mismatch == 0 && axis_changed == 1 && low_changed == 1 && outside == 0;
+        }
+      }
+      std::printf("[RC2_Q09_CCG] result=%s samples=%lld mismatch=%llu axis_changed=%llu "
+                  "low_changed=%llu outside=%llu scope=MODIFIER_CCG\n",
+                  valid ? "MATCH" : "FAIL",
+                  static_cast<long long>(ccg.positions.size()),
+                  static_cast<unsigned long long>(mismatch),
+                  static_cast<unsigned long long>(axis_changed),
+                  static_cast<unsigned long long>(low_changed),
+                  static_cast<unsigned long long>(outside));
+      std::fflush(stdout);
+      if (!valid) {
+        BKE_id_free(nullptr, result);
+        return nullptr;
+      }
+    }
+    if (!corrected && multires_topology_cache_s02_enabled() && ccg.subdiv) {
       /* Publish only after a successful CCG build. Retention is optional;
        * failure to allocate a cache entry cannot fail the completed build. */
       bke::subdiv::Subdiv *replacement = nullptr;
@@ -1156,6 +1368,12 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
 
   const bool sculpt_base_mesh = mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh;
 
+  if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd) &&
+      (!(ctx->object->mode & OB_MODE_SCULPT) || for_orco || for_render || sculpt_base_mesh)) {
+    BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture supports exact Sculpt CCG only");
+    return result;
+  }
+
   if ((ctx->object->mode & OB_MODE_SCULPT) && !for_orco && !for_render && !sculpt_base_mesh) {
     /* NOTE: CCG takes ownership over Subdiv. */
     result = multires_as_ccg(mmd, ctx, mesh, subdiv);
@@ -1240,6 +1458,10 @@ static void deform_matrices(ModifierData *md,
 
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(md);
 
+  if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd)) {
+    BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture does not admit deform matrices");
+    return;
+  }
   bke::subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, mmd);
   if (subdiv_settings.level == 0) {
