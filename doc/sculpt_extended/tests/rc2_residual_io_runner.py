@@ -231,6 +231,18 @@ def validate_pending_evidence(lines, stderr, case, uid):
         raise ValueError("Private candidate not exact: " + state)
     if state == "EXACT_PRIVATE_LOW" and not reader:
         raise ValueError("Missing Low solver reader census")
+    owned_re = re.compile(r"^\[STABLE01_RC2_OWNED_CARRY\] result=(MATCH|EMPTY) proposal=([01]) pages=(\d+) axis=(\d+) low=(\d+) master_stores=0 authority=0$")
+    owned_rows = [owned_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_OWNED_CARRY]")]
+    if len(owned_rows) != 1 or not owned_rows[0]:
+        raise ValueError("Missing or invalid owned carry witness")
+    owned_state, present, owned_pages, owned_axis, owned_low = owned_rows[0].groups()
+    present, owned_pages, owned_axis, owned_low = map(int, (present, owned_pages, owned_axis, owned_low))
+    if protected_case:
+        if owned_state != "EMPTY" or present or owned_pages or owned_axis or owned_low:
+            raise ValueError("Protected input produced owned data")
+    elif owned_state != "MATCH" or present != 1 or owned_pages != int(pages):
+        raise ValueError("Owned carry did not reconstruct or page count differs")
+    owned = dict(result=owned_state, pages=owned_pages, axis=owned_axis, low=owned_low)
     multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")
     multi_carry_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_CARRY\] result=(EXACT_PRIVATE|EXACT_PRIVATE_LOW) other_unchanged=1 master_stores=0 authority=0$")
     oracles = [multi_oracle_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")]
@@ -253,7 +265,7 @@ def validate_pending_evidence(lines, stderr, case, uid):
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
                 corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
                 mask_origin=origin, mask_samples=samples, mask_preserved=True,
-                seam_pairs=expected_pairs, reader_census=reader, multilayer=multi,
+                seam_pairs=expected_pairs, reader_census=reader, multilayer=multi, owned_carry=owned,
                 coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
 
