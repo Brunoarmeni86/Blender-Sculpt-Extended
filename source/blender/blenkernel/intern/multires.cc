@@ -14468,7 +14468,8 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
                                                 std::vector<unsigned char> &bytes,
                                                 const bool compare,
                                                 size_t *r_payload_offset = nullptr,
-                                                RC2MasterAllocationCensus *r_allocations = nullptr)
+                                                RC2MasterAllocationCensus *r_allocations = nullptr,
+                                                const bool channels_only = false)
 {
   if (r_payload_offset) *r_payload_offset = 0;
   if (r_allocations) *r_allocations = {};
@@ -14502,10 +14503,13 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
     return true;
   };
   const auto value = [&](const auto &v) { return append(&v,sizeof(v)); };
+  const auto identity = [&](const void *p) {
+    const uintptr_t address = channels_only ? uintptr_t(p!=nullptr) : uintptr_t(p);
+    return value(address);
+  };
   const auto block = [&](const void *p, size_t count) {
     record_owner(p);
-    const uintptr_t address = uintptr_t(p);
-    return value(address) && value(count) && append(p,count);
+    return identity(p) && value(count) && append(p,count);
   };
   const auto span = [&](const auto &v) {
     const auto count = v.size();
@@ -14521,31 +14525,40 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
     return false;
   const auto grids = [&](const MDisps *directory, int count) {
     record_owner(directory);
-    if (!value(uintptr_t(directory)) || !value(count) || count < 0 ||
+    if (!identity(directory) || !value(count) || count < 0 ||
         count > mesh.corners_num ||
         (count && (!directory || MEM_allocN_len(directory) < size_t(count)*sizeof(MDisps))))
       return false;
     for (int g=0; g<count; ++g) {
       const auto &grid = directory[g];
-      if (!value(grid.level) || !value(grid.totdisp) || !value(uintptr_t(grid.hidden)) ||
+      if (!value(grid.level) || !value(grid.totdisp) || !identity(grid.hidden) ||
           grid.totdisp < 0 || size_t(grid.totdisp) > budget/sizeof(float[3]))
         return false;
       const size_t n = grid.disps ? size_t(grid.totdisp)*sizeof(float[3]) : 0;
-      if ((grid.disps && MEM_allocN_len(grid.disps)<n) || !block(grid.disps,n))
-        return false;
-      if (r_payload_offset && n && !*r_payload_offset)
-        *r_payload_offset = cursor-n;
+      if (!channels_only) {
+        if ((grid.disps && MEM_allocN_len(grid.disps)<n) || !block(grid.disps,n))
+          return false;
+        if (r_payload_offset && n && !*r_payload_offset)
+          *r_payload_offset = cursor-n;
+      }
       /* Visibility was previously represented only by its address. */
       const size_t hidden_bytes=grid.hidden ? BLI_BITMAP_SIZE(grid.totdisp) : 0;
-      if ((grid.hidden && (!hidden_bytes || MEM_allocN_len(grid.hidden)<hidden_bytes)) ||
-          !block(grid.hidden,hidden_bytes)) return false;
+      if (grid.hidden && (!hidden_bytes || MEM_allocN_len(grid.hidden)<hidden_bytes))
+        return false;
+      if (channels_only) {
+        /* Serialize logical bits only; bitmap padding is not a channel. */
+        if (grid.hidden) for (int i=0;i<grid.totdisp;++i)
+          if (!value(static_cast<unsigned char>(BLI_BITMAP_TEST_BOOL(grid.hidden,i)))) return false;
+      }
+      else if (!block(grid.hidden,hidden_bytes)) return false;
     }
     return true;
   };
   const auto *base = static_cast<const MDisps *>(
       CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
-  if (!grids(base,base ? mesh.corners_num : 0) ||
-      !block(mmd.sculpt_corner_ids,size_t(mesh.corners_num)*sizeof(int)) ||
+  if (!grids(base,base ? mesh.corners_num : 0)) return false;
+  if (!channels_only) {
+  if (!block(mmd.sculpt_corner_ids,size_t(mesh.corners_num)*sizeof(int)) ||
       !span(mesh.vert_positions()) || !span(mesh.edges()) ||
       !span(mesh.corner_edges()) || !span(mesh.corner_verts()) ||
       !span(ccg.positions) || !span(ccg.masks))
@@ -14563,17 +14576,22 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       for (int i=0;i<ccg.grid_area;++i)
         if (!value(static_cast<unsigned char>(bool(ccg.grid_hidden[g][i])))) return false;
   }
+  }
+  /* Preserve layer identity/order and hidden channels even when High
+   * pages and correction arrays are deliberately changed by a carry. */
   if (!value(mmd.sculpt_layers.count())) return false;
   for (const auto &layer : mmd.sculpt_layers) {
     record_owner(&layer);
     if (layer.base_deltas || layer.base_verts_num ||
-        !value(uintptr_t(&layer)) || !value(layer.sculpt_uid) || !value(layer.level) ||
+        !identity(&layer) || !value(layer.sculpt_uid) || !value(layer.level) ||
         !value(layer.flag) || !value(layer.strength) ||
-        !grids(layer.disps,layer.grids_num) ||
+        !grids(layer.disps,layer.grids_num))
+      return false;
+    if (!channels_only && (
         !bke::multires_layers::axis_stage_valid(layer) ||
         !bke::multires_layers::residual_stage_valid(layer) ||
         !block(layer.axis_stage,size_t(layer.axis_stage_num)*sizeof(MultiresLayerAxisStage)) ||
-        !block(layer.residual_stage,size_t(layer.residual_stage_num)*sizeof(MultiresLayerResidualStage)))
+        !block(layer.residual_stage,size_t(layer.residual_stage_num)*sizeof(MultiresLayerResidualStage))))
       return false;
   }
   /* D4D4g: persistent non-position payloads are independent of High,
@@ -14583,7 +14601,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   const auto *masks=static_cast<const GridPaintMask *>(
       CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
   record_owner(masks);
-  if (!value(uintptr_t(masks))) return false;
+  if (!identity(masks)) return false;
   if (masks) {
     if (MEM_allocN_len(masks)<size_t(mesh.corners_num)*sizeof(GridPaintMask)) return false;
     for (int g=0;g<mesh.corners_num;++g) {
@@ -14601,7 +14619,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   }
   const auto colors=[&](const MultiresColorGrid *grids,int count,int level) {
     record_owner(grids);
-    if (!value(uintptr_t(grids)) || !value(count) || !value(level)) return false;
+    if (!identity(grids) || !value(count) || !value(level)) return false;
     if (!grids) return count==0;
     if (count!=mesh.corners_num ||
         MEM_allocN_len(grids)<size_t(count)*sizeof(MultiresColorGrid)) return false;
@@ -14620,12 +14638,12 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       !value(mmd.sculpt_color_attributes.count())) return false;
   for (const auto &attribute:mmd.sculpt_color_attributes) {
     record_owner(&attribute);
-    if (!value(uintptr_t(&attribute)) || !append(attribute.name,sizeof(attribute.name)) ||
+    if (!identity(&attribute) || !append(attribute.name,sizeof(attribute.name)) ||
         !colors(attribute.grids,attribute.grids_num,attribute.level)) return false;
   }
   const auto *face_sets=mmd.sculpt_face_set_grids;
   record_owner(face_sets);
-  if (!value(uintptr_t(face_sets)) || !value(mmd.sculpt_face_set_grids_num) ||
+  if (!identity(face_sets) || !value(mmd.sculpt_face_set_grids_num) ||
       !value(mmd.sculpt_face_set_level)) return false;
   if (face_sets) {
     if (mmd.sculpt_face_set_grids_num!=mesh.corners_num ||
@@ -14665,6 +14683,129 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       r_allocations->duplicates+=allocation_keys[j]==allocation_keys[j-1];
   }
   return !compare || cursor == bytes.size();
+}
+
+/* D4D6F: explicitly disposable materialized companion fixture. Seed
+ * before any corrected master exists, in Object mode, then use logical
+ * (pointer-free) bytes across independent native processes. No corrected
+ * geometry writer is enabled by this experiment. */
+bool multires_rc2_channels_probe(Object &object, const bool seed)
+{
+  const char *enable=std::getenv("BSE_RC2_CHANNELS");
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  const char *root=std::getenv("BSE_RC2_IO_ROOT");
+  if (!G.background || !BLI_thread_is_main() || !enable || std::strcmp(enable,"1")!=0 ||
+      !phase || !root || !*root || object.type!=OB_MESH || !object.data ||
+      DEG_is_evaluated_id(&object.id) || object.id.lib || object.id.override_library ||
+      std::strcmp(object.id.name+2,"RC2_RESIDUAL_IO_SOURCE")!=0 ||
+      !object.modifiers.is_single() || multires_publication_recovery_required(object))
+    return false;
+  Mesh *mesh=id_cast<Mesh *>(object.data);
+  if (!mesh || DEG_is_evaluated_id(&mesh->id) || ID_REAL_USERS(&mesh->id)!=1 ||
+      mesh->id.lib || mesh->id.override_library || mesh->key ||
+      CustomData_external_test(&mesh->corner_data,CD_MDISPS)) return false;
+  MultiresModifierData *mmd=nullptr;
+  for (ModifierData &md:object.modifiers)
+    if (md.type==eModifierType_Multires) mmd=reinterpret_cast<MultiresModifierData *>(&md);
+  if (!mmd || std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
+      mmd->totlvl<3 || mmd->totlvl>9 || mmd->sculptlvl!=mmd->totlvl ||
+      mesh->corners_num<8 || !mmd->sculpt_corner_ids ||
+      mmd->sculpt_corner_ids_num!=mesh->corners_num) return false;
+  const int level=mmd->totlvl, side=bke::subdiv::grid_size_from_level(level), area=side*side;
+  const int g=mesh->corners_num-1, sample=side+1;
+  if (int64_t(mesh->corners_num)*area>131072) return false;
+  try {
+    using namespace bke::multires_layers;
+    if (seed) {
+      if (std::strcmp(phase,"q09_prepare")!=0 || object.mode!=OB_MODE_OBJECT ||
+          object.runtime->sculpt_session || correction_stage_present(*mmd) ||
+          CustomData_has_layer(&mesh->corner_data,CD_GRID_PAINT_MASK) ||
+          mmd->sculpt_color_grids || mmd->sculpt_color_attribute[0] ||
+          !mmd->sculpt_color_attributes.is_empty() || mmd->sculpt_face_set_grids)
+        return false;
+      auto *base=static_cast<MDisps *>(CustomData_get_layer_for_write(
+          &mesh->corner_data,CD_MDISPS,mesh->corners_num));
+      if (!base || MEM_allocN_len(base)<size_t(mesh->corners_num)*sizeof(MDisps) ||
+          base[g].level!=level || base[g].totdisp!=area || base[g].hidden) return false;
+      auto *masks=static_cast<GridPaintMask *>(CustomData_add_layer(
+          &mesh->corner_data,CD_GRID_PAINT_MASK,CD_SET_DEFAULT,mesh->corners_num));
+      if (!masks) return false;
+      for (int j=0;j<mesh->corners_num;++j) {
+        masks[j].level=level;
+        masks[j].data=MEM_new_array_zeroed<float>(area,"RC2 fixture Mask");
+      }
+      masks[g].data[sample]=0.5f;
+      base[g].hidden=BLI_BITMAP_NEW(area,"RC2 fixture Visibility");
+      if (!base[g].hidden) return false;
+      BLI_BITMAP_ENABLE(base[g].hidden,sample+1);
+      if (!polypaint_attribute_activate(*mmd,"RC2_CHANNEL_A") ||
+          !polypaint_ensure(*mmd,level,mesh->corners_num)) return false;
+      auto *a=polypaint_grid_ensure_master(*mmd,g);
+      if (!a) return false;
+      a[sample][0]=0.25f;
+      if (!polypaint_attribute_activate(*mmd,"RC2_CHANNEL_B") ||
+          !polypaint_ensure(*mmd,level,mesh->corners_num)) return false;
+      auto *b=polypaint_grid_ensure_master(*mmd,g);
+      if (!b) return false;
+      b[sample][1]=0.75f;
+      if (!faceset_ensure_from_mesh(*mmd,*mesh,level)) return false;
+      int *ids=faceset_grid_ensure_dense(*mmd,g);
+      if (!ids) return false;
+      ids[sample]=7;
+      /* The fixture exits on any partial setup failure, without saving.
+       * This is not a general-purpose artist-facing editing operator. */
+      DEG_id_tag_update(&mesh->id,ID_RECALC_GEOMETRY);
+      DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
+      std::printf("[STABLE01_RC2_CHANNEL_SEED] result=SEEDED mask=1 visibility=1 colors=2 faceset=1 authority=0\n");
+      std::fflush(stdout);
+      return true;
+    }
+    if (std::strcmp(phase,"q09_seed")!=0 && std::strcmp(phase,"q09_reopen")!=0 &&
+        std::strcmp(phase,"q09_pending")!=0 && std::strcmp(phase,"q09_import")!=0 &&
+        std::strcmp(phase,"q09_import_rollback")!=0 && std::strcmp(phase,"q09_import_reopen")!=0)
+      return false;
+    SculptSession *ss=object.runtime->sculpt_session;
+    if (object.mode!=OB_MODE_SCULPT || !ss || !ss->subdiv_ccg ||
+        !ss->multires_ccg_view_valid() || ss->multires_modifier!=mmd ||
+        ss->cache || ss->filter_cache || ss->expand_cache) return false;
+    std::vector<unsigned char> bytes;
+    if (!multires_rc2_carry_geometry_witness(
+            *mesh,*mmd,*ss->subdiv_ccg,bytes,false,nullptr,nullptr,true)) return false;
+    const auto inventory=inspect_storage(*mmd,*mesh,true);
+    using bke::multires_changes::Channel;
+    const auto count=[&](Channel c){return inventory.materialized[size_t(c)];};
+    const auto *mask=static_cast<const GridPaintMask *>(
+        CustomData_get_layer(&mesh->corner_data,CD_GRID_PAINT_MASK));
+    const auto *base=static_cast<const MDisps *>(CustomData_get_layer(&mesh->corner_data,CD_MDISPS));
+    MultiresModifierData inactive{};
+    const auto *b=polypaint_grid(*mmd,g);
+    const auto *ids=faceset_grid(*mmd,g);
+    if (inventory.rejected || count(Channel::Masks)==0 || count(Channel::Visibility)==0 ||
+        count(Channel::Colors)<2 || count(Channel::FaceSets)==0 ||
+        !mask || !mask[g].data || mask[g].level!=level || mask[g].data[sample]!=0.5f ||
+        !base || !base[g].hidden || !BLI_BITMAP_TEST_BOOL(base[g].hidden,sample+1) ||
+        std::strcmp(mmd->sculpt_color_attribute,"RC2_CHANNEL_B")!=0 ||
+        !b || b[sample][1]!=0.75f || !polypaint_attribute_view(*mmd,"RC2_CHANNEL_A",inactive) ||
+        !ids || ids[sample]!=7) return false;
+    const auto *a=polypaint_grid(inactive,g);
+    if (!a || a[sample][0]!=0.25f || bytes.empty()) return false;
+    const std::string path=std::string(root)+"/"+phase+".channels.bin";
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char *>(bytes.data()),std::streamsize(bytes.size()));
+    out.close();
+    if (!out) return false;
+    std::printf("[STABLE01_RC2_CHANNEL_SNAPSHOT] result=MATCH bytes=%llu mask=%llu "
+                "visibility=%llu colors=%llu faceset=%llu sentinels=1 authority=0\n",
+                static_cast<unsigned long long>(bytes.size()),
+                static_cast<unsigned long long>(count(Channel::Masks)),
+                static_cast<unsigned long long>(count(Channel::Visibility)),
+                static_cast<unsigned long long>(count(Channel::Colors)),
+                static_cast<unsigned long long>(count(Channel::FaceSets)));
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return false; }
 }
 
 /* Caller holds the outer boundary if the native probe is enabled. */

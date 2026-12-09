@@ -191,6 +191,11 @@ def q09_prepare():
         finish(bpy.ops.object.mode_set(mode="OBJECT"), "Q09 leave Sculpt")
     report["uid"] = marker(active()).sculpt_uid
     modifier(active()).name = "RC2_Q09_CORRECTED_FIXTURE"
+    if os.environ.get("BSE_RC2_CHANNELS") == "1":
+        # Actual named mesh color attributes, with distinct HR masters.
+        for name in ("RC2_CHANNEL_A", "RC2_CHANNEL_B"):
+            active().data.color_attributes.new(name=name, type="FLOAT_COLOR", domain="POINT")
+        channels(True)
     save("q09_prepared.blend")
 
 
@@ -210,6 +215,15 @@ def q09_evaluate(seed):
     if seed:
         # Keep the actual corrected Sculpt evaluation in the saved file.
         save("q09_published.blend")
+
+
+def channels(seed=False):
+    if os.environ.get("BSE_RC2_CHANNELS") != "1":
+        return
+    op = bpy.ops.sculpt.multires_rc2_channels_probe
+    check(op.poll(), "materialized channel probe poll")
+    checkpoint("CALL materialized channel seed" if seed else "CALL persistent channel snapshot")
+    finish(op(seed=seed), "materialized channel seed" if seed else "persistent channel snapshot")
 
 
 def clean_rebuild():
@@ -269,6 +283,9 @@ try:
         # No save, update, mode exit, or Undo after the deliberate seed.
     else:
         raise RuntimeError("unknown phase")
+    if PHASE in ("q09_seed", "q09_reopen", "q09_pending", "q09_import",
+                 "q09_import_rollback", "q09_import_reopen"):
+        channels()
     report["result"] = "PASS"
 except Exception as exc:
     report["error"] = repr(exc)

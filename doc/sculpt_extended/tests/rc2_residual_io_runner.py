@@ -628,6 +628,64 @@ def run_q09_carry_import(exe, script, fixture, pending_root, root, clean, pilot)
     return report["result"]=="PASS"
 
 
+def validate_channel_snapshot(path, lines, expected=None):
+    rows=[s for s in lines if s.startswith("[STABLE01_RC2_CHANNEL_SNAPSHOT]")]
+    pattern=re.compile(r"^\[STABLE01_RC2_CHANNEL_SNAPSHOT\] result=MATCH bytes=(\d+) mask=(\d+) visibility=(\d+) colors=(\d+) faceset=(\d+) sentinels=1 authority=0$")
+    if len(rows)!=1 or not (m:=pattern.fullmatch(rows[0])):
+        raise ValueError("Missing or invalid materialized companion receipt")
+    size,mask,visibility,colors,face=map(int,m.groups())
+    if not 0<size<=32*1024*1024 or not mask or not visibility or colors<2 or not face:
+        raise ValueError("Vacuous companion snapshot")
+    if not path.is_file() or path.stat().st_size!=size:
+        raise ValueError("Missing or wrong-sized companion bytes")
+    data=path.read_bytes()
+    if len(data)!=size or (expected is not None and data!=expected):
+        raise ValueError("Persistent companion bytes diverged")
+    return data,dict(bytes=size,sha256=digest(path),mask=mask,visibility=visibility,
+                     colors=colors,face_sets=face,authority=False)
+
+
+def run_q09_materialized(exe, script, prepared, root, clean):
+    root.mkdir(exist_ok=False)
+    report=dict(result="INCOMPLETE",scope="FILE_LOAD_AND_PRIVATE",live_writer="NOT_EXERCISED",snapshots={})
+    try:
+        env=dict(clean,BSE_RC2_CHANNELS="1")
+        pilot_root=root/"q09"
+        pending_root=root/"q09_pending"
+        import_root=root/"q09_carry_import"
+        if not run_q09_pilot(exe,script,prepared,pilot_root,env):
+            raise RuntimeError("Materialized Q09 pilot failed")
+        seed_lines=(pilot_root/"q09_prepare.stdout.log").read_text(encoding="utf-8",errors="replace").splitlines()
+        if seed_lines.count("[STABLE01_RC2_CHANNEL_SEED] result=SEEDED mask=1 visibility=1 colors=2 faceset=1 authority=0")!=1:
+            raise ValueError("Missing actual companion seed")
+        pilot=json.loads((pilot_root/"q09_review.json").read_bytes())
+        uid=pilot["phases"]["q09_seed"]["native"]["uid"]
+        fixture=pilot_root/"q09_published.blend"
+        if not run_q09_pending(exe,script,fixture,pending_root,env,uid):
+            raise RuntimeError("Materialized private pending failed")
+        if not run_q09_carry_import(exe,script,fixture,pending_root,import_root,env,pilot):
+            raise RuntimeError("Materialized isolated carry failed")
+        phases=[(pilot_root,"q09_seed","q09_seed.stdout.log"),
+                (pilot_root,"q09_reopen","q09_reopen.stdout.log")]
+        phases += [(pending_root/str(case),"q09_pending","stdout.log") for case in range(8)]
+        phases += [(import_root/str(case),phase,phase+".stdout.log")
+                   for case in (0,1,3,4)
+                   for phase in ("q09_import_rollback","q09_import","q09_import_reopen")]
+        expected=None
+        for folder,phase,log in phases:
+            data,receipt=validate_channel_snapshot(folder/(phase+".channels.bin"),
+                (folder/log).read_text(encoding="utf-8",errors="replace").splitlines(),expected)
+            if expected is None: expected=data
+            report["snapshots"][str((folder/phase).relative_to(root))]=receipt
+        report["result"]="PASS"
+    except (RuntimeError,ValueError,OSError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+        report["error"]=str(exc)
+        report["result"]="FAIL"
+    finally:
+        (root/"materialized_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    return report["result"]=="PASS"
+
+
 def run_residual_io(exe, source, fixture, fixture_sha, root):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "fixture_sha256": fixture_sha, "phases": {}}
@@ -740,6 +798,10 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
             root/"q09_carry_import",clean,pilot) else "FAIL"
         if report["q09_carry_import"] != "PASS":
             raise RuntimeError("Q09 isolated carry persistence qualification failed")
+        report["q09_materialized"] = "PASS" if run_q09_materialized(
+            exe,script,root/"prepared.blend",root/"q09_materialized",clean) else "FAIL"
+        if report["q09_materialized"] != "PASS":
+            raise RuntimeError("Materialized companion campaign failed")
         report["q09_clean_rebuild"] = "MATCH"  # baseline + four imported reopens required by sub-runners
         report["q09_live_writer"] = "NOT_EXERCISED"
         report["q09_live_rollback"] = "NOT_EXERCISED"

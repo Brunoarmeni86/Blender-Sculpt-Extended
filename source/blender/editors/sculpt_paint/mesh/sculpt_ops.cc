@@ -1868,6 +1868,34 @@ static void SCULPT_OT_multires_rc2_clean_rebuild_probe(wmOperatorType *ot)
   ot->flag=0;
 }
 
+static bool q09_channels_poll(bContext *C)
+{
+  const char *enable=std::getenv("BSE_RC2_CHANNELS");
+  return G.background && enable && std::strcmp(enable,"1")==0 && CTX_data_active_object(C);
+}
+
+static wmOperatorStatus q09_channels_exec(bContext *C, wmOperator *op)
+{
+  Object *ob=CTX_data_active_object(C);
+  if (!q09_channels_poll(C) || !ob ||
+      !multires_rc2_channels_probe(*ob,RNA_boolean_get(op->ptr,"seed"))) {
+    BKE_report(op->reports,RPT_ERROR,"RC2 materialized companion fixture refused");
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
+}
+
+static void SCULPT_OT_multires_rc2_channels_probe(wmOperatorType *ot)
+{
+  ot->name="RC2 Materialized Companion Probe";
+  ot->idname="SCULPT_OT_multires_rc2_channels_probe";
+  ot->description="Disposable background seed and pointer-free persistent channel snapshot";
+  ot->poll=q09_channels_poll;
+  ot->exec=q09_channels_exec;
+  ot->flag=0;
+  RNA_def_boolean(ot->srna,"seed",false,"Seed","Seed before corrected master exists");
+}
+
 /* Named color selection is a storage transaction, not a geometry rebuild. */
 static bool sculpt_multires_polypaint_attribute_poll(bContext *C)
 {
@@ -5587,6 +5615,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_dependency_probe_t1532);
   WM_operatortype_append(SCULPT_OT_multires_rc2_pending_probe);
   WM_operatortype_append(SCULPT_OT_multires_rc2_clean_rebuild_probe);
+  WM_operatortype_append(SCULPT_OT_multires_rc2_channels_probe);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);

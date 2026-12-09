@@ -76,6 +76,8 @@ bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
 /** Disposable RC2 clean corrected CCG rebuild diagnostic, never a writer. */
 bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain);
+/** Disposable RC2 channel fixture seed or logical persistent snapshot. */
+bool multires_rc2_channels_probe(Object &object, bool seed);
 /** Original Sculpt owner only. Hold the native diagnostic mutation boundary
  * through old-composition flush, local preparation and global fallback.
  * The caller resolves the complete Main owner set and owns the session lifetime. */

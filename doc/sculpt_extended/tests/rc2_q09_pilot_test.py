@@ -7,6 +7,30 @@ from unittest.mock import patch
 
 from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export, validate_carry_import_evidence, validate_clean_rebuild_evidence
 import struct
+from rc2_residual_io_runner import validate_channel_snapshot
+
+
+class MaterializedChannelGate(unittest.TestCase):
+    def test_exact_persistent_bytes(self):
+        marker=("[STABLE01_RC2_CHANNEL_SNAPSHOT] result=MATCH bytes=4 mask=1 "
+                "visibility=1 colors=2 faceset=1 sentinels=1 authority=0")
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"snapshot.bin"
+            path.write_bytes(b"abcd")
+            data,receipt=validate_channel_snapshot(path,[marker])
+            self.assertEqual(data,b"abcd")
+            self.assertFalse(receipt["authority"])
+            self.assertEqual(validate_channel_snapshot(path,[marker],data)[0],data)
+            for bad in ([],[marker,marker],[marker.replace("mask=1","mask=0")],
+                        [marker.replace("visibility=1","visibility=0")],
+                        [marker.replace("colors=2","colors=1")],
+                        [marker.replace("faceset=1","faceset=0")],
+                        [marker.replace("authority=0","authority=1")]):
+                with self.assertRaises(ValueError):
+                    validate_channel_snapshot(path,bad,data)
+            path.write_bytes(b"abce")
+            with self.assertRaises(ValueError):
+                validate_channel_snapshot(path,[marker],data)
 
 
 MASTER = ("[RC2_Q09_MASTER] result=COMMITTED pages=1 axis=1 low=1 corner=11 "
