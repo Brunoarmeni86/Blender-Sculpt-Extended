@@ -490,3 +490,7 @@ The explicit detached full reference now resolves actual DNA Axis records direct
 ### Q08B1b — qualification gate
 
 Require the typed witness in every CURRENT and HISTORICAL admitted lane, including exact positive page count equal to replay_pages, abort/forward/reverse 1/1/1, two explicit refusals, zero mismatch. Both full native parser and standalone qualification helper enforce it; negative tests reject missing or inconsistent evidence. Older Q07F8 reports remain evidence for their exact source, not for Q08. Native Windows compilation and the paired Axis/Low IO campaign are still required. No operational master store or new authority.
+
+
+## Q08C1 — paired correction reconciliation
+Refactor the existing Low record reconciliation into a common typed algorithm and add Axis-specific identity/bitwise validation, without merging arithmetic semantics. Pair both domains through one preparation function: conservative affected keys shared by both, explicit replace/revoke/retain for affected old records, independent before/after High resolver, no output changes if either domain refuses. Test consecutive record transitions, stale Axis, changed retained High, invalid Axis, failed Low after valid Axis, explicit removal and alias-safe output. This is a standalone preparation contract, not actual consecutive sculpt strokes. No master authority.

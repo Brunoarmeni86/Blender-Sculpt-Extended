@@ -154,9 +154,19 @@ bool validate_axis_records(const std::vector<AxisRecord> &records,
   return true;
 }
 
-struct ResidualEdit {
-  std::optional<Record> expected, proposed;
+inline bool same_axis_record(const AxisRecord &a, const AxisRecord &b)
+{
+  return a.layer_uid == b.layer_uid && a.level == b.level &&
+         axis_key(a) == axis_key(b) && a.expected_high == b.expected_high &&
+         a.tangent_z == b.tangent_z;
+}
+
+template<typename R> struct CorrectionEdit {
+  std::optional<R> expected, proposed;
 };
+
+using ResidualEdit = CorrectionEdit<Record>;
+using AxisEdit = CorrectionEdit<AxisRecord>;
 
 inline ResidualKey edit_key(const ResidualEdit &edit)
 {
@@ -168,13 +178,13 @@ inline ResidualKey edit_key(const ResidualEdit &edit)
  * All retained high bits must still resolve after the proposed High changes.
  * Inputs and output remain unchanged on refusal; output is exchanged only
  * after all checks. This is preparation, not publication or a live lease. */
-template<typename Before, typename After>
-bool reconcile_records(const std::vector<Record> &prior,
+template<typename R, typename Before, typename After, typename Key, typename Same, typename Validate>
+bool reconcile_domain(const std::vector<R> &prior,
                        const std::vector<ResidualKey> &affected,
-                       const std::vector<ResidualEdit> &edits,
+                       const std::vector<CorrectionEdit<R>> &edits,
                        int uid, int level, uint32_t area,
                        Before resolve_before, After resolve_after,
-                       std::vector<Record> &out)
+                       std::vector<R> &out, Key key_of, Same same, Validate validate)
 {
   if (uid <= 0 || level < 1 || level > 13 || prior.size() > 128 || edits.size() > 128)
     return false;
@@ -185,32 +195,35 @@ bool reconcile_records(const std::vector<Record> &prior,
     if (key.first <= 0 || key.second >= area) return false;
   }
   try {
-    if (!prior.empty() && !validate_records(prior, uid, level, area, resolve_before))
+    const auto key_of_edit = [&](const CorrectionEdit<R> &edit) {
+      return key_of(edit.expected ? *edit.expected : *edit.proposed);
+    };
+    if (!prior.empty() && !validate(prior, uid, level, area, resolve_before))
       return false;
     for (size_t j = 0; j < edits.size(); ++j) {
       const auto &edit = edits[j];
       if ((!edit.expected && !edit.proposed) ||
           (edit.expected && edit.proposed &&
-           record_key(*edit.expected) != record_key(*edit.proposed))) return false;
-      const auto key = edit_key(edit);
-      if ((j && !(edit_key(edits[j - 1]) < key)) ||
+           key_of(*edit.expected) != key_of(*edit.proposed))) return false;
+      const auto key = key_of_edit(edit);
+      if ((j && !(key_of_edit(edits[j - 1]) < key)) ||
           !std::binary_search(affected.begin(), affected.end(), key)) return false;
     }
     for (const auto &record : prior) {
-      const auto key = record_key(record);
+      const auto key = key_of(record);
       if (!std::binary_search(affected.begin(), affected.end(), key)) continue;
       const auto found = std::lower_bound(edits.begin(), edits.end(), key,
-          [](const ResidualEdit &edit, const ResidualKey &k) { return edit_key(edit) < k; });
-      if (found == edits.end() || edit_key(*found) != key) return false;
+          [&](const CorrectionEdit<R> &edit, const ResidualKey &k) { return key_of_edit(edit) < k; });
+      if (found == edits.end() || key_of_edit(*found) != key) return false;
     }
-    std::vector<Record> candidate(prior);
+    std::vector<R> candidate(prior);
     for (const auto &edit : edits) {
-      const auto key = edit_key(edit);
+      const auto key = key_of_edit(edit);
       const auto found = std::lower_bound(candidate.begin(), candidate.end(), key,
-          [](const Record &r, const ResidualKey &k) { return record_key(r) < k; });
-      const bool present = found != candidate.end() && record_key(*found) == key;
+          [&](const R &r, const ResidualKey &k) { return key_of(r) < k; });
+      const bool present = found != candidate.end() && key_of(*found) == key;
       if (present != bool(edit.expected) ||
-          (present && !same_record(*found, *edit.expected))) return false;
+          (present && !same(*found, *edit.expected))) return false;
       if (edit.proposed) {
         if (present) *found = *edit.proposed;
         else candidate.insert(found, *edit.proposed);
@@ -220,7 +233,7 @@ bool reconcile_records(const std::vector<Record> &prior,
       }
     }
     if (candidate.size() > 128 ||
-        (!candidate.empty() && !validate_records(candidate, uid, level, area, resolve_after)))
+        (!candidate.empty() && !validate(candidate, uid, level, area, resolve_after)))
       return false;
     out.swap(candidate);
     return true;
@@ -228,6 +241,61 @@ bool reconcile_records(const std::vector<Record> &prior,
   catch (...) {
     return false;
   }
+}
+
+template<typename Before, typename After>
+bool reconcile_records(const std::vector<Record> &prior,
+                       const std::vector<ResidualKey> &affected,
+                       const std::vector<ResidualEdit> &edits,
+                       int uid, int level, uint32_t area,
+                       Before before, After after, std::vector<Record> &out)
+{
+  return reconcile_domain(prior, affected, edits, uid, level, area, before, after, out,
+      record_key, same_record,
+      [](const auto &rows, int u, int l, uint32_t a, auto resolve) {
+        return validate_records(rows, u, l, a, resolve);
+      });
+}
+
+template<typename Before, typename After>
+bool reconcile_axis_records(const std::vector<AxisRecord> &prior,
+                            const std::vector<ResidualKey> &affected,
+                            const std::vector<AxisEdit> &edits,
+                            int uid, int level, uint32_t area,
+                            Before before, After after, std::vector<AxisRecord> &out)
+{
+  return reconcile_domain(prior, affected, edits, uid, level, area, before, after, out,
+      axis_key, same_axis_record,
+      [](const auto &rows, int u, int l, uint32_t a, auto resolve) {
+        return validate_axis_records(rows, u, l, a, resolve);
+      });
+}
+
+/* Q08C1: paired candidate construction. No output publication unless both
+ * domains are independently complete against the same before/after High
+ * witness. The caller still owns native page preparation and full geometry
+ * admission; these records do not authorize a commit. */
+struct CorrectionState {
+  std::vector<AxisRecord> axis;
+  std::vector<Record> low;
+};
+
+template<typename Before, typename After>
+bool reconcile_corrections(const CorrectionState &prior,
+                           const std::vector<ResidualKey> &affected,
+                           const std::vector<AxisEdit> &axis_edits,
+                           const std::vector<ResidualEdit> &low_edits,
+                           int uid, int level, uint32_t area,
+                           Before before, After after, CorrectionState &out)
+{
+  CorrectionState candidate;
+  if (!reconcile_axis_records(prior.axis, affected, axis_edits, uid, level, area,
+                              before, after, candidate.axis) ||
+      !reconcile_records(prior.low, affected, low_edits, uid, level, area,
+                         before, after, candidate.low)) return false;
+  out.axis.swap(candidate.axis);
+  out.low.swap(candidate.low);
+  return true;
 }
 
 }  // namespace blender::bke::multires_layer_residual

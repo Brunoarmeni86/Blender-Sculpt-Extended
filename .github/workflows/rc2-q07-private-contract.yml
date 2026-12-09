@@ -28,7 +28,7 @@ jobs:
       - name: Axis identity and residual carry contracts
         run: |
           set -eu
-          for test in rc2_axis_record_test rc2_residual_carry_test; do
+          for test in rc2_axis_record_test rc2_residual_carry_test rc2_joint_carry_test; do
             g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel "doc/sculpt_extended/tests/${test}.cc" -o "/tmp/${test}"
             "/tmp/${test}"
           done
