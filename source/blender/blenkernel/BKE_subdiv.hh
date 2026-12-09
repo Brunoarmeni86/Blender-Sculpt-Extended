@@ -421,6 +421,17 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
                                           const MultiresModifierData &mmd,
                                           bool explicit_axis = false);
 
+/* RC2 D4D4: retarget an already initialized PRIVATE corrected evaluator
+ * from a still-alive temporary descriptor stack to an equivalent stack.
+ * Payload allocations must be identical and immutable throughout. Caller
+ * owns the lifetime and exclusive access to both stacks and Subdiv. All
+ * checks/allocations precede the pointer updates. No live write authority,
+ * no support for changed base mesh, external data or explicit shadows. */
+bool displacement_retarget_staged_corrections(Subdiv &subdiv,
+                                               const Mesh &mesh,
+                                               const MultiresModifierData &source,
+                                               const MultiresModifierData &target);
+
 /* T15 diagnostic evaluator on a fresh Subdiv. Borrowed descriptor array and
  * its payload must stay alive and immutable until the evaluator is freed.
  * Only local, native-base exact-level storage; no external read or write. */
