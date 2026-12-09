@@ -435,7 +435,8 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
                                                 const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 const MultiresSculptLayer &layer,
-                                                MultiresReaderObservation &result);
+                                                MultiresReaderObservation &result,
+                                                bool whole_stack = false);
 
 /* RC2 D4D4: retarget an already initialized PRIVATE corrected evaluator
  * from a still-alive temporary descriptor stack to an equivalent stack.

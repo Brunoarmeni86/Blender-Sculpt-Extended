@@ -116,6 +116,7 @@ class PendingGate(unittest.TestCase):
             *([] if protected else [f"[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 raw_samples={changed} old_stable=1 next_after_retire=1 master_stores=0 authority=0",
                f"[STABLE01_RC2_READER_RETARGET] result=MATCH directories={2 if case in (6,7) else 1} samples=93636 raw_samples={changed} recipe_refused=1 page_refused=1 term_refused=1 stale_refused=1 source_retired=1 master_stores=0 authority=0"]),
             "[STABLE01_RC2_LIVE_READER_CENSUS] result=STABLE bindings=1 matches=1 self_matches=1 same_mesh=1 same_modifier=1 complete=1 master_stores=0 authority=0",
+            "[STABLE01_RC2_STACK_READER_CENSUS] result=STABLE bindings=1 matches=1 self_matches=1 same_mesh=1 same_modifier=1 complete=1 master_stores=0 authority=0",
             (f"[STABLE01_RC2_OWNED_CARRY] result=MATCH proposal=1 pages={changed} axis=1 low=1 master_stores=0 authority=0"
              if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
             "[STABLE01_RC2_CARRY_BYTES] result=MATCH bytes=123456 stale_refused=1 master_stores=0 authority=0",
@@ -283,6 +284,31 @@ class PendingGate(unittest.TestCase):
         bad=[s.replace("directories=2","directories=1") for s in self.rows(6)]
         with self.assertRaises(ValueError):
             validate_pending_evidence(bad,self.guard,6,7)
+
+    def test_full_stack_reader_census(self):
+        for case in range(8):
+            row=validate_pending_evidence(self.rows(case),self.guard,case,7)
+            self.assertFalse(row["carry_boundary"]["stack_reader_census"]["authority"])
+        for bad in (
+            [s for s in self.rows() if not s.startswith("[STABLE01_RC2_STACK_READER_CENSUS]")],
+            [s.replace("matches=1 self_matches=1", "matches=0 self_matches=0")
+             if s.startswith("[STABLE01_RC2_STACK_READER_CENSUS]") else s for s in self.rows()],
+            [s.replace("same_mesh=1", "same_mesh=0")
+             if s.startswith("[STABLE01_RC2_STACK_READER_CENSUS]") else s for s in self.rows()],
+            [s.replace("authority=0", "authority=1")
+             if s.startswith("[STABLE01_RC2_STACK_READER_CENSUS]") else s for s in self.rows()],
+        ):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad,self.guard,0,7)
+        # Additional stack aliases are observations, not authority.
+        extra=[s.replace("bindings=1", "bindings=2") if
+               s.startswith(("[STABLE01_RC2_LIVE_READER_CENSUS]","[STABLE01_RC2_STACK_READER_CENSUS]"))
+               else s for s in self.rows()]
+        extra=[s.replace("matches=1 self_matches=1", "matches=2 self_matches=1")
+               if s.startswith("[STABLE01_RC2_STACK_READER_CENSUS]") else s for s in extra]
+        row=validate_pending_evidence(extra,self.guard,0,7)
+        self.assertEqual(row["carry_boundary"]["stack_reader_census"]["matches"],2)
+        self.assertFalse(row["carry_boundary"]["stack_reader_census"]["authority"])
 
     def test_retained_reader(self):
         for case in range(8):

@@ -309,6 +309,17 @@ def validate_pending_evidence(lines, stderr, case, uid):
     boundary["reader_census"]=dict(bindings=readers,matches=matches,self_matches=bool(self_matches),
                                   same_mesh=bool(same_mesh),same_modifier=bool(same_modifier),
                                   observed_complete=bool(complete),authority=False)
+    stack_re = re.compile(r"^\[STABLE01_RC2_STACK_READER_CENSUS\] result=STABLE bindings=(\d+) matches=(\d+) self_matches=([01]) same_mesh=([01]) same_modifier=([01]) complete=([01]) master_stores=0 authority=0$")
+    stack = [stack_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_STACK_READER_CENSUS]")]
+    if len(stack)!=1 or not stack[0]:
+        raise ValueError("Missing or changed full stack reader census")
+    sr,sm,ss,smesh,smod,sc=map(int,stack[0].groups())
+    if (sr!=readers or not matches<=sm<=sr or not self_matches<=ss<=sm or
+        smesh!=same_mesh or smod!=same_modifier or sc>complete):
+        raise ValueError("Inconsistent active/full stack census")
+    boundary["stack_reader_census"]=dict(bindings=sr,matches=sm,self_matches=bool(ss),
+                                        same_mesh=bool(smesh),same_modifier=bool(smod),
+                                        observed_complete=bool(sc),authority=False)
     bytes_re = re.compile(r"^\[STABLE01_RC2_CARRY_BYTES\] result=MATCH bytes=(\d+) stale_refused=1 master_stores=0 authority=0$")
     byte_rows = [bytes_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BYTES]")]
     if len(byte_rows) != 1 or not byte_rows[0] or not 0 < int(byte_rows[0][1]) <= 32*1024*1024:

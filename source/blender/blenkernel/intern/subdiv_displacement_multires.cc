@@ -1304,7 +1304,8 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
                                                 const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 const MultiresSculptLayer &layer,
-                                                MultiresReaderObservation &result)
+                                                MultiresReaderObservation &result,
+                                                const bool whole_stack)
 {
   result={};
   if (!multires_journal::rc2_reader_census_enabled()) return false;
@@ -1317,10 +1318,26 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
     ReaderCensus::Dependencies target;
     /* Query dependencies of the mutable layer, not merely a mesh UID.
      * Aliased directories/pages under a different modifier still match. */
-    rc2_census_key(target,&layer);
-    rc2_census_key(target,layer.axis_stage);
-    rc2_census_key(target,layer.residual_stage);
-    rc2_census_directory(target,layer.disps,layer.grids_num);
+    const auto add_layer = [&](const MultiresSculptLayer &entry) {
+      rc2_census_key(target,&entry);
+      rc2_census_key(target,entry.axis_stage);
+      rc2_census_key(target,entry.residual_stage);
+      rc2_census_directory(target,entry.disps,entry.grids_num);
+    };
+    add_layer(layer);
+    /* D4D5A: independent diagnostic for the entire original layer stack.
+     * Include the original descriptor identities. Do not interpret absence
+     * of overlap as a lease or as coverage of base/channel payload readers. */
+    if (whole_stack) {
+      rc2_census_key(target,&mesh);
+      rc2_census_key(target,&mmd);
+      bool active_member = false;
+      for (const auto &entry : mmd.sculpt_layers) {
+        active_member |= &entry == &layer;
+        if (&entry != &layer && target.complete) add_layer(entry);
+      }
+      target.complete &= active_member;
+    }
     auto observed=rc2_reader_census().inspect(data.reader_generation,std::move(target));
     result.generation=observed.self_id;
     result.bindings=observed.readers;
