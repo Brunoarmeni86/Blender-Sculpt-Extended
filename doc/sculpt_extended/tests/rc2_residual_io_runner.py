@@ -254,6 +254,20 @@ def validate_pending_evidence(lines, stderr, case, uid):
         raise ValueError("Missing or invalid independent reader generation evidence")
     owned["reader_generations"] = "NOT_ADMITTED" if protected_case else "MATCH"
     owned["reader_raw_samples"] = 0 if protected_case else int(generations[0][1])
+    retarget_re = re.compile(r"^\[STABLE01_RC2_READER_RETARGET\] result=MATCH directories=(\d+) samples=(\d+) raw_samples=(\d+) recipe_refused=1 page_refused=1 term_refused=1 stale_refused=1 source_retired=1 master_stores=0 authority=0$")
+    retargets = [retarget_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_READER_RETARGET]")]
+    if protected_case:
+        if retargets:
+            raise ValueError("Protected input entered prepared retarget")
+    elif (len(retargets)!=1 or not retargets[0] or
+          not 0<int(retargets[0][1])<=16 or
+          not 0<int(retargets[0][2])<=131072 or
+          int(retargets[0][3])!=int(changed)):
+        raise ValueError("Missing or invalid prepared retarget evidence")
+    owned["reader_retarget"]="NOT_ADMITTED" if protected_case else "MATCH"
+    owned["retarget_samples"]=0 if protected_case else int(retargets[0][2])
+    if not protected_case and case in (6,7) and int(retargets[0][1])<2:
+        raise ValueError("Detached multilayer retarget must exercise multiple directories")
     exchange_re = re.compile(r"^\[STABLE01_RC2_PRIVATE_EXCHANGE\] result=MATCH states=3 stale_refused=1 pages=(\d+) master_stores=0 authority=0$")
     exchanges = [exchange_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_PRIVATE_EXCHANGE]")]
     if protected_case:
@@ -276,6 +290,16 @@ def validate_pending_evidence(lines, stderr, case, uid):
     if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
         raise ValueError("Missing or stale original session boundary")
     boundary = dict(result="MATCH", detached=bool(int(boundaries[0][1])))
+    census_re = re.compile(r"^\[STABLE01_RC2_LIVE_READER_CENSUS\] result=STABLE bindings=(\d+) matches=(\d+) self_matches=([01]) same_mesh=([01]) same_modifier=([01]) complete=([01]) master_stores=0 authority=0$")
+    census = [census_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_LIVE_READER_CENSUS]")]
+    if len(census)!=1 or not census[0]:
+        raise ValueError("Missing or changed native reader census")
+    readers,matches,self_matches,same_mesh,same_modifier,complete=map(int,census[0].groups())
+    if not 0<readers<=256 or not self_matches<=matches<=readers:
+        raise ValueError("Invalid native reader census counts")
+    boundary["reader_census"]=dict(bindings=readers,matches=matches,self_matches=bool(self_matches),
+                                  same_mesh=bool(same_mesh),same_modifier=bool(same_modifier),
+                                  observed_complete=bool(complete),authority=False)
     bytes_re = re.compile(r"^\[STABLE01_RC2_CARRY_BYTES\] result=MATCH bytes=(\d+) stale_refused=1 master_stores=0 authority=0$")
     byte_rows = [bytes_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BYTES]")]
     if len(byte_rows) != 1 or not byte_rows[0] or not 0 < int(byte_rows[0][1]) <= 32*1024*1024:
@@ -394,7 +418,8 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                        BSE_RC2_PENDING_CASE=str(case), BSE_RC2_RESIDUAL_IO="TRACE",
                        BSE_RC2_CORRECTED_EVAL="1", BLENDER_MULTIRES_CCG_FULL_BATCH="1",
                        BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",
-                       BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1")
+                       BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1",
+                       BLENDER_MULTIRES_READER_CENSUS_RC2="1")
             packet_path = folder/"carry.rc2"
             env["BSE_RC2_CARRY_EXPORT"] = str(packet_path.resolve())
             outpath, errpath = folder/"stdout.log", folder/"stderr.log"
