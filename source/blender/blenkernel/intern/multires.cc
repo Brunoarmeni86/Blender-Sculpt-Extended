@@ -16757,9 +16757,11 @@ bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main
     return fail("owner");
   const auto modifier=[&]() -> MultiresModifierData * {
     if (!object.modifiers.is_single()) return nullptr;
-    ModifierData &md=*object.modifiers.first;
-    return md.type==eModifierType_Multires ?
-        reinterpret_cast<MultiresModifierData *>(&md) : nullptr;
+    for (ModifierData &md : object.modifiers) {
+      if (md.type==eModifierType_Multires)
+        return reinterpret_cast<MultiresModifierData *>(&md);
+    }
+    return nullptr;
   };
   const auto clean_view=[&](MultiresModifierData *mmd) -> SubdivCCG * {
     SculptSession *ss=object.runtime->sculpt_session;
@@ -16788,7 +16790,7 @@ bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main
     if (!bke::object::pbvh_get(object))
       BKE_sculpt_update_object_for_edit(&depsgraph,&object,false);
     mmd=modifier();
-    if (object.data!=mesh) return fail("mesh_replaced");
+    if (object.data!=&mesh->id) return fail("mesh_replaced");
     SubdivCCG *ccg=clean_view(mmd);
     const auto *layer=mmd ? bke::multires_layers::active(*mmd) : nullptr;
     if (!ccg || !layer) return fail("clean_view");
@@ -16816,7 +16818,7 @@ bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main
     DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
     BKE_scene_graph_evaluated_ensure(&depsgraph,&bmain);
     BKE_sculpt_update_object_for_edit(&depsgraph,&object,false);
-    if (object.data!=mesh) return fail("original_replaced");
+    if (object.data!=&mesh->id) return fail("original_replaced");
     mmd=modifier();
     ccg=clean_view(mmd);
     layer=mmd ? bke::multires_layers::active(*mmd) : nullptr;
