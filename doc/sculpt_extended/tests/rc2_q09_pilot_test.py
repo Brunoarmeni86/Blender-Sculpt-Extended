@@ -110,6 +110,8 @@ class PendingGate(unittest.TestCase):
             *([f"[STABLE01_RC2_MULTILAYER_ORACLE] result=MATCH weight={'0.5' if case==6 else '-0.5'} owners=2 samples=93636 mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0",
                "[STABLE01_RC2_OTHER_SURFACE] result=MATCH samples=93636 mismatch=0 master_stores=0 authority=0",
                f"[STABLE01_RC2_MULTILAYER_CARRY] result={state} other_unchanged=1 master_stores=0 authority=0"] if case in (6,7) else []),
+            (f"[STABLE01_RC2_OWNED_CARRY] result=MATCH proposal=1 pages={changed} axis=1 low=1 master_stores=0 authority=0"
+             if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
             f"[RC2_Q09_PENDING_MASK_END] case={case} same=1 authority=0",
@@ -165,6 +167,17 @@ class PendingGate(unittest.TestCase):
                     [s.replace("result=MATCH samples=93636 mismatch=0","result=MISMATCH samples=93636 mismatch=1") for s in self.rows(6)]):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(bad,self.guard,6,7)
+
+    def test_owned_carry_witness(self):
+        for case in range(8):
+            row = validate_pending_evidence(self.rows(case), self.guard, case, 7)
+            self.assertEqual(row["owned_carry"]["result"], "EMPTY" if case in (2,5) else "MATCH")
+        for bad in ([s for s in self.rows() if not s.startswith("[STABLE01_RC2_OWNED_CARRY]")],
+                    [s.replace("result=MATCH proposal=1", "result=EMPTY proposal=1") for s in self.rows()],
+                    [s.replace("proposal=1 pages=1", "proposal=1 pages=2") for s in self.rows()],
+                    [s.replace("result=EMPTY proposal=0", "result=MATCH proposal=1") for s in self.rows(2)]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad, self.guard, 2 if "case=2" in bad[0] else 0, 7)
 
     def test_mask_witness(self):
         rows = self.rows(2)
