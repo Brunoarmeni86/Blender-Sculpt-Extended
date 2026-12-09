@@ -13739,6 +13739,101 @@ static const char *multires_rc2_multilayer_trial(
   return other_unchanged?result:"MULTI_REJECTED_OTHER";
 }
 
+/* D4C2: exact bounded geometry witness of the ORIGINAL master. Observation
+ * epochs are incomplete; equality alone does not establish payload equality.
+ * This diagnostic requires the existing synchronous caller lifetime, and
+ * compares current storage through current pointers, never saved addresses. */
+static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
+                                                const MultiresModifierData &mmd,
+                                                const SubdivCCG &ccg,
+                                                std::vector<unsigned char> &bytes,
+                                                const bool compare)
+{
+  constexpr size_t budget = 32ULL * 1024 * 1024;
+  size_t cursor = 0;
+  if (!compare) bytes.clear();
+  const auto append = [&](const void *ptr, size_t count) {
+    if (count > budget - cursor || (count && !ptr)) return false;
+    if (compare) {
+      if (cursor > bytes.size() || count > bytes.size() - cursor ||
+          (count && std::memcmp(bytes.data()+cursor,ptr,count) != 0)) return false;
+    }
+    else if (count) {
+      const auto *first = static_cast<const unsigned char *>(ptr);
+      bytes.insert(bytes.end(), first, first+count);
+    }
+    cursor += count;
+    return true;
+  };
+  const auto value = [&](const auto &v) { return append(&v,sizeof(v)); };
+  const auto block = [&](const void *p, size_t count) {
+    const uintptr_t address = uintptr_t(p);
+    return value(address) && value(count) && append(p,count);
+  };
+  const auto span = [&](const auto &v) {
+    const auto count = v.size();
+    return value(count) && append(v.data(),size_t(count)*sizeof(*v.data()));
+  };
+  if (ccg.positions.is_empty() || ccg.positions.size() > 131072 ||
+      ccg.grids_num != mesh.corners_num || mesh.corners_num <= 0 ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num)*sizeof(int))
+    return false;
+  const auto inventory = bke::multires_layers::inspect_storage(mmd,mesh,true);
+  if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected)
+    return false;
+  const auto grids = [&](const MDisps *directory, int count) {
+    if (!value(uintptr_t(directory)) || !value(count) || count < 0 ||
+        count > mesh.corners_num ||
+        (count && (!directory || MEM_allocN_len(directory) < size_t(count)*sizeof(MDisps))))
+      return false;
+    for (int g=0; g<count; ++g) {
+      const auto &grid = directory[g];
+      if (!value(grid.level) || !value(grid.totdisp) || !value(uintptr_t(grid.hidden)) ||
+          grid.totdisp < 0 || size_t(grid.totdisp) > budget/sizeof(float[3]))
+        return false;
+      const size_t n = grid.disps ? size_t(grid.totdisp)*sizeof(float[3]) : 0;
+      if ((grid.disps && MEM_allocN_len(grid.disps)<n) || !block(grid.disps,n))
+        return false;
+    }
+    return true;
+  };
+  const auto *base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
+  if (!grids(base,base ? mesh.corners_num : 0) ||
+      !block(mmd.sculpt_corner_ids,size_t(mesh.corners_num)*sizeof(int)) ||
+      !span(mesh.vert_positions()) || !span(mesh.edges()) ||
+      !span(mesh.corner_edges()) || !span(mesh.corner_verts()) ||
+      !span(ccg.positions) || !span(ccg.masks))
+    return false;
+  const auto faces = mesh.faces();
+  if (!value(faces.size())) return false;
+  for (const int f : faces.index_range()) {
+    if (!value(faces[f].start()) || !value(faces[f].size())) return false;
+  }
+  if (!value(ccg.grid_hidden.size())) return false;
+  if (!ccg.grid_hidden.is_empty()) {
+    if (ccg.grid_hidden.size()!=ccg.grids_num ||
+        ccg.grid_hidden.group_size()!=ccg.grid_area) return false;
+    for (int g=0;g<ccg.grids_num;++g)
+      for (int i=0;i<ccg.grid_area;++i)
+        if (!value(static_cast<unsigned char>(bool(ccg.grid_hidden[g][i])))) return false;
+  }
+  if (!value(mmd.sculpt_layers.count())) return false;
+  for (const auto &layer : mmd.sculpt_layers) {
+    if (layer.base_deltas || layer.base_verts_num ||
+        !value(uintptr_t(&layer)) || !value(layer.sculpt_uid) || !value(layer.level) ||
+        !value(layer.flag) || !value(layer.strength) ||
+        !grids(layer.disps,layer.grids_num) ||
+        !bke::multires_layers::axis_stage_valid(layer) ||
+        !bke::multires_layers::residual_stage_valid(layer) ||
+        !block(layer.axis_stage,size_t(layer.axis_stage_num)*sizeof(MultiresLayerAxisStage)) ||
+        !block(layer.residual_stage,size_t(layer.residual_stage_num)*sizeof(MultiresLayerResidualStage)))
+      return false;
+  }
+  return !compare || cursor == bytes.size();
+}
+
 /* Caller holds the outer boundary if the native probe is enabled. */
 static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_surface_preserved)
 {
@@ -13852,7 +13947,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const bool multi=phase && std::strcmp(phase,"q09_pending")==0 && case_env &&
               (std::strcmp(case_env,"6")==0 || std::strcmp(case_env,"7")==0) &&
               std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")==0;
-          const char *result = exhausted ? "REFUSED_EXHAUSTED_BOUNDARY" : multi ?
+          std::vector<unsigned char> geometry_witness;
+          const bool captured = !exhausted &&
+              multires_rc2_carry_geometry_witness(*prior_mesh,*mmd,*ccg,geometry_witness,false) &&
+              !geometry_witness.empty();
+          const char *result = exhausted ? "REFUSED_EXHAUSTED_BOUNDARY" :
+              !captured ? "REFUSED_GEOMETRY_WITNESS" : multi ?
               multires_rc2_multilayer_trial(*prior_mesh,*mmd,*ccg,prior,
                   std::strcmp(case_env,"6")==0?0.5f:-0.5f,
                   changed,pages,revoked,mismatch,protected_mismatch) :
@@ -13881,6 +13981,22 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             return true;
           };
           const bool boundary_ok = boundary_matches();
+          const bool geometry_ok = boundary_ok && captured &&
+              multires_rc2_carry_geometry_witness(*prior_mesh,*mmd,*ccg,geometry_witness,true);
+          /* Negative control: invalidate only the saved evidence, not the
+           * master or live view. A stale snapshot must be rejected. */
+          bool stale_refused = false;
+          if (geometry_ok) {
+            geometry_witness.front() ^= 1;
+            stale_refused = !multires_rc2_carry_geometry_witness(
+                *prior_mesh,*mmd,*ccg,geometry_witness,true);
+            geometry_witness.front() ^= 1;
+          }
+          std::printf("[STABLE01_RC2_CARRY_BYTES] result=%s bytes=%llu stale_refused=%d "
+                      "master_stores=0 authority=0\n",
+                      geometry_ok && stale_refused ? "MATCH" : "REFUSED",
+                      static_cast<unsigned long long>(geometry_witness.size()),int(stale_refused));
+          if (!geometry_ok || !stale_refused) result = "REFUSED_GEOMETRY_WITNESS";
           std::printf("[STABLE01_RC2_CARRY_BOUNDARY] result=%s exhausted=%d "
                       "detached=%d master_stores=0 authority=0\n",
                       boundary_ok ? "MATCH" : "REFUSED", int(exhausted), int(multi));
