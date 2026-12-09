@@ -12741,13 +12741,74 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
  * old terms with identical High and explicitly revoke stale terms in this
  * trial only. The independent whole-surface oracle can reject either.
  * This is not a general affected-term re-solver or publication permission. */
+/* D3e5: compare the non-active stack through a fresh evaluator before
+ * and after the candidate. Never mute a descriptor borrowed by an existing
+ * evaluator. This qualifies storage/composition isolation, not brush policy. */
+static bool multires_rc2_other_layers_match(
+    const Mesh &mesh,
+    const MultiresModifierData &source,
+    const MultiresModifierData &candidate,
+    const SubdivCCG &ccg,
+    const int active_uid)
+{
+  using bke::multires_reconstruction_audit::finite_exact;
+  if (active_uid<=0 || source.sculpt_layers.count()!=candidate.sculpt_layers.count() ||
+      source.sculpt_layers.count()<2 || source.sculpt_layers.count()>16)
+    return false;
+  /* The helper must not return a view borrowing a dead stack. Instead keep
+   * the two full reconstructions strictly local and move only coordinates. */
+  const auto positions=[&](const MultiresModifierData &input,Array<float3> &out) {
+    MultiresModifierData muted=dna::shallow_copy(input);
+    Array<MultiresSculptLayer> stack(input.sculpt_layers.count());
+    int index=0, matched=0, corrected_others=0;
+    for (const auto &entry:input.sculpt_layers) {
+      auto &dst=stack[index++];
+      dst=entry;
+      if (entry.sculpt_uid==active_uid) {
+        ++matched;
+        dst.strength=0.0f;
+        dst.axis_stage=nullptr;
+        dst.axis_stage_num=0;
+        dst.residual_stage=nullptr;
+        dst.residual_stage_num=0;
+      }
+      else if (bke::multires_layers::is_effective(entry) &&
+               bke::multires_layers::residual_stage_present(entry)) ++corrected_others;
+    }
+    if (matched!=1 || !corrected_others) return false;
+    for (int j=0;j<stack.size();++j) {
+      stack[j].prev=j?&stack[j-1]:nullptr;
+      stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
+    }
+    muted.sculpt_layers.first=&stack.first();
+    muted.sculpt_layers.last=&stack.last();
+    auto view=multires_perf06_full_reference(mesh,muted,ccg,nullptr,{},{},{},true);
+    if (!view) return false;
+    out=std::move(view->positions);
+    view.reset();
+    return true;
+  };
+  Array<float3> before,after;
+  if (!positions(source,before) || !positions(candidate,after) ||
+      before.size()!=ccg.positions.size() || after.size()!=before.size())
+    return false;
+  uint64_t mismatch=0;
+  for (int64_t j=0;j<before.size();++j)
+    mismatch+=!finite_exact(before[j],after[j]);
+  std::printf("[STABLE01_RC2_OTHER_SURFACE] result=%s samples=%lld mismatch=%llu "
+              "master_stores=0 authority=0\n",mismatch?"MISMATCH":"MATCH",
+              static_cast<long long>(before.size()),static_cast<unsigned long long>(mismatch));
+  return mismatch==0;
+}
+
 static const char *multires_rc2_second_stroke_trial(
     Mesh &mesh,
     const MultiresModifierData &mmd,
     const SubdivCCG &ccg,
     const bke::multires_layer_residual::CorrectionState &prior,
     uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
-    uint64_t &r_mismatch, uint64_t &r_protected)
+    uint64_t &r_mismatch, uint64_t &r_protected,
+    const bool verify_other_layers = false)
 {
   namespace storage = bke::multires_layer_residual;
   using bke::multires_reconstruction_audit::finite_exact;
@@ -12921,7 +12982,12 @@ static const char *multires_rc2_second_stroke_trial(
     r_protected += !bke::multires_seam_solver::writable(true, true, hidden, mask) &&
                    !finite_exact(before->positions[slot], p);
   }
-  if (!r_mismatch && !r_protected) return "EXACT_PRIVATE";
+  if (!r_mismatch && !r_protected) {
+    if (verify_other_layers &&
+        !multires_rc2_other_layers_match(mesh,mmd,shadow,ccg,layer->sculpt_uid))
+      return "MULTI_REJECTED_OTHER_SURFACE";
+    return "EXACT_PRIVATE";
+  }
   if (r_protected || !active_shadow) return "REJECTED_ORACLE";
   /* Q09D3d2/d3: remove only active Low, preserving all other layer
    * contributions and their native accumulation order. */
@@ -13267,7 +13333,11 @@ static const char *multires_rc2_second_stroke_trial(
               static_cast<unsigned long long>(final_protected));
   r_mismatch = final_mismatch;
   r_protected = final_protected;
-  return !final_mismatch && !final_protected ? "EXACT_PRIVATE_LOW" : "LOW_REJECTED_ORACLE";
+  if (final_mismatch || final_protected) return "LOW_REJECTED_ORACLE";
+  if (verify_other_layers &&
+      !multires_rc2_other_layers_match(mesh,mmd,shadow,ccg,layer->sculpt_uid))
+    return "MULTI_REJECTED_OTHER_SURFACE";
+  return "EXACT_PRIVATE_LOW";
 }
 
 /* Q09D3e3/e4: independent, detached two-owner Low fixture. The original
@@ -13326,6 +13396,12 @@ static const char *multires_rc2_multilayer_trial(
   if (!page) return "MULTI_REFUSED_ALLOCATION";
   BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(page); });
   directory[g].disps=page;
+  /* Nonzero unrelated High on the other owner, distinct from its Low key.
+   * The original fixture has Axis at side+1, Low at side+2. */
+  const int other_high_sample=side+3;
+  if (other_high_sample>=area || other_high_sample%side==side-1 ||
+      other_high_sample==i) return "MULTI_REFUSED_OTHER_HIGH";
+  page[other_high_sample][2]=0x1p-6f;
   auto *metadata=MEM_new<MultiresSculptLayer>("RC2 detached second Low metadata");
   if (!metadata) return "MULTI_REFUSED_ALLOCATION";
   BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*metadata); });
@@ -13450,14 +13526,15 @@ static const char *multires_rc2_multilayer_trial(
   if (finite_exact(expected,combined->positions[int64_t(slot)]))
     return "MULTI_REFUSED_EDIT";
   const char *result=multires_rc2_second_stroke_trial(
-      mesh,shadow,*combined,prior,changed,pages,revoked,mismatch,protected_mismatch);
+      mesh,shadow,*combined,prior,changed,pages,revoked,mismatch,protected_mismatch,true);
   bool other_unchanged=extra.disps==directory.data() && directory[g].disps==page &&
       extra.residual_stage==metadata->residual_stage && extra.residual_stage_num==1 &&
       extra.strength==weight &&
       std::memcmp(extra.residual_stage,&extra_term,sizeof(extra_term))==0;
   for (int j=0;j<area;++j)
     for (int a=0;a<3;++a)
-      other_unchanged &= page[j][a]==0.0f && !std::signbit(page[j][a]);
+      other_unchanged &= page[j][a]==(j==other_high_sample && a==2 ? 0x1p-6f : 0.0f) &&
+                         !std::signbit(page[j][a]);
   std::printf("[STABLE01_RC2_MULTILAYER_CARRY] result=%s other_unchanged=%d "
               "master_stores=0 authority=0\n",result,int(other_unchanged));
   return other_unchanged?result:"MULTI_REJECTED_OTHER";

@@ -235,15 +235,19 @@ def validate_pending_evidence(lines, stderr, case, uid):
     multi_carry_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_CARRY\] result=(EXACT_PRIVATE|EXACT_PRIVATE_LOW) other_unchanged=1 master_stores=0 authority=0$")
     oracles = [multi_oracle_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")]
     carries = [multi_carry_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_CARRY]")]
+    other_re = re.compile(r"^\[STABLE01_RC2_OTHER_SURFACE\] result=MATCH samples=(\d+) mismatch=0 master_stores=0 authority=0$")
+    other = [other_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_OTHER_SURFACE]")]
     multi = None
     if case in (6,7):
         if (len(oracles)!=1 or len(carries)!=1 or not oracles[0] or not carries[0]
                 or float(oracles[0][1]) != (0.5 if case==6 else -0.5)
-                or not 0 < int(oracles[0][2]) <= 131072 or carries[0][1]!=state):
+                or not 0 < int(oracles[0][2]) <= 131072 or carries[0][1]!=state
+                or len(other)!=1 or not other[0] or other[0][1]!=oracles[0][2]):
             raise ValueError("Missing or invalid independent two-owner evidence")
         multi = dict(weight=float(oracles[0][1]), samples=int(oracles[0][2]),
-                     other_unchanged=True, low_solver_exercised=state=="EXACT_PRIVATE_LOW")
-    elif oracles or carries:
+                     other_unchanged=True, isolated_surface_match=True,
+                     low_solver_exercised=state=="EXACT_PRIVATE_LOW")
+    elif oracles or carries or other:
         raise ValueError("Unexpected multilayer evidence in single-owner case")
     return dict(result="REFUSED_PROTECTED" if protected_case else "MATCH_PRIVATE",
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
@@ -290,6 +294,8 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
         report["seam"] = "FAIL" if any("error" in report["cases"][str(case)] for case in range(3,6)) else "MATCH_PRIVATE"
         report["coupled_low"] = ("MATCH_PRIVATE" if any(row.get("evidence", {}).get("coupled_low_exercised") for row in report["cases"].values()) else "NOT_EXERCISED")
         report["multilayer"] = "FAIL" if any("error" in report["cases"][str(case)] for case in (6,7)) else "MATCH_PRIVATE"
+        report["preserve_other_payload_surface"] = report["multilayer"]
+        report["preserve_other_layers_brush_policy"] = "NOT_EXERCISED"
         report["multilayer_low"] = ("MATCH_PRIVATE" if all(
             (report["cases"][str(case)].get("evidence", {}).get("multilayer") or {}).get("low_solver_exercised")
             for case in (6,7)) else "NOT_EXERCISED")
