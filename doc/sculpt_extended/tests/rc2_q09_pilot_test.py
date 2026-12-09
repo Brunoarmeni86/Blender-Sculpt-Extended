@@ -14,6 +14,9 @@ VIEW = ("[RC2_Q09_CCG] result=MATCH samples=93636 mismatch=0 axis_changed=1 "
         "low_changed=1 outside=0 hash=1234567890abcdef scope=MODIFIER_CCG")
 
 
+PUBLISHED = "[RC2_Q09_VIEW] samples=93636 level=4 session_bound=1 scalar=1"
+
+
 def records(phase):
     return [
         f"[RC2_AXIS_IO_RECORD] phase={phase} uid=7 corner=11 sample=10 "
@@ -40,10 +43,10 @@ class PilotGate(unittest.TestCase):
                     lines = []
                     (dest/"q09_prepared.blend").write_bytes(b"empty")
                 elif phase == "q09_seed":
-                    lines = [MASTER, VIEW] + records("READ") + records("WRITE")
+                    lines = [MASTER, VIEW, PUBLISHED] + records("READ") + records("WRITE")
                     (dest/"q09_published.blend").write_bytes(b"published")
                 else:
-                    lines = [VIEW] + records("READ")
+                    lines = [VIEW, PUBLISHED] + records("READ")
                 stdout.write(("\n".join(mutate(phase, lines))+"\n").encode())
                 return type("Exit", (), {"returncode": 0})()
 
@@ -79,6 +82,14 @@ class PilotGate(unittest.TestCase):
     def test_wrong_high_witness(self):
         self.assertFalse(self.run_case(lambda p, s: [
             v.replace("3d000000", "3d000001") for v in s]))
+
+    def test_no_session_binding(self):
+        self.assertFalse(self.run_case(lambda p, s: [
+            v.replace("session_bound=1", "session_bound=0") for v in s]))
+
+    def test_wrong_published_level(self):
+        self.assertFalse(self.run_case(lambda p, s: [
+            v.replace("level=4 session_bound", "level=3 session_bound") for v in s]))
 
     def test_no_actual_view(self):
         self.assertFalse(self.run_case(lambda p, s: [v for v in s if v != VIEW]))

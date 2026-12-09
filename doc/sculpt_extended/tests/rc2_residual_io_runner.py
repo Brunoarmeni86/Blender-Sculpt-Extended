@@ -72,6 +72,8 @@ def run_q09_pilot(exe, script, prepared, root, clean):
     ccg_re = re.compile(
         r"^\[RC2_Q09_CCG\] result=MATCH samples=(\d+) mismatch=0 axis_changed=1 "
         r"low_changed=1 outside=0 hash=([0-9a-f]{16}) scope=MODIFIER_CCG$")
+    view_re = re.compile(
+        r"^\[RC2_Q09_VIEW\] samples=(\d+) level=(\d+) session_bound=([01]) scalar=1$")
     low_re = re.compile(
         r"^\[RC2_RESIDUAL_IO_RECORD\] phase=(READ|WRITE) uid=(\d+) corner=(\d+) sample=(\d+) "
         r"high=([0-9a-f,]+) low=([0-9a-f,]+)$")
@@ -105,6 +107,10 @@ def run_q09_pilot(exe, script, prepared, root, clean):
             views = [ccg_re.fullmatch(s) for s in lines if s.startswith("[RC2_Q09_CCG]")]
             if any(m is None for m in masters + views):
                 raise RuntimeError("Q09 native refusal or malformed evidence: " + phase)
+            published = [view_re.fullmatch(s) for s in lines if s.startswith("[RC2_Q09_VIEW]")]
+            if any(m is None for m in published):
+                raise RuntimeError("Q09 malformed published view")
+            row["published"] = [m.groups() for m in published]
             row["masters"] = [m.groups() for m in masters]
             row["views"] = [m.groups() for m in views]
             axis_records, _ = axis_evidence(stdout)
@@ -119,8 +125,10 @@ def run_q09_pilot(exe, script, prepared, root, clean):
                 if uid <= 0 or masters or views or any(axis_records.values()) or any(low_records.values()):
                     raise RuntimeError("Q09 prepare must start empty")
                 continue
-            if row["native"]["uid"] != uid or not views:
+            if row["native"]["uid"] != uid or not views or not published:
                 raise RuntimeError("Q09 original UID or actual CCG evidence missing")
+            if not any(m[3] == "1" for m in published):
+                raise RuntimeError("Q09 actual SculptSession binding missing")
             if phase == "q09_seed":
                 if len(masters) != 1:
                     raise RuntimeError("Q09 requires one original master transaction")
@@ -141,6 +149,8 @@ def run_q09_pilot(exe, script, prepared, root, clean):
                     any(r != expected_axis for r in axis_records["READ"] + axis_records["WRITE"]) or
                     any(r != expected_low for r in low_records["READ"] + low_records["WRITE"])):
                 raise RuntimeError("Q09 corrected record persistence mismatch")
+            if any(int(m[1]) != int(expected[0]) or int(m[2]) != level for m in published):
+                raise RuntimeError("Q09 published view layout mismatch")
             if int(expected[0]) <= 0 or any(m.groups() != expected for m in views):
                 raise RuntimeError("Q09 real CCG reconstruction hash changed")
         report["result"] = "PASS"

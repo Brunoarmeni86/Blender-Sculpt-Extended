@@ -352,6 +352,7 @@ static void q09_seed_master(MultiresModifierData &mmd)
   /* No live evaluator exists at this read callback. No old allocation is
    * retired: all three previous slots are null. No allocations or callbacks
    * between the first pointer store and publication of both counts. */
+  bke::multires_layers::payload_index_invalidate(target);
   bke::multires_layers::weight_hot_delta_cache_invalidate(target);
   pages.exchange_unchecked();
   axes.exchange_unchecked();
@@ -760,7 +761,13 @@ static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
 {
   MultiresRuntimeData *runtime_data = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
   /* Never feed a retained CPU descriptor to mesh/render/deform paths. */
-  const bool use_cache = for_cpu_ccg && multires_topology_cache_s02_enabled();
+  const bool corrected = q09_fixture_name(*mmd) &&
+                         bke::multires_layers::correction_stage_present(*mmd);
+  const bool use_cache = !corrected && for_cpu_ccg && multires_topology_cache_s02_enabled();
+  if (corrected && runtime_data->retained_cpu_topology) {
+    bke::subdiv::free(runtime_data->retained_cpu_topology);
+    runtime_data->retained_cpu_topology = nullptr;
+  }
   if (!for_cpu_ccg && runtime_data->subdiv &&
       runtime_data->subdiv->shared_cpu_topology_s02) {
     /* A prior CCG request may have stopped before transferring the slot.
@@ -1110,7 +1117,10 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   if (corrected && (mmd->totlvl < 2 || mmd->totlvl > 9 ||
                     ccg_settings.resolution != (1 << mmd->totlvl) + 1 ||
                     !bke::subdiv::displacement_bind_staged_corrections(*subdiv, *mesh, *mmd))) {
-    bke::subdiv::displacement_detach(subdiv);
+    /* Descriptor has not yet been consumed by BKE_subdiv_to_ccg_mesh. */
+    auto *runtime = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
+    if (runtime->subdiv == subdiv) runtime->subdiv = nullptr;
+    bke::subdiv::free(subdiv);
     BKE_modifier_set_error(ctx->object, &mmd->modifier,
                            "Q09 corrected CCG binding refused");
     std::printf("[RC2_Q09_CCG] result=REFUSED reason=binding\n");
@@ -1442,6 +1452,17 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
       SculptSession *sculpt_session = ctx->object->runtime->sculpt_session;
       sculpt_session->multires_bind_ccg_view(result->runtime->subdiv_ccg.get());
       sculpt_session->multires_modifier = mmd;
+    }
+    if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd)) {
+      const auto &published = *result->runtime->subdiv_ccg;
+      const auto *session = ctx->object->runtime->sculpt_session.get();
+      const bool bound = session && session->subdiv_ccg == &published &&
+                         session->multires_ccg_view_valid() &&
+                         session->multires_modifier == mmd;
+      std::printf("[RC2_Q09_VIEW] samples=%lld level=%d session_bound=%d scalar=%d\n",
+                  static_cast<long long>(published.positions.size()), published.level,
+                  int(bound), int(published.subdiv && published.subdiv->rc2_force_scalar));
+      std::fflush(stdout);
     }
     // bke::subdiv::stats_print(&subdiv->stats);
   }

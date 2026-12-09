@@ -863,6 +863,12 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
       !subdiv.rc2_bound_residuals.is_empty() || !subdiv.rc2_bound_residual_ranges.is_empty() ||
       !subdiv.rc2_tangent_low_shadow.is_empty() || !subdiv.rc2_raw_position_shadow.is_empty())
     return false;
+  const auto *binding = subdiv.displacement_evaluator;
+  if (binding->eval_displacement != eval_displacement || !binding->user_data) return false;
+  const auto &data = *static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (data.is_initialized || data.subdiv != &subdiv || data.mesh != &mesh ||
+      data.mmd != &mmd || data.borrowed_native_shadow || data.texture.active ||
+      !data.axis_shadow.is_empty() || subdiv.rc2_force_scalar) return false;
   const int side = grid_size_from_level(mmd.totlvl);
   const int area = side * side;
   if (mesh.corners_num <= 0 || int64_t(mesh.corners_num) * area > 1048576) return false;
