@@ -13593,6 +13593,7 @@ static bool multires_rc2_private_exchange_trial(
   LowSwap low;
   for (const auto &p : proposal.pages) {
     if (p.original) {
+      if (MEM_allocN_len(p.original)<page_bytes) return false;
       auto *copy=MEM_new_array<Grid>(proposal.area,"RC2 D4 private old High");
       if (!copy) return false;
       std::memcpy(copy,p.original,page_bytes);
@@ -13665,7 +13666,26 @@ static bool multires_rc2_private_exchange_trial(
       !exact_view(false))
     return false;
   for (int step=0;step<3;++step) {
-    if (!exchange(1) || !exact_view(step!=1)) return false;
+    if (step) {
+      if (!pages.rebind([&](uint64_t key) -> Grid ** {
+            for (const auto &p : proposal.pages)
+              if (uint64_t(p.corner)==key) return &directory[p.grid].disps;
+            return nullptr;
+          }) ||
+          (axis_used && !axis.rebind([&](uint64_t key) -> MultiresLayerAxisStage ** {
+            return key==0 ? &active->axis_stage : nullptr;
+          })) ||
+          (low_used && !low.rebind([&](uint64_t key) -> MultiresLayerResidualStage ** {
+            return key==0 ? &active->residual_stage : nullptr;
+          }))) return false;
+    }
+    const auto previous=revisions;
+    if (!exchange(1) || revisions.exhausted || revisions.channel==previous.channel ||
+        !exact_view(step!=1)) return false;
+    pages.release_binding();
+    if (axis_used) axis.release_binding();
+    if (low_used) low.release_binding();
+    if (ready()) return false;
   }
   std::printf("[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 "
               "pages=%llu master_stores=0 authority=0\n",
