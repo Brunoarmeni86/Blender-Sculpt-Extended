@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_layer_residual_stable01.hh"
+#include "BKE_multires_tangent_low_stable01.hh"
 #include <cstdlib>
 #include <iostream>
 using namespace blender::bke::multires_layer_residual;
@@ -10,6 +11,14 @@ static void check(bool ok, const char *label)
 }
 int main()
 {
+  /* Two reader equations share one writer. The exact solution must also
+   * preserve the zero-response constraint on the second reader. */
+  std::vector<float> coupled;
+  const std::vector<std::vector<double>> matrix{{0.5,0.5},{0.5,-0.5}};
+  check(blender::bke::multires_corrections::solve_tangent_low(
+        matrix,{0x1p-24,0.0},coupled) && coupled.size()==2 &&
+        coupled[0]==0x1p-24f && coupled[1]==0x1p-24f,
+        "D3d coupled shared writer and exact zero constraint");
   constexpr int uid=7, level=4;
   constexpr uint32_t area=81;
   const AxisRecord a{uid,11,level,10,{1,2,3},0x33800000};

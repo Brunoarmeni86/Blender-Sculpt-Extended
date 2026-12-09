@@ -12887,54 +12887,153 @@ static const char *multires_rc2_second_stroke_trial(
   auto plain = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
   if (!plain || !plain->subdiv) return "LOW_REFUSED_REFERENCE";
   const auto offsets = bke::subdiv::face_ptex_offset_get(plain->subdiv);
-  std::vector<storage::Record> solved;
+  /* Q09D3d1: build one bounded native-reader system for the residual
+   * outputs and every raw dependency of their canonical seam groups.
+   * Raw targets are only proposals: require a stable raw baseline and
+   * independently replay the exact native stages before using them.
+   * General inverse seam reconstruction is deliberately not inferred. */
+  using namespace bke::multires_canonical_seam;
+  std::vector<Slot> targets;
+  bool seam = false;
   for (int64_t slot = 0; slot < n; ++slot) {
-    const auto &target = ccg.positions[slot];
-    const auto &p = plain->positions[slot];
+    const auto &p = plain->positions[slot], &target = ccg.positions[slot];
     if (!finite_exact(p,p) || !finite_exact(target,target)) return "LOW_REFUSED_NONFINITE";
-    if (finite_exact(target,p)) continue;
-    if (solved.size() >= 128) return "LOW_REFUSED_BUDGET";
-    const int g = int(slot / area), i = int(slot % area);
-    if (i % side == 0 || i % side == side - 1 ||
-        i / side == 0 || i / side == side - 1)
-      return "LOW_REFUSED_SEAM";
-    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
-    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
-    if (!bke::multires_seam_solver::writable(true, true, hidden, mask) ||
-        !directory[g].disps) return "LOW_REFUSED_WRITER";
+    if (finite_exact(p,target)) continue;
+    if (targets.size() == 128) return "LOW_REFUSED_BUDGET";
+    targets.push_back(Slot(slot));
+    const int i = int(slot % area);
+    seam |= i % side == 0 || i % side == side-1 || i / side == 0 || i / side == side-1;
+  }
+  std::vector<Slot> raw_slots = targets;
+  Plan plan{uint64_t(n)};
+  if (seam) {
+    for (Slot slot : targets) if (!plan.target(slot)) return "LOW_REFUSED_DEPENDENCY";
+    for (int stage = 5; stage >= 0; --stage) {
+      if (!plan.reverse_stage([&](const auto &add) {
+            return multires_perf06_enumerate_seam_stage(ccg, mesh.faces(), stage, add);
+          })) return "LOW_REFUSED_DEPENDENCY";
+    }
+    if (!plan.raw_members(raw_slots) || raw_slots.size() > 128)
+      return "LOW_REFUSED_BUDGET";
+    const auto replay = [&](bool proposed) {
+      return plan.replay(
+          [&](Slot slot, Position &value) {
+            int ptex;
+            float u,v;
+            if (!multires_perf06_raw_coordinates(ccg, mesh.faces(), offsets, slot,ptex,u,v))
+              return false;
+            const float3 p = bke::subdiv::eval_final_point(plain->subdiv,ptex,u,v);
+            if (!finite_exact(p,plain->positions[int64_t(slot)])) return false;
+            const auto &q = proposed ? ccg.positions[int64_t(slot)] : p;
+            value = {q.x,q.y,q.z};
+            return true;
+          },
+          [&](const auto &values) {
+            /* The raw-target proposal must reproduce both residual outputs
+             * and every member's final target in the reverse dependency set. */
+            for (Slot slot : raw_slots) {
+              const auto &expected = proposed ? ccg.positions[int64_t(slot)] :
+                                                plain->positions[int64_t(slot)];
+              if (!finite_exact(expected,values.at(slot))) return false;
+            }
+            return true;
+          });
+    };
+    if (!replay(false) || !replay(true)) return "LOW_REFUSED_SEAM_TARGET";
+  }
+  struct RawEquation {
     int ptex;
-    float u, v;
-    std::array<uint64_t, 4> reads{};
+    float u,v;
+    Slot slot;
+    float3 limit, displacement;
+    std::array<uint64_t,4> reads{};
     int count = 0;
-    if (!multires_perf06_raw_coordinates(ccg, mesh.faces(), offsets, uint64_t(slot), ptex, u, v) ||
+  };
+  std::vector<RawEquation> equations;
+  std::vector<Slot> writers;
+  const auto writable_slot = [&](Slot slot) {
+    if (slot >= uint64_t(n)) return false;
+    const int g = int(slot / area), i = int(slot % area);
+    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+    const auto &grid = directory[g];
+    return bke::multires_seam_solver::writable(true,true,hidden,mask) &&
+           grid.disps && grid.level == level && grid.totdisp == area &&
+           MEM_allocN_len(grid.disps) >= grid_bytes;
+  };
+  for (Slot slot : raw_slots) {
+    RawEquation eq{};
+    eq.slot = slot;
+    if (!multires_perf06_raw_coordinates(ccg,mesh.faces(),offsets,slot,eq.ptex,eq.u,eq.v) ||
         !bke::subdiv::displacement_raw_read_slots_rc2(
-            *plain->subdiv, directory.data(), ptex, u, v, reads, count) ||
-        count != 1 || reads[0] != uint64_t(slot)) return "LOW_REFUSED_DEPENDENCY";
-    float3 limit, du, dv, displacement;
+            *plain->subdiv,directory.data(),eq.ptex,eq.u,eq.v,eq.reads,eq.count) ||
+        eq.count <= 0 || eq.count > int(eq.reads.size()))
+      return "LOW_REFUSED_DEPENDENCY";
+    if (!seam && (eq.count != 1 || eq.reads[0] != slot))
+      return "LOW_REFUSED_DEPENDENCY";
+    float3 du,dv;
     bke::subdiv::eval_limit_point_and_derivatives(
-        plain->subdiv, ptex, u, v, limit, du, dv);
-    bke::subdiv::eval_displacement(plain->subdiv, ptex, u, v, du, dv, displacement);
-    if (!finite_exact(limit + displacement, p)) return "LOW_REFUSED_RAW_BASELINE";
-    std::vector<std::vector<double>> matrix(3, std::vector<double>(3, 0.0));
-    std::vector<double> rhs(3, 0.0);
-    for (int a = 0; a < 3; ++a) {
-      rhs[a] = target[a] == p[a] ? 0.0 :
-                   double(target[a]) - (double(limit[a]) + double(displacement[a]));
-      float3 response;
-      if (!bke::subdiv::displacement_raw_layer_response_stable01(
-              *plain->subdiv, directory.data(), ptex, u, v, g, i, a, response))
-        return "LOW_REFUSED_DEPENDENCY";
-      for (int row = 0; row < 3; ++row) matrix[row][a] = double(response[row]);
+        plain->subdiv,eq.ptex,eq.u,eq.v,eq.limit,du,dv);
+    bke::subdiv::eval_displacement(
+        plain->subdiv,eq.ptex,eq.u,eq.v,du,dv,eq.displacement);
+    if (!finite_exact(eq.limit + eq.displacement,plain->positions[int64_t(slot)]))
+      return "LOW_REFUSED_RAW_BASELINE";
+    for (int j = 0; j < eq.count; ++j) {
+      if (!writable_slot(eq.reads[j])) return "LOW_REFUSED_WRITER";
+      writers.push_back(eq.reads[j]);
+    }
+    equations.push_back(eq);
+  }
+  std::sort(writers.begin(),writers.end());
+  writers.erase(std::unique(writers.begin(),writers.end()),writers.end());
+  if (writers.size() > 128) return "LOW_REFUSED_BUDGET";
+  std::vector<storage::Record> solved;
+  if (!equations.empty()) {
+    std::vector<std::vector<double>> matrix(
+        equations.size()*3,std::vector<double>(writers.size()*3,0.0));
+    std::vector<double> rhs(equations.size()*3,0.0);
+    for (size_t j=0; j<equations.size(); ++j) {
+      const auto &eq=equations[j];
+      const auto &target=ccg.positions[int64_t(eq.slot)];
+      const auto &p=plain->positions[int64_t(eq.slot)];
+      for (int a=0;a<3;++a)
+        rhs[j*3+a] = target[a]==p[a] ? 0.0 :
+            double(target[a])-(double(eq.limit[a])+double(eq.displacement[a]));
+      for (int k=0;k<eq.count;++k) {
+        const Slot writer=eq.reads[k];
+        /* Native response already accumulates duplicate reader aliases. */
+        if (std::find(eq.reads.begin(),eq.reads.begin()+k,writer)!=eq.reads.begin()+k)
+          continue;
+        const size_t col=size_t(std::lower_bound(writers.begin(),writers.end(),writer)-writers.begin());
+        const int g=int(writer/area), i=int(writer%area);
+        for (int a=0;a<3;++a) {
+          float3 response;
+          if (!bke::subdiv::displacement_raw_layer_response_stable01(
+                  *plain->subdiv,directory.data(),eq.ptex,eq.u,eq.v,g,i,a,response))
+            return "LOW_REFUSED_DEPENDENCY";
+          for (int row=0;row<3;++row) matrix[j*3+row][col*3+a]=double(response[row]);
+        }
+      }
     }
     std::vector<float> values;
-    if (!bke::multires_corrections::solve_tangent_low(matrix, rhs, values) ||
-        values.size() != 3 || (values[0] == 0.0f && values[1] == 0.0f && values[2] == 0.0f))
-      return "LOW_REFUSED_SOLVE";
-    storage::Record term{layer->sculpt_uid, mmd.sculpt_corner_ids[g], level, uint32_t(i)};
-    std::memcpy(term.expected_high.data(), directory[g].disps[i], sizeof(float) * 3);
-    std::memcpy(term.low.data(), values.data(), sizeof(float) * 3);
-    solved.push_back(term);
+    if (!bke::multires_corrections::solve_tangent_low(matrix,rhs,values) ||
+        values.size()!=writers.size()*3) return "LOW_REFUSED_SOLVE";
+    for (size_t j=0;j<writers.size();++j) {
+      const float *low=values.data()+j*3;
+      if (low[0]==0.0f && low[1]==0.0f && low[2]==0.0f) continue;
+      const int g=int(writers[j]/area), i=int(writers[j]%area);
+      storage::Record term{layer->sculpt_uid,mmd.sculpt_corner_ids[g],level,uint32_t(i)};
+      std::memcpy(term.expected_high.data(),directory[g].disps[i],sizeof(float)*3);
+      std::memcpy(term.low.data(),low,sizeof(float)*3);
+      solved.push_back(term);
+    }
   }
+  std::printf("[STABLE01_RC2_SECOND_STROKE_LOW_SYSTEM] seam=%d targets=%llu raw=%llu writers=%llu "
+              "terms=%llu master_stores=0 authority=0\n",int(seam),
+              static_cast<unsigned long long>(targets.size()),
+              static_cast<unsigned long long>(raw_slots.size()),
+              static_cast<unsigned long long>(writers.size()),
+              static_cast<unsigned long long>(solved.size()));
   plain.reset();
   std::sort(solved.begin(), solved.end(), storage::key_less);
   /* Reconcile against the original persisted state, not the first trial's
