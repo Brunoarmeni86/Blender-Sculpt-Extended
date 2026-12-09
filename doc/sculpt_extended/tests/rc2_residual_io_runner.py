@@ -366,17 +366,20 @@ def validate_carry_export(path, lines, case, uid, evidence, fixture_sha):
         previous = corner
         triples(area,optional=True)
         triples(area)
+    counts=[]
     for _ in range(2):
         axes,lows=word(),word()
         if axes>128 or lows>128:
             raise ValueError("Carry record budget exceeded")
+        counts.append(dict(axis=axes,low=lows))
         take(axes*6+lows*8)
     triples(corners*area)
     if cursor != length:
         raise ValueError("Trailing carry export data")
     return dict(result="MATCH",sha256=hashlib.sha256(data).hexdigest(),
                 source_sha256=fixture_sha,modifier_uid=modifier,layer_uid=layer,
-                level=level,corners=corners,pages=pages,bytes=length)
+                level=level,corners=corners,pages=pages,bytes=length,
+                before=counts[0],after=counts[1],samples=corners*area)
 
 
 def run_q09_pending(exe, script, fixture, root, clean, uid):
@@ -432,6 +435,94 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
     finally:
         (root/"q09_pending_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     return report["result"] == "MATCH_PRIVATE"
+
+
+def validate_carry_import_evidence(lines, phase, receipt, baseline):
+    result = {"q09_import_rollback": "ROLLED_BACK", "q09_import": "COMMITTED",
+              "q09_import_reopen": "VERIFIED"}[phase]
+    marker = (f"[RC2_Q09_CARRY_IMPORT] result={result} pages={receipt['pages']} "
+              "scope=FILE_LOAD live_readers=0")
+    imports = [s for s in lines if s.startswith("[RC2_Q09_CARRY_IMPORT]")]
+    if imports != [marker]:
+        raise ValueError("Missing or repeated carry file-load evidence: " + phase)
+    ccgs = [s for s in lines if s.startswith("[RC2_Q09_CARRY_CCG]")]
+    original = [s for s in lines if s.startswith("[RC2_Q09_CCG]")]
+    if phase == "q09_import_rollback":
+        expected = ("[RC2_Q09_CCG] result=MATCH samples=%s mismatch=0 axis_changed=1 "
+                    "low_changed=1 outside=0 hash=%s scope=MODIFIER_CCG") % tuple(baseline)
+        if ccgs or not original or any(s!=expected for s in original):
+            raise ValueError("Rollback failed original surface witness")
+    else:
+        expected = (f"[RC2_Q09_CARRY_CCG] result=MATCH samples={receipt['samples']} "
+                    "mismatch=0 scope=MODIFIER_CCG")
+        if original or not ccgs or any(s!=expected for s in ccgs):
+            raise ValueError("Carry reconstructed target mismatch")
+    pattern = re.compile(r"^\[RC2_Q09_VIEW\] samples=(\d+) level=(\d+) session_bound=([01]) scalar=1$")
+    views = [pattern.fullmatch(s) for s in lines if s.startswith("[RC2_Q09_VIEW]")]
+    if (not views or any(not v or int(v[1])!=receipt["samples"] or int(v[2])!=receipt["level"] for v in views)
+            or not any(v[3]=="1" for v in views)):
+        raise ValueError("Carry native SculptSession view missing")
+    if any(s.startswith("[RC2_Q09_MASTER]") for s in lines):
+        raise ValueError("Unexpected legacy reseed")
+    return dict(result=result,views=len(views),surface_checks=len(original)+len(ccgs))
+
+
+def run_q09_carry_import(exe, script, fixture, pending_root, root, clean, pilot):
+    root.mkdir(exist_ok=False)
+    report = {"result":"INCOMPLETE","cases":{},"scope":"FILE_LOAD","live_writer":"NOT_EXERCISED"}
+    try:
+        pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
+        baseline=pilot["phases"]["q09_seed"]["views"][0]
+        source_sha=digest(fixture)
+        for case in (0,1,3,4):
+            receipt=pending["cases"][str(case)]["carry_export"]
+            packet=pending_root/str(case)/"carry.rc2"
+            folder=root/str(case)
+            folder.mkdir()
+            rows=report["cases"][str(case)]={}
+            if receipt["result"]!="MATCH" or source_sha!=receipt["source_sha256"] or digest(packet)!=receipt["sha256"]:
+                raise RuntimeError("Carry source or packet receipt mismatch")
+            # A separate disposable process per phase; no reused evaluator.
+            for phase in ("q09_import_rollback","q09_import","q09_import_reopen"):
+                input_path=folder/"carry_published.blend" if phase=="q09_import_reopen" else fixture
+                input_sha=digest(input_path)
+                if phase=="q09_import_reopen" and input_sha!=rows["q09_import"]["output_sha256"]:
+                    raise RuntimeError("Carry reopened output changed")
+                if digest(packet)!=receipt["sha256"] or digest(fixture)!=source_sha:
+                    raise RuntimeError("Carry input changed before launch")
+                counts=receipt["before"] if phase=="q09_import_rollback" else receipt["after"]
+                env=dict(clean,BSE_RC2_IO_ROOT=str(folder),BSE_RC2_IO_PHASE=phase,
+                         BSE_RC2_CARRY_IMPORT=str(packet.resolve()),BSE_RC2_RESIDUAL_IO="TRACE",
+                         BSE_RC2_CORRECTED_EVAL="1",BLENDER_MULTIRES_CCG_FULL_BATCH="1",
+                         BSE_RC2_CARRY_UID=str(receipt["layer_uid"]),BSE_RC2_CARRY_LOW_COUNT=str(counts["low"]))
+                stdout,stderr=folder/(phase+".stdout.log"),folder/(phase+".stderr.log")
+                row=rows[phase]={"input_sha256":input_sha,"packet_sha256":receipt["sha256"]}
+                with stdout.open("wb") as out,stderr.open("wb") as err:
+                    row["exit"]=subprocess.run(
+                        [str(exe),"--background","--factory-startup","--disable-autoexec",
+                         str(input_path),"--python-exit-code","1","--python",str(script)],
+                        env=env,stdout=out,stderr=err,timeout=600).returncode
+                native=folder/(phase+".json")
+                if native.is_file():
+                    row["native"]=json.loads(native.read_bytes())
+                if (row["exit"] or row.get("native",{}).get("result")!="PASS" or
+                        row["native"].get("uid")!=receipt["layer_uid"]):
+                    raise RuntimeError("Native carry import phase failed: "+phase)
+                row["evidence"]=validate_carry_import_evidence(
+                    stdout.read_text(encoding="utf-8",errors="replace").splitlines(),phase,receipt,baseline)
+                if digest(input_path)!=input_sha or digest(packet)!=receipt["sha256"] or digest(fixture)!=source_sha:
+                    raise RuntimeError("Carry input changed during phase")
+                if phase=="q09_import":
+                    row["output_sha256"]=digest(folder/"carry_published.blend")
+                elif phase=="q09_import_rollback" and (folder/"carry_published.blend").exists():
+                    raise RuntimeError("Rollback unexpectedly saved a candidate")
+        report["result"]="PASS"
+    except (RuntimeError,ValueError,OSError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+        report["error"]=str(exc)
+        report["result"]="FAIL"
+    finally:
+        (root/"q09_carry_import_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    return report["result"]=="PASS"
 
 
 def run_residual_io(exe, source, fixture, fixture_sha, root):
@@ -541,6 +632,11 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
         report["q09_brush_stroke"] = "NOT_EXERCISED"
         if report["q09_pending"] != "MATCH_PRIVATE":
             raise RuntimeError("Q09 synthetic pending candidate/guard qualification failed")
+        report["q09_carry_import"] = "PASS" if run_q09_carry_import(
+            exe,script,root/"q09/q09_published.blend",root/"q09_pending",
+            root/"q09_carry_import",clean,pilot) else "FAIL"
+        if report["q09_carry_import"] != "PASS":
+            raise RuntimeError("Q09 isolated carry persistence qualification failed")
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)
