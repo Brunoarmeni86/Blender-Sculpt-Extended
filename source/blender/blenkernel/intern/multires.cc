@@ -13871,13 +13871,18 @@ static bool multires_rc2_private_exchange_trial(
   std::copy(directory.begin(),directory.end(),retired_directory.begin());
   MultiresModifierData retired_mmd=dna::shallow_copy(shadow);
   Array<MultiresSculptLayer> retired_stack(stack.size());
+  MultiresSculptLayer *retired_active=nullptr;
   for (int j=0;j<stack.size();++j) {
     auto &dst=retired_stack[j];
     dst=stack[j];
     dst.prev=j ? &retired_stack[j-1] : nullptr;
     dst.next=j+1<stack.size() ? &retired_stack[j+1] : nullptr;
-    if (&stack[j]==active) dst.disps=retired_directory.data();
+    if (&stack[j]==active) {
+      dst.disps=retired_directory.data();
+      retired_active=&dst;
+    }
   }
+  if (!retired_active) return false;
   retired_mmd.sculpt_layers.first=&retired_stack.first();
   retired_mmd.sculpt_layers.last=&retired_stack.last();
   auto old_reader=multires_perf06_full_reference(mesh,retired_mmd,ccg,nullptr,{},{},{},true);
@@ -13903,7 +13908,31 @@ static bool multires_rc2_private_exchange_trial(
     retained_reads.push_back(sample);
   }
   if (retained_reads.empty()) return false;
+  const char *census_env=std::getenv("BLENDER_MULTIRES_READER_CENSUS_RC2");
+  const bool census_enabled=census_env && std::strcmp(census_env,"1")==0;
+  bke::subdiv::MultiresReaderObservation retained_observation;
+  using bke::subdiv::displacement_observe_multires_readers_rc2;
+  if (census_enabled &&
+      (!ccg.subdiv ||
+       !displacement_observe_multires_readers_rc2(
+           *old_reader->subdiv,mesh,retired_mmd,*retired_active,retained_observation) ||
+       !retained_observation.registered || !retained_observation.self_matches ||
+       !retained_observation.same_mesh || !retained_observation.same_modifier ||
+       !retained_observation.generation)) return false;
+  bool census_retired=false;
   const auto retained_ok=[&]() {
+    const auto same_terms=[](const auto *a,int na,const auto *b,int nb) {
+      return na==nb && na>=0 && (na==0 ? !a && !b :
+          a && b && MEM_allocN_len(a)>=size_t(na)*sizeof(*a) &&
+          std::memcmp(a,b,size_t(na)*sizeof(*a))==0);
+    };
+    if (!same_terms(retired_active->axis_stage,retired_active->axis_stage_num,
+                    layer->axis_stage,layer->axis_stage_num) ||
+        !same_terms(retired_active->residual_stage,retired_active->residual_stage_num,
+                    layer->residual_stage,layer->residual_stage_num) ||
+        (retired_active->axis_stage && retired_active->axis_stage==active->axis_stage) ||
+        (retired_active->residual_stage &&
+         retired_active->residual_stage==active->residual_stage)) return false;
     for (const auto &p:proposal.pages) {
       const auto *old=retired_directory[p.grid].disps;
       if (old==directory[p.grid].disps || bool(old)!=bool(p.original) ||
@@ -13945,7 +13974,26 @@ static bool multires_rc2_private_exchange_trial(
       if (!wrong_postcondition_refused || !retained_ok()) return false;
       /* Old pages are still held by the alternate slots. Only now retire
        * this reader, before reversing the private exchange. */
+      if (census_enabled) {
+        bke::subdiv::MultiresReaderObservation current;
+        if (!displacement_observe_multires_readers_rc2(
+                *old_reader->subdiv,mesh,retired_mmd,*retired_active,current) ||
+            current.generation!=retained_observation.generation ||
+            !current.self_matches) return false;
+      }
       old_reader.reset();
+      if (census_enabled) {
+        /* Inspect the old dependencies through the STILL alive caller
+         * evaluator, not through the destroyed reader or its address.
+         * The alternate payloads and private descriptors remain valid. */
+        bke::subdiv::MultiresReaderObservation remaining;
+        if (!displacement_observe_multires_readers_rc2(
+                *ccg.subdiv,mesh,mmd,*retired_active,remaining) ||
+            std::find(remaining.matching.begin(),remaining.matching.end(),
+                      retained_observation.generation)!=remaining.matching.end())
+          return false;
+        census_retired=true;
+      }
       retired_mmd.sculpt_layers.first=retired_mmd.sculpt_layers.last=nullptr;
       retired_stack.reinitialize(0);
       retired_directory.reinitialize(0);
@@ -13958,9 +14006,10 @@ static bool multires_rc2_private_exchange_trial(
         !exact_payload(step!=1)) return false;
   }
   std::printf("[STABLE01_RC2_RETAINED_READER] result=MATCH pages=%llu raw_samples=%llu "
-              "old_after_swap=1 reader_retired_before_reverse=1 master_stores=0 authority=0\n",
+              "old_after_swap=1 reader_retired_before_reverse=1 census_retired=%d "
+              "master_stores=0 authority=0\n",
               static_cast<unsigned long long>(pages.size()),
-              static_cast<unsigned long long>(retained_reads.size()));
+              static_cast<unsigned long long>(retained_reads.size()),int(census_retired));
   std::printf("[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 "
               "payload_states=3 retired_refusals=3 master_stores=0 authority=0\n");
   std::printf("[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 "
