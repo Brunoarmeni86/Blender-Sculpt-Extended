@@ -119,7 +119,7 @@ static void rc2_refresh_reader_census(MultiresDisplacementData &data)
     rc2_census_key(deps,data.masks);
     /* Native shadow pages have caller-owned storage of unknown allocation
      * type. Do not query MEM extent for that borrowed directory. */
-    if (!data.mesh || data.borrowed_native_shadow ||
+    if (!data.is_initialized || !data.mesh || data.borrowed_native_shadow ||
         CustomData_external_test(const_cast<CustomData *>(&data.mesh->corner_data),CD_MDISPS)) {
       rc2_census_key(deps,data.mdisps);
       deps.complete=false;
@@ -129,6 +129,7 @@ static void rc2_refresh_reader_census(MultiresDisplacementData &data)
     }
     for (const auto *layer:data.sampled_layers) {
       rc2_census_key(deps,layer);
+      if (!data.is_initialized) continue;
       rc2_census_key(deps,layer->axis_stage);
       rc2_census_key(deps,layer->residual_stage);
       rc2_census_directory(deps,layer->disps,layer->grids_num);
