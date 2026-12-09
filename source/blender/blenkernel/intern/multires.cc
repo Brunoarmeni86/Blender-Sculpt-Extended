@@ -13715,6 +13715,8 @@ static bool multires_rc2_private_exchange_trial(
   const size_t page_bytes = size_t(proposal.area)*sizeof(Grid);
   Plan allocation(budget);
   if (!allocation.reserve(size_t(proposal.grids),sizeof(MDisps)) ||
+      !allocation.reserve(size_t(proposal.grids),sizeof(MDisps)) ||
+      !allocation.reserve(size_t(mmd.sculpt_layers.count()),sizeof(MultiresSculptLayer)) ||
       !allocation.reserve(proposal.pages.size(),page_bytes) ||
       !allocation.reserve(proposal.pages.size(),page_bytes) ||
       !allocation.reserve(size_t(layer->axis_stage_num),sizeof(MultiresLayerAxisStage)) ||
@@ -13860,6 +13862,62 @@ static bool multires_rc2_private_exchange_trial(
   if (exchange(2) || revisions.channel!=initial_revisions.channel || !ready() ||
       !exact_payload(false) || !exact_view(false))
     return false;
+  /* D4D4c: the old generation has its own immutable descriptors, but
+   * reads the actual old private allocations subsequently adopted by
+   * SparseOwnedExchange. Keep the reader below the exchanges in lifetime
+   * order so even an exceptional return destroys it BEFORE those pages.
+   * The mutable destination slots themselves have no active reader. */
+  Array<MDisps> retired_directory(proposal.grids);
+  std::copy(directory.begin(),directory.end(),retired_directory.begin());
+  MultiresModifierData retired_mmd=dna::shallow_copy(shadow);
+  Array<MultiresSculptLayer> retired_stack(stack.size());
+  for (int j=0;j<stack.size();++j) {
+    auto &dst=retired_stack[j];
+    dst=stack[j];
+    dst.prev=j ? &retired_stack[j-1] : nullptr;
+    dst.next=j+1<stack.size() ? &retired_stack[j+1] : nullptr;
+    if (&stack[j]==active) dst.disps=retired_directory.data();
+  }
+  retired_mmd.sculpt_layers.first=&retired_stack.first();
+  retired_mmd.sculpt_layers.last=&retired_stack.last();
+  auto old_reader=multires_perf06_full_reference(mesh,retired_mmd,ccg,nullptr,{},{},{},true);
+  if (!old_reader || !old_reader->subdiv ||
+      old_reader->positions.size()!=original_positions.size()) return false;
+  struct RetainedRead {
+    int ptex;
+    float u,v;
+    float3 before;
+  };
+  std::vector<RetainedRead> retained_reads;
+  for (int64_t j=0;j<ccg.positions.size();++j) {
+    if (!finite_exact(old_reader->positions[j],original_positions[j])) return false;
+    if (finite_exact(original_positions[j],ccg.positions[j])) continue;
+    if (retained_reads.size()>=128) return false;
+    RetainedRead sample{};
+    if (!multires_perf06_raw_coordinates(
+            *old_reader,mesh.faces(),bke::subdiv::face_ptex_offset_get(old_reader->subdiv),
+            uint64_t(j),sample.ptex,sample.u,sample.v)) return false;
+    sample.before=bke::subdiv::eval_final_point(
+        old_reader->subdiv,sample.ptex,sample.u,sample.v);
+    if (!finite_exact(sample.before,sample.before)) return false;
+    retained_reads.push_back(sample);
+  }
+  if (retained_reads.empty()) return false;
+  const auto retained_ok=[&]() {
+    for (const auto &p:proposal.pages) {
+      const auto *old=retired_directory[p.grid].disps;
+      if (old==directory[p.grid].disps || bool(old)!=bool(p.original) ||
+          (old && (old==p.original || MEM_allocN_len(old)<page_bytes ||
+                   std::memcmp(old,p.original,page_bytes)!=0))) return false;
+    }
+    for (const auto &sample:retained_reads) {
+      const auto value=bke::subdiv::eval_final_point(
+          old_reader->subdiv,sample.ptex,sample.u,sample.v);
+      if (!finite_exact(value,sample.before)) return false;
+    }
+    return true;
+  };
+
   bool wrong_postcondition_refused=false;
   for (int step=0;step<3;++step) {
     if (step) {
@@ -13883,7 +13941,15 @@ static bool multires_rc2_private_exchange_trial(
      * as a negative postcondition. Reverse on the next step only after
      * the private reader was retired. This is a simulated failure, not
      * an injected failure of the production evaluator or live writer. */
-    if (step==0 && !wrong_postcondition_refused) return false;
+    if (step==0) {
+      if (!wrong_postcondition_refused || !retained_ok()) return false;
+      /* Old pages are still held by the alternate slots. Only now retire
+       * this reader, before reversing the private exchange. */
+      old_reader.reset();
+      retired_mmd.sculpt_layers.first=retired_mmd.sculpt_layers.last=nullptr;
+      retired_stack.reinitialize(0);
+      retired_directory.reinitialize(0);
+    }
     pages.release_binding();
     if (axis_used) axis.release_binding();
     if (low_used) low.release_binding();
@@ -13891,6 +13957,10 @@ static bool multires_rc2_private_exchange_trial(
     if (ready() || exchange(1) || revisions.channel!=retired_revisions.channel ||
         !exact_payload(step!=1)) return false;
   }
+  std::printf("[STABLE01_RC2_RETAINED_READER] result=MATCH pages=%llu raw_samples=%llu "
+              "old_after_swap=1 reader_retired_before_reverse=1 master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(pages.size()),
+              static_cast<unsigned long long>(retained_reads.size()));
   std::printf("[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 "
               "payload_states=3 retired_refusals=3 master_stores=0 authority=0\n");
   std::printf("[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 "
