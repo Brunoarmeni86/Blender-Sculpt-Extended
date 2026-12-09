@@ -14414,6 +14414,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const bool mask_dirty = ccg->dirty.masks;
           const bool hidden_dirty = ccg->dirty.hidden;
           const auto *active_layer = bke::multires_layers::active(*mmd);
+          const char *census_env=std::getenv("BLENDER_MULTIRES_READER_CENSUS_RC2");
+          const bool census_requested=census_env && std::strcmp(census_env,"1")==0;
+          const auto *observed_subdiv=ccg->subdiv;
+          bke::subdiv::MultiresReaderObservation readers_before,readers_after;
+          const bool reader_captured=census_requested && observed_subdiv && active_layer &&
+              bke::subdiv::displacement_observe_multires_readers_rc2(
+                  *observed_subdiv,*prior_mesh,*mmd,*active_layer,readers_before);
           const auto *axis_address = active_layer ? active_layer->axis_stage : nullptr;
           const auto *low_address = active_layer ? active_layer->residual_stage : nullptr;
           const auto axis_count = active_layer ? active_layer->axis_stage_num : 0;
@@ -14483,6 +14490,29 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const bool boundary_ok = boundary_matches();
           const bool geometry_ok = boundary_ok && captured &&
               multires_rc2_carry_geometry_witness(*prior_mesh,*mmd,*ccg,geometry_witness,true);
+          if (census_requested) {
+            const bool observed=boundary_ok && reader_captured &&
+                ccg->subdiv==observed_subdiv &&
+                bke::subdiv::displacement_observe_multires_readers_rc2(
+                    *observed_subdiv,*prior_mesh,*mmd,*active_layer,readers_after);
+            const bool same=observed &&
+                readers_before.generation==readers_after.generation &&
+                readers_before.bindings==readers_after.bindings &&
+                readers_before.matching==readers_after.matching &&
+                readers_before.self_matches==readers_after.self_matches &&
+                readers_before.same_mesh==readers_after.same_mesh &&
+                readers_before.same_modifier==readers_after.same_modifier &&
+                readers_before.complete==readers_after.complete;
+            std::printf("[STABLE01_RC2_LIVE_READER_CENSUS] result=%s bindings=%llu "
+                        "matches=%llu self_matches=%d same_mesh=%d same_modifier=%d "
+                        "complete=%d master_stores=0 authority=0\n",
+                        same?"STABLE":"REFUSED",
+                        static_cast<unsigned long long>(readers_after.bindings),
+                        static_cast<unsigned long long>(readers_after.matching.size()),
+                        int(readers_after.self_matches),int(readers_after.same_mesh),
+                        int(readers_after.same_modifier),int(readers_after.complete));
+            if (!same) result="REFUSED_READER_CENSUS";
+          }
           /* Negative control: invalidate only the saved evidence, not the
            * master or live view. A stale snapshot must be rejected. */
           bool stale_refused = false;
