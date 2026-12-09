@@ -2841,7 +2841,7 @@ bool axis_stage_set_detached(MultiresSculptLayer &layer, Span<MultiresLayerAxisS
   return true;
 }
 
-static bool modifier_has_correction_stage(const MultiresModifierData &mmd)
+bool correction_stage_present(const MultiresModifierData &mmd)
 {
   for (const auto &layer : mmd.sculpt_layers) {
     if (correction_stage_present(layer)) return true;
@@ -3123,7 +3123,7 @@ void initialize_layer_grids(MultiresModifierData &mmd, const int level, const in
   /* This legacy void entry point cannot report refusal to all callers.
    * Preserve staging rather than discard it; callers need a status contract
    * before nonempty staging can be attached to a live modifier. */
-  if (modifier_has_correction_stage(mmd)) {
+  if (correction_stage_present(mmd)) {
     std::fprintf(stderr, "[STABLE01_RC2_RESIDUAL_STAGE] initialize_refused=1 authority=0\n");
     return;
   }
@@ -3187,7 +3187,7 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
 {
-  if (modifier_has_correction_stage(mmd) || old_corners_num < 0 ||
+  if (correction_stage_present(mmd) || old_corners_num < 0 ||
       new_to_old.size() > INT_MAX || mmd.totlvl < 1 || mmd.totlvl > 13)
   {
     return false;
@@ -3651,7 +3651,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                               BitVector<> *r_reset_corners,
                               const Span<int> old_corner_ids)
 {
-  if (modifier_has_correction_stage(mmd)) return false;
+  if (correction_stage_present(mmd)) return false;
   /* CORNER_STORAGE_REMAP_B10_V02: validate the stored order before any L0,
    * identity, payload or output-bitset writes. Explicit captured old IDs must
    * agree with a binding that already exists; never overwrite stale evidence. */

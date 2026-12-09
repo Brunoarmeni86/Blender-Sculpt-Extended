@@ -896,6 +896,11 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
   {
     return reject("displacement_type");
   }
+  /* A legacy binding match proves neither the Axis/Low composition nor
+   * its correction dependencies. Never promote it to a reusable view. */
+  if (multires_layers::correction_stage_present(mmd)) {
+    return reject("unresolved_corrections");
+  }
   if (mmd.totlvl <= 0 || mmd.totlvl > 13) {
     return reject("level");
   }

@@ -2441,6 +2441,10 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
   if (r_hot_cache_hit != nullptr) {
     *r_hot_cache_hit = false;
   }
+  /* Q08B3a: the legacy direct delta is not a corrected composition
+   * evaluator. Reject before reading support, cache or CCG positions.
+   * Check the entire stack: Axis is added after layer composition. */
+  if (bke::multires_layers::correction_stage_present(mmd)) return false;
   const char *env=BLI_getenv("BLENDER_SCULPT_VISIBLE_DIRECT_DELTA");
   if (env!=nullptr && env[0]!='\0' && env[0]=='0') return false;
   if (!std::isfinite(weight_delta) || !std::isfinite(layer.strength) ||
@@ -12485,15 +12489,11 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
    * writeback. Reject before footprint synchronization, any channel
    * publication or cache invalidation; retain the pending CCG and journals.
    * Pure Mask/Visibility flushes remain independent of this guard. */
-  if (ccg->dirty.coords) {
-    for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
-      if (bke::multires_layers::correction_stage_present(entry)) {
-        BKE_modifier_set_error(object, &mmd->modifier,
-                               "Unresolved Multires corrections; pending geometry retained");
-        std::fprintf(stderr, "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0\n");
-        return false;
-      }
-    }
+  if (ccg->dirty.coords && bke::multires_layers::correction_stage_present(*mmd)) {
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Unresolved Multires corrections; pending geometry retained");
+    std::fprintf(stderr, "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0\n");
+    return false;
   }
   if (ccg->sculpt_layer_observation.window) {
     multires_perf03_validate_layer_observation(*object, ss, *ccg);
@@ -14684,6 +14684,13 @@ void multiresModifier_del_levels(MultiresModifierData *mmd,
   const int lvl = multires_get_level(scene, ob, mmd, false, true);
   if (direction != 1 || lvl < 0 || lvl >= mmd->totlvl) {
     BKE_modifier_set_error(ob, &mmd->modifier, "No higher Multires levels to delete");
+    return;
+  }
+  /* Do not truncate a lattice that still owns unresolved correction keys.
+   * Refuse even a clean or absent sculpt CCG, before flushing or retirement. */
+  if (bke::multires_layers::correction_stage_present(*mmd)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Unresolved Multires corrections; higher levels retained");
     return;
   }
   /* Layer stacks belong to objects while native displacement belongs to the

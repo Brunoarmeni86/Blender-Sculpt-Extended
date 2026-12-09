@@ -225,6 +225,8 @@ bool residual_stage_valid(const MultiresSculptLayer &layer);
 bool axis_stage_present(const MultiresSculptLayer &layer);
 bool axis_stage_valid(const MultiresSculptLayer &layer);
 bool correction_stage_present(const MultiresSculptLayer &layer);
+/** Descriptor-only check, including invalid nonempty staging. */
+bool correction_stage_present(const MultiresModifierData &mmd);
 bool axis_stage_set_detached(MultiresSculptLayer &layer,
                             Span<MultiresLayerAxisStage> records);
 bool residual_stage_set_detached(MultiresSculptLayer &layer,
