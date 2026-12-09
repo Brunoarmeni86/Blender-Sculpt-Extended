@@ -14244,6 +14244,10 @@ struct RC2HighPageShadow {
  * view remains authoritative; all candidate work is detached. */
 struct RC2RegionalPatch {
   Perf06PositionPreview positions, normals;
+  /* The actual raw inputs queried by the independently checked position
+   * and normal plans. This is diagnostic intermediate-check coverage,
+   * NOT a claim that arbitrary evaluator changes are confined here. */
+  std::vector<uint64_t> raw_slots;
   bool ready=false;
 };
 
@@ -14485,6 +14489,9 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
           std::strcmp(normal,"EXACT")==0 && std::strcmp(node_preview,"MAPPED")==0) {
         patch.positions=std::move(positions);
         patch.normals=std::move(normals);
+        patch.raw_slots.reserve(raw.size());
+        for (const auto &entry:raw) patch.raw_slots.push_back(entry.first);
+        std::sort(patch.raw_slots.begin(),patch.raw_slots.end());
         patch.ready=true;
       }
       stage="complete";
@@ -14722,6 +14729,7 @@ static bool multires_rc2_regional_apply(
 static bool multires_rc2_preserve_view(
     const Mesh &mesh, const MultiresModifierData &mmd,
     Object &object, SubdivCCG &ccg, bke::pbvh::Tree &pbvh,
+    const RC2RegionalPatch &patch,
     const bool applied,const bool redo,uint64_t &generation)
 {
   using namespace bke::subdiv;
@@ -14806,6 +14814,19 @@ static bool multires_rc2_preserve_view(
     const auto faces=mesh.faces();
     const Span<int> offsets=face_ptex_offset_get(donor.get());
     reason="raw_witness";
+    const char *reduced_env=std::getenv("BSE_RC2_REGIONAL_INTERIM_WITNESS");
+    const char *lean_env_gate=std::getenv("BSE_RC2_LEAN_READER");
+    const bool requested=reduced_env && std::strcmp(reduced_env,"1")==0 &&
+                         shared && lean_env_gate && std::strcmp(lean_env_gate,"1")==0;
+    const bool regional=requested && patch.ready && !patch.raw_slots.empty() &&
+                        patch.raw_slots.size()<size_t(ccg.positions.size()) &&
+                        patch.raw_slots.back()<uint64_t(ccg.positions.size()) &&
+                        std::is_sorted(patch.raw_slots.begin(),patch.raw_slots.end()) &&
+                        std::adjacent_find(patch.raw_slots.begin(),patch.raw_slots.end())==
+                            patch.raw_slots.end();
+    uint64_t captured=0,interim_queries=0,retired_queries=0;
+    double capture_ms=0,interim_ms=0,retired_ms=0,exchange_ms=0;
+    const double capture_start=BLI_time_now_seconds();
     std::vector<float3> raw;
     raw.reserve(ccg.positions.size());
     for (int64_t j=0;j<ccg.positions.size();++j) {
@@ -14816,7 +14837,9 @@ static bool multires_rc2_preserve_view(
       const float3 p=eval_final_point(donor.get(),ptex,u,v);
       if (!finite_exact(p,p)) return refused();
       raw.push_back(p);
+      ++captured;
     }
+    capture_ms=(BLI_time_now_seconds()-capture_start)*1000.0;
     const auto same_view=[&]() {
       return object.runtime->sculpt_session==session && session->subdiv_ccg==&ccg &&
              session->multires_modifier==&mmd && session->multires_ccg_view_valid() &&
@@ -14835,29 +14858,49 @@ static bool multires_rc2_preserve_view(
              !a.self_matches && !b.self_matches && !a.same_mesh && !b.same_mesh &&
              !a.same_modifier && !b.same_modifier && same_view();
     };
-    const auto raw_exact=[&]() {
+    const auto raw_exact=[&](const bool after_retirement) {
+      const double tick=BLI_time_now_seconds();
       const auto live_offsets=face_ptex_offset_get(live);
-      for (int64_t j=0;j<ccg.positions.size();++j) {
+      const auto check=[&](uint64_t j) {
         int ptex;
         float u,v;
-        if (!multires_perf06_raw_coordinates(ccg,faces,live_offsets,uint64_t(j),ptex,u,v) ||
-            !finite_exact(eval_final_point(live,ptex,u,v),raw[j])) return false;
+        if (j>=raw.size() ||
+            !multires_perf06_raw_coordinates(ccg,faces,live_offsets,j,ptex,u,v))
+          return false;
+        if (after_retirement) ++retired_queries; else ++interim_queries;
+        return finite_exact(eval_final_point(live,ptex,u,v),raw[j]);
+      };
+      /* Keep the same full donor capture and mandatory full post-retire
+       * witness in BOTH lanes. Only the two intermediate forward checks
+       * may use the qualified regional raw input set. No external consumer
+       * can observe the intermediate swaps. */
+      if (regional && !after_retirement) {
+        for (const uint64_t j:patch.raw_slots) if (!check(j)) return false;
       }
+      else {
+        for (uint64_t j=0;j<raw.size();++j) if (!check(j)) return false;
+      }
+      const double ms=(BLI_time_now_seconds()-tick)*1000.0;
+      if (after_retirement) retired_ms+=ms; else interim_ms+=ms;
       return true;
+    };
+    const auto exchange=[&]() {
+      const double tick=BLI_time_now_seconds();
+      const bool ok=displacement_swap_owned_corrected_rc2(*live,*donor);
+      exchange_ms+=(BLI_time_now_seconds()-tick)*1000.0;
+      return ok;
     };
     reason="swap_preflight";
     if (!same_view()) return refused();
     /* A false return from the swap is strictly pre-store. An exception
      * during exchange is conservatively fatal in this disposable process. */
     started=true;
-    if (!displacement_swap_owned_corrected_rc2(*live,*donor)) {
+    if (!exchange()) {
       started=false;return refused();
     }
-    if (!readers(next.generation,old.generation) || !raw_exact()) return false;
-    if (!displacement_swap_owned_corrected_rc2(*live,*donor) ||
-        !readers(old.generation,next.generation)) return false;
-    if (!displacement_swap_owned_corrected_rc2(*live,*donor) ||
-        !readers(next.generation,old.generation) || !raw_exact()) return false;
+    if (!readers(next.generation,old.generation) || !raw_exact(false)) return false;
+    if (!exchange() || !readers(old.generation,next.generation)) return false;
+    if (!exchange() || !readers(next.generation,old.generation) || !raw_exact(false)) return false;
     donor.reset();
     retained.reset();
     bool registered=false,complete=false;
@@ -14867,7 +14910,7 @@ static bool multires_rc2_preserve_view(
         !displacement_observe_multires_readers_rc2(*live,mesh,mmd,*layer,final,true) ||
         final.generation!=next.generation || !final.registered || !final.complete ||
         final.bindings!=1 || !final.matching.empty() || final.self_matches ||
-        final.same_mesh || final.same_modifier || !same_view() || !raw_exact()) return false;
+        final.same_mesh || final.same_modifier || !same_view() || !raw_exact(true)) return false;
     /* Exercise the same post-retirement raw witness in both lanes. The
      * shared lane additionally checks live lease slots after the former
      * owner was destroyed; no read relies on its directory lifetime. */
@@ -14921,6 +14964,15 @@ static bool multires_rc2_preserve_view(
       }
     }
     generation=next.generation;
+    std::printf("[STABLE01_RC2_WITNESS_COST] phase=%s requested=%d route=%s "
+                "capture=%llu interim=%llu retired=%llu capture_ms=%.6f interim_ms=%.6f "
+                "retired_ms=%.6f exchange_ms=%.6f final_full_exact=1 authority=0\n",
+                phase,int(requested),regional?"REGIONAL_INTERIM":"FULL",
+                static_cast<unsigned long long>(captured),
+                static_cast<unsigned long long>(interim_queries),
+                static_cast<unsigned long long>(retired_queries),
+                capture_ms,interim_ms,retired_ms,exchange_ms);
+    std::fflush(stdout);
     std::printf("[STABLE01_RC2_BINDING_PREPARE] phase=%s donor_ms=%.6f shared=%d "
                 "post_retire_exact=1 authority=0\n",phase,donor_ms,int(shared));
     std::fflush(stdout);
@@ -16182,7 +16234,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
           fatal("regional_apply_witness");
         if (!multires_rc2_preserve_view(*mesh,*current_mmd,object,current,*current_pbvh,
-                                        applied,redo,generation))
+                                        regional_patch,applied,redo,generation))
           fatal("view_rebind");
         if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))

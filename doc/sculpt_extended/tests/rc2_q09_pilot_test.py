@@ -75,6 +75,7 @@ class LivePublicationGate(unittest.TestCase):
                 phase="REVERSE" if "phase=REVERSE" in row else "REINSTALL"
                 shared.append(f"[STABLE01_RC2_SHARED_HIGH] phase={phase} copied_pages=1 shared_pages=3 copied_bytes=972 shared_bytes=2916 donor_ms=2.000000 post_retire_exact=1 master_alias=0 authority=0")
                 shared.append(f"[STABLE01_RC2_BINDING_PREPARE] phase={phase} donor_ms=2.000000 shared=1 post_retire_exact=1 authority=0")
+                shared.append(f"[STABLE01_RC2_WITNESS_COST] phase={phase} requested=0 route=FULL capture={receipt['samples']} interim={2*receipt['samples']} retired={receipt['samples']} capture_ms=0.010000 interim_ms=0.010000 retired_ms=0.010000 exchange_ms=0.010000 final_full_exact=1 authority=0")
             shared.append(row)
         self.assertEqual(len(validate_live_publication(shared,0,evidence,receipt,True,True,True)["shared_high"]),2)
         lean=[]
@@ -84,6 +85,17 @@ class LivePublicationGate(unittest.TestCase):
                 lean.append(f"[STABLE01_RC2_LEAN_READER] phase={phase} legacy_pages=2 legacy_bytes=1944 omitted_companion_bytes=640 cage_shared=0 post_retire_exact=1 authority=0")
             lean.append(row)
         self.assertEqual(len(validate_live_publication(lean,0,evidence,receipt,True,True,True,True)["lean_reader"]),2)
+        raw_queries=int(next(row.split("raw_queries=")[1].split()[0] for row in lean if row.startswith("[STABLE01_RC2_PERF_DETAIL]")))
+        regional=[row.replace("requested=0 route=FULL","requested=1 route=REGIONAL_INTERIM").replace(
+                    f"interim={2*receipt['samples']} ",f"interim={2*raw_queries} ")
+                  if row.startswith("[STABLE01_RC2_WITNESS_COST]") else row for row in lean]
+        self.assertEqual(len(validate_live_publication(regional,0,evidence,receipt,True,True,True,True,True)["witness_cost"]),2)
+        for bad in ([row.replace(f"retired={receipt['samples']} ", "retired=1 ") if row.startswith("[STABLE01_RC2_WITNESS_COST]") else row for row in regional],
+                    [row.replace(f"interim={2*raw_queries} ", "interim=1 ") if row.startswith("[STABLE01_RC2_WITNESS_COST]") else row for row in regional],
+                    [row.replace("final_full_exact=1","final_full_exact=0") if row.startswith("[STABLE01_RC2_WITNESS_COST]") else row for row in regional],
+                    [row for row in regional if not row.startswith("[STABLE01_RC2_WITNESS_COST]")]):
+            with self.assertRaises(ValueError):
+                validate_live_publication(bad,0,evidence,receipt,True,True,True,True,True)
         for bad in ([row.replace("legacy_pages=2","legacy_pages=4") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],
                     [row.replace("legacy_bytes=1944","legacy_bytes=0") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],
                     [row.replace("cage_shared=0","cage_shared=1") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],

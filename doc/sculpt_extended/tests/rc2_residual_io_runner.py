@@ -694,7 +694,7 @@ def validate_channel_snapshot(path, lines, expected=None):
                      colors=colors,face_sets=face,authority=False)
 
 
-def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False, shared_high=False, require_prepare=False, lean_reader=False):
+def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False, shared_high=False, require_prepare=False, lean_reader=False, regional_interim=False):
     pat=re.compile(r"^\[STABLE01_RC2_LIVE_PUBLISH\] result=COMMITTED pages=(\d+) samples=(\d+) packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0$")
     exchange=re.compile(r"^\[STABLE01_RC2_LIVE_EXCHANGE\] result=INSTALLED pages=(\d+) raw_samples=(\d+) target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0$")
     end=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
@@ -849,6 +849,24 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                 raise ValueError("Invalid legacy content accounting")
     elif lean_rows:
         raise ValueError("Unexpected lean reader receipt in control")
+    witness_pattern=re.compile(r"^\[STABLE01_RC2_WITNESS_COST\] phase=(REVERSE|REINSTALL) requested=([01]) route=(REGIONAL_INTERIM|FULL) capture=(\d+) interim=(\d+) retired=(\d+) capture_ms=(\d+\.\d+) interim_ms=(\d+\.\d+) retired_ms=(\d+\.\d+) exchange_ms=(\d+\.\d+) final_full_exact=1 authority=0$")
+    witnesses=[(i,witness_pattern.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_WITNESS_COST]")]
+    # Synthetic historical gate receipts may omit the new timing evidence;
+    # every actual lane in this revision sets require_prepare.
+    if require_prepare or witnesses or regional_interim:
+        if len(witnesses)!=len(exact_rebinds) or not all(m for _,m in witnesses):
+            raise ValueError("Missing or invalid raw witness cost")
+        for (i,m),(k,j,v) in zip(witnesses,exact_rebinds):
+            n=int(v[5])
+            regional=m[3]=="REGIONAL_INTERIM"
+            interim=int(m[5])
+            if (m[1]!=v[1] or bool(int(m[2]))!=regional_interim or
+                not applies[k][0]<i<j or int(m[4])!=n or int(m[6])!=n or
+                (regional and (not regional_interim or not lean_reader or
+                    not 0<interim<2*n or interim%2 or interim!=2*int(detail_row[9]))) or
+                (not regional and interim!=2*n) or
+                sum(float(m[a]) for a in range(7,11))>float(v[13])+0.00001):
+                raise ValueError("Invalid raw witness coverage/cost")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
@@ -866,6 +884,10 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                witness_cost=[dict(phase=m[1],requested=bool(int(m[2])),route=m[3],
+                    captured=int(m[4]),interim_queries=int(m[5]),retired_queries=int(m[6]),
+                    capture_ms=float(m[7]),interim_ms=float(m[8]),retired_ms=float(m[9]),
+                    exchange_ms=float(m[10]),final_full_exact=True) for _,m in witnesses],
                 binding_prepare=[dict(phase=m[1],donor_ms=float(m[2]),shared=bool(int(m[3])),
                     post_retire_exact=True) for _,m in prepared],
                 lean_reader=[dict(phase=m[1],legacy_pages=int(m[2]),legacy_bytes=int(m[3]),
@@ -898,9 +920,9 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -929,6 +951,8 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 env["BSE_RC2_SHARED_HIGH"]="1"
             if lean_reader:
                 env["BSE_RC2_LEAN_READER"]="1"
+            if regional_interim:
+                env["BSE_RC2_REGIONAL_INTERIM_WITNESS"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -946,7 +970,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             receipt=validate_carry_export(packet,lines,case,old["layer_uid"],evidence,source_sha)
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
-            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader)
+            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -1084,7 +1108,64 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
             lean_review["error"]=str(exc)
     if lean_review["result"]!="PASS": lean_review["result"]="FAIL"
     (root/"lean_reader_review.json").write_text(json.dumps(lean_review,indent=2)+"\n",encoding="utf-8")
-    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS"
+    # D/E/E/D: two independently started observations per case and lane.
+    # D1 is the existing full-witness lean lane. Preserve all earlier
+    # comparisons. Repeat E and D in inverse order, with pinned inputs.
+    regional_root=root.with_name(root.name+"_regional_witness")
+    regional_repeat=root.with_name(root.name+"_regional_witness_repeat")
+    lean_repeat=root.with_name(root.name+"_lean_repeat")
+    e1=run_q09_live_publish_lane(exe,script,fixture,pending_root,regional_root,
+                                 clean,pilot,channel_bytes,True,True,True,True)
+    e2=run_q09_live_publish_lane(exe,script,fixture,pending_root,regional_repeat,
+                                 clean,pilot,channel_bytes,True,True,True,True)
+    d2=run_q09_live_publish_lane(exe,script,fixture,pending_root,lean_repeat,
+                                 clean,pilot,channel_bytes,True,True,True,False)
+    cost=dict(result="INCOMPLETE",scope="DISPOSABLE_DIAGNOSTIC",repetitions=2,
+              order="D1_E1_E2_D2",cases={})
+    if lean_ok and e1 and e2 and d2:
+        try:
+            from statistics import median
+            pairs=[(lean_root,regional_root),(lean_repeat,regional_repeat)]
+            for case in ("0","1","3","4"):
+                observations=[]
+                for control_dir,candidate_dir in pairs:
+                    x=json.loads((control_dir/"live_review.json").read_bytes())["cases"][case]["publication"]
+                    y=json.loads((candidate_dir/"live_review.json").read_bytes())["cases"][case]["publication"]
+                    if ((control_dir/case/"carry.rc2").read_bytes()!=(candidate_dir/case/"carry.rc2").read_bytes() or
+                        x["samples"]!=y["samples"] or x["pages"]!=y["pages"]):
+                        raise ValueError("Regional witness paired carry/extent mismatch")
+                    if channel_bytes is not None:
+                        for phase in ("q09_pending","q09_import_reopen"):
+                            name=phase+".channels.bin"
+                            if (control_dir/case/name).read_bytes()!=(candidate_dir/case/name).read_bytes():
+                                raise ValueError("Regional witness paired channel mismatch")
+                    a,b=x["witness_cost"],y["witness_cost"]
+                    admitted=(len(a)==len(b)==2 and
+                              all(v["route"]=="FULL" for v in a) and
+                              all(v["route"]=="REGIONAL_INTERIM" for v in b) and
+                              x["transitions"][0]["route"]==y["transitions"][0]["route"]=="SAME_VIEW")
+                    if admitted:
+                        for p,q in zip(a,b):
+                            if (p["captured"]!=q["captured"] or p["retired_queries"]!=q["retired_queries"] or
+                                p["phase"]!=q["phase"]):
+                                raise ValueError("Regional witness weakened full boundary")
+                    observations.append(dict(qualified=admitted,full_cycle_ms=x["cycle_ms"],
+                        regional_cycle_ms=y["cycle_ms"],cycle_delta_ms=x["cycle_ms"]-y["cycle_ms"],
+                        full_interim_queries=sum(v["interim_queries"] for v in a),
+                        regional_interim_queries=sum(v["interim_queries"] for v in b),
+                        full_interim_ms=sum(v["interim_ms"] for v in a),
+                        regional_interim_ms=sum(v["interim_ms"] for v in b),
+                        full_witness_cost=a,regional_witness_cost=b))
+                cost["cases"][case]=dict(qualified=all(v["qualified"] for v in observations),
+                    median_cycle_delta_ms=median(v["cycle_delta_ms"] for v in observations),
+                    observations=observations)
+            cost["result"]="PASS"
+            cost["qualification"]="EXACT" if all(v["qualified"] for v in cost["cases"].values()) else "FALLBACK_PRESENT"
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            cost["error"]=str(exc)
+    if cost["result"]!="PASS": cost["result"]="FAIL"
+    (root/"regional_witness_review.json").write_text(json.dumps(cost,indent=2)+"\n",encoding="utf-8")
+    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS" and cost["result"]=="PASS"
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):
