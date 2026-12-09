@@ -881,7 +881,7 @@ static void shape_key_batch_record_trial(ShapeKeyBatchTuneState &state,
 
 struct RC2CorrectedBatchShadow {
   std::atomic<int64_t> checked{0}, mismatched{0}, invalid{0};
-  std::atomic<int64_t> candidate_ns{0}, scalar_ns{0};
+  std::atomic<unsigned long long> candidate_ns{0}, scalar_ns{0};
 };
 
 /* Evaluate one prepared batch. Both whole-face and tiled paths use the
