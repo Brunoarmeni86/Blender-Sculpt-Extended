@@ -10,6 +10,7 @@ on:
       - 'source/blender/blenkernel/BKE_multires_sculpt_layers.hh'
       - 'source/blender/makesdna/DNA_modifier_types.h'
       - 'source/blender/modifiers/intern/MOD_multires.cc'
+      - 'source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc'
       - 'source/blender/blenkernel/intern/subdiv_eval.cc'
       - 'doc/sculpt_extended/tests/rc2_*.py'
       - 'doc/sculpt_extended/tests/rc2_*.cc'

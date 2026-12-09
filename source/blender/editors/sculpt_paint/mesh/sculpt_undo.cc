@@ -3764,6 +3764,26 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     return;
   }
 
+  /* Q08D0: current stroke snapshots do not own Axis/Low state. Do
+   * not allow either the persistent exchange or deferred/native CCG
+   * fallback to change a corrected layer's High frame independently.
+   * Memfile and metadata-only group operations are separate paths. */
+  if (step_data.type == Type::Position &&
+      (step_data.position_step_storage || !step_data.nodes.is_empty() ||
+       !step_data.base_layer_name.empty() || !step_data.layer_frame.is_empty())) {
+    for (const ModifierData &md : object.modifiers) {
+      if (md.type != eModifierType_Multires) continue;
+      const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+      for (const MultiresSculptLayer &entry : mmd.sculpt_layers) {
+        if (bke::multires_layers::correction_stage_present(entry)) {
+          step_data.position_restore_rejected = true;
+          std::fprintf(stderr, "[RC2_CORRECTION_UNDO_GUARD] refused=1 authority=0\n");
+          return;
+        }
+      }
+    }
+  }
+
   const SculptLayerPersistentRestoreResult persistent_result =
       sculpt_layer_undo_persistent_restore(C, depsgraph, object, step_data);
   if (persistent_result == SculptLayerPersistentRestoreResult::Refreshed) {

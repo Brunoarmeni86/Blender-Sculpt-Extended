@@ -12138,14 +12138,6 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   if (!pbvh || pbvh->type() != bke::pbvh::Type::Grids || !ss.multires_modifier) {
     return false;
   }
-  if (ccg->sculpt_layer_observation.window) {
-    multires_perf03_validate_layer_observation(*object, ss, *ccg);
-  }
-  multires_sculpt_changes_sync(ss, *pbvh, *ccg);
-  t15_trace.mark("sync_footprints");
-  SculptChangeSet &changes = ss.change_set;
-  const bool t1532_geometry_only = ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden;
-
   /* Resolve the modifier which produced this session, not another Multires entry. */
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object->modifiers) {
@@ -12159,6 +12151,28 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
   if (!mmd) {
     return false;
   }
+  /* Q08B0: dormant corrections cannot accompany a legacy geometric
+   * writeback. Reject before footprint synchronization, any channel
+   * publication or cache invalidation; retain the pending CCG and journals.
+   * Pure Mask/Visibility flushes remain independent of this guard. */
+  if (ccg->dirty.coords) {
+    for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
+      if (bke::multires_layers::correction_stage_present(entry)) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Unresolved Multires corrections; pending geometry retained");
+        std::fprintf(stderr, "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0\n");
+        return false;
+      }
+    }
+  }
+  if (ccg->sculpt_layer_observation.window) {
+    multires_perf03_validate_layer_observation(*object, ss, *ccg);
+  }
+  multires_sculpt_changes_sync(ss, *pbvh, *ccg);
+  t15_trace.mark("sync_footprints");
+  SculptChangeSet &changes = ss.change_set;
+  const bool t1532_geometry_only = ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden;
+
   Mesh *mesh = id_cast<Mesh *>(object->data);
   /* A10.10: publish supported Visibility independently, even when coordinates
    * are pending. A geometric reshape does not persist live hidden bitmaps.
