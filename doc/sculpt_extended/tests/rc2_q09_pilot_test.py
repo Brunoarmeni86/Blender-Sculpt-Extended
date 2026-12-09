@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence
+from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export
+import struct
 
 
 MASTER = ("[RC2_Q09_MASTER] result=COMMITTED pages=1 axis=1 low=1 corner=11 "
@@ -274,6 +275,33 @@ class PendingGate(unittest.TestCase):
             validate_pending_evidence(
                 [s.replace("REFUSED_PROTECTED","EXACT_PRIVATE") for s in self.rows(2)],self.guard,2,7)
 
+
+class CarryExportGate(unittest.TestCase):
+    def test_wire_receipt(self):
+        # L2 = 9 samples, one implicit old page, one new page.
+        words = [0x52434334,1,3,7,2,0x3f800000,1,1,11,11,0,9]
+        words += [0]*27 + [0,0,0,0,9] + [0]*27
+        data = struct.pack("<%dI"%len(words),*words)
+        line = f"[STABLE01_RC2_CARRY_EXPORT] result=MATCH words={len(words)} master_stores=0 authority=0"
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"carry.rc2"
+            path.write_bytes(data)
+            row=validate_carry_export(path,[line],0,7,{"pages":1},"source")
+            self.assertEqual(row["source_sha256"],"source")
+            self.assertEqual(row["bytes"],len(data))
+            for case in (2,5,6,7):
+                with self.assertRaises(ValueError):
+                    validate_carry_export(path,[line],case,7,{"pages":1},"source")
+            with self.assertRaises(ValueError):
+                validate_carry_export(path,[],0,7,{"pages":1},"source")
+            with self.assertRaises(ValueError):
+                validate_carry_export(path,[line],0,8,{"pages":1},"source")
+            path.write_bytes(data[:-4])
+            with self.assertRaises(ValueError):
+                validate_carry_export(path,[line],0,7,{"pages":1},"source")
+            path.unlink()
+            self.assertEqual(validate_carry_export(path,[],2,7,{"pages":0},"source")["result"],
+                             "NOT_ADMITTED")
 
 if __name__ == "__main__":
     unittest.main()
