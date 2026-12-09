@@ -694,7 +694,7 @@ def validate_channel_snapshot(path, lines, expected=None):
                      colors=colors,face_sets=face,authority=False)
 
 
-def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False):
+def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False, shared_high=False, require_prepare=False):
     pat=re.compile(r"^\[STABLE01_RC2_LIVE_PUBLISH\] result=COMMITTED pages=(\d+) samples=(\d+) packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0$")
     exchange=re.compile(r"^\[STABLE01_RC2_LIVE_EXCHANGE\] result=INSTALLED pages=(\d+) raw_samples=(\d+) target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0$")
     end=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
@@ -814,6 +814,29 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
     if reversals[0][1][4]=="0" and (rebinds[1][1][2]=="EXACT" and
             int(rebinds[1][1][6])!=int(transitions[0][1][4])):
         raise ValueError("Lost retained reader between transitions")
+    prepare=re.compile(r"^\[STABLE01_RC2_BINDING_PREPARE\] phase=(REVERSE|REINSTALL) donor_ms=(\d+\.\d+) shared=([01]) post_retire_exact=1 authority=0$")
+    prepared=[(i,prepare.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_BINDING_PREPARE]")]
+    exact_rebinds=[(k,i,m) for k,(i,m) in enumerate(rebinds) if m[2]=="EXACT"]
+    if require_prepare or prepared or shared_high:
+        if len(prepared)!=len(exact_rebinds) or not all(m for _,m in prepared):
+            raise ValueError("Missing or invalid binding prepare timing")
+        for (i,m),(k,j,view_row) in zip(prepared,exact_rebinds):
+            if (m[1]!=view_row[1] or bool(int(m[3]))!=shared_high or
+                not applies[k][0]<i<j or float(m[2])>float(view_row[13])):
+                raise ValueError("Invalid binding prepare receipt")
+    lease=re.compile(r"^\[STABLE01_RC2_SHARED_HIGH\] phase=(REVERSE|REINSTALL) copied_pages=(\d+) shared_pages=(\d+) copied_bytes=(\d+) shared_bytes=(\d+) donor_ms=(\d+\.\d+) post_retire_exact=1 master_alias=0 authority=0$")
+    leases=[(i,lease.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_SHARED_HIGH]")]
+    if shared_high:
+        if len(leases)!=len(exact_rebinds) or not all(m for _,m in leases):
+            raise ValueError("Missing or invalid shared High lease receipt")
+        for (i,m),(j,p),(k,_,v) in zip(leases,prepared,exact_rebinds):
+            copied,shared,cb,sb=map(int,m.groups()[1:5])
+            if (m[1]!=v[1] or not applies[k][0]<i<j or m[6]!=p[2] or
+                not copied+shared or (cb==0)!=(copied==0) or (sb==0)!=(shared==0) or
+                cb<copied*12 or sb<shared*12 or cb%12 or sb%12):
+                raise ValueError("Invalid shared High accounting")
+    elif leases:
+        raise ValueError("Unexpected shared High lease in control")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
@@ -831,6 +854,11 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                binding_prepare=[dict(phase=m[1],donor_ms=float(m[2]),shared=bool(int(m[3])),
+                    post_retire_exact=True) for _,m in prepared],
+                shared_high=[dict(phase=m[1],copied_pages=int(m[2]),shared_pages=int(m[3]),
+                    copied_bytes=int(m[4]),shared_bytes=int(m[5]),donor_ms=float(m[6]),
+                    post_retire_exact=True,master_alias=False) for _,m in leases],
                 transitions=[dict(phase=m[1],requested_keep=bool(int(m[2])),route=m[3],
                     reader_generation=int(m[4]),elapsed_ms=float(m[5])) for _,m in transitions],
                 view_rebind=[dict(phase=m[1],result=m[2],reason=m[3],route=m[4],
@@ -855,9 +883,9 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -882,6 +910,8 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                      BSE_RC2_CARRY_IMPORT=str(packet.resolve()))
             if keep_reverse:
                 env["BSE_RC2_KEEP_REVERSE_VIEW"]="1"
+            if shared_high:
+                env["BSE_RC2_SHARED_HIGH"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -899,7 +929,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             receipt=validate_carry_export(packet,lines,case,old["layer_uid"],evidence,source_sha)
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
-            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse)
+            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True)
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -960,7 +990,40 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
             result["error"]=str(exc)
     if result["result"]!="PASS": result["result"]="FAIL"
     (root/"paired_view_review.json").write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
-    return result["result"]=="PASS"
+    shared_root=root.with_name(root.name+"_shared")
+    shared_ok=run_q09_live_publish_lane(exe,script,fixture,pending_root,shared_root,
+                                         clean,pilot,channel_bytes,True,True)
+    review=dict(result="INCOMPLETE",scope="PRIVATE_READER_HIGH_LEASE",repetitions=1,
+                order="FULL_THEN_RETAINED_THEN_SHARED",cases={})
+    if b and shared_ok:
+        try:
+            control=json.loads((retained_root/"live_review.json").read_bytes())
+            candidate=json.loads((shared_root/"live_review.json").read_bytes())
+            for case in ("0","1","3","4"):
+                p=control["cases"][case]["publication"]
+                q=candidate["cases"][case]["publication"]
+                if ((retained_root/case/"carry.rc2").read_bytes()!=(shared_root/case/"carry.rc2").read_bytes() or
+                    p["samples"]!=q["samples"] or p["pages"]!=q["pages"]):
+                    raise ValueError("Shared High carry/extent mismatch")
+                if channel_bytes is not None:
+                    for phase in ("q09_pending","q09_import_reopen"):
+                        name=phase+".channels.bin"
+                        if (retained_root/case/name).read_bytes()!=(shared_root/case/name).read_bytes():
+                            raise ValueError("Shared High companion snapshot mismatch")
+                matched=(len(q["shared_high"])==2 and all(x["shared_pages"]>0 for x in q["shared_high"]) and
+                         len(p["binding_prepare"])==len(q["binding_prepare"])==2 and
+                         p["transitions"][0]["route"]==q["transitions"][0]["route"]=="SAME_VIEW")
+                review["cases"][case]=dict(qualified=matched,
+                    leases=q["shared_high"],control_prepare_ms=sum(x["donor_ms"] for x in p["binding_prepare"]),
+                    shared_prepare_ms=sum(x["donor_ms"] for x in q["binding_prepare"]),
+                    control_cycle_ms=p["cycle_ms"],shared_cycle_ms=q["cycle_ms"])
+            review["result"]="PASS"
+            review["sharing_qualification"]="EXACT" if all(x["qualified"] for x in review["cases"].values()) else "FALLBACK_PRESENT"
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            review["error"]=str(exc)
+    if review["result"]!="PASS": review["result"]="FAIL"
+    (root/"shared_high_review.json").write_text(json.dumps(review,indent=2)+"\n",encoding="utf-8")
+    return result["result"]=="PASS" and review["result"]=="PASS"
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):

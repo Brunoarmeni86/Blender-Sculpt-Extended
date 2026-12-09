@@ -14767,8 +14767,13 @@ static bool multires_rc2_preserve_view(
     using Owner=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
     Owner retained(nullptr,bke::subdiv::free), donor(nullptr,bke::subdiv::free);
     const char *route="FRESH";
+    const char *share_env=std::getenv("BSE_RC2_SHARED_HIGH");
+    const bool shared=share_env && std::strcmp(share_env,"1")==0;
+    double donor_ms=0;
+    const double donor_start=BLI_time_now_seconds();
     const auto initialize=[&](Owner &candidate) {
-      return candidate && displacement_attach_owned_corrected_rc2(*candidate,mesh,mmd) &&
+      return candidate && displacement_attach_owned_corrected_rc2(*candidate,mesh,mmd,
+                                                                  shared?live:nullptr) &&
              eval_begin_from_mesh(candidate.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU);
     };
     try {
@@ -14786,6 +14791,11 @@ static bool multires_rc2_preserve_view(
       retained.reset();
       donor.reset(new_from_mesh(&settings,&mesh));
       if (!initialize(donor)) return refused();
+    }
+    donor_ms=(BLI_time_now_seconds()-donor_start)*1000.0;
+    MultiresOwnedHighStatsRC2 high_stats;
+    if (shared && !displacement_owned_high_stats_rc2(*donor,high_stats)) {
+      reason="shared_high_stats";return refused();
     }
     MultiresReaderObservation next;
     reason="donor_reader";
@@ -14857,7 +14867,26 @@ static bool multires_rc2_preserve_view(
         !displacement_observe_multires_readers_rc2(*live,mesh,mmd,*layer,final,true) ||
         final.generation!=next.generation || !final.registered || !final.complete ||
         final.bindings!=1 || !final.matching.empty() || final.self_matches ||
-        final.same_mesh || final.same_modifier || !same_view()) return false;
+        final.same_mesh || final.same_modifier || !same_view() || !raw_exact()) return false;
+    /* Exercise the same post-retirement raw witness in both lanes. The
+     * shared lane additionally checks live lease slots after the former
+     * owner was destroyed; no read relies on its directory lifetime. */
+    if (shared) {
+      MultiresOwnedHighStatsRC2 observed;
+      if (!displacement_owned_high_stats_rc2(*live,observed) ||
+          observed.copied_pages!=high_stats.copied_pages ||
+          observed.shared_pages!=high_stats.shared_pages ||
+          observed.copied_bytes!=high_stats.copied_bytes ||
+          observed.shared_bytes!=high_stats.shared_bytes) return false;
+      std::printf("[STABLE01_RC2_SHARED_HIGH] phase=%s copied_pages=%llu shared_pages=%llu "
+                  "copied_bytes=%llu shared_bytes=%llu donor_ms=%.6f post_retire_exact=1 "
+                  "master_alias=0 authority=0\n",phase,
+                  static_cast<unsigned long long>(observed.copied_pages),
+                  static_cast<unsigned long long>(observed.shared_pages),
+                  static_cast<unsigned long long>(observed.copied_bytes),
+                  static_cast<unsigned long long>(observed.shared_bytes),donor_ms);
+      std::fflush(stdout);
+    }
     /* Revoke all regional proof that belonged to the old binding.
      * Mirror the existing full retirement boundary, but keep the native
      * arrays and partition. No token resurrection or journal consumption. */
@@ -14880,6 +14909,9 @@ static bool multires_rc2_preserve_view(
       }
     }
     generation=next.generation;
+    std::printf("[STABLE01_RC2_BINDING_PREPARE] phase=%s donor_ms=%.6f shared=%d "
+                "post_retire_exact=1 authority=0\n",phase,donor_ms,int(shared));
+    std::fflush(stdout);
     std::printf("[STABLE01_RC2_VIEW_REBIND] phase=%s result=EXACT reason=verified route=%s "
                 "samples=%llu old_generation=%llu new_generation=%llu ccg_same=1 pbvh_same=1 "
                 "numeric_same=1 old_retired=1 reverse_checked=1 elapsed_ms=%.6f authority=0\n",

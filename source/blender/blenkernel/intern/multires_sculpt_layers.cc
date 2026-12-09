@@ -4988,7 +4988,8 @@ template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes)
 
 static void copy_layer(MultiresSculptLayer &dst,
                        const MultiresSculptLayer &src,
-                       uint64_t *payload_bytes = nullptr)
+                       uint64_t *payload_bytes = nullptr,
+                       const bool omit_high = false)
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
@@ -5032,7 +5033,7 @@ static void copy_layer(MultiresSculptLayer &dst,
   for (int i = 0; i < dst.grids_num; i++) {
     dst.disps[i].totdisp = src.disps[i].totdisp;
     dst.disps[i].level = src.disps[i].level;
-    if (src.disps[i].disps != nullptr) {
+    if (!omit_high && src.disps[i].disps != nullptr) {
       dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes);
     }
     if (src.disps[i].hidden != nullptr) {
@@ -5083,7 +5084,8 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
   return layer;
 }
 
-void copy(MultiresModifierData &dst, const MultiresModifierData &src)
+static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src,
+                      const bool omit_high)
 {
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -5131,7 +5133,7 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -5175,6 +5177,16 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
                 (BLI_time_now_seconds() - start) * 1000.0);
     std::fflush(stdout);
   }
+}
+
+void copy(MultiresModifierData &dst, const MultiresModifierData &src)
+{
+  copy_impl(dst,src,false);
+}
+
+void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src)
+{
+  copy_impl(dst,src,true);
 }
 
 bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,

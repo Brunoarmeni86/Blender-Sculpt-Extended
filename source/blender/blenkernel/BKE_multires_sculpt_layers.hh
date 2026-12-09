@@ -246,6 +246,11 @@ void set_solo(MultiresModifierData &mmd, int index);
 void set_visible(MultiresSculptLayer &layer, bool visible);
 void clear(MultiresModifierData &mmd);
 void copy(MultiresModifierData &dst, const MultiresModifierData &src);
+/** RC2 private reader construction only. Copy native metadata and companions
+ * but leave High page slots null. The caller must install an independent
+ * immutable reader lease in every materialized slot before binding.
+ * Never publish or use this incomplete descriptor as a master. */
+void copy_rc2_private_without_high(MultiresModifierData &dst, const MultiresModifierData &src);
 
 void polypaint_clear(MultiresModifierData &mmd);
 /** Non-owning read view for one named attribute; never clear/free the view. */

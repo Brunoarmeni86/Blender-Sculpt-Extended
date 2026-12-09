@@ -69,6 +69,19 @@ class LivePublicationGate(unittest.TestCase):
                 row=row.replace("old_generation=3","old_generation=2")
             retained.append(row)
         self.assertEqual(validate_live_publication(retained,0,evidence,receipt,True)["transitions"][0]["route"],"SAME_VIEW")
+        shared=[]
+        for row in retained:
+            if row.startswith("[STABLE01_RC2_VIEW_REBIND]"):
+                phase="REVERSE" if "phase=REVERSE" in row else "REINSTALL"
+                shared.append(f"[STABLE01_RC2_SHARED_HIGH] phase={phase} copied_pages=1 shared_pages=3 copied_bytes=972 shared_bytes=2916 donor_ms=2.000000 post_retire_exact=1 master_alias=0 authority=0")
+                shared.append(f"[STABLE01_RC2_BINDING_PREPARE] phase={phase} donor_ms=2.000000 shared=1 post_retire_exact=1 authority=0")
+            shared.append(row)
+        self.assertEqual(len(validate_live_publication(shared,0,evidence,receipt,True,True,True)["shared_high"]),2)
+        for bad in ([row.replace("master_alias=0","master_alias=1") if row.startswith("[STABLE01_RC2_SHARED_HIGH]") else row for row in shared],
+                    [row.replace("shared_bytes=2916","shared_bytes=0") if row.startswith("[STABLE01_RC2_SHARED_HIGH]") else row for row in shared],
+                    [row for row in shared if not row.startswith("[STABLE01_RC2_BINDING_PREPARE]")]):
+            with self.assertRaises(ValueError):
+                validate_live_publication(bad,0,evidence,receipt,True,True,True)
         with self.assertRaises(ValueError):
             validate_live_publication(retained,0,evidence,receipt)
         for bad in ([row.replace("reader_generation=2","reader_generation=3") if row.startswith("[STABLE01_RC2_TRANSITION] phase=REVERSE") else row for row in retained],

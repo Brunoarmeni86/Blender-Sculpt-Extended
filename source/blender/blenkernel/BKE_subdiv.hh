@@ -411,7 +411,13 @@ void displacement_attach_from_multires(Subdiv *subdiv,
  * refusal, as for the borrowed correction binder. */
 bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
                                               const Mesh &mesh,
-                                              const MultiresModifierData &mmd);
+                                              const MultiresModifierData &mmd,
+                                              const Subdiv *previous = nullptr);
+struct MultiresOwnedHighStatsRC2 {
+  uint64_t copied_pages=0, shared_pages=0, copied_bytes=0, shared_bytes=0;
+};
+/** Inspect only the bounded private reader lease; no master write authority. */
+bool displacement_owned_high_stats_rc2(const Subdiv &subdiv, MultiresOwnedHighStatsRC2 &result);
 /** Disposable RC2 fixture only. Both initialized private bindings must be
  * quiescent and have identical cage/topology inputs. Exchange the owned
  * displacement and correction indexes, not the numeric evaluator.
