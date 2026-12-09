@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
+#include "BKE_multires_carry_transfer_stable01.hh"
 #include <cstdlib>
 #include <iostream>
 using namespace blender::bke::multires_layer_residual;
@@ -9,8 +10,64 @@ static void check(bool ok, const char *label)
   if (!ok) { std::cerr << "FAIL " << label << '\n'; std::exit(1); }
   std::cout << "PASS " << label << '\n';
 }
+static void transfer_contract()
+{
+  namespace wire=blender::bke::multires_layer_residual::carry_transfer;
+  wire::Packet p;
+  p.modifier_uid=3; p.layer_uid=7; p.level=4; p.strength_bits=0xbf000000;
+  p.corners={22,11};
+  p.target.resize(162);
+  wire::Page page;
+  page.corner=11; page.old_high.resize(81); page.next_high.resize(81);
+  page.old_high[10]={0,0,0x3d000000}; page.next_high[10]={0,0,0x3d000001};
+  p.pages.push_back(page);
+  wire::Page implicit;
+  implicit.corner=22; implicit.next_high.resize(81);
+  implicit.next_high[11]={0,0,0x80000000};
+  p.pages.push_back(implicit);
+  p.before.axis.push_back({7,11,4,10,page.old_high[10],0x3c800000});
+  p.after.axis.push_back({7,11,4,10,page.next_high[10],0x3c800000});
+  p.after.low.push_back({7,22,4,11,implicit.next_high[11],{0,0,0x3c000000}});
+  p.target[91]={0,0,0x80000000};
+  std::vector<uint32_t> words,roundtrip;
+  wire::Packet decoded;
+  check(wire::encode(p,words) && wire::decode(words,decoded) &&
+        wire::encode(decoded,roundtrip) && roundtrip==words &&
+        decoded.pages[1].old_high.empty() && decoded.corners==p.corners &&
+        decoded.target[91]==p.target[91] &&
+        decoded.strength_bits==p.strength_bits, "D4 carry packet roundtrip exact bits");
+  for (size_t n=0;n<words.size();++n) {
+    std::vector<uint32_t> cut(words.begin(),words.begin()+n);
+    if (wire::decode(cut,decoded)) check(false,"D4 truncated packet accepted");
+  }
+  check(wire::encode(decoded,roundtrip) && roundtrip==words,
+        "D4 all truncated packets rejected without replacing output");
+  auto bad_words=words; bad_words.push_back(0);
+  check(!wire::decode(bad_words,decoded),"D4 trailing words rejected");
+  bad_words=words; bad_words[1]=2;
+  check(!wire::decode(bad_words,decoded),"D4 unknown version refused");
+  bad_words=words; bad_words[6]=0xffffffffu;
+  check(!wire::decode(bad_words,decoded),"D4 oversized corner extent refused");
+  auto bad=p; bad.corners[0]=11;
+  check(!wire::encode(bad,roundtrip) && roundtrip==words,"D4 duplicate ordered corner ID refused");
+  bad=p; bad.pages[1].corner=11;
+  check(!wire::encode(bad,roundtrip),"D4 duplicate page refused");
+  bad=p; bad.after.low[0].expected_high[2]=0;
+  check(!wire::encode(bad,roundtrip),"D4 stale High including signed zero refused");
+  bad=p; bad.before.low.push_back(p.after.low[0]);
+  check(!wire::encode(bad,roundtrip),"D4 implicit High cannot bind old Low");
+  bad=p; bad.target[0][0]=0x7f800000;
+  check(!wire::encode(bad,roundtrip),"D4 nonfinite target refused");
+  bad=p; bad.pages[0].next_high.pop_back();
+  check(!wire::encode(bad,roundtrip),"D4 incomplete page refused");
+  bad=p; bad.after={};
+  check(wire::encode(bad,roundtrip) && wire::decode(roundtrip,decoded) &&
+        decoded.after.axis.empty() && decoded.after.low.empty(),"D4 explicit removal preserved");
+}
+
 int main()
 {
+  transfer_contract();
   /* Two reader equations share one writer. The exact solution must also
    * preserve the zero-response constraint on the second reader. */
   std::vector<float> coupled;
