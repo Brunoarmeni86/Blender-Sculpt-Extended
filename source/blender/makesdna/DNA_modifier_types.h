@@ -1226,6 +1226,15 @@ struct MultiresLayerResidualStage {
   float low[3] = {};
 };
 
+/* Q08A: dormant Axis storage. Separate from Low because the native
+ * arithmetic adds Axis in float32 before object-space transformation. */
+struct MultiresLayerAxisStage {
+  int corner_id = 0;
+  int sample = 0;
+  float high[3] = {};
+  float tangent_z = 0.0f;
+};
+
 struct MultiresSculptLayer {
   MultiresSculptLayer *next = nullptr;
   MultiresSculptLayer *prev = nullptr;
@@ -1252,6 +1261,9 @@ struct MultiresSculptLayer {
   /* Null/zero is empty; null/negative is an invalid loaded descriptor. */
   int residual_stage_num = 0;
   char _pad_residual_stage[4] = {};
+  MultiresLayerAxisStage *axis_stage = nullptr;
+  int axis_stage_num = 0;
+  char _pad_axis_stage[4] = {};
 
 };
 

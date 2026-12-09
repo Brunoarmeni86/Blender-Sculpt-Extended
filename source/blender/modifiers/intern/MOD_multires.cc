@@ -365,6 +365,12 @@ static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const Modi
             size_t(layer.residual_stage_num) * sizeof(MultiresLayerResidualStage)) {
       writer->write_struct_array(layer.residual_stage_num, layer.residual_stage);
     }
+    if (layer.axis_stage && layer.axis_stage_num > 0 &&
+        layer.axis_stage_num <= bke::multires_layers::residual_stage_limit &&
+        MEM_allocN_len(layer.axis_stage) >=
+            size_t(layer.axis_stage_num) * sizeof(MultiresLayerAxisStage)) {
+      writer->write_struct_array(layer.axis_stage_num, layer.axis_stage);
+    }
     if (layer.base_deltas && layer.base_verts_num > 0) {
       writer->write_raw(sizeof(float) * size_t(layer.base_verts_num) * 3, layer.base_deltas);
     }
@@ -438,6 +444,17 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     else if (layer.residual_stage || layer.residual_stage_num != 0) {
       layer.residual_stage = nullptr;
       layer.residual_stage_num = -1;
+    }
+    if (layer.axis_stage && layer.axis_stage_num > 0 &&
+        layer.axis_stage_num <= bke::multires_layers::residual_stage_limit) {
+      if (!BLO_read_array(reader, &layer.axis_stage, layer.axis_stage_num)) {
+        layer.axis_stage = nullptr;
+        layer.axis_stage_num = -1;
+      }
+    }
+    else if (layer.axis_stage || layer.axis_stage_num != 0) {
+      layer.axis_stage = nullptr;
+      layer.axis_stage_num = -1;
     }
     if (layer.base_deltas && layer.base_verts_num > 0) {
       if (!BLO_read_array(reader, reinterpret_cast<float **>(&layer.base_deltas),

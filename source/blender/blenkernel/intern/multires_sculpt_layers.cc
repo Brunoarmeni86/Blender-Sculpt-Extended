@@ -323,7 +323,7 @@ void payload_index_invalidate(const MultiresSculptLayer *layer)
 int64_t compact_legacy_zero_grid(MultiresSculptLayer &layer, const int grid_index)
 {
   const char *env = BLI_getenv("BLENDER_SCULPT_LAYER_LEGACY_COMPACT");
-  if (residual_stage_present(layer) || env == nullptr || env[0] != '1' || env[1] != '\0' ||
+  if (correction_stage_present(layer) || env == nullptr || env[0] != '1' || env[1] != '\0' ||
       layer.disps == nullptr ||
       grid_index < 0 || grid_index >= layer.grids_num ||
       layer.level <= 0 || layer.level > 13 ||
@@ -375,7 +375,7 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
   const double start = BLI_time_now_seconds();
 
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if (residual_stage_present(layer) || layer.disps == nullptr ||
+    if (correction_stage_present(layer) || layer.disps == nullptr ||
         layer.grids_num <= 0 || layer.level <= 0 ||
         layer.level > 13 ||
         MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps))
@@ -2368,7 +2368,7 @@ bool compatible(const MultiresModifierData &mmd, const Mesh &mesh)
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     /* Staging is not an operational geometric payload. Do not admit recording
      * or merge-to-base on a stack with unresolved staged residuals. */
-    if (residual_stage_present(layer)) return false;
+    if (correction_stage_present(layer)) return false;
     if ((layer.base_deltas &&
          (layer.base_verts_num != mesh.verts_num ||
           MEM_allocN_len(layer.base_deltas) < size_t(mesh.verts_num) * sizeof(float[3]))) ||
@@ -2784,10 +2784,67 @@ bool residual_stage_set_detached(MultiresSculptLayer &layer,
   return true;
 }
 
-static bool modifier_has_residual_stage(const MultiresModifierData &mmd)
+bool axis_stage_present(const MultiresSculptLayer &layer)
+{
+  return layer.axis_stage != nullptr || layer.axis_stage_num != 0;
+}
+
+bool correction_stage_present(const MultiresSculptLayer &layer)
+{
+  return residual_stage_present(layer) || axis_stage_present(layer);
+}
+
+static bool axis_stage_records_valid(const MultiresSculptLayer &layer,
+                                     Span<MultiresLayerAxisStage> records)
+{
+  if (layer.sculpt_uid <= 0 || layer.level < 1 || layer.level > 13 ||
+      records.is_empty() || records.size() > residual_stage_limit) return false;
+  const int side = subdiv::grid_size_from_level(layer.level);
+  const int area = side * side;
+  int last_corner = 0, last_sample = -1;
+  for (const auto &record : records) {
+    const int i = record.sample;
+    if (record.corner_id <= 0 || i < 0 || i >= area ||
+        i % side == 0 || i % side == side - 1 ||
+        i / side == 0 || i / side == side - 1 ||
+        record.corner_id < last_corner ||
+        (record.corner_id == last_corner && i <= last_sample) ||
+        !std::isfinite(record.tangent_z) || record.tangent_z == 0.0f) return false;
+    for (float high : record.high) if (!std::isfinite(high)) return false;
+    last_corner = record.corner_id;
+    last_sample = i;
+  }
+  return true;
+}
+
+bool axis_stage_valid(const MultiresSculptLayer &layer)
+{
+  if (!axis_stage_present(layer)) return true;
+  if (!layer.axis_stage || layer.axis_stage_num <= 0 ||
+      layer.axis_stage_num > residual_stage_limit ||
+      MEM_allocN_len(layer.axis_stage) <
+          size_t(layer.axis_stage_num) * sizeof(MultiresLayerAxisStage)) return false;
+  return axis_stage_records_valid(
+      layer, Span<MultiresLayerAxisStage>(layer.axis_stage, layer.axis_stage_num));
+}
+
+bool axis_stage_set_detached(MultiresSculptLayer &layer, Span<MultiresLayerAxisStage> records)
+{
+  if (layer.next || layer.prev || layer.disps || layer.grids_num ||
+      layer.base_deltas || layer.base_verts_num || axis_stage_present(layer) ||
+      !axis_stage_records_valid(layer, records)) return false;
+  auto *copy = MEM_new_array<MultiresLayerAxisStage>(records.size(), "RC2 Axis stage");
+  if (!copy) return false;
+  std::copy(records.begin(), records.end(), copy);
+  layer.axis_stage = copy;
+  layer.axis_stage_num = int(records.size());
+  return true;
+}
+
+static bool modifier_has_correction_stage(const MultiresModifierData &mmd)
 {
   for (const auto &layer : mmd.sculpt_layers) {
-    if (residual_stage_present(layer)) return true;
+    if (correction_stage_present(layer)) return true;
   }
   return false;
 }
@@ -2797,6 +2854,8 @@ static void free_layer(MultiresSculptLayer &layer)
   weight_hot_delta_cache_invalidate(&layer);
   MEM_SAFE_DELETE(layer.residual_stage);
   layer.residual_stage_num = 0;
+  MEM_SAFE_DELETE(layer.axis_stage);
+  layer.axis_stage_num = 0;
   MEM_SAFE_DELETE(layer.base_deltas);
   layer.base_verts_num = 0;
   if (layer.disps != nullptr) {
@@ -3064,7 +3123,7 @@ void initialize_layer_grids(MultiresModifierData &mmd, const int level, const in
   /* This legacy void entry point cannot report refusal to all callers.
    * Preserve staging rather than discard it; callers need a status contract
    * before nonempty staging can be attached to a live modifier. */
-  if (modifier_has_residual_stage(mmd)) {
+  if (modifier_has_correction_stage(mmd)) {
     std::fprintf(stderr, "[STABLE01_RC2_RESIDUAL_STAGE] initialize_refused=1 authority=0\n");
     return;
   }
@@ -3128,7 +3187,7 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
 {
-  if (modifier_has_residual_stage(mmd) || old_corners_num < 0 ||
+  if (modifier_has_correction_stage(mmd) || old_corners_num < 0 ||
       new_to_old.size() > INT_MAX || mmd.totlvl < 1 || mmd.totlvl > 13)
   {
     return false;
@@ -3592,7 +3651,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                               BitVector<> *r_reset_corners,
                               const Span<int> old_corner_ids)
 {
-  if (modifier_has_residual_stage(mmd)) return false;
+  if (modifier_has_correction_stage(mmd)) return false;
   /* CORNER_STORAGE_REMAP_B10_V02: validate the stored order before any L0,
    * identity, payload or output-bitset writes. Explicit captured old IDs must
    * agree with a binding that already exists; never overwrite stale evidence. */
@@ -4199,7 +4258,7 @@ static bool merge_layers_validated(MultiresModifierData &mmd,
   const int area = side * side;
   int base_count = 0;
   for (const MultiresSculptLayer *layer : layers) {
-    if (!layer || residual_stage_present(*layer) || !std::isfinite(layer->strength) ||
+    if (!layer || correction_stage_present(*layer) || !std::isfinite(layer->strength) ||
         !(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
         (layer->group_flag & MULTIRES_SCULPT_LAYER_GROUP_HIDDEN) ||
         layer->level != level || layer->grids_num != grids_num ||
@@ -4924,6 +4983,17 @@ static void copy_layer(MultiresSculptLayer &dst,
   else if (residual_stage_present(src)) {
     dst.residual_stage_num = -1; /* preserve invalid state, never silently empty */
   }
+  dst.axis_stage = nullptr;
+  dst.axis_stage_num = src.axis_stage_num;
+  if (src.axis_stage && src.axis_stage_num > 0 &&
+      src.axis_stage_num <= residual_stage_limit &&
+      MEM_allocN_len(src.axis_stage) >=
+          size_t(src.axis_stage_num) * sizeof(MultiresLayerAxisStage)) {
+    dst.axis_stage = copy_measured_payload(src.axis_stage, payload_bytes);
+  }
+  else if (axis_stage_present(src)) {
+    dst.axis_stage_num = -1;
+  }
   dst.group_id = src.group_id;
   dst.group_flag = src.group_flag;
   BLI_strncpy(dst.group_name, src.group_name, sizeof(dst.group_name));
@@ -4975,7 +5045,7 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
   copy_layer(*layer, source);
   assign_new_layer_uid(mmd, *layer);
   /* A fresh UID is mandatory for duplicating nonempty staging. */
-  if (residual_stage_present(*layer) && !layer->sculpt_uid) {
+  if (correction_stage_present(*layer) && !layer->sculpt_uid) {
     free_layer(*layer);
     MEM_delete(layer);
     return nullptr;

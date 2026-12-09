@@ -25,6 +25,7 @@ struct KeyBlock;
 struct MultiresModifierData;
 struct MultiresSculptLayer;
 struct MultiresLayerResidualStage;
+struct MultiresLayerAxisStage;
 struct MultiresColorGrid;
 struct MultiresFaceSetGrid;
 
@@ -220,6 +221,12 @@ MultiresSculptLayer *clone_detached(const MultiresSculptLayer &source);
 constexpr int residual_stage_limit = 128;
 bool residual_stage_present(const MultiresSculptLayer &layer);
 bool residual_stage_valid(const MultiresSculptLayer &layer);
+/* Axis and Low have independent descriptors; mutation guards must check both. */
+bool axis_stage_present(const MultiresSculptLayer &layer);
+bool axis_stage_valid(const MultiresSculptLayer &layer);
+bool correction_stage_present(const MultiresSculptLayer &layer);
+bool axis_stage_set_detached(MultiresSculptLayer &layer,
+                            Span<MultiresLayerAxisStage> records);
 bool residual_stage_set_detached(MultiresSculptLayer &layer,
                                 Span<MultiresLayerResidualStage> records);
 /** Free a detached layer created by #clone_detached or removed with #detach. */
