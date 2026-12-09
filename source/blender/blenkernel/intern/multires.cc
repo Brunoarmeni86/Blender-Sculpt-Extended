@@ -13747,8 +13747,10 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 const SubdivCCG &ccg,
                                                 std::vector<unsigned char> &bytes,
-                                                const bool compare)
+                                                const bool compare,
+                                                size_t *r_payload_offset = nullptr)
 {
+  if (r_payload_offset) *r_payload_offset = 0;
   constexpr size_t budget = 32ULL * 1024 * 1024;
   size_t cursor = 0;
   if (!compare) bytes.clear();
@@ -13795,6 +13797,8 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       const size_t n = grid.disps ? size_t(grid.totdisp)*sizeof(float[3]) : 0;
       if ((grid.disps && MEM_allocN_len(grid.disps)<n) || !block(grid.disps,n))
         return false;
+      if (r_payload_offset && n && !*r_payload_offset)
+        *r_payload_offset = cursor-n;
     }
     return true;
   };
@@ -13922,6 +13926,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           /* D4C: observe the original session boundary, even for the
            * detached multilayer trial. These are synchronous witnesses,
            * not a lease on the CCG, PBVH or displacement evaluator. */
+          const ID *original_mesh_id = object->data;
           const auto epoch = ss.multires_owner.epoch();
           const auto view = ss.multires_owner.view();
           const auto revisions = pbvh->channel_revisions();
@@ -13948,9 +13953,11 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
               (std::strcmp(case_env,"6")==0 || std::strcmp(case_env,"7")==0) &&
               std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")==0;
           std::vector<unsigned char> geometry_witness;
+          size_t payload_offset = 0;
           const bool captured = !exhausted &&
-              multires_rc2_carry_geometry_witness(*prior_mesh,*mmd,*ccg,geometry_witness,false) &&
-              !geometry_witness.empty();
+              multires_rc2_carry_geometry_witness(
+                  *prior_mesh,*mmd,*ccg,geometry_witness,false,&payload_offset) &&
+              payload_offset > 0 && payload_offset < geometry_witness.size();
           const char *result = exhausted ? "REFUSED_EXHAUSTED_BOUNDARY" :
               !captured ? "REFUSED_GEOMETRY_WITNESS" : multi ?
               multires_rc2_multilayer_trial(*prior_mesh,*mmd,*ccg,prior,
@@ -13961,12 +13968,17 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const auto boundary_matches = [&]() {
             if (exhausted || !BLI_thread_is_main() ||
                 object->runtime->sculpt_session != &ss ||
-                object->data != &prior_mesh->id ||
+                object->data != original_mesh_id ||
                 ss.subdiv_ccg != ccg || !ss.multires_ccg_view_valid() ||
                 !(ss.multires_owner.key() == owner) ||
                 ss.multires_owner.epoch() != epoch || ss.multires_owner.view() != view ||
                 ss.multires_modifier != mmd || bke::object::pbvh_get(*object) != pbvh)
               return false;
+            bool modifier_member = false;
+            for (const ModifierData &md : object->modifiers)
+              modifier_member |= md.type == eModifierType_Multires &&
+                  reinterpret_cast<const MultiresModifierData *>(&md) == mmd;
+            if (!modifier_member || !object->modifiers.is_single()) return false;
             const auto now = pbvh->channel_revisions();
             if (now.exhausted || now.channel != revisions.channel ||
                 prior_mesh->runtime->multires_master_writes.correction_observations() != observations ||
@@ -13987,10 +13999,10 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
            * master or live view. A stale snapshot must be rejected. */
           bool stale_refused = false;
           if (geometry_ok) {
-            geometry_witness.front() ^= 1;
+            geometry_witness[payload_offset] ^= 1;
             stale_refused = !multires_rc2_carry_geometry_witness(
                 *prior_mesh,*mmd,*ccg,geometry_witness,true);
-            geometry_witness.front() ^= 1;
+            geometry_witness[payload_offset] ^= 1;
           }
           std::printf("[STABLE01_RC2_CARRY_BYTES] result=%s bytes=%llu stale_refused=%d "
                       "master_stores=0 authority=0\n",
