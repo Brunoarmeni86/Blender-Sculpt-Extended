@@ -13618,6 +13618,23 @@ static bool multires_rc2_owned_carry_verify(
       *view->subdiv,mesh,shadow,target_mmd);
   slot=replacement;
   if (!page_refused) return false;
+  /* Shared detached metadata can change without altering either directory.
+   * Check against the values already bound in the evaluator, not merely
+   * equality of the two prospective descriptor stacks. */
+  float *term=nullptr;
+  if (proposal.terms->axis_stage_num)
+    term=&proposal.terms->axis_stage[0].tangent_z;
+  else if (proposal.terms->residual_stage_num) {
+    auto &low=proposal.terms->residual_stage[0];
+    for (int a=0;a<3;++a) if (low.low[a]!=0.0f) {term=&low.low[a];break;}
+  }
+  if (!term) return false; /* This fixture must exercise a bound term. */
+  const float saved_term=*term;
+  *term=-saved_term;
+  const bool term_refused=!displacement_retarget_staged_corrections(
+      *view->subdiv,mesh,shadow,target_mmd);
+  *term=saved_term;
+  if (!term_refused) return false;
   for (const auto &sample:reads) {
     float3 next;
     if (!raw(*view,sample.slot,next) || !finite_exact(next,sample.next)) return false;
@@ -13659,7 +13676,7 @@ static bool multires_rc2_owned_carry_verify(
         !finite_exact(rebound->normals[j],expected_normals[j])) return false;
   std::printf("[STABLE01_RC2_READER_RETARGET] result=MATCH directories=%d "
               "samples=%llu raw_samples=%llu recipe_refused=1 page_refused=1 "
-              "stale_refused=1 source_retired=1 master_stores=0 authority=0\n",
+              "term_refused=1 stale_refused=1 source_retired=1 master_stores=0 authority=0\n",
               directory_count,static_cast<unsigned long long>(rebound->positions.size()),
               static_cast<unsigned long long>(reads.size()));
   return true;
