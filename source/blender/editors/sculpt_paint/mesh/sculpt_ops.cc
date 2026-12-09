@@ -1572,6 +1572,7 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
       !ob->modifiers.is_single() || ob->id.lib || ob->id.override_library)
     return fail("scope");
   MultiresModifierData *mmd=sculpt_multires_layer_modifier(*ob);
+  const ID *original_data=ob->data;
   Mesh &mesh=*id_cast<Mesh *>(ob->data);
   if (!mmd || mmd!=ss->multires_modifier ||
       std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
@@ -1585,8 +1586,9 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
     ss=ob->runtime->sculpt_session;
     mmd=sculpt_multires_layer_modifier(*ob);
   }
-  if (!ss || !mmd || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
-      ss->multires_modifier!=mmd || ss->cache || ss->filter_cache || ss->expand_cache)
+  if (ob->data!=original_data || !ss || !mmd || !ss->subdiv_ccg ||
+      !ss->multires_ccg_view_valid() || ss->multires_modifier!=mmd ||
+      ss->cache || ss->filter_cache || ss->expand_cache)
     return fail("rebinding");
   SubdivCCG *ccg=ss->subdiv_ccg;
   bke::pbvh::Tree *pbvh=bke::object::pbvh_get(*ob);
@@ -1715,8 +1717,9 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
         ss->multires_owner.view()==view && bke::object::pbvh_get(*ob)==pbvh;
     const bool pending=same_view && ccg->dirty.coords && ss->needs_flush_to_id &&
                        !ccg->dirty.masks && !ccg->dirty.hidden;
-    const bool same_master=ob->data==&mesh && sculpt_multires_layer_modifier(*ob)==mmd &&
-        capture(true) && mesh.runtime->multires_master_writes.observed_tokens()==observations;
+    const bool same_master=same_view && ob->data==original_data &&
+        sculpt_multires_layer_modifier(*ob)==mmd && capture(true) &&
+        mesh.runtime->multires_master_writes.observed_tokens()==observations;
     uint64_t live_diff=0;
     if (same_view && ccg->positions.size()==count) {
       for (int64_t i=0;i<count;++i)

@@ -3024,6 +3024,11 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
       ++result.rejected;
       return;
     }
+    if (strict_extents && grid.disps &&
+        MEM_allocN_len(grid.disps) < sites*sizeof(float[3])) {
+      ++result.rejected;
+      return;
+    }
     result.add({Channel::Positions, Layout::Points, grid.level, sites,
                 grid.disps ? sites*sizeof(float[3]) : 0, grid.disps != nullptr});
     /* Layer hidden descriptors are counted if they exist; they are not
@@ -3057,6 +3062,10 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
       }
       else {
         const uint64_t sites = grid_sites(int(mask.level));
+        if (strict_extents && mask.data && MEM_allocN_len(mask.data) < sites*sizeof(float)) {
+          ++result.rejected;
+          continue;
+        }
         result.add({Channel::Masks, Layout::Points, int(mask.level), sites,
                     mask.data ? sites*sizeof(float) : 0, mask.data != nullptr});
       }

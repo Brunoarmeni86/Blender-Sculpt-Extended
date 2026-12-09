@@ -4094,7 +4094,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       int64_t samples = 0;
       bool historical = false;
     };
-    std::unique_ptr<RetainedCandidate> retained;
+    std::unique_ptr<RetainedCandidate> retained_correction_candidate;
     if (preview_requested) {
       using bke::multires_reconstruction_audit::Metrics;
       const auto review = [&]() -> bool {
@@ -7912,7 +7912,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     /* CURRENT runs first. HISTORICAL can fill an empty slot,
                      * but must independently pass the same full target gate. */
                     const bool eligible = !target_mismatch && !protected_mismatch;
-                    const bool choose = eligible && !retained;
+                    const bool choose = eligible && !retained_correction_candidate;
                     if (choose) {
                       auto next = std::make_unique<RetainedCandidate>();
                       next->master_pages.reserve(candidate_pages.size());
@@ -7941,7 +7941,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       next->high.swap(owned_high);
                       next->axis.swap(owned_axis);
                       next->low.swap(owned_low);
-                      retained.swap(next);
+                      retained_correction_candidate.swap(next);
                     }
                     std::printf("[STABLE01_RC2_CANDIDATE_SELECT] lane=%s eligible=%d selected=%d "
                                 "target_mismatch=%llu protected_mismatch=%llu master_stores=0 authority=0\n",
@@ -8996,7 +8996,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         /* No stores yet. Existing route and fallback remain authoritative. */
       }
       if (!observed) {
-        retained.reset();
+        retained_correction_candidate.reset();
         std::printf("[STABLE01_S02_PREPUBLICATION] result=INCONCLUSIVE reason=scope_or_allocation "
                     "master_stores=0 authority=0\n");
       }
@@ -9040,8 +9040,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     }
     /* Q09D2: observe retained ownership at the sealed boundary and
      * destroy before ordinary stores. This is not a reader-retirement proof. */
-    if (retained) {
-      const auto &c = *retained;
+    if (retained_correction_candidate) {
+      const auto &c = *retained_correction_candidate;
       const auto &ticket = c.scope.ticket;
       const auto owner = session.multires_owner.key();
       const auto now = live_pbvh.channel_revisions();
@@ -9110,7 +9110,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   c.historical ? "HISTORICAL" : "CURRENT",
                   static_cast<unsigned long long>(c.pages.size()),
                   static_cast<long long>(c.samples));
-      retained.reset();
+      retained_correction_candidate.reset();
     }
     /* Finish invalidation before the first store. No reader may observe
      * the transaction until the caller's existing boundary completes. */
