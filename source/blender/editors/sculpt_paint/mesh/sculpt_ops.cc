@@ -1868,6 +1868,32 @@ static void SCULPT_OT_multires_rc2_clean_rebuild_probe(wmOperatorType *ot)
   ot->flag=0;
 }
 
+static bool q09_original_rehearsal_poll(bContext *C)
+{
+  const char *v=std::getenv("BSE_RC2_ORIGINAL_REHEARSAL");
+  return v && std::strcmp(v,"1")==0 && q09_pending_probe_poll(C);
+}
+
+static wmOperatorStatus q09_original_rehearsal_exec(bContext *C, wmOperator *op)
+{
+  Object *ob=CTX_data_active_object(C);
+  if (!q09_original_rehearsal_poll(C) || !ob || !multires_rc2_original_rehearsal(*ob)) {
+    BKE_report(op->reports,RPT_ERROR,"RC2 original exchange rehearsal refused");
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
+}
+
+static void SCULPT_OT_multires_rc2_original_rehearsal(wmOperatorType *ot)
+{
+  ot->name="RC2 Original Exchange Rehearsal";
+  ot->idname="SCULPT_OT_multires_rc2_original_rehearsal";
+  ot->description="Disposable background only: restore all original slots; never commit or save";
+  ot->poll=q09_original_rehearsal_poll;
+  ot->exec=q09_original_rehearsal_exec;
+  ot->flag=0;
+}
+
 static bool q09_channels_poll(bContext *C)
 {
   const char *enable=std::getenv("BSE_RC2_CHANNELS");
@@ -5616,6 +5642,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_rc2_pending_probe);
   WM_operatortype_append(SCULPT_OT_multires_rc2_clean_rebuild_probe);
   WM_operatortype_append(SCULPT_OT_multires_rc2_channels_probe);
+  WM_operatortype_append(SCULPT_OT_multires_rc2_original_rehearsal);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);

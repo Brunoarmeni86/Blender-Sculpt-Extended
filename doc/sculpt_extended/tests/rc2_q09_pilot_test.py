@@ -7,7 +7,29 @@ from unittest.mock import patch
 
 from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export, validate_carry_import_evidence, validate_clean_rebuild_evidence
 import struct
-from rc2_residual_io_runner import validate_channel_snapshot
+from rc2_residual_io_runner import validate_channel_snapshot, validate_original_rehearsal
+
+
+class OriginalRehearsalGate(unittest.TestCase):
+    def test_actual_restore_required(self):
+        end="[RC2_Q09_PENDING_END]"
+        marker=("[STABLE01_RC2_ORIGINAL_REHEARSAL] result=RESTORED pages=1 raw_samples=1 "
+                "fault_after_high=1 target_exact=1 old_reader_stable=1 restored=1 "
+                "master_stores=1 live_commit=0 authority=0")
+        final=("[STABLE01_RC2_ORIGINAL_REHEARSAL_END] result=MATCH pending=1 "
+               "master_diff=0 live_diff=0 pbvh_same=1 revisions_same=1 authority=0")
+        evidence=dict(pages=1,changed=1)
+        self.assertEqual(validate_original_rehearsal([end,marker,final],0,evidence)["result"],"RESTORED")
+        self.assertEqual(validate_original_rehearsal([end],2,evidence)["result"],"NOT_ADMITTED")
+        for bad in ([end,marker],[marker,end,final],[end,marker,marker,final],
+                    [end,marker.replace("restored=1","restored=0"),final],
+                    [end,marker.replace("master_stores=1","master_stores=0"),final],
+                    [end,marker.replace("live_commit=0","live_commit=1"),final],
+                    [end,marker,final.replace("pending=1","pending=0")]):
+            with self.assertRaises(ValueError):
+                validate_original_rehearsal(bad,0,evidence)
+        with self.assertRaises(ValueError):
+            validate_original_rehearsal([end,marker,final],6,evidence)
 
 
 class MaterializedChannelGate(unittest.TestCase):

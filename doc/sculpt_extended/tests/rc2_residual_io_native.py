@@ -280,6 +280,11 @@ try:
         check(op.poll(), "Q09 pending probe poll")
         checkpoint("CALL Q09 pending probe")
         finish(op(test_case=case), "Q09 pending guard and master witness")
+        if case in (0,1,3,4) and os.environ.get("BSE_RC2_ORIGINAL_REHEARSAL") == "1":
+            rehearsal=bpy.ops.sculpt.multires_rc2_original_rehearsal
+            check(rehearsal.poll(), "original exchange rehearsal poll")
+            checkpoint("CALL original exchange rehearsal")
+            finish(rehearsal(), "original exchange and restore")
         # No save, update, mode exit, or Undo after the deliberate seed.
     else:
         raise RuntimeError("unknown phase")

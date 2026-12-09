@@ -479,6 +479,27 @@ def validate_carry_export(path, lines, case, uid, evidence, fixture_sha):
                 before=counts[0],after=counts[1],samples=corners*area)
 
 
+def validate_original_rehearsal(lines, case, evidence):
+    # The first refusal trial must have completed before any original stores.
+    ends=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
+    markers=[(i,s) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL]")]
+    final=[(i,s) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL_END]")]
+    if any(s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]") for s in lines):
+        raise ValueError("Original exchange restoration fatal")
+    if case not in (0,1,3,4):
+        if markers or final: raise ValueError("Protected/detached original exchange")
+        return dict(result="NOT_ADMITTED",authority=False)
+    pat=re.compile(r"^\[STABLE01_RC2_ORIGINAL_REHEARSAL\] result=RESTORED pages=(\d+) raw_samples=(\d+) fault_after_high=1 target_exact=1 old_reader_stable=1 restored=1 master_stores=1 live_commit=0 authority=0$")
+    expected=("[STABLE01_RC2_ORIGINAL_REHEARSAL_END] result=MATCH pending=1 "
+              "master_diff=0 live_diff=0 pbvh_same=1 revisions_same=1 authority=0")
+    if (len(ends)!=1 or len(markers)!=1 or len(final)!=1 or
+        not ends[0]<markers[0][0]<final[0][0] or final[0][1]!=expected or
+        not (m:=pat.fullmatch(markers[0][1])) or
+        int(m[1])!=evidence["pages"] or int(m[2])!=evidence["changed"]):
+        raise ValueError("Missing or invalid real original exchange restoration")
+    return dict(result="RESTORED",pages=int(m[1]),samples=int(m[2]),authority=False,live_commit=False)
+
+
 def run_q09_pending(exe, script, fixture, root, clean, uid):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "cases": {}, "brush_stroke": "NOT_EXERCISED"}
@@ -492,7 +513,8 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                        BSE_RC2_CORRECTED_EVAL="1", BLENDER_MULTIRES_CCG_FULL_BATCH="1",
                        BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",
                        BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1",
-                       BLENDER_MULTIRES_READER_CENSUS_RC2="1")
+                       BLENDER_MULTIRES_READER_CENSUS_RC2="1",
+                       BSE_RC2_ORIGINAL_REHEARSAL="1")
             packet_path = folder/"carry.rc2"
             env["BSE_RC2_CARRY_EXPORT"] = str(packet_path.resolve())
             outpath, errpath = folder/"stdout.log", folder/"stderr.log"
@@ -513,6 +535,7 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                     lines, errpath.read_text(encoding="utf-8", errors="replace"), case, uid)
                 row["carry_export"] = validate_carry_export(
                     packet_path, lines, case, uid, row["evidence"], fixture_sha)
+                row["original_rehearsal"]=validate_original_rehearsal(lines,case,row["evidence"])
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
                 row["error"] = str(exc)
             if digest(fixture) != fixture_sha:

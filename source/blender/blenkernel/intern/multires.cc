@@ -14109,8 +14109,11 @@ static bool multires_rc2_write_carry_packet(const char *path,
  * here. The outer caller independently checks unchanged master bytes.
  * This synchronous diagnostic is not a lifetime lease or commit ticket. */
 static bool multires_rc2_prepare_original_slots(
-    MultiresModifierData &mmd, RC2OwnedCarryProposal &proposal)
+    MultiresModifierData &mmd, RC2OwnedCarryProposal &proposal,
+    Mesh *rehearsal_mesh = nullptr, const SubdivCCG *rehearsal_ccg = nullptr)
 {
+  const bool rehearse=rehearsal_mesh && rehearsal_ccg;
+  if (bool(rehearsal_mesh)!=bool(rehearsal_ccg)) return false;
   using namespace bke::multires_transaction;
   using Grid=RC2OwnedCarryProposal::Grid;
   struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
@@ -14153,6 +14156,15 @@ static bool multires_rc2_prepare_original_slots(
     if (!resolve_page(uint64_t(page.corner)) || !page.replacement ||
         page.replacement==page.original) return false;
 
+  /* Preserve non-owning identities of the candidate while transferring its
+   * ownership to the existing exchanges. No duplicate page allocation. */
+  std::vector<Grid *> next_pages;
+  if (rehearse) {
+    next_pages.reserve(proposal.pages.size());
+    for (const auto &page:proposal.pages) next_pages.push_back(page.replacement);
+  }
+  auto *const next_axis_ptr=proposal.terms->axis_stage;
+  auto *const next_low_ptr=proposal.terms->residual_stage;
   PageSwap pages;
   AxisSwap axis;
   LowSwap low;
@@ -14204,6 +14216,132 @@ static bool multires_rc2_prepare_original_slots(
     return false;
   for (const auto &page:proposal.pages)
     if (!resolve_page(uint64_t(page.corner))) return false;
+  if (rehearse) {
+    /* D4D6A-D: actual original allocation stores, deliberately reversible
+     * only, on a dedicated disposable background pending fixture. All old
+     * allocations stay owned by the exchanges until restored. Never enter
+     * this from the ordinary flush, or while any registered reader overlaps
+     * the original stack. The outer caller independently checks scope,
+     * master bytes and evaluated state. This is not a live commit ticket. */
+    Mesh &mesh=*rehearsal_mesh;
+    const SubdivCCG &ccg=*rehearsal_ccg;
+    using bke::multires_reconstruction_audit::finite_exact;
+    bke::subdiv::MultiresReaderObservation reader;
+    if (!ccg.subdiv || !bke::subdiv::displacement_observe_multires_readers_rc2(
+            *ccg.subdiv,mesh,mmd,*layer,reader,true) ||
+        !reader.complete || reader.bindings!=1 || !reader.matching.empty() ||
+        reader.same_mesh || reader.same_modifier || reader.self_matches)
+      return false;
+    struct Read { int ptex; float u,v; float3 old; };
+    std::vector<Read> reads;
+    auto reference=multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+    if (!reference || reference->positions.size()!=ccg.positions.size()) return false;
+    for (int64_t j=0;j<ccg.positions.size();++j) {
+      if (finite_exact(reference->positions[j],ccg.positions[j])) continue;
+      if (reads.size()>=128) return false;
+      Read r{};
+      if (!multires_perf06_raw_coordinates(
+              ccg,mesh.faces(),bke::subdiv::face_ptex_offset_get(ccg.subdiv),
+              uint64_t(j),r.ptex,r.u,r.v)) return false;
+      r.old=bke::subdiv::eval_final_point(ccg.subdiv,r.ptex,r.u,r.v);
+      if (!finite_exact(r.old,r.old)) return false;
+      reads.push_back(r);
+    }
+    reference.reset();
+    if (reads.empty()) return false;
+    const auto old_reads_match=[&]() {
+      for (const auto &r:reads)
+        if (!finite_exact(r.old,bke::subdiv::eval_final_point(ccg.subdiv,r.ptex,r.u,r.v)))
+          return false;
+      return true;
+    };
+    const auto disjoint=[&]() {
+      bke::subdiv::MultiresReaderObservation now;
+      return bke::subdiv::displacement_observe_multires_readers_rc2(
+          *ccg.subdiv,mesh,mmd,*layer,now,true) &&
+          now.generation==reader.generation && now.complete && now.bindings==1 &&
+          now.matching.empty() && !now.same_mesh && !now.same_modifier && !now.self_matches;
+    };
+    if (!old_reads_match() || !disjoint() || !pages.rebind(resolve_page) ||
+        (axis_used && !axis.rebind(resolve_axis)) || (low_used && !low.rebind(resolve_low)))
+      return false;
+    const auto ready=[&]() noexcept {
+      return pages.ready() && (!axis_used || axis.ready()) && (!low_used || low.ready());
+    };
+    const auto original=[&]() {
+      if (layer->axis_stage!=old_axis || layer->axis_stage_num!=old_axis_count ||
+          layer->residual_stage!=old_low || layer->residual_stage_num!=old_low_count)
+        return false;
+      for (const auto &page:proposal.pages)
+        if (!resolve_page(uint64_t(page.corner))) return false;
+      return true;
+    };
+    const auto fatal=[]() {
+      /* No fallback, no save, no destructor over an unverified binding in
+       * this disposable process. Production quarantine remains separate. */
+      std::fprintf(stderr,"[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL] authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    };
+    if (!ready() || !original()) return false;
+    /* Fault immediately after High stores, before any term/count stores.
+     * No evaluator or callback is invoked in this inconsistent interval. */
+    pages.exchange_unchecked();
+    if (!pages.ready()) fatal();
+    pages.exchange_unchecked();
+    if (!ready() || !original()) fatal();
+    int na=next_axis_count,nl=next_low_count;
+    const auto exchange=[&]() noexcept {
+      pages.exchange_unchecked();
+      if (axis_used) axis.exchange_unchecked();
+      if (low_used) low.exchange_unchecked();
+      std::swap(layer->axis_stage_num,na);
+      std::swap(layer->residual_stage_num,nl);
+    };
+    bke::multires_layers::payload_index_invalidate(layer);
+    bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
+    exchange();
+    bool forward=false;
+    try {
+      forward=ready() && layer->axis_stage==next_axis_ptr &&
+          layer->residual_stage==next_low_ptr &&
+          layer->axis_stage_num==next_axis_count && layer->residual_stage_num==next_low_count &&
+          bke::multires_layers::axis_stage_valid(*layer) &&
+          bke::multires_layers::residual_stage_valid(*layer);
+      for (size_t j=0;j<proposal.pages.size();++j)
+        forward &= layer->disps[proposal.pages[j].grid].disps==next_pages[j];
+      if (forward && old_reads_match() && disjoint()) {
+        /* Reconstruct from the actual exchanged original master, while
+         * the real evaluated old reader continues to use its old copy.
+         * Destroy this temporary new reader before reversing ownership. */
+        auto next=multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+        forward=next && next->positions.size()==ccg.positions.size();
+        if (forward) for (int64_t j=0;j<ccg.positions.size();++j)
+          if (!finite_exact(next->positions[j],ccg.positions[j])) {forward=false;break;}
+      }
+      else forward=false;
+    }
+    catch (...) { forward=false; }
+    /* Restore even after numerical/refused/exceptional forward checks.
+     * If binding became invalid, do not dereference it or resume Blender. */
+    if (!ready()) fatal();
+    exchange();
+    if (!ready() || !original()) fatal();
+    bke::multires_layers::payload_index_invalidate(layer);
+    bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
+    if (!old_reads_match() || !disjoint()) return false;
+    pages.release_binding();
+    axis.release_binding();
+    low.release_binding();
+    if (!forward) return false;
+    std::printf("[STABLE01_RC2_ORIGINAL_REHEARSAL] result=RESTORED pages=%llu raw_samples=%llu "
+                "fault_after_high=1 target_exact=1 old_reader_stable=1 restored=1 "
+                "master_stores=1 live_commit=0 authority=0\n",
+                static_cast<unsigned long long>(pages.size()),
+                static_cast<unsigned long long>(reads.size()));
+    std::fflush(stdout);
+    return true;
+  }
   std::printf("[STABLE01_RC2_ORIGINAL_PREPARE] result=PREPARED pages=%llu axis=%d low=%d "
               "stale_refused=1 released=1 copied_payloads=0 master_stores=0 authority=0\n",
               static_cast<unsigned long long>(pages.size()),next_axis_count,next_low_count);
@@ -14683,6 +14821,88 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       r_allocations->duplicates+=allocation_keys[j]==allocation_keys[j-1];
   }
   return !compare || cursor == bytes.size();
+}
+
+/* D4D6A-D native original exchange rehearsal. The normal Q08B0 refusal
+ * has already been tested and logged before this separate operator enters.
+ * No pending journal or CCG is consumed, no graph evaluation or save. */
+bool multires_rc2_original_rehearsal(Object &object)
+{
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  const char *enable=std::getenv("BSE_RC2_ORIGINAL_REHEARSAL");
+  const char *case_env=std::getenv("BSE_RC2_PENDING_CASE");
+  if (!G.background || !BLI_thread_is_main() || !phase || std::strcmp(phase,"q09_pending")!=0 ||
+      !enable || std::strcmp(enable,"1")!=0 || !case_env ||
+      (std::strcmp(case_env,"0")!=0 && std::strcmp(case_env,"1")!=0 &&
+       std::strcmp(case_env,"3")!=0 && std::strcmp(case_env,"4")!=0) ||
+      object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT || !object.data ||
+      DEG_is_evaluated_id(&object.id) || object.id.lib || object.id.override_library ||
+      std::strcmp(object.id.name+2,"RC2_RESIDUAL_IO_SOURCE")!=0 ||
+      !object.modifiers.is_single() || multires_publication_recovery_required(object))
+    return false;
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) return false;
+  Mesh *mesh=id_cast<Mesh *>(object.data);
+  if (!mesh || DEG_is_evaluated_id(&mesh->id) || ID_REAL_USERS(&mesh->id)!=1 ||
+      mesh->id.lib || mesh->id.override_library || mesh->key ||
+      CustomData_external_test(&mesh->corner_data,CD_MDISPS)) return false;
+  MultiresModifierData *mmd=nullptr;
+  for (ModifierData &md:object.modifiers)
+    if (md.type==eModifierType_Multires) mmd=reinterpret_cast<MultiresModifierData *>(&md);
+  SculptSession *ss=object.runtime->sculpt_session;
+  auto *pbvh=bke::object::pbvh_get(object);
+  if (!mmd || !ss || !pbvh || pbvh->type()!=bke::pbvh::Type::Grids ||
+      std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
+      ss->multires_modifier!=mmd || !ss->multires_ccg_view_valid() ||
+      ss->cache || ss->filter_cache || ss->expand_cache || !ss->needs_flush_to_id ||
+      !ss->subdiv_ccg) return false;
+  SubdivCCG &ccg=*ss->subdiv_ccg;
+  if (!ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden || !ccg.subdiv) return false;
+  const auto owner=ss->multires_owner.key();
+  if (!owner.valid() || owner.mesh!=mesh->id.session_uid ||
+      owner.modifier!=mmd->modifier.persistent_uid) return false;
+  const auto epoch=ss->multires_owner.epoch(),view=ss->multires_owner.view();
+  const auto revisions=pbvh->channel_revisions();
+  const auto observations=mesh->runtime->multires_master_writes.correction_observations();
+  if (revisions.exhausted) return false;
+  try {
+    int layers=0,axis=0,low=0;
+    bke::multires_layer_residual::CorrectionState prior;
+    if (!multires_rc2_prior_correction_preflight(*mesh,*mmd,ccg,layers,axis,low,&prior))
+      return false;
+    std::vector<unsigned char> bytes;
+    RC2MasterAllocationCensus allocations;
+    if (!multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,bytes,false,nullptr,&allocations) ||
+        !allocations.complete || allocations.duplicates || !allocations.occurrences)
+      return false;
+    uint64_t changed=0,pages=0,revoked=0,mismatch=0,protected_mismatch=0;
+    std::unique_ptr<RC2OwnedCarryProposal> proposal;
+    const char *result=multires_rc2_second_stroke_trial_impl(
+        *mesh,*mmd,ccg,prior,changed,pages,revoked,mismatch,protected_mismatch,false,proposal);
+    if ((std::strcmp(result,"EXACT_PRIVATE")!=0 && std::strcmp(result,"EXACT_PRIVATE_LOW")!=0) ||
+        !proposal || mismatch || protected_mismatch ||
+        !multires_rc2_owned_carry_verify(*mesh,*mmd,ccg,*proposal)) return false;
+    const bool restored=multires_rc2_prepare_original_slots(*mmd,*proposal,mesh,&ccg);
+    const bool boundary_ok=object.data==&mesh->id && object.runtime->sculpt_session==ss &&
+        ss->subdiv_ccg==&ccg && ss->multires_ccg_view_valid() && ss->multires_modifier==mmd &&
+        ss->multires_owner.key()==owner && ss->multires_owner.epoch()==epoch &&
+        ss->multires_owner.view()==view && bke::object::pbvh_get(object)==pbvh &&
+        ss->needs_flush_to_id && ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden;
+    if (!boundary_ok || pbvh->channel_revisions().channel!=revisions.channel ||
+        mesh->runtime->multires_master_writes.correction_observations()!=observations ||
+        !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,bytes,true)) {
+      std::fprintf(stderr,"[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL] reason=outer_witness authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    }
+    if (!restored) return false;
+    std::printf("[STABLE01_RC2_ORIGINAL_REHEARSAL_END] result=MATCH pending=1 "
+                "master_diff=0 live_diff=0 pbvh_same=1 revisions_same=1 authority=0\n");
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return false; }
 }
 
 /* D4D6F: explicitly disposable materialized companion fixture. Seed
