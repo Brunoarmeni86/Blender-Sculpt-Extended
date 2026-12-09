@@ -7028,7 +7028,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                               PageSwap::Pointer next(MEM_new_array<Grid>(area, "RC2 owned next page"));
                               if (!next || !replay_pages[g]) return false;
                               std::memcpy(next.get(), replay_pages[g], grid_bytes);
-                              if (!page_swap.add(directory[g].disps, next)) return false;
+                              if (!page_swap.add(uint64_t(mmd.sculpt_corner_ids[g]),
+                                                 directory[g].disps, next)) return false;
                             }
                             int axis_count = axis_owner->axis_stage_num;
                             int low_count = other_low_num;
@@ -7066,6 +7067,24 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                      });
                             };
                             for (int step = 0; step < 3; ++step) {
+                              if (step) {
+                                /* Reacquire slots only after checking the real
+                                 * master scope. Never carry the previous raw
+                                 * slot binding across a reconstructed view. */
+                                if (!captured.matches(current_scope()) ||
+                                    !page_swap.rebind([&](uint64_t key) -> Grid ** {
+                                      if (key > uint64_t(std::numeric_limits<int>::max())) return nullptr;
+                                      const auto it = corner_grid.find(int(key));
+                                      if (it == corner_grid.end()) return nullptr;
+                                      return &directory[it->second].disps;
+                                    }) ||
+                                    !axis_swap.rebind([&](uint64_t key) -> MultiresLayerAxisStage ** {
+                                      return key == 0 ? &replay_layer->axis_stage : nullptr;
+                                    }) ||
+                                    !low_swap.rebind([&](uint64_t key) -> MultiresLayerResidualStage ** {
+                                      return key == 0 ? &replay_layer->residual_stage : nullptr;
+                                    })) return false;
+                              }
                               if (!publish()) return false;
                               const bool forward_state = step != 1;
                               auto view = multires_perf06_full_reference(
@@ -7078,7 +7097,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                                                     union_view->positions[slot];
                                 owned_mismatch += !finite_exact(expected, view->positions[slot]);
                               }
-                              if (owned_mismatch) return false;
+                              view.reset();
+                              page_swap.release_binding();
+                              axis_swap.release_binding();
+                              low_swap.release_binding();
+                              if (owned_mismatch || page_swap.ready() ||
+                                  axis_swap.ready() || low_swap.ready()) return false;
                               ++owned_states;
                             }
                             owned_pages = page_swap.size();

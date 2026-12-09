@@ -22,7 +22,7 @@ int main()
     Swap s;
     Swap::Pointer replacement(new int(10)), materialized(new int(20));
     int *b=replacement.get(), *c=materialized.get();
-    check(s.add(first,replacement) && !replacement && s.add(second,materialized) &&
+    check(s.add(11,first,replacement) && !replacement && s.add(22,second,materialized) &&
           !materialized && s.size()==2, "adopt two owned alternatives");
     Swap::Pointer duplicate(new int(30));
     check(!s.add(first,duplicate) && duplicate, "duplicate slot refused without adoption");
@@ -46,8 +46,27 @@ int main()
     first=&outsider;
     check(!s.ready() && !publish() && first==&outsider, "stale target refuses publication");
     first=b;
-    check(publish() && first==a && !second && *first==1 && released==0,
+    s.release_binding();
+    check(!s.ready() && !publish(), "retired slots cannot publish");
+    int *relocated_first=first, *relocated_second=second;
+    first=nullptr; second=nullptr;
+    check(!s.rebind([&](uint64_t key) -> int ** {
+      return key==11 ? &relocated_first : nullptr;
+    }) && !s.ready(), "partial rebind refuses all slots");
+    check(!s.rebind([&](uint64_t) { return &relocated_first; }) && !s.ready(),
+          "aliased destination refused");
+    check(s.rebind([&](uint64_t key) -> int ** {
+      return key==11 ? &relocated_first : key==22 ? &relocated_second : nullptr;
+    }) && s.ready(), "resolve fresh directory by stable keys");
+    check(publish() && relocated_first==a && !relocated_second &&
+          *relocated_first==1 && released==0,
           "undo restores implicit and materialized pages");
+    s.release_binding();
+    first=relocated_first; second=relocated_second;
+    relocated_first=nullptr; relocated_second=nullptr;
+    check(s.rebind([&](uint64_t key) -> int ** {
+      return key==11 ? &first : key==22 ? &second : nullptr;
+    }) && s.ready(), "rebind again before redo");
     check(publish() && first==b && second==c && released==0, "redo transfers same pages");
   }
   check(released==2 && *first==10 && *second==20,

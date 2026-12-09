@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -9,9 +10,11 @@
 
 namespace blender::bke::multires_transaction {
 
-/* The caller owns the target slots and their installed allocations, with
- * stable slot addresses until this exchange is destroyed. Each alternate
- * allocation is owned by this object. Null represents an implicit page.
+/* The caller owns the target slots and their installed allocations. Slot
+ * addresses are valid only while bound under the native boundary. Release
+ * the binding before retiring the view or replacing its descriptor directory.
+ * Each alternate allocation is owned by this object. Null is implicit. */
+/*
  * No sharing of non-null allocations across slots or frames is allowed.
  * External topology, identity, bytes, readers and revision admission remain
  * the responsibility of the native owner and ChannelPlan. */
@@ -24,6 +27,7 @@ template<typename T, typename Release> class SparseOwnedExchange {
 
  private:
   struct Entry {
+    uint64_t key;
     T **slot;
     T *expected;
     Pointer alternate;
@@ -40,15 +44,20 @@ template<typename T, typename Release> class SparseOwnedExchange {
    * Failure leaves the caller's alternate and live slot unchanged. */
   bool add(T *&slot, Pointer &alternate)
   {
+    return add(uint64_t(entries_.size()), slot, alternate);
+  }
+
+  bool add(uint64_t key, T *&slot, Pointer &alternate)
+  {
     if (sealed_ || (!slot && !alternate) || (slot && slot == alternate.get())) return false;
     for (const auto &entry : entries_) {
-      if (entry.slot == &slot ||
+      if (entry.key == key || entry.slot == &slot ||
           (slot && (slot == entry.expected || slot == entry.alternate.get())) ||
           (alternate && (alternate.get() == entry.expected ||
                          alternate.get() == entry.alternate.get()))) return false;
     }
     try {
-      entries_.push_back({&slot, slot, Pointer{}});
+      entries_.push_back({key, &slot, slot, Pointer{}});
     }
     catch (...) {
       return false;
@@ -62,7 +71,7 @@ template<typename T, typename Release> class SparseOwnedExchange {
   bool current() const noexcept
   {
     for (const auto &entry : entries_) {
-      if (*entry.slot != entry.expected) return false;
+      if (!entry.slot || *entry.slot != entry.expected) return false;
     }
     return true;
   }
@@ -75,6 +84,49 @@ template<typename T, typename Release> class SparseOwnedExchange {
   }
 
   bool ready() const noexcept { return sealed_ && current(); }
+
+  /* Keep the owned alternate allocations and opaque expected identities,
+   * but never retain the addresses of native slots across a boundary.
+   * The original owner must call this before destroying its slots. */
+  void release_binding() noexcept
+  {
+    if (sealed_) {
+      for (auto &entry : entries_) entry.slot = nullptr;
+    }
+  }
+
+  /* Resolve every stable key using an independently admitted current
+   * owner, topology and storage lease. Do not dereference the old slots.
+   * A changed page allocation is a refusal, not an automatic rebase.
+   * The resolver must return a currently valid slot or nullptr; it must
+   * not change any slot or perform publication. On failure remain unbound.
+   * This checks pointer identity, not payload bytes or native lifetime. */
+  template<typename Resolve> bool rebind(Resolve &&resolve)
+  {
+    if (!sealed_ || entries_.empty()) return false;
+    for (const auto &entry : entries_) if (entry.slot) return false;
+    try {
+      for (auto &entry : entries_) {
+        T **slot = resolve(entry.key);
+        if (!slot || *slot != entry.expected) {
+          release_binding();
+          return false;
+        }
+        for (const auto &previous : entries_) {
+          if (previous.slot == slot) {
+            release_binding();
+            return false;
+          }
+        }
+        entry.slot = slot;
+      }
+    }
+    catch (...) {
+      release_binding();
+      return false;
+    }
+    return true;
+  }
 
   /* Only call inside the serialized, validated no-fail publication callback.
    * After the exchange, the object owns the formerly installed allocations.
