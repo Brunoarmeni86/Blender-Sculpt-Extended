@@ -13427,11 +13427,15 @@ static bool multires_rc2_owned_carry_verify(
   using bke::multires_reconstruction_audit::finite_exact;
   const auto *layer = bke::multires_layers::active(mmd);
   if (!layer || layer->sculpt_uid != proposal.uid ||
-      layer->disps != proposal.original_directory ||
+      !layer->disps || layer->disps != proposal.original_directory ||
+      proposal.grids <= 0 || proposal.grids != mesh.corners_num ||
+      MEM_allocN_len(layer->disps) < size_t(proposal.grids) * sizeof(MDisps) ||
       layer->grids_num != proposal.grids || ccg.grids_num != proposal.grids ||
       ccg.level != proposal.level || ccg.grid_area != proposal.area ||
       mmd.totlvl != proposal.level || !mmd.sculpt_corner_ids ||
       mmd.sculpt_corner_ids_num != proposal.grids ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(proposal.grids) * sizeof(int) ||
+      !bke::multires_layers::is_effective(*layer) ||
       std::memcmp(&layer->strength, &proposal.strength, sizeof(float)) != 0 ||
       proposal.pages.empty() || proposal.area <= 0 || !proposal.terms ||
       proposal.terms->sculpt_uid != proposal.uid || proposal.terms->level != proposal.level ||
@@ -13445,7 +13449,8 @@ static bool multires_rc2_owned_carry_verify(
   std::copy(layer->disps, layer->disps + proposal.grids, directory.begin());
   std::unordered_map<int,int> by_corner;
   for (int g = 0; g < proposal.grids; ++g)
-    if (!by_corner.emplace(mmd.sculpt_corner_ids[g],g).second) return false;
+    if (mmd.sculpt_corner_ids[g] <= 0 ||
+        !by_corner.emplace(mmd.sculpt_corner_ids[g],g).second) return false;
   int previous = -1;
   for (const auto &page : proposal.pages) {
     if (page.grid <= previous || page.grid >= proposal.grids ||
@@ -13819,18 +13824,67 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             !prior_mesh->id.override_library && !prior_mesh->key &&
             object->modifiers.is_single();
         if (trial_scope) {
+          /* D4C: observe the original session boundary, even for the
+           * detached multilayer trial. These are synchronous witnesses,
+           * not a lease on the CCG, PBVH or displacement evaluator. */
+          const auto epoch = ss.multires_owner.epoch();
+          const auto view = ss.multires_owner.view();
+          const auto revisions = pbvh->channel_revisions();
+          const auto observations = prior_mesh->runtime->multires_master_writes.correction_observations();
+          const auto recipe = multires_perf03_layer_recipe(*mmd);
+          const auto *positions = ccg->positions.data();
+          const auto samples = ccg->positions.size();
+          const bool coords_dirty = ccg->dirty.coords;
+          const bool mask_dirty = ccg->dirty.masks;
+          const bool hidden_dirty = ccg->dirty.hidden;
+          const auto *active_layer = bke::multires_layers::active(*mmd);
+          const auto *axis_address = active_layer ? active_layer->axis_stage : nullptr;
+          const auto *low_address = active_layer ? active_layer->residual_stage : nullptr;
+          const auto axis_count = active_layer ? active_layer->axis_stage_num : 0;
+          const auto low_count = active_layer ? active_layer->residual_stage_num : 0;
+          const bool exhausted = revisions.exhausted ||
+              std::any_of(observations.begin(), observations.end(), [](const auto &entry) {
+                return entry.state() == bke::multires_owner::WriteObservationState::Exhausted;
+              });
           uint64_t changed = 0, pages = 0, revoked = 0, mismatch = 0, protected_mismatch = 0;
           const char *phase=std::getenv("BSE_RC2_IO_PHASE");
           const char *case_env=std::getenv("BSE_RC2_PENDING_CASE");
           const bool multi=phase && std::strcmp(phase,"q09_pending")==0 && case_env &&
               (std::strcmp(case_env,"6")==0 || std::strcmp(case_env,"7")==0) &&
               std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")==0;
-          const char *result = multi ?
+          const char *result = exhausted ? "REFUSED_EXHAUSTED_BOUNDARY" : multi ?
               multires_rc2_multilayer_trial(*prior_mesh,*mmd,*ccg,prior,
                   std::strcmp(case_env,"6")==0?0.5f:-0.5f,
                   changed,pages,revoked,mismatch,protected_mismatch) :
               multires_rc2_second_stroke_trial(
                   *prior_mesh,*mmd,*ccg,prior,changed,pages,revoked,mismatch,protected_mismatch);
+          const auto boundary_matches = [&]() {
+            if (exhausted || !BLI_thread_is_main() ||
+                object->runtime->sculpt_session != &ss ||
+                object->data != &prior_mesh->id ||
+                ss.subdiv_ccg != ccg || !ss.multires_ccg_view_valid() ||
+                !(ss.multires_owner.key() == owner) ||
+                ss.multires_owner.epoch() != epoch || ss.multires_owner.view() != view ||
+                ss.multires_modifier != mmd || bke::object::pbvh_get(*object) != pbvh)
+              return false;
+            const auto now = pbvh->channel_revisions();
+            if (now.exhausted || now.channel != revisions.channel ||
+                prior_mesh->runtime->multires_master_writes.correction_observations() != observations ||
+                multires_perf03_layer_recipe(*mmd) != recipe ||
+                ccg->positions.data() != positions || ccg->positions.size() != samples ||
+                ccg->dirty.coords != coords_dirty || ccg->dirty.masks != mask_dirty ||
+                ccg->dirty.hidden != hidden_dirty ||
+                bke::multires_layers::active(*mmd) != active_layer || !active_layer ||
+                active_layer->axis_stage != axis_address || active_layer->axis_stage_num != axis_count ||
+                active_layer->residual_stage != low_address || active_layer->residual_stage_num != low_count)
+              return false;
+            return true;
+          };
+          const bool boundary_ok = boundary_matches();
+          std::printf("[STABLE01_RC2_CARRY_BOUNDARY] result=%s exhausted=%d "
+                      "detached=%d master_stores=0 authority=0\n",
+                      boundary_ok ? "MATCH" : "REFUSED", int(exhausted), int(multi));
+          if (!boundary_ok) result = "REFUSED_STALE_BOUNDARY";
           std::printf("[STABLE01_RC2_SECOND_STROKE] result=%s changed=%llu pages=%llu "
                       "revoked=%llu mismatch=%llu protected_mismatch=%llu pending=1 "
                       "master_stores=0 authority=0\n", result,
