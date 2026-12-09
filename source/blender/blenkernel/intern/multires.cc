@@ -14418,7 +14418,7 @@ static bool multires_rc2_prepare_original_slots(
       std::fflush(stdout);
       return true;
     }
-    /* Restore even after numerical/refused/exceptional forward checks. */
+    /* Restore even after numerical/refused/exceptional forward checks.
      * If binding became invalid, do not dereference it or resume Blender. */
     if (!ready()) fatal();
     exchange();

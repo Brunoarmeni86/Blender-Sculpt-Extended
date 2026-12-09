@@ -59,3 +59,6 @@ Keep FIX02 owned snapshots as numerical/lifetime oracle only; budget is logical,
 
 ## D4D7 audit follow-up
 Initial D4D7 CI 48362812610 PASS. Replace packet-file existence as modifier target switch with a process-local atomic flag activated only after verified original installation and PBVH retirement, before graph evaluation. The fixture still requires its exact background scope and packet. Activate existing MeshRuntime master write observation only in committed lane; require new usable layer-payload token and unchanged other correction observation slots before consuming journal. Record measured diagnostic preparation and full rebuild times, and logical High bytes in touched pages, not full allocation/peak memory or speedup. Strict parser checks the metric and observation. No production lease or general recovery authority. Native qualification pending.
+
+## D4D7-FIX01 — native compile correction
+The D4D7 Windows build reported a C++ comment syntax error at multires.cc:14422; source inspection confirms the preceding line closes the block comment early. Remove only the premature delimiter; no executable code, admission gate, runner or solver changes. The standalone CI does not compile the complete translation unit. Native MSVC build and the complete D4D7 matrix remain pending.
