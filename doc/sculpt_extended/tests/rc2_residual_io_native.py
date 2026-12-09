@@ -190,6 +190,7 @@ def q09_prepare():
     if active().mode != "OBJECT":
         finish(bpy.ops.object.mode_set(mode="OBJECT"), "Q09 leave Sculpt")
     report["uid"] = marker(active()).sculpt_uid
+    modifier(active()).name = "RC2_Q09_CORRECTED_FIXTURE"
     save("q09_prepared.blend")
 
 

@@ -251,11 +251,17 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
  * only a background process explicitly opted in by the dedicated runner,
  * and only its exact marker modifier and marker layer. Never enabled in
  * the geometry campaign. This staging does not participate in evaluation. */
+static bool q09_fixture_name(const MultiresModifierData &mmd)
+{
+  return std::strcmp(mmd.modifier.name, "RC2_Q09_CORRECTED_FIXTURE") == 0;
+}
+
 static bool residual_io_marker(const MultiresModifierData &mmd)
 {
   const char *mode = std::getenv("BSE_RC2_RESIDUAL_IO");
   return G.background && mode && mode[0] &&
-         std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0;
+         (std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0 ||
+          q09_fixture_name(mmd));
 }
 
 /* Q09 pilot is restricted to the disposable background fixture, with
@@ -263,8 +269,7 @@ static bool residual_io_marker(const MultiresModifierData &mmd)
 static bool q09_corrected_fixture(const MultiresModifierData &mmd)
 {
   const char *value = std::getenv("BSE_RC2_CORRECTED_EVAL");
-  return G.background && value && std::strcmp(value, "1") == 0 &&
-         std::strcmp(mmd.modifier.name, "RC2_RESIDUAL_IO_FIXTURE") == 0;
+  return G.background && value && std::strcmp(value, "1") == 0 && q09_fixture_name(mmd);
 }
 
 /* Original decoded modifier storage, before evaluated readers exist.
@@ -1297,6 +1302,13 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   return result;
 #endif
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(md);
+  /* A saved pilot file must not silently display High-only geometry in
+   * an unadmitted process. Q08 dormant IO markers remain unchanged. */
+  if (q09_fixture_name(*mmd) && bke::multires_layers::correction_stage_present(*mmd) &&
+      !q09_corrected_fixture(*mmd)) {
+    BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture requires its isolated pilot");
+    return result;
+  }
   Mesh *cage_copy = nullptr;
   bool use_base_deltas = false;
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
@@ -1472,7 +1484,7 @@ static void deform_matrices(ModifierData *md,
 
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(md);
 
-  if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd)) {
+  if (q09_fixture_name(*mmd) && bke::multires_layers::correction_stage_present(*mmd)) {
     BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture does not admit deform matrices");
     return;
   }
