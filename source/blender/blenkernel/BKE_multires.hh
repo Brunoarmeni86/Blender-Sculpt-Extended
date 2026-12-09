@@ -15,6 +15,7 @@
 namespace blender {
 
 struct Depsgraph;
+struct Main;
 struct Key;
 struct KeyBlock;
 namespace bke::shape_key_value_transaction {
@@ -73,6 +74,8 @@ bool multires_mask_sync_from_base_preflight(const Mesh &mesh, int level);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
+/** Disposable RC2 clean corrected CCG rebuild diagnostic, never a writer. */
+bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain);
 /** Original Sculpt owner only. Hold the native diagnostic mutation boundary
  * through old-composition flush, local preparation and global fallback.
  * The caller resolves the complete Main owner set and owns the session lifetime. */

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export, validate_carry_import_evidence
+from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export, validate_carry_import_evidence, validate_clean_rebuild_evidence
 import struct
 
 
@@ -16,6 +16,11 @@ VIEW = ("[RC2_Q09_CCG] result=MATCH samples=93636 mismatch=0 axis_changed=1 "
 
 
 PUBLISHED = "[RC2_Q09_VIEW] samples=93636 level=4 session_bound=1 scalar=1"
+CLEAN_REBUILD = ("[STABLE01_RC2_CLEAN_REBUILD] result=MATCH uid=7 samples=93636 "
+                 "old_after_pbvh=1 old_after_rebuild=0 generation_changed=1 "
+                 "registry_complete=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 "
+                 "master_diff=0 mask_grids=0 visibility_grids=0 color_grids=0 "
+                 "faceset_grids=0 master_stores=0 authority=0")
 
 
 def records(phase):
@@ -47,7 +52,7 @@ class PilotGate(unittest.TestCase):
                     lines = [MASTER, VIEW, PUBLISHED] + records("READ") + records("WRITE")
                     (dest/"q09_published.blend").write_bytes(b"published")
                 else:
-                    lines = [VIEW, PUBLISHED] + records("READ")
+                    lines = [VIEW, PUBLISHED, CLEAN_REBUILD] + records("READ")
                 stdout.write(("\n".join(mutate(phase, lines))+"\n").encode())
                 return type("Exit", (), {"returncode": 0})()
 
@@ -94,6 +99,28 @@ class PilotGate(unittest.TestCase):
 
     def test_no_actual_view(self):
         self.assertFalse(self.run_case(lambda p, s: [v for v in s if v != VIEW]))
+
+    def test_missing_clean_rebuild(self):
+        self.assertFalse(self.run_case(lambda p, s: [v for v in s if v != CLEAN_REBUILD]))
+
+    def test_clean_rebuild_contract(self):
+        row=validate_clean_rebuild_evidence([CLEAN_REBUILD],7,93636)
+        self.assertFalse(row["authority"])
+        self.assertTrue(row["old_after_pbvh"])
+        self.assertFalse(row["old_after_rebuild"])
+        # A retained old evaluator is a useful diagnostic, not authority.
+        retained=CLEAN_REBUILD.replace("old_after_rebuild=0","old_after_rebuild=1")
+        self.assertTrue(validate_clean_rebuild_evidence([retained],7,93636)["old_after_rebuild"])
+        for bad in ([CLEAN_REBUILD,CLEAN_REBUILD],
+                    [CLEAN_REBUILD.replace("uid=7","uid=8")],
+                    [CLEAN_REBUILD.replace("generation_changed=1","generation_changed=0")],
+                    [CLEAN_REBUILD.replace("old_after_pbvh=1 old_after_rebuild=0",
+                                           "old_after_pbvh=0 old_after_rebuild=1")],
+                    [CLEAN_REBUILD.replace("normals_diff=0","normals_diff=1")],
+                    [CLEAN_REBUILD.replace("authority=0","authority=1")],
+                    [CLEAN_REBUILD,"[STABLE01_RC2_CLEAN_REBUILD_FAILURE] reason=exception authority=0"]):
+            with self.assertRaises(ValueError):
+                validate_clean_rebuild_evidence(bad,7,93636)
 
 
 class PendingGate(unittest.TestCase):

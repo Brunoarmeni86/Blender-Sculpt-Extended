@@ -16723,6 +16723,145 @@ bke::shape_key_value_transaction::Outcome multires_try_set_shape_key_value(
   return outcome;
 }
 
+/* D4D5C0/E/F/G: exercise the REAL clean SculptSession/CCG/PBVH
+ * retirement and depsgraph rebuild in a disposable process. The previous
+ * evaluator is identified only by its non-reused census generation, never
+ * by a pointer retained across graph evaluation. This tests view lifecycle
+ * and exact preservation of the visited channels; not live publication. */
+bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain)
+{
+  const auto enabled=[](const char *key) {
+    const char *v=std::getenv(key);
+    return v && std::strcmp(v,"1")==0;
+  };
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  const auto fail=[](const char *reason) {
+    std::printf("[STABLE01_RC2_CLEAN_REBUILD_FAILURE] reason=%s authority=0\n",reason);
+    std::fflush(stdout);
+    return false;
+  };
+  if (!G.background || !BLI_thread_is_main() || !phase ||
+      (std::strcmp(phase,"q09_reopen")!=0 && std::strcmp(phase,"q09_import_reopen")!=0) ||
+      !enabled("BSE_RC2_CORRECTED_EVAL") || !enabled("BSE_RC2_CLEAN_REBUILD") ||
+      !enabled("BLENDER_MULTIRES_READER_CENSUS_RC2") ||
+      object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT ||
+      std::strcmp(object.id.name+2,"RC2_RESIDUAL_IO_SOURCE")!=0 ||
+      DEG_is_evaluated_id(&object.id) || object.id.lib || object.id.override_library ||
+      !object.data || !object.modifiers.is_single() ||
+      multires_publication_recovery_required(object))
+    return fail("scope");
+  Mesh *mesh=id_cast<Mesh *>(object.data);
+  if (!mesh || DEG_is_evaluated_id(&mesh->id) || ID_REAL_USERS(&mesh->id)!=1 ||
+      mesh->id.lib || mesh->id.override_library || mesh->key ||
+      CustomData_external_test(&mesh->corner_data,CD_MDISPS))
+    return fail("owner");
+  const auto modifier=[&]() -> MultiresModifierData * {
+    if (!object.modifiers.is_single()) return nullptr;
+    ModifierData &md=*object.modifiers.first;
+    return md.type==eModifierType_Multires ?
+        reinterpret_cast<MultiresModifierData *>(&md) : nullptr;
+  };
+  const auto clean_view=[&](MultiresModifierData *mmd) -> SubdivCCG * {
+    SculptSession *ss=object.runtime->sculpt_session;
+    auto *pbvh=bke::object::pbvh_get(object);
+    if (!mmd || !ss || !pbvh || pbvh->type()!=bke::pbvh::Type::Grids ||
+        ss->multires_modifier!=mmd || ss->cache || ss->filter_cache || ss->expand_cache ||
+        !ss->multires_ccg_view_valid() || !ss->subdiv_ccg) return nullptr;
+    auto *ccg=ss->subdiv_ccg;
+    if (!ccg->subdiv || ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
+        ccg->level!=mmd->totlvl || ccg->level!=mmd->sculptlvl ||
+        ccg->positions.is_empty() || ccg->positions.size()>131072 ||
+        ccg->normals.size()!=ccg->positions.size()) return nullptr;
+    return ccg;
+  };
+  try {
+    MultiresModifierData *mmd=modifier();
+    SculptSession *ss=object.runtime->sculpt_session;
+    /* Ensure the same real editor preparation as the pending probe, but
+     * only while the original CCG is clean. Never seed dirty coordinates. */
+    if (!mmd || !ss || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+        ss->subdiv_ccg->dirty.coords || ss->subdiv_ccg->dirty.masks ||
+        ss->subdiv_ccg->dirty.hidden || ss->cache || ss->filter_cache || ss->expand_cache ||
+        std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
+        !bke::multires_layers::correction_stage_present(*mmd))
+      return fail("initial_view");
+    if (!bke::object::pbvh_get(object))
+      BKE_sculpt_update_object_for_edit(&depsgraph,&object,false);
+    mmd=modifier();
+    if (object.data!=mesh) return fail("mesh_replaced");
+    SubdivCCG *ccg=clean_view(mmd);
+    const auto *layer=mmd ? bke::multires_layers::active(*mmd) : nullptr;
+    if (!ccg || !layer) return fail("clean_view");
+    bke::subdiv::MultiresReaderObservation before;
+    if (!bke::subdiv::displacement_observe_multires_readers_rc2(
+            *ccg->subdiv,*mesh,*mmd,*layer,before,true) ||
+        !before.registered || !before.generation) return fail("reader_before");
+    const auto owner_uid=mmd->modifier.persistent_uid;
+    const auto layer_uid=layer->sculpt_uid;
+    const auto samples=ccg->positions.size();
+    std::vector<unsigned char> bytes;
+    if (!multires_rc2_carry_geometry_witness(*mesh,*mmd,*ccg,bytes,false))
+      return fail("before_bytes");
+    const auto inventory=bke::multires_layers::inspect_storage(*mmd,*mesh,true);
+    if (inventory.rejected || inventory.binding!=bke::multires_owner::Binding::Matched)
+      return fail("before_inventory");
+    std::vector<float3> normals(ccg->normals.begin(),ccg->normals.end());
+    bool old_after_pbvh=false,complete_after_pbvh=false;
+    if (!multires_force_sculpt_rebuild(&object) ||
+        !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
+        !bke::subdiv::displacement_reader_generation_rc2(
+            before.generation,old_after_pbvh,complete_after_pbvh))
+      return fail("pbvh_retirement");
+    /* No further use of ccg, layer, ss or mmd borrowed above. */
+    DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
+    BKE_scene_graph_evaluated_ensure(&depsgraph,&bmain);
+    BKE_sculpt_update_object_for_edit(&depsgraph,&object,false);
+    if (object.data!=mesh) return fail("original_replaced");
+    mmd=modifier();
+    ccg=clean_view(mmd);
+    layer=mmd ? bke::multires_layers::active(*mmd) : nullptr;
+    if (!ccg || !layer || mmd->modifier.persistent_uid!=owner_uid ||
+        layer->sculpt_uid!=layer_uid || ccg->positions.size()!=samples)
+      return fail("new_view");
+    bke::subdiv::MultiresReaderObservation after;
+    bool old_after_rebuild=false,complete_after_rebuild=false;
+    if (!bke::subdiv::displacement_observe_multires_readers_rc2(
+            *ccg->subdiv,*mesh,*mmd,*layer,after,true) ||
+        !after.registered || !after.generation || after.generation==before.generation ||
+        !bke::subdiv::displacement_reader_generation_rc2(
+            before.generation,old_after_rebuild,complete_after_rebuild) ||
+        (!old_after_pbvh && old_after_rebuild))
+      return fail("new_reader");
+    if (!multires_rc2_carry_geometry_witness(*mesh,*mmd,*ccg,bytes,true))
+      return fail("master_or_view_bytes");
+    uint64_t normal_diff=0;
+    for (int64_t j=0;j<samples;++j)
+      normal_diff+=!bke::multires_reconstruction_audit::finite_exact(normals[j],ccg->normals[j]);
+    if (normal_diff) return fail("normals");
+    const auto next_inventory=bke::multires_layers::inspect_storage(*mmd,*mesh,true);
+    if (next_inventory.rejected || next_inventory.binding!=inventory.binding ||
+        next_inventory.bytes!=inventory.bytes ||
+        next_inventory.descriptors!=inventory.descriptors ||
+        next_inventory.materialized!=inventory.materialized)
+      return fail("channel_inventory");
+    using bke::multires_changes::Channel;
+    std::printf("[STABLE01_RC2_CLEAN_REBUILD] result=MATCH uid=%d samples=%lld "
+                "old_after_pbvh=%d old_after_rebuild=%d generation_changed=1 "
+                "registry_complete=%d pbvh_rebuilt=1 positions_diff=0 normals_diff=0 "
+                "master_diff=0 mask_grids=%llu visibility_grids=%llu color_grids=%llu "
+                "faceset_grids=%llu master_stores=0 authority=0\n",
+                layer_uid,static_cast<long long>(samples),int(old_after_pbvh),int(old_after_rebuild),
+                int(before.complete && after.complete && complete_after_pbvh && complete_after_rebuild),
+                static_cast<unsigned long long>(inventory.materialized[size_t(Channel::Masks)]),
+                static_cast<unsigned long long>(inventory.materialized[size_t(Channel::Visibility)]),
+                static_cast<unsigned long long>(inventory.materialized[size_t(Channel::Colors)]),
+                static_cast<unsigned long long>(inventory.materialized[size_t(Channel::FaceSets)]));
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return fail("exception"); }
+}
+
 bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, const int level)
 {
   if (!BLI_thread_is_main() || DEG_is_evaluated_id(&object.id) || level < 0 ||

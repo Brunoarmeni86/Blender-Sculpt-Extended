@@ -437,6 +437,9 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
                                                 const MultiresSculptLayer &layer,
                                                 MultiresReaderObservation &result,
                                                 bool whole_stack = false);
+/** Observe a generation by its opaque ID even after the owning CCG has
+ * been retired. No dereference, no read lease, no publication authority. */
+bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, bool &complete);
 
 /* RC2 D4D4: retarget an already initialized PRIVATE corrected evaluator
  * from a still-alive temporary descriptor stack to an equivalent stack.

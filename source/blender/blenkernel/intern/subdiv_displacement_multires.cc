@@ -1355,6 +1355,23 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
   }
 }
 
+bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, bool &complete)
+{
+  registered=false;
+  complete=false;
+  if (!generation || !multires_journal::rc2_reader_census_enabled()) return false;
+  try {
+    const auto receipt=rc2_reader_census().inspect(generation,{});
+    registered=receipt.self;
+    complete=receipt.complete;
+    return receipt.valid;
+  }
+  catch (...) {
+    rc2_reader_census().mark_incomplete();
+    return false;
+  }
+}
+
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)
 {
   const Displacement *displacement = subdiv.displacement_evaluator;

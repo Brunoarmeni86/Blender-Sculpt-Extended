@@ -1832,6 +1832,42 @@ static void SCULPT_OT_multires_rc2_pending_probe(wmOperatorType *ot)
               "0 Axis, 1 Low, 2 protected, 3 seam, 4 two seams, 5 protected seam alias, 6 positive two-owner Low, 7 negative two-owner Low",0,7);
 }
 
+/* Disposable clean view lifecycle test. Unlike the pending probe this
+ * performs a real native graph rebuild, without mutating any master. */
+static bool q09_clean_rebuild_poll(bContext *C)
+{
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  const char *enable=std::getenv("BSE_RC2_CLEAN_REBUILD");
+  Object *ob=CTX_data_active_object(C);
+  return G.background && phase && enable && std::strcmp(enable,"1")==0 &&
+         (std::strcmp(phase,"q09_reopen")==0 || std::strcmp(phase,"q09_import_reopen")==0) &&
+         ob && ob->type==OB_MESH && ob->mode==OB_MODE_SCULPT &&
+         std::strcmp(ob->id.name+2,"RC2_RESIDUAL_IO_SOURCE")==0;
+}
+
+static wmOperatorStatus q09_clean_rebuild_exec(bContext *C, wmOperator *op)
+{
+  if (!q09_clean_rebuild_poll(C)) return OPERATOR_CANCELLED;
+  Depsgraph *depsgraph=CTX_data_ensure_evaluated_depsgraph(C);
+  Main *bmain=CTX_data_main(C);
+  Object *ob=CTX_data_active_object(C);
+  if (!depsgraph || !bmain || !ob || !multires_rc2_clean_rebuild_probe(*ob,*depsgraph,*bmain)) {
+    BKE_report(op->reports,RPT_ERROR,"RC2 clean rebuild diagnostic refused");
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
+}
+
+static void SCULPT_OT_multires_rc2_clean_rebuild_probe(wmOperatorType *ot)
+{
+  ot->name="RC2 Clean Rebuild Probe";
+  ot->idname="SCULPT_OT_multires_rc2_clean_rebuild_probe";
+  ot->description="Disposable corrected clean CCG and PBVH rebuild; no save or live writer";
+  ot->poll=q09_clean_rebuild_poll;
+  ot->exec=q09_clean_rebuild_exec;
+  ot->flag=0;
+}
+
 /* Named color selection is a storage transaction, not a geometry rebuild. */
 static bool sculpt_multires_polypaint_attribute_poll(bContext *C)
 {
@@ -5550,6 +5586,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_undo_refusal_probe_audit04);
   WM_operatortype_append(SCULPT_OT_multires_dependency_probe_t1532);
   WM_operatortype_append(SCULPT_OT_multires_rc2_pending_probe);
+  WM_operatortype_append(SCULPT_OT_multires_rc2_clean_rebuild_probe);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);

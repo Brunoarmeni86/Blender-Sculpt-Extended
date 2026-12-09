@@ -212,6 +212,16 @@ def q09_evaluate(seed):
         save("q09_published.blend")
 
 
+def clean_rebuild():
+    if os.environ.get("BSE_RC2_CLEAN_REBUILD") != "1":
+        return
+    op = bpy.ops.sculpt.multires_rc2_clean_rebuild_probe
+    check(op.poll(), "clean rebuild poll")
+    checkpoint("CALL corrected clean rebuild")
+    finish(op(), "corrected clean rebuild")
+    check(active().mode == "SCULPT", "rebuilt Sculpt context")
+
+
 try:
     check(bpy.app.background, "background disposable probe")
     check(ROOT.is_dir(), "probe output root")
@@ -229,6 +239,7 @@ try:
         q09_evaluate(True)
     elif PHASE == "q09_reopen":
         q09_evaluate(False)
+        clean_rebuild()
     elif PHASE in ("q09_import", "q09_import_reopen", "q09_import_rollback"):
         obj = bpy.data.objects[SOURCE]
         set_active(obj)
@@ -245,6 +256,8 @@ try:
         check(marker(active()).residual_stage_count == expected_count, "carry master retained")
         if PHASE == "q09_import":
             save("carry_published.blend")
+        elif PHASE == "q09_import_reopen":
+            clean_rebuild()
     elif PHASE == "q09_pending":
         q09_evaluate(False)
         case = int(os.environ["BSE_RC2_PENDING_CASE"])

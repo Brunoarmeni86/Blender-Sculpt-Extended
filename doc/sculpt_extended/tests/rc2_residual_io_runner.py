@@ -60,6 +60,28 @@ def validate_axis_phase(phase, uid, row, expected=None):
     return expected
 
 
+def validate_clean_rebuild_evidence(lines, uid, samples):
+    """Clean native lifetime evidence only; never infer authority from retirement."""
+    marker = re.compile(
+        r"^\[STABLE01_RC2_CLEAN_REBUILD\] result=MATCH uid=(\d+) samples=(\d+) "
+        r"old_after_pbvh=([01]) old_after_rebuild=([01]) generation_changed=1 "
+        r"registry_complete=([01]) pbvh_rebuilt=1 positions_diff=0 normals_diff=0 "
+        r"master_diff=0 mask_grids=(\d+) visibility_grids=(\d+) color_grids=(\d+) "
+        r"faceset_grids=(\d+) master_stores=0 authority=0$")
+    rows = [marker.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_CLEAN_REBUILD]")]
+    if any(s.startswith("[STABLE01_RC2_CLEAN_REBUILD_FAILURE]") for s in lines):
+        raise ValueError("Native clean rebuild refusal")
+    if len(rows) != 1 or not rows[0]:
+        raise ValueError("Missing or repeated clean rebuild evidence")
+    actual_uid,n,after_pbvh,after_rebuild,complete,mask,visibility,color,face=map(int,rows[0].groups())
+    if actual_uid!=uid or n!=samples or not 0<n<=131072 or after_rebuild>after_pbvh:
+        raise ValueError("Clean rebuild identity or generation inconsistency")
+    return dict(result="MATCH",old_after_pbvh=bool(after_pbvh),old_after_rebuild=bool(after_rebuild),
+                observed_complete=bool(complete),samples=n,authority=False,
+                materialized=dict(mask=mask,visibility=visibility,color=color,face_sets=face),
+                scope="CLEAN_REBUILD")
+
+
 def run_q09_pilot(exe, script, prepared, root, clean):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "phases": {}}
@@ -88,6 +110,8 @@ def run_q09_pilot(exe, script, prepared, root, clean):
             env = dict(clean, BSE_RC2_IO_ROOT=str(root), BSE_RC2_IO_PHASE=phase,
                        BSE_RC2_RESIDUAL_IO="TRACE", BSE_RC2_CORRECTED_EVAL="1",
                        BLENDER_MULTIRES_CCG_FULL_BATCH="1")
+            if phase == "q09_reopen":
+                env.update(BSE_RC2_CLEAN_REBUILD="1", BLENDER_MULTIRES_READER_CENSUS_RC2="1")
             original_sha = digest(input_path)
             stdout, stderr = root/(phase+".stdout.log"), root/(phase+".stderr.log")
             row = report["phases"][phase] = {}
@@ -154,6 +178,8 @@ def run_q09_pilot(exe, script, prepared, root, clean):
                 raise RuntimeError("Q09 published view layout mismatch")
             if int(expected[0]) <= 0 or any(m.groups() != expected for m in views):
                 raise RuntimeError("Q09 real CCG reconstruction hash changed")
+            if phase == "q09_reopen":
+                row["clean_rebuild"] = validate_clean_rebuild_evidence(lines, uid, int(expected[0]))
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)
@@ -567,6 +593,8 @@ def run_q09_carry_import(exe, script, fixture, pending_root, root, clean, pilot)
                          BSE_RC2_CARRY_IMPORT=str(packet.resolve()),BSE_RC2_RESIDUAL_IO="TRACE",
                          BSE_RC2_CORRECTED_EVAL="1",BLENDER_MULTIRES_CCG_FULL_BATCH="1",
                          BSE_RC2_CARRY_UID=str(receipt["layer_uid"]),BSE_RC2_CARRY_LOW_COUNT=str(counts["low"]))
+                if phase=="q09_import_reopen":
+                    env.update(BSE_RC2_CLEAN_REBUILD="1", BLENDER_MULTIRES_READER_CENSUS_RC2="1")
                 stdout,stderr=folder/(phase+".stdout.log"),folder/(phase+".stderr.log")
                 row=rows[phase]={"input_sha256":input_sha,"packet_sha256":receipt["sha256"]}
                 with stdout.open("wb") as out,stderr.open("wb") as err:
@@ -580,8 +608,11 @@ def run_q09_carry_import(exe, script, fixture, pending_root, root, clean, pilot)
                 if (row["exit"] or row.get("native",{}).get("result")!="PASS" or
                         row["native"].get("uid")!=receipt["layer_uid"]):
                     raise RuntimeError("Native carry import phase failed: "+phase)
-                row["evidence"]=validate_carry_import_evidence(
-                    stdout.read_text(encoding="utf-8",errors="replace").splitlines(),phase,receipt,baseline)
+                lines=stdout.read_text(encoding="utf-8",errors="replace").splitlines()
+                row["evidence"]=validate_carry_import_evidence(lines,phase,receipt,baseline)
+                if phase=="q09_import_reopen":
+                    row["clean_rebuild"]=validate_clean_rebuild_evidence(
+                        lines,receipt["layer_uid"],receipt["samples"])
                 if digest(input_path)!=input_sha or digest(packet)!=receipt["sha256"] or digest(fixture)!=source_sha:
                     raise RuntimeError("Carry input changed during phase")
                 if phase=="q09_import":
@@ -709,6 +740,10 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
             root/"q09_carry_import",clean,pilot) else "FAIL"
         if report["q09_carry_import"] != "PASS":
             raise RuntimeError("Q09 isolated carry persistence qualification failed")
+        report["q09_clean_rebuild"] = "MATCH"  # baseline + four imported reopens required by sub-runners
+        report["q09_live_writer"] = "NOT_EXERCISED"
+        report["q09_live_rollback"] = "NOT_EXERCISED"
+        report["q09_sculpt_undo"] = "NOT_EXERCISED"
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)
