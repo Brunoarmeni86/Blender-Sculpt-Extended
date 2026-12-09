@@ -251,6 +251,15 @@ def validate_pending_evidence(lines, stderr, case, uid):
     elif len(exchanges) != 1 or not exchanges[0] or int(exchanges[0][1]) != owned_pages:
         raise ValueError("Missing or invalid private exchange evidence")
     owned["private_exchange"] = "NOT_ADMITTED" if protected_case else "MATCH"
+    rollback_line = ("[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 "
+                     "payload_states=3 retired_refusals=3 master_stores=0 authority=0")
+    rollbacks = [line for line in inside if line.startswith("[STABLE01_RC2_PRIVATE_ROLLBACK]")]
+    if protected_case:
+        if rollbacks:
+            raise ValueError("Protected input entered private rollback")
+    elif rollbacks != [rollback_line]:
+        raise ValueError("Missing or invalid private rollback evidence")
+    owned["private_rollback"] = "NOT_ADMITTED" if protected_case else "MATCH"
     boundary_re = re.compile(r"^\[STABLE01_RC2_CARRY_BOUNDARY\] result=MATCH exhausted=0 detached=([01]) master_stores=0 authority=0$")
     boundaries = [boundary_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BOUNDARY]")]
     if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
