@@ -248,6 +248,12 @@ def validate_pending_evidence(lines, stderr, case, uid):
     if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
         raise ValueError("Missing or stale original session boundary")
     boundary = dict(result="MATCH", detached=bool(int(boundaries[0][1])))
+    bytes_re = re.compile(r"^\[STABLE01_RC2_CARRY_BYTES\] result=MATCH bytes=(\d+) stale_refused=1 master_stores=0 authority=0$")
+    byte_rows = [bytes_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BYTES]")]
+    if len(byte_rows) != 1 or not byte_rows[0] or not 0 < int(byte_rows[0][1]) <= 32*1024*1024:
+        raise ValueError("Missing or invalid exact geometry witness")
+    boundary["geometry_bytes"] = int(byte_rows[0][1])
+    boundary["stale_witness_refused"] = True
     multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")
     multi_carry_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_CARRY\] result=(EXACT_PRIVATE|EXACT_PRIVATE_LOW) other_unchanged=1 master_stores=0 authority=0$")
     oracles = [multi_oracle_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")]
