@@ -112,6 +112,7 @@ class PendingGate(unittest.TestCase):
                f"[STABLE01_RC2_MULTILAYER_CARRY] result={state} other_unchanged=1 master_stores=0 authority=0"] if case in (6,7) else []),
             (f"[STABLE01_RC2_OWNED_CARRY] result=MATCH proposal=1 pages={changed} axis=1 low=1 master_stores=0 authority=0"
              if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
+            "[STABLE01_RC2_CARRY_BYTES] result=MATCH bytes=123456 stale_refused=1 master_stores=0 authority=0",
             f"[STABLE01_RC2_CARRY_BOUNDARY] result=MATCH exhausted=0 detached={int(case in (6,7))} master_stores=0 authority=0",
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
@@ -188,6 +189,17 @@ class PendingGate(unittest.TestCase):
                     [s.replace("result=MATCH exhausted=0", "result=REFUSED exhausted=0") for s in self.rows()],
                     [s.replace("exhausted=0", "exhausted=1") for s in self.rows()],
                     [s.replace("detached=0", "detached=1") for s in self.rows()]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad, self.guard, 0, 7)
+
+    def test_exact_geometry_witness(self):
+        for case in range(8):
+            row = validate_pending_evidence(self.rows(case), self.guard, case, 7)
+            self.assertTrue(row["carry_boundary"]["stale_witness_refused"])
+        for bad in ([s for s in self.rows() if not s.startswith("[STABLE01_RC2_CARRY_BYTES]")],
+                    [s.replace("stale_refused=1", "stale_refused=0") for s in self.rows()],
+                    [s.replace("bytes=123456", "bytes=0") for s in self.rows()],
+                    [s.replace("bytes=123456", "bytes=33554433") for s in self.rows()]):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(bad, self.guard, 0, 7)
 
