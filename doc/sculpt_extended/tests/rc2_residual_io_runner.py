@@ -920,9 +920,9 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -953,6 +953,8 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 env["BSE_RC2_LEAN_READER"]="1"
             if regional_interim:
                 env["BSE_RC2_REGIONAL_INTERIM_WITNESS"]="1"
+            if corrected_batch:
+                env["BSE_RC2_CORRECTED_BATCH_SHADOW"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -971,6 +973,17 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
             row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
+            if corrected_batch:
+                pattern=re.compile(r"^\[STABLE01_RC2_CORRECTED_BATCH\] result=(SHADOW|REFUSED) points=(\d+) checked=(\d+) mismatched=(\d+) invalid=(\d+) candidate_worker_ms=(\d+\.\d+) scalar_worker_ms=(\d+\.\d+) authority=0$")
+                rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_CORRECTED_BATCH]")]
+                if not rows or not all(rows):
+                    raise ValueError("Missing or malformed corrected batch shadow")
+                row["corrected_batch"]=[dict(route=v[1],points=int(v[2]),checked=int(v[3]),
+                    mismatched=int(v[4]),invalid=int(v[5]),candidate_worker_ms=float(v[6]),
+                    scalar_worker_ms=float(v[7])) for v in rows]
+                if not all(v[1]=="SHADOW" and 0<int(v[2])==int(v[3])<=131072 and
+                           int(v[4])==int(v[5])==0 for v in rows):
+                    raise ValueError("Corrected batch shadow refused or divergent (scalar retained)")
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -1165,7 +1178,11 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
             cost["error"]=str(exc)
     if cost["result"]!="PASS": cost["result"]="FAIL"
     (root/"regional_witness_review.json").write_text(json.dumps(cost,indent=2)+"\n",encoding="utf-8")
-    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS" and cost["result"]=="PASS"
+    # Separate lane after D/E; never alter paired timings or the independent reopen.
+    batch_root=root.with_name(root.name+"_corrected_batch_shadow")
+    batch_ok=run_q09_live_publish_lane(exe,script,fixture,pending_root,batch_root,
+                                      clean,pilot,channel_bytes,True,True,True,True,True)
+    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS" and cost["result"]=="PASS" and batch_ok
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):

@@ -879,6 +879,11 @@ static void shape_key_batch_record_trial(ShapeKeyBatchTuneState &state,
   }
 }
 
+struct RC2CorrectedBatchShadow {
+  std::atomic<int64_t> checked{0}, mismatched{0}, invalid{0};
+  std::atomic<int64_t> candidate_ns{0}, scalar_ns{0};
+};
+
 /* Evaluate one prepared batch. Both whole-face and tiled paths use the
  * same displacement, derivative repair and Mask semantics. */
 static void subdiv_ccg_eval_prepared_batch(
@@ -892,8 +897,10 @@ static void subdiv_ccg_eval_prepared_batch(
     const bool update_masks,
     const int first_element = -1,
     LimitBuildS08 *limit_build = nullptr,
-    std::atomic<int64_t> *derivative_repairs = nullptr)
+    std::atomic<int64_t> *derivative_repairs = nullptr,
+    RC2CorrectedBatchShadow *corrected_shadow = nullptr)
 {
+  const double candidate_start = corrected_shadow ? BLI_time_now_seconds() : 0.0;
   const double profile_osd_start = profile ? BLI_time_now_seconds() : 0.0;
   const auto element_at = [&](const int i) {
     return first_element >= 0 ? first_element + i : scratch.elements[i];
@@ -1029,7 +1036,53 @@ static void subdiv_ccg_eval_prepared_batch(
                       scratch.dPdv[i],
                       displacement);
     const int element = first_element >= 0 ? first_element + i : scratch.elements[i];
-    subdiv_ccg.positions[element] = scratch.positions[i] + displacement;
+    if (corrected_shadow) {
+      /* Same high rounding and Low accumulation order as eval_final_point.
+       * Axis stays inside the native displacement reader. No Low cache,
+       * reassociation, or displacement-only approximation. */
+      const float3 limit = scratch.positions[i];
+      float3 corrected = limit + displacement;
+      std::array<double, 3> residual{};
+      if (!eval_bound_multires_residual_rc2(&subdiv, coord.ptex_face, coord.u, coord.v, residual)) {
+        corrected_shadow->invalid.fetch_add(1, std::memory_order_relaxed);
+        corrected = float3(std::numeric_limits<float>::quiet_NaN());
+      }
+      else {
+        for (int axis = 0; axis < 3; ++axis) {
+          if (residual[axis] != 0.0) {
+            corrected[axis] = float((double(limit[axis]) + double(displacement[axis])) +
+                                    residual[axis]);
+          }
+        }
+      }
+      scratch.positions[i] = corrected;
+    }
+    else {
+      subdiv_ccg.positions[element] = scratch.positions[i] + displacement;
+    }
+  }
+  if (corrected_shadow) {
+    subdiv_ccg_profile_add_ns(corrected_shadow->candidate_ns,
+                              BLI_time_now_seconds() - candidate_start);
+    const double scalar_start = BLI_time_now_seconds();
+    int64_t mismatched = 0;
+    for (const int i : IndexRange(points_num)) {
+      const auto &coord = scratch.patch_coords[i];
+      const float3 scalar = eval_final_point(&subdiv, coord.ptex_face, coord.u, coord.v);
+      const float3 &candidate = scratch.positions[i];
+      bool same = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        same &= std::isfinite(scalar[axis]) && std::isfinite(candidate[axis]) &&
+                std::memcmp(&scalar[axis], &candidate[axis], sizeof(float)) == 0;
+      }
+      mismatched += !same;
+      /* The scalar result is always authoritative during this rehearsal. */
+      subdiv_ccg.positions[element_at(i)] = scalar;
+    }
+    corrected_shadow->checked.fetch_add(points_num, std::memory_order_relaxed);
+    corrected_shadow->mismatched.fetch_add(mismatched, std::memory_order_relaxed);
+    subdiv_ccg_profile_add_ns(corrected_shadow->scalar_ns,
+                              BLI_time_now_seconds() - scalar_start);
   }
   if (derivative_repairs && repairs) {
     derivative_repairs->fetch_add(repairs, std::memory_order_relaxed);
@@ -1153,7 +1206,8 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
                                            LimitBuildS08 *limit_build,
                                            const IndexMask *region = nullptr,
                                            const bool preserve_native_derivatives = true,
-                                           std::atomic<int64_t> *derivative_repairs = nullptr)
+                                           std::atomic<int64_t> *derivative_repairs = nullptr,
+                                           RC2CorrectedBatchShadow *corrected_shadow = nullptr)
 {
   const auto reject = [&](const char *reason) {
     std::printf("[SUBDIV_S04_TILED_BATCH] mode=FALLBACK reason=%s scope=%s\n",
@@ -1312,7 +1366,7 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
         }
         subdiv_ccg_eval_prepared_batch(subdiv, ccg, mask_evaluator, local, count,
                                        profile, preserve_native_derivatives, update_masks,
-                                       int(start), limit_build, derivative_repairs);
+                                       int(start), limit_build, derivative_repairs, corrected_shadow);
       }
     }
   });
@@ -1339,7 +1393,38 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           const bool update_masks,
                                           LimitBuildS08 *limit_build)
 {
-  /* The batch high-only sum bypasses eval_final_point's Low term.
+  /* F1a/b: only a bounded disposable corrected RC2 reader may exercise
+   * the shadow. The scalar guard remains authoritative. Never attach the
+   * S08 limit cache or allow a production corrected batch here. */
+  const char *corrected_env = std::getenv("BSE_RC2_CORRECTED_BATCH_SHADOW");
+  const char *live_env = std::getenv("BSE_RC2_LIVE_PUBLISH");
+  const char *fixture_env = std::getenv("BSE_RC2_CORRECTED_EVAL");
+  if (corrected_env && std::strcmp(corrected_env, "1") == 0 &&
+      live_env && std::strcmp(live_env, "1") == 0 &&
+      fixture_env && std::strcmp(fixture_env, "1") == 0 &&
+      subdiv.rc2_force_scalar && !subdiv.rc2_bound_residuals.is_empty() &&
+      subdiv.rc2_bound_residual_area > 0 && subdiv.rc2_tangent_low_shadow.is_empty() &&
+      subdiv.rc2_raw_position_shadow.is_empty() && !limit_build &&
+      subdiv_ccg.positions.size() > 0 && subdiv_ccg.positions.size() <= 131072 &&
+      subdiv.displacement_evaluator && subdiv.evaluator && subdiv.evaluator->eval_output &&
+      subdiv.evaluator->type == OPENSUBDIV_EVALUATOR_CPU && subdiv.topology_refiner) {
+    RC2CorrectedBatchShadow shadow;
+    const bool evaluated = subdiv_ccg_eval_tiled_batch_s04(
+        subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator, update_masks, nullptr,
+        nullptr, true, nullptr, &shadow);
+    std::printf("[STABLE01_RC2_CORRECTED_BATCH] result=%s points=%lld checked=%lld "
+                "mismatched=%lld invalid=%lld candidate_worker_ms=%.6f scalar_worker_ms=%.6f authority=0\n",
+                evaluated ? "SHADOW" : "REFUSED",
+                static_cast<long long>(subdiv_ccg.positions.size()),
+                static_cast<long long>(shadow.checked.load()),
+                static_cast<long long>(shadow.mismatched.load()),
+                static_cast<long long>(shadow.invalid.load()),
+                double(shadow.candidate_ns.load()) / 1e6,
+                double(shadow.scalar_ns.load()) / 1e6);
+    std::fflush(stdout);
+    if (evaluated) return true;
+  }
+  /* The ordinary batch high-only sum bypasses eval_final_point's Low term.
    * Keep the certified scalar route for all explicit correction bindings. */
   if (subdiv.rc2_force_scalar || !subdiv.rc2_bound_residuals.is_empty() ||
       !subdiv.rc2_tangent_low_shadow.is_empty() || !subdiv.rc2_raw_position_shadow.is_empty())
