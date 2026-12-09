@@ -2,6 +2,7 @@
 #include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
 #include "BKE_multires_carry_transfer_stable01.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include <cstdlib>
 #include <iostream>
 using namespace blender::bke::multires_layer_residual;
@@ -65,9 +66,42 @@ static void transfer_contract()
         decoded.after.axis.empty() && decoded.after.low.empty(),"D4 explicit removal preserved");
 }
 
+static void reader_census_contract()
+{
+  using blender::bke::multires_journal::ReaderCensus;
+  ReaderCensus census;
+  const auto original=census.add({{11,22,33,33,0},true});
+  const auto alias=census.add({{77,22},true});
+  const auto unrelated=census.add({{99},true});
+  auto r=census.inspect(original,{{22,11},true});
+  check(original && alias && unrelated && original!=alias && r.valid && r.complete &&
+        r.self && r.self_matches && r.readers==3 &&
+        r.matches==std::vector<uint64_t>{original,alias},
+        "D4 live reader address alias census");
+  check(census.update(alias,{{77,88},true}),"D4 update descriptor dependencies");
+  r=census.inspect(original,{{22},true});
+  check(r.complete && r.matches==std::vector<uint64_t>{original},"D4 retired alias after rebind");
+  census.remove(original);
+  r=census.inspect(original,{{22},true});
+  check(!r.self && !r.self_matches && r.matches.empty(),"D4 retired generation absent");
+  const auto reused=census.add({{22},true});
+  r=census.inspect(original,{{22},true});
+  check(reused!=original && !r.self && r.matches==std::vector<uint64_t>{reused},
+        "D4 reused address never reuses generation");
+  check(census.update(alias,{{77},false}),"D4 incomplete reader recorded");
+  check(!census.inspect(reused,{{22},true}).complete,"D4 incomplete reader cannot certify census");
+  census.remove(alias);
+  check(census.inspect(reused,{{22},true}).complete,"D4 incomplete reader retired");
+  check(!census.update(original,{{22},true}),"D4 stale update refused");
+  check(!census.inspect(reused,{{22},true}).complete,"D4 bookkeeping failure sticky");
+  census.remove(reused); census.remove(unrelated);
+  check(census.inspect(0,{{22},true}).readers==0,"D4 all registered readers retired");
+}
+
 int main()
 {
   transfer_contract();
+  reader_census_contract();
   /* Two reader equations share one writer. The exact solution must also
    * preserve the zero-response constraint on the second reader. */
   std::vector<float> coupled;
