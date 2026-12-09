@@ -920,6 +920,26 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
+def validate_corrected_batch_shadow(lines, expected_samples, requested):
+    pattern=re.compile(r"^\[STABLE01_RC2_CORRECTED_BATCH\] result=(SHADOW|REFUSED) points=(\d+) checked=(\d+) mismatched=(\d+) invalid=(\d+) candidate_worker_ms=(\d+\.\d+) scalar_worker_ms=(\d+\.\d+) authority=0$")
+    rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_CORRECTED_BATCH]")]
+    if not requested:
+        if rows:
+            raise ValueError("Corrected batch leaked into scalar control")
+        return []
+    if not rows or not all(rows):
+        raise ValueError("Missing or malformed corrected batch shadow")
+    result=[dict(route=v[1],points=int(v[2]),checked=int(v[3]),
+        mismatched=int(v[4]),invalid=int(v[5]),candidate_worker_ms=float(v[6]),
+        scalar_worker_ms=float(v[7])) for v in rows]
+    if not all(v["route"]=="SHADOW" and 0<v["points"]==v["checked"]<=131072 and
+               v["mismatched"]==v["invalid"]==0 for v in result):
+        raise ValueError("Corrected batch shadow refused or divergent (scalar retained)")
+    if not any(v["points"]==expected_samples for v in result):
+        raise ValueError("Corrected batch did not cover pinned fixture extent")
+    return result
+
+
 def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False):
     root.mkdir(exist_ok=False)
     report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,cases={})
@@ -973,17 +993,9 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
             row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
+            batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
-                pattern=re.compile(r"^\[STABLE01_RC2_CORRECTED_BATCH\] result=(SHADOW|REFUSED) points=(\d+) checked=(\d+) mismatched=(\d+) invalid=(\d+) candidate_worker_ms=(\d+\.\d+) scalar_worker_ms=(\d+\.\d+) authority=0$")
-                rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_CORRECTED_BATCH]")]
-                if not rows or not all(rows):
-                    raise ValueError("Missing or malformed corrected batch shadow")
-                row["corrected_batch"]=[dict(route=v[1],points=int(v[2]),checked=int(v[3]),
-                    mismatched=int(v[4]),invalid=int(v[5]),candidate_worker_ms=float(v[6]),
-                    scalar_worker_ms=float(v[7])) for v in rows]
-                if not all(v[1]=="SHADOW" and 0<int(v[2])==int(v[3])<=131072 and
-                           int(v[4])==int(v[5])==0 for v in rows):
-                    raise ValueError("Corrected batch shadow refused or divergent (scalar retained)")
+                row["corrected_batch"]=batch_rows
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -994,6 +1006,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                         BLENDER_MULTIRES_READER_CENSUS_RC2="1",BSE_RC2_CLEAN_REBUILD="1",
                         BSE_RC2_CARRY_UID=str(receipt["layer_uid"]),BSE_RC2_CARRY_LOW_COUNT=str(receipt["after"]["low"]))
             lines,_=launch("q09_import_reopen",output,reopen)
+            validate_corrected_batch_shadow(lines,receipt["samples"],False)
             row["reopen"]=validate_carry_import_evidence(lines,"q09_import_reopen",receipt,baseline)
             row["clean_rebuild"]=validate_clean_rebuild_evidence(lines,receipt["layer_uid"],receipt["samples"])
             if channel_bytes is not None:

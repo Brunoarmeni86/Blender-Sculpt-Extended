@@ -6,6 +6,9 @@ Source branch: audit/t1539-recovery-screening.
 F22-J1 standalone CI: run 47893810244, success.
 This is not a release or a production-authorization decision.
 
+## Active convergence roadmap (2026-12-10)
+Read [STABLE01_CLEAN_BUILD_XPERF_ROADMAP.md](STABLE01_CLEAN_BUILD_XPERF_ROADMAP.md) before every checkpoint. The agreed target includes recovery and cumulative requalification of previously validated ordinary XPERF optimizations, not unqualified EXTREME research. This supplements, not weakens, the release gates below. Record any exclusion explicitly.
+
 ## Scope freeze
 Finish existing optimizations before expanding their architecture. Keep XPERF
 experiments available on their own development track; no live provider or

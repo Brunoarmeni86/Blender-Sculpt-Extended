@@ -10,7 +10,24 @@ import struct
 from rc2_residual_io_runner import validate_channel_snapshot, validate_original_rehearsal
 
 
-from rc2_residual_io_runner import validate_live_publication
+from rc2_residual_io_runner import validate_live_publication, validate_corrected_batch_shadow
+
+
+class CorrectedBatchGate(unittest.TestCase):
+    def test_full_fixture_and_control(self):
+        row="[STABLE01_RC2_CORRECTED_BATCH] result=SHADOW points=93636 checked=93636 mismatched=0 invalid=0 candidate_worker_ms=1.000000 scalar_worker_ms=2.000000 authority=0"
+        self.assertEqual(validate_corrected_batch_shadow([row],93636,True)[0]["checked"],93636)
+        self.assertEqual(validate_corrected_batch_shadow([],93636,False),[])
+        for bad in ([],[row.replace("93636","81")],
+                    [row.replace("checked=93636","checked=1")],
+                    [row.replace("mismatched=0","mismatched=1")],
+                    [row.replace("invalid=0","invalid=1")],
+                    [row.replace("result=SHADOW","result=REFUSED")],
+                    [row.replace("authority=0","authority=1")]):
+            with self.assertRaises(ValueError):
+                validate_corrected_batch_shadow(bad,93636,True)
+        with self.assertRaises(ValueError):
+            validate_corrected_batch_shadow([row],93636,False)
 
 
 class LivePublicationGate(unittest.TestCase):
