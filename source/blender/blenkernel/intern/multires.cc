@@ -9,6 +9,7 @@
 #include "MEM_guardedalloc.h"
 
 #include <cstdio>
+#include <atomic>
 
 /* for reading old multires */
 #define DNA_DEPRECATED_ALLOW
@@ -14347,6 +14348,9 @@ static bool multires_rc2_prepare_original_slots(
     };
     bke::multires_layers::payload_index_invalidate(layer);
     bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
+    /* Revocation observation is not a committed revision or a lease.
+     * Keep the reversible D4D6 lane's unchanged observation contract. */
+    if (publish_normals) mesh.runtime->multires_master_writes.before_layer_payload_write();
     exchange();
     bool forward=false;
     const char *forward_reason="forward_payload";
@@ -14414,7 +14418,7 @@ static bool multires_rc2_prepare_original_slots(
       std::fflush(stdout);
       return true;
     }
-    /* Restore even after numerical/refused/exceptional forward checks. want no publication otherwise. */
+    /* Restore even after numerical/refused/exceptional forward checks. */
      * If binding became invalid, do not dereference it or resume Blender. */
     if (!ready()) fatal();
     exchange();
@@ -14916,6 +14920,16 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   return !compare || cursor == bytes.size();
 }
 
+/* Only the verified original install may switch the disposable modifier
+ * from the seed oracle to the carry target. Worker threads can observe
+ * this flag, but it never grants ownership of any allocation. */
+static std::atomic<bool> rc2_live_target_active{false};
+
+bool multires_rc2_live_target_active()
+{
+  return rc2_live_target_active.load(std::memory_order_acquire);
+}
+
 /* D4D6A-D native original exchange rehearsal, plus the explicitly
  * separate D4D7 disposable committed lane. Normal Q08B0 still refuses.
  * A committed fixture can be saved only after the actual rebuild succeeds. */
@@ -14924,7 +14938,9 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
   const bool publish=depsgraph && bmain;
   const char *publication=std::getenv("BSE_RC2_LIVE_PUBLISH");
   if (bool(depsgraph)!=bool(bmain) ||
-      (publish && (!publication || std::strcmp(publication,"1")!=0))) return false;
+      (publish && (!publication || std::strcmp(publication,"1")!=0 ||
+                   multires_rc2_live_target_active()))) return false;
+  const double start=publish ? BLI_time_now_seconds() : 0.0;
   bool installed=false;
   const auto fatal=[](const char *reason) {
     std::fprintf(stderr,"[STABLE01_RC2_LIVE_FATAL] reason=%s authority=0\n",reason);
@@ -15040,7 +15056,12 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         ss->multires_owner.view()==view && bke::object::pbvh_get(object)==pbvh &&
         ss->needs_flush_to_id && ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden;
     if (installed) {
-      if (!boundary_ok || pbvh->channel_revisions().channel!=revisions.channel ||
+      const auto after_observations=mesh->runtime->multires_master_writes.correction_observations();
+      bool observed=after_observations[2].token!=observations[2].token &&
+                    after_observations[2].usable_private();
+      for (size_t j=0;j<observations.size();++j)
+        if (j!=2) observed &= after_observations[j]==observations[j];
+      if (!observed || !boundary_ok || pbvh->channel_revisions().channel!=revisions.channel ||
           expected_normals.size()!=target.size() ||
           !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,companion,true,nullptr,nullptr,true) ||
           !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,forward_bytes,false))
@@ -15049,6 +15070,9 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
        * The original master now reconstructs the exact target. Consume the
        * journal through its existing successful-publication clear helper.
        * Leave the memfile dirty flag to the normal save/Undo lifecycle. */
+      const double prepared_ms=(BLI_time_now_seconds()-start)*1000.0;
+      const uint64_t changed_high_bytes=pages*uint64_t(ccg.grid_area)*sizeof(float[3]);
+      const double rebuild_start=BLI_time_now_seconds();
       ccg.dirty.coords=false;
       multires_sculpt_changes_clear(*ss,*pbvh);
       if (ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
@@ -15063,6 +15087,8 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         fatal("retire_pbvh");
       /* Never use the old ss, pbvh, ccg or layer pointers beyond this
        * point. Reacquire from the original owner after graph evaluation. */
+      if (rc2_live_target_active.exchange(true,std::memory_order_acq_rel))
+        fatal("target_already_active");
       DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
       BKE_scene_graph_evaluated_ensure(depsgraph,bmain);
       BKE_sculpt_update_object_for_edit(depsgraph,&object,false);
@@ -15099,6 +15125,10 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,companion,true,nullptr,nullptr,true) ||
           !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,forward_bytes,true))
         fatal("rebuilt_exactness");
+      std::printf("[STABLE01_RC2_LIVE_METRICS] prepared_ms=%.6f rebuild_ms=%.6f "
+                  "changed_high_bytes=%llu layer_write_observed=1 scope=DIAGNOSTIC authority=0\n",
+                  prepared_ms,(BLI_time_now_seconds()-rebuild_start)*1000.0,
+                  static_cast<unsigned long long>(changed_high_bytes));
       std::printf("[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=%llu samples=%llu "
                   "packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 "
                   "positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 "

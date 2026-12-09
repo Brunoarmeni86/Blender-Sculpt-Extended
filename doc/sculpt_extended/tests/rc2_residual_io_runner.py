@@ -712,8 +712,17 @@ def validate_live_publication(lines, case, evidence, receipt):
         or any(s.startswith(("[STABLE01_RC2_LIVE_FATAL]", "[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED]",
                             "[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED]","[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]")) for s in lines)):
         raise ValueError("Missing or invalid native committed fixture receipt")
+    metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
+    metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
+    expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
+    if (len(metrics)!=1 or not metrics[0][1] or
+        not installed[0][0]<metrics[0][0]<committed[0][0] or
+        int(metrics[0][1][3])!=expected_bytes):
+        raise ValueError("Missing or invalid diagnostic publication metrics")
     return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
-                pages=receipt["pages"],samples=receipt["samples"])
+                pages=receipt["pages"],samples=receipt["samples"],
+                prepared_ms=float(metrics[0][1][1]),rebuild_ms=float(metrics[0][1][2]),
+                changed_high_bytes=expected_bytes,layer_write_observed=True)
 
 
 def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
@@ -737,6 +746,7 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
                      BSE_RC2_CORRECTED_EVAL="1",BLENDER_MULTIRES_CCG_FULL_BATCH="1",
                      BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1",
                      BLENDER_MULTIRES_READER_CENSUS_RC2="1",BSE_RC2_ORIGINAL_REHEARSAL="1",
+                     BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1",
                      BSE_RC2_LIVE_PUBLISH="1",BSE_RC2_CARRY_EXPORT=str(packet.resolve()),
                      BSE_RC2_CARRY_IMPORT=str(packet.resolve()))
             def launch(phase,source,environment):

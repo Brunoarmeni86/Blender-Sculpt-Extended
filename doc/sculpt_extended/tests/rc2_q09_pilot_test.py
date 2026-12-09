@@ -16,16 +16,19 @@ from rc2_residual_io_runner import validate_live_publication
 class LivePublicationGate(unittest.TestCase):
     def test_strict_committed_fixture(self):
         evidence=dict(pages=1,changed=1)
-        receipt=dict(pages=1,samples=93636)
+        receipt=dict(pages=1,samples=93636,level=4)
         rows=["[RC2_Q09_PENDING_END]",
               "[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE samples=1 reference_exact=1 authority=0",
               "[STABLE01_RC2_LIVE_EXCHANGE] result=INSTALLED pages=1 raw_samples=1 target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0",
               "[RC2_Q09_CARRY_CCG] result=MATCH samples=93636 mismatch=0 scope=MODIFIER_CCG",
+              "[STABLE01_RC2_LIVE_METRICS] prepared_ms=12.000000 rebuild_ms=20.000000 changed_high_bytes=972 layer_write_observed=1 scope=DIAGNOSTIC authority=0",
               "[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=1 samples=93636 packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0"]
         self.assertEqual(validate_live_publication(rows,0,evidence,receipt)["result"],"COMMITTED")
         for bad in (rows[:-1],rows[:3]+rows[4:],rows+[rows[-1]],
                     rows[:-1]+[rows[-1].replace("old_retired=1","old_retired=0")],
                     rows[:-1]+[rows[-1].replace("journal_cleared=1","journal_cleared=0")],
+                    rows[:-2]+rows[-1:],
+                    rows[:-2]+[rows[-2].replace("changed_high_bytes=972","changed_high_bytes=0"),rows[-1]],
                     rows+["[STABLE01_RC2_LIVE_FATAL] reason=rebuilt_exactness authority=0"]):
             with self.assertRaises(ValueError):
                 validate_live_publication(bad,0,evidence,receipt)

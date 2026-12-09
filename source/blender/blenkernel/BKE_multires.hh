@@ -79,6 +79,8 @@ bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main
 /** Disposable RC2 channel fixture seed or logical persistent snapshot. */
 bool multires_rc2_channels_probe(Object &object, bool seed);
 /** Disposable original slot exchange/restore with the real old CCG still alive. */
+/** Process-local disposable target activation; not a publication lease. */
+bool multires_rc2_live_target_active();
 bool multires_rc2_original_rehearsal(Object &object,
                                     Depsgraph *depsgraph = nullptr,
                                     Main *bmain = nullptr);

@@ -1393,15 +1393,14 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   }
   if (result && result->runtime->subdiv_ccg) {
     SubdivCCG &ccg = *result->runtime->subdiv_ccg;
-    /* A pending committed fixture starts without a packet file. Its first
-     * evaluation follows the old seed oracle. After the pending guard
-     * exports the packet, only an exact target can pass the native rebuild.
-     * This environment is never set by ordinary Sculpt. */
+    /* The pending guard's packet is not publication permission. Activate
+     * the target oracle only after the actual verified original install.
+     * The process-local diagnostic switch survives subsequent save calls. */
     const char *live=std::getenv("BSE_RC2_LIVE_PUBLISH");
     const char *packet_path=std::getenv("BSE_RC2_CARRY_IMPORT");
     const bool live_target=corrected && q09_carry_phase("q09_pending") &&
         live && std::strcmp(live,"1")==0 && packet_path && *packet_path &&
-        bool(std::ifstream(packet_path,std::ios::binary));
+        multires_rc2_live_target_active();
     if (corrected && (q09_carry_phase("q09_import") || q09_carry_phase("q09_import_reopen") ||
                       live_target)) {
       carry_wire::Packet packet;
