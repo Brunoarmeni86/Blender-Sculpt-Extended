@@ -100,6 +100,7 @@
 #include "BKE_multires_region_payload.hh"
 #include "BKE_multires_region_transaction.hh"
 #include "BKE_multires_transaction.hh"
+#include "BKE_multires_sparse_owned_exchange.hh"
 #include "BKE_multires_layer_stage.hh"
 #include <vector>
 #include "BKE_multires_recovery_sidecar.hh"
@@ -5834,6 +5835,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t undo_clone_states = 0, undo_clone_mismatch = 0;
                 uint64_t typed_pages = 0, typed_exchange = 0, typed_restore = 0;
                 uint64_t typed_abort = 0, typed_rejected = 0, typed_mismatch = 0;
+                uint64_t owned_pages = 0, owned_states = 0, owned_mismatch = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6969,7 +6971,116 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                           restored.reset();
                           if (typed_mismatch || !captured.matches(current_scope())) return false;
                           ++typed_restore;
-                          return true;
+                          /* Q08B2/D1b: create a genuinely owned sparse before
+                           * frame and candidate. Only affected pages are
+                           * duplicated, and the clean directory remains
+                           * borrowed read-only. This exercises the reusable
+                           * alternate owner, including redo and destruction,
+                           * without touching the actual master. */
+                          const auto ownership_probe = [&]() -> bool {
+                            if (!before_valid() || !grid_bytes ||
+                                pages_to_exchange.size() > budget / grid_bytes / 2)
+                              return false;
+                            struct PageRelease {
+                              void operator()(Grid *p) const noexcept { MEM_delete(p); }
+                            };
+                            struct AxisRelease {
+                              void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); }
+                            };
+                            struct LowRelease {
+                              void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); }
+                            };
+                            using bke::multires_transaction::SparseOwnedExchange;
+                            using PageSwap = SparseOwnedExchange<Grid, PageRelease>;
+                            using AxisSwap = SparseOwnedExchange<MultiresLayerAxisStage, AxisRelease>;
+                            using LowSwap = SparseOwnedExchange<MultiresLayerResidualStage, LowRelease>;
+                            Array<MDisps> directory(layer.grids_num);
+                            std::copy(replay_directory.begin(), replay_directory.end(), directory.begin());
+                            /* Null all affected descriptors before any allocation
+                             * so cleanup cannot free a borrowed master page. */
+                            for (const auto &page : pages_to_exchange)
+                              directory[page.first].disps = nullptr;
+                            replay_layer->disps = directory.data();
+                            BLI_SCOPED_DEFER([&]() {
+                              replay_layer->disps = replay_directory.data();
+                              for (const auto &page : pages_to_exchange)
+                                MEM_SAFE_DELETE(directory[page.first].disps);
+                              MEM_SAFE_DELETE(replay_layer->axis_stage);
+                              MEM_SAFE_DELETE(replay_layer->residual_stage);
+                              replay_layer->axis_stage_num = replay_layer->residual_stage_num = 0;
+                            });
+                            PageSwap page_swap;
+                            AxisSwap axis_swap;
+                            LowSwap low_swap;
+                            for (const auto &page : pages_to_exchange) {
+                              const int g = page.first;
+                              if (layer.disps[g].disps) {
+                                if (MEM_allocN_len(layer.disps[g].disps) < grid_bytes) return false;
+                                auto *copy = MEM_new_array<Grid>(area, "RC2 owned before page");
+                                if (!copy) return false;
+                                std::memcpy(copy, layer.disps[g].disps, grid_bytes);
+                                directory[g].disps = copy;
+                              }
+                              PageSwap::Pointer next(MEM_new_array<Grid>(area, "RC2 owned next page"));
+                              if (!next || !replay_pages[g]) return false;
+                              std::memcpy(next.get(), replay_pages[g], grid_bytes);
+                              if (!page_swap.add(directory[g].disps, next)) return false;
+                            }
+                            int axis_count = axis_owner->axis_stage_num;
+                            int low_count = other_low_num;
+                            if (axis_count <= 0 || low_count <= 0) return false;
+                            AxisSwap::Pointer next_axis(MEM_new_array<MultiresLayerAxisStage>(
+                                axis_count, "RC2 owned next Axis"));
+                            LowSwap::Pointer next_low(MEM_new_array<MultiresLayerResidualStage>(
+                                low_count, "RC2 owned next Low"));
+                            if (!next_axis || !next_low) return false;
+                            std::memcpy(next_axis.get(), axis_owner->axis_stage,
+                                        size_t(axis_count) * sizeof(MultiresLayerAxisStage));
+                            std::memcpy(next_low.get(), other_low,
+                                        size_t(low_count) * sizeof(MultiresLayerResidualStage));
+                            if (!axis_swap.add(replay_layer->axis_stage, next_axis) ||
+                                !low_swap.add(replay_layer->residual_stage, next_low) ||
+                                !page_swap.seal() || !axis_swap.seal() || !low_swap.seal()) return false;
+                            auto owned_revisions = captured.revisions;
+                            const auto publish = [&]() {
+                              ChannelPlan plan(budget, captured.ticket.owner, owned_revisions, writes, reads);
+                              return plan.reserve(Channel::Positions, page_swap.size() * 2, grid_bytes) &&
+                                     plan.reserve(Channel::Positions, stored_axis.size(),
+                                                  sizeof(MultiresLayerAxisStage)) &&
+                                     plan.reserve(Channel::Positions, stored.size(),
+                                                  sizeof(MultiresLayerResidualStage)) &&
+                                     plan.prepared(Channel::Positions, page_swap.ready() &&
+                                                   axis_swap.ready() && low_swap.ready()) &&
+                                     plan.seal(captured.ticket.owner, owned_revisions,
+                                               captured.matches(current_scope())) &&
+                                     plan.publish(captured.ticket.owner, owned_revisions, [&]() noexcept {
+                                       page_swap.exchange_unchecked();
+                                       axis_swap.exchange_unchecked();
+                                       low_swap.exchange_unchecked();
+                                       std::swap(replay_layer->axis_stage_num, axis_count);
+                                       std::swap(replay_layer->residual_stage_num, low_count);
+                                     });
+                            };
+                            for (int step = 0; step < 3; ++step) {
+                              if (!publish()) return false;
+                              const bool forward_state = step != 1;
+                              auto view = multires_perf06_full_reference(
+                                  mesh, replay_mmd, ccg, nullptr, {}, {}, {}, forward_state);
+                              if (!view || view->positions.size() != n) return false;
+                              for (int64_t slot = 0; slot < n; ++slot) {
+                                const float3 &expected = !forward_state ? before_positions[slot] :
+                                    exact_view ? exact_view->positions[slot] :
+                                    raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                                    union_view->positions[slot];
+                                owned_mismatch += !finite_exact(expected, view->positions[slot]);
+                              }
+                              if (owned_mismatch) return false;
+                              ++owned_states;
+                            }
+                            owned_pages = page_swap.size();
+                            return captured.matches(current_scope());
+                          };
+                          return ownership_probe();
                         };
                         if (std::strcmp(bound_result, "MATCH_PRIVATE") == 0 && !typed_probe())
                           bound_result = "REFUSED_TYPED_EXCHANGE";
@@ -7624,6 +7735,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "undo_clone_pages=%llu undo_clone_states=%llu undo_clone_mismatch=%llu "
                             "typed_pages=%llu typed_exchange=%llu typed_restore=%llu "
                             "typed_abort=%llu typed_rejected=%llu typed_mismatch=%llu "
+                            "owned_pages=%llu owned_states=%llu owned_mismatch=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7693,7 +7805,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(typed_restore),
                             static_cast<unsigned long long>(typed_abort),
                             static_cast<unsigned long long>(typed_rejected),
-                            static_cast<unsigned long long>(typed_mismatch));
+                            static_cast<unsigned long long>(typed_mismatch),
+                            static_cast<unsigned long long>(owned_pages),
+                            static_cast<unsigned long long>(owned_states),
+                            static_cast<unsigned long long>(owned_mismatch));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 
