@@ -1455,7 +1455,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
     }
     if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd)) {
       const auto &published = *result->runtime->subdiv_ccg;
-      const auto *session = ctx->object->runtime->sculpt_session.get();
+      const SculptSession *session = ctx->object->runtime->sculpt_session;
       const bool bound = session && session->subdiv_ccg == &published &&
                          session->multires_ccg_view_valid() &&
                          session->multires_modifier == mmd;
