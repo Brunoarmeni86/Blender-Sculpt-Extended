@@ -215,6 +215,16 @@ def validate_pending_evidence(lines, stderr, case, uid):
     if int(mask_case) != case or int(mask_ends[0][1]) != case or not 0 <= samples <= 131072:
         raise ValueError("Invalid mask witness layout")
     protected_case = case in (2, 5)
+    undo_re=re.compile(r"^\[STABLE01_RC2_UNDO_BEGIN_REFUSAL\] result=REFUSED stack=(ABSENT|UNCHANGED) entries=(\d+) pending=1 master_stores=0 authority=0$")
+    undo_rows=[undo_re.fullmatch(s) for s in inside if s.startswith("[STABLE01_RC2_UNDO_BEGIN_REFUSAL]")]
+    if case==2:
+        if len(undo_rows)!=1 or not undo_rows[0] or (
+                undo_rows[0][1]=="ABSENT" and int(undo_rows[0][2])!=0):
+            raise ValueError("Missing or invalid real Sculpt geometry Undo refusal")
+        undo_begin=dict(result="REFUSED",stack=undo_rows[0][1],entries=int(undo_rows[0][2]),authority=False)
+    else:
+        if undo_rows: raise ValueError("Unexpected Sculpt geometry Undo refusal probe")
+        undo_begin=dict(result="NOT_EXERCISED",authority=False)
     if protected_case:
         if origin == "ABSENT" or samples == 0 or target != "1":
             raise ValueError("Protected target was not seeded")
@@ -400,7 +410,7 @@ def validate_pending_evidence(lines, stderr, case, uid):
     return dict(result="REFUSED_PROTECTED" if protected_case else "MATCH_PRIVATE",
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
                 corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
-                mask_origin=origin, mask_samples=samples, mask_preserved=True,
+                mask_origin=origin, mask_samples=samples, mask_preserved=True, undo_begin=undo_begin,
                 seam_pairs=expected_pairs, reader_census=reader, multilayer=multi, owned_carry=owned, carry_boundary=boundary,
                 coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
@@ -828,7 +838,8 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
         report["q09_clean_rebuild"] = "MATCH"  # baseline + four imported reopens required by sub-runners
         report["q09_live_writer"] = "NOT_EXERCISED"
         report["q09_live_rollback"] = "NOT_EXERCISED"
-        report["q09_sculpt_undo"] = "NOT_EXERCISED"
+        report["q09_sculpt_undo_begin"] = "REFUSED"  # protected case 2 in both campaigns
+        report["q09_sculpt_undo"] = "NOT_EXERCISED"  # no successful stroke Undo/Redo
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)

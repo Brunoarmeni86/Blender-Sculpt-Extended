@@ -199,6 +199,7 @@ class PendingGate(unittest.TestCase):
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
             f"[RC2_Q09_PENDING_MASK_END] case={case} same=1 authority=0",
+            *(["[STABLE01_RC2_UNDO_BEGIN_REFUSAL] result=REFUSED stack=ABSENT entries=0 pending=1 master_stores=0 authority=0"] if case==2 else []),
             f"[RC2_Q09_PENDING_END] case={case} result=OBSERVED flush_ok=0 pending=1 same_view=1 master_diff=0 live_diff=0 authority=0",
         ]
 
@@ -446,6 +447,22 @@ class PendingGate(unittest.TestCase):
         bad.insert(-1,"[STABLE01_RC2_RETAINED_READER] result=MATCH pages=1 raw_samples=1 old_after_swap=1 reader_retired_before_reverse=1 census_retired=1 master_stores=0 authority=0")
         with self.assertRaises(ValueError):
             validate_pending_evidence(bad,self.guard,2,7)
+
+    def test_sculpt_undo_begin_refusal(self):
+        rows=self.rows(2)
+        row=validate_pending_evidence(rows,self.guard,2,7)
+        self.assertEqual(row["undo_begin"]["result"],"REFUSED")
+        self.assertFalse(row["undo_begin"]["authority"])
+        for bad in ([s for s in rows if not s.startswith("[STABLE01_RC2_UNDO_BEGIN_REFUSAL]")],
+                    [s.replace("stack=ABSENT entries=0","stack=ABSENT entries=1") for s in rows],
+                    [s.replace("result=REFUSED stack=","result=FAIL stack=") for s in rows]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad,self.guard,2,7)
+        marker=next(s for s in rows if s.startswith("[STABLE01_RC2_UNDO_BEGIN_REFUSAL]"))
+        other=self.rows(5)
+        other.insert(-1,marker)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(other,self.guard,5,7)
 
     def test_mask_witness(self):
         rows = self.rows(2)

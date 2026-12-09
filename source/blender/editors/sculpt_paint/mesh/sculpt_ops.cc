@@ -1787,7 +1787,43 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
     ccg->dirty.coords=true;
     ss->needs_flush_to_id=true;
     bool preserved=false;
-    const bool ok=multires_flush_sculpt_updates(ob,&preserved);
+    /* D4D6G0: protected case 2 enters the actual editor geometry-Undo
+     * boundary instead of invoking flush directly. The guard must refuse
+     * before push_begin_ex/geometry_push. No synthetic Undo step. */
+    const bool undo_probe=test_case==2;
+    UndoStack *stack=undo_probe ? ED_undo_stack_get() : nullptr;
+    struct UndoWitness {
+      const UndoStep *step;
+      bool skip, applied, memfile, reuse;
+      size_t bytes;
+    };
+    std::vector<UndoWitness> undo_before;
+    const UndoStep *undo_active=stack ? stack->step_active : nullptr;
+    const UndoStep *undo_memfile=stack ? stack->step_active_memfile : nullptr;
+    const UndoStep *undo_init=stack ? stack->step_init : nullptr;
+    const int undo_group=stack ? stack->group_level : 0;
+    if (stack) for (const UndoStep &step:stack->steps)
+      undo_before.push_back({&step,step.skip,step.is_applied,step.use_memfile_step,
+                             step.use_old_bmain_data,step.data_size});
+    const bool ok=undo_probe ? undo::push_multires_mesh_begin(C,"RC2 refused geometry Undo") :
+                               multires_flush_sculpt_updates(ob,&preserved);
+    bool undo_same=true;
+    if (undo_probe) {
+      undo_same=ED_undo_stack_get()==stack;
+      if (undo_same && stack) {
+        undo_same=stack->step_active==undo_active && stack->step_active_memfile==undo_memfile &&
+                  stack->step_init==undo_init && stack->group_level==undo_group;
+        size_t index=0;
+        for (const UndoStep &step:stack->steps) {
+          if (index>=undo_before.size()) {undo_same=false;break;}
+          const auto &old=undo_before[index++];
+          undo_same &= old.step==&step && old.skip==step.skip && old.applied==step.is_applied &&
+                       old.memfile==step.use_memfile_step && old.reuse==step.use_old_bmain_data &&
+                       old.bytes==step.data_size;
+        }
+        undo_same &= index==undo_before.size();
+      }
+    }
     const bool same_view=ob->runtime->sculpt_session==ss && ss->subdiv_ccg==ccg &&
         ss->multires_ccg_view_valid() && ss->multires_owner.epoch()==owner &&
         ss->multires_owner.view()==view && bke::object::pbvh_get(*ob)==pbvh;
@@ -1807,7 +1843,14 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
                                              target_masks.size()*sizeof(float))==0);
     std::printf("[RC2_Q09_PENDING_MASK_END] case=%d same=%d authority=0\n",
                 test_case,int(same_masks));
-    const bool pass=!ok && !preserved && pending && same_master && !live_diff && same_masks;
+    if (undo_probe) {
+      std::printf("[STABLE01_RC2_UNDO_BEGIN_REFUSAL] result=%s stack=%s entries=%llu "
+                  "pending=%d master_stores=0 authority=0\n",
+                  !ok && undo_same && pending ? "REFUSED" : "FAIL",
+                  stack ? "UNCHANGED" : "ABSENT",
+                  static_cast<unsigned long long>(undo_before.size()),int(pending));
+    }
+    const bool pass=!ok && !preserved && pending && same_master && !live_diff && same_masks && undo_same;
     std::printf("[RC2_Q09_PENDING_END] case=%d result=%s flush_ok=%d pending=%d same_view=%d "
                 "master_diff=%d live_diff=%llu authority=0\n",test_case,pass?"OBSERVED":"FAIL",
                 int(ok),int(pending),int(same_view),int(!same_master),

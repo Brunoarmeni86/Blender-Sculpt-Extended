@@ -13717,6 +13717,7 @@ static bool multires_rc2_private_exchange_trial(
   if (!allocation.reserve(size_t(proposal.grids),sizeof(MDisps)) ||
       !allocation.reserve(size_t(proposal.grids),sizeof(MDisps)) ||
       !allocation.reserve(size_t(mmd.sculpt_layers.count()),sizeof(MultiresSculptLayer)) ||
+      !allocation.reserve(size_t(mmd.sculpt_layers.count()),sizeof(MultiresSculptLayer)) ||
       !allocation.reserve(proposal.pages.size(),page_bytes) ||
       !allocation.reserve(proposal.pages.size(),page_bytes) ||
       !allocation.reserve(size_t(layer->axis_stage_num),sizeof(MultiresLayerAxisStage)) ||
