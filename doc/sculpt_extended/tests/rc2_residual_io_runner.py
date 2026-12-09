@@ -494,8 +494,10 @@ def validate_original_rehearsal(lines, case, evidence):
     ends=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
     markers=[(i,s) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL]")]
     final=[(i,s) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL_END]")]
-    if any(s.startswith("[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]") for s in lines):
-        raise ValueError("Original exchange restoration fatal")
+    if any(s.startswith(("[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]",
+                         "[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED]",
+                         "[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED]")) for s in lines):
+        raise ValueError("Original exchange restoration fatal or refused")
     if case not in (0,1,3,4):
         if markers or final: raise ValueError("Protected/detached original exchange")
         return dict(result="NOT_ADMITTED",authority=False)
@@ -538,13 +540,18 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                 native = folder/"q09_pending.json"
                 if native.is_file():
                     row["native"] = json.loads(native.read_bytes())
-                if row["exit"] or row.get("native", {}).get("result") != "PASS" or row["native"].get("case") != case or row["native"].get("uid") != uid:
-                    raise RuntimeError("Q09 pending native phase failed")
                 lines = outpath.read_text(encoding="utf-8", errors="replace").splitlines()
+                row["rehearsal_trace"]=[s for s in lines if s.startswith((
+                    "[STABLE01_RC2_REHEARSAL_", "[STABLE01_RC2_ORIGINAL_REHEARSAL_"))]
+                # The ordinary pending guard completes before the separate
+                # reversible writer. Preserve its independently validated
+                # evidence even when a later native step refuses.
                 row["evidence"] = validate_pending_evidence(
                     lines, errpath.read_text(encoding="utf-8", errors="replace"), case, uid)
                 row["carry_export"] = validate_carry_export(
                     packet_path, lines, case, uid, row["evidence"], fixture_sha)
+                if row["exit"] or row.get("native", {}).get("result") != "PASS" or row["native"].get("case") != case or row["native"].get("uid") != uid:
+                    raise RuntimeError("Q09 pending native phase failed")
                 row["original_rehearsal"]=validate_original_rehearsal(lines,case,row["evidence"])
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
                 row["error"] = str(exc)
@@ -824,15 +831,20 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
         report["q09_pending"] = "MATCH_PRIVATE" if run_q09_pending(
             exe, script, root/"q09/q09_published.blend", root/"q09_pending", clean, pending_uid) else "FAIL"
         report["q09_brush_stroke"] = "NOT_EXERCISED"
-        if report["q09_pending"] != "MATCH_PRIVATE":
-            raise RuntimeError("Q09 synthetic pending candidate/guard qualification failed")
-        report["q09_carry_import"] = "PASS" if run_q09_carry_import(
-            exe,script,root/"q09/q09_published.blend",root/"q09_pending",
-            root/"q09_carry_import",clean,pilot) else "FAIL"
-        if report["q09_carry_import"] != "PASS":
-            raise RuntimeError("Q09 isolated carry persistence qualification failed")
+        if report["q09_pending"] == "MATCH_PRIVATE":
+            report["q09_carry_import"] = "PASS" if run_q09_carry_import(
+                exe,script,root/"q09/q09_published.blend",root/"q09_pending",
+                root/"q09_carry_import",clean,pilot) else "FAIL"
+        else:
+            report["q09_carry_import"] = "NOT_ADMITTED"
+        # Independent materialized branch: a failed ordinary rehearsal
+        # must not suppress the companion fixture's native evidence.
         report["q09_materialized"] = "PASS" if run_q09_materialized(
             exe,script,root/"prepared.blend",root/"q09_materialized",clean) else "FAIL"
+        if report["q09_pending"] != "MATCH_PRIVATE":
+            raise RuntimeError("Q09 synthetic pending candidate/guard qualification failed")
+        if report["q09_carry_import"] != "PASS":
+            raise RuntimeError("Q09 isolated carry persistence qualification failed")
         if report["q09_materialized"] != "PASS":
             raise RuntimeError("Materialized companion campaign failed")
         report["q09_clean_rebuild"] = "MATCH"  # baseline + four imported reopens required by sub-runners

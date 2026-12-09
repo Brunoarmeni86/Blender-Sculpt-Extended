@@ -25,7 +25,9 @@ class OriginalRehearsalGate(unittest.TestCase):
                     [end,marker.replace("restored=1","restored=0"),final],
                     [end,marker.replace("master_stores=1","master_stores=0"),final],
                     [end,marker.replace("live_commit=0","live_commit=1"),final],
-                    [end,marker,final.replace("pending=1","pending=0")]):
+                    [end,marker,final.replace("pending=1","pending=0")],
+                    [end,marker,final,"[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED] reason=forward_reference authority=0"],
+                    [end,marker,final,"[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED] reason=exchange_refused authority=0"]):
             with self.assertRaises(ValueError):
                 validate_original_rehearsal(bad,0,evidence)
         with self.assertRaises(ValueError):
