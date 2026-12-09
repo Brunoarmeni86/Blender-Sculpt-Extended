@@ -104,22 +104,27 @@ static bool rc2_high_refuse(const char *stage,const char *reason,
 
 static bool rc2_prepare_high_leases(const MultiresModifierData &src,
                                    const RC2LayerSnapshotRelease *previous,
-                                   RC2LayerSnapshotRelease &out)
+                                   RC2LayerSnapshotRelease &out,
+                                   const bool legacy_content)
 {
   if (!src.sculpt_corner_ids || src.sculpt_corner_ids_num<=0 ||
       MEM_allocN_len(src.sculpt_corner_ids)<size_t(src.sculpt_corner_ids_num)*sizeof(int))
     return rc2_high_refuse("prepare","corner_extent");
   std::unordered_map<uint64_t,const RC2HighPageLease *> old;
+  std::unordered_multimap<int,const RC2HighPageLease *> legacy;
   if (previous && previous->leased) {
     old.reserve(previous->pages.size());
     for (const auto &p:previous->pages) {
       if (!p.slot || !p.owner || p.slot->disps!=p.owner.get() || p.uid<0 ||
           p.corner<=0)
         return rc2_high_refuse("prepare","prior_slot",p.uid,p.corner,p.level,p.samples);
-      /* An unassigned legacy UID is valid for evaluation, but it does not
-       * identify a persistent layer across generations. Never match it. */
+      /* UID zero is NOT a persistent identity. In the lean fixture only,
+       * allow content interning among earlier private zero-UID leases at
+       * the same corner. Directory entries and layer semantics are still
+       * copied separately; never infer a layer match or assign a UID. */
       if (p.uid>0 && !old.emplace(rc2_high_key(p.uid,p.corner),&p).second)
         return rc2_high_refuse("prepare","prior_duplicate",p.uid,p.corner,p.level,p.samples);
+      if (p.uid==0 && legacy_content) legacy.emplace(p.corner,&p);
     }
   }
   std::unordered_set<uint64_t> seen;
@@ -161,6 +166,23 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
             std::memcmp(p.owner.get(),native.disps,bytes)==0) {
           next.owner=p.owner;
           next.shared=true;
+        }
+      }
+      if (!next.owner && layer.sculpt_uid==0 && legacy_content) {
+        const auto range=legacy.equal_range(corner);
+        for (auto it=range.first;it!=range.second;++it) {
+          const auto &p=*it->second;
+          if (p.owner.get()==native.disps)
+            return rc2_high_refuse("prepare","legacy_master_alias",0,corner,native.level,native.totdisp);
+          if (p.level==next.level && p.samples==next.samples &&
+              MEM_allocN_len(p.owner.get())>=bytes &&
+              std::memcmp(p.owner.get(),native.disps,bytes)==0) {
+            next.owner=p.owner;
+            next.shared=true;
+            ++out.stats.legacy_shared_pages;
+            out.stats.legacy_shared_bytes+=bytes;
+            break;
+          }
         }
       }
       if (!next.owner) {
@@ -1105,6 +1127,21 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     const char *live_env=std::getenv("BSE_RC2_LIVE_PUBLISH");
     const bool shared=shared_env && std::strcmp(shared_env,"1")==0 &&
                       live_env && std::strcmp(live_env,"1")==0;
+    /* Lean reader still owns a separate cage. Its texture/shrinkwrap
+     * gates above ensure no procedural color/Face Set dependence. Only
+     * the displacement descriptor is projected, not the native master. */
+    const char *lean_env=std::getenv("BSE_RC2_LEAN_READER");
+    const bool lean=shared && lean_env && std::strcmp(lean_env,"1")==0;
+    auto expected_inventory=inventory;
+    if (lean) {
+      using multires_changes::Channel;
+      for (const auto channel:{Channel::Colors,Channel::FaceSets}) {
+        const size_t i=size_t(channel);
+        expected_inventory.bytes[i]=0;
+        expected_inventory.descriptors[i]=0;
+        expected_inventory.materialized[i]=0;
+      }
+    }
     if (shared) {
       std::printf("[STABLE01_RC2_HIGH_BEGIN] prior=%d layers=%d corners=%d authority=0\n",
                   int(previous!=nullptr),int(mmd.sculpt_layers.count()),mesh.corners_num);
@@ -1123,8 +1160,13 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
         if (!prior->leased) return rc2_high_refuse("attach","prior_not_leased");
       }
       auto &owner=layers.get_deleter();
-      if (!rc2_prepare_high_leases(mmd,prior,owner)) return false;
-      multires_layers::copy_rc2_private_without_high(*layers,mmd);
+      if (!rc2_prepare_high_leases(mmd,prior,owner,lean)) return false;
+      if (lean) {
+        using multires_changes::Channel;
+        owner.stats.omitted_companion_bytes=inventory.bytes[size_t(Channel::Colors)]+
+                                            inventory.bytes[size_t(Channel::FaceSets)];
+      }
+      multires_layers::copy_rc2_private_without_high(*layers,mmd,lean);
       if (!rc2_install_high_leases(*layers,mmd,owner)) return false;
       std::printf("[STABLE01_RC2_HIGH_INSTALLED] copied=%llu shared=%llu authority=0\n",
                   static_cast<unsigned long long>(owner.stats.copied_pages),
@@ -1135,9 +1177,9 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
       multires_layers::copy(*layers,mmd);
     }
     const auto copied=multires_layers::inspect_storage(*layers,*cage,true);
-    if (copied.rejected || copied.binding!=inventory.binding ||
-        copied.bytes!=inventory.bytes || copied.descriptors!=inventory.descriptors ||
-        copied.materialized!=inventory.materialized)
+    if (copied.rejected || copied.binding!=expected_inventory.binding ||
+        copied.bytes!=expected_inventory.bytes || copied.descriptors!=expected_inventory.descriptors ||
+        copied.materialized!=expected_inventory.materialized)
       return shared?rc2_high_refuse("attach","inventory"):false;
     displacement_attach_from_multires(&subdiv,cage.get(),layers.get(),float4x4::identity());
     if (!subdiv.displacement_evaluator)
@@ -1177,7 +1219,16 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
         MEM_allocN_len(page.owner.get())<size_t(page.samples)*sizeof(float[3])) return false;
     ++count;
   }
-  if (count!=owner.stats.copied_pages+owner.stats.shared_pages) return false;
+  if (count!=owner.stats.copied_pages+owner.stats.shared_pages ||
+      owner.stats.legacy_shared_pages>owner.stats.shared_pages ||
+      owner.stats.legacy_shared_bytes>owner.stats.shared_bytes) return false;
+  uint64_t legacy_pages=0,legacy_bytes=0;
+  for (const auto &page:owner.pages) if (page.uid==0 && page.shared) {
+    ++legacy_pages;
+    legacy_bytes+=uint64_t(page.samples)*sizeof(float[3]);
+  }
+  if (legacy_pages!=owner.stats.legacy_shared_pages ||
+      legacy_bytes!=owner.stats.legacy_shared_bytes) return false;
   result=owner.stats;
   return true;
 }

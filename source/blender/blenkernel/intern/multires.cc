@@ -14877,7 +14877,19 @@ static bool multires_rc2_preserve_view(
           observed.copied_pages!=high_stats.copied_pages ||
           observed.shared_pages!=high_stats.shared_pages ||
           observed.copied_bytes!=high_stats.copied_bytes ||
-          observed.shared_bytes!=high_stats.shared_bytes) return false;
+          observed.shared_bytes!=high_stats.shared_bytes ||
+          observed.legacy_shared_pages!=high_stats.legacy_shared_pages ||
+          observed.legacy_shared_bytes!=high_stats.legacy_shared_bytes ||
+          observed.omitted_companion_bytes!=high_stats.omitted_companion_bytes) return false;
+      const char *lean_env=std::getenv("BSE_RC2_LEAN_READER");
+      if (lean_env && std::strcmp(lean_env,"1")==0) {
+        std::printf("[STABLE01_RC2_LEAN_READER] phase=%s legacy_pages=%llu legacy_bytes=%llu "
+                    "omitted_companion_bytes=%llu cage_shared=0 post_retire_exact=1 authority=0\n",
+                    phase,static_cast<unsigned long long>(observed.legacy_shared_pages),
+                    static_cast<unsigned long long>(observed.legacy_shared_bytes),
+                    static_cast<unsigned long long>(observed.omitted_companion_bytes));
+        std::fflush(stdout);
+      }
       std::printf("[STABLE01_RC2_SHARED_HIGH] phase=%s copied_pages=%llu shared_pages=%llu "
                   "copied_bytes=%llu shared_bytes=%llu donor_ms=%.6f post_retire_exact=1 "
                   "master_alias=0 authority=0\n",phase,

@@ -694,7 +694,7 @@ def validate_channel_snapshot(path, lines, expected=None):
                      colors=colors,face_sets=face,authority=False)
 
 
-def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False, shared_high=False, require_prepare=False):
+def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False, shared_high=False, require_prepare=False, lean_reader=False):
     pat=re.compile(r"^\[STABLE01_RC2_LIVE_PUBLISH\] result=COMMITTED pages=(\d+) samples=(\d+) packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0$")
     exchange=re.compile(r"^\[STABLE01_RC2_LIVE_EXCHANGE\] result=INSTALLED pages=(\d+) raw_samples=(\d+) target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0$")
     end=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
@@ -837,6 +837,18 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                 raise ValueError("Invalid shared High accounting")
     elif leases:
         raise ValueError("Unexpected shared High lease in control")
+    lean_pattern=re.compile(r"^\[STABLE01_RC2_LEAN_READER\] phase=(REVERSE|REINSTALL) legacy_pages=(\d+) legacy_bytes=(\d+) omitted_companion_bytes=(\d+) cage_shared=0 post_retire_exact=1 authority=0$")
+    lean_rows=[(i,lean_pattern.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LEAN_READER]")]
+    if lean_reader:
+        if not shared_high or len(lean_rows)!=len(leases) or not all(m for _,m in lean_rows):
+            raise ValueError("Missing or invalid lean reader receipt")
+        for (i,m),(j,p),(k,_,v) in zip(lean_rows,leases,exact_rebinds):
+            pages,bytes_=int(m[2]),int(m[3])
+            if (m[1]!=p[1] or not applies[k][0]<i<j or pages>int(p[3]) or
+                bytes_>int(p[5]) or (pages==0)!=(bytes_==0) or bytes_<pages*12 or bytes_%12):
+                raise ValueError("Invalid legacy content accounting")
+    elif lean_rows:
+        raise ValueError("Unexpected lean reader receipt in control")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
@@ -856,6 +868,9 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
                 binding_prepare=[dict(phase=m[1],donor_ms=float(m[2]),shared=bool(int(m[3])),
                     post_retire_exact=True) for _,m in prepared],
+                lean_reader=[dict(phase=m[1],legacy_pages=int(m[2]),legacy_bytes=int(m[3]),
+                    omitted_companion_bytes=int(m[4]),cage_shared=False,post_retire_exact=True)
+                    for _,m in lean_rows],
                 shared_high=[dict(phase=m[1],copied_pages=int(m[2]),shared_pages=int(m[3]),
                     copied_bytes=int(m[4]),shared_bytes=int(m[5]),donor_ms=float(m[6]),
                     post_retire_exact=True,master_alias=False) for _,m in leases],
@@ -883,9 +898,9 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -912,6 +927,8 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 env["BSE_RC2_KEEP_REVERSE_VIEW"]="1"
             if shared_high:
                 env["BSE_RC2_SHARED_HIGH"]="1"
+            if lean_reader:
+                env["BSE_RC2_LEAN_READER"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -929,7 +946,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             receipt=validate_carry_export(packet,lines,case,old["layer_uid"],evidence,source_sha)
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
-            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True)
+            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader)
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -1023,7 +1040,51 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
             review["error"]=str(exc)
     if review["result"]!="PASS": review["result"]="FAIL"
     (root/"shared_high_review.json").write_text(json.dumps(review,indent=2)+"\n",encoding="utf-8")
-    return result["result"]=="PASS" and review["result"]=="PASS"
+    lean_root=root.with_name(root.name+"_lean")
+    lean_ok=run_q09_live_publish_lane(exe,script,fixture,pending_root,lean_root,
+                                       clean,pilot,channel_bytes,True,True,True)
+    lean_review=dict(result="INCOMPLETE",scope="PRIVATE_READER_CONTENT_AND_PROJECTION",
+                     repetitions=1,order="FULL_RETAINED_SHARED_LEAN",cases={})
+    if shared_ok and lean_ok:
+        try:
+            control=json.loads((shared_root/"live_review.json").read_bytes())
+            candidate=json.loads((lean_root/"live_review.json").read_bytes())
+            for case in ("0","1","3","4"):
+                p=control["cases"][case]["publication"]
+                q=candidate["cases"][case]["publication"]
+                if ((shared_root/case/"carry.rc2").read_bytes()!=(lean_root/case/"carry.rc2").read_bytes() or
+                    p["samples"]!=q["samples"] or p["pages"]!=q["pages"]):
+                    raise ValueError("Lean reader carry/extent mismatch")
+                if channel_bytes is not None:
+                    for phase in ("q09_pending","q09_import_reopen"):
+                        name=phase+".channels.bin"
+                        if (shared_root/case/name).read_bytes()!=(lean_root/case/name).read_bytes():
+                            raise ValueError("Lean reader companion snapshot mismatch")
+                matched=(len(q["lean_reader"])==len(p["shared_high"])==len(q["shared_high"])==2 and
+                         len(p["binding_prepare"])==len(q["binding_prepare"])==2 and
+                         p["transitions"][0]["route"]==q["transitions"][0]["route"]=="SAME_VIEW")
+                if matched:
+                    for a_page,b_page,extra in zip(p["shared_high"],q["shared_high"],q["lean_reader"]):
+                        if (a_page["copied_pages"]+a_page["shared_pages"]!=b_page["copied_pages"]+b_page["shared_pages"] or
+                            a_page["copied_bytes"]+a_page["shared_bytes"]!=b_page["copied_bytes"]+b_page["shared_bytes"] or
+                            a_page["copied_bytes"]-b_page["copied_bytes"]!=extra["legacy_bytes"] or
+                            a_page["copied_pages"]-b_page["copied_pages"]!=extra["legacy_pages"]):
+                            raise ValueError("Lean reader page accounting differs from shared control")
+                    matched=all(x["legacy_pages"]>0 for x in q["lean_reader"])
+                    if channel_bytes is not None:
+                        matched=matched and all(x["omitted_companion_bytes"]>0 for x in q["lean_reader"])
+                lean_review["cases"][case]=dict(qualified=matched,leases=q["shared_high"],
+                    projection=q["lean_reader"],control_leases=p["shared_high"],
+                    control_prepare_ms=sum(x["donor_ms"] for x in p["binding_prepare"]),
+                    lean_prepare_ms=sum(x["donor_ms"] for x in q["binding_prepare"]),
+                    control_cycle_ms=p["cycle_ms"],lean_cycle_ms=q["cycle_ms"])
+            lean_review["result"]="PASS"
+            lean_review["qualification"]="EXACT" if all(x["qualified"] for x in lean_review["cases"].values()) else "FALLBACK_PRESENT"
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            lean_review["error"]=str(exc)
+    if lean_review["result"]!="PASS": lean_review["result"]="FAIL"
+    (root/"lean_reader_review.json").write_text(json.dumps(lean_review,indent=2)+"\n",encoding="utf-8")
+    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS"
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):

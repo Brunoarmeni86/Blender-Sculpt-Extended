@@ -77,6 +77,21 @@ class LivePublicationGate(unittest.TestCase):
                 shared.append(f"[STABLE01_RC2_BINDING_PREPARE] phase={phase} donor_ms=2.000000 shared=1 post_retire_exact=1 authority=0")
             shared.append(row)
         self.assertEqual(len(validate_live_publication(shared,0,evidence,receipt,True,True,True)["shared_high"]),2)
+        lean=[]
+        for row in shared:
+            if row.startswith("[STABLE01_RC2_SHARED_HIGH]"):
+                phase="REVERSE" if "phase=REVERSE" in row else "REINSTALL"
+                lean.append(f"[STABLE01_RC2_LEAN_READER] phase={phase} legacy_pages=2 legacy_bytes=1944 omitted_companion_bytes=640 cage_shared=0 post_retire_exact=1 authority=0")
+            lean.append(row)
+        self.assertEqual(len(validate_live_publication(lean,0,evidence,receipt,True,True,True,True)["lean_reader"]),2)
+        for bad in ([row.replace("legacy_pages=2","legacy_pages=4") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],
+                    [row.replace("legacy_bytes=1944","legacy_bytes=0") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],
+                    [row.replace("cage_shared=0","cage_shared=1") if row.startswith("[STABLE01_RC2_LEAN_READER]") else row for row in lean],
+                    [row for row in lean if not row.startswith("[STABLE01_RC2_LEAN_READER]")]):
+            with self.assertRaises(ValueError):
+                validate_live_publication(bad,0,evidence,receipt,True,True,True,True)
+        with self.assertRaises(ValueError):
+            validate_live_publication(lean,0,evidence,receipt,True,True,True)
         for bad in ([row.replace("master_alias=0","master_alias=1") if row.startswith("[STABLE01_RC2_SHARED_HIGH]") else row for row in shared],
                     [row.replace("shared_bytes=2916","shared_bytes=0") if row.startswith("[STABLE01_RC2_SHARED_HIGH]") else row for row in shared],
                     [row for row in shared if not row.startswith("[STABLE01_RC2_BINDING_PREPARE]")]):

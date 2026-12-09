@@ -5085,7 +5085,7 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
 }
 
 static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src,
-                      const bool omit_high)
+                      const bool omit_high, const bool omit_color_faceset = false)
 {
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -5106,7 +5106,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_corner_ids_num = src.sculpt_corner_ids_num;
   BLI_strncpy(dst.sculpt_color_attribute, src.sculpt_color_attribute,
               sizeof(dst.sculpt_color_attribute));
-  for (const MultiresColorAttribute &source : src.sculpt_color_attributes) {
+  if (!omit_color_faceset) for (const MultiresColorAttribute &source : src.sculpt_color_attributes) {
     auto *destination = MEM_new<MultiresColorAttribute>("Polypaint attribute copy");
     BLI_strncpy(destination->name, source.name, sizeof(destination->name));
     destination->grids_num = source.grids_num;
@@ -5136,7 +5136,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
     copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
-  if (src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
+  if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
     dst.sculpt_color_grids = MEM_new_array_zeroed<MultiresColorGrid>(
         src.sculpt_color_grids_num, "multires polypaint copy");
     dst.sculpt_color_grids_num = src.sculpt_color_grids_num;
@@ -5149,7 +5149,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       }
     }
   }
-  if (src.sculpt_face_set_grids && src.sculpt_face_set_grids_num > 0) {
+  if (!omit_color_faceset && src.sculpt_face_set_grids && src.sculpt_face_set_grids_num > 0) {
     dst.sculpt_face_set_grids = MEM_new_array<MultiresFaceSetGrid>(
         src.sculpt_face_set_grids_num, "multires face set copy");
     dst.sculpt_face_set_grids_num = src.sculpt_face_set_grids_num;
@@ -5184,9 +5184,10 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   copy_impl(dst,src,false);
 }
 
-void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src)
+void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src,
+                                  const bool omit_color_faceset)
 {
-  copy_impl(dst,src,true);
+  copy_impl(dst,src,true,omit_color_faceset);
 }
 
 bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
