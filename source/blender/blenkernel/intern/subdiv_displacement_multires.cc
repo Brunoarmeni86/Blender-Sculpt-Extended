@@ -93,46 +93,69 @@ static uint64_t rc2_high_key(int uid,int corner)
  * UID/Corner ID/level/extent/content match of a previous private lease
  * permits sharing. Initial generations allocate their own immutable High.
  * Axis/Low and all companion payloads still use the existing deep copy. */
+static bool rc2_high_refuse(const char *stage,const char *reason,
+                            int uid=0,int corner=0,int level=0,int samples=0)
+{
+  std::printf("[STABLE01_RC2_HIGH_REFUSED] stage=%s reason=%s uid=%d corner=%d "
+              "level=%d samples=%d authority=0\n",stage,reason,uid,corner,level,samples);
+  std::fflush(stdout);
+  return false;
+}
+
 static bool rc2_prepare_high_leases(const MultiresModifierData &src,
                                    const RC2LayerSnapshotRelease *previous,
                                    RC2LayerSnapshotRelease &out)
 {
   if (!src.sculpt_corner_ids || src.sculpt_corner_ids_num<=0 ||
       MEM_allocN_len(src.sculpt_corner_ids)<size_t(src.sculpt_corner_ids_num)*sizeof(int))
-    return false;
+    return rc2_high_refuse("prepare","corner_extent");
   std::unordered_map<uint64_t,const RC2HighPageLease *> old;
   if (previous && previous->leased) {
     old.reserve(previous->pages.size());
     for (const auto &p:previous->pages) {
-      if (!p.slot || !p.owner || p.slot->disps!=p.owner.get() ||
-          !old.emplace(rc2_high_key(p.uid,p.corner),&p).second) return false;
+      if (!p.slot || !p.owner || p.slot->disps!=p.owner.get() || p.uid<0 ||
+          p.corner<=0)
+        return rc2_high_refuse("prepare","prior_slot",p.uid,p.corner,p.level,p.samples);
+      /* An unassigned legacy UID is valid for evaluation, but it does not
+       * identify a persistent layer across generations. Never match it. */
+      if (p.uid>0 && !old.emplace(rc2_high_key(p.uid,p.corner),&p).second)
+        return rc2_high_refuse("prepare","prior_duplicate",p.uid,p.corner,p.level,p.samples);
     }
   }
   std::unordered_set<uint64_t> seen;
   for (const auto &layer:src.sculpt_layers) {
-    if (layer.sculpt_uid<=0) return false;
+    if (layer.sculpt_uid<0)
+      return rc2_high_refuse("prepare","negative_uid",layer.sculpt_uid);
     if (!layer.disps) continue;
     if (layer.grids_num!=src.sculpt_corner_ids_num ||
-        MEM_allocN_len(layer.disps)<size_t(layer.grids_num)*sizeof(MDisps)) return false;
+        MEM_allocN_len(layer.disps)<size_t(layer.grids_num)*sizeof(MDisps))
+      return rc2_high_refuse("prepare","directory_extent",layer.sculpt_uid,0,layer.level,layer.grids_num);
+    std::unordered_set<int> local_corners;
     for (int g=0;g<layer.grids_num;++g) {
       const auto &native=layer.disps[g];
       const int corner=src.sculpt_corner_ids[g];
       const auto key=rc2_high_key(layer.sculpt_uid,corner);
-      if (corner<=0 || !seen.insert(key).second) return false;
+      if (corner<=0 || !local_corners.insert(corner).second ||
+          (layer.sculpt_uid>0 && !seen.insert(key).second))
+        return rc2_high_refuse("prepare","identity",layer.sculpt_uid,corner,native.level,native.totdisp);
       if (!native.disps) continue;
       if (native.level<1 || native.level>9 || native.level!=layer.level ||
-          native.totdisp<=0) return false;
+          native.totdisp<=0)
+        return rc2_high_refuse("prepare","level",layer.sculpt_uid,corner,native.level,native.totdisp);
       const uint64_t side=grid_size_from_level(native.level);
-      if (uint64_t(native.totdisp)!=side*side) return false;
+      if (uint64_t(native.totdisp)!=side*side)
+        return rc2_high_refuse("prepare","area",layer.sculpt_uid,corner,native.level,native.totdisp);
       const uint64_t bytes=uint64_t(native.totdisp)*sizeof(float[3]);
-      if (MEM_allocN_len(native.disps)<bytes) return false;
+      if (MEM_allocN_len(native.disps)<bytes)
+        return rc2_high_refuse("prepare","page_extent",layer.sculpt_uid,corner,native.level,native.totdisp);
       RC2HighPageLease next;
       next.uid=layer.sculpt_uid;next.corner=corner;next.level=native.level;
       next.samples=native.totdisp;
-      const auto found=old.find(key);
+      const auto found=layer.sculpt_uid>0?old.find(key):old.end();
       if (found!=old.end()) {
         const auto &p=*found->second;
-        if (p.owner.get()==native.disps) return false;
+        if (p.owner.get()==native.disps)
+          return rc2_high_refuse("prepare","master_alias",layer.sculpt_uid,corner,native.level,native.totdisp);
         if (p.level==next.level && p.samples==next.samples &&
             MEM_allocN_len(p.owner.get())>=bytes &&
             std::memcmp(p.owner.get(),native.disps,bytes)==0) {
@@ -142,7 +165,8 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
       }
       if (!next.owner) {
         auto *copy=MEM_dupalloc(native.disps);
-        if (!copy) return false;
+        if (!copy)
+          return rc2_high_refuse("prepare","allocation",layer.sculpt_uid,corner,native.level,native.totdisp);
         next.owner=std::shared_ptr<void>(copy,[](void *p) {
           MEM_delete(static_cast<float (*)[3]>(p));
         });
@@ -163,28 +187,33 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
   auto it=src.sculpt_layers.begin();
   size_t page=0;
   for (auto &layer:dst.sculpt_layers) {
-    if (it==src.sculpt_layers.end()) return false;
+    if (it==src.sculpt_layers.end()) return rc2_high_refuse("install","layer_count");
     const auto &from=*it;
     ++it;
     if (layer.sculpt_uid!=from.sculpt_uid || layer.grids_num!=from.grids_num ||
-        bool(layer.disps)!=bool(from.disps)) return false;
+        bool(layer.disps)!=bool(from.disps))
+      return rc2_high_refuse("install","layer_descriptor",layer.sculpt_uid);
     if (!layer.disps) continue;
     for (int g=0;g<layer.grids_num;++g) {
       auto &slot=layer.disps[g];
       const auto &native=from.disps[g];
       if (slot.disps || slot.level!=native.level || slot.totdisp!=native.totdisp)
-        return false;
+        return rc2_high_refuse("install","grid_descriptor",layer.sculpt_uid,src.sculpt_corner_ids[g],slot.level,slot.totdisp);
       if (!native.disps) continue;
-      if (page>=owner.pages.size()) return false;
+      if (page>=owner.pages.size())
+        return rc2_high_refuse("install","page_count",layer.sculpt_uid,src.sculpt_corner_ids[g]);
       auto &lease=owner.pages[page++];
       if (lease.uid!=layer.sculpt_uid || lease.corner!=src.sculpt_corner_ids[g] ||
           lease.level!=slot.level || lease.samples!=slot.totdisp ||
-          !lease.owner || lease.slot || lease.owner.get()==native.disps) return false;
+          !lease.owner || lease.slot || lease.owner.get()==native.disps)
+        return rc2_high_refuse("install","lease_descriptor",layer.sculpt_uid,src.sculpt_corner_ids[g],slot.level,slot.totdisp);
       lease.slot=&slot;
       slot.disps=static_cast<float (*)[3]>(lease.owner.get());
     }
   }
-  return it==src.sculpt_layers.end() && page==owner.pages.size();
+  if (it!=src.sculpt_layers.end() || page!=owner.pages.size())
+    return rc2_high_refuse("install","final_count");
+  return true;
 }
 
 struct MultiresDisplacementData {
@@ -1077,23 +1106,30 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     const bool shared=shared_env && std::strcmp(shared_env,"1")==0 &&
                       live_env && std::strcmp(live_env,"1")==0;
     if (shared) {
+      std::printf("[STABLE01_RC2_HIGH_BEGIN] prior=%d layers=%d corners=%d authority=0\n",
+                  int(previous!=nullptr),int(mmd.sculpt_layers.count()),mesh.corners_num);
+      std::fflush(stdout);
       const RC2LayerSnapshotRelease *prior=nullptr;
       if (previous) {
         const auto *binding=previous->displacement_evaluator;
         if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data)
-          return false;
+          return rc2_high_refuse("attach","prior_binding");
         const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
         if (data.subdiv!=previous || !data.is_initialized || !data.staged_binding_complete ||
             !data.rc2_owned_layers || !data.rc2_owned_cage ||
             data.mmd!=data.rc2_owned_layers.get() || data.mesh!=data.rc2_owned_cage.get())
-          return false;
+          return rc2_high_refuse("attach","prior_owner");
         prior=&data.rc2_owned_layers.get_deleter();
-        if (!prior->leased) return false;
+        if (!prior->leased) return rc2_high_refuse("attach","prior_not_leased");
       }
       auto &owner=layers.get_deleter();
       if (!rc2_prepare_high_leases(mmd,prior,owner)) return false;
       multires_layers::copy_rc2_private_without_high(*layers,mmd);
       if (!rc2_install_high_leases(*layers,mmd,owner)) return false;
+      std::printf("[STABLE01_RC2_HIGH_INSTALLED] copied=%llu shared=%llu authority=0\n",
+                  static_cast<unsigned long long>(owner.stats.copied_pages),
+                  static_cast<unsigned long long>(owner.stats.shared_pages));
+      std::fflush(stdout);
     }
     else {
       multires_layers::copy(*layers,mmd);
@@ -1101,16 +1137,19 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     const auto copied=multires_layers::inspect_storage(*layers,*cage,true);
     if (copied.rejected || copied.binding!=inventory.binding ||
         copied.bytes!=inventory.bytes || copied.descriptors!=inventory.descriptors ||
-        copied.materialized!=inventory.materialized) return false;
+        copied.materialized!=inventory.materialized)
+      return shared?rc2_high_refuse("attach","inventory"):false;
     displacement_attach_from_multires(&subdiv,cage.get(),layers.get(),float4x4::identity());
-    if (!subdiv.displacement_evaluator) return false;
+    if (!subdiv.displacement_evaluator)
+      return shared?rc2_high_refuse("attach","displacement"):false;
     auto &data=*static_cast<MultiresDisplacementData *>(subdiv.displacement_evaluator->user_data);
     /* Transfer BEFORE binding the correction ranges. A later refusal
      * leaves the caller's Subdiv as the sole owner until destruction. */
     data.rc2_owned_cage=std::move(cage);
     data.rc2_owned_layers=std::move(layers);
     if (!displacement_bind_staged_corrections(
-            subdiv,*data.rc2_owned_cage,*data.rc2_owned_layers)) return false;
+            subdiv,*data.rc2_owned_cage,*data.rc2_owned_layers))
+      return shared?rc2_high_refuse("attach","correction_binding"):false;
     std::printf("[STABLE01_RC2_OWNED_EVALUATOR] result=BOUND logical_bytes=%llu "
                 "cage_owned=1 layers_owned=1 authority=0\n",
                 static_cast<unsigned long long>(logical_bytes));
