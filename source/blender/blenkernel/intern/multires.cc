@@ -14339,10 +14339,10 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
       }
       /* Cover both removed and introduced correction terms, including
        * correction-only changes that do not replace a High page. */
-      const auto *active=multires_layers::active(mmd);
+      const auto *active=bke::multires_layers::active(mmd);
       if (!active || active->sculpt_uid!=proposal.uid ||
-          !multires_layers::axis_stage_valid(*active) ||
-          !multires_layers::residual_stage_valid(*active) ||
+          !bke::multires_layers::axis_stage_valid(*active) ||
+          !bke::multires_layers::residual_stage_valid(*active) ||
           !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=ccg.grids_num)
         return;
       std::unordered_set<int> terms(old_term_corners.begin(),old_term_corners.end());
