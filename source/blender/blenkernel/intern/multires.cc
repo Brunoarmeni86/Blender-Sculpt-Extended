@@ -95,6 +95,9 @@
 #include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
+#include "BKE_multires_carry_transfer_stable01.hh"
+#include "BKE_global.hh"
+#include <fstream>
 #include "BKE_multires_seam_solver_stable01.hh"
 #include "BKE_multires_region_closure.hh"
 #include "BKE_multires_region_payload.hh"
@@ -13779,6 +13782,90 @@ static bool multires_rc2_private_exchange_trial(
   return true;
 }
 
+/* D4D3b: transfer only stable identities and owned binary32 values.
+ * The outer caller must finish its native boundary check before emitting
+ * the packet. No address or runtime generation enters the wire format. */
+static bool multires_rc2_make_carry_packet(
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const RC2OwnedCarryProposal &proposal,
+    const bke::multires_layer_residual::CorrectionState &prior,
+    std::vector<uint32_t> &words)
+{
+  namespace storage = bke::multires_layer_residual;
+  namespace wire = storage::carry_transfer;
+  wire::Packet p;
+  p.modifier_uid=mmd.modifier.persistent_uid;
+  p.layer_uid=proposal.uid;
+  p.level=proposal.level;
+  std::memcpy(&p.strength_bits,&proposal.strength,sizeof(float));
+  p.corners.assign(mmd.sculpt_corner_ids,mmd.sculpt_corner_ids+mmd.sculpt_corner_ids_num);
+  p.before=prior;
+  const auto bits=[](const float *v) {
+    storage::Bits b{};
+    std::memcpy(b.data(),v,sizeof(float)*3);
+    return b;
+  };
+  const auto page_bits=[&](const RC2OwnedCarryProposal::Grid *page) {
+    std::vector<storage::Bits> out;
+    if (page) {
+      out.resize(proposal.area);
+      for (int i=0;i<proposal.area;++i) out[i]=bits(page[i]);
+    }
+    return out;
+  };
+  for (const auto &page:proposal.pages) {
+    p.pages.push_back({page.corner,page_bits(page.original),page_bits(page.replacement)});
+  }
+  std::sort(p.pages.begin(),p.pages.end(),[](const auto &a,const auto &b) {
+    return a.corner<b.corner;
+  });
+  for (int i=0;i<proposal.terms->axis_stage_num;++i) {
+    const auto &r=proposal.terms->axis_stage[i];
+    uint32_t tangent=0;
+    std::memcpy(&tangent,&r.tangent_z,sizeof(float));
+    p.after.axis.push_back({p.layer_uid,r.corner_id,p.level,uint32_t(r.sample),
+                            bits(r.high),tangent});
+  }
+  for (int i=0;i<proposal.terms->residual_stage_num;++i) {
+    const auto &r=proposal.terms->residual_stage[i];
+    p.after.low.push_back({p.layer_uid,r.corner_id,p.level,uint32_t(r.sample),
+                           bits(r.high),bits(r.low)});
+  }
+  p.target.reserve(ccg.positions.size());
+  for (const auto &v:ccg.positions) {
+    storage::Bits b{};
+    for (int a=0;a<3;++a) std::memcpy(&b[a],&v[a],sizeof(float));
+    p.target.push_back(b);
+  }
+  std::vector<uint32_t> encoded,roundtrip;
+  wire::Packet decoded;
+  if (!wire::encode(p,encoded) || !wire::decode(encoded,decoded) ||
+      !wire::encode(decoded,roundtrip) || roundtrip!=encoded) return false;
+  words.swap(encoded);
+  return true;
+}
+
+/* Explicit little-endian bytes. The disposable runner owns the output
+ * directory and only accepts a file accompanied by matching telemetry.
+ * A failed write is never publication authority. */
+static bool multires_rc2_write_carry_packet(const char *path,
+                                            const std::vector<uint32_t> &words)
+{
+  if (!path || !*path || words.empty()) return false;
+  std::ofstream out(path,std::ios::binary|std::ios::trunc);
+  if (!out) return false;
+  for (uint32_t word:words) {
+    unsigned char bytes[4]={static_cast<unsigned char>(word),
+                            static_cast<unsigned char>(word>>8),
+                            static_cast<unsigned char>(word>>16),
+                            static_cast<unsigned char>(word>>24)};
+    out.write(reinterpret_cast<const char *>(bytes),sizeof(bytes));
+  }
+  out.close();
+  return bool(out);
+}
+
 static const char *multires_rc2_second_stroke_trial(
     Mesh &mesh,
     const MultiresModifierData &mmd,
@@ -13786,8 +13873,10 @@ static const char *multires_rc2_second_stroke_trial(
     const bke::multires_layer_residual::CorrectionState &prior,
     uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
     uint64_t &r_mismatch, uint64_t &r_protected,
-    const bool verify_other_layers = false)
+    const bool verify_other_layers = false,
+    std::vector<uint32_t> *r_packet = nullptr)
 {
+  if (r_packet) r_packet->clear();
   std::unique_ptr<RC2OwnedCarryProposal> owned;
   const char *result = multires_rc2_second_stroke_trial_impl(
       mesh,mmd,ccg,prior,r_changed,r_pages,r_revoked,r_mismatch,r_protected,
@@ -13803,6 +13892,9 @@ static const char *multires_rc2_second_stroke_trial(
               static_cast<unsigned long long>(owned ? owned->pages.size() : 0),
               static_cast<unsigned long long>(owned && owned->terms ? owned->terms->axis_stage_num : 0),
               static_cast<unsigned long long>(owned && owned->terms ? owned->terms->residual_stage_num : 0));
+  if (valid && exact && r_packet &&
+      !multires_rc2_make_carry_packet(mmd,ccg,*owned,prior,*r_packet))
+    return "REFUSED_TRANSFER_CODEC";
   return valid ? result : "REFUSED_OWNED_ORACLE";
 }
 
@@ -14219,6 +14311,17 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const bool multi=phase && std::strcmp(phase,"q09_pending")==0 && case_env &&
               (std::strcmp(case_env,"6")==0 || std::strcmp(case_env,"7")==0) &&
               std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")==0;
+          const char *packet_path=std::getenv("BSE_RC2_CARRY_EXPORT");
+          const char *corrected_env=std::getenv("BSE_RC2_CORRECTED_EVAL");
+          const bool export_requested=G.background && !multi && phase &&
+              std::strcmp(phase,"q09_pending")==0 && case_env &&
+              (std::strcmp(case_env,"0")==0 || std::strcmp(case_env,"1")==0 ||
+               std::strcmp(case_env,"3")==0 || std::strcmp(case_env,"4")==0) &&
+              corrected_env && std::strcmp(corrected_env,"1")==0 &&
+              packet_path && *packet_path &&
+              std::strcmp(object->id.name+2,"RC2_RESIDUAL_IO_SOURCE")==0 &&
+              std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")==0;
+          std::vector<uint32_t> packet_words;
           std::vector<unsigned char> geometry_witness;
           size_t payload_offset = 0;
           const bool captured = !exhausted &&
@@ -14231,7 +14334,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                   std::strcmp(case_env,"6")==0?0.5f:-0.5f,
                   changed,pages,revoked,mismatch,protected_mismatch) :
               multires_rc2_second_stroke_trial(
-                  *prior_mesh,*mmd,*ccg,prior,changed,pages,revoked,mismatch,protected_mismatch);
+                  *prior_mesh,*mmd,*ccg,prior,changed,pages,revoked,mismatch,protected_mismatch,
+                  false,export_requested ? &packet_words : nullptr);
           const auto boundary_matches = [&]() {
             if (exhausted || !BLI_thread_is_main() ||
                 object->runtime->sculpt_session != &ss ||
@@ -14280,6 +14384,16 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                       "detached=%d master_stores=0 authority=0\n",
                       boundary_ok ? "MATCH" : "REFUSED", int(exhausted), int(multi));
           if (!boundary_ok) result = "REFUSED_STALE_BOUNDARY";
+          if (export_requested) {
+            const bool exact=std::strcmp(result,"EXACT_PRIVATE")==0 ||
+                             std::strcmp(result,"EXACT_PRIVATE_LOW")==0;
+            const bool written=exact && geometry_ok && stale_refused && boundary_ok &&
+                multires_rc2_write_carry_packet(packet_path,packet_words);
+            std::printf("[STABLE01_RC2_CARRY_EXPORT] result=%s words=%llu "
+                        "master_stores=0 authority=0\n",written?"MATCH":"REFUSED",
+                        static_cast<unsigned long long>(packet_words.size()));
+            if (!written) result="REFUSED_TRANSFER_EXPORT";
+          }
           std::printf("[STABLE01_RC2_SECOND_STROKE] result=%s changed=%llu pages=%llu "
                       "revoked=%llu mismatch=%llu protected_mismatch=%llu pending=1 "
                       "master_stores=0 authority=0\n", result,
