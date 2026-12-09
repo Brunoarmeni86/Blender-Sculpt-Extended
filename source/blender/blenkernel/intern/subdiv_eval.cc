@@ -400,6 +400,60 @@ void eval_displacement(Subdiv *subdiv,
       subdiv->displacement_evaluator, ptex_face_index, u, v, dPdu, dPdv, r_D);
 }
 
+/* Shared exact native accumulation, before final float32 rounding.
+ * No modification of evaluator bindings or record order. */
+bool eval_bound_multires_residual_rc2(Subdiv *subdiv,
+                                     int ptex_face_index,
+                                     float u,
+                                     float v,
+                                     std::array<double, 3> &residual)
+{
+  residual = {};
+  if (!subdiv) return false;
+  if (subdiv->rc2_bound_residuals.is_empty()) return true;
+  /* One sparse lookup per raw PTEX sample. No reader census or tangent
+   * response evaluation on a face without bound terms. Process layers
+   * in stack order and native readers in their existing order. */
+  const auto &records = subdiv->rc2_bound_residuals;
+  const auto &ranges = subdiv->rc2_bound_residual_ranges;
+  auto *range = std::lower_bound(ranges.begin(), ranges.end(), ptex_face_index,
+      [](const MultiresBoundResidualRange &r, int ptex) { return r.ptex < ptex; });
+  bool valid = subdiv->rc2_bound_residual_area > 0 && !ranges.is_empty();
+  while (valid && range != ranges.end() && range->ptex == ptex_face_index) {
+    if (range->begin < 0 || range->end <= range->begin || range->end > records.size()) {
+      valid = false;
+      break;
+    }
+    const auto *first = records.begin() + range->begin;
+    const auto *last = records.begin() + range->end;
+    std::array<uint64_t, 4> readers{};
+    int count = 0;
+    valid = displacement_raw_read_slots_rc2(
+        *subdiv, first->directory, ptex_face_index, u, v, readers, count);
+    for (int j = 0; valid && j < count; ++j) {
+      const uint64_t slot = readers[j];
+      const auto *entry = std::lower_bound(first, last, slot,
+          [](const MultiresBoundResidual &r, uint64_t key) { return r.slot < key; });
+      if (entry == last || entry->slot != slot) continue;
+      for (int axis = 0; axis < 3; ++axis) {
+        if (entry->low[axis] == 0.0f) continue;
+        float3 response;
+        if (!displacement_raw_layer_response_stable01(
+                *subdiv, first->directory, ptex_face_index, u, v,
+                int(slot / subdiv->rc2_bound_residual_area),
+                int(slot % subdiv->rc2_bound_residual_area), axis, response)) {
+          valid = false;
+          break;
+        }
+        for (int a = 0; a < 3; ++a)
+          residual[a] += double(response[a]) * double(entry->low[axis]);
+      }
+    }
+    ++range;
+  }
+  return valid;
+}
+
 float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u, const float v)
 {
   float3 r_P;
@@ -447,48 +501,9 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
       }
     }
     if (!subdiv->rc2_bound_residuals.is_empty()) {
-      /* One sparse lookup per raw PTEX sample. No reader census or tangent
-       * response evaluation on a face without bound terms. Process layers
-       * in stack order and native readers in their existing order. */
-      const auto &records = subdiv->rc2_bound_residuals;
-      const auto &ranges = subdiv->rc2_bound_residual_ranges;
-      auto *range = std::lower_bound(ranges.begin(), ranges.end(), ptex_face_index,
-          [](const MultiresBoundResidualRange &r, int ptex) { return r.ptex < ptex; });
       std::array<double, 3> residual{};
-      bool valid = subdiv->rc2_bound_residual_area > 0 && !ranges.is_empty();
-      while (valid && range != ranges.end() && range->ptex == ptex_face_index) {
-        if (range->begin < 0 || range->end <= range->begin || range->end > records.size()) {
-          valid = false;
-          break;
-        }
-        const auto *first = records.begin() + range->begin;
-        const auto *last = records.begin() + range->end;
-        std::array<uint64_t, 4> readers{};
-        int count = 0;
-        valid = displacement_raw_read_slots_rc2(
-            *subdiv, first->directory, ptex_face_index, u, v, readers, count);
-        for (int j = 0; valid && j < count; ++j) {
-          const uint64_t slot = readers[j];
-          const auto *entry = std::lower_bound(first, last, slot,
-              [](const MultiresBoundResidual &r, uint64_t key) { return r.slot < key; });
-          if (entry == last || entry->slot != slot) continue;
-          for (int axis = 0; axis < 3; ++axis) {
-            if (entry->low[axis] == 0.0f) continue;
-            float3 response;
-            if (!displacement_raw_layer_response_stable01(
-                    *subdiv, first->directory, ptex_face_index, u, v,
-                    int(slot / subdiv->rc2_bound_residual_area),
-                    int(slot % subdiv->rc2_bound_residual_area), axis, response)) {
-              valid = false;
-              break;
-            }
-            for (int a = 0; a < 3; ++a)
-              residual[a] += double(response[a]) * double(entry->low[axis]);
-          }
-        }
-        ++range;
-      }
-      if (!valid) return float3(std::numeric_limits<float>::quiet_NaN());
+      if (!eval_bound_multires_residual_rc2(subdiv, ptex_face_index, u, v, residual))
+        return float3(std::numeric_limits<float>::quiet_NaN());
       for (int a = 0; a < 3; ++a) {
         if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
       }

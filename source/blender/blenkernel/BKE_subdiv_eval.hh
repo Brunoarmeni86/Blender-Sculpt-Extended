@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
 struct OpenSubdiv_EvaluatorCache;
@@ -92,6 +94,13 @@ void eval_displacement(Subdiv *subdiv,
 
 /** Evaluate point on a limit surface with displacement applied to it. */
 float3 eval_final_point(Subdiv *subdiv, int ptex_face_index, float u, float v);
+
+/** Native ordered bound-Low sum before the final float32 rounding. */
+bool eval_bound_multires_residual_rc2(Subdiv *subdiv,
+                                     int ptex_face_index,
+                                     float u,
+                                     float v,
+                                     std::array<double, 3> &residual);
 
 }  // namespace bke::subdiv
 }  // namespace blender

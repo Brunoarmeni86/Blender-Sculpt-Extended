@@ -54,6 +54,10 @@ int main()
   check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
         uid,level,area,before,after,both_out) && both_out.low.size()==1 &&
         same_record(both_out.low[0],next_shared), "D3c replace stale Low with solved term");
+  check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
+        uid,level,area,before,after,both_out) && both_out.axis.size()==1 &&
+        same_axis_record(both_out.axis[0],changed) && same_record(both_out.low[0],next_shared),
+        "D3d2 regenerated Axis and Low share final High");
   auto stale_solution=next_shared; stale_solution.expected_high=shared.expected_high;
   check(!reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,stale_solution}},
         uid,level,area,before,after,both_out) && both_out.low.size()==1 &&

@@ -12873,19 +12873,119 @@ static const char *multires_rc2_second_stroke_trial(
   }
   if (!r_mismatch && !r_protected) return "EXACT_PRIVATE";
   if (r_protected || !active_shadow) return "REJECTED_ORACLE";
-  /* Q09D3c: optional bounded interior Low re-solve. Keep the accepted
-   * private High and surviving Axis terms. Remove the active Low only in
-   * the detached descriptor, then solve its complete replacement. Other
-   * Low owners would change the double-accumulation baseline: refuse. */
-  for (const auto &entry : mmd.sculpt_layers) {
-    if (&entry != layer && bke::multires_layers::residual_stage_present(entry))
-      return "LOW_REFUSED_MULTILAYER";
-  }
+  /* Q09D3d2/d3: remove only active Low, preserving all other layer
+   * contributions and their native accumulation order. */
   after.reset();
   active_shadow->residual_stage = nullptr;
   active_shadow->residual_stage_num = 0;
+  MultiresSculptLayer *axis_owner = nullptr;
+  BLI_SCOPED_DEFER([&]() {
+    if (axis_owner) bke::multires_layers::destroy_detached(*axis_owner);
+  });
   auto plain = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
   if (!plain || !plain->subdiv) return "LOW_REFUSED_REFERENCE";
+  /* Regenerate stale previous Axis terms only on their certified interior
+   * writer, when the native response is strictly planar. Keep surviving
+   * terms and test the proposed replacement as one detached stack. */
+  auto trial_axis_edits = axis_edits;
+  size_t regenerated = 0;
+  {
+    const auto offsets = bke::subdiv::face_ptex_offset_get(plain->subdiv);
+    for (auto &edit : trial_axis_edits) {
+      if (!edit.expected || edit.proposed) continue;
+      const auto &old = *edit.expected;
+      const auto found = by_corner.find(old.corner_id);
+      if (found == by_corner.end() || old.sample >= uint32_t(area)) continue;
+      const int g = found->second, i = int(old.sample);
+      const uint64_t slot = uint64_t(g)*area+i;
+      const auto &p = plain->positions[int64_t(slot)];
+      const auto &target = ccg.positions[int64_t(slot)];
+      const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+      const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[int64_t(slot)];
+      if (i%side==0 || i%side==side-1 || i/side==0 || i/side==side-1 ||
+          !directory[g].disps || !bke::multires_seam_solver::writable(true,true,hidden,mask) ||
+          p.x!=target.x || p.y!=target.y || p.z==target.z) continue;
+      int ptex;
+      float u,v;
+      std::array<uint64_t,4> reads{};
+      int count=0;
+      float3 response;
+      if (!multires_perf06_raw_coordinates(ccg,mesh.faces(),offsets,slot,ptex,u,v) ||
+          !bke::subdiv::displacement_raw_read_slots_rc2(
+              *plain->subdiv,directory.data(),ptex,u,v,reads,count) ||
+          count!=1 || reads[0]!=slot ||
+          !bke::subdiv::displacement_raw_layer_response_stable01(
+              *plain->subdiv,directory.data(),ptex,u,v,g,i,2,response) ||
+          response.x!=0.0f || response.y!=0.0f || response.z!=layer->strength) continue;
+      float3 limit,du,dv,disp;
+      bke::subdiv::eval_limit_point_and_derivatives(plain->subdiv,ptex,u,v,limit,du,dv);
+      bke::subdiv::eval_displacement(plain->subdiv,ptex,u,v,du,dv,disp);
+      std::array<double,3> other{};
+      if (!bke::subdiv::eval_bound_multires_residual_rc2(plain->subdiv,ptex,u,v,other) ||
+          other[2]!=0.0 || limit.z!=0.0f || !finite_exact(limit+disp,p)) continue;
+      const float correction=(target.z-disp.z)/layer->strength;
+      if (!std::isfinite(correction) || correction==0.0f) continue;
+      auto term=old;
+      std::memcpy(term.expected_high.data(),directory[g].disps[i],sizeof(float)*3);
+      std::memcpy(&term.tangent_z,&correction,sizeof(correction));
+      edit.proposed=term;
+      ++regenerated;
+    }
+  }
+  if (regenerated) {
+    storage::CorrectionState axis_trial;
+    if (!storage::reconcile_corrections(prior,affected,trial_axis_edits,low_edits,
+          layer->sculpt_uid,level,uint32_t(area),old_high,next_high,axis_trial))
+      return "AXIS_REFUSED_RECONCILE";
+    axis_owner=MEM_new<MultiresSculptLayer>("RC2 second stroke regenerated Axis");
+    if (!axis_owner) return "AXIS_REFUSED_ALLOCATION";
+    axis_owner->sculpt_uid=layer->sculpt_uid;
+    axis_owner->level=level;
+    Vector<MultiresLayerAxisStage> terms;
+    for (const auto &r:axis_trial.axis) {
+      MultiresLayerAxisStage item{};
+      item.corner_id=r.corner_id; item.sample=int(r.sample);
+      std::memcpy(item.high,r.expected_high.data(),sizeof(item.high));
+      std::memcpy(&item.tangent_z,&r.tangent_z,sizeof(item.tangent_z));
+      terms.append(item);
+    }
+    if (!bke::multires_layers::axis_stage_set_detached(*axis_owner,terms.as_span()))
+      return "AXIS_REFUSED_TERMS";
+    /* Do not mutate a descriptor still borrowed by an evaluator. */
+    Array<float3> baseline=std::move(plain->positions);
+    plain.reset();
+    active_shadow->axis_stage=axis_owner->axis_stage;
+    active_shadow->axis_stage_num=axis_owner->axis_stage_num;
+    auto trial=multires_perf06_full_reference(mesh,shadow,ccg,nullptr,{},{},{},true);
+    uint64_t improved=0, rejected=0;
+    if (trial) {
+      for (int64_t slot=0;slot<n;++slot) {
+        const auto &p=trial->positions[slot], &target=ccg.positions[slot];
+        const bool changed=!finite_exact(baseline[slot],p);
+        improved+=changed && finite_exact(target,p);
+        rejected+=changed && !finite_exact(target,p);
+        const bool hidden=!ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[slot/area][slot%area]);
+        const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[slot];
+        rejected+=changed && !bke::multires_seam_solver::writable(true,true,hidden,mask);
+      }
+    }
+    if (trial && improved && !rejected) {
+      plain=std::move(trial);
+      axis_edits.swap(trial_axis_edits);
+    }
+    else {
+      trial.reset();
+      active_shadow->axis_stage=owner->axis_stage;
+      active_shadow->axis_stage_num=owner->axis_stage_num;
+      plain=multires_perf06_full_reference(mesh,shadow,ccg,nullptr,{},{},{},true);
+      if (!plain || !plain->subdiv) return "AXIS_REFUSED_RESTORE";
+    }
+    std::printf("[STABLE01_RC2_SECOND_STROKE_AXIS] proposed=%llu improved=%llu "
+                "rejected=%llu retained=%d master_stores=0 authority=0\n",
+                static_cast<unsigned long long>(regenerated),
+                static_cast<unsigned long long>(improved),
+                static_cast<unsigned long long>(rejected),int(improved && !rejected));
+  }
   const auto offsets = bke::subdiv::face_ptex_offset_get(plain->subdiv);
   /* Q09D3d1: build one bounded native-reader system for the residual
    * outputs and every raw dependency of their canonical seam groups.
@@ -12946,6 +13046,7 @@ static const char *multires_rc2_second_stroke_trial(
     float u,v;
     Slot slot;
     float3 limit, displacement;
+    std::array<double,3> other_low{};
     std::array<uint64_t,4> reads{};
     int count = 0;
   };
@@ -12976,7 +13077,15 @@ static const char *multires_rc2_second_stroke_trial(
         plain->subdiv,eq.ptex,eq.u,eq.v,eq.limit,du,dv);
     bke::subdiv::eval_displacement(
         plain->subdiv,eq.ptex,eq.u,eq.v,du,dv,eq.displacement);
-    if (!finite_exact(eq.limit + eq.displacement,plain->positions[int64_t(slot)]))
+    if (!bke::subdiv::eval_bound_multires_residual_rc2(
+            plain->subdiv,eq.ptex,eq.u,eq.v,eq.other_low))
+      return "LOW_REFUSED_OTHER_LAYER";
+    float3 raw=eq.limit+eq.displacement;
+    for (int a=0;a<3;++a) {
+      if (eq.other_low[a]!=0.0)
+        raw[a]=float((double(eq.limit[a])+double(eq.displacement[a]))+eq.other_low[a]);
+    }
+    if (!finite_exact(raw,plain->positions[int64_t(slot)]))
       return "LOW_REFUSED_RAW_BASELINE";
     for (int j = 0; j < eq.count; ++j) {
       if (!writable_slot(eq.reads[j])) return "LOW_REFUSED_WRITER";
@@ -12998,7 +13107,7 @@ static const char *multires_rc2_second_stroke_trial(
       const auto &p=plain->positions[int64_t(eq.slot)];
       for (int a=0;a<3;++a)
         rhs[j*3+a] = target[a]==p[a] ? 0.0 :
-            double(target[a])-(double(eq.limit[a])+double(eq.displacement[a]));
+            double(target[a])-((double(eq.limit[a])+double(eq.displacement[a]))+eq.other_low[a]);
       for (int k=0;k<eq.count;++k) {
         const Slot writer=eq.reads[k];
         /* Native response already accumulates duplicate reader aliases. */
