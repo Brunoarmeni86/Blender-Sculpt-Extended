@@ -14275,6 +14275,10 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
         return false;
       if (r_payload_offset && n && !*r_payload_offset)
         *r_payload_offset = cursor-n;
+      /* Visibility was previously represented only by its address. */
+      const size_t hidden_bytes=grid.hidden ? BLI_BITMAP_SIZE(grid.totdisp) : 0;
+      if ((grid.hidden && (!hidden_bytes || MEM_allocN_len(grid.hidden)<hidden_bytes)) ||
+          !block(grid.hidden,hidden_bytes)) return false;
     }
     return true;
   };
@@ -14311,6 +14315,84 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
         !block(layer.residual_stage,size_t(layer.residual_stage_num)*sizeof(MultiresLayerResidualStage)))
       return false;
   }
+  /* D4D4g: persistent non-position payloads are independent of High,
+   * Axis and Low. Include native Mask, HR Face Sets, active/inactive
+   * Polypaint, and coarse sculpt attributes. Strict extent checks before
+   * comparing logical bytes; absence is distinct from a materialized zero. */
+  const auto *masks=static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK));
+  if (!value(uintptr_t(masks))) return false;
+  if (masks) {
+    if (MEM_allocN_len(masks)<size_t(mesh.corners_num)*sizeof(GridPaintMask)) return false;
+    for (int g=0;g<mesh.corners_num;++g) {
+      const auto &mask=masks[g];
+      if (!value(mask.level)) return false;
+      size_t n=0;
+      if (mask.data) {
+        if (mask.level<1 || mask.level>13) return false;
+        const size_t side=(size_t(1)<<(mask.level-1))+1;
+        n=side*side*sizeof(float);
+        if (MEM_allocN_len(mask.data)<n) return false;
+      }
+      if (!block(mask.data,n)) return false;
+    }
+  }
+  const auto colors=[&](const MultiresColorGrid *grids,int count,int level) {
+    if (!value(uintptr_t(grids)) || !value(count) || !value(level)) return false;
+    if (!grids) return count==0;
+    if (count!=mesh.corners_num ||
+        MEM_allocN_len(grids)<size_t(count)*sizeof(MultiresColorGrid)) return false;
+    for (int g=0;g<count;++g) {
+      const auto &grid=grids[g];
+      if (!value(grid.level) || !value(grid.totcolor) || grid.totcolor<0 ||
+          size_t(grid.totcolor)>budget/sizeof(float[4])) return false;
+      const size_t n=grid.colors?size_t(grid.totcolor)*sizeof(float[4]):0;
+      if ((grid.colors && (!n || MEM_allocN_len(grid.colors)<n)) ||
+          !block(grid.colors,n)) return false;
+    }
+    return true;
+  };
+  if (!append(mmd.sculpt_color_attribute,sizeof(mmd.sculpt_color_attribute)) ||
+      !colors(mmd.sculpt_color_grids,mmd.sculpt_color_grids_num,mmd.sculpt_color_level) ||
+      !value(mmd.sculpt_color_attributes.count())) return false;
+  for (const auto &attribute:mmd.sculpt_color_attributes) {
+    if (!value(uintptr_t(&attribute)) || !append(attribute.name,sizeof(attribute.name)) ||
+        !colors(attribute.grids,attribute.grids_num,attribute.level)) return false;
+  }
+  const auto *face_sets=mmd.sculpt_face_set_grids;
+  if (!value(uintptr_t(face_sets)) || !value(mmd.sculpt_face_set_grids_num) ||
+      !value(mmd.sculpt_face_set_level)) return false;
+  if (face_sets) {
+    if (mmd.sculpt_face_set_grids_num!=mesh.corners_num ||
+        MEM_allocN_len(face_sets)<size_t(mesh.corners_num)*sizeof(MultiresFaceSetGrid))
+      return false;
+    for (int g=0;g<mesh.corners_num;++g) {
+      const auto &grid=face_sets[g];
+      if (!value(grid.level) || !value(grid.uniform_id) || !value(grid.storage_version) ||
+          !value(grid.totid) || grid.totid<0 || size_t(grid.totid)>budget/sizeof(int))
+        return false;
+      const size_t n=grid.ids?size_t(grid.totid)*sizeof(int):0;
+      if ((grid.ids && (!n || MEM_allocN_len(grid.ids)<n)) || !block(grid.ids,n))
+        return false;
+    }
+  }
+  else if (mmd.sculpt_face_set_grids_num) return false;
+  const auto attributes=mesh.attributes();
+  const auto attribute=[&](const auto &reader,int64_t count) {
+    if (!value(bool(reader))) return false;
+    if (!reader) return true;
+    if (reader.varray.size()!=count || !value(count)) return false;
+    for (int64_t j=0;j<count;++j) {
+      const auto item=reader.varray[j];
+      if (!value(item)) return false;
+    }
+    return true;
+  };
+  if (!attribute(attributes.lookup<float>(".sculpt_mask",bke::AttrDomain::Point),mesh.verts_num) ||
+      !attribute(attributes.lookup<bool>(".hide_vert",bke::AttrDomain::Point),mesh.verts_num) ||
+      !attribute(attributes.lookup<bool>(".hide_poly",bke::AttrDomain::Face),mesh.faces_num) ||
+      !attribute(attributes.lookup<int>(".sculpt_face_set",bke::AttrDomain::Face),mesh.faces_num))
+    return false;
   return !compare || cursor == bytes.size();
 }
 
