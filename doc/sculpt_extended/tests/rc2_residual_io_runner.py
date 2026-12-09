@@ -775,6 +775,24 @@ def validate_live_publication(lines, case, evidence, receipt):
                 raise ValueError("Invalid regional native store accounting")
         elif any(int(m[i]) for i in range(3,9)) or float(m[9])!=0:
             raise ValueError("Fallback cannot claim native stores")
+    rebind=re.compile(r"^\[STABLE01_RC2_VIEW_REBIND\] phase=(REVERSE|REINSTALL) result=(EXACT|FALLBACK) reason=([a-z_]+) route=(RETAINED|FRESH|NONE) samples=(\d+) old_generation=(\d+) new_generation=(\d+) ccg_same=([01]) pbvh_same=([01]) numeric_same=([01]) old_retired=([01]) reverse_checked=([01]) elapsed_ms=(\d+\.\d+) authority=0$")
+    rebinds=[(i,rebind.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_VIEW_REBIND]")]
+    if len(rebinds)!=2 or not all(m for _,m in rebinds):
+        raise ValueError("Missing or invalid view rebind receipts")
+    seen_generations=set()
+    for k,(i,m) in enumerate(rebinds):
+        if m[1]!=applies[k][1][1] or not applies[k][0]<i<reversals[k][0]:
+            raise ValueError("Out of order view rebind receipt")
+        if m[2]=="EXACT":
+            old,new=int(m[6]),int(m[7])
+            if (applies[k][1][2]!="EXACT" or m[3]!="verified" or m[4]=="NONE" or
+                int(m[5])!=receipt["samples"] or not 0<old<new or
+                old in seen_generations or new in seen_generations or
+                any(m[j]!="1" for j in range(8,13))):
+                raise ValueError("Invalid owned reader generation exchange")
+            seen_generations.update((old,new))
+        elif m[4]!="NONE" or m[3]=="verified" or any(int(m[j]) for j in range(5,13)):
+            raise ValueError("Refused view rebind cannot claim native exchange")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
@@ -792,6 +810,11 @@ def validate_live_publication(lines, case, evidence, receipt):
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                view_rebind=[dict(phase=m[1],result=m[2],reason=m[3],route=m[4],
+                    samples=int(m[5]),old_generation=int(m[6]),new_generation=int(m[7]),
+                    ccg_same=m[8]=="1",pbvh_same=m[9]=="1",numeric_same=m[10]=="1",
+                    old_retired=m[11]=="1",reverse_checked=m[12]=="1",
+                    elapsed_ms=float(m[13])) for _,m in rebinds],
                 regional_apply=[dict(phase=m[1],result=m[2],positions=int(m[3]),
                     normals=int(m[4]),nodes=int(m[5]),extra_pending=int(m[6]),
                     queue_union=int(m[7]),bounds_exact=m[8]=="1",gpu_upload=False,

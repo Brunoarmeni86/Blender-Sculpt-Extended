@@ -37,25 +37,49 @@ class LivePublicationGate(unittest.TestCase):
         apply_reverse="[STABLE01_RC2_REGIONAL_APPLY] phase=REVERSE result=EXACT positions=324 normals=500 nodes=2 extra_pending=1 queue_union=3 bounds_exact=1 gpu_upload=0 elapsed_ms=3.000000 authority=0"
         apply_redo=apply_reverse.replace("phase=REVERSE","phase=REINSTALL")
         rows=rows[:5]+[detail,perf,apply_reverse]+rows[5:7]+[apply_redo]+rows[7:11]+rows[13:]
-        result=validate_live_publication(rows,0,evidence,receipt)
+        def with_rebinds(items):
+            result=[]
+            for row in items:
+                result.append(row)
+                if row.startswith("[STABLE01_RC2_REGIONAL_APPLY]"):
+                    phase="REVERSE" if "phase=REVERSE" in row else "REINSTALL"
+                    old,new=(1,2) if phase=="REVERSE" else (3,4)
+                    if "result=EXACT" in row:
+                        result.append(f"[STABLE01_RC2_VIEW_REBIND] phase={phase} result=EXACT reason=verified route=RETAINED samples=93636 old_generation={old} new_generation={new} ccg_same=1 pbvh_same=1 numeric_same=1 old_retired=1 reverse_checked=1 elapsed_ms=4.000000 authority=0")
+                    else:
+                        result.append(f"[STABLE01_RC2_VIEW_REBIND] phase={phase} result=FALLBACK reason=regional_not_applied route=NONE samples=0 old_generation=0 new_generation=0 ccg_same=0 pbvh_same=0 numeric_same=0 old_retired=0 reverse_checked=0 elapsed_ms=0.100000 authority=0")
+            return result
+        def validate(items,case,evidence,receipt):
+            return validate_live_publication(with_rebinds(items),case,evidence,receipt)
+        result=validate(rows,0,evidence,receipt)
+        self.assertEqual([x["result"] for x in result["view_rebind"]],["EXACT","EXACT"])
+        complete=with_rebinds(rows)
+        k=next(i for i,row in enumerate(complete) if row.startswith("[STABLE01_RC2_VIEW_REBIND]"))
+        for bad in (complete[:k]+complete[k+1:],complete+[complete[k]],
+                    complete[:k]+[complete[k].replace("numeric_same=1","numeric_same=0")]+complete[k+1:],
+                    complete[:k]+[complete[k].replace("new_generation=2","new_generation=1")]+complete[k+1:],
+                    complete[:k]+[complete[k].replace("old_retired=1","old_retired=0")]+complete[k+1:],
+                    complete[:k]+[complete[k].replace("reverse_checked=1","reverse_checked=0")]+complete[k+1:]):
+            with self.assertRaises(ValueError):
+                validate_live_publication(bad,0,evidence,receipt)
         self.assertEqual(result["result"],"COMMITTED")
         self.assertEqual([x["result"] for x in result["regional_apply"]],["EXACT","EXACT"])
         fallback=rows.copy()
         fallback[5]=fallback[5].replace("route=RETAINED reason=asset_match","route=FRESH reason=prepared_assets_absent")
         fallback[6]=fallback[6].replace("d03=EXACT","d03=REFUSED")
-        self.assertEqual(validate_live_publication(fallback,0,evidence,receipt)["perf_detail"]["route"],"FRESH")
+        self.assertEqual(validate(fallback,0,evidence,receipt)["perf_detail"]["route"],"FRESH")
         no_stores=rows.copy()
         for k,phase in ((7,"REVERSE"),(10,"REINSTALL")):
             no_stores[k]=f"[STABLE01_RC2_REGIONAL_APPLY] phase={phase} result=FALLBACK positions=0 normals=0 nodes=0 extra_pending=0 queue_union=0 bounds_exact=0 gpu_upload=0 elapsed_ms=0.000000 authority=0"
-        self.assertEqual(validate_live_publication(no_stores,0,evidence,receipt)["regional_apply"][0]["result"],"FALLBACK")
+        self.assertEqual(validate(no_stores,0,evidence,receipt)["regional_apply"][0]["result"],"FALLBACK")
         # Every unique receipt must exist exactly once.
         for k in range(len(rows)):
             if rows[k].startswith("[RC2_Q09_CARRY_CCG]"):
                 continue
             with self.assertRaises(ValueError):
-                validate_live_publication(rows[:k]+rows[k+1:],0,evidence,receipt)
+                validate(rows[:k]+rows[k+1:],0,evidence,receipt)
             with self.assertRaises(ValueError):
-                validate_live_publication(rows+[rows[k]],0,evidence,receipt)
+                validate(rows+[rows[k]],0,evidence,receipt)
         for k,src,dst in (
             (4,"stale_refused=1","stale_refused=0"),
             (4,"pages=1","pages=2"),
@@ -81,13 +105,13 @@ class LivePublicationGate(unittest.TestCase):
             bad=rows.copy()
             bad[k]=bad[k].replace(src,dst)
             with self.assertRaises(ValueError):
-                validate_live_publication(bad,0,evidence,receipt)
+                validate(bad,0,evidence,receipt)
         with self.assertRaises(ValueError):
-            validate_live_publication(rows[:7]+[rows[8],rows[7]]+rows[9:],0,evidence,receipt)
+            validate(rows[:7]+[rows[8],rows[7]]+rows[9:],0,evidence,receipt)
         with self.assertRaises(ValueError):
-            validate_live_publication(rows+["[STABLE01_RC2_LIVE_FATAL] reason=regional_apply authority=0"],0,evidence,receipt)
+            validate(rows+["[STABLE01_RC2_LIVE_FATAL] reason=regional_apply authority=0"],0,evidence,receipt)
         with self.assertRaises(ValueError):
-            validate_live_publication(rows,2,evidence,receipt)
+            validate(rows,2,evidence,receipt)
 
 
 class OriginalRehearsalGate(unittest.TestCase):

@@ -14531,8 +14531,9 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
 static bool multires_rc2_regional_apply(
     Object &object,Depsgraph &depsgraph,SubdivCCG &ccg,bke::pbvh::Tree &pbvh,
     const RC2RegionalPatch &patch,const std::vector<float3> &wanted_pos,
-    const std::vector<float3> &wanted_norm,const bool redo)
+    const std::vector<float3> &wanted_norm,const bool redo,bool &r_applied)
 {
+  r_applied=false;
   using bke::multires_reconstruction_audit::finite_exact;
   const char *phase=redo?"REINSTALL":"REVERSE";
   const auto refused=[&]() {
@@ -14706,9 +14707,179 @@ static bool multires_rc2_regional_apply(
                 static_cast<unsigned long long>(expected_union.size()),
                 (BLI_time_now_seconds()-start)*1000.0);
     std::fflush(stdout);
+    r_applied=true;
     return true;
   }
   catch (...) { return started?false:refused(); }
+}
+
+/* C1-C3 rehearsal: retain the CCG, PBVH and existing numeric evaluator
+ * through a corrected binding generation exchange. A detached donor owns
+ * its snapshot independently. The old binding remains alive in the donor
+ * until raw parity and a reversible exchange have been checked. The
+ * enclosing fixture still performs its full independent depsgraph rebuild.
+ * No claim that an evaluated CoE graph can yet stay published across edits. */
+static bool multires_rc2_preserve_view(
+    const Mesh &mesh, const MultiresModifierData &mmd,
+    Object &object, SubdivCCG &ccg, bke::pbvh::Tree &pbvh,
+    const bool applied,const bool redo,uint64_t &generation)
+{
+  using namespace bke::subdiv;
+  using bke::multires_reconstruction_audit::finite_exact;
+  const char *phase=redo?"REINSTALL":"REVERSE";
+  const double start=BLI_time_now_seconds();
+  const char *reason="regional_not_applied";
+  const auto refused=[&]() {
+    std::printf("[STABLE01_RC2_VIEW_REBIND] phase=%s result=FALLBACK reason=%s route=NONE "
+                "samples=0 old_generation=0 new_generation=0 ccg_same=0 pbvh_same=0 "
+                "numeric_same=0 old_retired=0 reverse_checked=0 elapsed_ms=%.6f authority=0\n",
+                phase,reason,(BLI_time_now_seconds()-start)*1000.0);
+    std::fflush(stdout);
+    return true;
+  };
+  if (!applied) return refused();
+  bool started=false;
+  try {
+    reason="scope";
+    auto *session=object.runtime->sculpt_session;
+    auto *live=ccg.subdiv;
+    const auto *layer=bke::multires_layers::active(mmd);
+    if (!session || session->subdiv_ccg!=&ccg || session->multires_modifier!=&mmd ||
+        !session->multires_ccg_view_valid() || bke::object::pbvh_get(object)!=&pbvh ||
+        !live || !live->evaluator || !layer || ccg.positions.is_empty() ||
+        ccg.positions.size()>131072 || ccg.normals.size()!=ccg.positions.size() ||
+        ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden) return refused();
+    MultiresReaderObservation old;
+    reason="old_reader";
+    if (!displacement_observe_multires_readers_rc2(*live,mesh,mmd,*layer,old,true) ||
+        old.generation!=generation || !old.registered || !old.complete ||
+        old.bindings!=1 || !old.matching.empty() || old.same_mesh ||
+        old.same_modifier || old.self_matches) return refused();
+    const auto *numeric=live->evaluator;
+    const auto *positions=ccg.positions.data();
+    const auto *normals=ccg.normals.data();
+    const auto partition=pbvh.partition_generation();
+    const auto revisions=pbvh.channel_revisions().channel;
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings,&mmd);
+    reason="topology";
+    if (!topology_matches_mesh(*live,settings,mesh)) return refused();
+    using Owner=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
+    Owner retained(nullptr,bke::subdiv::free), donor(nullptr,bke::subdiv::free);
+    const char *route="FRESH";
+    const auto initialize=[&](Owner &candidate) {
+      return candidate && displacement_attach_owned_corrected_rc2(*candidate,mesh,mmd) &&
+             eval_begin_from_mesh(candidate.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU);
+    };
+    try {
+      retained.reset(retain_cpu_topology_s02(*live));
+      if (retained) {
+        donor.reset(new_from_retained_cpu_topology_s02(*retained,settings,mesh));
+        if (initialize(donor) && uses_retained_cpu_assets_perf06(*donor,*retained))
+          route="RETAINED";
+      }
+    }
+    catch (...) { donor.reset(); }
+    reason="donor_prepare";
+    if (std::strcmp(route,"RETAINED")!=0) {
+      donor.reset();
+      retained.reset();
+      donor.reset(new_from_mesh(&settings,&mesh));
+      if (!initialize(donor)) return refused();
+    }
+    MultiresReaderObservation next;
+    reason="donor_reader";
+    if (!displacement_observe_multires_readers_rc2(*donor,mesh,mmd,*layer,next,true) ||
+        !next.registered || !next.complete || next.generation==old.generation ||
+        next.bindings!=2 || !next.matching.empty() || next.same_mesh ||
+        next.same_modifier || next.self_matches) return refused();
+    const auto faces=mesh.faces();
+    const Span<int> offsets=face_ptex_offset_get(donor.get());
+    reason="raw_witness";
+    std::vector<float3> raw;
+    raw.reserve(ccg.positions.size());
+    for (int64_t j=0;j<ccg.positions.size();++j) {
+      int ptex;
+      float u,v;
+      if (!multires_perf06_raw_coordinates(ccg,faces,offsets,uint64_t(j),ptex,u,v))
+        return refused();
+      const float3 p=eval_final_point(donor.get(),ptex,u,v);
+      if (!finite_exact(p,p)) return refused();
+      raw.push_back(p);
+    }
+    const auto same_view=[&]() {
+      return object.runtime->sculpt_session==session && session->subdiv_ccg==&ccg &&
+             session->multires_modifier==&mmd && session->multires_ccg_view_valid() &&
+             bke::object::pbvh_get(object)==&pbvh && ccg.subdiv==live &&
+             live->evaluator==numeric && ccg.positions.data()==positions &&
+             ccg.normals.data()==normals && pbvh.partition_generation()==partition &&
+             pbvh.channel_revisions().channel==revisions;
+    };
+    const auto readers=[&](uint64_t live_generation,uint64_t donor_generation) {
+      MultiresReaderObservation a,b;
+      return displacement_observe_multires_readers_rc2(*live,mesh,mmd,*layer,a,true) &&
+             displacement_observe_multires_readers_rc2(*donor,mesh,mmd,*layer,b,true) &&
+             a.generation==live_generation && b.generation==donor_generation &&
+             a.registered && b.registered && a.complete && b.complete &&
+             a.bindings==2 && b.bindings==2 && a.matching.empty() && b.matching.empty() &&
+             !a.self_matches && !b.self_matches && !a.same_mesh && !b.same_mesh &&
+             !a.same_modifier && !b.same_modifier && same_view();
+    };
+    const auto raw_exact=[&]() {
+      const auto live_offsets=face_ptex_offset_get(live);
+      for (int64_t j=0;j<ccg.positions.size();++j) {
+        int ptex;
+        float u,v;
+        if (!multires_perf06_raw_coordinates(ccg,faces,live_offsets,uint64_t(j),ptex,u,v) ||
+            !finite_exact(eval_final_point(live,ptex,u,v),raw[j])) return false;
+      }
+      return true;
+    };
+    reason="swap_preflight";
+    if (!same_view()) return refused();
+    /* A false return from the swap is strictly pre-store. An exception
+     * during exchange is conservatively fatal in this disposable process. */
+    started=true;
+    if (!displacement_swap_owned_corrected_rc2(*live,*donor)) {
+      started=false;return refused();
+    }
+    if (!readers(next.generation,old.generation) || !raw_exact()) return false;
+    if (!displacement_swap_owned_corrected_rc2(*live,*donor) ||
+        !readers(old.generation,next.generation)) return false;
+    if (!displacement_swap_owned_corrected_rc2(*live,*donor) ||
+        !readers(next.generation,old.generation) || !raw_exact()) return false;
+    donor.reset();
+    retained.reset();
+    bool registered=false,complete=false;
+    MultiresReaderObservation final;
+    if (!displacement_reader_generation_rc2(old.generation,registered,complete) ||
+        registered || !complete ||
+        !displacement_observe_multires_readers_rc2(*live,mesh,mmd,*layer,final,true) ||
+        final.generation!=next.generation || !final.registered || !final.complete ||
+        final.bindings!=1 || !final.matching.empty() || final.self_matches ||
+        final.same_mesh || final.same_modifier || !same_view()) return false;
+    /* Revoke evidence that belonged to the old binding, even though the
+     * allocation and PBVH identities are unchanged. No token resurrection. */
+    {
+      std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+      ccg.sculpt_journal_observation.invalidate();
+      ccg.sculpt_journal_baseline.retire();
+      ccg.sculpt_region_covered_window=0;
+      ccg.sculpt_region_changed_samples=0;
+      ccg.sculpt_layer_observation={};
+    }
+    generation=next.generation;
+    std::printf("[STABLE01_RC2_VIEW_REBIND] phase=%s result=EXACT reason=verified route=%s "
+                "samples=%llu old_generation=%llu new_generation=%llu ccg_same=1 pbvh_same=1 "
+                "numeric_same=1 old_retired=1 reverse_checked=1 elapsed_ms=%.6f authority=0\n",
+                phase,route,static_cast<unsigned long long>(raw.size()),
+                static_cast<unsigned long long>(old.generation),
+                static_cast<unsigned long long>(generation),
+                (BLI_time_now_seconds()-start)*1000.0);
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) {return started?false:refused();}
 }
 
 /* D4D5B2: bind the actual original master slots without publishing.
@@ -15943,14 +16114,21 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
               current.dirty.masks || current.dirty.hidden)
             fatal("pending_reinstall_clear");
         }
+        bool applied=false;
         if (!multires_rc2_regional_apply(object,*depsgraph,current,*current_pbvh,regional_patch,
                                         redo?target:baseline_positions,
-                                        redo?expected_normals:baseline_normals,redo))
+                                        redo?expected_normals:baseline_normals,redo,applied))
           fatal("regional_apply");
         if (!empty_footprint(*current_ss,current) ||
             !multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
           fatal("regional_apply_witness");
+        if (!multires_rc2_preserve_view(*mesh,*current_mmd,object,current,*current_pbvh,
+                                        applied,redo,generation))
+          fatal("view_rebind");
+        if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
+                redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
+          fatal("view_rebind_witness");
         if (!multires_force_sculpt_rebuild(&object) ||
             !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
             !bke::subdiv::displacement_reader_generation_rc2(

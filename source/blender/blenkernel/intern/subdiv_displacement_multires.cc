@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #include "BKE_subdiv.hh"
 
@@ -963,6 +964,70 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     return true;
   }
   catch (...) { return false; }
+}
+
+/* D4D9C1-C2: exchange a complete corrected owned binding. The native
+ * descriptor and its numeric evaluator stay at their original addresses.
+ * Rebase the two descriptor back-pointers and PTEX spans before either
+ * binding is used again. The Low index must travel with its owned pages.
+ * No general-purpose rebind of borrowed DNA or concurrent evaluator. */
+bool displacement_swap_owned_corrected_rc2(Subdiv &a, Subdiv &b)
+{
+  const char *enabled=std::getenv("BSE_RC2_LIVE_PUBLISH");
+  if (!enabled || std::strcmp(enabled,"1")!=0 || &a==&b ||
+      !a.evaluator || !b.evaluator || a.evaluator==b.evaluator ||
+      !settings_equal(&a.settings,&b.settings) ||
+      !a.displacement_evaluator || !b.displacement_evaluator ||
+      a.displacement_evaluator==b.displacement_evaluator)
+    return false;
+  const auto admitted=[](const Subdiv &s) {
+    return s.rc2_force_scalar && s.rc2_bound_residual_area>0 &&
+           s.rc2_raw_position_shadow.is_empty() && s.rc2_tangent_low_shadow.is_empty() &&
+           !s.rc2_tangent_low_directory && !s.rc2_tangent_low_area &&
+           !s.shape_key_spare_evaluator &&
+           s.displacement_evaluator->eval_displacement==eval_displacement &&
+           s.displacement_evaluator->user_data;
+  };
+  if (!admitted(a) || !admitted(b) ||
+      a.rc2_bound_residual_area!=b.rc2_bound_residual_area) return false;
+  auto &x=*static_cast<MultiresDisplacementData *>(a.displacement_evaluator->user_data);
+  auto &y=*static_cast<MultiresDisplacementData *>(b.displacement_evaluator->user_data);
+  const auto owned=[](const Subdiv &s,const MultiresDisplacementData &v) {
+    return v.subdiv==&s && v.is_initialized && v.staged_binding_complete &&
+           v.reader_generation && !v.borrowed_native_shadow && !v.texture.active &&
+           v.rc2_owned_cage && v.rc2_owned_layers && v.mesh==v.rc2_owned_cage.get() &&
+           v.mmd==v.rc2_owned_layers.get() && v.mdisps &&
+           v.face_ptex_offset.data()==s.cache_.face_ptex_offset.data() &&
+           v.face_ptex_offset.size()==s.cache_.face_ptex_offset.size();
+  };
+  if (!owned(a,x) || !owned(b,y) || x.reader_generation==y.reader_generation ||
+      x.mesh==y.mesh || x.mmd==y.mmd || x.top_level!=y.top_level ||
+      x.grid_size!=y.grid_size || x.mmd->modifier.persistent_uid!=y.mmd->modifier.persistent_uid ||
+      x.mmd->sculpt_layers.count()!=y.mmd->sculpt_layers.count()) return false;
+  const auto exact=[](const auto &u,const auto &v) {
+    return u.size()==v.size() && (u.is_empty() ||
+           std::memcmp(u.data(),v.data(),u.size_in_bytes())==0);
+  };
+  if (!exact(x.mesh->vert_positions(),y.mesh->vert_positions()) ||
+      !exact(x.mesh->edges(),y.mesh->edges()) ||
+      !exact(x.mesh->corner_verts(),y.mesh->corner_verts()) ||
+      !exact(x.mesh->corner_edges(),y.mesh->corner_edges()) ||
+      !exact(x.mesh->faces().data(),y.mesh->faces().data()) ||
+      !exact(x.face_ptex_offset,y.face_ptex_offset) ||
+      !topology_matches_mesh(a,a.settings,*y.mesh) ||
+      !topology_matches_mesh(b,b.settings,*x.mesh)) return false;
+  /* All potentially allocating topology/converter checks precede stores.
+   * Array moves transfer their owning storage; the bindings are private. */
+  std::swap(a.displacement_evaluator,b.displacement_evaluator);
+  std::swap(a.rc2_bound_residuals,b.rc2_bound_residuals);
+  std::swap(a.rc2_bound_residual_ranges,b.rc2_bound_residual_ranges);
+  std::swap(a.rc2_bound_residual_area,b.rc2_bound_residual_area);
+  std::swap(a.rc2_force_scalar,b.rc2_force_scalar);
+  x.subdiv=&b;
+  y.subdiv=&a;
+  x.face_ptex_offset=b.cache_.face_ptex_offset.as_span();
+  y.face_ptex_offset=a.cache_.face_ptex_offset.as_span();
+  return true;
 }
 
 bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
