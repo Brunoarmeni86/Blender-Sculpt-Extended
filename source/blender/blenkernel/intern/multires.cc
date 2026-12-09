@@ -13513,6 +13513,166 @@ static bool multires_rc2_owned_carry_verify(
   return true;
 }
 
+/* D4D1: private exchange rehearsal, reusing the Q07 sparse ownership
+ * primitive. Never attach a scratch descriptor to an existing Subdiv.
+ * Destroy each reconstructed view before changing any descriptor. The
+ * original master and its readers remain untouched throughout. */
+static bool multires_rc2_private_exchange_trial(
+    Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const RC2OwnedCarryProposal &proposal)
+{
+  using namespace bke::multires_transaction;
+  using bke::multires_reconstruction_audit::finite_exact;
+  using Grid = RC2OwnedCarryProposal::Grid;
+  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
+  struct AxisRelease {
+    void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); }
+  };
+  struct LowRelease {
+    void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); }
+  };
+  using PageSwap = SparseOwnedExchange<Grid, PageRelease>;
+  using AxisSwap = SparseOwnedExchange<MultiresLayerAxisStage, AxisRelease>;
+  using LowSwap = SparseOwnedExchange<MultiresLayerResidualStage, LowRelease>;
+  const auto *layer = bke::multires_layers::active(mmd);
+  if (!layer || !proposal.terms || proposal.pages.empty() || proposal.area <= 0 ||
+      !layer->disps || layer->grids_num != proposal.grids ||
+      !bke::multires_layers::axis_stage_valid(*layer) ||
+      !bke::multires_layers::residual_stage_valid(*layer))
+    return false;
+  constexpr size_t budget = 32ULL * 1024 * 1024;
+  const size_t page_bytes = size_t(proposal.area)*sizeof(Grid);
+  Plan allocation(budget);
+  if (!allocation.reserve(size_t(proposal.grids),sizeof(MDisps)) ||
+      !allocation.reserve(proposal.pages.size(),page_bytes) ||
+      !allocation.reserve(proposal.pages.size(),page_bytes) ||
+      !allocation.reserve(size_t(layer->axis_stage_num),sizeof(MultiresLayerAxisStage)) ||
+      !allocation.reserve(size_t(proposal.terms->axis_stage_num),sizeof(MultiresLayerAxisStage)) ||
+      !allocation.reserve(size_t(layer->residual_stage_num),sizeof(MultiresLayerResidualStage)) ||
+      !allocation.reserve(size_t(proposal.terms->residual_stage_num),sizeof(MultiresLayerResidualStage)) ||
+      !allocation.seal(true))
+    return false;
+  auto original = multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+  if (!original || original->positions.size()!=ccg.positions.size()) return false;
+  Array<float3> original_positions = std::move(original->positions);
+  original.reset();
+
+  Array<MDisps> directory(proposal.grids);
+  std::copy(layer->disps,layer->disps+proposal.grids,directory.begin());
+  for (const auto &p : proposal.pages) directory[p.grid].disps = nullptr;
+  MultiresModifierData shadow = dna::shallow_copy(mmd);
+  Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+  MultiresSculptLayer *active = nullptr;
+  int i=0;
+  for (const auto &entry : mmd.sculpt_layers) {
+    if (i>=stack.size()) return false;
+    auto &dst=stack[i];
+    dst=entry;
+    dst.prev=i ? &stack[i-1] : nullptr;
+    dst.next=i+1<stack.size() ? &stack[i+1] : nullptr;
+    if (&entry==layer) active=&dst;
+    ++i;
+  }
+  if (!active || i!=stack.size()) return false;
+  shadow.sculpt_layers.first=&stack.first();
+  shadow.sculpt_layers.last=&stack.last();
+  active->disps=directory.data();
+  active->axis_stage=nullptr;
+  active->residual_stage=nullptr;
+  active->axis_stage_num=layer->axis_stage_num;
+  active->residual_stage_num=layer->residual_stage_num;
+  BLI_SCOPED_DEFER([&]() {
+    for (const auto &p : proposal.pages) MEM_SAFE_DELETE(directory[p.grid].disps);
+    MEM_SAFE_DELETE(active->axis_stage);
+    MEM_SAFE_DELETE(active->residual_stage);
+  });
+  PageSwap pages;
+  AxisSwap axis;
+  LowSwap low;
+  for (const auto &p : proposal.pages) {
+    if (p.original) {
+      auto *copy=MEM_new_array<Grid>(proposal.area,"RC2 D4 private old High");
+      if (!copy) return false;
+      std::memcpy(copy,p.original,page_bytes);
+      directory[p.grid].disps=copy;
+    }
+    PageSwap::Pointer next(MEM_new_array<Grid>(proposal.area,"RC2 D4 private next High"));
+    if (!next) return false;
+    std::memcpy(next.get(),p.replacement,page_bytes);
+    if (!pages.add(uint64_t(p.corner),directory[p.grid].disps,next)) return false;
+  }
+  const auto copy_terms = [](const auto *src, const int count, const char *name) {
+    using T = std::remove_const_t<std::remove_pointer_t<decltype(src)>>;
+    if (!count) return static_cast<T *>(nullptr);
+    auto *dst=MEM_new_array<T>(count,name);
+    if (dst) std::memcpy(dst,src,size_t(count)*sizeof(T));
+    return dst;
+  };
+  active->axis_stage=copy_terms(layer->axis_stage,layer->axis_stage_num,"RC2 D4 private old Axis");
+  active->residual_stage=copy_terms(layer->residual_stage,layer->residual_stage_num,
+                                    "RC2 D4 private old Low");
+  int next_axis_count=proposal.terms->axis_stage_num;
+  int next_low_count=proposal.terms->residual_stage_num;
+  AxisSwap::Pointer next_axis(copy_terms(proposal.terms->axis_stage,next_axis_count,
+                                         "RC2 D4 private next Axis"));
+  LowSwap::Pointer next_low(copy_terms(proposal.terms->residual_stage,next_low_count,
+                                      "RC2 D4 private next Low"));
+  if ((active->axis_stage_num && !active->axis_stage) ||
+      (active->residual_stage_num && !active->residual_stage) ||
+      (next_axis_count && !next_axis) || (next_low_count && !next_low))
+    return false;
+  const bool axis_used=active->axis_stage || next_axis;
+  const bool low_used=active->residual_stage || next_low;
+  if (!pages.seal() ||
+      (axis_used && (!axis.add(active->axis_stage,next_axis) || !axis.seal())) ||
+      (low_used && (!low.add(active->residual_stage,next_low) || !low.seal())))
+    return false;
+  using namespace bke::multires_changes;
+  Revisions revisions;
+  constexpr auto writes=bit(Channel::Positions);
+  const auto ready=[&]() {
+    return pages.ready() && (!axis_used || axis.ready()) && (!low_used || low.ready());
+  };
+  const auto exchange=[&](uint64_t ticket) {
+    ChannelPlan plan(budget,1,revisions,writes,writes);
+    return plan.reserve(Channel::Positions,pages.size(),page_bytes) &&
+           plan.reserve(Channel::Positions,size_t(next_axis_count),sizeof(MultiresLayerAxisStage)) &&
+           plan.reserve(Channel::Positions,size_t(next_low_count),sizeof(MultiresLayerResidualStage)) &&
+           plan.prepared(Channel::Positions,ready()) && plan.seal(ticket,revisions,true) &&
+           plan.publish(ticket,revisions,[&]() noexcept {
+             pages.exchange_unchecked();
+             if (axis_used) axis.exchange_unchecked();
+             if (low_used) low.exchange_unchecked();
+             std::swap(active->axis_stage_num,next_axis_count);
+             std::swap(active->residual_stage_num,next_low_count);
+           });
+  };
+  const auto exact_view=[&](bool forward) {
+    auto view=multires_perf06_full_reference(mesh,shadow,ccg,nullptr,{},{},{},true);
+    if (!view || view->positions.size()!=ccg.positions.size()) return false;
+    for (int64_t slot=0;slot<ccg.positions.size();++slot)
+      if (!finite_exact(view->positions[slot],
+                        forward ? ccg.positions[slot] : original_positions[slot])) return false;
+    return true;
+  };
+  /* Synthetic epoch mismatch must not exchange any pointer. Then exercise
+   * forward / reverse (simulated rollback) / forward on private storage.
+   * Each view is destroyed inside exact_view before the next exchange. */
+  const auto initial_revisions=revisions;
+  if (exchange(2) || revisions.channel!=initial_revisions.channel || !ready() ||
+      !exact_view(false))
+    return false;
+  for (int step=0;step<3;++step) {
+    if (!exchange(1) || !exact_view(step!=1)) return false;
+  }
+  std::printf("[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 "
+              "pages=%llu master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(pages.size()));
+  return true;
+}
+
 static const char *multires_rc2_second_stroke_trial(
     Mesh &mesh,
     const MultiresModifierData &mmd,
@@ -13528,7 +13688,8 @@ static const char *multires_rc2_second_stroke_trial(
       verify_other_layers,owned);
   const bool exact = std::strcmp(result,"EXACT_PRIVATE")==0 ||
                      std::strcmp(result,"EXACT_PRIVATE_LOW")==0;
-  const bool valid = exact ? owned && multires_rc2_owned_carry_verify(mesh,mmd,ccg,*owned) :
+  const bool valid = exact ? owned && multires_rc2_owned_carry_verify(mesh,mmd,ccg,*owned) &&
+                                       multires_rc2_private_exchange_trial(mesh,mmd,ccg,*owned) :
                              !owned;
   std::printf("[STABLE01_RC2_OWNED_CARRY] result=%s proposal=%d pages=%llu "
               "axis=%llu low=%llu master_stores=0 authority=0\n",
