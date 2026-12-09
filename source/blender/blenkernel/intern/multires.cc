@@ -4068,6 +4068,29 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
      * layer stack, with only the selected active pages replaced. Never
      * temporarily swap live pointers, even for this bounded CHECK probe.
      * This observation is not permission to publish or retain the live CCG. */
+    /* Q09D1/D2: single private candidate spanning review and the ordinary
+     * PERF02 pre-store boundary. Never a publication permit. */
+    struct HandoffPageRelease {
+      void operator()(Grid *p) const noexcept { MEM_delete(p); }
+    };
+    using HandoffPage = std::unique_ptr<Grid, HandoffPageRelease>;
+    struct RetainedCandidate {
+      std::vector<std::pair<int, HandoffPage>> pages;
+      std::vector<bke::multires_corrections::Record> high;
+      std::vector<bke::multires_layer_residual::AxisRecord> axis;
+      std::vector<bke::multires_layer_residual::Record> low;
+      std::vector<int> corner_ids;
+      std::vector<std::pair<int, Grid *>> master_pages;
+      bke::multires_corrections::Scope scope;
+      decltype(mesh.runtime->multires_master_writes.correction_observations()) observations;
+      const MDisps *directory = nullptr;
+      const float3 *positions = nullptr;
+      uint64_t recipe = 0;
+      int uid = 0;
+      int64_t samples = 0;
+      bool historical = false;
+    };
+    std::unique_ptr<RetainedCandidate> retained;
     if (preview_requested) {
       using bke::multires_reconstruction_audit::Metrics;
       const auto review = [&]() -> bool {
@@ -6083,10 +6106,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   std::vector<bke::multires_layer_residual::AxisRecord> joint_candidate_axis;
                   /* Q09D0: retain accepted native pages across verifier teardown
                    * with stable corner keys, not borrowed descriptor slots. */
-                  struct HandoffPageRelease {
-                    void operator()(Grid *p) const noexcept { MEM_delete(p); }
-                  };
-                  using HandoffPage = std::unique_ptr<Grid, HandoffPageRelease>;
                   std::vector<std::pair<int, HandoffPage>> candidate_pages;
                   const auto verify = [&](const corr::Scope &scope,
                                           const std::vector<corr::Record> &rows) {
@@ -7867,17 +7886,57 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     auto handoff = multires_perf06_full_reference(
                         mesh, handoff_mmd, ccg, nullptr, {}, {}, {}, true);
                     if (!handoff || handoff->positions.size() != n) return "REFUSED_TRANSACTION";
+                    uint64_t target_mismatch = 0, protected_mismatch = 0;
                     for (int64_t slot = 0; slot < n; ++slot) {
                       const float3 &expected = exact_view ? exact_view->positions[slot] :
                           raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
                                                           union_view->positions[slot];
-                      handoff_mismatch += !finite_exact(expected, handoff->positions[slot]);
+                      const float3 &actual = handoff->positions[slot];
+                      handoff_mismatch += !finite_exact(expected, actual);
+                      target_mismatch += !finite_exact(ccg.positions[slot], actual);
+                      const bool hidden = !ccg.grid_hidden.is_empty() &&
+                                          bool(ccg.grid_hidden[slot / area][slot % area]);
+                      const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+                      protected_mismatch += (hidden || !std::isfinite(mask) || mask >= 1.0f) &&
+                                            !finite_exact(old_positions[slot], actual);
                     }
                     handoff.reset();
                     handoff_samples = n;
                     handoff_pages = candidate_pages.size();
                     if (handoff_mismatch || !captured.matches(current_scope()))
                       return "REFUSED_TRANSACTION";
+                    /* CURRENT runs first. HISTORICAL can fill an empty slot,
+                     * but must independently pass the same full target gate. */
+                    const bool eligible = !target_mismatch && !protected_mismatch;
+                    const bool choose = eligible && !retained;
+                    if (choose) {
+                      auto next = std::make_unique<RetainedCandidate>();
+                      next->corner_ids = saved_ids;
+                      next->master_pages.reserve(candidate_pages.size());
+                      for (const auto &entry : candidate_pages) {
+                        const int g = corner_grid.at(uint64_t(entry.first));
+                        next->master_pages.emplace_back(g, layer.disps[g].disps);
+                      }
+                      next->scope = captured;
+                      next->observations = master_snapshot;
+                      next->directory = native_directory;
+                      next->positions = positions;
+                      next->recipe = recipe;
+                      next->uid = layer.sculpt_uid;
+                      next->samples = n;
+                      next->historical = historical;
+                      if (!captured.matches(current_scope())) return "STALE";
+                      next->pages.swap(candidate_pages);
+                      next->high.swap(owned_high);
+                      next->axis.swap(owned_axis);
+                      next->low.swap(owned_low);
+                      retained.swap(next);
+                    }
+                    std::printf("[STABLE01_RC2_CANDIDATE_SELECT] lane=%s eligible=%d selected=%d "
+                                "target_mismatch=%llu protected_mismatch=%llu master_stores=0 authority=0\n",
+                                lane, int(eligible), int(choose),
+                                static_cast<unsigned long long>(target_mismatch),
+                                static_cast<unsigned long long>(protected_mismatch));
                   }
                   if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
@@ -8919,6 +8978,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         /* No stores yet. Existing route and fallback remain authoritative. */
       }
       if (!observed) {
+        retained.reset();
         std::printf("[STABLE01_S02_PREPUBLICATION] result=INCONCLUSIVE reason=scope_or_allocation "
                     "master_stores=0 authority=0\n");
       }
@@ -8959,6 +9019,54 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     }
     if (!perf02_plan.seal(true)) {
       return failure("perf02_plan");
+    }
+    /* Q09D2: observe retained ownership at the sealed boundary and
+     * destroy before ordinary stores. This is not a reader-retirement proof. */
+    if (retained) {
+      const auto &c = *retained;
+      const auto &ticket = c.scope.ticket;
+      const auto owner = session.multires_owner.key();
+      const auto now = live_pbvh.channel_revisions();
+      bool valid = BLI_thread_is_main() && session.multires_ccg_view_valid() &&
+                   session.subdiv_ccg == &ccg && owner.valid() &&
+                   owner.mesh == mesh.id.session_uid &&
+                   owner.modifier == mmd.modifier.persistent_uid &&
+                   session.multires_owner.epoch() == ticket.owner &&
+                   session.multires_owner.view() == ticket.view &&
+                   ccg.level == ticket.level && ccg.grids_num == ticket.grids &&
+                   ccg.grid_area == area && mmd.totlvl == ticket.level &&
+                   ccg.positions.data() == c.positions && ccg.positions.size() == c.samples &&
+                   !now.exhausted && now.channel == c.scope.revisions.channel &&
+                   mesh.runtime->multires_master_writes.correction_observations() == c.observations &&
+                   multires_perf03_layer_recipe(mmd) == c.recipe &&
+                   layer.disps == c.directory && layer.sculpt_uid == c.uid &&
+                   !bke::multires_layers::correction_stage_present(layer) &&
+                   mmd.sculpt_corner_ids &&
+                   layer.grids_num == mmd.sculpt_corner_ids_num &&
+                   size_t(mmd.sculpt_corner_ids_num) == c.corner_ids.size() &&
+                   std::equal(c.corner_ids.begin(), c.corner_ids.end(), mmd.sculpt_corner_ids) &&
+                   c.pages.size() == c.master_pages.size() && !c.pages.empty() &&
+                   !c.axis.empty() && !c.low.empty();
+      for (size_t j = 0; valid && j < c.pages.size(); ++j) {
+        const auto &entry = c.pages[j];
+        const int g = c.master_pages[j].first;
+        if (g < 0 || g >= layer.grids_num || c.corner_ids[g] != entry.first ||
+            !entry.second || (j && c.pages[j - 1].first >= entry.first) ||
+            MEM_allocN_len(entry.second.get()) < grid_bytes) {
+          valid = false;
+          break;
+        }
+        const auto &dst = layer.disps[g];
+        valid = dst.disps == c.master_pages[j].second && dst.disps != entry.second.get() &&
+                dst.level == mmd.totlvl && dst.totdisp == area;
+      }
+      std::printf("[STABLE01_RC2_CANDIDATE_BOUNDARY] result=%s lane=%s pages=%llu "
+                  "samples=%lld master_stores=0 authority=0\n",
+                  valid ? "OBSERVED_PRIVATE" : "STALE_PRIVATE",
+                  c.historical ? "HISTORICAL" : "CURRENT",
+                  static_cast<unsigned long long>(c.pages.size()),
+                  static_cast<long long>(c.samples));
+      retained.reset();
     }
     /* Finish invalidation before the first store. No reader may observe
      * the transaction until the caller's existing boundary completes. */
