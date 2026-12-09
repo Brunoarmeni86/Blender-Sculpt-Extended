@@ -5840,6 +5840,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                 uint64_t typed_pages = 0, typed_exchange = 0, typed_restore = 0;
                 uint64_t typed_abort = 0, typed_rejected = 0, typed_mismatch = 0;
                 uint64_t owned_pages = 0, owned_states = 0, owned_mismatch = 0;
+                uint64_t handoff_pages = 0, handoff_samples = 0, handoff_mismatch = 0;
                 const char *status = "REFUSED_SCOPE";
                 const char *detail = "scope";
                 uint64_t master_unobserved = 0, master_observed = 0, master_exhausted = 0;
@@ -6080,6 +6081,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                    * Never treat this bundle as a persistent layer or a live lease. */
                   std::vector<bke::multires_layer_residual::Record> joint_candidate_low;
                   std::vector<bke::multires_layer_residual::AxisRecord> joint_candidate_axis;
+                  /* Q09D0: retain accepted native pages across verifier teardown
+                   * with stable corner keys, not borrowed descriptor slots. */
+                  struct HandoffPageRelease {
+                    void operator()(Grid *p) const noexcept { MEM_delete(p); }
+                  };
+                  using HandoffPage = std::unique_ptr<Grid, HandoffPageRelease>;
+                  std::vector<std::pair<int, HandoffPage>> candidate_pages;
                   const auto verify = [&](const corr::Scope &scope,
                                           const std::vector<corr::Record> &rows) {
                     detail = "verify_scope";
@@ -7645,6 +7653,22 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                         return false;
                       }
                     }
+                    if (!joint_candidate_low.empty()) {
+                      if (!candidate_pages.empty() || !captured.matches(current_scope()) ||
+                          joint_candidate_axis.empty() || !replay_page_count) return false;
+                      candidate_pages.reserve(replay_page_count);
+                      for (int g = 0; g < layer.grids_num; ++g) {
+                        if (!replay_pages[g]) continue;
+                        if (replay_directory[g].disps != replay_pages[g] ||
+                            replay_pages[g] == layer.disps[g].disps) return false;
+                        HandoffPage page(replay_pages[g]);
+                        replay_pages[g] = nullptr;
+                        candidate_pages.emplace_back(mmd.sculpt_corner_ids[g], std::move(page));
+                      }
+                      if (candidate_pages.size() != replay_page_count) return false;
+                      std::sort(candidate_pages.begin(), candidate_pages.end(),
+                                [](const auto &a, const auto &b) { return a.first < b.first; });
+                    }
                     return true;
                   };
                   const auto result = registry.prepare(captured, records, corr::Registry::default_budget,
@@ -7742,6 +7766,118 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     joint_high_axis = owned_high.size() + joint_axis;
                     joint_low = owned_low.size();
                     ++joint_exchange;
+                    /* Reconstruct after the verifier's directory and staging
+                     * owners have died. No additional High page copies.
+                     * Private candidate only, never a master publication. */
+                    detail = "owned_candidate_handoff";
+                    if (!captured.matches(current_scope()) ||
+                        candidate_pages.size() != replay_page_count ||
+                        owned_axis.empty() || owned_low.empty()) return "REFUSED_TRANSACTION";
+                    namespace storage = bke::multires_layer_residual;
+                    const int uid = owned_low.front().layer_uid;
+                    if (uid <= 0 || (layer.sculpt_uid && uid != layer.sculpt_uid) ||
+                        bke::multires_layers::correction_stage_present(layer))
+                      return "REFUSED_TRANSACTION";
+                    Array<MDisps> handoff_directory(layer.grids_num);
+                    std::copy(layer.disps, layer.disps + layer.grids_num, handoff_directory.begin());
+                    int last_corner = 0;
+                    for (const auto &entry : candidate_pages) {
+                      const auto found = corner_grid.find(uint64_t(entry.first));
+                      if (entry.first <= last_corner || found == corner_grid.end() ||
+                          !entry.second || MEM_allocN_len(entry.second.get()) < grid_bytes)
+                        return "REFUSED_TRANSACTION";
+                      last_corner = entry.first;
+                      auto &dst = handoff_directory[found->second];
+                      if (dst.level != ccg.level || dst.totdisp != area ||
+                          dst.disps == entry.second.get()) return "REFUSED_TRANSACTION";
+                      dst.disps = entry.second.get();
+                    }
+                    const auto resolve_high = [&](const auto &record) {
+                      const auto found = corner_grid.find(uint64_t(record.corner_id));
+                      if (found == corner_grid.end() || record.sample >= uint32_t(area)) return false;
+                      const auto &grid = handoff_directory[found->second];
+                      return grid.disps && grid.level == ccg.level && grid.totdisp == area &&
+                             bits(float3(grid.disps[record.sample])) == record.expected_high;
+                    };
+                    if (!storage::validate_axis_records(owned_axis, uid, ccg.level,
+                                                       uint32_t(area), resolve_high) ||
+                        !storage::validate_records(owned_low, uid, ccg.level,
+                                                  uint32_t(area), resolve_high))
+                      return "REFUSED_TRANSACTION";
+                    for (const auto &record : owned_high) {
+                      const auto found = corner_grid.find(record.key.corner);
+                      if (found == corner_grid.end() || record.key.sample >= uint32_t(area) ||
+                          !handoff_directory[found->second].disps ||
+                          bits(float3(handoff_directory[found->second].disps[record.key.sample])) !=
+                              record.proposed) return "REFUSED_TRANSACTION";
+                    }
+                    Vector<MultiresLayerAxisStage> dna_axis;
+                    Vector<MultiresLayerResidualStage> dna_low;
+                    for (const auto &record : owned_axis) {
+                      MultiresLayerAxisStage item;
+                      item.corner_id = record.corner_id;
+                      item.sample = int(record.sample);
+                      copy_v3_v3(item.high, value(record.expected_high));
+                      std::memcpy(&item.tangent_z, &record.tangent_z, sizeof(item.tangent_z));
+                      dna_axis.append(item);
+                    }
+                    for (const auto &record : owned_low) {
+                      MultiresLayerResidualStage item;
+                      item.corner_id = record.corner_id;
+                      item.sample = int(record.sample);
+                      copy_v3_v3(item.high, value(record.expected_high));
+                      copy_v3_v3(item.low, value(record.low));
+                      dna_low.append(item);
+                    }
+                    auto *stage_owner = MEM_new<MultiresSculptLayer>("Q09 candidate handoff");
+                    if (!stage_owner) return "REFUSED_TRANSACTION";
+                    BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*stage_owner); });
+                    stage_owner->sculpt_uid = uid;
+                    stage_owner->level = ccg.level;
+                    if (!bke::multires_layers::axis_stage_set_detached(*stage_owner, dna_axis.as_span()) ||
+                        !bke::multires_layers::residual_stage_set_detached(*stage_owner, dna_low.as_span()))
+                      return "REFUSED_TRANSACTION";
+                    MultiresModifierData handoff_mmd = dna::shallow_copy(mmd);
+                    Array<MultiresSculptLayer> handoff_stack(mmd.sculpt_layers.count());
+                    MultiresSculptLayer *handoff_layer = nullptr;
+                    int j = 0;
+                    for (const auto &entry : mmd.sculpt_layers) {
+                      if (j >= handoff_stack.size()) return "REFUSED_TRANSACTION";
+                      auto &dst = handoff_stack[j];
+                      dst = entry;
+                      dst.prev = j ? &handoff_stack[j - 1] : nullptr;
+                      dst.next = j + 1 < handoff_stack.size() ? &handoff_stack[j + 1] : nullptr;
+                      if (&entry == &layer) {
+                        if (handoff_layer) return "REFUSED_TRANSACTION";
+                        handoff_layer = &dst;
+                        dst.sculpt_uid = uid;
+                        dst.disps = handoff_directory.data();
+                        dst.axis_stage = stage_owner->axis_stage;
+                        dst.axis_stage_num = stage_owner->axis_stage_num;
+                        dst.residual_stage = stage_owner->residual_stage;
+                        dst.residual_stage_num = stage_owner->residual_stage_num;
+                      }
+                      ++j;
+                    }
+                    if (!handoff_layer || j != handoff_stack.size()) return "REFUSED_TRANSACTION";
+                    handoff_mmd.sculpt_layers.first = &handoff_stack.first();
+                    handoff_mmd.sculpt_layers.last = &handoff_stack.last();
+                    handoff_mmd.sculpt_layer_uid_high_water =
+                        std::max(handoff_mmd.sculpt_layer_uid_high_water, uid);
+                    auto handoff = multires_perf06_full_reference(
+                        mesh, handoff_mmd, ccg, nullptr, {}, {}, {}, true);
+                    if (!handoff || handoff->positions.size() != n) return "REFUSED_TRANSACTION";
+                    for (int64_t slot = 0; slot < n; ++slot) {
+                      const float3 &expected = exact_view ? exact_view->positions[slot] :
+                          raw_allowed.count(Slot(slot)) ? ccg.positions[slot] :
+                                                          union_view->positions[slot];
+                      handoff_mismatch += !finite_exact(expected, handoff->positions[slot]);
+                    }
+                    handoff.reset();
+                    handoff_samples = n;
+                    handoff_pages = candidate_pages.size();
+                    if (handoff_mismatch || !captured.matches(current_scope()))
+                      return "REFUSED_TRANSACTION";
                   }
                   if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
@@ -7781,6 +7917,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             "typed_pages=%llu typed_exchange=%llu typed_restore=%llu "
                             "typed_abort=%llu typed_rejected=%llu typed_mismatch=%llu "
                             "owned_pages=%llu owned_states=%llu owned_mismatch=%llu "
+                            "handoff_pages=%llu handoff_samples=%llu handoff_mismatch=%llu "
                             "master_stores=0 authority=0\n",
                             lane, status, detail,
                             static_cast<unsigned long long>(master_unobserved),
@@ -7853,7 +7990,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             static_cast<unsigned long long>(typed_mismatch),
                             static_cast<unsigned long long>(owned_pages),
                             static_cast<unsigned long long>(owned_states),
-                            static_cast<unsigned long long>(owned_mismatch));
+                            static_cast<unsigned long long>(owned_mismatch),
+                            static_cast<unsigned long long>(handoff_pages),
+                            static_cast<unsigned long long>(handoff_samples),
+                            static_cast<unsigned long long>(handoff_mismatch));
               };
               review_registry("CURRENT", false, 0, float3(0.0f), float3(0.0f), nullptr, nullptr);
 

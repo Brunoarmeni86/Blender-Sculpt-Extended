@@ -41,6 +41,9 @@ def lane(kind="CURRENT", **changes):
         "owned_pages": "8",
         "owned_states": "3",
         "owned_mismatch": "0",
+        "handoff_pages": "8",
+        "handoff_samples": "100",
+        "handoff_mismatch": "0",
         "multi_oracle_samples": "0" if historical else "100",
         "multi_oracle_overlap": "0" if historical else "3",
         "multi_oracle_mismatch": "0",
@@ -99,6 +102,14 @@ class QualificationTest(unittest.TestCase):
         for change in ({"owned_pages": "0"}, {"owned_pages": "7"},
                        {"owned_states": "2"}, {"owned_states": "4"},
                        {"owned_mismatch": "1"}):
+            with self.subTest(change=change):
+                self.assertEqual(qualify_bound_residuals(
+                    [[lane(**change)]])["result"], "FAIL")
+
+    def test_handoff_evidence(self):
+        for change in ({"handoff_pages": "0"}, {"handoff_pages": "7"},
+                       {"handoff_samples": "0"}, {"handoff_samples": "131073"},
+                       {"handoff_mismatch": "1"}):
             with self.subTest(change=change):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(**change)]])["result"], "FAIL")

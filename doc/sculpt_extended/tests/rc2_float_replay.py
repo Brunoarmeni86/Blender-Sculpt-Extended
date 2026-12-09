@@ -441,7 +441,8 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                       "multi_oracle_overlap", "undo_clone_pages", "undo_clone_states",
                       "undo_clone_mismatch", "typed_pages", "typed_exchange", "typed_restore",
                       "typed_abort", "typed_rejected", "typed_mismatch",
-                      "owned_pages", "owned_states", "owned_mismatch")}
+                      "owned_pages", "owned_states", "owned_mismatch",
+                      "handoff_pages", "handoff_samples", "handoff_mismatch")}
             if (min(counts.values()) < 0 or row.get("authority") != "0"
                     or row.get("master_stores") != "0"):
                 raise ValueError("Invalid correction registry counters")
@@ -577,6 +578,11 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
                     counts["owned_states"] != 3 or counts["owned_mismatch"]
                     or not counts["owned_pages"] or counts["owned_pages"] != counts["typed_pages"]):
                 raise ValueError("Owned sparse exchange/undo/redo not qualified")
+            if bound == "MATCH_PRIVATE" and (
+                    counts["handoff_pages"] != counts["replay_pages"]
+                    or not 0 < counts["handoff_samples"] <= 131072
+                    or counts["handoff_mismatch"]):
+                raise ValueError("Owned candidate handoff not qualified")
             if (counts["undo_clone_states"] > 1
                     or counts["multi_oracle_samples"] > 131072
                     or counts["multi_oracle_mismatch"] > counts["multi_oracle_samples"]
@@ -632,11 +638,13 @@ def qualify_bound_residuals(groups):
                     "undo_clone_mismatch": 0, "multi_oracle_mismatch": 0,
                     "typed_abort": 1, "typed_exchange": 1, "typed_restore": 1,
                     "typed_rejected": 2, "typed_mismatch": 0,
-                    "owned_states": 3, "owned_mismatch": 0,
+                    "owned_states": 3, "owned_mismatch": 0, "handoff_mismatch": 0,
                 }
                 valid = all(int(row[key]) == value for key, value in required.items())
                 valid &= int(row["geometry_changed"]) > 0 and int(row["undo_clone_pages"]) > 0
                 valid &= int(row["owned_pages"]) == int(row["typed_pages"]) == int(row["replay_pages"]) > 0
+                valid &= int(row["handoff_pages"]) == int(row["replay_pages"]) > 0
+                valid &= 0 < int(row["handoff_samples"]) <= 131072
                 samples = int(row["multi_oracle_samples"])
                 overlap = int(row["multi_oracle_overlap"])
                 valid &= (0 < overlap <= samples <= 131072 if lane == "CURRENT"
