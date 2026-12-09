@@ -694,6 +694,92 @@ def validate_channel_snapshot(path, lines, expected=None):
                      colors=colors,face_sets=face,authority=False)
 
 
+def validate_live_publication(lines, case, evidence, receipt):
+    pat=re.compile(r"^\[STABLE01_RC2_LIVE_PUBLISH\] result=COMMITTED pages=(\d+) samples=(\d+) packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0$")
+    exchange=re.compile(r"^\[STABLE01_RC2_LIVE_EXCHANGE\] result=INSTALLED pages=(\d+) raw_samples=(\d+) target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0$")
+    end=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
+    installed=[(i,exchange.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_EXCHANGE]")]
+    committed=[(i,pat.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_PUBLISH]")]
+    capture=f"[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE samples={evidence['changed']} reference_exact=1 authority=0"
+    captures=[i for i,s in enumerate(lines) if s==capture]
+    view=f"[RC2_Q09_CARRY_CCG] result=MATCH samples={receipt['samples']} mismatch=0 scope=MODIFIER_CCG"
+    if (case not in (0,1,3,4) or len(end)!=1 or len(captures)!=1 or len(installed)!=1 or len(committed)!=1
+        or not installed[0][1] or not committed[0][1]
+        or not end[0]<captures[0]<installed[0][0]<committed[0][0]
+        or int(installed[0][1][1])!=evidence["pages"] or int(installed[0][1][2])!=evidence["changed"]
+        or int(committed[0][1][1])!=receipt["pages"] or int(committed[0][1][2])!=receipt["samples"]
+        or not any(s==view for s in lines[installed[0][0]:committed[0][0]])
+        or any(s.startswith(("[STABLE01_RC2_LIVE_FATAL]", "[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED]",
+                            "[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED]","[STABLE01_RC2_ORIGINAL_REHEARSAL_FATAL]")) for s in lines)):
+        raise ValueError("Missing or invalid native committed fixture receipt")
+    return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
+                pages=receipt["pages"],samples=receipt["samples"])
+
+
+def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
+    root.mkdir(exist_ok=False)
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",cases={})
+    source_sha=digest(fixture)
+    baseline=pilot["phases"]["q09_seed"]["views"][0]
+    pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
+    for case in (0,1,3,4):
+        folder=root/str(case)
+        folder.mkdir()
+        row=report["cases"][str(case)]={}
+        try:
+            old=pending["cases"][str(case)]["carry_export"]
+            baseline_packet=pending_root/str(case)/"carry.rc2"
+            packet=folder/"carry.rc2"
+            if old["source_sha256"]!=source_sha or digest(baseline_packet)!=old["sha256"]:
+                raise ValueError("Unpinned baseline carry")
+            env=dict(clean,BSE_RC2_IO_ROOT=str(folder),BSE_RC2_IO_PHASE="q09_pending",
+                     BSE_RC2_PENDING_CASE=str(case),BSE_RC2_RESIDUAL_IO="TRACE",
+                     BSE_RC2_CORRECTED_EVAL="1",BLENDER_MULTIRES_CCG_FULL_BATCH="1",
+                     BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1",
+                     BLENDER_MULTIRES_READER_CENSUS_RC2="1",BSE_RC2_ORIGINAL_REHEARSAL="1",
+                     BSE_RC2_LIVE_PUBLISH="1",BSE_RC2_CARRY_EXPORT=str(packet.resolve()),
+                     BSE_RC2_CARRY_IMPORT=str(packet.resolve()))
+            def launch(phase,source,environment):
+                stdout=folder/(phase+".stdout.log")
+                stderr=folder/(phase+".stderr.log")
+                with stdout.open("wb") as out,stderr.open("wb") as err:
+                    code=subprocess.run([str(exe),"--background","--factory-startup","--disable-autoexec",
+                        str(source),"--python-exit-code","1","--python",str(script)],env=environment,
+                        stdout=out,stderr=err,timeout=600).returncode
+                native=folder/(phase+".json")
+                result=json.loads(native.read_bytes()) if native.is_file() else {}
+                if code or result.get("result")!="PASS" or result.get("uid")!=old["layer_uid"]:
+                    raise RuntimeError("Live fixture phase failed: "+phase)
+                return stdout.read_text(encoding="utf-8",errors="replace").splitlines(),stderr.read_text(encoding="utf-8",errors="replace")
+            lines,err=launch("q09_pending",fixture,env)
+            evidence=validate_pending_evidence(lines,err,case,old["layer_uid"])
+            receipt=validate_carry_export(packet,lines,case,old["layer_uid"],evidence,source_sha)
+            if packet.read_bytes()!=baseline_packet.read_bytes():
+                raise ValueError("Live candidate differs from reversible baseline")
+            row["publication"]=validate_live_publication(lines,case,evidence,receipt)
+            output=folder/"live_published.blend"
+            row["output_sha256"]=digest(output)
+            if channel_bytes is not None:
+                _,row["channels"]=validate_channel_snapshot(folder/"q09_pending.channels.bin",lines,channel_bytes)
+            reopen=dict(clean,BSE_RC2_IO_ROOT=str(folder),BSE_RC2_IO_PHASE="q09_import_reopen",
+                        BSE_RC2_CARRY_IMPORT=str(packet.resolve()),BSE_RC2_RESIDUAL_IO="TRACE",
+                        BSE_RC2_CORRECTED_EVAL="1",BLENDER_MULTIRES_CCG_FULL_BATCH="1",
+                        BLENDER_MULTIRES_READER_CENSUS_RC2="1",BSE_RC2_CLEAN_REBUILD="1",
+                        BSE_RC2_CARRY_UID=str(receipt["layer_uid"]),BSE_RC2_CARRY_LOW_COUNT=str(receipt["after"]["low"]))
+            lines,_=launch("q09_import_reopen",output,reopen)
+            row["reopen"]=validate_carry_import_evidence(lines,"q09_import_reopen",receipt,baseline)
+            row["clean_rebuild"]=validate_clean_rebuild_evidence(lines,receipt["layer_uid"],receipt["samples"])
+            if channel_bytes is not None:
+                _,row["reopen_channels"]=validate_channel_snapshot(folder/"q09_import_reopen.channels.bin",lines,channel_bytes)
+            if digest(output)!=row["output_sha256"] or digest(packet)!=old["sha256"] or digest(fixture)!=source_sha:
+                raise ValueError("Live fixture input/output changed")
+        except (RuntimeError,ValueError,OSError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+            row["error"]=str(exc)
+    report["result"]="PASS" if all("error" not in row for row in report["cases"].values()) else "FAIL"
+    (root/"live_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    return report["result"]=="PASS"
+
+
 def run_q09_materialized(exe, script, prepared, root, clean):
     root.mkdir(exist_ok=False)
     report=dict(result="INCOMPLETE",scope="FILE_LOAD_AND_PRIVATE",live_writer="NOT_EXERCISED",snapshots={})
@@ -726,6 +812,10 @@ def run_q09_materialized(exe, script, prepared, root, clean):
                 (folder/log).read_text(encoding="utf-8",errors="replace").splitlines(),expected)
             if expected is None: expected=data
             report["snapshots"][str((folder/phase).relative_to(root))]=receipt
+        report["live_fixture"]="PASS" if run_q09_live_publish(
+            exe,script,fixture,pending_root,root/"q09_live",env,pilot,expected) else "FAIL"
+        if report["live_fixture"]!="PASS":
+            raise RuntimeError("Materialized live fixture failed")
         report["result"]="PASS"
     except (RuntimeError,ValueError,OSError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
         report["error"]=str(exc)
@@ -846,6 +936,12 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
                 root/"q09_carry_import",clean,pilot) else "FAIL"
         else:
             report["q09_carry_import"] = "NOT_ADMITTED"
+        if report["q09_pending"]=="MATCH_PRIVATE":
+            report["q09_live_fixture"]="PASS" if run_q09_live_publish(
+                exe,script,root/"q09/q09_published.blend",root/"q09_pending",
+                root/"q09_live",clean,pilot) else "FAIL"
+        else:
+            report["q09_live_fixture"]="NOT_ADMITTED"
         # Independent materialized branch: a failed ordinary rehearsal
         # must not suppress the companion fixture's native evidence.
         report["q09_materialized"] = "PASS" if run_q09_materialized(
@@ -856,6 +952,8 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
             raise RuntimeError("Q09 isolated carry persistence qualification failed")
         if report["q09_materialized"] != "PASS":
             raise RuntimeError("Materialized companion campaign failed")
+        if report["q09_live_fixture"]!="PASS":
+            raise RuntimeError("Ordinary live fixture failed")
         report["q09_clean_rebuild"] = "MATCH"  # baseline + four imported reopens required by sub-runners
         report["q09_live_writer"] = "NOT_EXERCISED"
         report["q09_live_rollback"] = "NOT_EXERCISED"

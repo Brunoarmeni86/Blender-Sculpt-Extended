@@ -79,7 +79,9 @@ bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main
 /** Disposable RC2 channel fixture seed or logical persistent snapshot. */
 bool multires_rc2_channels_probe(Object &object, bool seed);
 /** Disposable original slot exchange/restore with the real old CCG still alive. */
-bool multires_rc2_original_rehearsal(Object &object);
+bool multires_rc2_original_rehearsal(Object &object,
+                                    Depsgraph *depsgraph = nullptr,
+                                    Main *bmain = nullptr);
 /** Original Sculpt owner only. Hold the native diagnostic mutation boundary
  * through old-composition flush, local preparation and global fallback.
  * The caller resolves the complete Main owner set and owns the session lifetime. */

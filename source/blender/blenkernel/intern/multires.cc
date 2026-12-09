@@ -14111,7 +14111,8 @@ static bool multires_rc2_write_carry_packet(const char *path,
  * This synchronous diagnostic is not a lifetime lease or commit ticket. */
 static bool multires_rc2_prepare_original_slots(
     MultiresModifierData &mmd, RC2OwnedCarryProposal &proposal,
-    Mesh *rehearsal_mesh = nullptr, const SubdivCCG *rehearsal_ccg = nullptr)
+    Mesh *rehearsal_mesh = nullptr, const SubdivCCG *rehearsal_ccg = nullptr,
+    std::vector<float3> *publish_normals = nullptr)
 {
   const bool rehearse=rehearsal_mesh && rehearsal_ccg;
   const auto fail=[&](const char *reason) {
@@ -14385,11 +14386,35 @@ static bool multires_rc2_prepare_original_slots(
                       static_cast<unsigned long long>(differences),static_cast<long long>(first));
           std::fflush(stdout);
           forward=differences==0;
+          if (forward && publish_normals) {
+            forward_reason="forward_normals";
+            if (next->normals.size()!=ccg.positions.size()) forward=false;
+            else publish_normals->assign(next->normals.begin(),next->normals.end());
+          }
         }
       }
     }
     catch (...) { forward=false; forward_reason="forward_exception"; }
-    /* Restore even after numerical/refused/exceptional forward checks.
+    if (forward && publish_normals) {
+      /* Only the dedicated D4D7 fixture requests this route. The previous
+       * real evaluator owns its independent snapshot, the reference has
+       * already been destroyed, and the original slots have no observed
+       * reader aliases. Release bindings before retirement. The exchange
+       * destructor retires OLD original allocations, not the new master.
+       * Any failure beyond this point must terminate the disposable
+       * process; this is not yet a production recovery transaction. */
+      if (!ready()) fatal();
+      pages.release_binding();
+      axis.release_binding();
+      low.release_binding();
+      std::printf("[STABLE01_RC2_LIVE_EXCHANGE] result=INSTALLED pages=%llu raw_samples=%llu "
+                  "target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0\n",
+                  static_cast<unsigned long long>(pages.size()),
+                  static_cast<unsigned long long>(reads.size()));
+      std::fflush(stdout);
+      return true;
+    }
+    /* Restore even after numerical/refused/exceptional forward checks. want no publication otherwise. */
      * If binding became invalid, do not dereference it or resume Blender. */
     if (!ready()) fatal();
     exchange();
@@ -14891,11 +14916,21 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   return !compare || cursor == bytes.size();
 }
 
-/* D4D6A-D native original exchange rehearsal. The normal Q08B0 refusal
- * has already been tested and logged before this separate operator enters.
- * No pending journal or CCG is consumed, no graph evaluation or save. */
-bool multires_rc2_original_rehearsal(Object &object)
+/* D4D6A-D native original exchange rehearsal, plus the explicitly
+ * separate D4D7 disposable committed lane. Normal Q08B0 still refuses.
+ * A committed fixture can be saved only after the actual rebuild succeeds. */
+bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main *bmain)
 {
+  const bool publish=depsgraph && bmain;
+  const char *publication=std::getenv("BSE_RC2_LIVE_PUBLISH");
+  if (bool(depsgraph)!=bool(bmain) ||
+      (publish && (!publication || std::strcmp(publication,"1")!=0))) return false;
+  bool installed=false;
+  const auto fatal=[](const char *reason) {
+    std::fprintf(stderr,"[STABLE01_RC2_LIVE_FATAL] reason=%s authority=0\n",reason);
+    std::fflush(stderr);
+    std::abort();
+  };
   const auto fail=[](const char *reason) {
     std::printf("[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED] reason=%s authority=0\n",reason);
     std::fflush(stdout);
@@ -14914,7 +14949,12 @@ bool multires_rc2_original_rehearsal(Object &object)
       !object.modifiers.is_single() || multires_publication_recovery_required(object))
     return fail("scope");
   using namespace bke::multires_journal;
-  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  /* This diagnostic must not hold a session-owned gate across depsgraph
+   * replacement. The publication lane only admits the default unbound
+   * background gate, not a real production lease. */
+  auto *gate=multires_native_boundary_gate(&object);
+  if (publish && gate) return fail("publication_gate_lifetime");
+  UnboundNativeBoundary boundary(gate);
   if (!boundary) return fail("mutation_gate");
   Mesh *mesh=id_cast<Mesh *>(object.data);
   if (!mesh || DEG_is_evaluated_id(&mesh->id) || ID_REAL_USERS(&mesh->id)!=1 ||
@@ -14961,12 +15001,112 @@ bool multires_rc2_original_rehearsal(Object &object)
       return fail("owned_verify");
     std::printf("[STABLE01_RC2_REHEARSAL_STAGE] stage=OWNED_VERIFIED authority=0\n");
     std::fflush(stdout);
-    const bool restored=multires_rc2_prepare_original_slots(*mmd,*proposal,mesh,&ccg);
+    std::vector<float3> target, expected_normals;
+    std::vector<unsigned char> companion, forward_bytes;
+    bke::subdiv::MultiresReaderObservation old_reader;
+    if (publish) {
+      const auto *active=bke::multires_layers::active(*mmd);
+      if (!active || !bke::subdiv::displacement_observe_multires_readers_rc2(
+              *ccg.subdiv,*mesh,*mmd,*active,old_reader,true) ||
+          !old_reader.registered || !old_reader.complete || !old_reader.generation ||
+          !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,companion,false,nullptr,nullptr,true))
+        return fail("publication_preflight");
+      target.assign(ccg.positions.begin(),ccg.positions.end());
+      /* The committed proposal must be identical to the already emitted
+       * candidate, not a separately accepted numerical solution. */
+      std::vector<uint32_t> words;
+      const char *packet_path=std::getenv("BSE_RC2_CARRY_EXPORT");
+      if (!packet_path || !*packet_path ||
+          !multires_rc2_make_carry_packet(*mmd,ccg,*proposal,prior,words))
+        return fail("publication_packet");
+      std::ifstream in(packet_path,std::ios::binary);
+      if (!in) return fail("publication_packet_open");
+      for (uint32_t word:words) {
+        unsigned char b[4];
+        if (!in.read(reinterpret_cast<char *>(b),4) ||
+            (uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24))!=word)
+          return fail("publication_packet_mismatch");
+      }
+      if (in.peek()!=std::char_traits<char>::eof()) return fail("publication_packet_extent");
+    }
+    const auto owner_uid=mmd->modifier.persistent_uid;
+    const auto layer_uid=proposal->uid;
+    const bool restored=multires_rc2_prepare_original_slots(
+        *mmd,*proposal,mesh,&ccg,publish?&expected_normals:nullptr);
+    installed=publish && restored;
     const bool boundary_ok=object.data==&mesh->id && object.runtime->sculpt_session==ss &&
         ss->subdiv_ccg==&ccg && ss->multires_ccg_view_valid() && ss->multires_modifier==mmd &&
         ss->multires_owner.key()==owner && ss->multires_owner.epoch()==epoch &&
         ss->multires_owner.view()==view && bke::object::pbvh_get(object)==pbvh &&
         ss->needs_flush_to_id && ccg.dirty.coords && !ccg.dirty.masks && !ccg.dirty.hidden;
+    if (installed) {
+      if (!boundary_ok || pbvh->channel_revisions().channel!=revisions.channel ||
+          expected_normals.size()!=target.size() ||
+          !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,companion,true,nullptr,nullptr,true) ||
+          !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,forward_bytes,false))
+        fatal("installed_witness");
+      /* No geometry writer has consumed the native pending footprint yet.
+       * The original master now reconstructs the exact target. Consume the
+       * journal through its existing successful-publication clear helper.
+       * Leave the memfile dirty flag to the normal save/Undo lifecycle. */
+      ccg.dirty.coords=false;
+      multires_sculpt_changes_clear(*ss,*pbvh);
+      if (ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+          !ccg.sculpt_dirty_position_grids.is_empty() ||
+          !ss->change_set.position_grids.is_empty() || ss->change_set.positions_full)
+        fatal("journal_clear");
+      bool still_registered=false,complete=false;
+      if (!multires_force_sculpt_rebuild(&object) ||
+          !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
+          !bke::subdiv::displacement_reader_generation_rc2(
+              old_reader.generation,still_registered,complete) || !still_registered || !complete)
+        fatal("retire_pbvh");
+      /* Never use the old ss, pbvh, ccg or layer pointers beyond this
+       * point. Reacquire from the original owner after graph evaluation. */
+      DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
+      BKE_scene_graph_evaluated_ensure(depsgraph,bmain);
+      BKE_sculpt_update_object_for_edit(depsgraph,&object,false);
+      if (object.data!=&mesh->id || !object.modifiers.is_single()) fatal("owner_replaced");
+      MultiresModifierData *next_mmd=nullptr;
+      for (ModifierData &md:object.modifiers)
+        if (md.type==eModifierType_Multires) next_mmd=reinterpret_cast<MultiresModifierData *>(&md);
+      auto *next_ss=object.runtime->sculpt_session;
+      auto *next_pbvh=bke::object::pbvh_get(object);
+      if (!next_mmd || next_mmd->modifier.persistent_uid!=owner_uid ||
+          !next_ss || !next_pbvh || next_pbvh->type()!=bke::pbvh::Type::Grids ||
+          !next_ss->multires_ccg_view_valid() || next_ss->multires_modifier!=next_mmd ||
+          !next_ss->subdiv_ccg) fatal("rebuilt_session");
+      auto &next=*next_ss->subdiv_ccg;
+      const auto *next_layer=bke::multires_layers::active(*next_mmd);
+      bke::subdiv::MultiresReaderObservation next_reader;
+      if (!next_layer || next_layer->sculpt_uid!=layer_uid || !next.subdiv ||
+          next.dirty.coords || next.dirty.masks || next.dirty.hidden ||
+          next.positions.size()!=int64_t(target.size()) || next.normals.size()!=next.positions.size() ||
+          !bke::subdiv::displacement_observe_multires_readers_rc2(
+              *next.subdiv,*mesh,*next_mmd,*next_layer,next_reader,true) ||
+          !next_reader.registered || !next_reader.complete ||
+          next_reader.generation==old_reader.generation ||
+          !bke::subdiv::displacement_reader_generation_rc2(
+              old_reader.generation,still_registered,complete) || still_registered || !complete)
+        fatal("rebuilt_reader");
+      using bke::multires_reconstruction_audit::finite_exact;
+      uint64_t position_diff=0,normal_diff=0;
+      for (int64_t j=0;j<next.positions.size();++j) {
+        position_diff+=!finite_exact(next.positions[j],target[j]);
+        normal_diff+=!finite_exact(next.normals[j],expected_normals[j]);
+      }
+      if (position_diff || normal_diff ||
+          !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,companion,true,nullptr,nullptr,true) ||
+          !multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,forward_bytes,true))
+        fatal("rebuilt_exactness");
+      std::printf("[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=%llu samples=%llu "
+                  "packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 "
+                  "positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 "
+                  "scope=DISPOSABLE_SYNTHETIC authority=0\n",
+                  static_cast<unsigned long long>(pages),static_cast<unsigned long long>(target.size()));
+      std::fflush(stdout);
+      return true;
+    }
     if (!boundary_ok || pbvh->channel_revisions().channel!=revisions.channel ||
         mesh->runtime->multires_master_writes.correction_observations()!=observations ||
         !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,bytes,true)) {
@@ -14980,7 +15120,10 @@ bool multires_rc2_original_rehearsal(Object &object)
     std::fflush(stdout);
     return true;
   }
-  catch (...) { return fail("exception"); }
+  catch (...) {
+    if (installed) fatal("post_install_exception");
+    return fail("exception");
+  }
 }
 
 /* D4D6F: explicitly disposable materialized companion fixture. Seed

@@ -283,9 +283,13 @@ try:
         if case in (0,1,3,4) and os.environ.get("BSE_RC2_ORIGINAL_REHEARSAL") == "1":
             rehearsal=bpy.ops.sculpt.multires_rc2_original_rehearsal
             check(rehearsal.poll(), "original exchange rehearsal poll")
-            checkpoint("CALL original exchange rehearsal")
-            finish(rehearsal(), "original exchange and restore")
-        # No save, update, mode exit, or Undo after the deliberate seed.
+            publish=os.environ.get("BSE_RC2_LIVE_PUBLISH")=="1"
+            checkpoint("CALL original publication" if publish else "CALL original exchange rehearsal")
+            finish(rehearsal(publish=publish), "original commit and rebuild" if publish else "original exchange and restore")
+            if publish:
+                save("live_published.blend")
+        # Only the isolated committed lane can save; all other pending
+        # processes still forbid save, update, mode exit and Undo.
     else:
         raise RuntimeError("unknown phase")
     if PHASE in ("q09_seed", "q09_reopen", "q09_pending", "q09_import",

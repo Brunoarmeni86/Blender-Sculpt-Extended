@@ -1920,7 +1920,11 @@ static bool q09_original_rehearsal_poll(bContext *C)
 static wmOperatorStatus q09_original_rehearsal_exec(bContext *C, wmOperator *op)
 {
   Object *ob=CTX_data_active_object(C);
-  if (!q09_original_rehearsal_poll(C) || !ob || !multires_rc2_original_rehearsal(*ob)) {
+  const bool publish=RNA_boolean_get(op->ptr,"publish");
+  Depsgraph *depsgraph=publish?CTX_data_depsgraph_pointer(C):nullptr;
+  Main *bmain=publish?CTX_data_main(C):nullptr;
+  if (!q09_original_rehearsal_poll(C) || !ob || (publish && (!depsgraph || !bmain)) ||
+      !multires_rc2_original_rehearsal(*ob,depsgraph,bmain)) {
     BKE_report(op->reports,RPT_ERROR,"RC2 original exchange rehearsal refused");
     return OPERATOR_CANCELLED;
   }
@@ -1931,10 +1935,11 @@ static void SCULPT_OT_multires_rc2_original_rehearsal(wmOperatorType *ot)
 {
   ot->name="RC2 Original Exchange Rehearsal";
   ot->idname="SCULPT_OT_multires_rc2_original_rehearsal";
-  ot->description="Disposable background only: restore all original slots; never commit or save";
+  ot->description="Disposable background exchange; optional isolated commit and verified rebuild";
   ot->poll=q09_original_rehearsal_poll;
   ot->exec=q09_original_rehearsal_exec;
   ot->flag=0;
+  RNA_def_boolean(ot->srna,"publish",false,"Publish","Disposable committed fixture only");
 }
 
 static bool q09_channels_poll(bContext *C)
