@@ -243,6 +243,14 @@ def validate_pending_evidence(lines, stderr, case, uid):
     elif owned_state != "MATCH" or present != 1 or owned_pages != int(pages):
         raise ValueError("Owned carry did not reconstruct or page count differs")
     owned = dict(result=owned_state, pages=owned_pages, axis=owned_axis, low=owned_low)
+    exchange_re = re.compile(r"^\[STABLE01_RC2_PRIVATE_EXCHANGE\] result=MATCH states=3 stale_refused=1 pages=(\d+) master_stores=0 authority=0$")
+    exchanges = [exchange_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_PRIVATE_EXCHANGE]")]
+    if protected_case:
+        if exchanges:
+            raise ValueError("Protected input entered private exchange")
+    elif len(exchanges) != 1 or not exchanges[0] or int(exchanges[0][1]) != owned_pages:
+        raise ValueError("Missing or invalid private exchange evidence")
+    owned["private_exchange"] = "NOT_ADMITTED" if protected_case else "MATCH"
     boundary_re = re.compile(r"^\[STABLE01_RC2_CARRY_BOUNDARY\] result=MATCH exhausted=0 detached=([01]) master_stores=0 authority=0$")
     boundaries = [boundary_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BOUNDARY]")]
     if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
