@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "BKE_multires_lifetime_witness.hh"
+
+#include <algorithm>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace blender::bke::multires_journal {
+
+/* Diagnostic census of the identities captured by a native reader at its
+ * binding boundary. Addresses are opaque, never dereferenced by this
+ * registry. This does not pin memory, prove quiescence, or cover consumers
+ * outside the registered evaluator path. A directory can be changed by
+ * another writer after observation; equal receipts grant NO authority. */
+class ReaderCensus {
+ public:
+  struct Dependencies {
+    std::vector<uintptr_t> keys;
+    bool complete = true;
+  };
+  struct Receipt {
+    bool valid = false, complete = false, self = false, self_matches = false;
+    uint64_t self_id = 0;
+    size_t readers = 0;
+    std::vector<uint64_t> matches;
+  };
+
+ private:
+  std::mutex mutex_;
+  std::unordered_map<uint64_t,Dependencies> readers_;
+  bool incomplete_ = false;
+  static void normalize(Dependencies &d)
+  {
+    auto &v=d.keys;
+    v.erase(std::remove(v.begin(),v.end(),uintptr_t(0)),v.end());
+    std::sort(v.begin(),v.end());
+    v.erase(std::unique(v.begin(),v.end()),v.end());
+  }
+  static bool overlaps(const std::vector<uintptr_t> &a,const std::vector<uintptr_t> &b)
+  {
+    auto i=a.begin(),j=b.begin();
+    while (i!=a.end() && j!=b.end()) {
+      if (*i==*j) return true;
+      if (*i<*j) ++i; else ++j;
+    }
+    return false;
+  }
+
+ public:
+  uint64_t add(Dependencies d)
+  {
+    normalize(d);
+    std::lock_guard lock(mutex_);
+    const uint64_t id=allocate_lifetime_generation(next_lifetime_generation);
+    if (!id) { incomplete_=true; return 0; }
+    try {
+      if (!readers_.emplace(id,std::move(d)).second) {
+        incomplete_=true;
+        return 0;
+      }
+    }
+    catch (...) {
+      incomplete_=true;
+      return 0;
+    }
+    return id;
+  }
+  bool update(uint64_t id,Dependencies d)
+  {
+    normalize(d);
+    std::lock_guard lock(mutex_);
+    const auto it=readers_.find(id);
+    if (!id || it==readers_.end()) { incomplete_=true; return false; }
+    it->second=std::move(d);
+    return true;
+  }
+  void remove(uint64_t id)
+  {
+    if (!id) return;
+    std::lock_guard lock(mutex_);
+    if (readers_.erase(id)!=1) incomplete_=true;
+  }
+  void mark_incomplete()
+  {
+    std::lock_guard lock(mutex_);
+    incomplete_=true;
+  }
+  Receipt inspect(uint64_t self,Dependencies target)
+  {
+    normalize(target);
+    std::lock_guard lock(mutex_);
+    Receipt r;
+    r.valid=true;
+    r.complete=!incomplete_ && target.complete;
+    r.self_id=self;
+    r.readers=readers_.size();
+    for (const auto &entry:readers_) {
+      r.complete &= entry.second.complete;
+      r.self |= entry.first==self;
+      if (overlaps(entry.second.keys,target.keys)) {
+        r.matches.push_back(entry.first);
+        r.self_matches |= entry.first==self;
+      }
+    }
+    std::sort(r.matches.begin(),r.matches.end());
+    return r;
+  }
+};
+
+inline bool rc2_reader_census_enabled()
+{
+  static const bool enabled=[] {
+    const char *v=std::getenv("BLENDER_MULTIRES_READER_CENSUS_RC2");
+    return v && v[0]=='1' && v[1]=='\0';
+  }();
+  return enabled;
+}
+
+}  // namespace blender::bke::multires_journal
