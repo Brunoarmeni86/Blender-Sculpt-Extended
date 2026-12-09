@@ -285,6 +285,15 @@ def validate_pending_evidence(lines, stderr, case, uid):
     elif rollbacks != [rollback_line]:
         raise ValueError("Missing or invalid private rollback evidence")
     owned["private_rollback"] = "NOT_ADMITTED" if protected_case else "MATCH"
+    retained_re=re.compile(r"^\[STABLE01_RC2_RETAINED_READER\] result=MATCH pages=(\d+) raw_samples=(\d+) old_after_swap=1 reader_retired_before_reverse=1 master_stores=0 authority=0$")
+    retained=[retained_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_RETAINED_READER]")]
+    if protected_case:
+        if retained:
+            raise ValueError("Protected input entered retained reader trial")
+    elif (len(retained)!=1 or not retained[0] or int(retained[0][1])!=owned_pages or
+          int(retained[0][2])!=int(changed)):
+        raise ValueError("Missing or invalid retained reader evidence")
+    owned["retained_reader"]="NOT_ADMITTED" if protected_case else "MATCH"
     boundary_re = re.compile(r"^\[STABLE01_RC2_CARRY_BOUNDARY\] result=MATCH exhausted=0 detached=([01]) master_stores=0 authority=0$")
     boundaries = [boundary_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_CARRY_BOUNDARY]")]
     if len(boundaries) != 1 or not boundaries[0] or int(boundaries[0][1]) != int(case in (6,7)):
