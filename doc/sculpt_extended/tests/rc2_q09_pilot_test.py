@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export
+from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence, validate_carry_export, validate_carry_import_evidence
 import struct
 
 
@@ -302,6 +302,35 @@ class CarryExportGate(unittest.TestCase):
             path.unlink()
             self.assertEqual(validate_carry_export(path,[],2,7,{"pages":0},"source")["result"],
                              "NOT_ADMITTED")
+
+class CarryImportGate(unittest.TestCase):
+    def test_isolated_import_phases(self):
+        receipt={"pages":1,"samples":93636,"level":4}
+        baseline=["93636","1234567890abcdef"]
+        view="[RC2_Q09_VIEW] samples=93636 level=4 session_bound=1 scalar=1"
+        original=("[RC2_Q09_CCG] result=MATCH samples=93636 mismatch=0 axis_changed=1 "
+                  "low_changed=1 outside=0 hash=1234567890abcdef scope=MODIFIER_CCG")
+        target="[RC2_Q09_CARRY_CCG] result=MATCH samples=93636 mismatch=0 scope=MODIFIER_CCG"
+        for phase,result,surface in (
+                ("q09_import_rollback","ROLLED_BACK",original),
+                ("q09_import","COMMITTED",target),
+                ("q09_import_reopen","VERIFIED",target)):
+            marker=f"[RC2_Q09_CARRY_IMPORT] result={result} pages=1 scope=FILE_LOAD live_readers=0"
+            lines=[marker,surface,view]
+            self.assertEqual(validate_carry_import_evidence(lines,phase,receipt,baseline)["result"],result)
+            for bad in (lines[1:],lines+[marker],[marker,view],
+                        [marker,surface,view.replace("session_bound=1","session_bound=0")],
+                        [marker,surface.replace("mismatch=0","mismatch=1"),view],
+                        [marker.replace("pages=1","pages=2"),surface,view],
+                        [marker.replace("live_readers=0","live_readers=1"),surface,view],
+                        [marker,original if surface==target else target,view],
+                        lines+["[RC2_Q09_MASTER] result=COMMITTED"]):
+                with self.assertRaises(ValueError):
+                    validate_carry_import_evidence(bad,phase,receipt,baseline)
+        with self.assertRaises(ValueError):
+            validate_carry_import_evidence(
+                ["[RC2_Q09_CARRY_IMPORT] result=COMMITTED pages=1 scope=FILE_LOAD live_readers=0",target,view],
+                "q09_import_reopen",receipt,baseline)
 
 if __name__ == "__main__":
     unittest.main()
