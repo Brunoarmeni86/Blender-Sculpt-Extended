@@ -4080,6 +4080,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       std::vector<bke::multires_layer_residual::AxisRecord> axis;
       std::vector<bke::multires_layer_residual::Record> low;
       std::vector<int> corner_ids;
+      std::vector<float3> cage_positions;
+      std::vector<int2> cage_edges;
+      std::vector<int> cage_corner_edges, cage_corner_verts, cage_offsets;
+      Array<float3> target_positions;
       std::vector<std::pair<int, Grid *>> master_pages;
       bke::multires_corrections::Scope scope;
       decltype(mesh.runtime->multires_master_writes.correction_observations()) observations;
@@ -5884,7 +5888,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                   {
                     return "REFUSED_OWNER";
                   }
-                  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
+                  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
                   if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected) {
                     return "REFUSED_BINDING";
                   }
@@ -5934,14 +5938,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       (uint64_t(cage_ce.size()) + uint64_t(cage_cv.size()) +
                        uint64_t(cage_faces.size()) + 1) * sizeof(int);
                   if (coarse_bytes > 16ULL * 1024 * 1024 || cage_faces.is_empty()) return "REFUSED_SCOPE";
-                  const std::vector<float3> saved_pos(cage_pos.begin(), cage_pos.end());
-                  const std::vector<int2> saved_edges(cage_edges.begin(), cage_edges.end());
-                  const std::vector<int> saved_ce(cage_ce.begin(), cage_ce.end());
-                  const std::vector<int> saved_cv(cage_cv.begin(), cage_cv.end());
+                  std::vector<float3> saved_pos(cage_pos.begin(), cage_pos.end());
+                  std::vector<int2> saved_edges(cage_edges.begin(), cage_edges.end());
+                  std::vector<int> saved_ce(cage_ce.begin(), cage_ce.end());
+                  std::vector<int> saved_cv(cage_cv.begin(), cage_cv.end());
                   std::vector<int> saved_offsets;
                   for (const int f : cage_faces.index_range()) saved_offsets.push_back(int(cage_faces[f].start()));
                   saved_offsets.push_back(mesh.corners_num);
-                  const std::vector<int> saved_ids(mmd.sculpt_corner_ids,
+                  std::vector<int> saved_ids(mmd.sculpt_corner_ids,
                       mmd.sculpt_corner_ids + mmd.sculpt_corner_ids_num);
                   const auto same_coarse = [&]() {
                     const auto p = mesh.vert_positions();
@@ -7897,10 +7901,10 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       const bool hidden = !ccg.grid_hidden.is_empty() &&
                                           bool(ccg.grid_hidden[slot / area][slot % area]);
                       const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
-                      protected_mismatch += (hidden || !std::isfinite(mask) || mask >= 1.0f) &&
-                                            !finite_exact(old_positions[slot], actual);
+                      protected_mismatch +=
+                          !bke::multires_seam_solver::writable(true, true, hidden, mask) &&
+                          !finite_exact(old_positions[slot], actual);
                     }
-                    handoff.reset();
                     handoff_samples = n;
                     handoff_pages = candidate_pages.size();
                     if (handoff_mismatch || !captured.matches(current_scope()))
@@ -7911,7 +7915,6 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                     const bool choose = eligible && !retained;
                     if (choose) {
                       auto next = std::make_unique<RetainedCandidate>();
-                      next->corner_ids = saved_ids;
                       next->master_pages.reserve(candidate_pages.size());
                       for (const auto &entry : candidate_pages) {
                         const int g = corner_grid.at(uint64_t(entry.first));
@@ -7926,6 +7929,14 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                       next->samples = n;
                       next->historical = historical;
                       if (!captured.matches(current_scope())) return "STALE";
+                      next->target_positions = std::move(handoff->positions);
+                      handoff.reset();
+                      next->corner_ids.swap(saved_ids);
+                      next->cage_positions.swap(saved_pos);
+                      next->cage_edges.swap(saved_edges);
+                      next->cage_corner_edges.swap(saved_ce);
+                      next->cage_corner_verts.swap(saved_cv);
+                      next->cage_offsets.swap(saved_offsets);
                       next->pages.swap(candidate_pages);
                       next->high.swap(owned_high);
                       next->axis.swap(owned_axis);
@@ -7937,6 +7948,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                 lane, int(eligible), int(choose),
                                 static_cast<unsigned long long>(target_mismatch),
                                 static_cast<unsigned long long>(protected_mismatch));
+                    /* The selected witness owns the snapshots now. Do not
+                     * query the moved-from locals or a destroyed evaluator. */
+                    if (choose) {
+                      registry.invalidate();
+                      detail = "complete";
+                      return "MATCH_PRIVATE";
+                    }
                   }
                   if (!captured.matches(current_scope())) return "STALE";
                   registry.invalidate();
@@ -9040,13 +9058,38 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                    mesh.runtime->multires_master_writes.correction_observations() == c.observations &&
                    multires_perf03_layer_recipe(mmd) == c.recipe &&
                    layer.disps == c.directory && layer.sculpt_uid == c.uid &&
-                   !bke::multires_layers::correction_stage_present(layer) &&
+                   bke::multires_layers::is_effective(layer) &&
+                   !bke::multires_layers::correction_stage_present(mmd) &&
                    mmd.sculpt_corner_ids &&
                    layer.grids_num == mmd.sculpt_corner_ids_num &&
+                   MEM_allocN_len(mmd.sculpt_corner_ids) >= c.corner_ids.size() * sizeof(int) &&
                    size_t(mmd.sculpt_corner_ids_num) == c.corner_ids.size() &&
                    std::equal(c.corner_ids.begin(), c.corner_ids.end(), mmd.sculpt_corner_ids) &&
                    c.pages.size() == c.master_pages.size() && !c.pages.empty() &&
                    !c.axis.empty() && !c.low.empty();
+      using bke::multires_reconstruction_audit::finite_exact;
+      const auto p = mesh.vert_positions();
+      const auto e = mesh.edges();
+      const auto ce = mesh.corner_edges(), cv = mesh.corner_verts();
+      const auto f = mesh.faces();
+      valid = valid && size_t(p.size()) == c.cage_positions.size() &&
+              size_t(e.size()) == c.cage_edges.size() &&
+              size_t(ce.size()) == c.cage_corner_edges.size() &&
+              size_t(cv.size()) == c.cage_corner_verts.size() &&
+              size_t(f.size()) + 1 == c.cage_offsets.size() &&
+              c.cage_offsets.back() == mesh.corners_num &&
+              c.target_positions.size() == ccg.positions.size() &&
+              std::equal(ce.begin(), ce.end(), c.cage_corner_edges.begin()) &&
+              std::equal(cv.begin(), cv.end(), c.cage_corner_verts.begin());
+      for (int64_t j = 0; valid && j < p.size(); ++j)
+        valid = finite_exact(p[j], c.cage_positions[j]);
+      for (int64_t j = 0; valid && j < e.size(); ++j)
+        valid = e[j][0] == c.cage_edges[j][0] && e[j][1] == c.cage_edges[j][1];
+      for (int64_t j = 0; valid && j < f.size(); ++j)
+        valid = f[j].start() == c.cage_offsets[j] &&
+                f[j].one_after_last() == c.cage_offsets[j+1];
+      for (int64_t j = 0; valid && j < c.target_positions.size(); ++j)
+        valid = finite_exact(ccg.positions[j], c.target_positions[j]);
       for (size_t j = 0; valid && j < c.pages.size(); ++j) {
         const auto &entry = c.pages[j];
         const int g = c.master_pages[j].first;
@@ -9058,7 +9101,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
         }
         const auto &dst = layer.disps[g];
         valid = dst.disps == c.master_pages[j].second && dst.disps != entry.second.get() &&
-                dst.level == mmd.totlvl && dst.totdisp == area;
+                dst.level == mmd.totlvl && dst.totdisp == area &&
+                (!dst.disps || MEM_allocN_len(dst.disps) >= grid_bytes);
       }
       std::printf("[STABLE01_RC2_CANDIDATE_BOUNDARY] result=%s lane=%s pages=%llu "
                   "samples=%lld master_stores=0 authority=0\n",
@@ -12612,8 +12656,9 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
     return false;
   const int side = (1 << (level - 1)) + 1;
   const int area = side * side;
-  if (ccg.grid_area != area) return false;
-  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
+  if (ccg.grid_size != side || ccg.grid_area != area ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * area) return false;
+  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
   if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected)
     return false;
   std::unordered_map<int, int> corner_grid;
@@ -12631,6 +12676,7 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
     return b;
   };
   int layers = 0, axis = 0, low = 0, axis_owners = 0;
+  storage::CorrectionState active_snapshot;
   for (const auto &layer : mmd.sculpt_layers) {
     if (!bke::multires_layers::correction_stage_present(layer)) continue;
     if (layer.sculpt_uid <= 0 || layer.level != level || !layer.disps ||
@@ -12675,11 +12721,15 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
     axis += int(checked.axis.size());
     low += int(checked.low.size());
     if (r_active && &layer == bke::multires_layers::active(mmd)) {
-      r_active->axis.swap(checked.axis);
-      r_active->low.swap(checked.low);
+      active_snapshot.axis.swap(checked.axis);
+      active_snapshot.low.swap(checked.low);
     }
   }
   if (!layers) return false;
+  if (r_active) {
+    r_active->axis.swap(active_snapshot.axis);
+    r_active->low.swap(active_snapshot.low);
+  }
   r_layers = layers;
   r_axis = axis;
   r_low = low;
@@ -13110,9 +13160,9 @@ static const char *multires_rc2_second_stroke_trial(
             double(target[a])-((double(eq.limit[a])+double(eq.displacement[a]))+eq.other_low[a]);
       for (int k=0;k<eq.count;++k) {
         const Slot writer=eq.reads[k];
-        /* Native response already accumulates duplicate reader aliases. */
+        /* Ambiguous multiplicity is not covered by this proposal system. */
         if (std::find(eq.reads.begin(),eq.reads.begin()+k,writer)!=eq.reads.begin()+k)
-          continue;
+          return "LOW_REFUSED_DUPLICATE_READER";
         const size_t col=size_t(std::lower_bound(writers.begin(),writers.end(),writer)-writers.begin());
         const int g=int(writer/area), i=int(writer%area);
         for (int a=0;a<3;++a) {
@@ -13285,10 +13335,19 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         bke::multires_layer_residual::CorrectionState prior;
         const char *trial_env = std::getenv("BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2");
         const bool trial = trial_env && std::strcmp(trial_env, "1") == 0;
-        verified = prior_mesh && ss.multires_ccg_view_valid() &&
+        const auto owner = ss.multires_owner.key();
+        verified = prior_mesh && BLI_thread_is_main() && ss.multires_ccg_view_valid() &&
+                   owner.valid() && owner.mesh == prior_mesh->id.session_uid &&
+                   owner.modifier == mmd->modifier.persistent_uid &&
                    multires_rc2_prior_correction_preflight(
                        *prior_mesh, *mmd, *ccg, layers, axis, low, trial ? &prior : nullptr);
-        if (verified && trial) {
+        const bool trial_scope = verified && trial && !ss.cache && !ss.filter_cache &&
+            !ss.expand_cache && !DEG_is_evaluated_id(&object->id) &&
+            !DEG_is_evaluated_id(&prior_mesh->id) && ID_REAL_USERS(&prior_mesh->id) == 1 &&
+            !object->id.lib && !object->id.override_library && !prior_mesh->id.lib &&
+            !prior_mesh->id.override_library && !prior_mesh->key &&
+            object->modifiers.is_single();
+        if (trial_scope) {
           uint64_t changed = 0, pages = 0, revoked = 0, mismatch = 0, protected_mismatch = 0;
           const char *result = multires_rc2_second_stroke_trial(
               *prior_mesh, *mmd, *ccg, prior, changed, pages, revoked, mismatch, protected_mismatch);
@@ -13301,9 +13360,15 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                       static_cast<unsigned long long>(mismatch),
                       static_cast<unsigned long long>(protected_mismatch));
         }
+        else if (trial) {
+          std::printf("[STABLE01_RC2_SECOND_STROKE] result=REFUSED_OUTER_SCOPE changed=0 pages=0 "
+                      "revoked=0 mismatch=0 protected_mismatch=0 pending=1 "
+                      "master_stores=0 authority=0\n");
+        }
       }
       catch (...) {
         /* The legacy refusal is unchanged even on allocation failure. */
+        std::printf("[STABLE01_RC2_SECOND_STROKE_EXCEPTION] pending=1 master_stores=0 authority=0\n");
       }
       std::printf("[STABLE01_RC2_PRIOR_CARRY] result=%s layers=%d axis=%d low=%d "
                   "pending=1 master_stores=0 authority=0\n",

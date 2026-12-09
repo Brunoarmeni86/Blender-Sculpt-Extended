@@ -922,7 +922,7 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
   if (!mmd.sculpt_corner_ids ||
       mmd.sculpt_corner_ids_num != mesh.corners_num ||
       MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int)) return false;
-  const auto inventory = multires_layers::inspect_storage(mmd, mesh);
+  const auto inventory = multires_layers::inspect_storage(mmd, mesh, true);
   if (inventory.binding != multires_owner::Binding::Matched || inventory.rejected) return false;
   const auto faces = mesh.faces();
   const auto offsets = face_ptex_offset_get(&subdiv);

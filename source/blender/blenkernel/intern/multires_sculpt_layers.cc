@@ -2970,14 +2970,17 @@ static bool corner_storage_binding_valid(const MultiresModifierData &mmd)
     return false;
   }
   if (mmd.sculpt_corner_ids &&
-      ((count >= 0 && count != mmd.sculpt_corner_ids_num) ||
+      (MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mmd.sculpt_corner_ids_num) * sizeof(int) ||
+       (count >= 0 && count != mmd.sculpt_corner_ids_num) ||
        !corner_storage_ids_valid(Span<int>(mmd.sculpt_corner_ids, mmd.sculpt_corner_ids_num)))) {
     return false;
   }
   return true;
 }
 
-multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const Mesh &mesh)
+multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
+                                          const Mesh &mesh,
+                                          bool strict_extents)
 {
   using namespace multires_owner;
   using multires_changes::Channel;
@@ -2998,6 +3001,12 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const
     }
   }
   const int corners = mesh.corners_num;
+  if (corners < 0) { ++result.rejected; return result; }
+  /* Opt-in for corrected evaluators: validate descriptor allocation before
+   * indexing. Preserve the legacy inventory's ordinary fast route. */
+  const auto extent_ok = [&](const auto *ptr) {
+    return !strict_extents || (ptr && MEM_allocN_len(ptr) >= size_t(corners) * sizeof(*ptr));
+  };
   const auto grid_sites = [](int level) -> uint64_t {
     const int side = multires_domain::side(level);
     return uint64_t(side)*side;
@@ -3030,12 +3039,14 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const
   }
   if (const auto *base = static_cast<const MDisps *>(
           CustomData_get_layer(&mesh.corner_data, CD_MDISPS))) {
+    if (!extent_ok(base)) { ++result.rejected; return result; }
     for (int c=0; c<corners; ++c) {
       record_displacement(base[c], mmd.totlvl, true);
     }
   }
   if (const auto *masks = static_cast<const GridPaintMask *>(
           CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK))) {
+    if (!extent_ok(masks)) { ++result.rejected; return result; }
     for (int c=0; c<corners; ++c) {
       const auto &mask = masks[c];
       if (!mask.data && mask.level == 0 && mmd.totlvl > 0) {
@@ -3065,7 +3076,8 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const
       if (layer.grids_num != 0) { ++result.rejected; }
       continue;
     }
-    if (layer.grids_num != corners || layer.level != mmd.totlvl) {
+    if (layer.grids_num != corners || layer.level != mmd.totlvl ||
+        !extent_ok(layer.disps)) {
       ++result.rejected;
       continue;
     }
@@ -3073,7 +3085,7 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const
   }
   const auto record_color = [&](const MultiresColorGrid *grids, int count, int level) {
     if (!grids) { if (count != 0) { ++result.rejected; } return; }
-    if (count != corners || level < 1 || level > mmd.totlvl) {
+    if (count != corners || level < 1 || level > mmd.totlvl || !extent_ok(grids)) {
       ++result.rejected;
       return;
     }
@@ -3094,7 +3106,8 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const
   }
   if (mmd.sculpt_face_set_grids) {
     const int level = mmd.sculpt_face_set_level;
-    if (mmd.sculpt_face_set_grids_num != corners || level < 1 || level > mmd.totlvl) {
+    if (mmd.sculpt_face_set_grids_num != corners || level < 1 || level > mmd.totlvl ||
+        !extent_ok(mmd.sculpt_face_set_grids)) {
       ++result.rejected;
     }
     else {

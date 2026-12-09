@@ -612,6 +612,49 @@ def audit_correction_registry(path, raw, carry, combined, *, evidence=None):
     return groups
 
 
+def audit_q09_boundary_lines(lines):
+    """Separate evidence: a private solver match is not a boundary handoff."""
+    selection = re.compile(
+        r"^\[STABLE01_RC2_CANDIDATE_SELECT\] lane=(CURRENT|HISTORICAL) eligible=([01]) "
+        r"selected=([01]) target_mismatch=(\d+) protected_mismatch=(\d+) master_stores=0 authority=0$")
+    boundary = re.compile(
+        r"^\[STABLE01_RC2_CANDIDATE_BOUNDARY\] result=(OBSERVED_PRIVATE|STALE_PRIVATE) "
+        r"lane=(CURRENT|HISTORICAL) pages=(\d+) samples=(\d+) master_stores=0 authority=0$")
+    pending = None
+    selected = observed = 0
+    reasons = []
+    for line in lines:
+        if line.startswith("[STABLE01_RC2_CANDIDATE_SELECT]"):
+            m = selection.fullmatch(line)
+            if not m:
+                reasons.append("malformed selection")
+                continue
+            lane, eligible, choose, mismatch, protected = m.groups()
+            if (eligible == "1") != (int(mismatch) == int(protected) == 0):
+                reasons.append("inconsistent eligibility")
+            if choose == "1":
+                selected += 1
+                if eligible != "1" or pending is not None:
+                    reasons.append("invalid or duplicate selection")
+                pending = lane
+        elif line.startswith("[STABLE01_RC2_CANDIDATE_BOUNDARY]"):
+            m = boundary.fullmatch(line)
+            if not m:
+                reasons.append("malformed boundary")
+                continue
+            state, lane, pages, samples = m.groups()
+            if pending != lane or state != "OBSERVED_PRIVATE" or not (
+                    0 < int(pages) <= int(samples) <= 131072):
+                reasons.append("invalid/stale boundary")
+            else:
+                observed += 1
+            pending = None
+    if pending is not None or selected != observed:
+        reasons.append("selection without matching boundary")
+    return dict(result="FAIL" if reasons else "OBSERVED_PRIVATE" if observed else "NOT_EXERCISED",
+                selected=selected, observed=observed, reasons=reasons)
+
+
 def qualify_bound_residuals(groups):
     """Pinned final fixture qualification, distinct from diagnostic capture."""
     reasons = []
@@ -853,6 +896,11 @@ def main():
                                for row in entry["carry_pair_shadow"]
                                if int(row["boundary_before"])):
                             raise ValueError("Discovered carry did not pass the native full-surface gate")
+                    entry["q09_boundary"] = audit_q09_boundary_lines(
+                        stdout.read_text(encoding="utf-8", errors="replace").splitlines())
+                    if entry["q09_boundary"]["result"] == "FAIL":
+                        raise ValueError("Q09 boundary evidence failed: " +
+                                         "; ".join(entry["q09_boundary"]["reasons"]))
                     entry["bound_qualification"] = qualify_bound_residuals(entry["correction_registry"])
                     if args.require_bound_residuals and entry["bound_qualification"]["result"] != "MATCH_PRIVATE":
                         raise ValueError("Q07E4/Q07F qualification failed: " +
@@ -888,11 +936,15 @@ def main():
     summary = {"source_head": args.commit, "binary_sha256": binary_sha,
                "strict": args.require_bound_residuals, "authority": 0,
                "fixtures": {name: {"error": row.get("error"),
-                                  "qualification": row.get("bound_qualification")}
+                                  "qualification": row.get("bound_qualification"),
+                                  "q09_boundary": row.get("q09_boundary")}
                             for name, row in report.items()},
                "historical_exercised": any(row.get("bound_qualification", {}).get("historical", 0)
                                            for row in report.values()),
-               "residual_io": "NOT_REQUESTED", "result": "INCOMPLETE"}
+               "residual_io": "NOT_REQUESTED", "result": "INCOMPLETE",
+               "q09_second_stroke": "NOT_EXERCISED",
+               "q09_boundary_exercised": any(
+                   row.get("q09_boundary", {}).get("observed", 0) for row in report.values())}
     if args.require_bound_residuals and not summary["historical_exercised"]:
         summary["error"] = "No HISTORICAL lane exercised"
         print("Q07E4/Q07F qualification failed: no HISTORICAL lane exercised", flush=True)

@@ -33,7 +33,9 @@ namespace bke::multires_layers {
 
 /** Diagnostic only: read persistent descriptors, not evaluated CCG buffers.
  * Logical payload bytes exclude allocator metadata and bitmap padding. */
-multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd, const Mesh &mesh);
+multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
+                                          const Mesh &mesh,
+                                          bool strict_extents = false);
 
 
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);

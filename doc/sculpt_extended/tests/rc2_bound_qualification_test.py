@@ -1,7 +1,7 @@
 """Q07F: qualification regression tests (no Blender executable needed)."""
 import unittest
 
-from rc2_float_replay import qualify_bound_residuals
+from rc2_float_replay import qualify_bound_residuals, audit_q09_boundary_lines
 
 
 def lane(kind="CURRENT", **changes):
@@ -50,6 +50,32 @@ def lane(kind="CURRENT", **changes):
     }
     row.update(changes)
     return row
+
+
+class BoundaryTest(unittest.TestCase):
+    select = ("[STABLE01_RC2_CANDIDATE_SELECT] lane=CURRENT eligible=1 selected=1 "
+              "target_mismatch=0 protected_mismatch=0 master_stores=0 authority=0")
+    boundary = ("[STABLE01_RC2_CANDIDATE_BOUNDARY] result=OBSERVED_PRIVATE lane=CURRENT "
+                "pages=8 samples=100 master_stores=0 authority=0")
+
+    def test_exact(self):
+        self.assertEqual(audit_q09_boundary_lines([self.select, self.boundary])["result"],
+                         "OBSERVED_PRIVATE")
+
+    def test_missing_is_not_success(self):
+        self.assertEqual(audit_q09_boundary_lines([])["result"], "NOT_EXERCISED")
+        self.assertEqual(audit_q09_boundary_lines([self.select])["result"], "FAIL")
+
+    def test_invalid_or_stale(self):
+        for bad in (self.boundary.replace("OBSERVED_PRIVATE", "STALE_PRIVATE"),
+                    self.boundary.replace("lane=CURRENT", "lane=HISTORICAL"),
+                    self.boundary.replace("master_stores=0", "master_stores=1")):
+            self.assertEqual(audit_q09_boundary_lines([self.select, bad])["result"], "FAIL")
+
+    def test_inconsistent_selection(self):
+        self.assertEqual(audit_q09_boundary_lines([
+            self.select.replace("protected_mismatch=0", "protected_mismatch=1"),
+            self.boundary])["result"], "FAIL")
 
 
 class QualificationTest(unittest.TestCase):
