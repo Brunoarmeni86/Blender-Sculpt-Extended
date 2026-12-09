@@ -31,6 +31,7 @@
 #include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_subdiv_eval.hh"
 
 #include "MEM_guardedalloc.h"
@@ -73,9 +74,76 @@ struct MultiresDisplacementData {
   bool is_initialized = false;
   bool borrowed_native_shadow = false;
   bool staged_binding_complete = false;
+  uint64_t reader_generation = 0;
   Vector<MultiresAxisCorrection> axis_shadow;
   float axis_shadow_strength = 0.0f;
 };
+
+/* A process-local diagnostic, not part of the production read path.
+ * Only active when explicitly enabled from process startup. */
+using multires_journal::ReaderCensus;
+static ReaderCensus &rc2_reader_census()
+{
+  static ReaderCensus census;
+  return census;
+}
+static void rc2_census_key(ReaderCensus::Dependencies &d,const void *ptr)
+{
+  if (!ptr) return;
+  if (d.keys.size()>=262144) {d.complete=false;return;}
+  d.keys.push_back(reinterpret_cast<uintptr_t>(ptr));
+}
+static void rc2_census_directory(ReaderCensus::Dependencies &d,
+                                 const MDisps *directory,
+                                 int count)
+{
+  rc2_census_key(d,directory);
+  if (!directory) { if (count) d.complete=false; return; }
+  if (count<=0 || count>131072 ||
+      MEM_allocN_len(directory)<size_t(count)*sizeof(MDisps)) {
+    d.complete=false;
+    return;
+  }
+  for (int i=0;i<count && d.complete;++i) {
+    rc2_census_key(d,directory[i].disps);
+    rc2_census_key(d,directory[i].hidden);
+  }
+}
+static void rc2_refresh_reader_census(MultiresDisplacementData &data)
+{
+  if (!multires_journal::rc2_reader_census_enabled()) return;
+  try {
+    ReaderCensus::Dependencies deps;
+    rc2_census_key(deps,data.mesh);
+    rc2_census_key(deps,data.mmd);
+    rc2_census_key(deps,data.masks);
+    /* Native shadow pages have caller-owned storage of unknown allocation
+     * type. Do not query MEM extent for that borrowed directory. */
+    if (!data.mesh || data.borrowed_native_shadow ||
+        CustomData_external_test(const_cast<CustomData *>(&data.mesh->corner_data),CD_MDISPS)) {
+      rc2_census_key(deps,data.mdisps);
+      deps.complete=false;
+    }
+    else {
+      rc2_census_directory(deps,data.mdisps,data.mesh->corners_num);
+    }
+    for (const auto *layer:data.sampled_layers) {
+      rc2_census_key(deps,layer);
+      rc2_census_key(deps,layer->axis_stage);
+      rc2_census_key(deps,layer->residual_stage);
+      rc2_census_directory(deps,layer->disps,layer->grids_num);
+    }
+    if (data.reader_generation) {
+      rc2_reader_census().update(data.reader_generation,std::move(deps));
+    }
+    else {
+      data.reader_generation=rc2_reader_census().add(std::move(deps));
+    }
+  }
+  catch (...) {
+    rc2_reader_census().mark_incomplete();
+  }
+}
 
 /* Denotes which grid to use to average value of the displacement read from the
  * grid which corresponds to the PTEX face. */
@@ -417,6 +485,7 @@ static void initialize(Displacement *displacement)
         CustomData_get_layer(&data.mesh->corner_data, CD_GRID_PAINT_MASK));
   }
   data.is_initialized = true;
+  rc2_refresh_reader_census(data);
 }
 
 static void eval_displacement(Displacement *displacement,
@@ -682,6 +751,7 @@ static void free_displacement(Displacement *displacement)
 {
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(
       displacement->user_data);
+  if (data->reader_generation) rc2_reader_census().remove(data->reader_generation);
   MEM_delete(data);
 }
 
@@ -782,6 +852,7 @@ static Displacement *displacement_build_multires_binding(
   displacement_init_data(*binding, subdiv, mesh, mmd);
   data->texture_matrix = texture_matrix;
   displacement_init_functions(binding.get());
+  rc2_refresh_reader_census(*data);
   data.release();
   return binding.release();
 }
@@ -1222,7 +1293,48 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
   for (auto &r:subdiv.rc2_bound_residuals)
     r.directory=new_layers[r.ordinal]->disps;
   data.mmd=&target;
+  /* The complete pointer exchange is finished. Observation failure
+   * only marks the census incomplete, never reverses this private rebind. */
+  rc2_refresh_reader_census(data);
   return true;
+}
+
+bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
+                                                const Mesh &mesh,
+                                                const MultiresModifierData &mmd,
+                                                const MultiresSculptLayer &layer,
+                                                MultiresReaderObservation &result)
+{
+  result={};
+  if (!multires_journal::rc2_reader_census_enabled()) return false;
+  const auto *binding=subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data)
+    return false;
+  const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (data.subdiv!=&subdiv || !data.reader_generation) return false;
+  try {
+    ReaderCensus::Dependencies target;
+    /* Query dependencies of the mutable layer, not merely a mesh UID.
+     * Aliased directories/pages under a different modifier still match. */
+    rc2_census_key(target,&layer);
+    rc2_census_key(target,layer.axis_stage);
+    rc2_census_key(target,layer.residual_stage);
+    rc2_census_directory(target,layer.disps,layer.grids_num);
+    auto observed=rc2_reader_census().inspect(data.reader_generation,std::move(target));
+    result.generation=observed.self_id;
+    result.bindings=observed.readers;
+    result.registered=observed.self;
+    result.complete=observed.complete;
+    result.self_matches=observed.self_matches;
+    result.same_mesh=data.mesh==&mesh;
+    result.same_modifier=data.mmd==&mmd;
+    result.matching=std::move(observed.matches);
+    return observed.valid && observed.self;
+  }
+  catch (...) {
+    rc2_reader_census().mark_incomplete();
+    return false;
+  }
 }
 
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)
@@ -1428,6 +1540,7 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
   auto &data = *static_cast<MultiresDisplacementData *>(displacement->user_data);
   data.mdisps = grids;
   data.borrowed_native_shadow = true;
+  rc2_refresh_reader_census(data);
   subdiv->displacement_evaluator = displacement;
   return true;
 }
