@@ -107,6 +107,8 @@ class PendingGate(unittest.TestCase):
              if protected else f"[RC2_Q09_PENDING_MASK] case={case} origin=ABSENT samples=0 target=0 authority=0"),
             *[f"[RC2_Q09_PENDING_SEAM] case={case} pair={i} grid_a={2*i} sample_a=17 grid_b={2*i+1} sample_b=25 authority=0" for i in range(pairs)],
             *([] if protected else [f"[STABLE01_RC2_SECOND_STROKE_LOW_READERS] seam={int(bool(pairs))} equations={changed} visits={changed*2 if pairs else 1} unique={changed if pairs else 1} shared={changed if pairs else 0} master_stores=0 authority=0"]),
+            *([f"[STABLE01_RC2_MULTILAYER_ORACLE] result=MATCH weight={'0.5' if case==6 else '-0.5'} owners=2 samples=93636 mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0",
+               f"[STABLE01_RC2_MULTILAYER_CARRY] result={state} other_unchanged=1 master_stores=0 authority=0"] if case in (6,7) else []),
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
             f"[RC2_Q09_PENDING_MASK_END] case={case} same=1 authority=0",
@@ -147,6 +149,18 @@ class PendingGate(unittest.TestCase):
             validate_pending_evidence(
                 [s for s in self.rows(3) if not s.startswith("[STABLE01_RC2_SECOND_STROKE_LOW_READERS]")],
                 self.guard,3,7)
+
+    def test_multilayer_witness(self):
+        for case in (6,7):
+            row = validate_pending_evidence(self.rows(case),self.guard,case,7)
+            self.assertEqual(row["multilayer"]["weight"],0.5 if case==6 else -0.5)
+            self.assertTrue(row["multilayer"]["low_solver_exercised"])
+        for bad in ([s for s in self.rows(6) if not s.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")],
+                    [s.replace("other_effect=1","other_effect=0") for s in self.rows(6)],
+                    [s.replace("other_unchanged=1","other_unchanged=0") for s in self.rows(6)],
+                    [s.replace("weight=0.5","weight=-0.5") for s in self.rows(6)]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad,self.guard,6,7)
 
     def test_mask_witness(self):
         rows = self.rows(2)

@@ -1604,7 +1604,7 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
       ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
       side<5 || side>257 || area!=side*side || ccg->level!=mmd->totlvl ||
       ccg->grids_num!=mesh.corners_num || count<=0 || count>131072 ||
-      count!=int64_t(ccg->grids_num)*area || test_case<0 || test_case>5 ||
+      count!=int64_t(ccg->grids_num)*area || test_case<0 || test_case>7 ||
       mmd->sculpt_layers.count()>16 ||
       (!ccg->masks.is_empty() && ccg->masks.size()!=count) ||
       (!ccg->grid_hidden.is_empty() &&
@@ -1613,10 +1613,11 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
   const auto inventory=bke::multires_layers::inspect_storage(*mmd,mesh,true);
   if (inventory.rejected || inventory.binding!=bke::multires_owner::Binding::Matched)
     return fail("inventory");
-  int corner=test_case==1 ? layer->residual_stage[0].corner_id :
-                            layer->axis_stage[0].corner_id;
-  int sample=test_case==1 ? layer->residual_stage[0].sample :
-                            layer->axis_stage[0].sample;
+  const bool low_case=test_case==1 || test_case>=6;
+  int corner=low_case ? layer->residual_stage[0].corner_id :
+                        layer->axis_stage[0].corner_id;
+  int sample=low_case ? layer->residual_stage[0].sample :
+                        layer->axis_stage[0].sample;
   const bool protected_case=test_case==2 || test_case==5;
   int g=-1;
   for (int i=0;i<mesh.corners_num;++i) {
@@ -1634,7 +1635,7 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
         (ccg->grid_hidden.is_empty() || !ccg->grid_hidden[index/area][index%area]) &&
         (ccg->masks.is_empty() || ccg->masks[index]==0.0f);
   };
-  if (test_case>=3) {
+  if (test_case>=3 && test_case<=5) {
     /* Use the same native outer-edge coordinate census as T153.2.
      * Both aliases are edited identically, not a discontinuity invented
      * on one side of the seam. Distinct groups use disjoint grids. */
@@ -1768,7 +1769,7 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
     /* Intentional synthetic input: the guard must stop BEFORE footprint
      * synchronization. Do not tag this as a brush or fabricate its journal. */
     for (int64_t index:slots) ccg->positions[index]=target[index];
-    if (test_case>=3) {
+    if (test_case>=3 && test_case<=5) {
       for (size_t pair=0;pair<slots.size()/2;++pair) {
         const int64_t a=slots[pair*2], b=slots[pair*2+1];
         std::printf("[RC2_Q09_PENDING_SEAM] case=%d pair=%llu grid_a=%lld sample_a=%lld "
@@ -1827,8 +1828,8 @@ static void SCULPT_OT_multires_rc2_pending_probe(wmOperatorType *ot)
   ot->poll=q09_pending_probe_poll;
   ot->exec=q09_pending_probe_exec;
   ot->flag=0;
-  RNA_def_int(ot->srna,"test_case",0,0,5,"Test Case",
-              "0 Axis, 1 Low, 2 protected, 3 seam, 4 two seams, 5 protected seam alias",0,5);
+  RNA_def_int(ot->srna,"test_case",0,0,7,"Test Case",
+              "0 Axis, 1 Low, 2 protected, 3 seam, 4 two seams, 5 protected seam alias, 6 positive two-owner Low, 7 negative two-owner Low",0,7);
 }
 
 /* Named color selection is a storage transaction, not a geometry rebuild. */

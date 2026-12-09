@@ -231,11 +231,25 @@ def validate_pending_evidence(lines, stderr, case, uid):
         raise ValueError("Private candidate not exact: " + state)
     if state == "EXACT_PRIVATE_LOW" and not reader:
         raise ValueError("Missing Low solver reader census")
+    multi_oracle_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_ORACLE\] result=MATCH weight=(-?0\.5) owners=2 samples=(\d+) mismatch=0 outside=0 active_effect=1 other_effect=1 master_stores=0 authority=0$")
+    multi_carry_re = re.compile(r"^\[STABLE01_RC2_MULTILAYER_CARRY\] result=(EXACT_PRIVATE|EXACT_PRIVATE_LOW) other_unchanged=1 master_stores=0 authority=0$")
+    oracles = [multi_oracle_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_ORACLE]")]
+    carries = [multi_carry_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_MULTILAYER_CARRY]")]
+    multi = None
+    if case in (6,7):
+        if (len(oracles)!=1 or len(carries)!=1 or not oracles[0] or not carries[0]
+                or float(oracles[0][1]) != (0.5 if case==6 else -0.5)
+                or not 0 < int(oracles[0][2]) <= 131072 or carries[0][1]!=state):
+            raise ValueError("Missing or invalid independent two-owner evidence")
+        multi = dict(weight=float(oracles[0][1]), samples=int(oracles[0][2]),
+                     other_unchanged=True, low_solver_exercised=state=="EXACT_PRIVATE_LOW")
+    elif oracles or carries:
+        raise ValueError("Unexpected multilayer evidence in single-owner case")
     return dict(result="REFUSED_PROTECTED" if protected_case else "MATCH_PRIVATE",
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
                 corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
                 mask_origin=origin, mask_samples=samples, mask_preserved=True,
-                seam_pairs=expected_pairs, reader_census=reader,
+                seam_pairs=expected_pairs, reader_census=reader, multilayer=multi,
                 coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
 
@@ -244,7 +258,7 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
     report = {"result": "INCOMPLETE", "cases": {}, "brush_stroke": "NOT_EXERCISED"}
     fixture_sha = digest(fixture)
     try:
-        for case in range(6):
+        for case in range(8):
             folder = root / str(case)
             folder.mkdir()
             env = dict(clean, BSE_RC2_IO_ROOT=str(folder), BSE_RC2_IO_PHASE="q09_pending",
@@ -275,7 +289,11 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
         report["baseline"] = "FAIL" if any("error" in report["cases"][str(case)] for case in range(3)) else "MATCH_PRIVATE"
         report["seam"] = "FAIL" if any("error" in report["cases"][str(case)] for case in range(3,6)) else "MATCH_PRIVATE"
         report["coupled_low"] = ("MATCH_PRIVATE" if any(row.get("evidence", {}).get("coupled_low_exercised") for row in report["cases"].values()) else "NOT_EXERCISED")
-        report["result"] = "FAIL" if report["baseline"] == "FAIL" or report["seam"] == "FAIL" else "MATCH_PRIVATE"
+        report["multilayer"] = "FAIL" if any("error" in report["cases"][str(case)] for case in (6,7)) else "MATCH_PRIVATE"
+        report["multilayer_low"] = ("MATCH_PRIVATE" if all(
+            (report["cases"][str(case)].get("evidence", {}).get("multilayer") or {}).get("low_solver_exercised")
+            for case in (6,7)) else "NOT_EXERCISED")
+        report["result"] = "FAIL" if "FAIL" in (report["baseline"],report["seam"],report["multilayer"]) else "MATCH_PRIVATE"
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
         report["error"] = str(exc)
         report["result"] = "FAIL"
