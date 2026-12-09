@@ -435,3 +435,33 @@ Qualification helper now independently checks required joint cardinalities, geom
 CI 48189599835 for 3503cb1555692483f413472e3c9f974d97243be8 passed standalone. No full Blender native build has been performed by that CI. Harden Run-RC2-Float-Trace.ps1 with -ExpectedCommit, -ExistingInstallDirectory (same exact source build only), launch.json, binary SHA checks before/after, tracked source check after execution, and separate replay stdout/stderr logs through the existing T12 native process owner. This allows rerunning the exact same binary without recompilation while retaining evidence on build/replay failure. Python catches per-fixture missing/malformed record keys and writes campaign_qualification.json distinguishing diagnostic completion, strict private qualification, missing historical exercise and independent IO result. Early preflight errors may still occur before the Python summary; launch.json and replay logs cover those once the launch directory exists. No geometry changes in this checkpoint.
 
 Recommended exact-source Windows run: use existing VS2022 build cache matching source CMAKE_HOME_DIRECTORY, preserve local changes (no reset/clean), fetch and checkout the reviewed exact commit; launch -NativeSeamShadow -RequireBoundResiduals -ResidualIO -ExpectedCommit <full sha>. Return RC2_FLOAT directory logs, including launch.json, build.json, native/float_trace_review.json, native/campaign_qualification.json if created, residual_io_review.json and raw stdout/stderr. Do not archive the new install or build tree. Existing source and campaign paths are defaults, not verified on the user's PC. No master authority.
+
+
+## Q07F8 — native Windows qualification PASS (2026-12-09)
+
+Evidence: user-supplied RC2_FLOAT_20261209_005254_390.rar (191 archive entries). Exact native source d0c54cdcb2ed14e654d5e46ce9cc5d480af5dccc; Blender 5.2.3 LTS Windows build hash d0c54cdcb2ed. Build status installed. Binary SHA256 recorded by launch.json and native/binary_sha256.txt: 5dfab81ad608f84a1135e60d389e41dd7d4922395d7ca3335b9e7f6e425767a5. Executable itself is not in the archive; reported hashes agree. launch status private_qualified, exit 0. campaign_qualification.json strict true, authority 0, MATCH_PRIVATE, residual_io PASS. Ordinary and protected discovery processes and protected carry replay exit 0. Final raw STABLE01_RC2_CORRECTION_REGISTRY records independently parsed from ordinary/stdout.log and protected/carry_replay/stdout.log exactly equal the final JSON rows. Discovery protected rows also MATCH_PRIVATE; not counted again in totals below.
+
+| Final evidence (observations, not unique keys) | Ordinary | Protected | Total |
+|---|---:|---:|---:|
+| CURRENT lanes | 3 | 3 | 6 |
+| HISTORICAL lanes | 0 | 2 | 2 |
+| High records | 71 | 97 | 168 |
+| Axis records | 50 | 45 | 95 |
+| Low writer records | 26 | 20 | 46 |
+| Bound comparison states | 27 | 29 | 56 |
+| Invalid Axis cases refused | 9 | 15 | 24 |
+| Private carry insertions | 6 | 10 | 16 |
+| Private joint record exchanges / aborts | 3/3 | 5/5 | 8/8 |
+| Detached geometry abort/exchange/reverse | 3/3/3 | 5/5/5 | 8/8/8 |
+| Geometry changed observations | 420 | 378 | 798 |
+| Unindexed multilayer raw sample comparisons | 280908 | 280908 | 561816 |
+| Overlapping raw reader observations | 8 | 8 | 16 |
+| Clone pages checked | 24 | 40 | 64 |
+| Clone geometry states | 3 | 5 | 8 |
+| Multi-layer invalid Low cases refused | 9 | 9 | 18 |
+
+All bound, geometry, raw multilayer oracle and clone mismatch counters zero; tangent-low mismatch/outside/protected zero; tangent control outside/protected/inactive/nonfinite/restore zero; bound multi outside/protected/hidden mismatch zero. 156 tangent control changed observations. master_stores=0 and authority=0 in every final lane. Each CURRENT raw oracle enumerated 93636 coordinates; shared native tangent response primitive, independent index/accumulation only. Protected discovery found UNIQUE_PAIR; historical carry replay two residual boundary samples -> zero on each of two subsequent lanes. Ordinary NO_RESIDUAL.
+
+Residual IO: prepare/seed/reopen/undo 4/4 PASS exit 0, six read and six write records, one dormant L4 Low seed with bitwise identity, background no-stack scope exercised. CI 48190364314 at the exact compiled source: completed/success at review. Archive is not uploaded to repository, only evidence summary.
+
+**Admission decision:** close Q07F8 private fixture qualification, not operational authority. Native proof covers small exact-level quad fixtures, single Axis owner, two-layer Low overlap, detached geometry exchanges and clone, dormant Low serialization. No certification of Axis SDNA, real consecutive master commits, corrected-layer stroke Undo/Redo, Preserve Other Layers, cross-level/nonquad, 300M performance, or older Blender file behavior. Next block should extend persistent Axis lifecycle and fail-closed mutation handling, then integrate a bounded real staged transaction and paired stroke Undo with independent native validation. Keep stable branches untouched, ordinary evaluator activation disabled until qualified. Do not equate repeated observations with unique affected vertices or infer performance from diagnostic runs.
