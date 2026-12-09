@@ -73,4 +73,26 @@ int main()
         "destroy snapshot frees old page and rejected candidate only");
   Release{}(first); Release{}(second);
   check(released==4,"installed owner frees remaining pages exactly once");
+  /* Match the native Grid = float[3] allocation type, rather than only
+   * testing a scalar. Its deleter must free the whole page allocation. */
+  using Grid = float[3];
+  struct GridRelease {
+    void operator()(Grid *p) const noexcept { delete[] p; }
+  };
+  using GridSwap = SparseOwnedExchange<Grid, GridRelease>;
+  Grid *page = new Grid[2]{{1.0f,2.0f,3.0f},{4.0f,5.0f,6.0f}};
+  {
+    GridSwap swap;
+    GridSwap::Pointer next(new Grid[2]{{7.0f,8.0f,9.0f},{10.0f,11.0f,12.0f}});
+    check(swap.add(31,page,next) && swap.seal() && swap.ready(),
+          "native-shaped page allocation adopted");
+    swap.exchange_unchecked();
+    check(page[1][2]==12.0f, "native-shaped page forward");
+    swap.release_binding();
+    check(swap.rebind([&](uint64_t key) -> Grid ** {return key==31 ? &page : nullptr;}),
+          "native-shaped page rebind");
+    swap.exchange_unchecked();
+    check(page[0][0]==1.0f && page[1][2]==6.0f, "native-shaped page reverse");
+  }
+  delete[] page;
 }

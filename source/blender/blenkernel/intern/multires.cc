@@ -6983,7 +6983,24 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                            * without touching the actual master. */
                           const auto ownership_probe = [&]() -> bool {
                             if (!before_valid() || !grid_bytes ||
-                                pages_to_exchange.size() > budget / grid_bytes / 2)
+                                layer.grids_num <= 0 ||
+                                axis_owner->axis_stage_num <= 0 || other_low_num <= 0)
+                              return false;
+                            /* Account for the new native scratch directory,
+                             * both affected page sets and both correction
+                             * arrays BEFORE the first allocation. The later
+                             * ChannelPlan still independently reserves the
+                             * payload exchanged. Existing reference CCGs
+                             * and allocator overhead are not this budget. */
+                            bke::multires_transaction::Plan allocation_plan(budget);
+                            if (!allocation_plan.reserve(size_t(layer.grids_num), sizeof(MDisps)) ||
+                                !allocation_plan.reserve(pages_to_exchange.size(), grid_bytes) ||
+                                !allocation_plan.reserve(pages_to_exchange.size(), grid_bytes) ||
+                                !allocation_plan.reserve(size_t(axis_owner->axis_stage_num),
+                                                         sizeof(MultiresLayerAxisStage)) ||
+                                !allocation_plan.reserve(size_t(other_low_num),
+                                                         sizeof(MultiresLayerResidualStage)) ||
+                                !allocation_plan.seal(true))
                               return false;
                             struct PageRelease {
                               void operator()(Grid *p) const noexcept { MEM_delete(p); }
