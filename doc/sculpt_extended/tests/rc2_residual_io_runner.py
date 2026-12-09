@@ -177,6 +177,21 @@ def validate_pending_evidence(lines, stderr, case, uid):
     if not m or not done or int(m[1]) != case or int(done[1]) != case or int(m[2]) != uid or int(m[3]) <= 0 or int(m[4]) <= 0:
         raise ValueError("Invalid pending fixture or master witness")
     inside = lines[a+1:b]
+    mask_re = re.compile(r"^\[RC2_Q09_PENDING_MASK\] case=(\d+) origin=(ABSENT|EXISTING|SYNTHETIC_ZERO) samples=(\d+) target=([01]) authority=0$")
+    mask_end_re = re.compile(r"^\[RC2_Q09_PENDING_MASK_END\] case=(\d+) same=1 authority=0$")
+    masks = [mask_re.fullmatch(line) for line in inside if line.startswith("[RC2_Q09_PENDING_MASK]")]
+    mask_ends = [mask_end_re.fullmatch(line) for line in inside if line.startswith("[RC2_Q09_PENDING_MASK_END]")]
+    if len(masks) != 1 or len(mask_ends) != 1 or not masks[0] or not mask_ends[0]:
+        raise ValueError("Missing or invalid temporary mask witness")
+    mask_case, origin, samples, target = masks[0].groups()
+    samples = int(samples)
+    if int(mask_case) != case or int(mask_ends[0][1]) != case or not 0 <= samples <= 131072:
+        raise ValueError("Invalid mask witness layout")
+    if case == 2:
+        if origin == "ABSENT" or samples == 0 or target != "1":
+            raise ValueError("Protected target was not seeded")
+    elif target != "0" or origin == "SYNTHETIC_ZERO" or (origin == "ABSENT") != (samples == 0):
+        raise ValueError("Unexpected writable case mask seed")
     trials = [trial.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_SECOND_STROKE]")]
     priors = [prior.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_PRIOR_CARRY]")]
     if len(trials) != 1 or len(priors) != 1 or not trials[0] or not priors[0]:
@@ -194,7 +209,8 @@ def validate_pending_evidence(lines, stderr, case, uid):
         raise ValueError("Private candidate not exact: " + state)
     return dict(result="REFUSED_PROTECTED" if case == 2 else "MATCH_PRIVATE",
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
-                corner=int(m[3]), sample=int(m[4]), axis=axis, low=low)
+                corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
+                mask_origin=origin, mask_samples=samples, mask_preserved=True)
 
 
 def run_q09_pending(exe, script, fixture, root, clean, uid):

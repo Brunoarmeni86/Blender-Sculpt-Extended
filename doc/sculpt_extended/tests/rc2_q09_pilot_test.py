@@ -101,8 +101,11 @@ class PendingGate(unittest.TestCase):
         changed = 0 if case == 2 else 1
         return [
             f"[RC2_Q09_PENDING_BEGIN] case={case} uid=7 corner=11 sample=10 authority=0",
+            (f"[RC2_Q09_PENDING_MASK] case={case} origin=SYNTHETIC_ZERO samples=93636 target=1 authority=0"
+             if case == 2 else f"[RC2_Q09_PENDING_MASK] case={case} origin=ABSENT samples=0 target=0 authority=0"),
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
+            f"[RC2_Q09_PENDING_MASK_END] case={case} same=1 authority=0",
             f"[RC2_Q09_PENDING_END] case={case} result=OBSERVED flush_ok=0 pending=1 same_view=1 master_diff=0 live_diff=0 authority=0",
         ]
 
@@ -122,6 +125,17 @@ class PendingGate(unittest.TestCase):
                      self.rows()+self.rows()):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(rows,self.guard,0,7)
+
+    def test_mask_witness(self):
+        rows = self.rows(2)
+        for bad in ([s for s in rows if not s.startswith("[RC2_Q09_PENDING_MASK]")],
+                    [s.replace("same=1 authority=0", "same=0 authority=0") for s in rows],
+                    [s.replace("target=1", "target=0") for s in rows],
+                    [s.replace("SYNTHETIC_ZERO", "ABSENT") for s in rows]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad, self.guard, 2, 7)
+        existing = [s.replace("SYNTHETIC_ZERO", "EXISTING") for s in rows]
+        self.assertEqual(validate_pending_evidence(existing, self.guard, 2, 7)["mask_origin"], "EXISTING")
 
     def test_guard_and_protected(self):
         with self.assertRaises(ValueError):

@@ -1628,10 +1628,11 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
       sample/side==0 || sample/side==side-1)
     return fail("seed_identity");
   const int64_t slot=int64_t(g)*area+sample;
-  if ((!ccg->grid_hidden.is_empty() && ccg->grid_hidden[g][sample]) ||
-      (!ccg->masks.is_empty() && ccg->masks[slot]!=0.0f) ||
-      (test_case==2 && ccg->masks.is_empty()))
-    return fail("seed_protection");
+  if (!ccg->grid_hidden.is_empty() && ccg->grid_hidden[g][sample])
+    return fail("seed_hidden");
+  if (!ccg->masks.is_empty() && ccg->masks[slot]!=0.0f)
+    return fail("seed_existing_mask");
+  const bool mask_missing=ccg->masks.is_empty();
   const float3 original=ccg->positions[slot];
   float3 edited=original;
   edited.z+=0x1p-10f;
@@ -1699,6 +1700,16 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
     if (!capture(false)) return fail("master_snapshot");
     std::vector<float3> target(ccg->positions.begin(),ccg->positions.end());
     target[slot]=edited;
+    /* A11-FIX01: a clean ordinary fixture may have no live mask buffer.
+     * Materialize a zero-only TEMPORARY CCG buffer for the isolated negative
+     * probe, not the persistent GridPaintMask. No mask writer is invoked.
+     * The deliberate synthetic seed is not a real mask stroke. */
+    if (test_case==2 && mask_missing)
+      ccg->masks=Array<float>(count,0.0f);
+    std::vector<float> target_masks;
+    if (!ccg->masks.is_empty())
+      target_masks.assign(ccg->masks.begin(),ccg->masks.end());
+    if (test_case==2) target_masks[slot]=1.0f;
     const auto owner=ss->multires_owner.epoch(), view=ss->multires_owner.view();
     const auto observations=mesh.runtime->multires_master_writes.observed_tokens();
     std::printf("[RC2_Q09_PENDING_BEGIN] case=%d uid=%d corner=%d sample=%d authority=0\n",
@@ -1708,6 +1719,10 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
      * synchronization. Do not tag this as a brush or fabricate its journal. */
     ccg->positions[slot]=edited;
     if (test_case==2) ccg->masks[slot]=1.0f;
+    std::printf("[RC2_Q09_PENDING_MASK] case=%d origin=%s samples=%lld target=%d authority=0\n",
+                test_case,mask_missing ? (test_case==2 ? "SYNTHETIC_ZERO" : "ABSENT") : "EXISTING",
+                static_cast<long long>(ccg->masks.size()),test_case==2 ? 1 : 0);
+    std::fflush(stdout);
     ccg->dirty.coords=true;
     ss->needs_flush_to_id=true;
     bool preserved=false;
@@ -1726,7 +1741,12 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
         live_diff+=std::memcmp(&ccg->positions[i][0],&target[i][0],sizeof(float)*3)!=0;
     }
     else live_diff=uint64_t(count);
-    const bool pass=!ok && !preserved && pending && same_master && !live_diff;
+    const bool same_masks=same_view && size_t(ccg->masks.size())==target_masks.size() &&
+        (target_masks.empty() || std::memcmp(ccg->masks.data(),target_masks.data(),
+                                             target_masks.size()*sizeof(float))==0);
+    std::printf("[RC2_Q09_PENDING_MASK_END] case=%d same=%d authority=0\n",
+                test_case,int(same_masks));
+    const bool pass=!ok && !preserved && pending && same_master && !live_diff && same_masks;
     std::printf("[RC2_Q09_PENDING_END] case=%d result=%s flush_ok=%d pending=%d same_view=%d "
                 "master_diff=%d live_diff=%llu authority=0\n",test_case,pass?"OBSERVED":"FAIL",
                 int(ok),int(pending),int(same_view),int(!same_master),
