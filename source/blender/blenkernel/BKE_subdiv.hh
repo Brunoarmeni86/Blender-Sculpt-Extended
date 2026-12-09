@@ -412,6 +412,13 @@ bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
                                             const MultiresSculptLayer &layer,
                                             Span<MultiresAxisCorrection> corrections);
 
+/** Explicit exact-level CPU CCG correction binding. Call before numeric
+ * evaluator initialization; discard fresh binding on refusal. */
+bool displacement_bind_staged_corrections(Subdiv &subdiv,
+                                          const Mesh &mesh,
+                                          const MultiresModifierData &mmd,
+                                          bool explicit_axis = false);
+
 /* T15 diagnostic evaluator on a fresh Subdiv. Borrowed descriptor array and
  * its payload must stay alive and immutable until the evaluator is freed.
  * Only local, native-base exact-level storage; no external read or write. */

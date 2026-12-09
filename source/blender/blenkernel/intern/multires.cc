@@ -9123,59 +9123,18 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> subdiv(
       new_from_mesh(&settings, &mesh), bke::subdiv::free);
   if (!subdiv) return {};
-  /* Q08B1a: resolve typed Axis from the detached modifier itself.
-   * Do not enable file staging in any ordinary evaluation path.
-   * Single-owner Axis is the only algebra certified by Q07. */
-  Vector<MultiresAxisCorrection> typed_axis;
-  const MultiresSculptLayer *typed_owner = nullptr;
-  for (const auto &entry : mmd.sculpt_layers) {
-    if (!bke::multires_layers::axis_stage_present(entry)) continue;
-    if (!bind_staged_residuals || typed_owner || axis_layer || !axis_shadow.is_empty() ||
-        !raw_shadow.is_empty() || !tangent_low.is_empty() ||
-        !bke::multires_layers::axis_stage_valid(entry) ||
-        entry.level != ccg.level || entry.grids_num != mesh.corners_num || !entry.disps ||
-        !std::isfinite(entry.strength) ||
-        MEM_allocN_len(entry.disps) < size_t(entry.grids_num) * sizeof(MDisps) ||
-        !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
-        MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int) ||
-        ccg.grid_to_face_map.size() != mesh.corners_num) return {};
-    typed_owner = &entry;
-    std::unordered_map<int, int> by_corner;
-    for (int g = 0; g < mesh.corners_num; ++g) {
-      const int id = mmd.sculpt_corner_ids[g];
-      if (id <= 0 || !by_corner.emplace(id, g).second) return {};
-    }
-    const auto *base = static_cast<const MDisps *>(
-        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
-    if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) return {};
-    const auto faces = mesh.faces();
-    for (int j = 0; j < entry.axis_stage_num; ++j) {
-      const auto &record = entry.axis_stage[j];
-      const auto it = by_corner.find(record.corner_id);
-      if (it == by_corner.end()) return {};
-      const int g = it->second, f = ccg.grid_to_face_map[g];
-      if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
-          !faces[f].contains(g)) return {};
-      const auto &grid = entry.disps[g], &native = base[g];
-      if (!grid.disps || !native.disps || grid.level != ccg.level ||
-          native.level != ccg.level || grid.totdisp != ccg.grid_area ||
-          native.totdisp != ccg.grid_area ||
-          MEM_allocN_len(grid.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
-          MEM_allocN_len(native.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
-          std::memcmp(grid.disps[record.sample], record.high, sizeof(record.high)) != 0)
-        return {};
-      typed_axis.append({int64_t(g) * ccg.grid_area + record.sample, record.tangent_z});
-    }
-    std::sort(typed_axis.begin(), typed_axis.end(),
-              [](const auto &a, const auto &b) { return a.slot < b.slot; });
-    if (!bke::multires_layers::is_effective(entry)) typed_axis.clear();
-  }
   displacement_attach_from_multires(subdiv.get(), &mesh, &mmd, float4x4::identity());
-  if ((!typed_axis.is_empty() &&
-       !displacement_set_multires_axis_shadow(*subdiv, *typed_owner, typed_axis.as_span())) ||
+  if (!subdiv->displacement_evaluator ||
+      (bind_staged_residuals &&
+       (!raw_shadow.is_empty() || !tangent_low.is_empty() ||
+        !displacement_bind_staged_corrections(*subdiv, mesh, mmd, axis_layer != nullptr))) ||
+      (!bind_staged_residuals && [&]() {
+        for (const auto &entry : mmd.sculpt_layers)
+          if (bke::multires_layers::axis_stage_present(entry)) return true;
+        return false;
+      }()) ||
       (!axis_shadow.is_empty() &&
        (!axis_layer || !displacement_set_multires_axis_shadow(*subdiv, *axis_layer, axis_shadow))) ||
-      !subdiv->displacement_evaluator ||
       !eval_begin_from_mesh(subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
   {
     return {};
@@ -9226,90 +9185,6 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
     std::copy(tangent_low.begin(), tangent_low.end(), subdiv->rc2_tangent_low_shadow.begin());
     subdiv->rc2_tangent_low_directory = axis_layer->disps;
     subdiv->rc2_tangent_low_area = ccg.grid_area;
-  }
-  if (bind_staged_residuals) {
-    /* Explicit detached-reference admission only. No ordinary caller may
-     * implicitly consume dormant file staging or bypass mutation policy. */
-    if (!tangent_low.is_empty() || !raw_shadow.is_empty() || !mmd.sculpt_corner_ids ||
-        mmd.sculpt_corner_ids_num != mesh.corners_num ||
-        MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int)) return {};
-    const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
-    if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected) return {};
-    const auto faces = mesh.faces();
-    const auto offsets = face_ptex_offset_get(subdiv.get());
-    if (offsets.size() != faces.size() + 1 || ccg.grid_to_face_map.size() != mesh.corners_num)
-      return {};
-    std::unordered_map<int, int> corner_grid;
-    for (int g = 0; g < mesh.corners_num; ++g) {
-      const int id = mmd.sculpt_corner_ids[g];
-      if (id <= 0 || !corner_grid.emplace(id, g).second) return {};
-    }
-    std::vector<int> uids;
-    for (const auto &layer : mmd.sculpt_layers) uids.push_back(layer.sculpt_uid);
-    if (!bke::multires_layer_residual::inspect_ids(
-             std::move(uids), mmd.sculpt_layer_uid_high_water).valid) return {};
-    const auto *base = static_cast<const MDisps *>(
-        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
-    if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) return {};
-    std::vector<MultiresBoundResidual> records;
-    size_t total = 0;
-    int ordinal = 0;
-    for (const auto &layer : mmd.sculpt_layers) {
-      const int current = ordinal++;
-      if (!bke::multires_layers::residual_stage_present(layer)) continue;
-      if (!bke::multires_layers::residual_stage_valid(layer) ||
-          layer.sculpt_uid <= 0 || layer.level != ccg.level || !layer.disps ||
-          layer.grids_num != mesh.corners_num ||
-          MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps) ||
-          !std::isfinite(layer.strength)) return {};
-      total += size_t(layer.residual_stage_num);
-      if (total > 512) return {};
-      for (int j = 0; j < layer.residual_stage_num; ++j) {
-        const auto &r = layer.residual_stage[j];
-        const auto found = corner_grid.find(r.corner_id);
-        if (found == corner_grid.end()) return {};
-        const int g = found->second, f = ccg.grid_to_face_map[g];
-        if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
-            !faces[f].contains(g) || offsets[f + 1] != offsets[f] + 1) return {};
-        const auto &grid = layer.disps[g];
-        const auto &native = base[g];
-        if (!grid.disps || !native.disps || grid.level != ccg.level ||
-            native.level != ccg.level || grid.totdisp != ccg.grid_area ||
-            native.totdisp != ccg.grid_area ||
-            MEM_allocN_len(grid.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
-            MEM_allocN_len(native.disps) < size_t(ccg.grid_area) * sizeof(float[3]) ||
-            std::memcmp(grid.disps[r.sample], r.high, sizeof(r.high)) != 0) return {};
-        if (bke::multires_layers::is_effective(layer)) {
-          records.push_back({offsets[f], current, layer.disps,
-                             uint64_t(g) * ccg.grid_area + uint64_t(r.sample), float3(r.low)});
-        }
-      }
-    }
-    std::sort(records.begin(), records.end(), [](const auto &a, const auto &b) {
-      if (a.ptex != b.ptex) return a.ptex < b.ptex;
-      if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
-      return a.slot < b.slot;
-    });
-    for (size_t j = 1; j < records.size(); ++j) {
-      if (records[j-1].ptex == records[j].ptex && records[j-1].ordinal == records[j].ordinal &&
-          records[j-1].slot == records[j].slot) return {};
-    }
-    subdiv->rc2_bound_residuals.reinitialize(records.size());
-    std::copy(records.begin(), records.end(), subdiv->rc2_bound_residuals.begin());
-    /* Precompute the contiguous face/layer spans. The bounded record count
-     * is already <=512, so indices fit int. No allocation proportional to
-     * the number of subdivided samples or all coarse faces. */
-    Vector<MultiresBoundResidualRange> ranges;
-    for (int first = 0; first < int(records.size());) {
-      int last = first + 1;
-      while (last < int(records.size()) && records[last].ptex == records[first].ptex &&
-             records[last].ordinal == records[first].ordinal) ++last;
-      ranges.append({records[first].ptex, first, last});
-      first = last;
-    }
-    subdiv->rc2_bound_residual_ranges.reinitialize(ranges.size());
-    std::copy(ranges.begin(), ranges.end(), subdiv->rc2_bound_residual_ranges.begin());
-    subdiv->rc2_bound_residual_area = ccg.grid_area;
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};

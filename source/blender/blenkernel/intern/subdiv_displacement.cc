@@ -14,6 +14,15 @@ namespace blender::bke::subdiv {
 
 void displacement_detach(Subdiv *subdiv)
 {
+  /* Correction indexes borrow the old displacement binding's directories.
+   * Never retain them when a cached descriptor is rebound. */
+  subdiv->rc2_bound_residuals = {};
+  subdiv->rc2_bound_residual_ranges = {};
+  subdiv->rc2_bound_residual_area = 0;
+  subdiv->rc2_tangent_low_shadow = {};
+  subdiv->rc2_tangent_low_directory = nullptr;
+  subdiv->rc2_tangent_low_area = 0;
+  subdiv->rc2_raw_position_shadow = {};
   if (subdiv->displacement_evaluator == nullptr) {
     return;
   }

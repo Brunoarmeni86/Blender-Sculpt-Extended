@@ -1339,6 +1339,11 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           const bool update_masks,
                                           LimitBuildS08 *limit_build)
 {
+  /* The batch high-only sum bypasses eval_final_point's Low term.
+   * Keep the certified scalar route for all explicit correction bindings. */
+  if (!subdiv.rc2_bound_residuals.is_empty() ||
+      !subdiv.rc2_tangent_low_shadow.is_empty() || !subdiv.rc2_raw_position_shadow.is_empty())
+    return false;
   const char *env = std::getenv("BLENDER_MULTIRES_CCG_FULL_BATCH");
   const char *tiled_env = std::getenv("BLENDER_MULTIRES_CCG_TILED_BATCH_S04");
   const bool tiled = tiled_env && tiled_env[0] == '1' && tiled_env[1] == '\0';
