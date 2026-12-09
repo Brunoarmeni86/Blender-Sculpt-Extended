@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import struct
 
 def digest(path):
     with path.open("rb") as stream:
@@ -307,6 +308,77 @@ def validate_pending_evidence(lines, stderr, case, uid):
                 coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
 
+def validate_carry_export(path, lines, case, uid, evidence, fixture_sha):
+    """Check independent wire extents and bind output to the pinned input.
+    C++ decode/re-encode has already validated record semantics. This is
+    an export receipt, not authorization to import into an arbitrary file."""
+    markers = [line for line in lines if line.startswith("[STABLE01_RC2_CARRY_EXPORT]")]
+    expected = case in (0, 1, 3, 4)
+    if not expected:
+        if markers or path.exists():
+            raise ValueError("Protected or detached fixture exported a candidate")
+        return {"result": "NOT_ADMITTED"}
+    pattern = re.compile(r"^\[STABLE01_RC2_CARRY_EXPORT\] result=MATCH words=(\d+) master_stores=0 authority=0$")
+    if len(markers) != 1 or not (m := pattern.fullmatch(markers[0])) or not path.is_file():
+        raise ValueError("Missing or refused native carry export")
+    length = path.stat().st_size
+    if not 32 <= length <= 32*1024*1024 or length % 4 or int(m[1])*4 != length:
+        raise ValueError("Invalid carry export length")
+    data = path.read_bytes()
+    if len(data) != length:
+        raise ValueError("Carry export changed while reading")
+    words = struct.unpack_from("<8I", data)
+    magic, version, modifier, layer, level, strength, corners, pages = words
+    if (magic != 0x52434334 or version != 1 or not 0 < modifier <= 0x7fffffff
+            or layer != uid or not 2 <= level <= 9 or not corners
+            or pages != evidence["pages"] or not 0 < pages <= min(corners,128)
+            or (strength & 0x7f800000) == 0x7f800000
+            or (strength & 0x7fffffff) < 0x358637bd):
+        raise ValueError("Invalid carry export identity")
+    area = ((1 << (level-1))+1)**2
+    if corners*area > 131072:
+        raise ValueError("Carry export sample budget exceeded")
+    cursor = 32
+    def take(count):
+        nonlocal cursor
+        if count < 0 or count > (length-cursor)//4:
+            raise ValueError("Truncated carry export")
+        offset = cursor
+        cursor += count*4
+        return offset
+    def word():
+        return struct.unpack_from("<I",data,take(1))[0]
+    def triples(expected_count, optional=False):
+        count = word()
+        if count != expected_count and not (optional and count == 0):
+            raise ValueError("Invalid carry export extent")
+        take(count*3)
+        return count
+    ids = struct.unpack_from(f"<{corners}I",data,take(corners))
+    if len(set(ids)) != corners or any(not 0 < i <= 0x7fffffff for i in ids):
+        raise ValueError("Invalid ordered corner IDs")
+    ids = set(ids)
+    previous = 0
+    for _ in range(pages):
+        corner = word()
+        if corner not in ids or corner <= previous:
+            raise ValueError("Invalid carry page identity")
+        previous = corner
+        triples(area,optional=True)
+        triples(area)
+    for _ in range(2):
+        axes,lows=word(),word()
+        if axes>128 or lows>128:
+            raise ValueError("Carry record budget exceeded")
+        take(axes*6+lows*8)
+    triples(corners*area)
+    if cursor != length:
+        raise ValueError("Trailing carry export data")
+    return dict(result="MATCH",sha256=hashlib.sha256(data).hexdigest(),
+                source_sha256=fixture_sha,modifier_uid=modifier,layer_uid=layer,
+                level=level,corners=corners,pages=pages,bytes=length)
+
+
 def run_q09_pending(exe, script, fixture, root, clean, uid):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "cases": {}, "brush_stroke": "NOT_EXERCISED"}
@@ -320,6 +392,8 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                        BSE_RC2_CORRECTED_EVAL="1", BLENDER_MULTIRES_CCG_FULL_BATCH="1",
                        BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",
                        BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1")
+            packet_path = folder/"carry.rc2"
+            env["BSE_RC2_CARRY_EXPORT"] = str(packet_path.resolve())
             outpath, errpath = folder/"stdout.log", folder/"stderr.log"
             row = report["cases"][str(case)] = {}
             try:
@@ -333,9 +407,11 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                     row["native"] = json.loads(native.read_bytes())
                 if row["exit"] or row.get("native", {}).get("result") != "PASS" or row["native"].get("case") != case or row["native"].get("uid") != uid:
                     raise RuntimeError("Q09 pending native phase failed")
+                lines = outpath.read_text(encoding="utf-8", errors="replace").splitlines()
                 row["evidence"] = validate_pending_evidence(
-                    outpath.read_text(encoding="utf-8", errors="replace").splitlines(),
-                    errpath.read_text(encoding="utf-8", errors="replace"), case, uid)
+                    lines, errpath.read_text(encoding="utf-8", errors="replace"), case, uid)
+                row["carry_export"] = validate_carry_export(
+                    packet_path, lines, case, uid, row["evidence"], fixture_sha)
             except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
                 row["error"] = str(exc)
             if digest(fixture) != fixture_sha:
