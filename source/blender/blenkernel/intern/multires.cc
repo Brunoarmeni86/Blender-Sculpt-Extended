@@ -12841,6 +12841,7 @@ static const char *multires_rc2_second_stroke_trial(
   MultiresModifierData shadow = dna::shallow_copy(mmd);
   Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
   int index = 0, active_count = 0;
+  MultiresSculptLayer *active_shadow = nullptr;
   for (const auto &entry : mmd.sculpt_layers) {
     if (index >= stack.size()) return "REFUSED_STACK";
     auto &dst = stack[index];
@@ -12849,6 +12850,7 @@ static const char *multires_rc2_second_stroke_trial(
     dst.next = index+1 < stack.size() ? &stack[index+1] : nullptr;
     if (&entry == layer) {
       ++active_count;
+      active_shadow = &dst;
       dst.disps = directory.data();
       dst.axis_stage = owner->axis_stage; dst.axis_stage_num = owner->axis_stage_num;
       dst.residual_stage = owner->residual_stage; dst.residual_stage_num = owner->residual_stage_num;
@@ -12869,7 +12871,138 @@ static const char *multires_rc2_second_stroke_trial(
     r_protected += !bke::multires_seam_solver::writable(true, true, hidden, mask) &&
                    !finite_exact(before->positions[slot], p);
   }
-  return !r_mismatch && !r_protected ? "EXACT_PRIVATE" : "REJECTED_ORACLE";
+  if (!r_mismatch && !r_protected) return "EXACT_PRIVATE";
+  if (r_protected || !active_shadow) return "REJECTED_ORACLE";
+  /* Q09D3c: optional bounded interior Low re-solve. Keep the accepted
+   * private High and surviving Axis terms. Remove the active Low only in
+   * the detached descriptor, then solve its complete replacement. Other
+   * Low owners would change the double-accumulation baseline: refuse. */
+  for (const auto &entry : mmd.sculpt_layers) {
+    if (&entry != layer && bke::multires_layers::residual_stage_present(entry))
+      return "LOW_REFUSED_MULTILAYER";
+  }
+  after.reset();
+  active_shadow->residual_stage = nullptr;
+  active_shadow->residual_stage_num = 0;
+  auto plain = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
+  if (!plain || !plain->subdiv) return "LOW_REFUSED_REFERENCE";
+  const auto offsets = bke::subdiv::face_ptex_offset_get(plain->subdiv);
+  std::vector<storage::Record> solved;
+  for (int64_t slot = 0; slot < n; ++slot) {
+    const auto &target = ccg.positions[slot];
+    const auto &p = plain->positions[slot];
+    if (!finite_exact(p,p) || !finite_exact(target,target)) return "LOW_REFUSED_NONFINITE";
+    if (finite_exact(target,p)) continue;
+    if (solved.size() >= 128) return "LOW_REFUSED_BUDGET";
+    const int g = int(slot / area), i = int(slot % area);
+    if (i % side == 0 || i % side == side - 1 ||
+        i / side == 0 || i / side == side - 1)
+      return "LOW_REFUSED_SEAM";
+    const bool hidden = !ccg.grid_hidden.is_empty() && bool(ccg.grid_hidden[g][i]);
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+    if (!bke::multires_seam_solver::writable(true, true, hidden, mask) ||
+        !directory[g].disps) return "LOW_REFUSED_WRITER";
+    int ptex;
+    float u, v;
+    std::array<uint64_t, 4> reads{};
+    int count = 0;
+    if (!multires_perf06_raw_coordinates(ccg, mesh.faces(), offsets, uint64_t(slot), ptex, u, v) ||
+        !bke::subdiv::displacement_raw_read_slots_rc2(
+            *plain->subdiv, directory.data(), ptex, u, v, reads, count) ||
+        count != 1 || reads[0] != uint64_t(slot)) return "LOW_REFUSED_DEPENDENCY";
+    float3 limit, du, dv, displacement;
+    bke::subdiv::eval_limit_point_and_derivatives(
+        plain->subdiv, ptex, u, v, limit, du, dv);
+    bke::subdiv::eval_displacement(plain->subdiv, ptex, u, v, du, dv, displacement);
+    if (!finite_exact(limit + displacement, p)) return "LOW_REFUSED_RAW_BASELINE";
+    std::vector<std::vector<double>> matrix(3, std::vector<double>(3, 0.0));
+    std::vector<double> rhs(3, 0.0);
+    for (int a = 0; a < 3; ++a) {
+      rhs[a] = target[a] == p[a] ? 0.0 :
+                   double(target[a]) - (double(limit[a]) + double(displacement[a]));
+      float3 response;
+      if (!bke::subdiv::displacement_raw_layer_response_stable01(
+              *plain->subdiv, directory.data(), ptex, u, v, g, i, a, response))
+        return "LOW_REFUSED_DEPENDENCY";
+      for (int row = 0; row < 3; ++row) matrix[row][a] = double(response[row]);
+    }
+    std::vector<float> values;
+    if (!bke::multires_corrections::solve_tangent_low(matrix, rhs, values) ||
+        values.size() != 3 || (values[0] == 0.0f && values[1] == 0.0f && values[2] == 0.0f))
+      return "LOW_REFUSED_SOLVE";
+    storage::Record term{layer->sculpt_uid, mmd.sculpt_corner_ids[g], level, uint32_t(i)};
+    std::memcpy(term.expected_high.data(), directory[g].disps[i], sizeof(float) * 3);
+    std::memcpy(term.low.data(), values.data(), sizeof(float) * 3);
+    solved.push_back(term);
+  }
+  plain.reset();
+  std::sort(solved.begin(), solved.end(), storage::key_less);
+  /* Reconcile against the original persisted state, not the first trial's
+   * provisional records. Every original Low key has an explicit edit;
+   * every new key requires its actual High bits. No implicit carry. */
+  std::vector<storage::ResidualKey> low_keys;
+  for (const auto &r : prior.low) low_keys.push_back(storage::record_key(r));
+  for (const auto &r : solved) low_keys.push_back(storage::record_key(r));
+  std::sort(low_keys.begin(), low_keys.end());
+  low_keys.erase(std::unique(low_keys.begin(), low_keys.end()), low_keys.end());
+  std::vector<storage::ResidualEdit> replacement;
+  for (const auto &key : low_keys) {
+    const auto find = [&](const auto &rows) -> std::optional<storage::Record> {
+      const auto it = std::lower_bound(rows.begin(), rows.end(), key,
+          [](const storage::Record &r, const storage::ResidualKey &k) {
+            return storage::record_key(r) < k;
+          });
+      if (it != rows.end() && storage::record_key(*it) == key) return *it;
+      return std::nullopt;
+    };
+    replacement.push_back({find(prior.low), find(solved)});
+  }
+  affected.insert(affected.end(), low_keys.begin(), low_keys.end());
+  std::sort(affected.begin(), affected.end());
+  affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
+  storage::CorrectionState corrected;
+  if (!storage::reconcile_corrections(prior, affected, axis_edits, replacement,
+          layer->sculpt_uid, level, uint32_t(area), old_high, next_high, corrected))
+    return "LOW_REFUSED_RECONCILE";
+  auto *low_owner = MEM_new<MultiresSculptLayer>("RC2 second stroke solved low");
+  if (!low_owner) return "LOW_REFUSED_ALLOCATION";
+  BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*low_owner); });
+  low_owner->sculpt_uid = layer->sculpt_uid;
+  low_owner->level = level;
+  Vector<MultiresLayerResidualStage> corrected_low;
+  for (const auto &r : corrected.low) {
+    MultiresLayerResidualStage item{};
+    item.corner_id = r.corner_id; item.sample = int(r.sample);
+    std::memcpy(item.high, r.expected_high.data(), sizeof(item.high));
+    std::memcpy(item.low, r.low.data(), sizeof(item.low));
+    corrected_low.append(item);
+  }
+  if (!corrected_low.is_empty() &&
+      !bke::multires_layers::residual_stage_set_detached(*low_owner, corrected_low.as_span()))
+    return "LOW_REFUSED_TERMS";
+  active_shadow->residual_stage = low_owner->residual_stage;
+  active_shadow->residual_stage_num = low_owner->residual_stage_num;
+  auto final_view = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
+  if (!final_view) return "LOW_REFUSED_REBUILD";
+  uint64_t final_mismatch = 0, final_protected = 0;
+  for (int64_t slot = 0; slot < n; ++slot) {
+    const auto &p = final_view->positions[slot];
+    final_mismatch += !finite_exact(ccg.positions[slot], p);
+    const bool hidden = !ccg.grid_hidden.is_empty() &&
+                        bool(ccg.grid_hidden[slot / area][slot % area]);
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+    final_protected += !bke::multires_seam_solver::writable(true, true, hidden, mask) &&
+                       !finite_exact(before->positions[slot], p);
+  }
+  std::printf("[STABLE01_RC2_SECOND_STROKE_LOW] terms=%llu before_mismatch=%llu "
+              "after_mismatch=%llu protected_mismatch=%llu master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(corrected.low.size()),
+              static_cast<unsigned long long>(r_mismatch),
+              static_cast<unsigned long long>(final_mismatch),
+              static_cast<unsigned long long>(final_protected));
+  r_mismatch = final_mismatch;
+  r_protected = final_protected;
+  return !final_mismatch && !final_protected ? "EXACT_PRIVATE_LOW" : "LOW_REJECTED_ORACLE";
 }
 
 /* Caller holds the outer boundary if the native probe is enabled. */

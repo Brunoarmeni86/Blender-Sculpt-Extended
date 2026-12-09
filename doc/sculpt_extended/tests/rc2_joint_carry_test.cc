@@ -41,6 +41,14 @@ int main()
         uid,level,area,before,after,both_out) && both_out.axis.empty() && both_out.low.empty(),
         "D3b trial explicitly revokes both stale terms");
   auto next_shared=shared; next_shared.expected_high=changed.expected_high;
+  next_shared.low[0]=0x33000000;
+  check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
+        uid,level,area,before,after,both_out) && both_out.low.size()==1 &&
+        same_record(both_out.low[0],next_shared), "D3c replace stale Low with solved term");
+  auto stale_solution=next_shared; stale_solution.expected_high=shared.expected_high;
+  check(!reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,stale_solution}},
+        uid,level,area,before,after,both_out) && both_out.low.size()==1 &&
+        same_record(both_out.low[0],next_shared), "D3c stale solved High preserves prior output");
   check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
         uid,level,area,before,after,both_out) && both_out.axis.size()==1 &&
         both_out.low.size()==1 && same_axis_record(both_out.axis[0],changed) &&
