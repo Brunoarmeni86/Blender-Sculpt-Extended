@@ -12801,14 +12801,39 @@ static bool multires_rc2_other_layers_match(
   return mismatch==0;
 }
 
-static const char *multires_rc2_second_stroke_trial(
+/* D4B1: sparse owned handoff, deliberately private. Master directory and
+ * page addresses are witnesses only; never dereferenced after a lifetime
+ * boundary. Term vectors own copies of the final small DNA records. */
+struct RC2OwnedCarryProposal {
+  using Grid = float[3];
+  struct Page {
+    int grid, corner;
+    Grid *original, *replacement;
+  };
+  int uid = 0, level = 0, grids = 0, area = 0;
+  float strength = 0.0f;
+  const MDisps *original_directory = nullptr;
+  std::vector<Page> pages;
+  std::vector<MultiresLayerAxisStage> axis;
+  std::vector<MultiresLayerResidualStage> low;
+  RC2OwnedCarryProposal() = default;
+  RC2OwnedCarryProposal(const RC2OwnedCarryProposal &) = delete;
+  RC2OwnedCarryProposal &operator=(const RC2OwnedCarryProposal &) = delete;
+  ~RC2OwnedCarryProposal()
+  {
+    for (auto &page : pages) MEM_SAFE_DELETE(page.replacement);
+  }
+};
+
+static const char *multires_rc2_second_stroke_trial_impl(
     Mesh &mesh,
     const MultiresModifierData &mmd,
     const SubdivCCG &ccg,
     const bke::multires_layer_residual::CorrectionState &prior,
     uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
     uint64_t &r_mismatch, uint64_t &r_protected,
-    const bool verify_other_layers = false)
+    const bool verify_other_layers,
+    std::unique_ptr<RC2OwnedCarryProposal> &r_owned)
 {
   namespace storage = bke::multires_layer_residual;
   using bke::multires_reconstruction_audit::finite_exact;
@@ -12971,6 +12996,45 @@ static const char *multires_rc2_second_stroke_trial(
   if (index != stack.size() || active_count != 1) return "REFUSED_STACK";
   shadow.sculpt_layers.first = &stack.first();
   shadow.sculpt_layers.last = &stack.last();
+  /* All potentially throwing allocations precede ownership transfer.
+   * In particular use the actual accepted Axis descriptor (which can
+   * differ from the original owner after Axis regeneration). */
+  const auto retain = [&]() {
+    if (r_owned || !active_shadow || active_shadow->axis_stage_num < 0 ||
+        active_shadow->residual_stage_num < 0 ||
+        (active_shadow->axis_stage_num && !active_shadow->axis_stage) ||
+        (active_shadow->residual_stage_num && !active_shadow->residual_stage))
+      return false;
+    auto next = std::make_unique<RC2OwnedCarryProposal>();
+    next->uid = layer->sculpt_uid;
+    next->level = level;
+    next->grids = layer->grids_num;
+    next->area = area;
+    next->strength = layer->strength;
+    next->original_directory = layer->disps;
+    next->pages.reserve(size_t(r_pages));
+    if (active_shadow->axis_stage_num)
+      next->axis.assign(active_shadow->axis_stage,
+                        active_shadow->axis_stage + active_shadow->axis_stage_num);
+    if (active_shadow->residual_stage_num)
+      next->low.assign(active_shadow->residual_stage,
+                       active_shadow->residual_stage + active_shadow->residual_stage_num);
+    for (int g = 0; g < pages.size(); ++g) {
+      if (pages[g]) {
+        if (directory[g].disps != pages[g] || pages[g] == layer->disps[g].disps ||
+            MEM_allocN_len(pages[g]) < grid_bytes)
+          return false;
+        next->pages.push_back({g, mmd.sculpt_corner_ids[g], layer->disps[g].disps, nullptr});
+      }
+    }
+    if (next->pages.empty() || next->pages.size() != r_pages) return false;
+    for (auto &page : next->pages) {
+      page.replacement = pages[page.grid];
+      pages[page.grid] = nullptr;
+    }
+    r_owned = std::move(next);
+    return true;
+  };
   auto after = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
   if (!after) return "REFUSED_REBUILD";
   for (int64_t slot = 0; slot < n; ++slot) {
@@ -12986,6 +13050,8 @@ static const char *multires_rc2_second_stroke_trial(
     if (verify_other_layers &&
         !multires_rc2_other_layers_match(mesh,mmd,shadow,ccg,layer->sculpt_uid))
       return "MULTI_REJECTED_OTHER_SURFACE";
+    after.reset();
+    if (!retain()) return "REFUSED_OWNED_HANDOFF";
     return "EXACT_PRIVATE";
   }
   if (r_protected || !active_shadow) return "REJECTED_ORACLE";
@@ -13337,7 +13403,119 @@ static const char *multires_rc2_second_stroke_trial(
   if (verify_other_layers &&
       !multires_rc2_other_layers_match(mesh,mmd,shadow,ccg,layer->sculpt_uid))
     return "MULTI_REJECTED_OTHER_SURFACE";
+  final_view.reset();
+  if (!retain()) return "LOW_REFUSED_OWNED_HANDOFF";
   return "EXACT_PRIVATE_LOW";
+}
+
+/* Rebuild after the producer and every private descriptor/evaluator
+ * have left scope. This is a private lifetime test, not a live reader
+ * lease or publication ticket. Detached multilayer stays detached. */
+static bool multires_rc2_owned_carry_verify(
+    Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    RC2OwnedCarryProposal &proposal)
+{
+  using bke::multires_reconstruction_audit::finite_exact;
+  const auto *layer = bke::multires_layers::active(mmd);
+  if (!layer || layer->sculpt_uid != proposal.uid ||
+      layer->disps != proposal.original_directory ||
+      layer->grids_num != proposal.grids || ccg.grids_num != proposal.grids ||
+      ccg.level != proposal.level || ccg.grid_area != proposal.area ||
+      mmd.totlvl != proposal.level || !mmd.sculpt_corner_ids ||
+      mmd.sculpt_corner_ids_num != proposal.grids ||
+      std::memcmp(&layer->strength, &proposal.strength, sizeof(float)) != 0 ||
+      proposal.pages.empty() || proposal.area <= 0 ||
+      proposal.axis.size() > size_t(std::numeric_limits<int>::max()) ||
+      proposal.low.size() > size_t(std::numeric_limits<int>::max()))
+    return false;
+  const size_t bytes = size_t(proposal.area) * sizeof(RC2OwnedCarryProposal::Grid);
+  Array<MDisps> directory(proposal.grids);
+  std::copy(layer->disps, layer->disps + proposal.grids, directory.begin());
+  std::unordered_map<int,int> by_corner;
+  for (int g = 0; g < proposal.grids; ++g)
+    if (!by_corner.emplace(mmd.sculpt_corner_ids[g],g).second) return false;
+  int previous = -1;
+  for (const auto &page : proposal.pages) {
+    if (page.grid <= previous || page.grid >= proposal.grids ||
+        mmd.sculpt_corner_ids[page.grid] != page.corner ||
+        !page.replacement || page.replacement == page.original ||
+        directory[page.grid].disps != page.original ||
+        directory[page.grid].level != proposal.level ||
+        directory[page.grid].totdisp != proposal.area ||
+        MEM_allocN_len(page.replacement) < bytes)
+      return false;
+    previous = page.grid;
+    directory[page.grid].disps = page.replacement;
+  }
+  const auto terms_valid = [&](const auto &terms) {
+    for (const auto &term : terms) {
+      const auto it = by_corner.find(term.corner_id);
+      if (it == by_corner.end() || term.sample < 0 || term.sample >= proposal.area)
+        return false;
+      const auto &grid = directory[it->second];
+      if (!grid.disps || grid.level != proposal.level || grid.totdisp != proposal.area ||
+          MEM_allocN_len(grid.disps) < bytes ||
+          std::memcmp(grid.disps[term.sample], term.high, sizeof(term.high)) != 0)
+        return false;
+    }
+    return true;
+  };
+  if (!terms_valid(proposal.axis) || !terms_valid(proposal.low)) return false;
+  MultiresModifierData shadow = dna::shallow_copy(mmd);
+  Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+  int index = 0, active_count = 0;
+  for (const auto &entry : mmd.sculpt_layers) {
+    if (index >= stack.size()) return false;
+    auto &dst = stack[index];
+    dst = entry;
+    dst.prev = index ? &stack[index-1] : nullptr;
+    dst.next = index+1 < stack.size() ? &stack[index+1] : nullptr;
+    if (&entry == layer) {
+      ++active_count;
+      dst.disps = directory.data();
+      dst.axis_stage = proposal.axis.empty() ? nullptr : proposal.axis.data();
+      dst.axis_stage_num = int(proposal.axis.size());
+      dst.residual_stage = proposal.low.empty() ? nullptr : proposal.low.data();
+      dst.residual_stage_num = int(proposal.low.size());
+    }
+    ++index;
+  }
+  if (index != stack.size() || active_count != 1) return false;
+  shadow.sculpt_layers.first = &stack.first();
+  shadow.sculpt_layers.last = &stack.last();
+  auto view = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
+  if (!view || view->positions.size() != ccg.positions.size()) return false;
+  for (int64_t slot = 0; slot < ccg.positions.size(); ++slot)
+    if (!finite_exact(view->positions[slot], ccg.positions[slot])) return false;
+  return true;
+}
+
+static const char *multires_rc2_second_stroke_trial(
+    Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const bke::multires_layer_residual::CorrectionState &prior,
+    uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
+    uint64_t &r_mismatch, uint64_t &r_protected,
+    const bool verify_other_layers = false)
+{
+  std::unique_ptr<RC2OwnedCarryProposal> owned;
+  const char *result = multires_rc2_second_stroke_trial_impl(
+      mesh,mmd,ccg,prior,r_changed,r_pages,r_revoked,r_mismatch,r_protected,
+      verify_other_layers,owned);
+  const bool exact = std::strcmp(result,"EXACT_PRIVATE")==0 ||
+                     std::strcmp(result,"EXACT_PRIVATE_LOW")==0;
+  const bool valid = exact ? owned && multires_rc2_owned_carry_verify(mesh,mmd,ccg,*owned) :
+                             !owned;
+  std::printf("[STABLE01_RC2_OWNED_CARRY] result=%s proposal=%d pages=%llu "
+              "axis=%llu low=%llu master_stores=0 authority=0\n",
+              valid ? (exact ? "MATCH" : "EMPTY") : "MISMATCH", int(bool(owned)),
+              static_cast<unsigned long long>(owned ? owned->pages.size() : 0),
+              static_cast<unsigned long long>(owned ? owned->axis.size() : 0),
+              static_cast<unsigned long long>(owned ? owned->low.size() : 0));
+  return valid ? result : "REFUSED_OWNED_ORACLE";
 }
 
 /* Q09D3e3/e4: independent, detached two-owner Low fixture. The original
