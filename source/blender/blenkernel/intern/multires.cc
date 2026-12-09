@@ -12599,7 +12599,8 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
                                                    const SubdivCCG &ccg,
                                                    int &r_layers,
                                                    int &r_axis,
-                                                   int &r_low)
+                                                   int &r_low,
+                                                   bke::multires_layer_residual::CorrectionState *r_active = nullptr)
 {
   namespace storage = bke::multires_layer_residual;
   const int level = mmd.totlvl;
@@ -12673,12 +12674,202 @@ static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
     ++layers;
     axis += int(checked.axis.size());
     low += int(checked.low.size());
+    if (r_active && &layer == bke::multires_layers::active(mmd)) {
+      r_active->axis.swap(checked.axis);
+      r_active->low.swap(checked.low);
+    }
   }
   if (!layers) return false;
   r_layers = layers;
   r_axis = axis;
   r_low = low;
   return true;
+}
+
+/* Q09D3b: bounded second-stroke trial on private pages. Reuse the
+ * anchored tangent solver against the corrected before surface. Retain
+ * old terms with identical High and explicitly revoke stale terms in this
+ * trial only. The independent whole-surface oracle can reject either.
+ * This is not a general affected-term re-solver or publication permission. */
+static const char *multires_rc2_second_stroke_trial(
+    Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const SubdivCCG &ccg,
+    const bke::multires_layer_residual::CorrectionState &prior,
+    uint64_t &r_changed, uint64_t &r_pages, uint64_t &r_revoked,
+    uint64_t &r_mismatch, uint64_t &r_protected)
+{
+  namespace storage = bke::multires_layer_residual;
+  using bke::multires_reconstruction_audit::finite_exact;
+  using Grid = float[3];
+  const auto *layer = bke::multires_layers::active(mmd);
+  const int level = ccg.level, side = ccg.grid_size, area = ccg.grid_area;
+  const int64_t n = ccg.positions.size();
+  if (!layer || !bke::multires_layers::correction_stage_present(*layer) ||
+      !bke::multires_layers::is_effective(*layer) || !std::isfinite(layer->strength) ||
+      std::abs(layer->strength) < 1e-6f || layer->sculpt_uid <= 0 ||
+      level != mmd.totlvl || level != mmd.sculptlvl || n <= 0 || n > 131072 ||
+      ccg.dirty.masks || ccg.dirty.hidden ||
+      (mmd.flags & eMultiresModifierFlag_UseSculptBaseMesh) ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != n) ||
+      (!ccg.grid_hidden.is_empty() && (ccg.grid_hidden.size() != ccg.grids_num ||
+                                       ccg.grid_hidden.group_size() != area)))
+    return "REFUSED_SCOPE";
+  auto before = multires_perf06_full_reference(mesh, mmd, ccg, nullptr, {}, {}, {}, true);
+  if (!before) return "REFUSED_REFERENCE";
+  std::vector<int64_t> changed;
+  for (int64_t slot = 0; slot < n; ++slot) {
+    const auto &old = before->positions[slot];
+    const auto &target = ccg.positions[slot];
+    if (!finite_exact(old, old) || !finite_exact(target, target)) return "REFUSED_NONFINITE";
+    if (finite_exact(old, target)) continue;
+    const bool hidden = !ccg.grid_hidden.is_empty() &&
+                        bool(ccg.grid_hidden[slot / area][slot % area]);
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+    if (!bke::multires_seam_solver::writable(true, true, hidden, mask))
+      return "REFUSED_PROTECTED";
+    changed.push_back(slot);
+    if (changed.size() > 128) return "REFUSED_BUDGET";
+  }
+  r_changed = changed.size();
+  if (changed.empty()) return "NO_CHANGE";
+  const size_t grid_bytes = size_t(area) * sizeof(Grid);
+  Array<MDisps> directory(layer->grids_num);
+  std::copy(layer->disps, layer->disps + layer->grids_num, directory.begin());
+  Array<Grid *> pages(layer->grids_num, nullptr);
+  BLI_SCOPED_DEFER([&]() { for (Grid *page : pages) MEM_SAFE_DELETE(page); });
+  {
+    MultiresReshapeContext context{};
+    if (!multires_reshape_context_create_from_ccg_evaluation(&context, before.get(), &mesh, level))
+      return "REFUSED_CONTEXT";
+    BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&context); });
+    const float inv_side = 1.0f / float(side - 1);
+    const auto to_double = [](const float3 &v) {
+      return std::array<double,3>{v.x, v.y, v.z};
+    };
+    for (const int64_t slot : changed) {
+      const int g = int(slot / area), i = int(slot % area);
+      const auto &original = layer->disps[g];
+      if (original.level != level || original.totdisp != area ||
+          (original.disps && MEM_allocN_len(original.disps) < grid_bytes))
+        return "REFUSED_LAYOUT";
+      if (!pages[g]) {
+        if (r_pages >= (16ULL * 1024 * 1024) / grid_bytes) return "REFUSED_BUDGET";
+        pages[g] = MEM_new_array_zeroed<Grid>(area, "RC2 second stroke private page");
+        if (!pages[g]) return "REFUSED_ALLOCATION";
+        if (original.disps) std::memcpy(pages[g], original.disps, grid_bytes);
+        directory[g].disps = pages[g];
+        ++r_pages;
+      }
+      const float3 old = original.disps ? float3(original.disps[i]) : float3(0.0f);
+      const float3 &p = before->positions[slot], &q = ccg.positions[slot];
+      const std::array<double,3> delta{double(q.x)-p.x, double(q.y)-p.y, double(q.z)-p.z};
+      const GridCoord coord{g, float(i % side) * inv_side, float(i / side) * inv_side};
+      float3 limit;
+      float3x3 tangent;
+      multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, limit, tangent);
+      std::array<float,3> next{};
+      if (!bke::multires_layers::anchored_displacement_candidate(
+              {old.x,old.y,old.z}, delta, to_double(tangent.x_axis()),
+              to_double(tangent.y_axis()), to_double(tangent.z_axis()),
+              layer->strength, next, false))
+        return "REFUSED_SOLVE";
+      copy_v3_v3(pages[g][i], next.data());
+    }
+  }
+  std::unordered_map<int,int> by_corner;
+  for (int g = 0; g < layer->grids_num; ++g)
+    if (!by_corner.emplace(mmd.sculpt_corner_ids[g], g).second) return "REFUSED_IDENTITY";
+  const auto resolve = [&](const auto &record, const MDisps *dirs) {
+    const auto it = by_corner.find(record.corner_id);
+    if (it == by_corner.end() || record.sample >= uint32_t(area)) return false;
+    const auto &grid = dirs[it->second];
+    storage::Bits b{};
+    if (!grid.disps || grid.level != level || grid.totdisp != area ||
+        MEM_allocN_len(grid.disps) < grid_bytes) return false;
+    std::memcpy(b.data(), grid.disps[record.sample], sizeof(float) * 3);
+    return b == record.expected_high;
+  };
+  const auto old_high = [&](const auto &r) { return resolve(r, layer->disps); };
+  const auto next_high = [&](const auto &r) { return resolve(r, directory.data()); };
+  /* Without a qualified regional dependency proof, enumerate EVERY old
+   * active-layer key as affected, including keys outside changed output
+   * positions. Explicit retention is still subject to the global oracle. */
+  std::vector<storage::ResidualKey> affected;
+  std::vector<storage::AxisEdit> axis_edits;
+  std::vector<storage::ResidualEdit> low_edits;
+  for (const auto &r : prior.axis) {
+    affected.push_back(storage::axis_key(r));
+    if (next_high(r)) axis_edits.push_back({r, r});
+    else { axis_edits.push_back({r, std::nullopt}); ++r_revoked; }
+  }
+  for (const auto &r : prior.low) {
+    affected.push_back(storage::record_key(r));
+    if (next_high(r)) low_edits.push_back({r, r});
+    else { low_edits.push_back({r, std::nullopt}); ++r_revoked; }
+  }
+  std::sort(affected.begin(), affected.end());
+  affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
+  storage::CorrectionState candidate;
+  if (!storage::reconcile_corrections(prior, affected, axis_edits, low_edits,
+          layer->sculpt_uid, level, uint32_t(area), old_high, next_high, candidate))
+    return "REFUSED_RECONCILE";
+  auto *owner = MEM_new<MultiresSculptLayer>("RC2 second stroke terms");
+  if (!owner) return "REFUSED_ALLOCATION";
+  BLI_SCOPED_DEFER([&]() { bke::multires_layers::destroy_detached(*owner); });
+  owner->sculpt_uid = layer->sculpt_uid;
+  owner->level = level;
+  Vector<MultiresLayerAxisStage> axis;
+  Vector<MultiresLayerResidualStage> low;
+  for (const auto &r : candidate.axis) {
+    MultiresLayerAxisStage item{};
+    item.corner_id = r.corner_id; item.sample = int(r.sample);
+    std::memcpy(item.high, r.expected_high.data(), sizeof(item.high));
+    std::memcpy(&item.tangent_z, &r.tangent_z, sizeof(item.tangent_z));
+    axis.append(item);
+  }
+  for (const auto &r : candidate.low) {
+    MultiresLayerResidualStage item{};
+    item.corner_id = r.corner_id; item.sample = int(r.sample);
+    std::memcpy(item.high, r.expected_high.data(), sizeof(item.high));
+    std::memcpy(item.low, r.low.data(), sizeof(item.low));
+    low.append(item);
+  }
+  if ((!axis.is_empty() && !bke::multires_layers::axis_stage_set_detached(*owner, axis.as_span())) ||
+      (!low.is_empty() && !bke::multires_layers::residual_stage_set_detached(*owner, low.as_span())))
+    return "REFUSED_TERMS";
+  MultiresModifierData shadow = dna::shallow_copy(mmd);
+  Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+  int index = 0, active_count = 0;
+  for (const auto &entry : mmd.sculpt_layers) {
+    if (index >= stack.size()) return "REFUSED_STACK";
+    auto &dst = stack[index];
+    dst = entry;
+    dst.prev = index ? &stack[index-1] : nullptr;
+    dst.next = index+1 < stack.size() ? &stack[index+1] : nullptr;
+    if (&entry == layer) {
+      ++active_count;
+      dst.disps = directory.data();
+      dst.axis_stage = owner->axis_stage; dst.axis_stage_num = owner->axis_stage_num;
+      dst.residual_stage = owner->residual_stage; dst.residual_stage_num = owner->residual_stage_num;
+    }
+    ++index;
+  }
+  if (index != stack.size() || active_count != 1) return "REFUSED_STACK";
+  shadow.sculpt_layers.first = &stack.first();
+  shadow.sculpt_layers.last = &stack.last();
+  auto after = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
+  if (!after) return "REFUSED_REBUILD";
+  for (int64_t slot = 0; slot < n; ++slot) {
+    const auto &p = after->positions[slot];
+    r_mismatch += !finite_exact(ccg.positions[slot], p);
+    const bool hidden = !ccg.grid_hidden.is_empty() &&
+                        bool(ccg.grid_hidden[slot / area][slot % area]);
+    const float mask = ccg.masks.is_empty() ? 0.0f : ccg.masks[slot];
+    r_protected += !bke::multires_seam_solver::writable(true, true, hidden, mask) &&
+                   !finite_exact(before->positions[slot], p);
+  }
+  return !r_mismatch && !r_protected ? "EXACT_PRIVATE" : "REJECTED_ORACLE";
 }
 
 /* Caller holds the outer boundary if the native probe is enabled. */
@@ -12749,10 +12940,26 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       int layers = 0, axis = 0, low = 0;
       bool verified = false;
       try {
-        const Mesh *prior_mesh = id_cast<Mesh *>(object->data);
+        Mesh *prior_mesh = id_cast<Mesh *>(object->data);
+        bke::multires_layer_residual::CorrectionState prior;
+        const char *trial_env = std::getenv("BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2");
+        const bool trial = trial_env && std::strcmp(trial_env, "1") == 0;
         verified = prior_mesh && ss.multires_ccg_view_valid() &&
                    multires_rc2_prior_correction_preflight(
-                       *prior_mesh, *mmd, *ccg, layers, axis, low);
+                       *prior_mesh, *mmd, *ccg, layers, axis, low, trial ? &prior : nullptr);
+        if (verified && trial) {
+          uint64_t changed = 0, pages = 0, revoked = 0, mismatch = 0, protected_mismatch = 0;
+          const char *result = multires_rc2_second_stroke_trial(
+              *prior_mesh, *mmd, *ccg, prior, changed, pages, revoked, mismatch, protected_mismatch);
+          std::printf("[STABLE01_RC2_SECOND_STROKE] result=%s changed=%llu pages=%llu "
+                      "revoked=%llu mismatch=%llu protected_mismatch=%llu pending=1 "
+                      "master_stores=0 authority=0\n", result,
+                      static_cast<unsigned long long>(changed),
+                      static_cast<unsigned long long>(pages),
+                      static_cast<unsigned long long>(revoked),
+                      static_cast<unsigned long long>(mismatch),
+                      static_cast<unsigned long long>(protected_mismatch));
+        }
       }
       catch (...) {
         /* The legacy refusal is unchanged even on allocation failure. */

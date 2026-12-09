@@ -37,6 +37,9 @@ int main()
   check(!reconcile_corrections(both, {{11,10}}, {{a,changed}}, {},
         uid,level,area,before,after,both_out) &&
         both_out.axis.empty() && both_out.low.empty(), "D3 shared key requires both edits");
+  check(reconcile_corrections(both, {{11,10}}, {{a,std::nullopt}}, {{shared,std::nullopt}},
+        uid,level,area,before,after,both_out) && both_out.axis.empty() && both_out.low.empty(),
+        "D3b trial explicitly revokes both stale terms");
   auto next_shared=shared; next_shared.expected_high=changed.expected_high;
   check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
         uid,level,area,before,after,both_out) && both_out.axis.size()==1 &&
