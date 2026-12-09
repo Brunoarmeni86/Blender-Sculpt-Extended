@@ -259,6 +259,22 @@ static void residual_io_trace(const MultiresModifierData &mmd, const char *phase
   if (!residual_io_marker(mmd)) return;
   for (const auto &layer : mmd.sculpt_layers) {
     if (std::strcmp(layer.name, "RC2_RESIDUAL_IO_LAYER") != 0) continue;
+    const bool axis_valid = bke::multires_layers::axis_stage_valid(layer);
+    std::printf("[RC2_AXIS_IO] phase=%s uid=%d level=%d count=%d valid=%d\n",
+                phase, layer.sculpt_uid, layer.level, layer.axis_stage_num, int(axis_valid));
+    if (axis_valid && layer.axis_stage_num > 0) {
+      for (int j = 0; j < layer.axis_stage_num; ++j) {
+        const auto &r = layer.axis_stage[j];
+        unsigned int words[4];
+        static_assert(sizeof(unsigned int) == sizeof(float));
+        std::memcpy(words, r.high, sizeof(r.high));
+        std::memcpy(words + 3, &r.tangent_z, sizeof(r.tangent_z));
+        std::printf("[RC2_AXIS_IO_RECORD] phase=%s uid=%d corner=%d sample=%d "
+                    "high=%08x,%08x,%08x axis=%08x\n",
+                    phase, layer.sculpt_uid, r.corner_id, r.sample,
+                    words[0], words[1], words[2], words[3]);
+      }
+    }
     const bool valid = bke::multires_layers::residual_stage_valid(layer);
     std::printf("[RC2_RESIDUAL_IO] phase=%s uid=%d level=%d count=%d valid=%d\n",
                 phase, layer.sculpt_uid, layer.level, layer.residual_stage_num, int(valid));
@@ -293,7 +309,7 @@ static void residual_io_seed(MultiresModifierData &mmd)
     target = &layer;
   }
   if (!target || target->sculpt_uid <= 0 ||
-      bke::multires_layers::residual_stage_present(*target) ||
+      bke::multires_layers::correction_stage_present(*target) ||
       target->level < 1 || target->level > 13 || !target->disps ||
       target->grids_num <= 0 || !mmd.sculpt_corner_ids ||
       mmd.sculpt_corner_ids_num != target->grids_num ||
@@ -301,6 +317,7 @@ static void residual_io_seed(MultiresModifierData &mmd)
       MEM_allocN_len(target->disps) < size_t(target->grids_num) * sizeof(MDisps)) return;
   const int side = bke::subdiv::grid_size_from_level(target->level);
   const int area = side * side;
+  if (side < 3) return;
   const int corner = mmd.sculpt_corner_ids[0];
   const MDisps &grid = target->disps[0];
   if (corner <= 0 || grid.level != target->level || grid.totdisp != area ||
@@ -335,13 +352,41 @@ static void residual_io_seed(MultiresModifierData &mmd)
   if (set(Span<MultiresLayerResidualStage>(&bad, 1))) { destroy(); return; }
   if (!set(Span<MultiresLayerResidualStage>(&record, 1)) ||
       !bke::multires_layers::residual_stage_valid(*owner)) { destroy(); return; }
+  /* Q08A2: seed Axis on the same detached owner, at an interior sample.
+   * Keep the two arrays independent and attach neither unless both pass. */
+  MultiresLayerAxisStage axis;
+  axis.corner_id = corner;
+  axis.sample = side + 1;
+  if (grid.disps) std::memcpy(axis.high, grid.disps[axis.sample], sizeof(axis.high));
+  axis.tangent_z = -0x1p-24f;
+  const auto set_axis = [&](Span<MultiresLayerAxisStage> records) {
+    return bke::multires_layers::axis_stage_set_detached(*owner, records);
+  };
+  auto bad_axis = axis;
+  bad_axis.sample = 0;
+  if (set_axis(Span<MultiresLayerAxisStage>(&bad_axis, 1))) { destroy(); return; }
+  bad_axis = axis;
+  bad_axis.tangent_z = 0.0f;
+  if (set_axis(Span<MultiresLayerAxisStage>(&bad_axis, 1))) { destroy(); return; }
+  bad_axis = axis;
+  bad_axis.high[0] = std::numeric_limits<float>::quiet_NaN();
+  if (set_axis(Span<MultiresLayerAxisStage>(&bad_axis, 1))) { destroy(); return; }
+  MultiresLayerAxisStage duplicate_axis[2] = {axis, axis};
+  if (set_axis(Span<MultiresLayerAxisStage>(duplicate_axis, 2))) { destroy(); return; }
+  if (!set_axis(Span<MultiresLayerAxisStage>(&axis, 1)) ||
+      !bke::multires_layers::axis_stage_valid(*owner)) { destroy(); return; }
   /* The only attachment is to this disposable, explicitly named file
-   * loaded in the seed process. Transfer the independent allocation. */
+   * loaded in the seed process. Transfer both independent allocations. */
   target->residual_stage = owner->residual_stage;
   target->residual_stage_num = owner->residual_stage_num;
   owner->residual_stage = nullptr;
   owner->residual_stage_num = 0;
+  target->axis_stage = owner->axis_stage;
+  target->axis_stage_num = owner->axis_stage_num;
+  owner->axis_stage = nullptr;
+  owner->axis_stage_num = 0;
   destroy();
+  std::printf("[RC2_AXIS_IO_SEED] rejected=4 attached=1 authority=0\n");
   std::printf("[RC2_RESIDUAL_IO_SEED] rejected=4 attached=1 authority=0\n");
   std::fflush(stdout);
 }
