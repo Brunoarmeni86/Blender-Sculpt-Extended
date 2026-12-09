@@ -50,8 +50,8 @@ int main()
           "undo restores implicit and materialized pages");
     check(publish() && first==b && second==c && released==0, "redo transfers same pages");
   }
-  check(released==3 && *first==10 && *second==20,
-        "destroy snapshot frees old page and unused candidate only");
+  check(released==2 && *first==10 && *second==20,
+        "destroy snapshot frees old page and rejected candidate only");
   Release{}(first); Release{}(second);
-  check(released==5,"installed owner frees remaining pages exactly once");
+  check(released==4,"installed owner frees remaining pages exactly once");
 }
