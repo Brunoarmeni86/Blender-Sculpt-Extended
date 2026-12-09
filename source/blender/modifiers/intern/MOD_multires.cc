@@ -393,7 +393,8 @@ static bool q09_read_carry(carry_wire::Packet &packet)
   const auto end=in.tellg();
   if (end < std::streamoff(32) || end > std::streamoff(carry_wire::byte_limit) ||
       std::streamoff(end)%4) return false;
-  std::vector<uint32_t> words(size_t(std::streamoff(end)/4));
+  const size_t count=size_t(std::streamoff(end)/4);
+  std::vector<uint32_t> words(count);
   in.seekg(0);
   for (auto &word:words) {
     unsigned char b[4];
@@ -443,7 +444,8 @@ static bool q09_carry_replace(MultiresModifierData &mmd,
   };
   if (!unique(mmd.sculpt_corner_ids)) return false;
   for (const auto &layer:mmd.sculpt_layers) {
-    if (layer.sculpt_uid<=0 || !uids.insert(layer.sculpt_uid).second ||
+    if (layer.sculpt_uid<0 ||
+        (layer.sculpt_uid>0 && !uids.insert(layer.sculpt_uid).second) ||
         layer.base_deltas || layer.base_verts_num ||
         !bke::multires_layers::axis_stage_valid(layer) ||
         !bke::multires_layers::residual_stage_valid(layer) ||
@@ -570,7 +572,13 @@ static bool q09_carry_replace(MultiresModifierData &mmd,
     std::printf("[RC2_Q09_CARRY_IMPORT] result=%s pages=%llu scope=FILE_LOAD live_readers=0\n",
                 restored && next_ok && rollback ? "ROLLED_BACK" : restored ? "REFUSED" : "FATAL",
                 static_cast<unsigned long long>(p.pages.size()));
-    return restored && next_ok && rollback;
+    if (!restored) {
+      /* A failed restoration cannot escape this disposable file reader
+       * into normal evaluation or saving. No production path enters here. */
+      std::fflush(stdout);
+      std::abort();
+    }
+    return next_ok && rollback;
   }
   budget.mark_published();
   pages.release_binding();
@@ -1373,7 +1381,42 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   }
   if (result && result->runtime->subdiv_ccg) {
     SubdivCCG &ccg = *result->runtime->subdiv_ccg;
-    if (corrected) {
+    if (corrected && (q09_carry_phase("q09_import") || q09_carry_phase("q09_import_reopen"))) {
+      carry_wire::Packet packet;
+      bool valid=false;
+      uint64_t mismatch=0;
+      try {
+        const auto *active=bke::multires_layers::active(*mmd);
+        valid=q09_read_carry(packet) && active &&
+              mmd->modifier.persistent_uid==packet.modifier_uid &&
+              active->sculpt_uid==packet.layer_uid &&
+              ccg.level==packet.level &&
+              size_t(ccg.positions.size())==packet.target.size() &&
+              size_t(active->axis_stage_num)==packet.after.axis.size() &&
+              size_t(active->residual_stage_num)==packet.after.low.size();
+        if (valid) {
+          for (int64_t slot=0;slot<ccg.positions.size();++slot) {
+            carry_storage::Bits b{};
+            for (int a=0;a<3;++a) {
+              const float v=ccg.positions[slot][a];
+              std::memcpy(&b[a],&v,sizeof(v));
+            }
+            mismatch+=b!=packet.target[slot];
+          }
+          valid=mismatch==0;
+        }
+      }
+      catch (...) { valid=false; }
+      std::printf("[RC2_Q09_CARRY_CCG] result=%s samples=%lld mismatch=%llu scope=MODIFIER_CCG\n",
+                  valid?"MATCH":"FAIL",static_cast<long long>(ccg.positions.size()),
+                  static_cast<unsigned long long>(mismatch));
+      std::fflush(stdout);
+      if (!valid) {
+        BKE_id_free(nullptr,result);
+        return nullptr;
+      }
+    }
+    else if (corrected) {
       /* Compare the actual modifier CCG to a fresh evaluator using the
        * prior explicit single-owner shadow (no typed binder). Axis-only
        * and High-only references additionally require non-vacuous terms. */
