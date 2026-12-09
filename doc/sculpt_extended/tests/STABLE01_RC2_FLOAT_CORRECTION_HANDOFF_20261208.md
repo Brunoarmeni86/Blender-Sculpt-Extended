@@ -502,3 +502,7 @@ Introduce a typed RAII alternate-page owner independent of native evaluator and 
 
 ## Q08B2/D1b — native sparse alternate-owner witness
 Use the new RAII exchange inside the already admitted typed private replay. Allocate independently owned before/after pages only for the affected page set; clean pages borrowed read-only. Separate owned Axis and Low arrays, with counts swapped in the same no-fail ChannelPlan callback. Reconstruct and bit-compare forward, reverse and redo; destroy alternate allocations and installed private pages separately on exit. This is native private geometric Undo/Redo ownership evidence, not the editor Undo stack or live master transfer. Temporary diagnostics allocate two affected-page sets under a 32 MiB logical admission budget (including correction arrays at plan seal), not a permanent dense snapshot. New owned_pages/states/mismatch counters require runner gating. Real master reader retirement, revision invalidation, cross-level admission and actual StepData ownership remain open.
+
+
+### Q08B2/D1c — strict ownership witness gate
+Require three reconstructed owned states per admitted lane (forward, reverse, redo), exact matching owned/typed/replay page counts, and zero geometry mismatch. Missing evidence cannot qualify; both full parser and summary helper enforce the same counters. New negative tests cover incorrect cardinality, state count, mismatch and absent counter. No actual editor Undo or live publication yet.

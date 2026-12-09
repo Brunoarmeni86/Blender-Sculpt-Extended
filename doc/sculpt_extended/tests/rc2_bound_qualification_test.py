@@ -38,6 +38,9 @@ def lane(kind="CURRENT", **changes):
         "typed_restore": "1",
         "typed_rejected": "2",
         "typed_mismatch": "0",
+        "owned_pages": "8",
+        "owned_states": "3",
+        "owned_mismatch": "0",
         "multi_oracle_samples": "0" if historical else "100",
         "multi_oracle_overlap": "0" if historical else "3",
         "multi_oracle_mismatch": "0",
@@ -91,6 +94,19 @@ class QualificationTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(qualify_bound_residuals(
                     [[lane(**change)]])["result"], "FAIL")
+
+    def test_owned_exchange_evidence(self):
+        for change in ({"owned_pages": "0"}, {"owned_pages": "7"},
+                       {"owned_states": "2"}, {"owned_states": "4"},
+                       {"owned_mismatch": "1"}):
+            with self.subTest(change=change):
+                self.assertEqual(qualify_bound_residuals(
+                    [[lane(**change)]])["result"], "FAIL")
+
+    def test_missing_owned_counter(self):
+        row = lane()
+        del row["owned_states"]
+        self.assertEqual(qualify_bound_residuals([[row]])["result"], "FAIL")
 
     def test_missing_typed_counter(self):
         row = lane()
