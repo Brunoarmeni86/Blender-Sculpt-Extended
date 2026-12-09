@@ -25,6 +25,23 @@ int main()
   };
   const CorrectionState prior{{a},{b}};
   CorrectionState out;
+  check(reconcile_corrections(prior, {}, {}, {}, uid, level, area, before, before, out) &&
+        out.axis.size()==1 && out.low.size()==1 && same_axis_record(out.axis[0],a) &&
+        same_record(out.low[0],b), "D3 prior baseline exact no-edit");
+  check(!reconcile_corrections(prior, {}, {}, {}, uid, level, area, after, after, out) &&
+        out.axis.size()==1 && out.low.size()==1 && same_axis_record(out.axis[0],a) &&
+        same_record(out.low[0],b), "D3 stale prior refuses without changing output");
+  const Record shared{uid,11,level,10,a.expected_high,{0x33800000,0,0}};
+  const CorrectionState both{{a},{shared}};
+  CorrectionState both_out;
+  check(!reconcile_corrections(both, {{11,10}}, {{a,changed}}, {},
+        uid,level,area,before,after,both_out) &&
+        both_out.axis.empty() && both_out.low.empty(), "D3 shared key requires both edits");
+  auto next_shared=shared; next_shared.expected_high=changed.expected_high;
+  check(reconcile_corrections(both, {{11,10}}, {{a,changed}}, {{shared,next_shared}},
+        uid,level,area,before,after,both_out) && both_out.axis.size()==1 &&
+        both_out.low.size()==1 && same_axis_record(both_out.axis[0],changed) &&
+        same_record(both_out.low[0],next_shared), "D3 explicit paired edit at shared key");
   check(reconcile_corrections(prior,{{11,10},{33,12}},{{a,changed},{std::nullopt,c}},{},
           uid,level,area,before,after,out) &&
           out.axis.size()==2 && same_axis_record(out.axis[0],changed) &&

@@ -12591,6 +12591,96 @@ static bool multires_native_ccg_witness_valid(Object *object)
 
 static bool multires_flush_visibility_for_extract_impl(Object &object);
 
+/* Q09D3a: snapshot the actual persisted correction terms under the
+ * existing refusal guard. The no-edit reconciliation checks the before
+ * witness only; it does not claim that a second stroke is reconciled. */
+static bool multires_rc2_prior_correction_preflight(const Mesh &mesh,
+                                                   const MultiresModifierData &mmd,
+                                                   const SubdivCCG &ccg,
+                                                   int &r_layers,
+                                                   int &r_axis,
+                                                   int &r_low)
+{
+  namespace storage = bke::multires_layer_residual;
+  const int level = mmd.totlvl;
+  if (!BLI_thread_is_main() || level < 1 || level > 13 || ccg.level != level ||
+      mesh.corners_num <= 0 || mesh.corners_num > 131072 ||
+      ccg.grids_num != mesh.corners_num || mmd.sculpt_layers.count() > 16 ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int))
+    return false;
+  const int side = (1 << (level - 1)) + 1;
+  const int area = side * side;
+  if (ccg.grid_area != area) return false;
+  const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh);
+  if (inventory.binding != bke::multires_owner::Binding::Matched || inventory.rejected)
+    return false;
+  std::unordered_map<int, int> corner_grid;
+  corner_grid.reserve(mesh.corners_num);
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    const int id = mmd.sculpt_corner_ids[g];
+    if (id <= 0 || !corner_grid.emplace(id, g).second) return false;
+  }
+  std::vector<int> uids;
+  for (const auto &layer : mmd.sculpt_layers) uids.push_back(layer.sculpt_uid);
+  if (!storage::inspect_ids(uids, mmd.sculpt_layer_uid_high_water).valid) return false;
+  const auto bits = [](const float *v) {
+    storage::Bits b{};
+    std::memcpy(b.data(), v, sizeof(float) * 3);
+    return b;
+  };
+  int layers = 0, axis = 0, low = 0, axis_owners = 0;
+  for (const auto &layer : mmd.sculpt_layers) {
+    if (!bke::multires_layers::correction_stage_present(layer)) continue;
+    if (layer.sculpt_uid <= 0 || layer.level != level || !layer.disps ||
+        layer.grids_num != mesh.corners_num || !std::isfinite(layer.strength) ||
+        MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps) ||
+        !bke::multires_layers::axis_stage_valid(layer) ||
+        !bke::multires_layers::residual_stage_valid(layer))
+      return false;
+    axis_owners += bke::multires_layers::axis_stage_present(layer);
+    if (axis_owners > 1 || low + layer.residual_stage_num > 512) return false;
+    storage::CorrectionState prior, checked;
+    prior.axis.reserve(layer.axis_stage_num);
+    prior.low.reserve(layer.residual_stage_num);
+    for (int j = 0; j < layer.axis_stage_num; ++j) {
+      const auto &r = layer.axis_stage[j];
+      uint32_t tangent;
+      std::memcpy(&tangent, &r.tangent_z, sizeof(tangent));
+      prior.axis.push_back({layer.sculpt_uid, r.corner_id, level, uint32_t(r.sample),
+                            bits(r.high), tangent});
+    }
+    for (int j = 0; j < layer.residual_stage_num; ++j) {
+      const auto &r = layer.residual_stage[j];
+      prior.low.push_back({layer.sculpt_uid, r.corner_id, level, uint32_t(r.sample),
+                           bits(r.high), bits(r.low)});
+    }
+    const auto resolve = [&](const auto &record) {
+      const auto found = corner_grid.find(record.corner_id);
+      if (found == corner_grid.end() || record.sample >= uint32_t(area)) return false;
+      const auto &grid = layer.disps[found->second];
+      return grid.level == level && grid.totdisp == area && grid.disps &&
+             MEM_allocN_len(grid.disps) >= size_t(area) * sizeof(float[3]) &&
+             bits(grid.disps[record.sample]) == record.expected_high;
+    };
+    if (!storage::reconcile_corrections(prior, {}, {}, {}, layer.sculpt_uid, level,
+                                       uint32_t(area), resolve, resolve, checked) ||
+        checked.axis.size() != prior.axis.size() || checked.low.size() != prior.low.size() ||
+        !std::equal(checked.axis.begin(), checked.axis.end(), prior.axis.begin(),
+                    storage::same_axis_record) ||
+        !std::equal(checked.low.begin(), checked.low.end(), prior.low.begin(), storage::same_record))
+      return false;
+    ++layers;
+    axis += int(checked.axis.size());
+    low += int(checked.low.size());
+  }
+  if (!layers) return false;
+  r_layers = layers;
+  r_axis = axis;
+  r_low = low;
+  return true;
+}
+
 /* Caller holds the outer boundary if the native probe is enabled. */
 static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_surface_preserved)
 {
@@ -12654,6 +12744,24 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
    * publication or cache invalidation; retain the pending CCG and journals.
    * Pure Mask/Visibility flushes remain independent of this guard. */
   if (ccg->dirty.coords && bke::multires_layers::correction_stage_present(*mmd)) {
+    const char *prior_probe = std::getenv("BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2");
+    if (prior_probe && std::strcmp(prior_probe, "1") == 0) {
+      int layers = 0, axis = 0, low = 0;
+      bool verified = false;
+      try {
+        const Mesh *prior_mesh = id_cast<Mesh *>(object->data);
+        verified = prior_mesh && ss.multires_ccg_view_valid() &&
+                   multires_rc2_prior_correction_preflight(
+                       *prior_mesh, *mmd, *ccg, layers, axis, low);
+      }
+      catch (...) {
+        /* The legacy refusal is unchanged even on allocation failure. */
+      }
+      std::printf("[STABLE01_RC2_PRIOR_CARRY] result=%s layers=%d axis=%d low=%d "
+                  "pending=1 master_stores=0 authority=0\n",
+                  verified ? "VERIFIED_BASELINE" : "REFUSED_BASELINE",
+                  layers, axis, low);
+    }
     BKE_modifier_set_error(object, &mmd->modifier,
                            "Unresolved Multires corrections; pending geometry retained");
     std::fprintf(stderr, "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0\n");
