@@ -32,6 +32,9 @@ class ReaderCensus {
   std::mutex mutex_;
   std::unordered_map<uint64_t,Dependencies> readers_;
   bool incomplete_ = false;
+  static constexpr size_t reader_limit=256;
+  static constexpr size_t key_limit=4u*1024u*1024u;
+  size_t keys_=0;
   static void normalize(Dependencies &d)
   {
     auto &v=d.keys;
@@ -54,6 +57,11 @@ class ReaderCensus {
   {
     normalize(d);
     std::lock_guard lock(mutex_);
+    if (readers_.size()>=reader_limit || d.keys.size()>key_limit-keys_) {
+      incomplete_=true;
+      return 0;
+    }
+    const size_t n=d.keys.size();
     const uint64_t id=allocate_lifetime_generation(next_lifetime_generation);
     if (!id) { incomplete_=true; return 0; }
     try {
@@ -66,6 +74,7 @@ class ReaderCensus {
       incomplete_=true;
       return 0;
     }
+    keys_+=n;
     return id;
   }
   bool update(uint64_t id,Dependencies d)
@@ -74,6 +83,12 @@ class ReaderCensus {
     std::lock_guard lock(mutex_);
     const auto it=readers_.find(id);
     if (!id || it==readers_.end()) { incomplete_=true; return false; }
+    const size_t other=keys_-it->second.keys.size();
+    if (d.keys.size()>key_limit-other) {
+      incomplete_=true;
+      return false;
+    }
+    keys_=other+d.keys.size();
     it->second=std::move(d);
     return true;
   }
@@ -81,7 +96,10 @@ class ReaderCensus {
   {
     if (!id) return;
     std::lock_guard lock(mutex_);
-    if (readers_.erase(id)!=1) incomplete_=true;
+    const auto it=readers_.find(id);
+    if (it==readers_.end()) {incomplete_=true;return;}
+    keys_-=it->second.keys.size();
+    readers_.erase(it);
   }
   void mark_incomplete()
   {
