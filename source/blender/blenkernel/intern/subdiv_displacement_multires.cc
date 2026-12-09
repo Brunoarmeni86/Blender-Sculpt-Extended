@@ -66,7 +66,7 @@ struct RC2LayerSnapshotRelease {
   std::vector<RC2HighPageLease> pages;
   MultiresOwnedHighStatsRC2 stats;
   bool leased=false;
-  void operator()(MultiresModifierData *mmd) const noexcept
+  void operator()(MultiresModifierData *mmd) noexcept
   {
     /* Unlink exclusively private directory slots before normal DNA
      * destruction. The shared_ptr retains the typed allocation until
