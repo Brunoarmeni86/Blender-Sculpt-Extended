@@ -963,6 +963,9 @@ def main():
             summary["residual_io_error"] = f"{type(exc).__name__}: {exc}"
             io_ok = False
         summary["residual_io"] = "PASS" if io_ok else "FAIL"
+        pending_report = root/"residual_io/q09_pending/q09_pending_review.json"
+        summary["q09_synthetic_pending"] = (json.loads(pending_report.read_bytes()).get("result", "INCOMPLETE")
+                                            if pending_report.is_file() else "NOT_EXERCISED")
         failed |= not io_ok
     summary["result"] = ("FAIL" if failed else "MATCH_PRIVATE" if args.require_bound_residuals
                          else "DIAGNOSTIC_COMPLETE")

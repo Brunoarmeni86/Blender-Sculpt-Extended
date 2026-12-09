@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rc2_residual_io_runner import run_q09_pilot
+from rc2_residual_io_runner import run_q09_pilot, validate_pending_evidence
 
 
 MASTER = ("[RC2_Q09_MASTER] result=COMMITTED pages=1 axis=1 low=1 corner=11 "
@@ -93,6 +93,42 @@ class PilotGate(unittest.TestCase):
 
     def test_no_actual_view(self):
         self.assertFalse(self.run_case(lambda p, s: [v for v in s if v != VIEW]))
+
+
+class PendingGate(unittest.TestCase):
+    def rows(self, case=0):
+        state = "REFUSED_PROTECTED" if case == 2 else "EXACT_PRIVATE_LOW"
+        changed = 0 if case == 2 else 1
+        return [
+            f"[RC2_Q09_PENDING_BEGIN] case={case} uid=7 corner=11 sample=10 authority=0",
+            f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
+            "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
+            f"[RC2_Q09_PENDING_END] case={case} result=OBSERVED flush_ok=0 pending=1 same_view=1 master_diff=0 live_diff=0 authority=0",
+        ]
+
+    guard = "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0\n"
+
+    def test_exact(self):
+        self.assertEqual(validate_pending_evidence(self.rows(),self.guard,0,7)["result"],"MATCH_PRIVATE")
+
+    def test_protected(self):
+        self.assertEqual(validate_pending_evidence(self.rows(2),self.guard,2,7)["result"],"REFUSED_PROTECTED")
+
+    def test_missing_and_failed(self):
+        for rows in (self.rows()[:1],self.rows()[:2]+self.rows()[3:],
+                     [s.replace("EXACT_PRIVATE_LOW","LOW_REJECTED_ORACLE") for s in self.rows()],
+                     [s.replace("master_diff=0","master_diff=1") for s in self.rows()],
+                     [s.replace("changed=1","changed=0") for s in self.rows()],
+                     self.rows()+self.rows()):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(rows,self.guard,0,7)
+
+    def test_guard_and_protected(self):
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(self.rows(),"",0,7)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(
+                [s.replace("REFUSED_PROTECTED","EXACT_PRIVATE") for s in self.rows(2)],self.guard,2,7)
 
 
 if __name__ == "__main__":

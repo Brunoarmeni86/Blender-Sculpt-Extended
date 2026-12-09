@@ -1537,6 +1537,216 @@ static void SCULPT_OT_multires_dependency_probe_t1532(wmOperatorType *ot)
               "0 geometry, 1 mask, 2 mixed, 3 overflow", 0, 3);
 }
 
+/* Q09 A11: synthetic pending CCG edit on the disposable corrected
+ * background fixture. Never call this a brush stroke or a publication.
+ * The process must exit without saving, even if an assertion fails. */
+static bool q09_pending_probe_poll(bContext *C)
+{
+  const auto enabled=[](const char *key) {
+    const char *v=std::getenv(key);
+    return v && std::strcmp(v,"1")==0;
+  };
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  const Object *ob=CTX_data_active_object(C);
+  return G.background && phase && std::strcmp(phase,"q09_pending")==0 &&
+         enabled("BSE_RC2_CORRECTED_EVAL") &&
+         enabled("BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2") &&
+         enabled("BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2") &&
+         ob && ob->type==OB_MESH && ob->mode==OB_MODE_SCULPT &&
+         std::strcmp(ob->id.name+2,"RC2_RESIDUAL_IO_SOURCE")==0;
+}
+
+static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
+{
+  const auto fail=[&](const char *why) {
+    std::printf("[RC2_Q09_PENDING_FAILURE] reason=%s authority=0\n",why);
+    std::fflush(stdout);
+    BKE_report(op->reports,RPT_ERROR,why);
+    return OPERATOR_CANCELLED;
+  };
+  if (!q09_pending_probe_poll(C)) return fail("disabled");
+  Object *ob=CTX_data_active_object(C);
+  SculptSession *ss=ob->runtime->sculpt_session;
+  if (!ss || ss->cache || ss->filter_cache || ss->expand_cache ||
+      !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      !ob->modifiers.is_single() || ob->id.lib || ob->id.override_library)
+    return fail("scope");
+  MultiresModifierData *mmd=sculpt_multires_layer_modifier(*ob);
+  Mesh &mesh=*id_cast<Mesh *>(ob->data);
+  if (!mmd || mmd!=ss->multires_modifier ||
+      std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
+      mesh.id.us!=1 || mesh.id.lib || mesh.id.override_library || mesh.key ||
+      CustomData_external_test(&mesh.corner_data,CD_MDISPS))
+    return fail("owner");
+  if (!bke::object::pbvh_get(*ob)) {
+    Depsgraph *depsgraph=CTX_data_ensure_evaluated_depsgraph(C);
+    if (!depsgraph) return fail("depsgraph");
+    BKE_sculpt_update_object_for_edit(depsgraph,ob,false);
+    ss=ob->runtime->sculpt_session;
+    mmd=sculpt_multires_layer_modifier(*ob);
+  }
+  if (!ss || !mmd || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      ss->multires_modifier!=mmd || ss->cache || ss->filter_cache || ss->expand_cache)
+    return fail("rebinding");
+  SubdivCCG *ccg=ss->subdiv_ccg;
+  bke::pbvh::Tree *pbvh=bke::object::pbvh_get(*ob);
+  const auto *layer=bke::multires_layers::active(*mmd);
+  const int side=ccg->grid_size, area=ccg->grid_area;
+  const int64_t count=ccg->positions.size();
+  const int test_case=RNA_int_get(op->ptr,"test_case");
+  if (!pbvh || pbvh->type()!=bke::pbvh::Type::Grids ||
+      !layer || !bke::multires_layers::is_effective(*layer) ||
+      !bke::multires_layers::axis_stage_valid(*layer) ||
+      !bke::multires_layers::residual_stage_valid(*layer) ||
+      layer->axis_stage_num!=1 || layer->residual_stage_num!=1 ||
+      ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
+      side<5 || side>257 || area!=side*side || ccg->level!=mmd->totlvl ||
+      ccg->grids_num!=mesh.corners_num || count<=0 || count>131072 ||
+      count!=int64_t(ccg->grids_num)*area || test_case<0 || test_case>2 ||
+      mmd->sculpt_layers.count()>16 ||
+      (!ccg->masks.is_empty() && ccg->masks.size()!=count) ||
+      (!ccg->grid_hidden.is_empty() &&
+       (ccg->grid_hidden.size()!=ccg->grids_num || ccg->grid_hidden.group_size()!=area)))
+    return fail("clean_layout");
+  const auto inventory=bke::multires_layers::inspect_storage(*mmd,mesh,true);
+  if (inventory.rejected || inventory.binding!=bke::multires_owner::Binding::Matched)
+    return fail("inventory");
+  const int corner=test_case==1 ? layer->residual_stage[0].corner_id :
+                                  layer->axis_stage[0].corner_id;
+  const int sample=test_case==1 ? layer->residual_stage[0].sample :
+                                  layer->axis_stage[0].sample;
+  int g=-1;
+  for (int i=0;i<mesh.corners_num;++i) {
+    if (mmd->sculpt_corner_ids[i]==corner) {
+      if (g>=0) return fail("duplicate_corner");
+      g=i;
+    }
+  }
+  if (g<0 || sample<0 || sample>=area || sample%side==0 || sample%side==side-1 ||
+      sample/side==0 || sample/side==side-1)
+    return fail("seed_identity");
+  const int64_t slot=int64_t(g)*area+sample;
+  if ((!ccg->grid_hidden.is_empty() && ccg->grid_hidden[g][sample]) ||
+      (!ccg->masks.is_empty() && ccg->masks[slot]!=0.0f) ||
+      (test_case==2 && ccg->masks.is_empty()))
+    return fail("seed_protection");
+  const float3 original=ccg->positions[slot];
+  float3 edited=original;
+  edited.z+=0x1p-10f;
+  if (!std::isfinite(original.x) || !std::isfinite(original.y) ||
+      !std::isfinite(original.z) || !std::isfinite(edited.z) || edited.z==original.z)
+    return fail("seed_nonfinite");
+
+  /* Exact byte and address witnesses, not only hashes or write counters.
+   * Snapshot geometry descriptors/pages and correction arrays for EVERY
+   * layer and the native base. No claims about unrelated channel writers. */
+  struct Part {
+    const void *address;
+    std::vector<unsigned char> bytes;
+  };
+  std::vector<Part> parts;
+  size_t cursor=0, bytes=0;
+  constexpr size_t budget=32*1024*1024;
+  const auto part=[&](const void *ptr,size_t size,bool compare,bool allocated=true) {
+    if ((!ptr && size) || (ptr && size && allocated && MEM_allocN_len(ptr)<size))
+      return false;
+    if (compare) {
+      if (cursor>=parts.size()) return false;
+      const auto &old=parts[cursor++];
+      return old.address==ptr && old.bytes.size()==size &&
+             (!size || std::memcmp(old.bytes.data(),ptr,size)==0);
+    }
+    if (size>budget-bytes) return false;
+    Part old{ptr,{}};
+    if (size) {
+      const auto *p=static_cast<const unsigned char *>(ptr);
+      old.bytes.assign(p,p+size);
+    }
+    bytes+=size;
+    parts.push_back(std::move(old));
+    return true;
+  };
+  const auto directory=[&](const MDisps *dirs,bool compare) {
+    if (!dirs || !part(dirs,size_t(mesh.corners_num)*sizeof(MDisps),compare)) return false;
+    for (int j=0;j<mesh.corners_num;++j) {
+      const auto &page=dirs[j];
+      if (page.level!=ccg->level || page.totdisp!=area ||
+          !part(page.disps,page.disps?size_t(area)*sizeof(float[3]):0,compare))
+        return false;
+    }
+    return true;
+  };
+  const auto capture=[&](bool compare) {
+    if (!part(mmd->sculpt_corner_ids,size_t(mesh.corners_num)*sizeof(int),compare) ||
+        !directory(static_cast<const MDisps *>(
+             CustomData_get_layer(&mesh.corner_data,CD_MDISPS)),compare)) return false;
+    for (const auto &entry:mmd->sculpt_layers) {
+      if (!part(&entry,sizeof(entry),compare,false) ||
+          entry.base_deltas || entry.base_verts_num ||
+          entry.grids_num!=mesh.corners_num ||
+          !bke::multires_layers::axis_stage_valid(entry) ||
+          !bke::multires_layers::residual_stage_valid(entry) ||
+          !directory(entry.disps,compare) ||
+          !part(entry.axis_stage,size_t(entry.axis_stage_num)*sizeof(MultiresLayerAxisStage),compare) ||
+          !part(entry.residual_stage,size_t(entry.residual_stage_num)*sizeof(MultiresLayerResidualStage),compare))
+        return false;
+    }
+    return !compare || cursor==parts.size();
+  };
+  try {
+    if (!capture(false)) return fail("master_snapshot");
+    std::vector<float3> target(ccg->positions.begin(),ccg->positions.end());
+    target[slot]=edited;
+    const auto owner=ss->multires_owner.epoch(), view=ss->multires_owner.view();
+    const auto observations=mesh.runtime->multires_master_writes.observed_tokens();
+    std::printf("[RC2_Q09_PENDING_BEGIN] case=%d uid=%d corner=%d sample=%d authority=0\n",
+                test_case,layer->sculpt_uid,corner,sample);
+    std::fflush(stdout);
+    /* Intentional synthetic input: the guard must stop BEFORE footprint
+     * synchronization. Do not tag this as a brush or fabricate its journal. */
+    ccg->positions[slot]=edited;
+    if (test_case==2) ccg->masks[slot]=1.0f;
+    ccg->dirty.coords=true;
+    ss->needs_flush_to_id=true;
+    bool preserved=false;
+    const bool ok=multires_flush_sculpt_updates(ob,&preserved);
+    const bool same_view=ob->runtime->sculpt_session==ss && ss->subdiv_ccg==ccg &&
+        ss->multires_ccg_view_valid() && ss->multires_owner.epoch()==owner &&
+        ss->multires_owner.view()==view && bke::object::pbvh_get(*ob)==pbvh;
+    const bool pending=same_view && ccg->dirty.coords && ss->needs_flush_to_id &&
+                       !ccg->dirty.masks && !ccg->dirty.hidden;
+    const bool same_master=ob->data==&mesh && sculpt_multires_layer_modifier(*ob)==mmd &&
+        capture(true) && mesh.runtime->multires_master_writes.observed_tokens()==observations;
+    uint64_t live_diff=0;
+    if (same_view && ccg->positions.size()==count) {
+      for (int64_t i=0;i<count;++i)
+        live_diff+=std::memcmp(&ccg->positions[i][0],&target[i][0],sizeof(float)*3)!=0;
+    }
+    else live_diff=uint64_t(count);
+    const bool pass=!ok && !preserved && pending && same_master && !live_diff;
+    std::printf("[RC2_Q09_PENDING_END] case=%d result=%s flush_ok=%d pending=%d same_view=%d "
+                "master_diff=%d live_diff=%llu authority=0\n",test_case,pass?"OBSERVED":"FAIL",
+                int(ok),int(pending),int(same_view),int(!same_master),
+                static_cast<unsigned long long>(live_diff));
+    std::fflush(stdout);
+    return pass?OPERATOR_FINISHED:OPERATOR_CANCELLED;
+  }
+  catch (...) {
+    return fail("allocation_or_exception");
+  }
+}
+
+static void SCULPT_OT_multires_rc2_pending_probe(wmOperatorType *ot)
+{
+  ot->name="RC2 Corrected Pending Probe";
+  ot->idname="SCULPT_OT_multires_rc2_pending_probe";
+  ot->description="Destructive background test only: pending corrected CCG, no save or Undo";
+  ot->poll=q09_pending_probe_poll;
+  ot->exec=q09_pending_probe_exec;
+  ot->flag=0;
+  RNA_def_int(ot->srna,"test_case",0,0,2,"Test Case","0 Axis, 1 Low, 2 protected",0,2);
+}
+
 /* Named color selection is a storage transaction, not a geometry rebuild. */
 static bool sculpt_multires_polypaint_attribute_poll(bContext *C)
 {
@@ -5254,6 +5464,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_geometry_probe_t151);
   WM_operatortype_append(SCULPT_OT_multires_undo_refusal_probe_audit04);
   WM_operatortype_append(SCULPT_OT_multires_dependency_probe_t1532);
+  WM_operatortype_append(SCULPT_OT_multires_rc2_pending_probe);
   WM_operatortype_append(SCULPT_OT_multires_merge_visible_to_base);
   WM_operatortype_append(SCULPT_OT_multires_polypaint_attribute);
   WM_operatortype_append(color::SCULPT_OT_polypaint_blur_probe_v01);

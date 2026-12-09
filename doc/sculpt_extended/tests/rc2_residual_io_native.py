@@ -229,6 +229,15 @@ try:
         q09_evaluate(True)
     elif PHASE == "q09_reopen":
         q09_evaluate(False)
+    elif PHASE == "q09_pending":
+        q09_evaluate(False)
+        case = int(os.environ["BSE_RC2_PENDING_CASE"])
+        report["case"] = case
+        op = bpy.ops.sculpt.multires_rc2_pending_probe
+        check(op.poll(), "Q09 pending probe poll")
+        checkpoint("CALL Q09 pending probe")
+        finish(op(test_case=case), "Q09 pending guard and master witness")
+        # No save, update, mode exit, or Undo after the deliberate seed.
     else:
         raise RuntimeError("unknown phase")
     report["result"] = "PASS"

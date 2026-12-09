@@ -161,6 +161,84 @@ def run_q09_pilot(exe, script, prepared, root, clean):
     return report["result"] == "PASS"
 
 
+
+def validate_pending_evidence(lines, stderr, case, uid):
+    """Strict private candidate and independently observed refusal evidence."""
+    begin = re.compile(r"^\[RC2_Q09_PENDING_BEGIN\] case=(\d+) uid=(\d+) corner=(\d+) sample=(\d+) authority=0$")
+    end = re.compile(r"^\[RC2_Q09_PENDING_END\] case=(\d+) result=OBSERVED flush_ok=0 pending=1 same_view=1 master_diff=0 live_diff=0 authority=0$")
+    trial = re.compile(r"^\[STABLE01_RC2_SECOND_STROKE\] result=([A-Z_]+) changed=(\d+) pages=(\d+) revoked=(\d+) mismatch=(\d+) protected_mismatch=(\d+) pending=1 master_stores=0 authority=0$")
+    prior = re.compile(r"^\[STABLE01_RC2_PRIOR_CARRY\] result=VERIFIED_BASELINE layers=(\d+) axis=(\d+) low=(\d+) pending=1 master_stores=0 authority=0$")
+    starts = [i for i, line in enumerate(lines) if line.startswith("[RC2_Q09_PENDING_BEGIN]")]
+    ends = [i for i, line in enumerate(lines) if line.startswith("[RC2_Q09_PENDING_END]")]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise ValueError("Missing or repeated pending probe boundary")
+    a, b = starts[0], ends[0]
+    m, done = begin.fullmatch(lines[a]), end.fullmatch(lines[b])
+    if not m or not done or int(m[1]) != case or int(done[1]) != case or int(m[2]) != uid or int(m[3]) <= 0 or int(m[4]) <= 0:
+        raise ValueError("Invalid pending fixture or master witness")
+    inside = lines[a+1:b]
+    trials = [trial.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_SECOND_STROKE]")]
+    priors = [prior.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_PRIOR_CARRY]")]
+    if len(trials) != 1 or len(priors) != 1 or not trials[0] or not priors[0]:
+        raise ValueError("Missing or malformed private trial or prior evidence")
+    if any(line.startswith("[STABLE01_RC2_SECOND_STROKE_EXCEPTION]") for line in inside):
+        raise ValueError("Private trial exception")
+    state, changed, pages, revoked, mismatch, protected = trials[0].groups()
+    layers, axis, low = map(int, priors[0].groups())
+    if not layers or not axis or not low or "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0" not in stderr.splitlines():
+        raise ValueError("Missing persisted corrections or real guard")
+    if case == 2:
+        if state != "REFUSED_PROTECTED" or int(pages) or int(protected):
+            raise ValueError("Protected negative control was not refused at input")
+    elif state not in {"EXACT_PRIVATE", "EXACT_PRIVATE_LOW"} or int(changed) != 1 or not 0 < int(pages) <= 128 or int(mismatch) or int(protected):
+        raise ValueError("Private candidate not exact: " + state)
+    return dict(result="REFUSED_PROTECTED" if case == 2 else "MATCH_PRIVATE",
+                solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
+                corner=int(m[3]), sample=int(m[4]), axis=axis, low=low)
+
+
+def run_q09_pending(exe, script, fixture, root, clean, uid):
+    root.mkdir(exist_ok=False)
+    report = {"result": "INCOMPLETE", "cases": {}, "brush_stroke": "NOT_EXERCISED"}
+    fixture_sha = digest(fixture)
+    try:
+        for case in range(3):
+            folder = root / str(case)
+            folder.mkdir()
+            env = dict(clean, BSE_RC2_IO_ROOT=str(folder), BSE_RC2_IO_PHASE="q09_pending",
+                       BSE_RC2_PENDING_CASE=str(case), BSE_RC2_RESIDUAL_IO="TRACE",
+                       BSE_RC2_CORRECTED_EVAL="1", BLENDER_MULTIRES_CCG_FULL_BATCH="1",
+                       BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",
+                       BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1")
+            outpath, errpath = folder/"stdout.log", folder/"stderr.log"
+            row = report["cases"][str(case)] = {}
+            try:
+                with outpath.open("wb") as out, errpath.open("wb") as err:
+                    row["exit"] = subprocess.run(
+                        [str(exe), "--background", "--factory-startup", "--disable-autoexec",
+                         str(fixture), "--python-exit-code", "1", "--python", str(script)],
+                        env=env, stdout=out, stderr=err, timeout=600).returncode
+                native = folder/"q09_pending.json"
+                if native.is_file():
+                    row["native"] = json.loads(native.read_bytes())
+                if row["exit"] or row.get("native", {}).get("result") != "PASS" or row["native"].get("case") != case or row["native"].get("uid") != uid:
+                    raise RuntimeError("Q09 pending native phase failed")
+                row["evidence"] = validate_pending_evidence(
+                    outpath.read_text(encoding="utf-8", errors="replace").splitlines(),
+                    errpath.read_text(encoding="utf-8", errors="replace"), case, uid)
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+                row["error"] = str(exc)
+            if digest(fixture) != fixture_sha:
+                raise RuntimeError("Corrected input fixture was modified")
+        report["result"] = "FAIL" if any("error" in row for row in report["cases"].values()) else "MATCH_PRIVATE"
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+        report["error"] = str(exc)
+        report["result"] = "FAIL"
+    finally:
+        (root/"q09_pending_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    return report["result"] == "MATCH_PRIVATE"
+
+
 def run_residual_io(exe, source, fixture, fixture_sha, root):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "fixture_sha256": fixture_sha, "phases": {}}
@@ -261,6 +339,13 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
             exe, script, root/"prepared.blend", root/"q09", clean) else "FAIL"
         if report["q09_pilot"] != "PASS":
             raise RuntimeError("Q09 original-owner/CCG pilot failed")
+        pilot = json.loads((root/"q09/q09_review.json").read_bytes())
+        pending_uid = pilot["phases"]["q09_seed"]["native"]["uid"]
+        report["q09_pending"] = "MATCH_PRIVATE" if run_q09_pending(
+            exe, script, root/"q09/q09_published.blend", root/"q09_pending", clean, pending_uid) else "FAIL"
+        report["q09_brush_stroke"] = "NOT_EXERCISED"
+        if report["q09_pending"] != "MATCH_PRIVATE":
+            raise RuntimeError("Q09 synthetic pending candidate/guard qualification failed")
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)
