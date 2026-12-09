@@ -229,6 +229,22 @@ try:
         q09_evaluate(True)
     elif PHASE == "q09_reopen":
         q09_evaluate(False)
+    elif PHASE in ("q09_import", "q09_import_reopen", "q09_import_rollback"):
+        obj = bpy.data.objects[SOURCE]
+        set_active(obj)
+        report["uid"] = marker(obj).sculpt_uid
+        check(report["uid"] == int(os.environ["BSE_RC2_CARRY_UID"]), "carry owner identity")
+        expected_count = int(os.environ["BSE_RC2_CARRY_LOW_COUNT"])
+        check(marker(obj).residual_stage_count == expected_count, "carry original master Low count")
+        if obj.mode != "SCULPT":
+            finish(bpy.ops.object.mode_set(mode="SCULPT"), "carry enter Sculpt")
+        check(active().mode == "SCULPT", "carry Sculpt context")
+        checkpoint("CALL carry depsgraph evaluation")
+        bpy.context.view_layer.update()
+        active().evaluated_get(bpy.context.evaluated_depsgraph_get())
+        check(marker(active()).residual_stage_count == expected_count, "carry master retained")
+        if PHASE == "q09_import":
+            save("carry_published.blend")
     elif PHASE == "q09_pending":
         q09_evaluate(False)
         case = int(os.environ["BSE_RC2_PENDING_CASE"])
