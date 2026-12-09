@@ -518,3 +518,24 @@ SparseOwnedExchange now supports explicit stable keys and release_binding/rebind
 
 ## Q08 native cumulative preflight (2026-12-09)
 CI 48201324100 at 558618fd890f6671419e146d5db743c10a78fff2 PASS standalone. Re-read native typed and owned witness, Axis/Low clone, staged IO gate and Windows launcher. The owned witness now reserves its new directory, both sparse page sets and correction arrays before allocation; the budget is local scratch, not the total process peak. Extend standalone ownership test with Grid=float[3] and array deleter, matching the native pointer shape, including rebind and reverse. Native MSVC build remains the next acceptance gate. Run pinned exact HEAD using Run-RC2-Float-Trace.ps1 -NativeSeamShadow -RequireBoundResiduals -ResidualIO -ExpectedCommit <full sha>. Required witnesses: paired dormant IO PASS, strict CURRENT/HISTORICAL lanes, typed abort/forward/reverse 1/1/1, two refusals, owned states=3, matching page counts and zero mismatches; no new master authority. No claim of actual editor Undo, actual corrected consecutive strokes or production reader pinning. Stable branches untouched.
+
+
+## Q08 — strict native Windows qualification PASS (2026-12-09)
+
+Evidence: user-supplied RC2_FLOAT_20261209_100409_543.rar, 191 entries. Archive read locally via libarchive. Exact source 1b85db489eb36739c0dac0f1a3d619a37174f34d; Blender 5.2.3 LTS Windows build hash 1b85db489eb3; build status installed. Binary SHA256 reported by launch and native hash file: 943ead1fbbd9032a45b07268554df54b841d4bcdda17fd9986d70c510441139f. Executable itself not independently hashed from archive. Launch private_qualified, exit 0, strict true, authority 0, residual_io PASS. Ordinary and protected discovery and carry replay exit 0. Independently parsed final native correction registry rows exactly equal flattened float_trace_review.json for ordinary and protected/carry_replay. Protected discovery rows also match privately; do not count them again in totals.
+
+| Final native evidence (observations) | Ordinary | Protected | Total |
+|---|---:|---:|---:|
+| CURRENT lanes | 3 | 3 | 6 |
+| HISTORICAL lanes | 0 | 2 | 2 |
+| Typed page exchanges (page observations) | 24 | 32 | 56 |
+| Typed abort / forward / reverse | 3/3/3 | 5/5/5 | 8/8/8 |
+| Typed negative cases refused | 6 | 10 | 16 |
+| Owned sparse pages | 24 | 32 | 56 |
+| Owned forward/reverse/redo states | 9 | 15 | 24 |
+| Typed / owned geometry mismatch | 0/0 | 0/0 | 0/0 |
+| Unindexed multilayer raw comparisons | 280908 | 280908 | 561816 |
+
+Q07 counters retained: High 168, Axis 95, Low writers 46, bound states 56, private carry insertions 16, geometry changed observations 798, clone page observations 64, overlapping raw readers 16. All bound, geometry, multi-oracle, clone, typed and owned mismatch counters zero; tangent-low outside/protected and tangent controls outside/protected/inactive/nonfinite/restore zero. All final lanes master_stores=0 and authority=0 for the experimental correction registry, not for the ordinary legacy commit. Native paired IO prepare/seed/reopen/undo 4/4 PASS, both Axis and Low each six READ and six WRITE records. Axis UID 1, level 4, corner 1, sample 10, High bits all zero, Axis Z b3800000, invariant across copy/save/reopen/source destruction/memfile. Four malformed Axis seed cases rejected, plus original four Low cases. CI 48264972237 at exact compiled source: completed/success at review. Archive not uploaded; evidence summary only.
+
+**Admission decision:** close Q08 detached qualification. Begin Q09 bounded operational integration; do not activate by default. Need actual original master owner/reader exclusion, persistent corrected evaluator for explicitly admitted configuration, actual page ownership transfer and master invalidation, second real stroke on nonempty correction state, editor StepData Undo/Redo and refusal/rollback semantics. Reuse existing recovery/quarantine, T12.2 registry and PERF02 staging. Native private evidence covers small exact-level quad fixtures with single Axis owner and bounded correction count, not live master writes, actual stroke undo or performance at scale. Do not equate memfile metadata IO with actual corrected geometry evaluation after reopening. Do not infer native reader pinning or full legacy mutation coverage. Stable branches untouched.
