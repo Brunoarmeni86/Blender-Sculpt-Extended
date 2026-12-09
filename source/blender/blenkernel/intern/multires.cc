@@ -14242,6 +14242,11 @@ struct RC2HighPageShadow {
  * using existing D03 Far assets, then replay the existing six-stage
  * seam/normal closure on an actual corrected fixture. The full native
  * view remains authoritative; all candidate work is detached. */
+struct RC2RegionalPatch {
+  Perf06PositionPreview positions, normals;
+  bool ready=false;
+};
+
 static void multires_rc2_perf_shadow(const Mesh &mesh,
                                       const MultiresModifierData &mmd,
                                       const SubdivCCG &ccg,
@@ -14249,7 +14254,8 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
                                       const RC2OwnedCarryProposal &proposal,
                                       const std::vector<int> &old_term_corners,
                                       const std::vector<float3> &old_pos,
-                                      const std::vector<float3> &old_norm)
+                                      const std::vector<float3> &old_norm,
+                                      RC2RegionalPatch &patch)
 {
   using namespace bke::subdiv;
   using namespace bke::multires_canonical_seam;
@@ -14475,11 +14481,17 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
             node_preview="FALLBACK";
         }
       }
+      if (full_exact && std::strcmp(region,"EXACT")==0 &&
+          std::strcmp(normal,"EXACT")==0 && std::strcmp(node_preview,"MAPPED")==0) {
+        patch.positions=std::move(positions);
+        patch.normals=std::move(normals);
+        patch.ready=true;
+      }
       stage="complete";
     };
     run();
   }
-  catch (...) { stage="exception"; }
+  catch (...) { stage="exception";patch.ready=false; }
   if (!full_exact) {
     d03="REFUSED";region="NOT_ADMITTED";normal="NOT_ADMITTED";node_preview="NOT_ADMITTED";
   }
@@ -14507,6 +14519,196 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
               static_cast<unsigned long long>(selected_nodes),
               (BLI_time_now_seconds()-start)*1000.0);
   std::fflush(stdout);
+}
+
+/* D4D9A-C: actual regional CCG stores during the existing disposable
+ * master reversal/reinstall, before the old reader is retired. Do not
+ * evaluate displacement, refine topology or invoke depsgraph evaluation
+ * while its binding still describes the former master. This is a staged
+ * publication rehearsal, not authority to retain that reader afterwards.
+ * Preflight all arrays and the native partition; after the first write a
+ * mismatch is fatal to the disposable fixture, never a partial success. */
+static bool multires_rc2_regional_apply(
+    Object &object,Depsgraph &depsgraph,SubdivCCG &ccg,bke::pbvh::Tree &pbvh,
+    const RC2RegionalPatch &patch,const std::vector<float3> &wanted_pos,
+    const std::vector<float3> &wanted_norm,const bool redo)
+{
+  using bke::multires_reconstruction_audit::finite_exact;
+  const char *phase=redo?"REINSTALL":"REVERSE";
+  const auto refused=[&]() {
+    std::printf("[STABLE01_RC2_REGIONAL_APPLY] phase=%s result=FALLBACK positions=0 normals=0 "
+                "nodes=0 extra_pending=0 queue_union=0 bounds_exact=0 gpu_upload=0 elapsed_ms=0.000000 authority=0\n",phase);
+    std::fflush(stdout);
+    return true; /* caller follows the established full reconstruction */
+  };
+  if (!patch.ready || patch.positions.empty() || patch.normals.empty() ||
+      ccg.positions.size()!=int64_t(wanted_pos.size()) ||
+      ccg.normals.size()!=int64_t(wanted_norm.size()) ||
+      ccg.grid_area<=0 || ccg.grids_num<=0 ||
+      ccg.positions.size()!=int64_t(ccg.grids_num)*ccg.grid_area ||
+      ccg.normals.size()!=ccg.positions.size() ||
+      pbvh.type()!=bke::pbvh::Type::Grids ||
+      ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden)
+    return refused();
+  bool started=false;
+  try {
+    const double start=BLI_time_now_seconds();
+    const auto nodes=pbvh.nodes<bke::pbvh::GridsNode>();
+    if (nodes.is_empty() || nodes.size()>262144) return refused();
+    Array<int> owners(ccg.grids_num,-1);
+    Array<Bounds<float3>> bounds_expected(nodes.size());
+    const auto leaf=[&](int64_t i) {
+      return i>=0 && i<nodes.size() && (nodes[i].flag_ & bke::pbvh::Node::Leaf) &&
+             !nodes[i].grids().is_empty();
+    };
+    for (int64_t i=nodes.size();i-- >0;) {
+      const auto &node=nodes[i];
+      if (leaf(i)) {
+        Bounds<float3> box{float3(std::numeric_limits<float>::max()),
+                           float3(std::numeric_limits<float>::lowest())};
+        for (int grid:node.grids()) {
+          if (grid<0 || grid>=ccg.grids_num || owners[grid]!=-1) return refused();
+          owners[grid]=int(i);
+          for (int j=0;j<ccg.grid_area;++j) {
+            const auto &p=wanted_pos[int64_t(grid)*ccg.grid_area+j];
+            if (!finite_exact(p,p)) return refused();
+            math::min_max(p,box.min,box.max);
+          }
+        }
+        bounds_expected[i]=box;
+      }
+      else {
+        const int64_t l=node.children_offset_,r=l+1;
+        if (l<=i || r>=nodes.size() || nodes[l].parent_!=i || nodes[r].parent_!=i)
+          return refused();
+        bounds_expected[i]=bounds::merge(bounds_expected[l],bounds_expected[r]);
+      }
+    }
+    for (int i:owners) if (i<0) return refused();
+    std::unordered_set<int> selected_set;
+    for (const auto *map:{&patch.positions,&patch.normals}) {
+      for (const auto &entry:*map) {
+        if (entry.first>=uint64_t(ccg.positions.size())) return refused();
+        selected_set.insert(owners[int(entry.first/ccg.grid_area)]);
+      }
+    }
+    if (selected_set.empty()) return refused();
+    /* The old and new full oracles prove the excluded slots are already
+     * correct. For forward, verify the planned numerical output itself. */
+    for (int64_t j=0;j<ccg.positions.size();++j) {
+      const auto pos=patch.positions.find(uint64_t(j));
+      const auto no=patch.normals.find(uint64_t(j));
+      if ((pos==patch.positions.end() && !finite_exact(ccg.positions[j],wanted_pos[j])) ||
+          (no==patch.normals.end() && !finite_exact(ccg.normals[j],wanted_norm[j])) ||
+          !finite_exact(wanted_norm[j],wanted_norm[j])) return refused();
+      if (redo && pos!=patch.positions.end()) {
+        const auto &p=pos->second;
+        if (!finite_exact(float3(p[0],p[1],p[2]),wanted_pos[j])) return refused();
+      }
+      if (redo && no!=patch.normals.end()) {
+        const auto &p=no->second;
+        if (!finite_exact(float3(p[0],p[1],p[2]),wanted_norm[j])) return refused();
+      }
+    }
+    using bke::pbvh::ChangeType;
+    for (const auto type:{ChangeType::Positions,ChangeType::Masks,ChangeType::Visibility,
+                         ChangeType::FaceSets,ChangeType::Topology}) {
+      IndexMaskMemory mem;
+      if (!pbvh.changed_nodes(type,mem).is_empty()) return refused();
+    }
+    IndexMaskMemory color_mem;
+    if (!pbvh.changed_color_nodes(color_mem).is_empty()) return refused();
+    std::unordered_set<int> expected_union=selected_set;
+    IndexMaskMemory pending_norm_mem,pending_bounds_mem;
+    const auto pending_norm=pbvh.pending_normal_nodes_perf06(pending_norm_mem);
+    const auto pending_bounds=pbvh.pending_bounds_nodes_perf06(pending_bounds_mem);
+    bool valid=true;
+    pending_norm.foreach_index([&](int64_t i){if (!leaf(i)) valid=false;else expected_union.insert(int(i));});
+    pending_bounds.foreach_index([&](int64_t i){if (!leaf(i)) valid=false;else expected_union.insert(int(i));});
+    if (!valid) return refused();
+    /* Exercise a genuinely nonempty operational queue, with an unrelated
+     * leaf when the partition permits it. This is an explicit diagnostic
+     * notification, not evidence of an artist stroke or a GPU upload. */
+    int extra=-1;
+    for (int i:nodes.index_range())
+      if (leaf(i) && !expected_union.count(i)) {extra=i;break;}
+    if (extra>=0) expected_union.insert(extra);
+    Vector<int> selected;
+    for (int i:selected_set) selected.append(i);
+    std::sort(selected.begin(),selected.end());
+    IndexMaskMemory selected_mem,extra_mem;
+    const IndexMask selected_mask=IndexMask::from_indices(selected.as_span(),selected_mem);
+    Vector<int> extra_ids;
+    if (extra>=0) extra_ids.append(extra);
+    const IndexMask extra_mask=IndexMask::from_indices(extra_ids.as_span(),extra_mem);
+    auto *evaluated=DEG_get_evaluated(&depsgraph,&object);
+    if (!evaluated || !object.runtime->sculpt_session ||
+        object.runtime->sculpt_session->subdiv_ccg!=&ccg ||
+        bke::object::pbvh_get(object)!=&pbvh) return refused();
+    const auto revisions=pbvh.channel_revisions().channel;
+    const auto partition=pbvh.partition_generation();
+    const auto union_valid=[&](const IndexMask &mask) {
+      bool exact=mask.size()==int64_t(expected_union.size());
+      mask.foreach_index([&](int64_t i){exact &= expected_union.count(int(i))!=0;});
+      return exact;
+    };
+    /* Include pre-existing operational work in BOTH queues; no pending
+     * position/attribute transaction journal existed at admission. */
+    Vector<int> union_ids;
+    for (int i:expected_union) union_ids.append(i);
+    std::sort(union_ids.begin(),union_ids.end());
+    IndexMaskMemory union_mem;
+    const auto union_mask=IndexMask::from_indices(union_ids.as_span(),union_mem);
+    started=true;
+    if (extra>=0) pbvh.tag_positions_changed(extra_mask);
+    for (const auto &entry:patch.positions) {
+      const auto &p=entry.second;
+      ccg.positions[int64_t(entry.first)]=redo?float3(p[0],p[1],p[2]):wanted_pos[entry.first];
+    }
+    for (const auto &entry:patch.normals) {
+      const auto &p=entry.second;
+      ccg.normals[int64_t(entry.first)]=redo?float3(p[0],p[1],p[2]):wanted_norm[entry.first];
+    }
+    pbvh.tag_positions_changed(selected_mask);
+    /* If a prior operational normal-only or bounds-only queue existed,
+     * retain its work in the union. Tagging is the existing draw hook. */
+    pbvh.tag_positions_changed(union_mask);
+    IndexMaskMemory nm,bm;
+    if (!union_valid(pbvh.pending_normal_nodes_perf06(nm)) ||
+        !union_valid(pbvh.pending_bounds_nodes_perf06(bm))) return false;
+    pbvh.update_normals(object,*evaluated);
+    pbvh.update_bounds_grids(ccg.positions,ccg.grid_area);
+    IndexMaskMemory done_norm,done_bounds;
+    if (!pbvh.pending_normal_nodes_perf06(done_norm).is_empty() ||
+        !pbvh.pending_bounds_nodes_perf06(done_bounds).is_empty() ||
+        pbvh.partition_generation()!=partition) return false;
+    for (int64_t j=0;j<ccg.positions.size();++j)
+      if (!finite_exact(ccg.positions[j],wanted_pos[j]) ||
+          !finite_exact(ccg.normals[j],wanted_norm[j])) return false;
+    for (int64_t i:nodes.index_range())
+      if (!finite_exact(nodes[i].bounds().min,bounds_expected[i].min) ||
+          !finite_exact(nodes[i].bounds().max,bounds_expected[i].max)) return false;
+    const auto &after=pbvh.channel_revisions().channel;
+    /* Position is the sole channel this rehearsal is allowed to notify.
+     * Its numeric enum is not assumed: compare other journals directly. */
+    for (const auto type:{ChangeType::Masks,ChangeType::Visibility,ChangeType::FaceSets,ChangeType::Topology}) {
+      IndexMaskMemory mem;
+      if (!pbvh.changed_nodes(type,mem).is_empty()) return false;
+    }
+    IndexMaskMemory after_color;
+    if (!pbvh.changed_color_nodes(after_color).is_empty() || after==revisions) return false;
+    pbvh.clear_changes();
+    std::printf("[STABLE01_RC2_REGIONAL_APPLY] phase=%s result=EXACT positions=%llu normals=%llu "
+                "nodes=%llu extra_pending=%d queue_union=%llu bounds_exact=1 gpu_upload=0 elapsed_ms=%.6f authority=0\n",
+                phase,static_cast<unsigned long long>(patch.positions.size()),
+                static_cast<unsigned long long>(patch.normals.size()),
+                static_cast<unsigned long long>(selected.size()),int(extra>=0),
+                static_cast<unsigned long long>(expected_union.size()),
+                (BLI_time_now_seconds()-start)*1000.0);
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return started?false:refused(); }
 }
 
 /* D4D5B2: bind the actual original master slots without publishing.
@@ -15643,6 +15845,12 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         catch (...) {cow_ok=false;}
         cow_ms+=(BLI_time_now_seconds()-tick)*1000.0;
       }
+      RC2RegionalPatch regional_patch;
+      multires_rc2_perf_shadow(*mesh,*next_mmd,next,*next_pbvh,
+                              *proposal,perf_old_term_corners,baseline_positions,baseline_normals,
+                              regional_patch);
+      if (!multires_rc2_carry_geometry_witness(*mesh,*next_mmd,next,forward_bytes,true))
+        fatal("perf_shadow_master");
       const double cycle_start=BLI_time_now_seconds();
       const double cycle_cow_ms=cow_ms;
       uint64_t generation=next_reader.generation;
@@ -15735,6 +15943,14 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
               current.dirty.masks || current.dirty.hidden)
             fatal("pending_reinstall_clear");
         }
+        if (!multires_rc2_regional_apply(object,*depsgraph,current,*current_pbvh,regional_patch,
+                                        redo?target:baseline_positions,
+                                        redo?expected_normals:baseline_normals,redo))
+          fatal("regional_apply");
+        if (!empty_footprint(*current_ss,current) ||
+            !multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
+                redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
+          fatal("regional_apply_witness");
         if (!multires_force_sculpt_rebuild(&object) ||
             !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
             !bke::subdiv::displacement_reader_generation_rc2(
@@ -15846,11 +16062,9 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           final_ss->multires_modifier!=final_mmd ||
           final_pbvh->type()!=bke::pbvh::Type::Grids)
         fatal("perf_shadow_owner");
-      multires_rc2_perf_shadow(*mesh,*final_mmd,*final_ss->subdiv_ccg,*final_pbvh,
-                              *proposal,perf_old_term_corners,baseline_positions,baseline_normals);
       if (!multires_rc2_carry_geometry_witness(*mesh,*final_mmd,*final_ss->subdiv_ccg,
                                               forward_bytes,true))
-        fatal("perf_shadow_master");
+        fatal("final_master_witness");
       std::printf("[STABLE01_RC2_LIVE_METRICS] prepared_ms=%.6f rebuild_ms=%.6f "
                   "changed_high_bytes=%llu layer_write_observed=1 scope=DIAGNOSTIC authority=0\n",
                   prepared_ms,first_rebuild_ms,

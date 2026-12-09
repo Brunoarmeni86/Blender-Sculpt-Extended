@@ -32,37 +32,60 @@ class LivePublicationGate(unittest.TestCase):
               "[STABLE01_RC2_PERF_SHADOW] d03=EXACT s08=SCALAR_GUARD region=EXACT normals=EXACT pbvh=MAPPED targets=324 raw=400 normal_targets=500 excluded_pos=0 excluded_norm=0 nodes=2 elapsed_ms=20.000000 authority=0",
               "[STABLE01_RC2_LIVE_METRICS] prepared_ms=12.000000 rebuild_ms=20.000000 changed_high_bytes=972 layer_write_observed=1 scope=DIAGNOSTIC authority=0",
               "[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=1 samples=93636 packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0"]
-        self.assertEqual(validate_live_publication(rows,0,evidence,receipt)["result"],"COMMITTED")
+        # The candidate is now qualified before either native reversal.
+        detail,perf=rows[11:13]
+        apply_reverse="[STABLE01_RC2_REGIONAL_APPLY] phase=REVERSE result=EXACT positions=324 normals=500 nodes=2 extra_pending=1 queue_union=3 bounds_exact=1 gpu_upload=0 elapsed_ms=3.000000 authority=0"
+        apply_redo=apply_reverse.replace("phase=REVERSE","phase=REINSTALL")
+        rows=rows[:5]+[detail,perf,apply_reverse]+rows[5:7]+[apply_redo]+rows[7:11]+rows[13:]
+        result=validate_live_publication(rows,0,evidence,receipt)
+        self.assertEqual(result["result"],"COMMITTED")
+        self.assertEqual([x["result"] for x in result["regional_apply"]],["EXACT","EXACT"])
         fallback=rows.copy()
-        fallback[11]=fallback[11].replace("route=RETAINED reason=asset_match","route=FRESH reason=prepared_assets_absent")
-        fallback[12]=fallback[12].replace("d03=EXACT","d03=REFUSED")
+        fallback[5]=fallback[5].replace("route=RETAINED reason=asset_match","route=FRESH reason=prepared_assets_absent")
+        fallback[6]=fallback[6].replace("d03=EXACT","d03=REFUSED")
         self.assertEqual(validate_live_publication(fallback,0,evidence,receipt)["perf_detail"]["route"],"FRESH")
-        for bad in (rows[:-1],rows[:3]+rows[4:],rows+[rows[-1]],
-                    rows[:4]+rows[5:],rows+[rows[4]],
-                    rows[:4]+[rows[4].replace("stale_refused=1","stale_refused=0")]+rows[5:],
-                    rows[:4]+[rows[4].replace("pages=1","pages=2")]+rows[5:],
-                    rows[:4]+[rows[5],rows[4]]+rows[6:],
-                    rows[:5]+rows[6:],rows[:6]+rows[7:],rows[:7]+rows[8:],rows[:8]+rows[9:],
-                    rows[:5]+[rows[5].replace("master_diff=0","master_diff=1")]+rows[6:],
-                    rows[:6]+[rows[6].replace("journal_empty=1","journal_empty=0")]+rows[7:],
-                    rows[:6]+[rows[6].replace("changed=1","changed=2")]+rows[7:],
-                    rows[:8]+[rows[8].replace("REINSTALLED","RESTORED")]+rows[9:],
-                    rows[:9]+rows[10:],rows+[rows[5]],rows+[rows[6]],
-                    rows[:10]+rows[11:],rows[:11]+rows[12:],rows+[rows[10]],rows+[rows[11]],
-                    rows[:10]+[rows[10].replace("copied_bytes=972","copied_bytes=0")]+rows[11:],
-                    rows[:12]+rows[13:],rows+[rows[12]],
-                    rows[:11]+[rows[11].replace("prepared_flag=1","prepared_flag=0")]+rows[12:],
-                    rows[:11]+[rows[11].replace("full_exact=1","full_exact=0")]+rows[12:],
-                    rows[:11]+[rows[11].replace("direct_pos_diff=0","direct_pos_diff=1")]+rows[12:],
-                    rows[:11]+[rows[11].replace("route=RETAINED","route=FRESH")]+rows[12:],
-                    rows[:12]+[rows[12].replace("excluded_pos=0","excluded_pos=1")]+rows[13:],
-                    rows[:-1]+[rows[-1].replace("old_retired=1","old_retired=0")],
-                    rows[:-1]+[rows[-1].replace("journal_cleared=1","journal_cleared=0")],
-                    rows[:-2]+rows[-1:],
-                    rows[:-2]+[rows[-2].replace("changed_high_bytes=972","changed_high_bytes=0"),rows[-1]],
-                    rows+["[STABLE01_RC2_LIVE_FATAL] reason=rebuilt_exactness authority=0"]):
+        no_stores=rows.copy()
+        for k,phase in ((7,"REVERSE"),(10,"REINSTALL")):
+            no_stores[k]=f"[STABLE01_RC2_REGIONAL_APPLY] phase={phase} result=FALLBACK positions=0 normals=0 nodes=0 extra_pending=0 queue_union=0 bounds_exact=0 gpu_upload=0 elapsed_ms=0.000000 authority=0"
+        self.assertEqual(validate_live_publication(no_stores,0,evidence,receipt)["regional_apply"][0]["result"],"FALLBACK")
+        # Every unique receipt must exist exactly once.
+        for k in range(len(rows)):
+            if rows[k].startswith("[RC2_Q09_CARRY_CCG]"):
+                continue
+            with self.assertRaises(ValueError):
+                validate_live_publication(rows[:k]+rows[k+1:],0,evidence,receipt)
+            with self.assertRaises(ValueError):
+                validate_live_publication(rows+[rows[k]],0,evidence,receipt)
+        for k,src,dst in (
+            (4,"stale_refused=1","stale_refused=0"),
+            (4,"pages=1","pages=2"),
+            (5,"prepared_flag=1","prepared_flag=0"),
+            (5,"full_exact=1","full_exact=0"),
+            (5,"direct_pos_diff=0","direct_pos_diff=1"),
+            (5,"route=RETAINED","route=FRESH"),
+            (6,"excluded_pos=0","excluded_pos=1"),
+            (7,"queue_union=3","queue_union=1"),
+            (7,"bounds_exact=1","bounds_exact=0"),
+            (7,"gpu_upload=0","gpu_upload=1"),
+            (7,"positions=324","positions=325"),
+            (8,"master_diff=0","master_diff=1"),
+            (9,"journal_empty=1","journal_empty=0"),
+            (9,"changed=1","changed=2"),
+            (10,"phase=REINSTALL","phase=REVERSE"),
+            (12,"REINSTALLED","RESTORED"),
+            (14,"copied_bytes=972","copied_bytes=0"),
+            (15,"changed_high_bytes=972","changed_high_bytes=0"),
+            (16,"old_retired=1","old_retired=0"),
+            (16,"journal_cleared=1","journal_cleared=0")):
+            self.assertIn(src,rows[k])
+            bad=rows.copy()
+            bad[k]=bad[k].replace(src,dst)
             with self.assertRaises(ValueError):
                 validate_live_publication(bad,0,evidence,receipt)
+        with self.assertRaises(ValueError):
+            validate_live_publication(rows[:7]+[rows[8],rows[7]]+rows[9:],0,evidence,receipt)
+        with self.assertRaises(ValueError):
+            validate_live_publication(rows+["[STABLE01_RC2_LIVE_FATAL] reason=regional_apply authority=0"],0,evidence,receipt)
         with self.assertRaises(ValueError):
             validate_live_publication(rows,2,evidence,receipt)
 

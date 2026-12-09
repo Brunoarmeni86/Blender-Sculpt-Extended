@@ -742,11 +742,11 @@ def validate_live_publication(lines, case, evidence, receipt):
     perf=re.compile(r"^\[STABLE01_RC2_PERF_SHADOW\] d03=(EXACT|REFUSED) s08=(SCALAR_GUARD|NOT_ADMITTED) region=(EXACT|FALLBACK|NOT_ADMITTED) normals=(EXACT|FALLBACK|NOT_ADMITTED) pbvh=(MAPPED|FALLBACK|NOT_ADMITTED) targets=(\d+) raw=(\d+) normal_targets=(\d+) excluded_pos=(\d+) excluded_norm=(\d+) nodes=(\d+) elapsed_ms=(\d+\.\d+) authority=0$")
     perfs=[(i,perf.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_PERF_SHADOW]")]
     if (len(cows)!=1 or not cows[0][1] or len(perfs)!=1 or not perfs[0][1] or
-        not cycles[0][0]<cows[0][0]<perfs[0][0]<committed[0][0]):
+        not escrows[0][0]<perfs[0][0]<reversals[0][0]<cycles[0][0]<cows[0][0]<committed[0][0]):
         raise ValueError("Missing or invalid detached performance receipts")
     detail=re.compile(r"^\[STABLE01_RC2_PERF_DETAIL\] prepared_flag=1 route=(RETAINED|FRESH|NONE) reason=([a-z_]+) stage=([a-z_]+) full_exact=([01]) seed_grids=(\d+) direct_pos_diff=(\d+) direct_norm_diff=(\d+) raw_hits=(\d+) raw_queries=(\d+) fresh_ms=(\d+\.\d+) prepare_ms=(\d+\.\d+) build_ms=(\d+\.\d+) regional_ms=(\d+\.\d+) authority=0$")
     details=[(i,detail.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_PERF_DETAIL]")]
-    if len(details)!=1 or not details[0][1] or not cows[0][0]<details[0][0]<perfs[0][0]:
+    if len(details)!=1 or not details[0][1] or not escrows[0][0]<details[0][0]<perfs[0][0]:
         raise ValueError("Missing or invalid D03 detailed diagnostic")
     detail_row=details[0][1]
     cow_row=cows[0][1]
@@ -763,11 +763,23 @@ def validate_live_publication(lines, case, evidence, receipt):
         perf_row[4]=="EXACT" and (perf_row[3]!="EXACT" or not 0<int(perf_row[8])<=receipt["samples"] or int(perf_row[10]) or int(detail_row[7])) or
         perf_row[5]=="MAPPED" and (perf_row[4]!="EXACT" or not int(perf_row[11]))):
         raise ValueError("Invalid detached regional accounting")
+    apply=re.compile(r"^\[STABLE01_RC2_REGIONAL_APPLY\] phase=(REVERSE|REINSTALL) result=(EXACT|FALLBACK) positions=(\d+) normals=(\d+) nodes=(\d+) extra_pending=([01]) queue_union=(\d+) bounds_exact=([01]) gpu_upload=0 elapsed_ms=(\d+\.\d+) authority=0$")
+    applies=[(i,apply.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_REGIONAL_APPLY]")]
+    if (len(applies)!=2 or not all(m for _,m in applies) or
+        [m[1] for _,m in applies]!=["REVERSE","REINSTALL"] or
+        not perfs[0][0]<applies[0][0]<reversals[0][0]<replays[0][0]<applies[1][0]<reversals[1][0]):
+        raise ValueError("Missing or invalid regional native store receipts")
+    for _,m in applies:
+        if m[2]=="EXACT":
+            if (perf_row[3],perf_row[4],perf_row[5])!=("EXACT","EXACT","MAPPED") or int(m[3])!=int(perf_row[6]) or int(m[4])!=int(perf_row[8]) or not 0<int(m[5])<=int(m[7]) or m[8]!="1" or int(m[7])<int(m[5])+int(m[6]):
+                raise ValueError("Invalid regional native store accounting")
+        elif any(int(m[i]) for i in range(3,9)) or float(m[9])!=0:
+            raise ValueError("Fallback cannot claim native stores")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
     if (len(metrics)!=1 or not metrics[0][1] or
-        not perfs[0][0]<metrics[0][0]<committed[0][0] or
+        not cows[0][0]<metrics[0][0]<committed[0][0] or
         int(metrics[0][1][3])!=expected_bytes):
         raise ValueError("Missing or invalid diagnostic publication metrics")
     return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
@@ -780,6 +792,10 @@ def validate_live_publication(lines, case, evidence, receipt):
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                regional_apply=[dict(phase=m[1],result=m[2],positions=int(m[3]),
+                    normals=int(m[4]),nodes=int(m[5]),extra_pending=int(m[6]),
+                    queue_union=int(m[7]),bounds_exact=m[8]=="1",gpu_upload=False,
+                    elapsed_ms=float(m[9])) for _,m in applies],
                 perf_detail=dict(route=detail_row[1],reason=detail_row[2],stage=detail_row[3],
                     full_exact=detail_row[4]=="1",seed_grids=int(detail_row[5]),
                     direct_pos_diff=int(detail_row[6]),direct_norm_diff=int(detail_row[7]),
