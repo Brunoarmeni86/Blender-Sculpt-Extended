@@ -48,6 +48,9 @@
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "BKE_multires_carry_transfer_stable01.hh"
+#include <fstream>
+#include <unordered_set>
 #include "BKE_multires_transaction.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
@@ -368,6 +371,229 @@ static void q09_seed_master(MultiresModifierData &mmd)
   std::fflush(stdout);
 }
 
+/* D4D3c: restricted decoded-DNA replacement, before any evaluated
+ * readers exist. The runner pins the whole source .blend and packet by
+ * SHA256. This callback cannot certify cage/other channels on its own;
+ * the independent reconstructed target is required before saving. */
+namespace carry_wire = bke::multires_layer_residual::carry_transfer;
+namespace carry_storage = bke::multires_layer_residual;
+
+static bool q09_carry_phase(const char *name)
+{
+  const char *phase=std::getenv("BSE_RC2_IO_PHASE");
+  return phase && std::strcmp(phase,name)==0;
+}
+
+static bool q09_read_carry(carry_wire::Packet &packet)
+{
+  const char *path=std::getenv("BSE_RC2_CARRY_IMPORT");
+  if (!path || !*path) return false;
+  std::ifstream in(path,std::ios::binary|std::ios::ate);
+  if (!in) return false;
+  const auto end=in.tellg();
+  if (end < std::streamoff(32) || end > std::streamoff(carry_wire::byte_limit) ||
+      std::streamoff(end)%4) return false;
+  std::vector<uint32_t> words(size_t(std::streamoff(end)/4));
+  in.seekg(0);
+  for (auto &word:words) {
+    unsigned char b[4];
+    if (!in.read(reinterpret_cast<char *>(b),4)) return false;
+    word=uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24);
+  }
+  return in.peek()==std::char_traits<char>::eof() && carry_wire::decode(words,packet);
+}
+
+static bool q09_carry_replace(MultiresModifierData &mmd,
+                              const carry_wire::Packet &p,
+                              const bool rollback)
+{
+  using namespace bke::multires_transaction;
+  using Grid=float[3];
+  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
+  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); } };
+  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); } };
+  using PageSwap=SparseOwnedExchange<Grid,PageRelease>;
+  using AxisSwap=SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
+  using LowSwap=SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  if (mmd.modifier.runtime || mmd.modifier.persistent_uid!=p.modifier_uid ||
+      mmd.totlvl!=p.level || mmd.sculptlvl!=p.level ||
+      mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num<=0 ||
+      size_t(mmd.sculpt_corner_ids_num)!=p.corners.size() ||
+      MEM_allocN_len(mmd.sculpt_corner_ids)<p.corners.size()*sizeof(int) ||
+      !std::equal(p.corners.begin(),p.corners.end(),mmd.sculpt_corner_ids)) return false;
+  auto *target=bke::multires_layers::active(mmd);
+  if (!target || target->sculpt_uid!=p.layer_uid ||
+      std::strcmp(target->name,"RC2_RESIDUAL_IO_LAYER")!=0 ||
+      !bke::multires_layers::is_effective(*target) ||
+      std::memcmp(&target->strength,&p.strength_bits,sizeof(float))!=0) return false;
+  const int side=(1<<(p.level-1))+1,area=side*side;
+  const size_t page_bytes=size_t(area)*sizeof(Grid);
+  const auto bits=[](const float *v) {
+    carry_storage::Bits b{};
+    std::memcpy(b.data(),v,sizeof(Grid));
+    return b;
+  };
+  /* Census every layer before taking ownership of any allocation.
+   * File-load uniqueness is required; shared or aliased payloads refuse. */
+  std::unordered_set<const void *> allocations;
+  std::unordered_set<int> uids;
+  const auto unique=[&](const void *ptr) {
+    return !ptr || allocations.insert(ptr).second;
+  };
+  if (!unique(mmd.sculpt_corner_ids)) return false;
+  for (const auto &layer:mmd.sculpt_layers) {
+    if (layer.sculpt_uid<=0 || !uids.insert(layer.sculpt_uid).second ||
+        layer.base_deltas || layer.base_verts_num ||
+        !bke::multires_layers::axis_stage_valid(layer) ||
+        !bke::multires_layers::residual_stage_valid(layer) ||
+        (&layer!=target && bke::multires_layers::correction_stage_present(layer)) ||
+        !unique(layer.axis_stage) || !unique(layer.residual_stage)) return false;
+    if (!layer.disps) {
+      if (layer.grids_num) return false;
+      continue;
+    }
+    if (layer.grids_num!=mmd.sculpt_corner_ids_num || layer.level!=p.level ||
+        !unique(layer.disps) ||
+        MEM_allocN_len(layer.disps)<p.corners.size()*sizeof(MDisps)) return false;
+    for (int g=0;g<layer.grids_num;++g) {
+      const auto &page=layer.disps[g];
+      if (page.level!=p.level || page.totdisp!=area ||
+          !unique(page.disps) || !unique(page.hidden) ||
+          (page.disps && MEM_allocN_len(page.disps)<page_bytes)) return false;
+    }
+  }
+  if (!target->disps || target->grids_num!=mmd.sculpt_corner_ids_num) return false;
+  std::vector<std::pair<int,int>> by_corner;
+  for (int g=0;g<target->grids_num;++g) by_corner.emplace_back(p.corners[g],g);
+  std::sort(by_corner.begin(),by_corner.end());
+  const auto resolve=[&](int corner) {
+    auto it=std::lower_bound(by_corner.begin(),by_corner.end(),std::make_pair(corner,-1));
+    return it!=by_corner.end() && it->first==corner ? it->second : -1;
+  };
+  const auto state_matches=[&](const carry_storage::CorrectionState &state) {
+    if (size_t(target->axis_stage_num)!=state.axis.size() ||
+        size_t(target->residual_stage_num)!=state.low.size()) return false;
+    for (size_t j=0;j<state.axis.size();++j) {
+      const auto &a=target->axis_stage[j]; const auto &r=state.axis[j];
+      uint32_t tangent; std::memcpy(&tangent,&a.tangent_z,sizeof(float));
+      if (a.corner_id!=r.corner_id || uint32_t(a.sample)!=r.sample ||
+          bits(a.high)!=r.expected_high || tangent!=r.tangent_z) return false;
+    }
+    for (size_t j=0;j<state.low.size();++j) {
+      const auto &a=target->residual_stage[j]; const auto &r=state.low[j];
+      if (a.corner_id!=r.corner_id || uint32_t(a.sample)!=r.sample ||
+          bits(a.high)!=r.expected_high || bits(a.low)!=r.low) return false;
+    }
+    const auto bound=[&](const auto &r) {
+      const int g=resolve(r.corner_id);
+      return g>=0 && r.sample<uint32_t(area) && target->disps[g].disps &&
+             bits(target->disps[g].disps[r.sample])==r.expected_high;
+    };
+    return std::all_of(state.axis.begin(),state.axis.end(),bound) &&
+           std::all_of(state.low.begin(),state.low.end(),bound);
+  };
+  const auto pages_match=[&](bool next) {
+    for (const auto &page:p.pages) {
+      const int g=resolve(page.corner);
+      if (g<0 || target->disps[g].hidden) return false;
+      const auto &v=next?page.next_high:page.old_high;
+      const auto *installed=target->disps[g].disps;
+      if (bool(installed)!=!v.empty()) return false;
+      if (installed) for (int i=0;i<area;++i)
+        if (bits(installed[i])!=v[i]) return false;
+    }
+    return true;
+  };
+  if (!pages_match(false) || !state_matches(p.before)) return false;
+  /* Validate retained correction keys against the actual unchanged High
+   * pages, not only the records covered by the packet. */
+  const auto next_bound=[&](const auto &r) {
+    auto it=std::lower_bound(p.pages.begin(),p.pages.end(),r.corner_id,
+                            [](const auto &page,int corner){return page.corner<corner;});
+    if (it!=p.pages.end() && it->corner==r.corner_id)
+      return it->next_high[r.sample]==r.expected_high;
+    const int g=resolve(r.corner_id);
+    return g>=0 && target->disps[g].disps &&
+           bits(target->disps[g].disps[r.sample])==r.expected_high;
+  };
+  if (!std::all_of(p.after.axis.begin(),p.after.axis.end(),next_bound) ||
+      !std::all_of(p.after.low.begin(),p.after.low.end(),next_bound)) return false;
+  Plan budget(carry_wire::byte_limit);
+  if (!budget.reserve(p.pages.size(),page_bytes) ||
+      !budget.reserve(p.after.axis.size(),sizeof(MultiresLayerAxisStage)) ||
+      !budget.reserve(p.after.low.size(),sizeof(MultiresLayerResidualStage))) return false;
+  PageSwap pages; AxisSwap axes; LowSwap lows;
+  for (const auto &page:p.pages) {
+    const int g=resolve(page.corner);
+    PageSwap::Pointer next(MEM_new_array<Grid>(area,"RC2 carry imported High"));
+    if (!next) return false;
+    for (int i=0;i<area;++i) std::memcpy(next.get()[i],page.next_high[i].data(),sizeof(Grid));
+    if (!pages.add(uint64_t(page.corner),target->disps[g].disps,next)) return false;
+  }
+  int na=int(p.after.axis.size()),nl=int(p.after.low.size());
+  AxisSwap::Pointer axis(na?MEM_new_array<MultiresLayerAxisStage>(na,"RC2 carry Axis"):nullptr);
+  LowSwap::Pointer low(nl?MEM_new_array<MultiresLayerResidualStage>(nl,"RC2 carry Low"):nullptr);
+  if ((na && !axis) || (nl && !low)) return false;
+  for (int i=0;i<na;++i) {
+    const auto &r=p.after.axis[i]; auto &a=axis.get()[i]; a={};
+    a.corner_id=r.corner_id; a.sample=int(r.sample);
+    std::memcpy(a.high,r.expected_high.data(),sizeof(Grid));
+    std::memcpy(&a.tangent_z,&r.tangent_z,sizeof(float));
+  }
+  for (int i=0;i<nl;++i) {
+    const auto &r=p.after.low[i]; auto &a=low.get()[i]; a={};
+    a.corner_id=r.corner_id; a.sample=int(r.sample);
+    std::memcpy(a.high,r.expected_high.data(),sizeof(Grid));
+    std::memcpy(a.low,r.low.data(),sizeof(Grid));
+  }
+  const bool use_axis=target->axis_stage || axis, use_low=target->residual_stage || low;
+  if (!pages.seal() ||
+      (use_axis && (!axes.add(target->axis_stage,axis) || !axes.seal())) ||
+      (use_low && (!lows.add(target->residual_stage,low) || !lows.seal())) ||
+      !budget.seal(pages.ready() && (!use_axis || axes.ready()) && (!use_low || lows.ready())))
+    return false;
+  bke::multires_layers::payload_index_invalidate(target);
+  bke::multires_layers::weight_hot_delta_cache_invalidate(target);
+  const auto exchange=[&]() noexcept {
+    pages.exchange_unchecked();
+    if (use_axis) axes.exchange_unchecked();
+    if (use_low) lows.exchange_unchecked();
+    std::swap(target->axis_stage_num,na);
+    std::swap(target->residual_stage_num,nl);
+  };
+  exchange();
+  const bool next_ok=pages_match(true) && state_matches(p.after);
+  if (!next_ok || rollback) {
+    exchange();
+    const bool restored=pages_match(false) && state_matches(p.before);
+    std::printf("[RC2_Q09_CARRY_IMPORT] result=%s pages=%llu scope=FILE_LOAD live_readers=0\n",
+                restored && next_ok && rollback ? "ROLLED_BACK" : restored ? "REFUSED" : "FATAL",
+                static_cast<unsigned long long>(p.pages.size()));
+    return restored && next_ok && rollback;
+  }
+  budget.mark_published();
+  pages.release_binding();
+  axes.release_binding();
+  lows.release_binding();
+  std::printf("[RC2_Q09_CARRY_IMPORT] result=COMMITTED pages=%llu scope=FILE_LOAD live_readers=0\n",
+              static_cast<unsigned long long>(p.pages.size()));
+  return true;
+}
+
+static void q09_import_master(MultiresModifierData &mmd)
+{
+  if (!q09_corrected_fixture(mmd) ||
+      (!q09_carry_phase("q09_import") && !q09_carry_phase("q09_import_rollback"))) return;
+  try {
+    carry_wire::Packet packet;
+    if (q09_read_carry(packet) && q09_carry_replace(mmd,packet,q09_carry_phase("q09_import_rollback")))
+      return;
+  }
+  catch (...) {}
+  std::printf("[RC2_Q09_CARRY_IMPORT] result=REFUSED scope=FILE_LOAD\n");
+}
+
 static void residual_io_trace(const MultiresModifierData &mmd, const char *phase)
 {
   if (!residual_io_marker(mmd)) return;
@@ -648,6 +874,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   residual_io_seed(*mmd);
   if (!BLO_read_data_is_undo(reader)) {
     q09_seed_master(*mmd);
+    q09_import_master(*mmd);
   }
   residual_io_trace(*mmd, "READ");
   /* Upgrade legacy dense zero payloads at the non-interactive file-load
