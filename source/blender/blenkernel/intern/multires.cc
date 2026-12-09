@@ -13454,9 +13454,9 @@ static bool multires_rc2_owned_carry_verify(
   for (int g = 0; g < proposal.grids; ++g)
     if (mmd.sculpt_corner_ids[g] <= 0 ||
         !by_corner.emplace(mmd.sculpt_corner_ids[g],g).second) return false;
-  int previous = -1;
+  int previous_grid = -1;
   for (const auto &page : proposal.pages) {
-    if (page.grid <= previous || page.grid >= proposal.grids ||
+    if (page.grid <= previous_grid || page.grid >= proposal.grids ||
         mmd.sculpt_corner_ids[page.grid] != page.corner ||
         !page.replacement || page.replacement == page.original ||
         directory[page.grid].disps != page.original ||
@@ -13464,7 +13464,7 @@ static bool multires_rc2_owned_carry_verify(
         directory[page.grid].totdisp != proposal.area ||
         MEM_allocN_len(page.replacement) < bytes)
       return false;
-    previous = page.grid;
+    previous_grid = page.grid;
     directory[page.grid].disps = page.replacement;
   }
   const auto terms_valid = [&](const auto &terms) {
@@ -13513,8 +13513,8 @@ static bool multires_rc2_owned_carry_verify(
    * reader keeps the unchanged original descriptors; the next reader
    * borrows the private proposal descriptors. Never mutate either while
    * it is in use. Re-evaluate raw points, not cached CCG coordinates. */
-  auto previous = multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
-  if (!previous || !previous->subdiv || previous->positions.size()!=ccg.positions.size())
+  auto previous_reader = multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+  if (!previous_reader || !previous_reader->subdiv || previous_reader->positions.size()!=ccg.positions.size())
     return false;
   struct ReaderSample {
     uint64_t slot;
@@ -13532,29 +13532,29 @@ static bool multires_rc2_owned_carry_verify(
     return finite_exact(out,out);
   };
   for (int64_t slot=0;slot<ccg.positions.size();++slot) {
-    if (finite_exact(previous->positions[slot],ccg.positions[slot])) continue;
+    if (finite_exact(previous_reader->positions[slot],ccg.positions[slot])) continue;
     if (reads.size()>=128) return false;
     ReaderSample sample{};
     sample.slot=uint64_t(slot);
-    if (!raw(*previous,sample.slot,sample.before)) return false;
+    if (!raw(*previous_reader,sample.slot,sample.before)) return false;
     reads.push_back(sample);
   }
   if (reads.empty()) return false;
   auto view = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
-  if (!view || !view->subdiv || view->subdiv==previous->subdiv ||
+  if (!view || !view->subdiv || view->subdiv==previous_reader->subdiv ||
       !view->subdiv->displacement_evaluator ||
-      view->subdiv->displacement_evaluator==previous->subdiv->displacement_evaluator ||
+      view->subdiv->displacement_evaluator==previous_reader->subdiv->displacement_evaluator ||
       view->positions.size() != ccg.positions.size()) return false;
   for (int64_t slot = 0; slot < ccg.positions.size(); ++slot)
     if (!finite_exact(view->positions[slot], ccg.positions[slot])) return false;
   for (auto &sample:reads) {
     float3 old;
-    if (!raw(*previous,sample.slot,old) || !finite_exact(old,sample.before) ||
+    if (!raw(*previous_reader,sample.slot,old) || !finite_exact(old,sample.before) ||
         !raw(*view,sample.slot,sample.next)) return false;
   }
   /* Destroy the old independent reader before evaluating the new reader
    * again. The original owner is not retired by this diagnostic. */
-  previous.reset();
+  previous_reader.reset();
   for (const auto &sample:reads) {
     float3 next;
     if (!raw(*view,sample.slot,next) || !finite_exact(next,sample.next)) return false;
