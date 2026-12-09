@@ -48,12 +48,35 @@ class LivePublicationGate(unittest.TestCase):
                         result.append(f"[STABLE01_RC2_VIEW_REBIND] phase={phase} result=EXACT reason=verified route=RETAINED samples=93636 old_generation={old} new_generation={new} ccg_same=1 pbvh_same=1 numeric_same=1 old_retired=1 reverse_checked=1 elapsed_ms=4.000000 authority=0")
                     else:
                         result.append(f"[STABLE01_RC2_VIEW_REBIND] phase={phase} result=FALLBACK reason=regional_not_applied route=NONE samples=0 old_generation=0 new_generation=0 ccg_same=0 pbvh_same=0 numeric_same=0 old_retired=0 reverse_checked=0 elapsed_ms=0.100000 authority=0")
+                if row.startswith("[STABLE01_RC2_LIVE_REVERSAL]"):
+                    phase="REVERSE" if "result=RESTORED" in row else "REINSTALL"
+                    gen=3 if phase=="REVERSE" else 5
+                    result.append(f"[STABLE01_RC2_TRANSITION] phase={phase} requested_keep=0 route=FULL_REBUILD reader_generation={gen} elapsed_ms=20.000000 authority=0")
             return result
         def validate(items,case,evidence,receipt):
             return validate_live_publication(with_rebinds(items),case,evidence,receipt)
         result=validate(rows,0,evidence,receipt)
         self.assertEqual([x["result"] for x in result["view_rebind"]],["EXACT","EXACT"])
         complete=with_rebinds(rows)
+        retained=[]
+        for row in complete:
+            if row.startswith("[STABLE01_RC2_LIVE_REVERSAL] result=RESTORED"):
+                row=row.replace("pbvh_rebuilt=1","pbvh_rebuilt=0")
+            elif row.startswith("[STABLE01_RC2_TRANSITION] phase=REVERSE"):
+                row=row.replace("requested_keep=0 route=FULL_REBUILD reader_generation=3",
+                                "requested_keep=1 route=SAME_VIEW reader_generation=2")
+            elif row.startswith("[STABLE01_RC2_VIEW_REBIND] phase=REINSTALL"):
+                row=row.replace("old_generation=3","old_generation=2")
+            retained.append(row)
+        self.assertEqual(validate_live_publication(retained,0,evidence,receipt,True)["transitions"][0]["route"],"SAME_VIEW")
+        with self.assertRaises(ValueError):
+            validate_live_publication(retained,0,evidence,receipt)
+        for bad in ([row.replace("reader_generation=2","reader_generation=3") if row.startswith("[STABLE01_RC2_TRANSITION] phase=REVERSE") else row for row in retained],
+                    [row.replace("old_generation=2","old_generation=3") if row.startswith("[STABLE01_RC2_VIEW_REBIND] phase=REINSTALL") else row for row in retained],
+                    [row.replace("pbvh_rebuilt=1","pbvh_rebuilt=0") if row.startswith("[STABLE01_RC2_LIVE_REVERSAL] result=REINSTALLED") else row for row in retained],
+                    [row for row in retained if not row.startswith("[STABLE01_RC2_TRANSITION] phase=REVERSE")]):
+            with self.assertRaises(ValueError):
+                validate_live_publication(bad,0,evidence,receipt,True)
         k=next(i for i,row in enumerate(complete) if row.startswith("[STABLE01_RC2_VIEW_REBIND]"))
         for bad in (complete[:k]+complete[k+1:],complete+[complete[k]],
                     complete[:k]+[complete[k].replace("numeric_same=1","numeric_same=0")]+complete[k+1:],

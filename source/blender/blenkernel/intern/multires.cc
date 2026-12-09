@@ -14858,15 +14858,26 @@ static bool multires_rc2_preserve_view(
         final.generation!=next.generation || !final.registered || !final.complete ||
         final.bindings!=1 || !final.matching.empty() || final.self_matches ||
         final.same_mesh || final.same_modifier || !same_view()) return false;
-    /* Revoke evidence that belonged to the old binding, even though the
-     * allocation and PBVH identities are unchanged. No token resurrection. */
+    /* Revoke all regional proof that belonged to the old binding.
+     * Mirror the existing full retirement boundary, but keep the native
+     * arrays and partition. No token resurrection or journal consumption. */
+    {
+      std::lock_guard<std::mutex> lock(ccg.sculpt_region_index_mutex);
+      ccg.sculpt_region_index.reset();
+    }
     {
       std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
       ccg.sculpt_journal_observation.invalidate();
       ccg.sculpt_journal_baseline.retire();
+      ccg.sculpt_region_publication.reset();
       ccg.sculpt_region_covered_window=0;
       ccg.sculpt_region_changed_samples=0;
+      ccg.sculpt_region_verified_owner=0;
+      ccg.sculpt_region_verified_view=0;
       ccg.sculpt_layer_observation={};
+      if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
+        ccg.sculpt_sparse_prewrite.unknown_before_write();
+      }
     }
     generation=next.generation;
     std::printf("[STABLE01_RC2_VIEW_REBIND] phase=%s result=EXACT reason=verified route=%s "
@@ -16027,7 +16038,10 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
       uint64_t generation=next_reader.generation;
       int alternate_axis=retained.old_axis_count;
       int alternate_low=retained.old_low_count;
+      const char *keep_env=std::getenv("BSE_RC2_KEEP_REVERSE_VIEW");
+      const bool keep_reverse=keep_env && std::strcmp(keep_env,"1")==0;
       for (const bool redo : {false,true}) {
+        const double transition_start=BLI_time_now_seconds();
         if (object.data!=&mesh->id || !object.modifiers.is_single())
           fatal("reverse_owner");
         MultiresModifierData *current_mmd=nullptr;
@@ -16129,17 +16143,37 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
           fatal("view_rebind_witness");
-        if (!multires_force_sculpt_rebuild(&object) ||
-            !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
-            !bke::subdiv::displacement_reader_generation_rc2(
-                generation,still_registered,complete) || !still_registered || !complete)
+        /* C4: only the intermediate reverse can stay in the same view.
+         * The enclosing background fixture owns the serialized interval,
+         * and the next step replays its synthetic pending input in-place.
+         * No graph evaluation, save, mode switch or external consumer
+         * may intervene. Final reinstall ALWAYS synchronizes the graph.
+         * An unadmitted rebind keeps the established full path. */
+        const bool kept=keep_reverse && !redo && applied && generation!=before.generation;
+        if (kept) {
+          if (!bke::subdiv::displacement_reader_generation_rc2(
+                  before.generation,still_registered,complete) || still_registered || !complete ||
+              !bke::subdiv::displacement_reader_generation_rc2(
+                  generation,still_registered,complete) || !still_registered || !complete ||
+              object.runtime->sculpt_session!=current_ss ||
+              current_ss->subdiv_ccg!=&current ||
+              bke::object::pbvh_get(object)!=current_pbvh ||
+              !current_ss->multires_ccg_view_valid() || !empty_footprint(*current_ss,current))
+            fatal("keep_reverse_admission");
+        }
+        else if (!multires_force_sculpt_rebuild(&object) ||
+                 !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
+                 !bke::subdiv::displacement_reader_generation_rc2(
+                     generation,still_registered,complete) || !still_registered || !complete)
           fatal("reverse_retire");
         if (rc2_live_target_active.exchange(redo,std::memory_order_acq_rel)==redo)
           fatal("reverse_target_state");
-        DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
-        BKE_scene_graph_evaluated_ensure(depsgraph,bmain);
-        BKE_sculpt_update_object_for_edit(depsgraph,&object,false);
-        /* No dereference of current pointers past retirement. */
+        if (!kept) {
+          DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
+          BKE_scene_graph_evaluated_ensure(depsgraph,bmain);
+          BKE_sculpt_update_object_for_edit(depsgraph,&object,false);
+        }
+        /* No dereference of retired current pointers on the full route. */
         if (object.data!=&mesh->id || !object.modifiers.is_single())
           fatal("reverse_rebuilt_owner");
         MultiresModifierData *rebuilt_mmd=nullptr;
@@ -16166,10 +16200,15 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
             !bke::subdiv::displacement_observe_multires_readers_rc2(
                 *rebuilt.subdiv,*mesh,*rebuilt_mmd,*rebuilt_layer,reader,true) ||
             !reader.registered || !reader.complete || !reader.generation ||
-            reader.generation==generation ||
+            reader.bindings!=1 || !reader.matching.empty() || reader.self_matches ||
+            reader.same_mesh || reader.same_modifier ||
+            (kept ? reader.generation!=generation : reader.generation==generation) ||
             !bke::subdiv::displacement_reader_generation_rc2(
-                generation,still_registered,complete) || still_registered || !complete)
+                generation,still_registered,complete) || still_registered!=kept || !complete)
           fatal("reverse_rebuilt_reader");
+        if (kept && (rebuilt_ss!=current_ss || rebuilt_pbvh!=current_pbvh ||
+                     &rebuilt!=&current || rebuilt_mmd!=current_mmd))
+          fatal("keep_reverse_identity");
         for (int64_t j=0;j<rebuilt.positions.size();++j)
           if (!finite_exact(rebuilt.positions[j],wanted_positions[j]) ||
               !finite_exact(rebuilt.normals[j],wanted_normals[j]))
@@ -16187,11 +16226,17 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         }
         generation=reader.generation;
         std::printf("[STABLE01_RC2_LIVE_REVERSAL] result=%s pages=%llu samples=%llu "
-                    "old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 "
+                    "old_retired=1 pbvh_rebuilt=%d positions_diff=0 normals_diff=0 "
                     "master_diff=0 companions_diff=0 journal_clean=1 authority=0\n",
                     redo?"REINSTALLED":"RESTORED",
                     static_cast<unsigned long long>(retained.pages.size()),
-                    static_cast<unsigned long long>(wanted_positions.size()));
+                    static_cast<unsigned long long>(wanted_positions.size()),int(!kept));
+        std::printf("[STABLE01_RC2_TRANSITION] phase=%s requested_keep=%d route=%s "
+                    "reader_generation=%llu elapsed_ms=%.6f authority=0\n",
+                    redo?"REINSTALL":"REVERSE",int(keep_reverse && !redo),
+                    kept?"SAME_VIEW":"FULL_REBUILD",
+                    static_cast<unsigned long long>(generation),
+                    (BLI_time_now_seconds()-transition_start)*1000.0);
         std::fflush(stdout);
         if (!redo) {
           if (!empty_footprint(*rebuilt_ss,rebuilt)) fatal("pending_replay_footprint");

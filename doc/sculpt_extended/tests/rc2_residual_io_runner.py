@@ -694,7 +694,7 @@ def validate_channel_snapshot(path, lines, expected=None):
                      colors=colors,face_sets=face,authority=False)
 
 
-def validate_live_publication(lines, case, evidence, receipt):
+def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False):
     pat=re.compile(r"^\[STABLE01_RC2_LIVE_PUBLISH\] result=COMMITTED pages=(\d+) samples=(\d+) packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0$")
     exchange=re.compile(r"^\[STABLE01_RC2_LIVE_EXCHANGE\] result=INSTALLED pages=(\d+) raw_samples=(\d+) target_exact=1 old_reader_stable=1 fault_after_high=1 authority=0$")
     end=[i for i,s in enumerate(lines) if s.startswith("[RC2_Q09_PENDING_END]")]
@@ -719,12 +719,13 @@ def validate_live_publication(lines, case, evidence, receipt):
         int(escrows[0][1][1])!=receipt["pages"] or
         not any(s==view for s in lines[installed[0][0]:escrows[0][0]])):
         raise ValueError("Missing or invalid post-rebuild escrow rebind")
-    reversal=re.compile(r"^\[STABLE01_RC2_LIVE_REVERSAL\] result=(RESTORED|REINSTALLED) pages=(\d+) samples=(\d+) old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 journal_clean=1 authority=0$")
+    reversal=re.compile(r"^\[STABLE01_RC2_LIVE_REVERSAL\] result=(RESTORED|REINSTALLED) pages=(\d+) samples=(\d+) old_retired=1 pbvh_rebuilt=([01]) positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 journal_clean=1 authority=0$")
     reversals=[(i,reversal.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_REVERSAL]")]
     if (len(reversals)!=2 or not all(m for _,m in reversals) or
         [m[1] for _,m in reversals]!=["RESTORED","REINSTALLED"] or
         any(int(m[2])!=receipt["pages"] or int(m[3])!=receipt["samples"] for _,m in reversals) or
         not escrows[0][0]<reversals[0][0]<reversals[1][0]<committed[0][0] or
+        reversals[1][1][4]!="1" or (not keep_reverse and reversals[0][1][4]!="1") or
         not any(s==view for s in lines[reversals[0][0]:reversals[1][0]])):
         raise ValueError("Missing or invalid native clean reverse/reinstall")
     replay=f"[STABLE01_RC2_LIVE_PENDING_REPLAY] result=MATCH samples={receipt['samples']} changed={evidence['changed']} master_diff=0 pending=1 journal_empty=1 scope=SYNTHETIC_NO_BRUSH authority=0"
@@ -787,12 +788,32 @@ def validate_live_publication(lines, case, evidence, receipt):
             old,new=int(m[6]),int(m[7])
             if (applies[k][1][2]!="EXACT" or m[3]!="verified" or m[4]=="NONE" or
                 int(m[5])!=receipt["samples"] or not 0<old<new or
-                old in seen_generations or new in seen_generations or
+                (old in seen_generations and not (k==1 and reversals[0][1][4]=="0" and
+                     old==int(rebinds[0][1][7]))) or new in seen_generations or
                 any(m[j]!="1" for j in range(8,13))):
                 raise ValueError("Invalid owned reader generation exchange")
             seen_generations.update((old,new))
         elif m[4]!="NONE" or m[3]=="verified" or any(int(m[j]) for j in range(5,13)):
             raise ValueError("Refused view rebind cannot claim native exchange")
+    transition=re.compile(r"^\[STABLE01_RC2_TRANSITION\] phase=(REVERSE|REINSTALL) requested_keep=([01]) route=(SAME_VIEW|FULL_REBUILD) reader_generation=(\d+) elapsed_ms=(\d+\.\d+) authority=0$")
+    transitions=[(i,transition.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_TRANSITION]")]
+    if len(transitions)!=2 or not all(m for _,m in transitions):
+        raise ValueError("Missing or invalid transition timing receipt")
+    for k,(i,m) in enumerate(transitions):
+        retained=reversals[k][1][4]=="0"
+        requested=keep_reverse and k==0
+        rebound=rebinds[k][1][2]=="EXACT"
+        if (m[1]!=applies[k][1][1] or bool(int(m[2]))!=requested or
+            (m[3]=="SAME_VIEW")!=retained or retained!=(requested and rebound) or
+            int(m[4])<=0 or not reversals[k][0]<i<(replays[0][0] if k==0 else cycles[0][0])):
+            raise ValueError("Invalid intermediate retention route")
+        if rebound:
+            new=int(rebinds[k][1][7])
+            if (retained and int(m[4])!=new) or (not retained and int(m[4])==new):
+                raise ValueError("Wrong resulting reader generation")
+    if reversals[0][1][4]=="0" and (rebinds[1][1][2]=="EXACT" and
+            int(rebinds[1][1][6])!=int(transitions[0][1][4])):
+        raise ValueError("Lost retained reader between transitions")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
@@ -810,6 +831,8 @@ def validate_live_publication(lines, case, evidence, receipt):
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                transitions=[dict(phase=m[1],requested_keep=bool(int(m[2])),route=m[3],
+                    reader_generation=int(m[4]),elapsed_ms=float(m[5])) for _,m in transitions],
                 view_rebind=[dict(phase=m[1],result=m[2],reason=m[3],route=m[4],
                     samples=int(m[5]),old_generation=int(m[6]),new_generation=int(m[7]),
                     ccg_same=m[8]=="1",pbvh_same=m[9]=="1",numeric_same=m[10]=="1",
@@ -832,9 +855,9 @@ def validate_live_publication(lines, case, evidence, receipt):
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
-def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -857,6 +880,8 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
                      BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1",
                      BSE_RC2_LIVE_PUBLISH="1",BSE_RC2_CARRY_EXPORT=str(packet.resolve()),
                      BSE_RC2_CARRY_IMPORT=str(packet.resolve()))
+            if keep_reverse:
+                env["BSE_RC2_KEEP_REVERSE_VIEW"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -874,7 +899,7 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
             receipt=validate_carry_export(packet,lines,case,old["layer_uid"],evidence,source_sha)
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
-            row["publication"]=validate_live_publication(lines,case,evidence,receipt)
+            row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse)
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -896,6 +921,46 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
     report["result"]="PASS" if all("error" not in row for row in report["cases"].values()) else "FAIL"
     (root/"live_review.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     return report["result"]=="PASS"
+
+
+def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
+    # Same pinned binary, same input and carry baseline, isolated processes.
+    # Preserve the old directory/receipt layout for the full-rebuild lane.
+    retained_root=root.with_name(root.name+"_retained")
+    a=run_q09_live_publish_lane(exe,script,fixture,pending_root,root,clean,pilot,channel_bytes,False)
+    b=run_q09_live_publish_lane(exe,script,fixture,pending_root,retained_root,clean,pilot,channel_bytes,True)
+    result=dict(result="INCOMPLETE",full_ok=a,retained_ok=b,cases={},
+                scope="PAIRED_DIAGNOSTIC",repetitions=1,order="FULL_THEN_RETAINED")
+    if a and b:
+        try:
+            full=json.loads((root/"live_review.json").read_bytes())
+            keep=json.loads((retained_root/"live_review.json").read_bytes())
+            for case in ("0","1","3","4"):
+                x,y=full["cases"][case],keep["cases"][case]
+                p,q=x["publication"],y["publication"]
+                if ((root/case/"carry.rc2").read_bytes()!=(retained_root/case/"carry.rc2").read_bytes() or
+                    p["samples"]!=q["samples"] or p["pages"]!=q["pages"]):
+                    raise ValueError("Paired carry/extent mismatch")
+                if channel_bytes is not None:
+                    for phase in ("q09_pending","q09_import_reopen"):
+                        name=phase+".channels.bin"
+                        if (root/case/name).read_bytes()!=(retained_root/case/name).read_bytes():
+                            raise ValueError("Paired channel snapshot mismatch")
+                u,v=p["transitions"][0],q["transitions"][0]
+                skipped=v["route"]=="SAME_VIEW"
+                result["cases"][case]=dict(avoided_intermediate_rebuild=skipped,
+                    full_reverse_ms=u["elapsed_ms"],retained_reverse_ms=v["elapsed_ms"],
+                    full_cycle_ms=p["cycle_ms"],retained_cycle_ms=q["cycle_ms"],
+                    reverse_delta_ms=u["elapsed_ms"]-v["elapsed_ms"],
+                    cycle_delta_ms=p["cycle_ms"]-q["cycle_ms"])
+            result["result"]="PASS"
+            result["retention_qualification"]="EXACT" if all(
+                x["avoided_intermediate_rebuild"] for x in result["cases"].values()) else "FALLBACK_PRESENT"
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            result["error"]=str(exc)
+    if result["result"]!="PASS": result["result"]="FAIL"
+    (root/"paired_view_review.json").write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
+    return result["result"]=="PASS"
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):
