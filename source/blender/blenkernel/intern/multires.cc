@@ -13509,6 +13509,43 @@ static bool multires_rc2_owned_carry_verify(
   if (index != stack.size() || active_count != 1) return false;
   shadow.sculpt_layers.first = &stack.first();
   shadow.sculpt_layers.last = &stack.last();
+  /* D4D4b: prepare a second descriptor stack with distinct directories
+   * and the SAME immutable payload allocations. Declare it before the
+   * views so both evaluator generations are retired before its storage. */
+  MultiresModifierData target_mmd=dna::shallow_copy(shadow);
+  Array<MultiresSculptLayer> target_stack(stack.size());
+  std::vector<Array<MDisps>> target_dirs;
+  target_dirs.reserve(size_t(stack.size()));
+  int target_active=-1, directory_count=0;
+  bke::multires_transaction::Plan descriptors(32ULL*1024*1024);
+  if (!descriptors.reserve(size_t(stack.size()),sizeof(MultiresSculptLayer)))
+    return false;
+  for (int j=0;j<stack.size();++j) {
+    if (stack[j].disps &&
+        (stack[j].grids_num!=mesh.corners_num ||
+         !descriptors.reserve(size_t(stack[j].grids_num),sizeof(MDisps)))) return false;
+  }
+  if (!descriptors.seal(true)) return false;
+  for (int j=0;j<stack.size();++j) {
+    auto &dst=target_stack[j];
+    dst=stack[j];
+    dst.prev=j ? &target_stack[j-1] : nullptr;
+    dst.next=j+1<stack.size() ? &target_stack[j+1] : nullptr;
+    target_dirs.emplace_back();
+    if (dst.disps) {
+      auto &d=target_dirs.back();
+      d.reinitialize(dst.grids_num);
+      std::copy(dst.disps,dst.disps+dst.grids_num,d.begin());
+      if (d.data()==dst.disps) return false;
+      dst.disps=d.data();
+      ++directory_count;
+    }
+    if (stack[j].disps==directory.data()) target_active=j;
+  }
+  if (target_active<0 || !directory_count) return false;
+  target_mmd.sculpt_layers.first=&target_stack.first();
+  target_mmd.sculpt_layers.last=&target_stack.last();
+
   /* D4D3a: two genuinely independent evaluator generations. The old
    * reader keeps the unchanged original descriptors; the next reader
    * borrows the private proposal descriptors. Never mutate either while
@@ -13561,6 +13598,69 @@ static bool multires_rc2_owned_carry_verify(
   }
   std::printf("[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 "
               "raw_samples=%llu old_stable=1 next_after_retire=1 master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(reads.size()));
+
+  /* Negative controls alter only the prospective descriptors. The current
+   * prepared evaluator must remain readable after every refused retarget. */
+  using bke::subdiv::displacement_retarget_staged_corrections;
+  auto &next_layer=target_stack[target_active];
+  const float strength=next_layer.strength;
+  next_layer.strength=-strength;
+  const bool recipe_refused=!displacement_retarget_staged_corrections(
+      *view->subdiv,mesh,shadow,target_mmd);
+  next_layer.strength=strength;
+  if (!recipe_refused) return false;
+  const auto &changed_page=proposal.pages.front();
+  auto &slot=next_layer.disps[changed_page.grid].disps;
+  auto *replacement=slot;
+  slot=changed_page.original;
+  const bool page_refused=!displacement_retarget_staged_corrections(
+      *view->subdiv,mesh,shadow,target_mmd);
+  slot=replacement;
+  if (!page_refused) return false;
+  for (const auto &sample:reads) {
+    float3 next;
+    if (!raw(*view,sample.slot,next) || !finite_exact(next,sample.next)) return false;
+  }
+  if (!displacement_retarget_staged_corrections(*view->subdiv,mesh,shadow,target_mmd) ||
+      displacement_retarget_staged_corrections(*view->subdiv,mesh,shadow,target_mmd))
+    return false;
+
+  /* Retire the producer descriptor arrays for real. Payload pages remain
+   * owned by the proposal/original master; no scratch descriptor address
+   * may still be read. Then rebuild all canonical samples and normals
+   * with the RETARGETED evaluator, rather than a fresh independent one. */
+  shadow.sculpt_layers.first=shadow.sculpt_layers.last=nullptr;
+  stack.reinitialize(0);
+  directory.reinitialize(0);
+  for (const auto &sample:reads) {
+    float3 next;
+    if (!raw(*view,sample.slot,next) || !finite_exact(next,sample.next)) return false;
+  }
+  if (view->owned_l0_evaluation_cage || view->normals.size()!=ccg.positions.size())
+    return false;
+  Array<float3> expected_normals=std::move(view->normals);
+  auto *prepared_subdiv=view->subdiv;
+  view->subdiv=nullptr;
+  view.reset();
+  const SubdivToCCGSettings settings{2*ccg.grid_size-1,true,false};
+  auto rebound=BKE_subdiv_to_ccg(*prepared_subdiv,settings,mesh,nullptr,false);
+  if (!rebound || rebound->positions.size()!=ccg.positions.size() ||
+      rebound->normals.size()!=expected_normals.size() ||
+      rebound->grid_to_face_map.size()!=ccg.grid_to_face_map.size() ||
+      rebound->faces.size()!=ccg.faces.size()) return false;
+  for (int f:ccg.faces.index_range())
+    if (rebound->faces[f].start()!=ccg.faces[f].start() ||
+        rebound->faces[f].size()!=ccg.faces[f].size()) return false;
+  for (int g:ccg.grid_to_face_map.index_range())
+    if (rebound->grid_to_face_map[g]!=ccg.grid_to_face_map[g]) return false;
+  for (int64_t j=0;j<ccg.positions.size();++j)
+    if (!finite_exact(rebound->positions[j],ccg.positions[j]) ||
+        !finite_exact(rebound->normals[j],expected_normals[j])) return false;
+  std::printf("[STABLE01_RC2_READER_RETARGET] result=MATCH directories=%d "
+              "samples=%llu raw_samples=%llu recipe_refused=1 page_refused=1 "
+              "stale_refused=1 source_retired=1 master_stores=0 authority=0\n",
+              directory_count,static_cast<unsigned long long>(rebound->positions.size()),
               static_cast<unsigned long long>(reads.size()));
   return true;
 }
