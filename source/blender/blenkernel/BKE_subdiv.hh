@@ -384,7 +384,7 @@ void release_topology(Subdiv &subdiv);
 
 /** Experimental CPU-only topology retention. Returned descriptor owns no
  * numeric evaluator or displacement. Caller owns it through subdiv::free. */
-Subdiv *retain_cpu_topology_s02(Subdiv &source);
+Subdiv *retain_cpu_topology_s02(Subdiv &source, const char **r_reason = nullptr);
 /** Validate current settings and converter topology before creating a new
  * independently evaluated CPU descriptor from a retained topology. */
 Subdiv *new_from_retained_cpu_topology_s02(const Subdiv &retained,

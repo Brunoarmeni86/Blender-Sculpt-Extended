@@ -744,6 +744,11 @@ def validate_live_publication(lines, case, evidence, receipt):
     if (len(cows)!=1 or not cows[0][1] or len(perfs)!=1 or not perfs[0][1] or
         not cycles[0][0]<cows[0][0]<perfs[0][0]<committed[0][0]):
         raise ValueError("Missing or invalid detached performance receipts")
+    detail=re.compile(r"^\[STABLE01_RC2_PERF_DETAIL\] prepared_flag=1 route=(RETAINED|FRESH|NONE) reason=([a-z_]+) stage=([a-z_]+) full_exact=([01]) seed_grids=(\d+) direct_pos_diff=(\d+) direct_norm_diff=(\d+) raw_hits=(\d+) raw_queries=(\d+) fresh_ms=(\d+\.\d+) prepare_ms=(\d+\.\d+) build_ms=(\d+\.\d+) regional_ms=(\d+\.\d+) authority=0$")
+    details=[(i,detail.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_PERF_DETAIL]")]
+    if len(details)!=1 or not details[0][1] or not cows[0][0]<details[0][0]<perfs[0][0]:
+        raise ValueError("Missing or invalid D03 detailed diagnostic")
+    detail_row=details[0][1]
     cow_row=cows[0][1]
     perf_row=perfs[0][1]
     area=((1<<(receipt["level"]-1))+1)**2
@@ -751,9 +756,11 @@ def validate_live_publication(lines, case, evidence, receipt):
         int(cow_row[3])+int(cow_row[4])!=int(cow_row[2]) or
         int(cow_row[3])>receipt["pages"] or int(cow_row[5])!=int(cow_row[3])*area*12):
         raise ValueError("Invalid detached COW accounting")
-    if (perf_row[1]!="EXACT" and any(perf_row[i]!="NOT_ADMITTED" for i in (3,4,5)) or
-        perf_row[3]=="EXACT" and (not 0<int(perf_row[6])<=int(perf_row[7])<=receipt["samples"] or int(perf_row[9])) or
-        perf_row[4]=="EXACT" and (perf_row[3]!="EXACT" or not 0<int(perf_row[8])<=receipt["samples"] or int(perf_row[10])) or
+    if ((perf_row[1]=="EXACT")!=(detail_row[1]=="RETAINED" and detail_row[2]=="asset_match" and detail_row[4]=="1") or
+        detail_row[4]=="1" and detail_row[1]=="NONE" or
+        detail_row[4]!="1" and any(perf_row[i]!="NOT_ADMITTED" for i in (3,4,5)) or
+        perf_row[3]=="EXACT" and (not 0<int(perf_row[6])<=int(perf_row[7])<=receipt["samples"] or int(perf_row[9]) or int(detail_row[6]) or not int(detail_row[5]) or int(detail_row[9])<int(perf_row[7])) or
+        perf_row[4]=="EXACT" and (perf_row[3]!="EXACT" or not 0<int(perf_row[8])<=receipt["samples"] or int(perf_row[10]) or int(detail_row[7])) or
         perf_row[5]=="MAPPED" and (perf_row[4]!="EXACT" or not int(perf_row[11]))):
         raise ValueError("Invalid detached regional accounting")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
@@ -773,6 +780,12 @@ def validate_live_publication(lines, case, evidence, receipt):
                 cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
                     changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
                     allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                perf_detail=dict(route=detail_row[1],reason=detail_row[2],stage=detail_row[3],
+                    full_exact=detail_row[4]=="1",seed_grids=int(detail_row[5]),
+                    direct_pos_diff=int(detail_row[6]),direct_norm_diff=int(detail_row[7]),
+                    raw_hits=int(detail_row[8]),raw_queries=int(detail_row[9]),
+                    fresh_ms=float(detail_row[10]),prepare_ms=float(detail_row[11]),
+                    build_ms=float(detail_row[12]),regional_ms=float(detail_row[13])),
                 perf_shadow=dict(d03=perf_row[1],s08=perf_row[2],region=perf_row[3],
                     normals=perf_row[4],pbvh=perf_row[5],targets=int(perf_row[6]),
                     raw=int(perf_row[7]),normal_targets=int(perf_row[8]),
@@ -802,6 +815,7 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
                      BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2="1",BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2="1",
                      BLENDER_MULTIRES_READER_CENSUS_RC2="1",BSE_RC2_ORIGINAL_REHEARSAL="1",
                      BLENDER_MULTIRES_MASTER_GENERATIONS_T1539="1",
+                     BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02="1",
                      BSE_RC2_LIVE_PUBLISH="1",BSE_RC2_CARRY_EXPORT=str(packet.resolve()),
                      BSE_RC2_CARRY_IMPORT=str(packet.resolve()))
             def launch(phase,source,environment):

@@ -255,23 +255,29 @@ static Subdiv *cpu_topology_only_descriptor_s02(const Subdiv &source)
 }
 #endif
 
-Subdiv *retain_cpu_topology_s02(Subdiv &source)
+Subdiv *retain_cpu_topology_s02(Subdiv &source, const char **r_reason)
 {
 #ifdef WITH_OPENSUBDIV
-  if (!source.topology_refiner || !source.evaluator ||
-      source.evaluator->type != OPENSUBDIV_EVALUATOR_CPU ||
-      !source.evaluator->prepared_assets) {
+  const auto refuse = [&](const char *reason) -> Subdiv * {
+    if (r_reason) *r_reason = reason;
     return nullptr;
+  };
+  if (!source.topology_refiner || !source.evaluator ||
+      source.evaluator->type != OPENSUBDIV_EVALUATOR_CPU) {
+    return refuse("source_evaluator");
+  }
+  if (!source.evaluator->prepared_assets) {
+    return refuse("prepared_assets_absent");
   }
   if (!source.topology_refiner->topology_refiner || !source.evaluator->patch_table) {
-    return nullptr;
+    return refuse("source_patch");
   }
   const auto &far = *source.topology_refiner->topology_refiner;
   /* Narrow experimental admission. Bounds on topology counts are not a
    * byte-accurate memory cap; prepared stencil payload is separately capped. */
   if (far.GetNumLevels() <= 1 || far.GetLevel(0).GetNumFaces() > 4096 ||
       far.GetNumVerticesTotal() > 65536 || far.GetNumFVarChannels() > 4) {
-    return nullptr;
+    return refuse("refiner_budget");
   }
   /* Bound patch complexity as well as stencil and refiner counts. This
    * limits retention, not transient factory allocations or total RSS. */
@@ -280,18 +286,18 @@ Subdiv *retain_cpu_topology_s02(Subdiv &source)
   for (int a = 0; a < patches.GetNumPatchArrays(); ++a) {
     const int count = patches.GetNumPatches(a);
     if (count < 0 || count > 65536 - patch_count) {
-      return nullptr;
+      return refuse("patch_budget");
     }
     patch_count += count;
     if (count > 0) {
       control_indices += int64_t(count) * patches.GetPatchVertices(a, 0).size();
       if (control_indices > 1048576) {
-        return nullptr;
+        return refuse("control_index_budget");
       }
     }
   }
   if (patches.GetNumLocalPoints() > 65536) {
-    return nullptr;
+    return refuse("local_point_budget");
   }
   if (!source.shared_cpu_topology_s02) {
     /* Allocate the control block before adopting the raw owning pointer.
@@ -303,13 +309,15 @@ Subdiv *retain_cpu_topology_s02(Subdiv &source)
   }
   if (source.shared_cpu_topology_s02->refiner.get() != source.topology_refiner ||
       source.shared_cpu_topology_s02->prepared != source.evaluator->prepared_assets) {
-    return nullptr;
+    return refuse("asset_identity");
   }
   Subdiv *retained = cpu_topology_only_descriptor_s02(source);
   retained->limit_samples_s08 = std::move(source.limit_samples_s08);
+  if (r_reason) *r_reason = "retained";
   return retained;
 #else
   UNUSED_VARS(source);
+  if (r_reason) *r_reason = "opensubdiv_disabled";
   return nullptr;
 #endif
 }

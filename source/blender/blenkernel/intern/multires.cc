@@ -9695,7 +9695,8 @@ static bool multires_perf06_normal_preview(
     const RawQuery &raw_query,
     const Lookup &lookup,
     Perf06PositionPreview &normal_preview,
-    const bool shared_raw)
+    const bool shared_raw,
+    const bool force_tile_check = false)
 {
   using namespace bke::multires_canonical_seam;
   const int side = ccg.grid_size, area = ccg.grid_area;
@@ -9783,7 +9784,8 @@ static bool multires_perf06_normal_preview(
    * RAW normal query. Same raw coordinates/quad provider, no seam replay
    * substitution and no extra live stores. Bound work independently. */
   const char *tile_env = BLI_getenv("BLENDER_MULTIRES_LAYER_F18_COMPARE");
-  if (complete && tile_env && std::strcmp(tile_env, "1") == 0 && side >= 5) {
+  if (complete && (force_tile_check || (tile_env && std::strcmp(tile_env, "1") == 0)) &&
+      side >= 5) {
     try {
       using bke::multires_reconstruction_audit::Metrics;
       using bke::xperf::normal_tile;
@@ -14245,6 +14247,7 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
                                       const SubdivCCG &ccg,
                                       const bke::pbvh::Tree &pbvh,
                                       const RC2OwnedCarryProposal &proposal,
+                                      const std::vector<int> &old_term_corners,
                                       const std::vector<float3> &old_pos,
                                       const std::vector<float3> &old_norm)
 {
@@ -14254,35 +14257,76 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
   const double start=BLI_time_now_seconds();
   const char *d03="REFUSED", *region="NOT_ADMITTED", *normal="NOT_ADMITTED";
   const char *node_preview="NOT_ADMITTED", *s08="NOT_ADMITTED";
+  const char *d03_reason="not_reached", *route="NONE", *stage="scope";
+  bool full_exact=false;
+  double fresh_ms=0, prepare_ms=0, build_ms=0, regional_ms=0;
   uint64_t targets=0, raw_slots=0, normal_targets=0, excluded_pos=0, excluded_norm=0;
-  uint64_t selected_nodes=0;
+  uint64_t selected_nodes=0, seed_grids=0, direct_pos_diff=0, direct_norm_diff=0;
+  uint64_t raw_hits=0, raw_queries=0;
   try {
     const auto run=[&]() {
       if (old_pos.size()!=size_t(ccg.positions.size()) ||
           old_norm.size()!=size_t(ccg.normals.size()) || ccg.positions.size()>131072)
         return;
+      stage="fresh_reference";
+      const double fresh_start=BLI_time_now_seconds();
       auto reference=multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+      fresh_ms=(BLI_time_now_seconds()-fresh_start)*1000.0;
       if (!reference || !reference->subdiv) return;
+      stage="fresh_parity";
       for (int64_t j=0;j<ccg.positions.size();++j)
         if (!finite_exact(reference->positions[j],ccg.positions[j]) ||
             !finite_exact(reference->normals[j],ccg.normals[j])) return;
       using Owner=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
-      Owner retained(retain_cpu_topology_s02(*reference->subdiv),bke::subdiv::free);
-      if (!retained) return;
+      stage="candidate_prepare";
+      const double prepare_start=BLI_time_now_seconds();
+      Owner retained(nullptr,bke::subdiv::free),candidate(nullptr,bke::subdiv::free);
       Settings settings;
       BKE_multires_subdiv_settings_init(&settings,&mmd);
-      Owner candidate(new_from_retained_cpu_topology_s02(*retained,settings,mesh),
-                      bke::subdiv::free);
-      if (!candidate) return;
-      displacement_attach_from_multires(candidate.get(),&mesh,&mmd,float4x4::identity());
-      if (!candidate->displacement_evaluator ||
-          !displacement_bind_staged_corrections(*candidate,mesh,mmd) ||
-          !eval_begin_from_mesh(candidate.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU) ||
-          !uses_retained_cpu_assets_perf06(*candidate,*retained)) return;
+      const auto initialize=[&](Owner &owner,const char **reason) {
+        if (!owner) {*reason="descriptor";return false;}
+        displacement_attach_from_multires(owner.get(),&mesh,&mmd,float4x4::identity());
+        if (!owner->displacement_evaluator) {*reason="displacement";return false;}
+        if (!displacement_bind_staged_corrections(*owner,mesh,mmd)) {
+          *reason="correction_binding";return false;
+        }
+        if (!eval_begin_from_mesh(owner.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU)) {
+          *reason="numeric_evaluator";return false;
+        }
+        return true;
+      };
+      try {
+        retained.reset(retain_cpu_topology_s02(*reference->subdiv,&d03_reason));
+        if (retained) {
+          candidate.reset(new_from_retained_cpu_topology_s02(*retained,settings,mesh));
+          if (initialize(candidate,&d03_reason)) {
+            if (uses_retained_cpu_assets_perf06(*candidate,*retained)) {
+              route="RETAINED";d03_reason="asset_match";
+            }
+            else d03_reason="asset_identity";
+          }
+        }
+      }
+      catch (...) { d03_reason="retention_exception"; }
+      if (std::strcmp(route,"RETAINED")!=0) {
+        /* Do not hide a D03 refusal or block the regional solver on it.
+         * Prepare a distinct fresh candidate using the same scalar binder. */
+        candidate.reset();
+        retained.reset();
+        candidate.reset(new_from_mesh(&settings,&mesh));
+        const char *fresh_reason="not_reached";
+        if (!initialize(candidate,&fresh_reason)) {
+          stage="fresh_candidate";return;
+        }
+        route="FRESH";
+      }
+      prepare_ms=(BLI_time_now_seconds()-prepare_start)*1000.0;
       /* S08 batch caching is intentionally excluded for corrected scalar
        * bindings. Report the actual exclusion; never force cache admission. */
       s08=(candidate->rc2_force_scalar || !candidate->rc2_bound_residuals.is_empty()) ?
           "SCALAR_GUARD" : "NOT_ADMITTED";
+      stage="regional_seed";
+      const double regional_start=BLI_time_now_seconds();
       const auto faces=mesh.faces();
       const Span<int> offsets=face_ptex_offset_get(candidate.get());
       const Slot extent=uint64_t(ccg.positions.size());
@@ -14293,8 +14337,29 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
         if (!faces.index_range().contains(f) || !faces[f].contains(page.grid)) return;
         for (int grid:faces[f]) face_grids.insert(grid);
       }
+      /* Cover both removed and introduced correction terms, including
+       * correction-only changes that do not replace a High page. */
+      const auto *active=multires_layers::active(mmd);
+      if (!active || active->sculpt_uid!=proposal.uid ||
+          !multires_layers::axis_stage_valid(*active) ||
+          !multires_layers::residual_stage_valid(*active) ||
+          !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=ccg.grids_num)
+        return;
+      std::unordered_set<int> terms(old_term_corners.begin(),old_term_corners.end());
+      for (int j=0;j<active->axis_stage_num;++j) terms.insert(active->axis_stage[j].corner_id);
+      for (int j=0;j<active->residual_stage_num;++j) terms.insert(active->residual_stage[j].corner_id);
+      if (terms.size()>128) return;
+      for (int g=0;g<ccg.grids_num;++g) {
+        if (!terms.erase(mmd.sculpt_corner_ids[g])) continue;
+        const int f=ccg.grid_to_face_map[g];
+        if (!faces.index_range().contains(f) || !faces[f].contains(g)) return;
+        for (int grid:faces[f]) face_grids.insert(grid);
+      }
+      if (!terms.empty() || face_grids.empty() ||
+          uint64_t(face_grids.size())*uint64_t(ccg.grid_area)>65536) return;
       std::vector<int> seeds(face_grids.begin(),face_grids.end());
       std::sort(seeds.begin(),seeds.end());
+      seed_grids=seeds.size();
       std::unordered_set<Slot> slots;
       for (int grid:seeds)
         for (int j=0;j<ccg.grid_area;++j) slots.insert(Slot(grid)*ccg.grid_area+j);
@@ -14311,11 +14376,12 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
       Perf06PositionPreview positions,normals,raw;
       const auto query=[&](Slot id,Position &p) {
         const auto found=raw.find(id);
-        if (found!=raw.end()) {p=found->second;return true;}
+        if (found!=raw.end()) {p=found->second;++raw_hits;return true;}
         int ptex;
         float u,v;
         if (!multires_perf06_raw_coordinates(ccg,faces,offsets,id,ptex,u,v)) return false;
         const float3 q=eval_final_point(candidate.get(),ptex,u,v);
+        ++raw_queries;
         if (!finite_exact(q,q)) return false;
         p={q.x,q.y,q.z};
         if (raw.size()<131072) raw.emplace(id,p);
@@ -14344,14 +14410,15 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
           }
           else {
             const auto &p=it->second;
-            exact &= finite_exact(float3(p[0],p[1],p[2]),reference->positions[j]);
+            const bool same=finite_exact(float3(p[0],p[1],p[2]),reference->positions[j]);
+            direct_pos_diff+=!same;exact &= same;
           }
         }
         return exact;
       };
       region=regional()?"EXACT":"FALLBACK";
       if (std::strcmp(region,"EXACT")==0) {
-        bool exact=multires_perf06_normal_preview(ccg,seeds,query,lookup,normals,true);
+        bool exact=multires_perf06_normal_preview(ccg,seeds,query,lookup,normals,true,true);
         normal_targets=normals.size();
         if (exact) for (int64_t j=0;j<ccg.normals.size();++j) {
           const auto it=normals.find(uint64_t(j));
@@ -14361,20 +14428,28 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
           }
           else {
             const auto &p=it->second;
-            exact &= finite_exact(float3(p[0],p[1],p[2]),reference->normals[j]);
+            const bool same=finite_exact(float3(p[0],p[1],p[2]),reference->normals[j]);
+            direct_norm_diff+=!same;exact &= same;
           }
         }
         normal=exact?"EXACT":"FALLBACK";
       }
-      /* Full retained candidate parity is independent of the local replay. */
+      regional_ms=(BLI_time_now_seconds()-regional_start)*1000.0;
+      /* Full candidate parity is independent of the local replay.
+       * Keep its time separate from preparation and regional work. */
+      stage="candidate_full";
+      const double build_start=BLI_time_now_seconds();
       const SubdivToCCGSettings ccg_settings{2*ccg.grid_size-1,true,false};
       auto rebuilt=BKE_subdiv_to_ccg(*candidate.release(),ccg_settings,mesh,nullptr,false);
+      build_ms=(BLI_time_now_seconds()-build_start)*1000.0;
       if (!rebuilt || rebuilt->positions.size()!=reference->positions.size() ||
           rebuilt->normals.size()!=reference->normals.size()) return;
       for (int64_t j=0;j<reference->positions.size();++j)
         if (!finite_exact(rebuilt->positions[j],reference->positions[j]) ||
             !finite_exact(rebuilt->normals[j],reference->normals[j])) return;
-      d03="EXACT";
+      full_exact=true;
+      if (std::strcmp(route,"RETAINED")==0) d03="EXACT";
+      stage="pbvh_preview";
       if (std::strcmp(region,"EXACT")==0 && std::strcmp(normal,"EXACT")==0) {
         std::unordered_set<int> grids,seen;
         for (const auto *preview:{&positions,&normals})
@@ -14390,14 +14465,37 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
           selected_nodes+=selected;
         }
         node_preview=exact && seen.size()==grids.size()?"MAPPED":"FALLBACK";
+        if (std::strcmp(node_preview,"MAPPED")==0) {
+          /* Existing PERF06 bounds and queue-union restitch simulation.
+           * Only the detached reference is modified; no native queue consumed. */
+          Perf06CanonicalBefore scratch;
+          scratch.positions.reinitialize(reference->positions.size());
+          scratch.normals.reinitialize(reference->normals.size());
+          if (!multires_perf06_preview_nodes(pbvh,ccg,positions,normals,*reference,scratch))
+            node_preview="FALLBACK";
+        }
       }
+      stage="complete";
     };
     run();
   }
-  catch (...) { d03="REFUSED"; }
-  if (std::strcmp(d03,"EXACT")!=0) {
-    region="NOT_ADMITTED";normal="NOT_ADMITTED";node_preview="NOT_ADMITTED";
+  catch (...) { stage="exception"; }
+  if (!full_exact) {
+    d03="REFUSED";region="NOT_ADMITTED";normal="NOT_ADMITTED";node_preview="NOT_ADMITTED";
   }
+  const char *prepared=std::getenv("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02");
+  std::printf("[STABLE01_RC2_PERF_DETAIL] prepared_flag=%d route=%s reason=%s stage=%s "
+              "full_exact=%d seed_grids=%llu direct_pos_diff=%llu direct_norm_diff=%llu "
+              "raw_hits=%llu raw_queries=%llu fresh_ms=%.6f prepare_ms=%.6f "
+              "build_ms=%.6f regional_ms=%.6f authority=0\n",
+              int(prepared && std::strcmp(prepared,"1")==0),route,d03_reason,stage,int(full_exact),
+              static_cast<unsigned long long>(seed_grids),
+              static_cast<unsigned long long>(direct_pos_diff),
+              static_cast<unsigned long long>(direct_norm_diff),
+              static_cast<unsigned long long>(raw_hits),
+              static_cast<unsigned long long>(raw_queries),
+              fresh_ms,prepare_ms,build_ms,regional_ms);
+  std::fflush(stdout);
   std::printf("[STABLE01_RC2_PERF_SHADOW] d03=%s s08=%s region=%s normals=%s pbvh=%s "
               "targets=%llu raw=%llu normal_targets=%llu excluded_pos=%llu excluded_norm=%llu "
               "nodes=%llu elapsed_ms=%.6f authority=0\n",
@@ -15349,6 +15447,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           all_clear(cs.face_set_grids) && all_clear(cs.color_grids);
     };
     std::vector<float3> target, expected_normals, baseline_positions, baseline_normals;
+    std::vector<int> perf_old_term_corners;
     std::vector<unsigned char> companion, forward_bytes, reverse_bytes;
     bke::subdiv::MultiresReaderObservation old_reader;
     if (publish) {
@@ -15359,6 +15458,12 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,companion,false,nullptr,nullptr,true))
         return fail("publication_preflight");
       if (!empty_footprint(*ss,ccg)) return fail("pending_footprint_not_empty");
+      if (!bke::multires_layers::axis_stage_valid(*active) ||
+          !bke::multires_layers::residual_stage_valid(*active)) return fail("old_term_extent");
+      for (int j=0;j<active->axis_stage_num;++j)
+        perf_old_term_corners.push_back(active->axis_stage[j].corner_id);
+      for (int j=0;j<active->residual_stage_num;++j)
+        perf_old_term_corners.push_back(active->residual_stage[j].corner_id);
       target.assign(ccg.positions.begin(),ccg.positions.end());
       /* The original pending view contains edited positions, not the
        * clean old master surface. Capture a separate reference and the
@@ -15742,7 +15847,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           final_pbvh->type()!=bke::pbvh::Type::Grids)
         fatal("perf_shadow_owner");
       multires_rc2_perf_shadow(*mesh,*final_mmd,*final_ss->subdiv_ccg,*final_pbvh,
-                              *proposal,baseline_positions,baseline_normals);
+                              *proposal,perf_old_term_corners,baseline_positions,baseline_normals);
       if (!multires_rc2_carry_geometry_witness(*mesh,*final_mmd,*final_ss->subdiv_ccg,
                                               forward_bytes,true))
         fatal("perf_shadow_master");

@@ -28,10 +28,15 @@ class LivePublicationGate(unittest.TestCase):
               "[STABLE01_RC2_LIVE_REVERSAL] result=REINSTALLED pages=1 samples=93636 old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 journal_clean=1 authority=0",
               "[STABLE01_RC2_LIVE_REVERSAL_METRICS] cycle_ms=40.000000 scope=DIAGNOSTIC authority=0",
               "[STABLE01_RC2_COW_SHADOW] result=MATCH grids=1156 changed=1 shared=1155 copied_bytes=972 allocated_nodes=12 shadow_ms=10.000000 authority=0",
+              "[STABLE01_RC2_PERF_DETAIL] prepared_flag=1 route=RETAINED reason=asset_match stage=complete full_exact=1 seed_grids=4 direct_pos_diff=0 direct_norm_diff=0 raw_hits=50 raw_queries=500 fresh_ms=10.000000 prepare_ms=2.000000 build_ms=8.000000 regional_ms=4.000000 authority=0",
               "[STABLE01_RC2_PERF_SHADOW] d03=EXACT s08=SCALAR_GUARD region=EXACT normals=EXACT pbvh=MAPPED targets=324 raw=400 normal_targets=500 excluded_pos=0 excluded_norm=0 nodes=2 elapsed_ms=20.000000 authority=0",
               "[STABLE01_RC2_LIVE_METRICS] prepared_ms=12.000000 rebuild_ms=20.000000 changed_high_bytes=972 layer_write_observed=1 scope=DIAGNOSTIC authority=0",
               "[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=1 samples=93636 packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0"]
         self.assertEqual(validate_live_publication(rows,0,evidence,receipt)["result"],"COMMITTED")
+        fallback=rows.copy()
+        fallback[11]=fallback[11].replace("route=RETAINED reason=asset_match","route=FRESH reason=prepared_assets_absent")
+        fallback[12]=fallback[12].replace("d03=EXACT","d03=REFUSED")
+        self.assertEqual(validate_live_publication(fallback,0,evidence,receipt)["perf_detail"]["route"],"FRESH")
         for bad in (rows[:-1],rows[:3]+rows[4:],rows+[rows[-1]],
                     rows[:4]+rows[5:],rows+[rows[4]],
                     rows[:4]+[rows[4].replace("stale_refused=1","stale_refused=0")]+rows[5:],
@@ -45,7 +50,12 @@ class LivePublicationGate(unittest.TestCase):
                     rows[:9]+rows[10:],rows+[rows[5]],rows+[rows[6]],
                     rows[:10]+rows[11:],rows[:11]+rows[12:],rows+[rows[10]],rows+[rows[11]],
                     rows[:10]+[rows[10].replace("copied_bytes=972","copied_bytes=0")]+rows[11:],
-                    rows[:11]+[rows[11].replace("excluded_pos=0","excluded_pos=1")]+rows[12:],
+                    rows[:12]+rows[13:],rows+[rows[12]],
+                    rows[:11]+[rows[11].replace("prepared_flag=1","prepared_flag=0")]+rows[12:],
+                    rows[:11]+[rows[11].replace("full_exact=1","full_exact=0")]+rows[12:],
+                    rows[:11]+[rows[11].replace("direct_pos_diff=0","direct_pos_diff=1")]+rows[12:],
+                    rows[:11]+[rows[11].replace("route=RETAINED","route=FRESH")]+rows[12:],
+                    rows[:12]+[rows[12].replace("excluded_pos=0","excluded_pos=1")]+rows[13:],
                     rows[:-1]+[rows[-1].replace("old_retired=1","old_retired=0")],
                     rows[:-1]+[rows[-1].replace("journal_cleared=1","journal_cleared=0")],
                     rows[:-2]+rows[-1:],
