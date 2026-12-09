@@ -727,6 +727,12 @@ def validate_live_publication(lines, case, evidence, receipt):
         not escrows[0][0]<reversals[0][0]<reversals[1][0]<committed[0][0] or
         not any(s==view for s in lines[reversals[0][0]:reversals[1][0]])):
         raise ValueError("Missing or invalid native clean reverse/reinstall")
+    replay=f"[STABLE01_RC2_LIVE_PENDING_REPLAY] result=MATCH samples={receipt['samples']} changed={evidence['changed']} master_diff=0 pending=1 journal_empty=1 scope=SYNTHETIC_NO_BRUSH authority=0"
+    replays=[(i,s) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_PENDING_REPLAY]")]
+    if (len(replays)!=1 or replays[0][1]!=replay or
+        not reversals[0][0]<replays[0][0]<reversals[1][0] or
+        not any(s==view for s in lines[replays[0][0]:reversals[1][0]])):
+        raise ValueError("Missing or invalid synthetic pending replay")
     cycle=re.compile(r"^\[STABLE01_RC2_LIVE_REVERSAL_METRICS\] cycle_ms=(\d+\.\d+) scope=DIAGNOSTIC authority=0$")
     cycles=[(i,cycle.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_REVERSAL_METRICS]")]
     if len(cycles)!=1 or not cycles[0][1] or not reversals[1][0]<cycles[0][0]<committed[0][0]:
@@ -743,7 +749,8 @@ def validate_live_publication(lines, case, evidence, receipt):
                 prepared_ms=float(metrics[0][1][1]),rebuild_ms=float(metrics[0][1][2]),
                 changed_high_bytes=expected_bytes,layer_write_observed=True,
                 escrow_rebind="REBOUND_NO_STORE",clean_reverse="RESTORED",
-                clean_reinstall="REINSTALLED",cycle_ms=float(cycles[0][1][1]))
+                clean_reinstall="REINSTALLED",pending_replay="SYNTHETIC_NO_BRUSH",
+                cycle_ms=float(cycles[0][1][1]))
 
 
 def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):

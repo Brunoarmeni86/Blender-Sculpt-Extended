@@ -6,6 +6,11 @@ on:
     paths:
       - 'source/blender/blenkernel/BKE_multires_layer_residual_stable01.hh'
       - 'source/blender/blenkernel/BKE_multires_sparse_owned_exchange.hh'
+      - 'source/blender/blenkernel/BKE_multires_immutable_page_store.hh'
+      - 'source/blender/blenkernel/BKE_multires_categorical_recovery_image.hh'
+      - 'source/blender/blenkernel/BKE_multires_multichannel_recovery_stage.hh'
+      - 'doc/sculpt_extended/tests/t1539_immutable_page_store_test.cc'
+      - 'doc/sculpt_extended/tests/audit04_writer_census.py'
       - 'source/blender/blenkernel/intern/multires.cc'
       - 'source/blender/blenkernel/intern/multires_sculpt_layers.cc'
       - 'source/blender/blenkernel/BKE_multires_sculpt_layers.hh'
@@ -42,6 +47,10 @@ jobs:
             g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel "doc/sculpt_extended/tests/${test}.cc" -o "/tmp/${test}"
             "/tmp/${test}"
           done
+      - name: Existing immutable page store and detached RC2-shaped COW
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_immutable_page_store_test.cc -o /tmp/t1539_immutable_page_store_test
+          /tmp/t1539_immutable_page_store_test
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -52,6 +61,7 @@ jobs:
           python doc/sculpt_extended/tests/rc2_bound_qualification_test.py -v
           python doc/sculpt_extended/tests/rc2_axis_io_test.py -v
           python doc/sculpt_extended/tests/rc2_q09_pilot_test.py -v
+          python doc/sculpt_extended/tests/audit04_writer_census.py --self-test
       - name: PowerShell launcher syntax
         shell: pwsh
         run: |

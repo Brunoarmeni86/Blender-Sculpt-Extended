@@ -30,6 +30,9 @@ RULES={
     "customdata_lifetime_boundary": r"\b(?:CustomData_external_(?:read|reload|write|remove)|BKE_object_(?:try_)?free_derived_caches|BKE_sculptsession_free_pbvh)\s*\(",
     "undo_memfile_boundary": r"\b(?:BLO_read_from_memfile|BLO_write_file_mem|BKE_undosys_step_push_with_type|BKE_undosys_step_(?:undo|redo))\s*\(",
     "native_master_write_attempt": r"\bmultires_master_writes\.before_\w+_write\s*\(",
+    "correction_payload_candidate": r"\b(?:axis_stage(?:_num)?|residual_stage(?:_num)?|axis_stage_valid|residual_stage_valid|axis_stage_clear|residual_stage_clear|SparseOwnedExchange|exchange_unchecked)\b",
+    "native_page_slot_candidate": r"\b(?:disps|axis_stage|residual_stage|sculpt_corner_ids|base_deltas)\s*(?:\[[^\]\n]+\])?\s*(?:=(?!=)|\+=|-=)|\bMEM_(?:delete|dupallocN|freeN)\s*\([^;\n]*(?:disps|axis_stage|residual_stage|sculpt_corner_ids|base_deltas)",
+    "immutable_lease_candidate": r"\b(?:ImmutablePageStore|SparseWriteCoordinator|BorrowedLifetime|displacement_reader_generation_rc2|displacement_observe_multires_readers_rc2)\b",
     "ccg_reference":r"\b(?:SubdivCCG|subdiv_ccg|sculpt_sparse_prewrite|sculpt_dirty_position_grids)\b",
     "shape_key_scalar_write":r"\b(?:curval|slidermin|slidermax|shapenr)\s*(?:\+=|-=|\*=|/=|=(?!=))",
     "shape_key_composition_writer":r"\b(?:BKE_keyblock_copy_settings|rna_ShapeKey_\w+_set|rna_shape_key_control_transaction|multires_try_set_shape_key_value|BKE_animsys_write_to_original_rna_path|BKE_object_shapekey_(?:insert|remove)\w*)\s*\(",
@@ -43,6 +46,7 @@ ALWAYS_INCLUDE={
     "storage_replacement_boundary", "retained_faceset_storage",
     "retained_polypaint_storage", "persistent_channel_attribute",
     "customdata_lifetime_boundary", "undo_memfile_boundary", "native_master_write_attempt",
+    "correction_payload_candidate", "native_page_slot_candidate", "immutable_lease_candidate",
     "shape_key_scalar_write", "shape_key_composition_writer", "view_lifetime_writer",
     "evaluator_buffer_writer", "pbvh_partition_writer",
 }
@@ -146,6 +150,20 @@ class Tests(unittest.TestCase):
                 self.assertEqual(len(rows), 1)
                 self.assertIn(category, rows[0]["categories"])
                 self.assertEqual(rows[0]["review"], "UNREVIEWED")
+
+    def test_d4d8_ownership_candidates(self):
+        for source, category in (
+            ("layer.axis_stage = nullptr;", "correction_payload_candidate"),
+            ("MEM_delete(layer.disps);", "native_page_slot_candidate"),
+            ("owner.residual_stage = replacement;", "native_page_slot_candidate"),
+            ("SparseOwnedExchange<Grid,Release> exchange;", "correction_payload_candidate"),
+            ("ImmutablePageStore store(scope);", "immutable_lease_candidate"),
+        ):
+            with self.subTest(category=category):
+                rows=candidates("source/blender/elsewhere.cc",source)
+                self.assertEqual(len(rows),1)
+                self.assertIn(category,rows[0]["categories"])
+                self.assertEqual(rows[0]["review"],"UNREVIEWED")
 
     def test_persistent_and_unrelated(self):
         self.assertTrue(candidates("source/blender/editors/other.cc","MDisps *data = ptr;"))

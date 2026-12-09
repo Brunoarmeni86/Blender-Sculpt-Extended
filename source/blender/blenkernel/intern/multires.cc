@@ -15041,6 +15041,24 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
       return fail("owned_verify");
     std::printf("[STABLE01_RC2_REHEARSAL_STAGE] stage=OWNED_VERIFIED authority=0\n");
     std::fflush(stdout);
+    /* The Q09 producer intentionally writes raw pending positions without
+     * a brush journal. Reject a nonempty footprint here; do not pretend
+     * to restore an arbitrary journal or a previously armed coverage proof. */
+    const auto empty_footprint=[](const SculptSession &session,const SubdivCCG &grid) {
+      const auto all_clear=[](const auto &flags) {
+        for (int64_t j=0;j<flags.size();++j) if (flags[j]) return false;
+        return true;
+      };
+      const auto &cs=session.change_set;
+      return grid.sculpt_dirty_position_grids.is_empty() &&
+          !grid.sculpt_seam_footprint_invalid &&
+          all_clear(grid.sculpt_dirty_position_grid_flags) &&
+          all_clear(grid.sculpt_dirty_position_sample_flags) &&
+          cs.position_grids.is_empty() && !cs.positions_full && !cs.masks_full &&
+          !cs.visibility_full && !cs.face_sets_full && !cs.topology_changed &&
+          all_clear(cs.mask_grids) && all_clear(cs.visibility_grids) &&
+          all_clear(cs.face_set_grids) && all_clear(cs.color_grids);
+    };
     std::vector<float3> target, expected_normals, baseline_positions, baseline_normals;
     std::vector<unsigned char> companion, forward_bytes, reverse_bytes;
     bke::subdiv::MultiresReaderObservation old_reader;
@@ -15051,6 +15069,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           !old_reader.registered || !old_reader.complete || !old_reader.generation ||
           !multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,companion,false,nullptr,nullptr,true))
         return fail("publication_preflight");
+      if (!empty_footprint(*ss,ccg)) return fail("pending_footprint_not_empty");
       target.assign(ccg.positions.begin(),ccg.positions.end());
       /* The original pending view contains edited positions, not the
        * clean old master surface. Capture a separate reference and the
@@ -15066,6 +15085,10 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           return fail("reverse_reference");
         baseline_positions.assign(baseline->positions.begin(),baseline->positions.end());
         baseline_normals.assign(baseline->normals.begin(),baseline->normals.end());
+        if (ccg.normals.size()!=baseline->normals.size()) return fail("pending_normal_extent");
+        for (int64_t j=0;j<ccg.normals.size();++j)
+          if (!bke::multires_reconstruction_audit::finite_exact(ccg.normals[j],baseline_normals[j]))
+            return fail("pending_normal_reference");
       }
       /* The committed proposal must be identical to the already emitted
        * candidate, not a separately accepted numerical solution. */
@@ -15212,9 +15235,9 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                   static_cast<unsigned long long>(retained.pages.size()));
       /* D4D8A1/A2/A4-clean: deliberately reverse a fully qualified
        * publication and rebuild the clean prior master, then install
-       * exactly the same allocations again. The fixture has no active
-       * stroke. This does not restore an uncommitted pending journal or
-       * provide recovery for arbitrary failures; abort on any mismatch. */
+       * exactly the same allocations again. Between them restore only
+       * the synthetic input with an originally empty footprint. No real
+       * brush journal or arbitrary failure recovery; abort on mismatch. */
       const double first_rebuild_ms=(BLI_time_now_seconds()-rebuild_start)*1000.0;
       const double cycle_start=BLI_time_now_seconds();
       uint64_t generation=next_reader.generation;
@@ -15245,9 +15268,8 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
             current_layer->grids_num!=proposal->grids || current_layer->level!=proposal->level ||
             current_mmd->totlvl!=proposal->level || current_layer->axis_stage_num!=expected_axis ||
             current_layer->residual_stage_num!=expected_low ||
-            current.dirty.coords || current.dirty.masks || current.dirty.hidden ||
-            !current.sculpt_dirty_position_grids.is_empty() ||
-            !current_ss->change_set.position_grids.is_empty() || current_ss->change_set.positions_full ||
+            current.dirty.coords!=redo || (redo && !current_ss->needs_flush_to_id) ||
+            current.dirty.masks || current.dirty.hidden || !empty_footprint(*current_ss,current) ||
             !current.subdiv ||
             !bke::subdiv::displacement_observe_multires_readers_rc2(
                 *current.subdiv,*mesh,*current_mmd,*current_layer,before,true) ||
@@ -15255,7 +15277,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
             before.bindings!=1 || !before.matching.empty() || before.same_mesh ||
             before.same_modifier || before.self_matches ||
             !multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
-                redo?reverse_bytes:forward_bytes,true,nullptr,nullptr,false,redo))
+                redo?bytes:forward_bytes,true))
           fatal("reverse_admission");
         const auto page_slot=[&](uint64_t key) -> RC2OriginalExchange::Grid ** {
           for (const auto &page:proposal->pages)
@@ -15299,6 +15321,15 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         retained.pages.release_binding();
         retained.axis.release_binding();
         retained.low.release_binding();
+        if (redo) {
+          if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,forward_bytes,true))
+            fatal("pending_reinstall_witness");
+          current.dirty.coords=false;
+          multires_sculpt_changes_clear(*current_ss,*current_pbvh);
+          if (!empty_footprint(*current_ss,current) || current.dirty.coords ||
+              current.dirty.masks || current.dirty.hidden)
+            fatal("pending_reinstall_clear");
+        }
         if (!multires_force_sculpt_rebuild(&object) ||
             !object.runtime->sculpt_session || object.runtime->sculpt_session->pbvh ||
             !bke::subdiv::displacement_reader_generation_rc2(
@@ -15357,6 +15388,27 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                     static_cast<unsigned long long>(retained.pages.size()),
                     static_cast<unsigned long long>(wanted_positions.size()));
         std::fflush(stdout);
+        if (!redo) {
+          if (!empty_footprint(*rebuilt_ss,rebuilt)) fatal("pending_replay_footprint");
+          uint64_t changed_again=0;
+          for (int64_t j=0;j<rebuilt.positions.size();++j) {
+            if (!finite_exact(rebuilt.positions[j],target[j])) {
+              rebuilt.positions[j]=target[j];
+              ++changed_again;
+            }
+          }
+          rebuilt.dirty.coords=true;
+          rebuilt_ss->needs_flush_to_id=true;
+          if (!changed_again || changed_again!=changed ||
+              !empty_footprint(*rebuilt_ss,rebuilt) ||
+              !multires_rc2_carry_geometry_witness(*mesh,*rebuilt_mmd,rebuilt,bytes,true))
+            fatal("pending_replay_exactness");
+          std::printf("[STABLE01_RC2_LIVE_PENDING_REPLAY] result=MATCH samples=%llu changed=%llu "
+                      "master_diff=0 pending=1 journal_empty=1 scope=SYNTHETIC_NO_BRUSH authority=0\n",
+                      static_cast<unsigned long long>(target.size()),
+                      static_cast<unsigned long long>(changed_again));
+          std::fflush(stdout);
+        }
       }
       std::printf("[STABLE01_RC2_LIVE_REVERSAL_METRICS] cycle_ms=%.6f scope=DIAGNOSTIC authority=0\n",
                   (BLI_time_now_seconds()-cycle_start)*1000.0);

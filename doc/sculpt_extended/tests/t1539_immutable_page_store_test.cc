@@ -99,5 +99,40 @@ int main() {
     check(shared.restore(updated,snapshot)==PagePublishResult::Published);
     check(shared.snapshot().page(vis_key)==snapshot.page(vis_key));
   }
+  {
+    /* RC2-shaped detached shadow. A full grid lattice is present, old
+     * readers retain their immutable roots while 1/2/4 pages change.
+     * This is a byte-store test, NOT native MDisps ownership. */
+    ImmutablePageStore rc2({1,2,3,4});
+    auto initial_page=PageImage{PageEncoding::Dense,81,4,0,std::vector<unsigned char>(972,1)};
+    auto independent_page=initial_page;
+    std::vector<ImmutablePageEdit> seed;
+    for (uint64_t g=0;g<1156;++g) seed.push_back({key(g+1),&initial_page,&independent_page});
+    check(rc2.publish(rc2.snapshot(),seed).status==PagePublishResult::Published);
+    const auto old=rc2.snapshot();
+    auto old_first=old.page(key(1)), old_last=old.page(key(1156));
+    for (const uint64_t count : {1ULL,2ULL,4ULL}) {
+      auto expected=rc2.snapshot();
+      auto candidate=initial_page;
+      candidate.bytes[0]=static_cast<unsigned char>(count+1);
+      const auto oracle=candidate;
+      std::vector<ImmutablePageEdit> updates;
+      for (uint64_t g=1;g<=count;++g) updates.push_back({key(g),&candidate,&oracle});
+      const auto result=rc2.publish(expected,updates);
+      check(result.status==PagePublishResult::Published && result.copied_bytes==count*972);
+      auto next=rc2.snapshot();
+      check(next.page(key(1156))==old_last && next.page(key(1))!=old_first);
+      check(next.page(key(1))->bytes[0]==count+1 && old_first->bytes[0]==1);
+      candidate.bytes[0]=255;
+      check(next.page(key(1))->bytes[0]==count+1);
+      check(rc2.restore(next,old)==PagePublishResult::Published);
+      const auto reversed=rc2.snapshot();
+      check(reversed.page(key(1))==old_first && reversed.page(key(1156))==old_last);
+      check(rc2.restore(reversed,next)==PagePublishResult::Published);
+      check(rc2.snapshot().page(key(1))==next.page(key(1)));
+      check(rc2.restore(rc2.snapshot(),old)==PagePublishResult::Published);
+    }
+    std::puts("D4D8_DETACHED_COW_GRID_LATTICE_PASS authority=0");
+  }
   std::puts("AUDIT14_IMMUTABLE_PAGE_STORE_PASS");
 }
