@@ -12803,7 +12803,7 @@ static bool multires_rc2_other_layers_match(
 
 /* D4B1: sparse owned handoff, deliberately private. Master directory and
  * page addresses are witnesses only; never dereferenced after a lifetime
- * boundary. Term vectors own copies of the final small DNA records. */
+ * boundary. Detached DNA owner uses Blender allocations for final terms. */
 struct RC2OwnedCarryProposal {
   using Grid = float[3];
   struct Page {
@@ -12814,13 +12814,13 @@ struct RC2OwnedCarryProposal {
   float strength = 0.0f;
   const MDisps *original_directory = nullptr;
   std::vector<Page> pages;
-  std::vector<MultiresLayerAxisStage> axis;
-  std::vector<MultiresLayerResidualStage> low;
+  MultiresSculptLayer *terms = nullptr;
   RC2OwnedCarryProposal() = default;
   RC2OwnedCarryProposal(const RC2OwnedCarryProposal &) = delete;
   RC2OwnedCarryProposal &operator=(const RC2OwnedCarryProposal &) = delete;
   ~RC2OwnedCarryProposal()
   {
+    if (terms) bke::multires_layers::destroy_detached(*terms);
     for (auto &page : pages) MEM_SAFE_DELETE(page.replacement);
   }
 };
@@ -13013,12 +13013,19 @@ static const char *multires_rc2_second_stroke_trial_impl(
     next->strength = layer->strength;
     next->original_directory = layer->disps;
     next->pages.reserve(size_t(r_pages));
-    if (active_shadow->axis_stage_num)
-      next->axis.assign(active_shadow->axis_stage,
-                        active_shadow->axis_stage + active_shadow->axis_stage_num);
-    if (active_shadow->residual_stage_num)
-      next->low.assign(active_shadow->residual_stage,
-                       active_shadow->residual_stage + active_shadow->residual_stage_num);
+    next->terms = MEM_new<MultiresSculptLayer>("RC2 owned carry terms");
+    if (!next->terms) return false;
+    next->terms->sculpt_uid = next->uid;
+    next->terms->level = level;
+    if ((active_shadow->axis_stage_num &&
+         !bke::multires_layers::axis_stage_set_detached(
+             *next->terms, Span<MultiresLayerAxisStage>(active_shadow->axis_stage,
+                                                       active_shadow->axis_stage_num))) ||
+        (active_shadow->residual_stage_num &&
+         !bke::multires_layers::residual_stage_set_detached(
+             *next->terms, Span<MultiresLayerResidualStage>(active_shadow->residual_stage,
+                                                          active_shadow->residual_stage_num))))
+      return false;
     for (int g = 0; g < pages.size(); ++g) {
       if (pages[g]) {
         if (directory[g].disps != pages[g] || pages[g] == layer->disps[g].disps ||
@@ -13426,9 +13433,12 @@ static bool multires_rc2_owned_carry_verify(
       mmd.totlvl != proposal.level || !mmd.sculpt_corner_ids ||
       mmd.sculpt_corner_ids_num != proposal.grids ||
       std::memcmp(&layer->strength, &proposal.strength, sizeof(float)) != 0 ||
-      proposal.pages.empty() || proposal.area <= 0 ||
-      proposal.axis.size() > size_t(std::numeric_limits<int>::max()) ||
-      proposal.low.size() > size_t(std::numeric_limits<int>::max()))
+      proposal.pages.empty() || proposal.area <= 0 || !proposal.terms ||
+      proposal.terms->sculpt_uid != proposal.uid || proposal.terms->level != proposal.level ||
+      proposal.terms->axis_stage_num < 0 || proposal.terms->residual_stage_num < 0 ||
+      (proposal.terms->axis_stage_num && !bke::multires_layers::axis_stage_valid(*proposal.terms)) ||
+      (proposal.terms->residual_stage_num &&
+       !bke::multires_layers::residual_stage_valid(*proposal.terms)))
     return false;
   const size_t bytes = size_t(proposal.area) * sizeof(RC2OwnedCarryProposal::Grid);
   Array<MDisps> directory(proposal.grids);
@@ -13462,7 +13472,13 @@ static bool multires_rc2_owned_carry_verify(
     }
     return true;
   };
-  if (!terms_valid(proposal.axis) || !terms_valid(proposal.low)) return false;
+  if ((proposal.terms->axis_stage_num &&
+       !terms_valid(Span<MultiresLayerAxisStage>(proposal.terms->axis_stage,
+                                                proposal.terms->axis_stage_num))) ||
+      (proposal.terms->residual_stage_num &&
+       !terms_valid(Span<MultiresLayerResidualStage>(proposal.terms->residual_stage,
+                                                    proposal.terms->residual_stage_num))))
+    return false;
   MultiresModifierData shadow = dna::shallow_copy(mmd);
   Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
   int index = 0, active_count = 0;
@@ -13475,10 +13491,10 @@ static bool multires_rc2_owned_carry_verify(
     if (&entry == layer) {
       ++active_count;
       dst.disps = directory.data();
-      dst.axis_stage = proposal.axis.empty() ? nullptr : proposal.axis.data();
-      dst.axis_stage_num = int(proposal.axis.size());
-      dst.residual_stage = proposal.low.empty() ? nullptr : proposal.low.data();
-      dst.residual_stage_num = int(proposal.low.size());
+      dst.axis_stage = proposal.terms->axis_stage;
+      dst.axis_stage_num = proposal.terms->axis_stage_num;
+      dst.residual_stage = proposal.terms->residual_stage;
+      dst.residual_stage_num = proposal.terms->residual_stage_num;
     }
     ++index;
   }
@@ -13513,8 +13529,8 @@ static const char *multires_rc2_second_stroke_trial(
               "axis=%llu low=%llu master_stores=0 authority=0\n",
               valid ? (exact ? "MATCH" : "EMPTY") : "MISMATCH", int(bool(owned)),
               static_cast<unsigned long long>(owned ? owned->pages.size() : 0),
-              static_cast<unsigned long long>(owned ? owned->axis.size() : 0),
-              static_cast<unsigned long long>(owned ? owned->low.size() : 0));
+              static_cast<unsigned long long>(owned && owned->terms ? owned->terms->axis_stage_num : 0),
+              static_cast<unsigned long long>(owned && owned->terms ? owned->terms->residual_stage_num : 0));
   return valid ? result : "REFUSED_OWNED_ORACLE";
 }
 
