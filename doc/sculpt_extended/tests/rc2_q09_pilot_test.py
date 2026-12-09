@@ -112,7 +112,9 @@ class PendingGate(unittest.TestCase):
                "[STABLE01_RC2_OTHER_SURFACE] result=MATCH samples=93636 mismatch=0 master_stores=0 authority=0",
                f"[STABLE01_RC2_MULTILAYER_CARRY] result={state} other_unchanged=1 master_stores=0 authority=0"] if case in (6,7) else []),
             *([] if protected else ["[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 payload_states=3 retired_refusals=3 master_stores=0 authority=0", f"[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 pages={changed} master_stores=0 authority=0"]),
-            *([] if protected else [f"[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 raw_samples={changed} old_stable=1 next_after_retire=1 master_stores=0 authority=0"]),
+            *([] if protected else [f"[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 raw_samples={changed} old_stable=1 next_after_retire=1 master_stores=0 authority=0",
+               f"[STABLE01_RC2_READER_RETARGET] result=MATCH directories={2 if case in (6,7) else 1} samples=93636 raw_samples={changed} recipe_refused=1 page_refused=1 term_refused=1 stale_refused=1 source_retired=1 master_stores=0 authority=0"]),
+            "[STABLE01_RC2_LIVE_READER_CENSUS] result=STABLE bindings=1 matches=1 self_matches=1 same_mesh=1 same_modifier=1 complete=1 master_stores=0 authority=0",
             (f"[STABLE01_RC2_OWNED_CARRY] result=MATCH proposal=1 pages={changed} axis=1 low=1 master_stores=0 authority=0"
              if not protected else "[STABLE01_RC2_OWNED_CARRY] result=EMPTY proposal=0 pages=0 axis=0 low=0 master_stores=0 authority=0"),
             "[STABLE01_RC2_CARRY_BYTES] result=MATCH bytes=123456 stale_refused=1 master_stores=0 authority=0",
@@ -256,6 +258,30 @@ class PendingGate(unittest.TestCase):
         bad.insert(-1, "[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 raw_samples=1 old_stable=1 next_after_retire=1 master_stores=0 authority=0")
         with self.assertRaises(ValueError):
             validate_pending_evidence(bad, self.guard, 2, 7)
+
+    def test_reader_retarget_and_census(self):
+        for case in range(8):
+            row=validate_pending_evidence(self.rows(case),self.guard,case,7)
+            self.assertEqual(row["owned_carry"]["reader_retarget"],
+                             "NOT_ADMITTED" if case in (2,5) else "MATCH")
+            self.assertFalse(row["carry_boundary"]["reader_census"]["authority"])
+        for bad in ([s for s in self.rows() if not s.startswith("[STABLE01_RC2_READER_RETARGET]")],
+                    [s for s in self.rows() if not s.startswith("[STABLE01_RC2_LIVE_READER_CENSUS]")],
+                    [s.replace("recipe_refused=1", "recipe_refused=0") for s in self.rows()],
+                    [s.replace("page_refused=1", "page_refused=0") for s in self.rows()],
+                    [s.replace("term_refused=1", "term_refused=0") for s in self.rows()],
+                    [s.replace("source_retired=1", "source_retired=0") for s in self.rows()],
+                    [s.replace("result=STABLE", "result=REFUSED") for s in self.rows()],
+                    [s.replace("bindings=1 matches=1", "bindings=1 matches=2") for s in self.rows()]):
+            with self.assertRaises(ValueError):
+                validate_pending_evidence(bad,self.guard,0,7)
+        incomplete=[s.replace("complete=1 master_stores", "complete=0 master_stores") for s in self.rows()]
+        row=validate_pending_evidence(incomplete,self.guard,0,7)
+        self.assertFalse(row["carry_boundary"]["reader_census"]["observed_complete"])
+        self.assertFalse(row["carry_boundary"]["reader_census"]["authority"])
+        bad=[s.replace("directories=2","directories=1") for s in self.rows(6)]
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(bad,self.guard,6,7)
 
     def test_mask_witness(self):
         rows = self.rows(2)
