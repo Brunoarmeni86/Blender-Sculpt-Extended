@@ -12,6 +12,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
+#include <tuple>
 
 #include "BKE_subdiv.hh"
 
@@ -1124,6 +1125,94 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
         !multires_layers::is_effective(*old_layers[r.ordinal]) ||
         !new_layers[r.ordinal]->disps) return false;
   }
+
+  /* The source itself could have been edited after binding, even if the
+   * prospective descriptors still point to the same arrays. Certify the
+   * copied Axis values and indexed Low terms against the current source
+   * before permitting the prepared evaluator to change its references. */
+  std::unordered_map<int,int> corner_grid;
+  corner_grid.reserve(mesh.corners_num);
+  for (int g=0;g<mesh.corners_num;++g) {
+    if (source.sculpt_corner_ids[g]<=0 ||
+        !corner_grid.emplace(source.sculpt_corner_ids[g],g).second) return false;
+  }
+  const auto grid_faces=mesh.corner_to_face_map();
+  const auto offsets=face_ptex_offset_get(&subdiv);
+  if (grid_faces.size()!=mesh.corners_num || offsets.size()!=mesh.faces_num+1 ||
+      data.face_ptex_offset.data()!=offsets.data() ||
+      data.face_ptex_offset.size()!=offsets.size()) return false;
+  size_t axis_count=0,low_count=0;
+  bool have_axis_owner=false;
+  const auto grid_for=[&](const MultiresSculptLayer &layer,const auto &record) {
+    const auto it=corner_grid.find(record.corner_id);
+    if (it==corner_grid.end() || !layer.disps || record.sample<0 || record.sample>=area)
+      return -1;
+    const int g=it->second;
+    const auto &grid=layer.disps[g];
+    if (!grid.disps || grid.level!=source.totlvl || grid.totdisp!=area ||
+        MEM_allocN_len(grid.disps)<size_t(area)*sizeof(float[3]) ||
+        std::memcmp(grid.disps[record.sample],record.high,sizeof(record.high))!=0)
+      return -1;
+    return g;
+  };
+  for (size_t i=0;i<old_layers.size();++i) {
+    const auto &layer=*old_layers[i];
+    if (layer.axis_stage_num) {
+      if (have_axis_owner) return false;
+      have_axis_owner=true;
+    }
+    for (int j=0;j<layer.axis_stage_num;++j) {
+      const auto &r=layer.axis_stage[j];
+      const int g=grid_for(layer,r);
+      if (g<0) return false;
+      if (!multires_layers::is_effective(layer)) continue;
+      const int64_t slot=int64_t(g)*area+r.sample;
+      const auto it=std::lower_bound(data.axis_shadow.begin(),data.axis_shadow.end(),slot,
+          [](const auto &a,int64_t key){return a.slot<key;});
+      if (it==data.axis_shadow.end() || it->slot!=slot ||
+          std::memcmp(&it->tangent_z,&r.tangent_z,sizeof(float))!=0 ||
+          std::memcmp(&data.axis_shadow_strength,&layer.strength,sizeof(float))!=0)
+        return false;
+      ++axis_count;
+    }
+    for (int j=0;j<layer.residual_stage_num;++j) {
+      const auto &r=layer.residual_stage[j];
+      const int g=grid_for(layer,r);
+      if (g<0) return false;
+      if (!multires_layers::is_effective(layer)) continue;
+      const int face=grid_faces[g];
+      if (!mesh.faces().index_range().contains(face) || mesh.faces()[face].size()!=4 ||
+          !mesh.faces()[face].contains(g) || offsets[face+1]!=offsets[face]+1)
+        return false;
+      const auto key=std::make_tuple(offsets[face],int(i),uint64_t(g)*area+uint64_t(r.sample));
+      const auto &records=subdiv.rc2_bound_residuals;
+      const auto it=std::lower_bound(records.begin(),records.end(),key,
+          [](const auto &a,const auto &b){return std::tie(a.ptex,a.ordinal,a.slot)<b;});
+      if (it==records.end() || std::tie(it->ptex,it->ordinal,it->slot)!=key ||
+          it->directory!=layer.disps) return false;
+      for (int a=0;a<3;++a) {
+        const float value=it->low[a];
+        if (std::memcmp(&value,&r.low[a],sizeof(float))!=0) return false;
+      }
+      ++low_count;
+    }
+  }
+  if (axis_count!=size_t(data.axis_shadow.size()) ||
+      low_count!=size_t(subdiv.rc2_bound_residuals.size())) return false;
+  int cursor=0;
+  const auto &records=subdiv.rc2_bound_residuals;
+  for (const auto &range:subdiv.rc2_bound_residual_ranges) {
+    if (range.begin!=cursor || range.end<=cursor || range.end>records.size() ||
+        range.ptex!=records[cursor].ptex) return false;
+    for (int j=cursor;j<range.end;++j) {
+      if (records[j].ptex!=range.ptex || records[j].ordinal!=records[cursor].ordinal)
+        return false;
+    }
+    if (range.end<records.size() && records[range.end].ptex==range.ptex &&
+        records[range.end].ordinal==records[cursor].ordinal) return false;
+    cursor=range.end;
+  }
+  if (cursor!=records.size()) return false;
 
   /* Only equivalent, pinned payloads reached this point. The Axis list
    * and range offsets are value-owned; Low directory keys must be rebased
