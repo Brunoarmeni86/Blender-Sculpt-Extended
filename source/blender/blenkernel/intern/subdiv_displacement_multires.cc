@@ -29,6 +29,7 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.h"
 #include "BLI_offset_indices.hh"
+#include "BLI_time.h"
 #include "BLI_vector.hh"
 
 #include "BKE_customdata.hh"
@@ -1112,7 +1113,10 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
       if (n>limit-logical_bytes) return false;
       logical_bytes+=n;
     }
+    const double cage_start=BLI_time_now_seconds();
     std::unique_ptr<Mesh,RC2CageRelease> cage(BKE_mesh_copy_for_eval(mesh));
+    const double cage_ms=(BLI_time_now_seconds()-cage_start)*1000.0;
+    const double layer_start=BLI_time_now_seconds();
     std::unique_ptr<MultiresModifierData,RC2LayerSnapshotRelease> layers(
         MEM_new<MultiresModifierData>("RC2 private evaluator layer owner"));
     if (!cage || !layers) return false;
@@ -1176,11 +1180,15 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     else {
       multires_layers::copy(*layers,mmd);
     }
+    const double layer_ms=(BLI_time_now_seconds()-layer_start)*1000.0;
+    const double verify_start=BLI_time_now_seconds();
     const auto copied=multires_layers::inspect_storage(*layers,*cage,true);
     if (copied.rejected || copied.binding!=expected_inventory.binding ||
         copied.bytes!=expected_inventory.bytes || copied.descriptors!=expected_inventory.descriptors ||
         copied.materialized!=expected_inventory.materialized)
       return shared?rc2_high_refuse("attach","inventory"):false;
+    const double inventory_ms=(BLI_time_now_seconds()-verify_start)*1000.0;
+    const double bind_start=BLI_time_now_seconds();
     displacement_attach_from_multires(&subdiv,cage.get(),layers.get(),float4x4::identity());
     if (!subdiv.displacement_evaluator)
       return shared?rc2_high_refuse("attach","displacement"):false;
@@ -1192,6 +1200,10 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
     if (!displacement_bind_staged_corrections(
             subdiv,*data.rc2_owned_cage,*data.rc2_owned_layers))
       return shared?rc2_high_refuse("attach","correction_binding"):false;
+    const double bind_ms=(BLI_time_now_seconds()-bind_start)*1000.0;
+    std::printf("[STABLE01_RC2_OWNED_COST] prior=%d cage_ms=%.6f layer_ms=%.6f "
+                "inventory_ms=%.6f bind_ms=%.6f cage_shared=0 authority=0\n",
+                int(previous!=nullptr),cage_ms,layer_ms,inventory_ms,bind_ms);
     std::printf("[STABLE01_RC2_OWNED_EVALUATOR] result=BOUND logical_bytes=%llu "
                 "cage_owned=1 layers_owned=1 authority=0\n",
                 static_cast<unsigned long long>(logical_bytes));

@@ -14730,6 +14730,7 @@ static bool multires_rc2_preserve_view(
     const Mesh &mesh, const MultiresModifierData &mmd,
     Object &object, SubdivCCG &ccg, bke::pbvh::Tree &pbvh,
     const RC2RegionalPatch &patch,
+    std::vector<float3> &raw_scratch,
     const bool applied,const bool redo,uint64_t &generation)
 {
   using namespace bke::subdiv;
@@ -14827,7 +14828,11 @@ static bool multires_rc2_preserve_view(
     uint64_t captured=0,interim_queries=0,retired_queries=0;
     double capture_ms=0,interim_ms=0,retired_ms=0,exchange_ms=0;
     const double capture_start=BLI_time_now_seconds();
-    std::vector<float3> raw;
+    /* F2d: retain only allocation capacity across the serialized private
+     * reverse/reinstall pair. Never retain or reuse witness values. */
+    auto &raw=raw_scratch;
+    raw.clear();
+    const size_t scratch_before=raw.capacity();
     raw.reserve(ccg.positions.size());
     for (int64_t j=0;j<ccg.positions.size();++j) {
       int ptex;
@@ -14964,6 +14969,10 @@ static bool multires_rc2_preserve_view(
       }
     }
     generation=next.generation;
+    std::printf("[STABLE01_RC2_RAW_SCRATCH] phase=%s before=%llu after=%llu fresh=%llu authority=0\n",
+                phase,static_cast<unsigned long long>(scratch_before),
+                static_cast<unsigned long long>(raw.capacity()),
+                static_cast<unsigned long long>(captured));
     std::printf("[STABLE01_RC2_WITNESS_COST] phase=%s requested=%d route=%s "
                 "capture=%llu interim=%llu retired=%llu capture_ms=%.6f interim_ms=%.6f "
                 "retired_ms=%.6f exchange_ms=%.6f final_full_exact=1 authority=0\n",
@@ -16136,6 +16145,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
       int alternate_low=retained.old_low_count;
       const char *keep_env=std::getenv("BSE_RC2_KEEP_REVERSE_VIEW");
       const bool keep_reverse=keep_env && std::strcmp(keep_env,"1")==0;
+      std::vector<float3> raw_witness_scratch;
       for (const bool redo : {false,true}) {
         const double transition_start=BLI_time_now_seconds();
         if (object.data!=&mesh->id || !object.modifiers.is_single())
@@ -16234,7 +16244,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
           fatal("regional_apply_witness");
         if (!multires_rc2_preserve_view(*mesh,*current_mmd,object,current,*current_pbvh,
-                                        regional_patch,applied,redo,generation))
+                                        regional_patch,raw_witness_scratch,applied,redo,generation))
           fatal("view_rebind");
         if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,
                 redo?forward_bytes:reverse_bytes,true,nullptr,nullptr,false,!redo))
@@ -16246,6 +16256,10 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
          * may intervene. Final reinstall ALWAYS synchronizes the graph.
          * An unadmitted rebind keeps the established full path. */
         const bool kept=keep_reverse && !redo && applied && generation!=before.generation;
+        raw_witness_scratch.clear();
+        /* Do not retain capacity across a depsgraph rebuild or outside
+         * this disposable pair, even on a conservative fallback. */
+        if (!kept) std::vector<float3>().swap(raw_witness_scratch);
         if (kept) {
           if (!bke::subdiv::displacement_reader_generation_rc2(
                   before.generation,still_registered,complete) || still_registered || !complete ||
