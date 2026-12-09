@@ -97,12 +97,16 @@ class PilotGate(unittest.TestCase):
 
 class PendingGate(unittest.TestCase):
     def rows(self, case=0):
-        state = "REFUSED_PROTECTED" if case == 2 else "EXACT_PRIVATE_LOW"
-        changed = 0 if case == 2 else 1
+        protected = case in (2,5)
+        state = "REFUSED_PROTECTED" if protected else "EXACT_PRIVATE_LOW"
+        pairs = 2 if case == 4 else 1 if case in (3,5) else 0
+        changed = 0 if protected else (pairs*2 or 1)
         return [
             f"[RC2_Q09_PENDING_BEGIN] case={case} uid=7 corner=11 sample=10 authority=0",
             (f"[RC2_Q09_PENDING_MASK] case={case} origin=SYNTHETIC_ZERO samples=93636 target=1 authority=0"
-             if case == 2 else f"[RC2_Q09_PENDING_MASK] case={case} origin=ABSENT samples=0 target=0 authority=0"),
+             if protected else f"[RC2_Q09_PENDING_MASK] case={case} origin=ABSENT samples=0 target=0 authority=0"),
+            *[f"[RC2_Q09_PENDING_SEAM] case={case} pair={i} grid_a={2*i} sample_a=17 grid_b={2*i+1} sample_b=25 authority=0" for i in range(pairs)],
+            *([] if protected else [f"[STABLE01_RC2_SECOND_STROKE_LOW_READERS] seam={int(bool(pairs))} equations={changed} visits={changed*2 if pairs else 1} unique={changed if pairs else 1} shared={changed if pairs else 0} master_stores=0 authority=0"]),
             f"[STABLE01_RC2_SECOND_STROKE] result={state} changed={changed} pages={changed} revoked=0 mismatch=0 protected_mismatch=0 pending=1 master_stores=0 authority=0",
             "[STABLE01_RC2_PRIOR_CARRY] result=VERIFIED_BASELINE layers=1 axis=1 low=1 pending=1 master_stores=0 authority=0",
             f"[RC2_Q09_PENDING_MASK_END] case={case} same=1 authority=0",
@@ -125,6 +129,24 @@ class PendingGate(unittest.TestCase):
                      self.rows()+self.rows()):
             with self.assertRaises(ValueError):
                 validate_pending_evidence(rows,self.guard,0,7)
+
+    def test_seam_census(self):
+        for case in (3,4,5):
+            result = validate_pending_evidence(self.rows(case), self.guard, case, 7)
+            self.assertEqual(result["seam_pairs"], 2 if case == 4 else 1)
+            self.assertEqual(result["coupled_low_exercised"], case != 5)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(
+                [s for s in self.rows(4) if not s.startswith("[RC2_Q09_PENDING_SEAM]")],
+                self.guard,4,7)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(
+                [s.replace("grid_a=2","grid_a=0") for s in self.rows(4)],
+                self.guard,4,7)
+        with self.assertRaises(ValueError):
+            validate_pending_evidence(
+                [s for s in self.rows(3) if not s.startswith("[STABLE01_RC2_SECOND_STROKE_LOW_READERS]")],
+                self.guard,3,7)
 
     def test_mask_witness(self):
         rows = self.rows(2)

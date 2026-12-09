@@ -187,7 +187,8 @@ def validate_pending_evidence(lines, stderr, case, uid):
     samples = int(samples)
     if int(mask_case) != case or int(mask_ends[0][1]) != case or not 0 <= samples <= 131072:
         raise ValueError("Invalid mask witness layout")
-    if case == 2:
+    protected_case = case in (2, 5)
+    if protected_case:
         if origin == "ABSENT" or samples == 0 or target != "1":
             raise ValueError("Protected target was not seeded")
     elif target != "0" or origin == "SYNTHETIC_ZERO" or (origin == "ABSENT") != (samples == 0):
@@ -202,15 +203,40 @@ def validate_pending_evidence(lines, stderr, case, uid):
     layers, axis, low = map(int, priors[0].groups())
     if not layers or not axis or not low or "[RC2_CORRECTION_WRITE_GUARD] refused=1 pending=1 authority=0" not in stderr.splitlines():
         raise ValueError("Missing persisted corrections or real guard")
-    if case == 2:
-        if state != "REFUSED_PROTECTED" or int(pages) or int(protected):
+    seam_re = re.compile(r"^\[RC2_Q09_PENDING_SEAM\] case=(\d+) pair=(\d+) grid_a=(\d+) sample_a=(\d+) grid_b=(\d+) sample_b=(\d+) authority=0$")
+    seam_rows = [seam_re.fullmatch(line) for line in inside if line.startswith("[RC2_Q09_PENDING_SEAM]")]
+    expected_pairs = 2 if case == 4 else 1 if case in (3, 5) else 0
+    if len(seam_rows) != expected_pairs or any(row is None for row in seam_rows):
+        raise ValueError("Missing or malformed native seam pair census")
+    grids = set()
+    for i, row in enumerate(seam_rows):
+        c, pair, ga, sa, gb, sb = map(int, row.groups())
+        if c != case or pair != i or ga == gb or ga in grids or gb in grids or sa <= 0 or sb <= 0:
+            raise ValueError("Invalid or overlapping seam group")
+        grids.update((ga, gb))
+    reader_re = re.compile(r"^\[STABLE01_RC2_SECOND_STROKE_LOW_READERS\] seam=([01]) equations=(\d+) visits=(\d+) unique=(\d+) shared=(\d+) master_stores=0 authority=0$")
+    readers = [reader_re.fullmatch(line) for line in inside if line.startswith("[STABLE01_RC2_SECOND_STROKE_LOW_READERS]")]
+    if len(readers)>1 or any(row is None for row in readers):
+        raise ValueError("Invalid reader census")
+    reader = None
+    if readers:
+        seam, equations, visits, unique, shared = map(int, readers[0].groups())
+        if not (0 <= equations <= 128 and 0 <= unique <= 128 and unique <= visits <= equations*4 and shared == visits-unique):
+            raise ValueError("Invalid reader census totals")
+        reader = dict(seam=seam, equations=equations, visits=visits, unique=unique, shared=shared)
+    if protected_case:
+        if state != "REFUSED_PROTECTED" or int(pages) or int(protected) or readers:
             raise ValueError("Protected negative control was not refused at input")
-    elif state not in {"EXACT_PRIVATE", "EXACT_PRIVATE_LOW"} or int(changed) != 1 or not 0 < int(pages) <= 128 or int(mismatch) or int(protected):
+    elif state not in {"EXACT_PRIVATE", "EXACT_PRIVATE_LOW"} or int(changed) != (expected_pairs*2 or 1) or not 0 < int(pages) <= 128 or int(mismatch) or int(protected):
         raise ValueError("Private candidate not exact: " + state)
-    return dict(result="REFUSED_PROTECTED" if case == 2 else "MATCH_PRIVATE",
+    if state == "EXACT_PRIVATE_LOW" and not reader:
+        raise ValueError("Missing Low solver reader census")
+    return dict(result="REFUSED_PROTECTED" if protected_case else "MATCH_PRIVATE",
                 solver=state, changed=int(changed), pages=int(pages), revoked=int(revoked),
                 corner=int(m[3]), sample=int(m[4]), axis=axis, low=low,
-                mask_origin=origin, mask_samples=samples, mask_preserved=True)
+                mask_origin=origin, mask_samples=samples, mask_preserved=True,
+                seam_pairs=expected_pairs, reader_census=reader,
+                coupled_low_exercised=bool(reader and reader["seam"] and reader["shared"] and state=="EXACT_PRIVATE_LOW"))
 
 
 def run_q09_pending(exe, script, fixture, root, clean, uid):
@@ -218,7 +244,7 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
     report = {"result": "INCOMPLETE", "cases": {}, "brush_stroke": "NOT_EXERCISED"}
     fixture_sha = digest(fixture)
     try:
-        for case in range(3):
+        for case in range(6):
             folder = root / str(case)
             folder.mkdir()
             env = dict(clean, BSE_RC2_IO_ROOT=str(folder), BSE_RC2_IO_PHASE="q09_pending",
@@ -246,7 +272,10 @@ def run_q09_pending(exe, script, fixture, root, clean, uid):
                 row["error"] = str(exc)
             if digest(fixture) != fixture_sha:
                 raise RuntimeError("Corrected input fixture was modified")
-        report["result"] = "FAIL" if any("error" in row for row in report["cases"].values()) else "MATCH_PRIVATE"
+        report["baseline"] = "FAIL" if any("error" in report["cases"][str(case)] for case in range(3)) else "MATCH_PRIVATE"
+        report["seam"] = "FAIL" if any("error" in report["cases"][str(case)] for case in range(3,6)) else "MATCH_PRIVATE"
+        report["coupled_low"] = ("MATCH_PRIVATE" if any(row.get("evidence", {}).get("coupled_low_exercised") for row in report["cases"].values()) else "NOT_EXERCISED")
+        report["result"] = "FAIL" if report["baseline"] == "FAIL" or report["seam"] == "FAIL" else "MATCH_PRIVATE"
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
         report["error"] = str(exc)
         report["result"] = "FAIL"

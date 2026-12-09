@@ -1604,7 +1604,7 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
       ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
       side<5 || side>257 || area!=side*side || ccg->level!=mmd->totlvl ||
       ccg->grids_num!=mesh.corners_num || count<=0 || count>131072 ||
-      count!=int64_t(ccg->grids_num)*area || test_case<0 || test_case>2 ||
+      count!=int64_t(ccg->grids_num)*area || test_case<0 || test_case>5 ||
       mmd->sculpt_layers.count()>16 ||
       (!ccg->masks.is_empty() && ccg->masks.size()!=count) ||
       (!ccg->grid_hidden.is_empty() &&
@@ -1613,10 +1613,11 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
   const auto inventory=bke::multires_layers::inspect_storage(*mmd,mesh,true);
   if (inventory.rejected || inventory.binding!=bke::multires_owner::Binding::Matched)
     return fail("inventory");
-  const int corner=test_case==1 ? layer->residual_stage[0].corner_id :
-                                  layer->axis_stage[0].corner_id;
-  const int sample=test_case==1 ? layer->residual_stage[0].sample :
-                                  layer->axis_stage[0].sample;
+  int corner=test_case==1 ? layer->residual_stage[0].corner_id :
+                            layer->axis_stage[0].corner_id;
+  int sample=test_case==1 ? layer->residual_stage[0].sample :
+                            layer->axis_stage[0].sample;
+  const bool protected_case=test_case==2 || test_case==5;
   int g=-1;
   for (int i=0;i<mesh.corners_num;++i) {
     if (mmd->sculpt_corner_ids[i]==corner) {
@@ -1627,18 +1628,67 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
   if (g<0 || sample<0 || sample>=area || sample%side==0 || sample%side==side-1 ||
       sample/side==0 || sample/side==side-1)
     return fail("seed_identity");
-  const int64_t slot=int64_t(g)*area+sample;
+  std::vector<int64_t> slots{int64_t(g)*area+sample};
+  const auto writable=[&](int64_t index) {
+    return index>=0 && index<count &&
+        (ccg->grid_hidden.is_empty() || !ccg->grid_hidden[index/area][index%area]) &&
+        (ccg->masks.is_empty() || ccg->masks[index]==0.0f);
+  };
+  if (test_case>=3) {
+    /* Use the same native outer-edge coordinate census as T153.2.
+     * Both aliases are edited identically, not a discontinuity invented
+     * on one side of the seam. Distinct groups use disjoint grids. */
+    slots.clear();
+    const CCGKey key=BKE_subdiv_ccg_key_top_level(*ccg);
+    const size_t wanted=test_case==4 ? 4 : 2;
+    const auto outer=[&](const SubdivCCGCoord &v) {
+      return v.grid_index>=0 && v.grid_index<ccg->grids_num &&
+             v.x>=0 && v.x<side && v.y>=0 && v.y<side &&
+             ((v.x==side-1 && v.y>0 && v.y<side-1) ||
+              (v.y==side-1 && v.x>0 && v.x<side-1));
+    };
+    if (ccg->grid_to_face_map.size()!=ccg->grids_num) return fail("seam_face_map");
+    for (const auto &edge:ccg->adjacent_edges) {
+      if (edge.boundary_coords.size()!=2 ||
+          edge.boundary_coords[0].size()!=2*side ||
+          edge.boundary_coords[1].size()!=2*side) continue;
+      const auto x=edge.boundary_coords[0][side/2];
+      const auto y=edge.boundary_coords[1][side/2];
+      if (!outer(x) || !outer(y) || x.grid_index==y.grid_index ||
+          ccg->grid_to_face_map[x.grid_index]==ccg->grid_to_face_map[y.grid_index]) continue;
+      const int64_t i=x.to_index(key), j=y.to_index(key);
+      if (i==j || !writable(i) || !writable(j)) continue;
+      bool reused=false;
+      for (int64_t old:slots)
+        reused |= old/area==x.grid_index || old/area==y.grid_index;
+      if (reused) continue;
+      const auto &u=ccg->positions[i], &v=ccg->positions[j];
+      if (std::memcmp(&u[0],&v[0],sizeof(float)*3)!=0 ||
+          !std::isfinite(u.x) || !std::isfinite(u.y) || !std::isfinite(u.z) ||
+          u.z+0x1p-10f==u.z) continue;
+      slots.push_back(i);
+      slots.push_back(j);
+      if (slots.size()==wanted) break;
+    }
+    if (slots.size()!=wanted) return fail("seam_pair_census");
+    g=int(slots[0]/area);
+    sample=int(slots[0]%area);
+    corner=mmd->sculpt_corner_ids[g];
+    if (corner<=0) return fail("seam_corner_identity");
+  }
+  const int64_t slot=slots[0];
   if (!ccg->grid_hidden.is_empty() && ccg->grid_hidden[g][sample])
     return fail("seed_hidden");
   if (!ccg->masks.is_empty() && ccg->masks[slot]!=0.0f)
     return fail("seed_existing_mask");
   const bool mask_missing=ccg->masks.is_empty();
-  const float3 original=ccg->positions[slot];
-  float3 edited=original;
-  edited.z+=0x1p-10f;
-  if (!std::isfinite(original.x) || !std::isfinite(original.y) ||
-      !std::isfinite(original.z) || !std::isfinite(edited.z) || edited.z==original.z)
-    return fail("seed_nonfinite");
+  for (int64_t index:slots) {
+    const auto &original=ccg->positions[index];
+    const float z=original.z+0x1p-10f;
+    if (!std::isfinite(original.x) || !std::isfinite(original.y) ||
+        !std::isfinite(original.z) || !std::isfinite(z) || z==original.z)
+      return fail("seed_nonfinite");
+  }
 
   /* Exact byte and address witnesses, not only hashes or write counters.
    * Snapshot geometry descriptors/pages and correction arrays for EVERY
@@ -1699,17 +1749,17 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
   try {
     if (!capture(false)) return fail("master_snapshot");
     std::vector<float3> target(ccg->positions.begin(),ccg->positions.end());
-    target[slot]=edited;
+    for (int64_t index:slots) target[index].z+=0x1p-10f;
     /* A11-FIX01: a clean ordinary fixture may have no live mask buffer.
      * Materialize a zero-only TEMPORARY CCG buffer for the isolated negative
      * probe, not the persistent GridPaintMask. No mask writer is invoked.
      * The deliberate synthetic seed is not a real mask stroke. */
-    if (test_case==2 && mask_missing)
+    if (protected_case && mask_missing)
       ccg->masks=Array<float>(count,0.0f);
     std::vector<float> target_masks;
     if (!ccg->masks.is_empty())
       target_masks.assign(ccg->masks.begin(),ccg->masks.end());
-    if (test_case==2) target_masks[slot]=1.0f;
+    if (protected_case) target_masks[slot]=1.0f;
     const auto owner=ss->multires_owner.epoch(), view=ss->multires_owner.view();
     const auto observations=mesh.runtime->multires_master_writes.observed_tokens();
     std::printf("[RC2_Q09_PENDING_BEGIN] case=%d uid=%d corner=%d sample=%d authority=0\n",
@@ -1717,11 +1767,21 @@ static wmOperatorStatus q09_pending_probe_exec(bContext *C, wmOperator *op)
     std::fflush(stdout);
     /* Intentional synthetic input: the guard must stop BEFORE footprint
      * synchronization. Do not tag this as a brush or fabricate its journal. */
-    ccg->positions[slot]=edited;
-    if (test_case==2) ccg->masks[slot]=1.0f;
+    for (int64_t index:slots) ccg->positions[index]=target[index];
+    if (test_case>=3) {
+      for (size_t pair=0;pair<slots.size()/2;++pair) {
+        const int64_t a=slots[pair*2], b=slots[pair*2+1];
+        std::printf("[RC2_Q09_PENDING_SEAM] case=%d pair=%llu grid_a=%lld sample_a=%lld "
+                    "grid_b=%lld sample_b=%lld authority=0\n",test_case,
+                    static_cast<unsigned long long>(pair),
+                    static_cast<long long>(a/area),static_cast<long long>(a%area),
+                    static_cast<long long>(b/area),static_cast<long long>(b%area));
+      }
+    }
+    if (protected_case) ccg->masks[slot]=1.0f;
     std::printf("[RC2_Q09_PENDING_MASK] case=%d origin=%s samples=%lld target=%d authority=0\n",
-                test_case,mask_missing ? (test_case==2 ? "SYNTHETIC_ZERO" : "ABSENT") : "EXISTING",
-                static_cast<long long>(ccg->masks.size()),test_case==2 ? 1 : 0);
+                test_case,mask_missing ? (protected_case ? "SYNTHETIC_ZERO" : "ABSENT") : "EXISTING",
+                static_cast<long long>(ccg->masks.size()),protected_case ? 1 : 0);
     std::fflush(stdout);
     ccg->dirty.coords=true;
     ss->needs_flush_to_id=true;
@@ -1767,7 +1827,8 @@ static void SCULPT_OT_multires_rc2_pending_probe(wmOperatorType *ot)
   ot->poll=q09_pending_probe_poll;
   ot->exec=q09_pending_probe_exec;
   ot->flag=0;
-  RNA_def_int(ot->srna,"test_case",0,0,2,"Test Case","0 Axis, 1 Low, 2 protected",0,2);
+  RNA_def_int(ot->srna,"test_case",0,0,5,"Test Case",
+              "0 Axis, 1 Low, 2 protected, 3 seam, 4 two seams, 5 protected seam alias",0,5);
 }
 
 /* Named color selection is a storage transaction, not a geometry rebuild. */

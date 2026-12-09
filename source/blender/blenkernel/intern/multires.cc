@@ -13143,9 +13143,16 @@ static const char *multires_rc2_second_stroke_trial(
     }
     equations.push_back(eq);
   }
+  const size_t reader_visits=writers.size();
   std::sort(writers.begin(),writers.end());
   writers.erase(std::unique(writers.begin(),writers.end()),writers.end());
   if (writers.size() > 128) return "LOW_REFUSED_BUDGET";
+  std::printf("[STABLE01_RC2_SECOND_STROKE_LOW_READERS] seam=%d equations=%llu "
+              "visits=%llu unique=%llu shared=%llu master_stores=0 authority=0\n",int(seam),
+              static_cast<unsigned long long>(equations.size()),
+              static_cast<unsigned long long>(reader_visits),
+              static_cast<unsigned long long>(writers.size()),
+              static_cast<unsigned long long>(reader_visits-writers.size()));
   std::vector<storage::Record> solved;
   if (!equations.empty()) {
     std::vector<std::vector<double>> matrix(
