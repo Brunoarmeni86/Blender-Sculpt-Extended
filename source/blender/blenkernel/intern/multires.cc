@@ -105,6 +105,7 @@
 #include "BKE_multires_region_transaction.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "BKE_multires_immutable_page_store.hh"
 #include "BKE_multires_layer_stage.hh"
 #include <vector>
 #include "BKE_multires_recovery_sidecar.hh"
@@ -14122,6 +14123,294 @@ struct RC2OriginalExchange {
   int old_axis_count=0, old_low_count=0;
 };
 
+/* D4D8B3-shadow: project actual native High pages into the already
+ * existing detached immutable store. No DNA allocator or evaluator borrows
+ * this storage. Separate byte reads are witnesses, not a second solver. */
+struct RC2HighPageShadow {
+  using Store=bke::multires_journal::ImmutablePageStore;
+  using Image=bke::multires_journal::PageImage;
+  using Key=bke::multires_journal::RecoveryPageKey;
+  using Edit=bke::multires_journal::ImmutablePageEdit;
+  using Status=bke::multires_journal::PagePublishResult;
+  Store store;
+  Store::Snapshot before, after;
+  int level, area, grids, uid;
+  uint64_t copied=0, nodes=0, shared=0, changed=0;
+  RC2HighPageShadow(const RC2OwnedCarryProposal &p)
+      :store({1,uint64_t(p.uid),uint64_t(p.grids),uint64_t(p.level)}),
+       level(p.level),area(p.area),grids(p.grids),uid(p.uid) {}
+  Key key(int corner) const {
+    return {bke::multires_journal::RecoveryDomain::SculptLayer,uint64_t(uid),uint64_t(corner)};
+  }
+  bool read(const RC2OwnedCarryProposal::Grid *ptr, Image &image) const {
+    using namespace bke::multires_journal;
+    image={};
+    image.level=level;
+    image.samples=area;
+    if (!ptr) return image.valid(RecoveryDomain::SculptLayer);
+    const size_t n=size_t(area)*sizeof(float[3]);
+    if (MEM_allocN_len(ptr)<n) return false;
+    image.encoding=PageEncoding::Dense;
+    const auto *raw=reinterpret_cast<const unsigned char *>(ptr);
+    image.bytes.assign(raw,raw+n);
+    return image.valid(RecoveryDomain::SculptLayer);
+  }
+  bool matches(const MultiresModifierData &mmd,const Store::Snapshot &snap) const {
+    const auto *layer=bke::multires_layers::active(mmd);
+    if (!layer || layer->sculpt_uid!=uid || layer->level!=level ||
+        layer->grids_num!=grids || !layer->disps || !mmd.sculpt_corner_ids ||
+        mmd.sculpt_corner_ids_num!=grids) return false;
+    for (int g=0;g<grids;++g) {
+      const auto image=snap.page(key(mmd.sculpt_corner_ids[g]));
+      const auto &native=layer->disps[g];
+      if (!image || (native.disps && (native.level!=level || native.totdisp!=area)))
+        return false;
+      Image witness;
+      if (!read(native.disps,witness) || !image->exact(witness)) return false;
+    }
+    return true;
+  }
+  static std::unique_ptr<RC2HighPageShadow> prepare(
+      const MultiresModifierData &mmd,const RC2OwnedCarryProposal &p)
+  {
+    if (p.uid<=0 || p.level<2 || p.level>9 || p.area<=0 || p.grids<=0 ||
+        p.grids>65536 || int64_t(p.area)*p.grids>131072 ||
+        p.pages.empty() || p.pages.size()>128) return {};
+    try {
+      auto shadow=std::make_unique<RC2HighPageShadow>(p);
+      const auto *layer=bke::multires_layers::active(mmd);
+      if (!layer || layer->sculpt_uid!=p.uid || layer->level!=p.level ||
+          layer->grids_num!=p.grids || layer->disps!=p.original_directory ||
+          !layer->disps || !mmd.sculpt_corner_ids ||
+          mmd.sculpt_corner_ids_num!=p.grids) return {};
+      std::vector<Image> seed(p.grids), oracle(p.grids);
+      std::vector<Edit> edits;
+      edits.reserve(p.grids);
+      for (int g=0;g<p.grids;++g) {
+        const auto &native=layer->disps[g];
+        if (mmd.sculpt_corner_ids[g]<=0 ||
+            (native.disps && (native.level!=p.level || native.totdisp!=p.area)) ||
+            !shadow->read(native.disps,seed[g]) ||
+            !shadow->read(native.disps,oracle[g])) return {};
+        edits.push_back({shadow->key(mmd.sculpt_corner_ids[g]),&seed[g],&oracle[g]});
+      }
+      if (shadow->store.publish(shadow->store.snapshot(),edits).status!=Status::Published)
+        return {};
+      shadow->before=shadow->store.snapshot();
+      if (!shadow->matches(mmd,shadow->before)) return {};
+      edits.clear();
+      seed.clear(); oracle.clear();
+      seed.resize(p.pages.size()); oracle.resize(p.pages.size());
+      for (size_t j=0;j<p.pages.size();++j) {
+        const auto &page=p.pages[j];
+        if (page.grid<0 || page.grid>=p.grids ||
+            mmd.sculpt_corner_ids[page.grid]!=page.corner ||
+            !page.replacement || !shadow->read(page.replacement,seed[j]) ||
+            !shadow->read(page.replacement,oracle[j])) return {};
+        edits.push_back({shadow->key(page.corner),&seed[j],&oracle[j]});
+      }
+      const auto result=shadow->store.publish(shadow->before,edits);
+      if (result.status!=Status::Published && result.status!=Status::Unchanged) return {};
+      shadow->after=shadow->store.snapshot();
+      shadow->copied=result.copied_bytes;
+      shadow->nodes=result.allocated_nodes;
+      for (int g=0;g<p.grids;++g) {
+        const auto k=shadow->key(mmd.sculpt_corner_ids[g]);
+        const auto a=shadow->before.page(k),b=shadow->after.page(k);
+        if (!a || !b) return {};
+        const bool changed_page=!a->exact(*b);
+        if (changed_page) {
+          if (a==b || std::none_of(p.pages.begin(),p.pages.end(),
+              [&](const auto &page) {return page.grid==g;})) return {};
+          ++shadow->changed;
+        }
+        else {
+          if (a!=b) return {};
+          ++shadow->shared;
+        }
+      }
+      if (shadow->copied!=shadow->changed*uint64_t(p.area)*sizeof(float[3])) return {};
+      return shadow;
+    }
+    catch (...) { return {}; }
+  }
+};
+
+/* D4D8C/D/E: compare an independently initialized numeric evaluator
+ * using existing D03 Far assets, then replay the existing six-stage
+ * seam/normal closure on an actual corrected fixture. The full native
+ * view remains authoritative; all candidate work is detached. */
+static void multires_rc2_perf_shadow(const Mesh &mesh,
+                                      const MultiresModifierData &mmd,
+                                      const SubdivCCG &ccg,
+                                      const bke::pbvh::Tree &pbvh,
+                                      const RC2OwnedCarryProposal &proposal,
+                                      const std::vector<float3> &old_pos,
+                                      const std::vector<float3> &old_norm)
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_canonical_seam;
+  using bke::multires_reconstruction_audit::finite_exact;
+  const double start=BLI_time_now_seconds();
+  const char *d03="REFUSED", *region="NOT_ADMITTED", *normal="NOT_ADMITTED";
+  const char *node_preview="NOT_ADMITTED", *s08="NOT_ADMITTED";
+  uint64_t targets=0, raw_slots=0, normal_targets=0, excluded_pos=0, excluded_norm=0;
+  uint64_t selected_nodes=0;
+  try {
+    const auto run=[&]() {
+      if (old_pos.size()!=size_t(ccg.positions.size()) ||
+          old_norm.size()!=size_t(ccg.normals.size()) || ccg.positions.size()>131072)
+        return;
+      auto reference=multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+      if (!reference || !reference->subdiv) return;
+      for (int64_t j=0;j<ccg.positions.size();++j)
+        if (!finite_exact(reference->positions[j],ccg.positions[j]) ||
+            !finite_exact(reference->normals[j],ccg.normals[j])) return;
+      using Owner=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
+      Owner retained(retain_cpu_topology_s02(*reference->subdiv),bke::subdiv::free);
+      if (!retained) return;
+      Settings settings;
+      BKE_multires_subdiv_settings_init(&settings,&mmd);
+      Owner candidate(new_from_retained_cpu_topology_s02(*retained,settings,mesh),
+                      bke::subdiv::free);
+      if (!candidate) return;
+      displacement_attach_from_multires(candidate.get(),&mesh,&mmd,float4x4::identity());
+      if (!candidate->displacement_evaluator ||
+          !displacement_bind_staged_corrections(*candidate,mesh,mmd) ||
+          !eval_begin_from_mesh(candidate.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU) ||
+          !uses_retained_cpu_assets_perf06(*candidate,*retained)) return;
+      /* S08 batch caching is intentionally excluded for corrected scalar
+       * bindings. Report the actual exclusion; never force cache admission. */
+      s08=(candidate->rc2_force_scalar || !candidate->rc2_bound_residuals.is_empty()) ?
+          "SCALAR_GUARD" : "NOT_ADMITTED";
+      const auto faces=mesh.faces();
+      const Span<int> offsets=face_ptex_offset_get(candidate.get());
+      const Slot extent=uint64_t(ccg.positions.size());
+      std::unordered_set<int> face_grids;
+      for (const auto &page:proposal.pages) {
+        if (page.grid<0 || page.grid>=ccg.grids_num) return;
+        const int f=ccg.grid_to_face_map[page.grid];
+        if (!faces.index_range().contains(f) || !faces[f].contains(page.grid)) return;
+        for (int grid:faces[f]) face_grids.insert(grid);
+      }
+      std::vector<int> seeds(face_grids.begin(),face_grids.end());
+      std::sort(seeds.begin(),seeds.end());
+      std::unordered_set<Slot> slots;
+      for (int grid:seeds)
+        for (int j=0;j<ccg.grid_area;++j) slots.insert(Slot(grid)*ccg.grid_area+j);
+      auto global=slots;
+      const auto lookup=[&](int stage,Slot id,Group &group) {
+        Vector<uint64_t> members;
+        bool pair=false;
+        if (!BKE_subdiv_ccg_canonical_seam_group_perf06(ccg,stage,id,members,pair))
+          return false;
+        group.kind=pair?Kind::Pair:Kind::Accumulate;
+        group.slots.assign(members.begin(),members.end());
+        return true;
+      };
+      Perf06PositionPreview positions,normals,raw;
+      const auto query=[&](Slot id,Position &p) {
+        const auto found=raw.find(id);
+        if (found!=raw.end()) {p=found->second;return true;}
+        int ptex;
+        float u,v;
+        if (!multires_perf06_raw_coordinates(ccg,faces,offsets,id,ptex,u,v)) return false;
+        const float3 q=eval_final_point(candidate.get(),ptex,u,v);
+        if (!finite_exact(q,q)) return false;
+        p={q.x,q.y,q.z};
+        if (raw.size()<131072) raw.emplace(id,p);
+        return true;
+      };
+      const auto regional=[&]() {
+        if (!Plan::forward_closure(extent,slots,lookup) ||
+            !Plan::forward_closure_global(extent,global,[&](int stage,const auto &add) {
+              return multires_perf06_enumerate_seam_stage(ccg,faces,stage,add);
+            }) || slots!=global) return false;
+        Plan plan(extent);
+        for (Slot slot:slots) if (!plan.target(slot)) return false;
+        for (int stage=5;stage>=0;--stage)
+          if (!plan.reverse_stage_local(stage,lookup)) return false;
+        targets=slots.size();raw_slots=plan.raw_slots();
+        if (!plan.replay(query,[&](const auto &values) {
+              for (Slot slot:slots) positions.emplace(slot,values.at(slot));
+              return positions.size()==slots.size();
+            })) return false;
+        bool exact=true;
+        for (int64_t j=0;j<ccg.positions.size();++j) {
+          const auto it=positions.find(uint64_t(j));
+          if (it==positions.end()) {
+            const bool same=finite_exact(old_pos[j],reference->positions[j]);
+            excluded_pos+=!same;exact &= same;
+          }
+          else {
+            const auto &p=it->second;
+            exact &= finite_exact(float3(p[0],p[1],p[2]),reference->positions[j]);
+          }
+        }
+        return exact;
+      };
+      region=regional()?"EXACT":"FALLBACK";
+      if (std::strcmp(region,"EXACT")==0) {
+        bool exact=multires_perf06_normal_preview(ccg,seeds,query,lookup,normals,true);
+        normal_targets=normals.size();
+        if (exact) for (int64_t j=0;j<ccg.normals.size();++j) {
+          const auto it=normals.find(uint64_t(j));
+          if (it==normals.end()) {
+            const bool same=finite_exact(old_norm[j],reference->normals[j]);
+            excluded_norm+=!same;exact &= same;
+          }
+          else {
+            const auto &p=it->second;
+            exact &= finite_exact(float3(p[0],p[1],p[2]),reference->normals[j]);
+          }
+        }
+        normal=exact?"EXACT":"FALLBACK";
+      }
+      /* Full retained candidate parity is independent of the local replay. */
+      const SubdivToCCGSettings ccg_settings{2*ccg.grid_size-1,true,false};
+      auto rebuilt=BKE_subdiv_to_ccg(*candidate.release(),ccg_settings,mesh,nullptr,false);
+      if (!rebuilt || rebuilt->positions.size()!=reference->positions.size() ||
+          rebuilt->normals.size()!=reference->normals.size()) return;
+      for (int64_t j=0;j<reference->positions.size();++j)
+        if (!finite_exact(rebuilt->positions[j],reference->positions[j]) ||
+            !finite_exact(rebuilt->normals[j],reference->normals[j])) return;
+      d03="EXACT";
+      if (std::strcmp(region,"EXACT")==0 && std::strcmp(normal,"EXACT")==0) {
+        std::unordered_set<int> grids,seen;
+        for (const auto *preview:{&positions,&normals})
+          for (const auto &entry:*preview) grids.insert(int(entry.first/ccg.grid_area));
+        const auto nodes=pbvh.nodes<bke::pbvh::GridsNode>();
+        bool exact=!grids.empty();
+        for (int i:nodes.index_range()) {
+          bool selected=false;
+          for (int grid:nodes[i].grids()) if (grids.count(grid)) {
+            exact &= seen.insert(grid).second;
+            selected=true;
+          }
+          selected_nodes+=selected;
+        }
+        node_preview=exact && seen.size()==grids.size()?"MAPPED":"FALLBACK";
+      }
+    };
+    run();
+  }
+  catch (...) { d03="REFUSED"; }
+  if (std::strcmp(d03,"EXACT")!=0) {
+    region="NOT_ADMITTED";normal="NOT_ADMITTED";node_preview="NOT_ADMITTED";
+  }
+  std::printf("[STABLE01_RC2_PERF_SHADOW] d03=%s s08=%s region=%s normals=%s pbvh=%s "
+              "targets=%llu raw=%llu normal_targets=%llu excluded_pos=%llu excluded_norm=%llu "
+              "nodes=%llu elapsed_ms=%.6f authority=0\n",
+              d03,s08,region,normal,node_preview,
+              static_cast<unsigned long long>(targets),static_cast<unsigned long long>(raw_slots),
+              static_cast<unsigned long long>(normal_targets),
+              static_cast<unsigned long long>(excluded_pos),
+              static_cast<unsigned long long>(excluded_norm),
+              static_cast<unsigned long long>(selected_nodes),
+              (BLI_time_now_seconds()-start)*1000.0);
+  std::fflush(stdout);
+}
+
 /* D4D5B2: bind the actual original master slots without publishing.
  * The proposal is consumed only after all private readers and the wire
  * encoder have finished. The exchange owns only NEW allocations, and
@@ -15109,6 +15398,10 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
     }
     const auto owner_uid=mmd->modifier.persistent_uid;
     const auto layer_uid=proposal->uid;
+    const double shadow_start=publish?BLI_time_now_seconds():0.0;
+    auto cow=publish?RC2HighPageShadow::prepare(*mmd,*proposal):nullptr;
+    double cow_ms=publish?(BLI_time_now_seconds()-shadow_start)*1000.0:0.0;
+    bool cow_ok=bool(cow);
     RC2OriginalExchange retained;
     const bool restored=multires_rc2_prepare_original_slots(
         *mmd,*proposal,mesh,&ccg,publish?&expected_normals:nullptr,publish?&retained:nullptr);
@@ -15133,7 +15426,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
        * The original master now reconstructs the exact target. Consume the
        * journal through its existing successful-publication clear helper.
        * Leave the memfile dirty flag to the normal save/Undo lifecycle. */
-      const double prepared_ms=(BLI_time_now_seconds()-start)*1000.0;
+      const double prepared_ms=std::max(0.0,(BLI_time_now_seconds()-start)*1000.0-cow_ms);
       const uint64_t changed_high_bytes=pages*uint64_t(ccg.grid_area)*sizeof(float[3]);
       const double rebuild_start=BLI_time_now_seconds();
       ccg.dirty.coords=false;
@@ -15239,7 +15532,14 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
        * the synthetic input with an originally empty footprint. No real
        * brush journal or arbitrary failure recovery; abort on mismatch. */
       const double first_rebuild_ms=(BLI_time_now_seconds()-rebuild_start)*1000.0;
+      if (cow_ok) {
+        const double tick=BLI_time_now_seconds();
+        try {cow_ok=cow->matches(*next_mmd,cow->after);}
+        catch (...) {cow_ok=false;}
+        cow_ms+=(BLI_time_now_seconds()-tick)*1000.0;
+      }
       const double cycle_start=BLI_time_now_seconds();
+      const double cycle_cow_ms=cow_ms;
       uint64_t generation=next_reader.generation;
       int alternate_axis=retained.old_axis_count;
       int alternate_low=retained.old_low_count;
@@ -15380,6 +15680,12 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
             !multires_rc2_carry_geometry_witness(*mesh,*rebuilt_mmd,rebuilt,companion,
                 true,nullptr,nullptr,true))
           fatal("reverse_master");
+        if (cow_ok) {
+          const double tick=BLI_time_now_seconds();
+          try {cow_ok=cow->matches(*rebuilt_mmd,redo?cow->after:cow->before);}
+          catch (...) {cow_ok=false;}
+          cow_ms+=(BLI_time_now_seconds()-tick)*1000.0;
+        }
         generation=reader.generation;
         std::printf("[STABLE01_RC2_LIVE_REVERSAL] result=%s pages=%llu samples=%llu "
                     "old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 "
@@ -15411,7 +15717,35 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         }
       }
       std::printf("[STABLE01_RC2_LIVE_REVERSAL_METRICS] cycle_ms=%.6f scope=DIAGNOSTIC authority=0\n",
-                  (BLI_time_now_seconds()-cycle_start)*1000.0);
+                  std::max(0.0,(BLI_time_now_seconds()-cycle_start)*1000.0-
+                      (cow_ms-cycle_cow_ms)));
+      std::printf("[STABLE01_RC2_COW_SHADOW] result=%s grids=%llu changed=%llu shared=%llu "
+                  "copied_bytes=%llu allocated_nodes=%llu shadow_ms=%.6f authority=0\n",
+                  cow_ok?"MATCH":"REFUSED",
+                  static_cast<unsigned long long>(cow?cow->grids:0),
+                  static_cast<unsigned long long>(cow?cow->changed:0),
+                  static_cast<unsigned long long>(cow?cow->shared:0),
+                  static_cast<unsigned long long>(cow?cow->copied:0),
+                  static_cast<unsigned long long>(cow?cow->nodes:0),cow_ms);
+      cow.reset();
+      /* Reacquire the final native view; all former generation pointers
+       * are invalid. The detached optimization cannot affect publication. */
+      MultiresModifierData *final_mmd=nullptr;
+      for (ModifierData &md:object.modifiers)
+        if (md.type==eModifierType_Multires) final_mmd=reinterpret_cast<MultiresModifierData *>(&md);
+      auto *final_ss=object.runtime->sculpt_session;
+      auto *final_pbvh=bke::object::pbvh_get(object);
+      if (!final_mmd || final_mmd->modifier.persistent_uid!=owner_uid ||
+          !final_ss || !final_pbvh || !final_ss->subdiv_ccg ||
+          !final_ss->multires_ccg_view_valid() ||
+          final_ss->multires_modifier!=final_mmd ||
+          final_pbvh->type()!=bke::pbvh::Type::Grids)
+        fatal("perf_shadow_owner");
+      multires_rc2_perf_shadow(*mesh,*final_mmd,*final_ss->subdiv_ccg,*final_pbvh,
+                              *proposal,baseline_positions,baseline_normals);
+      if (!multires_rc2_carry_geometry_witness(*mesh,*final_mmd,*final_ss->subdiv_ccg,
+                                              forward_bytes,true))
+        fatal("perf_shadow_master");
       std::printf("[STABLE01_RC2_LIVE_METRICS] prepared_ms=%.6f rebuild_ms=%.6f "
                   "changed_high_bytes=%llu layer_write_observed=1 scope=DIAGNOSTIC authority=0\n",
                   prepared_ms,first_rebuild_ms,

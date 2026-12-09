@@ -737,11 +737,30 @@ def validate_live_publication(lines, case, evidence, receipt):
     cycles=[(i,cycle.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_REVERSAL_METRICS]")]
     if len(cycles)!=1 or not cycles[0][1] or not reversals[1][0]<cycles[0][0]<committed[0][0]:
         raise ValueError("Missing or invalid reversal metrics")
+    cow=re.compile(r"^\[STABLE01_RC2_COW_SHADOW\] result=(MATCH|REFUSED) grids=(\d+) changed=(\d+) shared=(\d+) copied_bytes=(\d+) allocated_nodes=(\d+) shadow_ms=(\d+\.\d+) authority=0$")
+    cows=[(i,cow.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_COW_SHADOW]")]
+    perf=re.compile(r"^\[STABLE01_RC2_PERF_SHADOW\] d03=(EXACT|REFUSED) s08=(SCALAR_GUARD|NOT_ADMITTED) region=(EXACT|FALLBACK|NOT_ADMITTED) normals=(EXACT|FALLBACK|NOT_ADMITTED) pbvh=(MAPPED|FALLBACK|NOT_ADMITTED) targets=(\d+) raw=(\d+) normal_targets=(\d+) excluded_pos=(\d+) excluded_norm=(\d+) nodes=(\d+) elapsed_ms=(\d+\.\d+) authority=0$")
+    perfs=[(i,perf.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_PERF_SHADOW]")]
+    if (len(cows)!=1 or not cows[0][1] or len(perfs)!=1 or not perfs[0][1] or
+        not cycles[0][0]<cows[0][0]<perfs[0][0]<committed[0][0]):
+        raise ValueError("Missing or invalid detached performance receipts")
+    cow_row=cows[0][1]
+    perf_row=perfs[0][1]
+    area=((1<<(receipt["level"]-1))+1)**2
+    if cow_row[1]=="MATCH" and (int(cow_row[2])*area!=receipt["samples"] or
+        int(cow_row[3])+int(cow_row[4])!=int(cow_row[2]) or
+        int(cow_row[3])>receipt["pages"] or int(cow_row[5])!=int(cow_row[3])*area*12):
+        raise ValueError("Invalid detached COW accounting")
+    if (perf_row[1]!="EXACT" and any(perf_row[i]!="NOT_ADMITTED" for i in (3,4,5)) or
+        perf_row[3]=="EXACT" and (not 0<int(perf_row[6])<=int(perf_row[7])<=receipt["samples"] or int(perf_row[9])) or
+        perf_row[4]=="EXACT" and (perf_row[3]!="EXACT" or not 0<int(perf_row[8])<=receipt["samples"] or int(perf_row[10])) or
+        perf_row[5]=="MAPPED" and (perf_row[4]!="EXACT" or not int(perf_row[11]))):
+        raise ValueError("Invalid detached regional accounting")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
     if (len(metrics)!=1 or not metrics[0][1] or
-        not cycles[0][0]<metrics[0][0]<committed[0][0] or
+        not perfs[0][0]<metrics[0][0]<committed[0][0] or
         int(metrics[0][1][3])!=expected_bytes):
         raise ValueError("Missing or invalid diagnostic publication metrics")
     return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
@@ -750,7 +769,15 @@ def validate_live_publication(lines, case, evidence, receipt):
                 changed_high_bytes=expected_bytes,layer_write_observed=True,
                 escrow_rebind="REBOUND_NO_STORE",clean_reverse="RESTORED",
                 clean_reinstall="REINSTALLED",pending_replay="SYNTHETIC_NO_BRUSH",
-                cycle_ms=float(cycles[0][1][1]))
+                cycle_ms=float(cycles[0][1][1]),
+                cow_shadow=dict(result=cow_row[1],grids=int(cow_row[2]),
+                    changed=int(cow_row[3]),shared=int(cow_row[4]),copied_bytes=int(cow_row[5]),
+                    allocated_nodes=int(cow_row[6]),shadow_ms=float(cow_row[7])),
+                perf_shadow=dict(d03=perf_row[1],s08=perf_row[2],region=perf_row[3],
+                    normals=perf_row[4],pbvh=perf_row[5],targets=int(perf_row[6]),
+                    raw=int(perf_row[7]),normal_targets=int(perf_row[8]),
+                    excluded_pos=int(perf_row[9]),excluded_norm=int(perf_row[10]),
+                    nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
 def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):

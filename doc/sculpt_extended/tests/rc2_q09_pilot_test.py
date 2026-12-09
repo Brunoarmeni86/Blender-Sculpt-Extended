@@ -27,6 +27,8 @@ class LivePublicationGate(unittest.TestCase):
               "[RC2_Q09_CARRY_CCG] result=MATCH samples=93636 mismatch=0 scope=MODIFIER_CCG",
               "[STABLE01_RC2_LIVE_REVERSAL] result=REINSTALLED pages=1 samples=93636 old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 journal_clean=1 authority=0",
               "[STABLE01_RC2_LIVE_REVERSAL_METRICS] cycle_ms=40.000000 scope=DIAGNOSTIC authority=0",
+              "[STABLE01_RC2_COW_SHADOW] result=MATCH grids=1156 changed=1 shared=1155 copied_bytes=972 allocated_nodes=12 shadow_ms=10.000000 authority=0",
+              "[STABLE01_RC2_PERF_SHADOW] d03=EXACT s08=SCALAR_GUARD region=EXACT normals=EXACT pbvh=MAPPED targets=324 raw=400 normal_targets=500 excluded_pos=0 excluded_norm=0 nodes=2 elapsed_ms=20.000000 authority=0",
               "[STABLE01_RC2_LIVE_METRICS] prepared_ms=12.000000 rebuild_ms=20.000000 changed_high_bytes=972 layer_write_observed=1 scope=DIAGNOSTIC authority=0",
               "[STABLE01_RC2_LIVE_PUBLISH] result=COMMITTED pages=1 samples=93636 packet_exact=1 old_retired=1 pbvh_rebuilt=1 journal_cleared=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 scope=DISPOSABLE_SYNTHETIC authority=0"]
         self.assertEqual(validate_live_publication(rows,0,evidence,receipt)["result"],"COMMITTED")
@@ -41,6 +43,9 @@ class LivePublicationGate(unittest.TestCase):
                     rows[:6]+[rows[6].replace("changed=1","changed=2")]+rows[7:],
                     rows[:8]+[rows[8].replace("REINSTALLED","RESTORED")]+rows[9:],
                     rows[:9]+rows[10:],rows+[rows[5]],rows+[rows[6]],
+                    rows[:10]+rows[11:],rows[:11]+rows[12:],rows+[rows[10]],rows+[rows[11]],
+                    rows[:10]+[rows[10].replace("copied_bytes=972","copied_bytes=0")]+rows[11:],
+                    rows[:11]+[rows[11].replace("excluded_pos=0","excluded_pos=1")]+rows[12:],
                     rows[:-1]+[rows[-1].replace("old_retired=1","old_retired=0")],
                     rows[:-1]+[rows[-1].replace("journal_cleared=1","journal_cleared=0")],
                     rows[:-2]+rows[-1:],
