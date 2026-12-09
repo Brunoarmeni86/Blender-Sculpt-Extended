@@ -71,6 +71,7 @@ struct MultiresDisplacementData {
    * Controls that initialize() was called prior to eval_displacement(). */
   bool is_initialized = false;
   bool borrowed_native_shadow = false;
+  bool staged_binding_complete = false;
   Vector<MultiresAxisCorrection> axis_shadow;
   float axis_shadow_strength = 0.0f;
 };
@@ -1004,6 +1005,134 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
   if (!typed_axis.is_empty() &&
       !displacement_set_multires_axis_shadow(subdiv, *typed_owner, typed_axis.as_span()))
     return false;
+  /* Set only after the entire typed binding completed. Explicit shadow
+   * substitutions are intentionally not eligible for descriptor retarget. */
+  static_cast<MultiresDisplacementData *>(binding->user_data)->staged_binding_complete =
+      !explicit_axis;
+  return true;
+}
+
+/* RC2 D4D4b: rebase every borrowed descriptor identity in an otherwise
+ * identical, exclusively owned prepared evaluator. The source and target
+ * descriptors must both remain valid through this call. This is NOT a
+ * means of updating a concurrently used evaluator. */
+bool displacement_retarget_staged_corrections(Subdiv &subdiv,
+                                               const Mesh &mesh,
+                                               const MultiresModifierData &source,
+                                               const MultiresModifierData &target)
+{
+  const auto *binding=subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data ||
+      &source==&target || !subdiv.rc2_force_scalar ||
+      !subdiv.rc2_raw_position_shadow.is_empty() || !subdiv.rc2_tangent_low_shadow.is_empty() ||
+      subdiv.rc2_tangent_low_directory || subdiv.rc2_tangent_low_area ||
+      source.sculpt_displacement_enabled || target.sculpt_displacement_enabled ||
+      source.sculpt_shrinkwrap_enabled || target.sculpt_shrinkwrap_enabled ||
+      source.modifier.persistent_uid!=target.modifier.persistent_uid ||
+      source.totlvl!=target.totlvl || source.sculptlvl!=target.sculptlvl ||
+      source.totlvl<2 || source.totlvl>9 ||
+      source.sculpt_layers.count()!=target.sculpt_layers.count() ||
+      source.sculpt_layers.count()>16 || mesh.corners_num<=0 ||
+      !source.sculpt_corner_ids || !target.sculpt_corner_ids ||
+      source.sculpt_corner_ids_num!=mesh.corners_num ||
+      target.sculpt_corner_ids_num!=mesh.corners_num ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data),CD_MDISPS))
+    return false;
+  auto &data=*static_cast<MultiresDisplacementData *>(binding->user_data);
+  if (!data.is_initialized || !data.staged_binding_complete ||
+      data.borrowed_native_shadow || data.texture.active ||
+      data.subdiv!=&subdiv || data.mesh!=&mesh || data.mmd!=&source ||
+      data.top_level!=source.totlvl ||
+      data.grid_size!=grid_size_from_level(source.totlvl) ||
+      !data.mdisps ||
+      data.mdisps!=CustomData_get_layer(&mesh.corner_data,CD_MDISPS) ||
+      data.masks!=CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK) ||
+      data.faces.data().data()!=mesh.faces().data().data() ||
+      data.faces.size()!=mesh.faces_num)
+    return false;
+  const int area=data.grid_size*data.grid_size;
+  if (int64_t(mesh.corners_num)*area>131072 ||
+      subdiv.rc2_bound_residual_area!=area) return false;
+  const size_t corner_bytes=size_t(mesh.corners_num)*sizeof(int);
+  if (MEM_allocN_len(source.sculpt_corner_ids)<corner_bytes ||
+      MEM_allocN_len(target.sculpt_corner_ids)<corner_bytes ||
+      std::memcmp(source.sculpt_corner_ids,target.sculpt_corner_ids,corner_bytes)!=0)
+    return false;
+  Settings before{},after{};
+  BKE_multires_subdiv_settings_init(&before,&source);
+  BKE_multires_subdiv_settings_init(&after,&target);
+  if (!settings_equal(&before,&after) || !settings_equal(&before,&subdiv.settings))
+    return false;
+  const auto a_inventory=multires_layers::inspect_storage(source,mesh,true);
+  const auto b_inventory=multires_layers::inspect_storage(target,mesh,true);
+  if (a_inventory.binding!=multires_owner::Binding::Matched || a_inventory.rejected ||
+      b_inventory.binding!=multires_owner::Binding::Matched || b_inventory.rejected)
+    return false;
+
+  /* Prepare a mapping for every ordinal, not merely the active layer:
+   * Low records refer to stack ordinals and directory identities. No
+   * allocation or callback is allowed during the final pointer exchange. */
+  std::vector<const MultiresSculptLayer *> old_layers,new_layers,next_sampled;
+  for (const auto &layer:source.sculpt_layers) old_layers.push_back(&layer);
+  for (const auto &layer:target.sculpt_layers) new_layers.push_back(&layer);
+  for (size_t i=0;i<old_layers.size();++i) {
+    const auto &a=*old_layers[i],&b=*new_layers[i];
+    if (a.sculpt_uid!=b.sculpt_uid || a.level!=b.level || a.flag!=b.flag ||
+        std::memcmp(&a.strength,&b.strength,sizeof(float))!=0 ||
+        a.base_deltas || b.base_deltas || a.base_verts_num || b.base_verts_num ||
+        a.grids_num!=b.grids_num || bool(a.disps)!=bool(b.disps) ||
+        !multires_layers::axis_stage_valid(a) || !multires_layers::axis_stage_valid(b) ||
+        !multires_layers::residual_stage_valid(a) || !multires_layers::residual_stage_valid(b) ||
+        a.axis_stage_num!=b.axis_stage_num || a.residual_stage_num!=b.residual_stage_num)
+      return false;
+    if (a.disps) {
+      if (a.grids_num!=mesh.corners_num) return false;
+      for (int g=0;g<a.grids_num;++g) {
+        const auto &x=a.disps[g],&y=b.disps[g];
+        if (x.disps!=y.disps || x.hidden!=y.hidden || x.level!=y.level ||
+            x.totdisp!=y.totdisp) return false;
+      }
+    }
+    for (int j=0;j<a.axis_stage_num;++j) {
+      const auto &x=a.axis_stage[j],&y=b.axis_stage[j];
+      if (x.corner_id!=y.corner_id || x.sample!=y.sample ||
+          std::memcmp(x.high,y.high,sizeof(x.high))!=0 ||
+          std::memcmp(&x.tangent_z,&y.tangent_z,sizeof(float))!=0) return false;
+    }
+    for (int j=0;j<a.residual_stage_num;++j) {
+      const auto &x=a.residual_stage[j],&y=b.residual_stage[j];
+      if (x.corner_id!=y.corner_id || x.sample!=y.sample ||
+          std::memcmp(x.high,y.high,sizeof(x.high))!=0 ||
+          std::memcmp(x.low,y.low,sizeof(x.low))!=0) return false;
+    }
+    if (multires_layers::is_effective(a) && a.disps && a.level>0) {
+      if (next_sampled.size()>=size_t(data.sampled_layers.size()) ||
+          data.sampled_layers[next_sampled.size()]!=&a) return false;
+      /* Reject ambiguous directory identities in both generations. */
+      for (size_t j=0;j<i;++j) {
+        if (multires_layers::is_effective(*old_layers[j]) && old_layers[j]->level>0 &&
+            (a.disps==old_layers[j]->disps || b.disps==new_layers[j]->disps))
+          return false;
+      }
+      next_sampled.push_back(&b);
+    }
+  }
+  if (next_sampled.size()!=size_t(data.sampled_layers.size())) return false;
+  for (const auto &r:subdiv.rc2_bound_residuals) {
+    if (r.ordinal<0 || size_t(r.ordinal)>=old_layers.size() ||
+        !r.directory || r.directory!=old_layers[r.ordinal]->disps ||
+        !multires_layers::is_effective(*old_layers[r.ordinal]) ||
+        !new_layers[r.ordinal]->disps) return false;
+  }
+
+  /* Only equivalent, pinned payloads reached this point. The Axis list
+   * and range offsets are value-owned; Low directory keys must be rebased
+   * together with the sampled layer pointers and the modifier identity. */
+  for (int i=0;i<data.sampled_layers.size();++i)
+    data.sampled_layers[i]=next_sampled[size_t(i)];
+  for (auto &r:subdiv.rc2_bound_residuals)
+    r.directory=new_layers[r.ordinal]->disps;
+  data.mmd=&target;
   return true;
 }
 
