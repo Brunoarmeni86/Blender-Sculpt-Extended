@@ -10,12 +10,12 @@ import struct
 from rc2_residual_io_runner import validate_channel_snapshot, validate_original_rehearsal
 
 
-from rc2_residual_io_runner import validate_live_publication, validate_corrected_batch_shadow
+from rc2_residual_io_runner import validate_live_publication, validate_corrected_batch_shadow, validate_rebuild_cost
 
 
 class CorrectedBatchGate(unittest.TestCase):
     def test_full_fixture_and_control(self):
-        row="[STABLE01_RC2_CORRECTED_BATCH] result=SHADOW points=93636 checked=93636 mismatched=0 invalid=0 candidate_worker_ms=1.000000 scalar_worker_ms=2.000000 authority=0"
+        row="[STABLE01_RC2_CORRECTED_BATCH] result=SHADOW points=93636 checked=93636 mismatched=0 invalid=0 candidate_worker_ms=1.000000 scalar_worker_ms=2.000000 native_map=1 written=93636 authority=0"
         self.assertEqual(validate_corrected_batch_shadow([row],93636,True)[0]["checked"],93636)
         self.assertEqual(validate_corrected_batch_shadow([],93636,False),[])
         for bad in ([],[row.replace("93636","81")],
@@ -23,11 +23,26 @@ class CorrectedBatchGate(unittest.TestCase):
                     [row.replace("mismatched=0","mismatched=1")],
                     [row.replace("invalid=0","invalid=1")],
                     [row.replace("result=SHADOW","result=REFUSED")],
+                    [row.replace("native_map=1","native_map=0")],
+                    [row.replace("written=93636","written=1")],
                     [row.replace("authority=0","authority=1")]):
             with self.assertRaises(ValueError):
                 validate_corrected_batch_shadow(bad,93636,True)
         with self.assertRaises(ValueError):
             validate_corrected_batch_shadow([row],93636,False)
+
+
+class RebuildCostGate(unittest.TestCase):
+    def test_route_and_time_budget(self):
+        same="[STABLE01_RC2_REBUILD_COST] phase=REVERSE route=SAME_VIEW retire_ms=0.000000 graph_ms=0.000000 sculpt_ms=0.000000 verify_ms=1.000000 authority=0"
+        full="[STABLE01_RC2_REBUILD_COST] phase=REINSTALL route=FULL_REBUILD retire_ms=1.000000 graph_ms=2.000000 sculpt_ms=3.000000 verify_ms=4.000000 authority=0"
+        transitions=[dict(phase="REVERSE",route="SAME_VIEW",elapsed_ms=2.0),
+                     dict(phase="REINSTALL",route="FULL_REBUILD",elapsed_ms=12.0)]
+        self.assertEqual(validate_rebuild_cost([same,full],transitions)[1]["graph_ms"],2.0)
+        for bad in ([same],[full,same],[same.replace("graph_ms=0.000000","graph_ms=0.100000"),full],
+                    [same,full.replace("graph_ms=2.000000","graph_ms=20.000000")]):
+            with self.assertRaises(ValueError):
+                validate_rebuild_cost(bad,transitions)
 
 
 class LivePublicationGate(unittest.TestCase):

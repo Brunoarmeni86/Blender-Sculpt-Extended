@@ -920,8 +920,24 @@ def validate_live_publication(lines, case, evidence, receipt, keep_reverse=False
                     nodes=int(perf_row[11]),elapsed_ms=float(perf_row[12])))
 
 
+def validate_rebuild_cost(lines, transitions):
+    pattern=re.compile(r"^\[STABLE01_RC2_REBUILD_COST\] phase=(REVERSE|REINSTALL) route=(SAME_VIEW|FULL_REBUILD) retire_ms=(\d+\.\d+) graph_ms=(\d+\.\d+) sculpt_ms=(\d+\.\d+) verify_ms=(\d+\.\d+) authority=0$")
+    rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_REBUILD_COST]")]
+    if len(rows)!=2 or len(transitions)!=2 or not all(rows):
+        raise ValueError("Missing or malformed rebuild cost")
+    result=[]
+    for v,t in zip(rows,transitions):
+        costs=dict(retire_ms=float(v[3]),graph_ms=float(v[4]),sculpt_ms=float(v[5]),verify_ms=float(v[6]))
+        if (v[1]!=t["phase"] or v[2]!=t["route"] or
+            (v[2]=="SAME_VIEW" and any(costs[k]!=0 for k in ("retire_ms","graph_ms","sculpt_ms"))) or
+            sum(costs.values())>t["elapsed_ms"]+0.01):
+            raise ValueError("Rebuild cost inconsistent with transition")
+        result.append(dict(phase=v[1],route=v[2],**costs))
+    return result
+
+
 def validate_corrected_batch_shadow(lines, expected_samples, requested):
-    pattern=re.compile(r"^\[STABLE01_RC2_CORRECTED_BATCH\] result=(SHADOW|REFUSED) points=(\d+) checked=(\d+) mismatched=(\d+) invalid=(\d+) candidate_worker_ms=(\d+\.\d+) scalar_worker_ms=(\d+\.\d+) authority=0$")
+    pattern=re.compile(r"^\[STABLE01_RC2_CORRECTED_BATCH\] result=(SHADOW|REFUSED) points=(\d+) checked=(\d+) mismatched=(\d+) invalid=(\d+) candidate_worker_ms=(\d+\.\d+) scalar_worker_ms=(\d+\.\d+) native_map=([01]) written=(\d+) authority=0$")
     rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_CORRECTED_BATCH]")]
     if not requested:
         if rows:
@@ -931,9 +947,9 @@ def validate_corrected_batch_shadow(lines, expected_samples, requested):
         raise ValueError("Missing or malformed corrected batch shadow")
     result=[dict(route=v[1],points=int(v[2]),checked=int(v[3]),
         mismatched=int(v[4]),invalid=int(v[5]),candidate_worker_ms=float(v[6]),
-        scalar_worker_ms=float(v[7])) for v in rows]
-    if not all(v["route"]=="SHADOW" and 0<v["points"]==v["checked"]<=131072 and
-               v["mismatched"]==v["invalid"]==0 for v in result):
+        scalar_worker_ms=float(v[7]),native_map=bool(int(v[8])),written=int(v[9])) for v in rows]
+    if not all(v["route"]=="SHADOW" and 0<v["points"]==v["checked"]==v["written"]<=131072 and
+               v["native_map"] and v["mismatched"]==v["invalid"]==0 for v in result):
         raise ValueError("Corrected batch shadow refused or divergent (scalar retained)")
     if not any(v["points"]==expected_samples for v in result):
         raise ValueError("Corrected batch did not cover pinned fixture extent")
@@ -993,6 +1009,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             if packet.read_bytes()!=baseline_packet.read_bytes():
                 raise ValueError("Live candidate differs from reversible baseline")
             row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
+            row["rebuild_cost"]=validate_rebuild_cost(lines,row["publication"]["transitions"])
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows

@@ -16260,6 +16260,8 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         /* Do not retain capacity across a depsgraph rebuild or outside
          * this disposable pair, even on a conservative fallback. */
         if (!kept) std::vector<float3>().swap(raw_witness_scratch);
+        double retire_ms=0, graph_ms=0, sculpt_ms=0;
+        const double retire_start=BLI_time_now_seconds();
         if (kept) {
           if (!bke::subdiv::displacement_reader_generation_rc2(
                   before.generation,still_registered,complete) || still_registered || !complete ||
@@ -16276,13 +16278,19 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                  !bke::subdiv::displacement_reader_generation_rc2(
                      generation,still_registered,complete) || !still_registered || !complete)
           fatal("reverse_retire");
+        if (!kept) retire_ms=(BLI_time_now_seconds()-retire_start)*1000.0;
         if (rc2_live_target_active.exchange(redo,std::memory_order_acq_rel)==redo)
           fatal("reverse_target_state");
         if (!kept) {
+          const double graph_start=BLI_time_now_seconds();
           DEG_id_tag_update(&object.id,ID_RECALC_GEOMETRY);
           BKE_scene_graph_evaluated_ensure(depsgraph,bmain);
+          const double sculpt_start=BLI_time_now_seconds();
+          graph_ms=(sculpt_start-graph_start)*1000.0;
           BKE_sculpt_update_object_for_edit(depsgraph,&object,false);
+          sculpt_ms=(BLI_time_now_seconds()-sculpt_start)*1000.0;
         }
+        const double verify_start=BLI_time_now_seconds();
         /* No dereference of retired current pointers on the full route. */
         if (object.data!=&mesh->id || !object.modifiers.is_single())
           fatal("reverse_rebuilt_owner");
@@ -16334,7 +16342,12 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           catch (...) {cow_ok=false;}
           cow_ms+=(BLI_time_now_seconds()-tick)*1000.0;
         }
+        const double verify_ms=(BLI_time_now_seconds()-verify_start)*1000.0;
         generation=reader.generation;
+        std::printf("[STABLE01_RC2_REBUILD_COST] phase=%s route=%s retire_ms=%.6f "
+                    "graph_ms=%.6f sculpt_ms=%.6f verify_ms=%.6f authority=0\n",
+                    redo?"REINSTALL":"REVERSE",kept?"SAME_VIEW":"FULL_REBUILD",
+                    retire_ms,graph_ms,sculpt_ms,verify_ms);
         std::printf("[STABLE01_RC2_LIVE_REVERSAL] result=%s pages=%llu samples=%llu "
                     "old_retired=1 pbvh_rebuilt=%d positions_diff=0 normals_diff=0 "
                     "master_diff=0 companions_diff=0 journal_clean=1 authority=0\n",
