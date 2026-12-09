@@ -719,18 +719,31 @@ def validate_live_publication(lines, case, evidence, receipt):
         int(escrows[0][1][1])!=receipt["pages"] or
         not any(s==view for s in lines[installed[0][0]:escrows[0][0]])):
         raise ValueError("Missing or invalid post-rebuild escrow rebind")
+    reversal=re.compile(r"^\[STABLE01_RC2_LIVE_REVERSAL\] result=(RESTORED|REINSTALLED) pages=(\d+) samples=(\d+) old_retired=1 pbvh_rebuilt=1 positions_diff=0 normals_diff=0 master_diff=0 companions_diff=0 journal_clean=1 authority=0$")
+    reversals=[(i,reversal.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_REVERSAL]")]
+    if (len(reversals)!=2 or not all(m for _,m in reversals) or
+        [m[1] for _,m in reversals]!=["RESTORED","REINSTALLED"] or
+        any(int(m[2])!=receipt["pages"] or int(m[3])!=receipt["samples"] for _,m in reversals) or
+        not escrows[0][0]<reversals[0][0]<reversals[1][0]<committed[0][0] or
+        not any(s==view for s in lines[reversals[0][0]:reversals[1][0]])):
+        raise ValueError("Missing or invalid native clean reverse/reinstall")
+    cycle=re.compile(r"^\[STABLE01_RC2_LIVE_REVERSAL_METRICS\] cycle_ms=(\d+\.\d+) scope=DIAGNOSTIC authority=0$")
+    cycles=[(i,cycle.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_REVERSAL_METRICS]")]
+    if len(cycles)!=1 or not cycles[0][1] or not reversals[1][0]<cycles[0][0]<committed[0][0]:
+        raise ValueError("Missing or invalid reversal metrics")
     metric=re.compile(r"^\[STABLE01_RC2_LIVE_METRICS\] prepared_ms=(\d+\.\d+) rebuild_ms=(\d+\.\d+) changed_high_bytes=(\d+) layer_write_observed=1 scope=DIAGNOSTIC authority=0$")
     metrics=[(i,metric.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_LIVE_METRICS]")]
     expected_bytes=receipt["pages"]*((1<<(receipt["level"]-1))+1)**2*12
     if (len(metrics)!=1 or not metrics[0][1] or
-        not escrows[0][0]<metrics[0][0]<committed[0][0] or
+        not cycles[0][0]<metrics[0][0]<committed[0][0] or
         int(metrics[0][1][3])!=expected_bytes):
         raise ValueError("Missing or invalid diagnostic publication metrics")
     return dict(result="COMMITTED",scope="DISPOSABLE_SYNTHETIC",authority=False,
                 pages=receipt["pages"],samples=receipt["samples"],
                 prepared_ms=float(metrics[0][1][1]),rebuild_ms=float(metrics[0][1][2]),
                 changed_high_bytes=expected_bytes,layer_write_observed=True,
-                escrow_rebind="REBOUND_NO_STORE")
+                escrow_rebind="REBOUND_NO_STORE",clean_reverse="RESTORED",
+                clean_reinstall="REINSTALLED",cycle_ms=float(cycles[0][1][1]))
 
 
 def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None):
