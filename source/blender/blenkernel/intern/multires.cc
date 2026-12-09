@@ -13650,12 +13650,38 @@ static bool multires_rc2_private_exchange_trial(
              std::swap(active->residual_stage_num,next_low_count);
            });
   };
-  const auto exact_view=[&](bool forward) {
+  const auto exact_payload=[&](bool forward) {
+    for (const auto &p : proposal.pages) {
+      const auto *installed=directory[p.grid].disps;
+      const auto *expected=forward ? p.replacement : p.original;
+      if (bool(installed)!=bool(expected) ||
+          (installed && (installed==expected ||
+                         MEM_allocN_len(installed)<page_bytes ||
+                         std::memcmp(installed,expected,page_bytes)!=0))) return false;
+    }
+    const auto *expected=forward ? proposal.terms : layer;
+    const auto same_terms=[](const auto *a,int na,const auto *b,int nb) {
+      if (na!=nb || na<0 || bool(a)!=bool(b)) return false;
+      return na==0 ? !a : a && a!=b &&
+          MEM_allocN_len(a)>=size_t(na)*sizeof(*a) &&
+          std::memcmp(a,b,size_t(na)*sizeof(*a))==0;
+    };
+    return same_terms(active->axis_stage,active->axis_stage_num,
+                      expected->axis_stage,expected->axis_stage_num) &&
+           same_terms(active->residual_stage,active->residual_stage_num,
+                      expected->residual_stage,expected->residual_stage_num);
+  };
+  const auto exact_view=[&](bool forward, bool *r_opposite_rejected=nullptr) {
     auto view=multires_perf06_full_reference(mesh,shadow,ccg,nullptr,{},{},{},true);
     if (!view || view->positions.size()!=ccg.positions.size()) return false;
-    for (int64_t slot=0;slot<ccg.positions.size();++slot)
+    bool opposite_rejected=false;
+    for (int64_t slot=0;slot<ccg.positions.size();++slot) {
       if (!finite_exact(view->positions[slot],
                         forward ? ccg.positions[slot] : original_positions[slot])) return false;
+      opposite_rejected |= !finite_exact(view->positions[slot],
+                        forward ? original_positions[slot] : ccg.positions[slot]);
+    }
+    if (r_opposite_rejected) *r_opposite_rejected=opposite_rejected;
     return true;
   };
   /* Synthetic epoch mismatch must not exchange any pointer. Then exercise
@@ -13663,8 +13689,9 @@ static bool multires_rc2_private_exchange_trial(
    * Each view is destroyed inside exact_view before the next exchange. */
   const auto initial_revisions=revisions;
   if (exchange(2) || revisions.channel!=initial_revisions.channel || !ready() ||
-      !exact_view(false))
+      !exact_payload(false) || !exact_view(false))
     return false;
+  bool wrong_postcondition_refused=false;
   for (int step=0;step<3;++step) {
     if (step) {
       if (!pages.rebind([&](uint64_t key) -> Grid ** {
@@ -13681,12 +13708,22 @@ static bool multires_rc2_private_exchange_trial(
     }
     const auto previous=revisions;
     if (!exchange(1) || revisions.exhausted || revisions.channel==previous.channel ||
-        !exact_view(step!=1)) return false;
+        !exact_payload(step!=1) ||
+        !exact_view(step!=1,step==0 ? &wrong_postcondition_refused : nullptr)) return false;
+    /* First forward state is deliberately tested against the old surface
+     * as a negative postcondition. Reverse on the next step only after
+     * the private reader was retired. This is a simulated failure, not
+     * an injected failure of the production evaluator or live writer. */
+    if (step==0 && !wrong_postcondition_refused) return false;
     pages.release_binding();
     if (axis_used) axis.release_binding();
     if (low_used) low.release_binding();
-    if (ready()) return false;
+    const auto retired_revisions=revisions;
+    if (ready() || exchange(1) || revisions.channel!=retired_revisions.channel ||
+        !exact_payload(step!=1)) return false;
   }
+  std::printf("[STABLE01_RC2_PRIVATE_ROLLBACK] result=MATCH wrong_surface_refused=1 "
+              "payload_states=3 retired_refusals=3 master_stores=0 authority=0\n");
   std::printf("[STABLE01_RC2_PRIVATE_EXCHANGE] result=MATCH states=3 stale_refused=1 "
               "pages=%llu master_stores=0 authority=0\n",
               static_cast<unsigned long long>(pages.size()));
