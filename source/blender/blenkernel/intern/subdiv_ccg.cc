@@ -1341,7 +1341,7 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
 {
   /* The batch high-only sum bypasses eval_final_point's Low term.
    * Keep the certified scalar route for all explicit correction bindings. */
-  if (!subdiv.rc2_bound_residuals.is_empty() ||
+  if (subdiv.rc2_force_scalar || !subdiv.rc2_bound_residuals.is_empty() ||
       !subdiv.rc2_tangent_low_shadow.is_empty() || !subdiv.rc2_raw_position_shadow.is_empty())
     return false;
   const char *env = std::getenv("BLENDER_MULTIRES_CCG_FULL_BATCH");
@@ -1640,6 +1640,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   threading::EnumerableThreadSpecific<SubdivCCGFaceBatchScratch> face_batch_scratch;
   SubdivCCGBatchProfile batch_profile;
   const bool can_batch_displaced =
+      !subdiv.rc2_force_scalar && subdiv.rc2_bound_residuals.is_empty() &&
+      subdiv.rc2_tangent_low_shadow.is_empty() && subdiv.rc2_raw_position_shadow.is_empty() &&
       subdiv.displacement_evaluator != nullptr && subdiv.evaluator != nullptr &&
       subdiv.evaluator->eval_output != nullptr;
 
@@ -2078,7 +2080,10 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
                                flag_enabled("BLENDER_MULTIRES_CCG_FULL_BATCH") ||
                                flag_enabled("BLENDER_MULTIRES_CCG_TILED_BATCH_S04");
     const int side = subdiv_ccg->grid_size;
-    const bool enabled = allow_limit_cache_s08 && batch_enabled &&
+    const bool enabled = allow_limit_cache_s08 && batch_enabled && !subdiv.rc2_force_scalar &&
+                         subdiv.rc2_bound_residuals.is_empty() &&
+                         subdiv.rc2_tangent_low_shadow.is_empty() &&
+                         subdiv.rc2_raw_position_shadow.is_empty() &&
                          limit_env && std::strcmp(limit_env, "1") == 0 &&
                          cache_env && std::strcmp(cache_env, "1") == 0 &&
                          subdiv.evaluator && subdiv.evaluator->type == OPENSUBDIV_EVALUATOR_CPU &&

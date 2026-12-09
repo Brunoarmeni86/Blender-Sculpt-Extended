@@ -298,6 +298,8 @@ struct Subdiv {
   Array<MultiresBoundResidual> rc2_bound_residuals;
   Array<MultiresBoundResidualRange> rc2_bound_residual_ranges;
   int rc2_bound_residual_area = 0;
+  /* Explicit correction/reference binding: do not use High-only CCG batches. */
+  bool rc2_force_scalar = false;
 };
 
 /* -------------------------------------------------------------------- */

@@ -640,7 +640,9 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     }
   }
   residual_io_seed(*mmd);
-  q09_seed_master(*mmd);
+  if (!BLO_read_data_is_undo(reader)) {
+    q09_seed_master(*mmd);
+  }
   residual_io_trace(*mmd, "READ");
   /* Upgrade legacy dense zero payloads at the non-interactive file-load
    * boundary. This reduces resident memory without adding work to strokes. */
@@ -1168,6 +1170,7 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
           if (use_axis && !displacement_set_multires_axis_shadow(
                               *ref, *owner, Span<MultiresAxisCorrection>(&axis, 1)))
             return std::unique_ptr<SubdivCCG>{};
+          ref->rc2_force_scalar = true;
           if (use_low) {
             ref->rc2_tangent_low_shadow.reinitialize(1);
             ref->rc2_tangent_low_shadow[0] = {uint64_t(low_slot), float3(l.low)};
@@ -1207,14 +1210,25 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
           valid = mismatch == 0 && axis_changed == 1 && low_changed == 1 && outside == 0;
         }
       }
+      uint64_t geometry_hash = 14695981039346656037ULL;
+      for (const float3 &p : ccg.positions) {
+        for (int a = 0; a < 3; ++a) {
+          const float v = p[a];
+          uint32_t bits;
+          std::memcpy(&bits, &v, sizeof(bits));
+          geometry_hash ^= bits;
+          geometry_hash *= 1099511628211ULL;
+        }
+      }
       std::printf("[RC2_Q09_CCG] result=%s samples=%lld mismatch=%llu axis_changed=%llu "
-                  "low_changed=%llu outside=%llu scope=MODIFIER_CCG\n",
+                  "low_changed=%llu outside=%llu hash=%016llx scope=MODIFIER_CCG\n",
                   valid ? "MATCH" : "FAIL",
                   static_cast<long long>(ccg.positions.size()),
                   static_cast<unsigned long long>(mismatch),
                   static_cast<unsigned long long>(axis_changed),
                   static_cast<unsigned long long>(low_changed),
-                  static_cast<unsigned long long>(outside));
+                  static_cast<unsigned long long>(outside),
+                  static_cast<unsigned long long>(geometry_hash));
       std::fflush(stdout);
       if (!valid) {
         BKE_id_free(nullptr, result);

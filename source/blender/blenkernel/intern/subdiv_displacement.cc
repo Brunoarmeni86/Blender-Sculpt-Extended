@@ -19,6 +19,7 @@ void displacement_detach(Subdiv *subdiv)
   subdiv->rc2_bound_residuals = {};
   subdiv->rc2_bound_residual_ranges = {};
   subdiv->rc2_bound_residual_area = 0;
+  subdiv->rc2_force_scalar = false;
   subdiv->rc2_tangent_low_shadow = {};
   subdiv->rc2_tangent_low_directory = nullptr;
   subdiv->rc2_tangent_low_area = 0;

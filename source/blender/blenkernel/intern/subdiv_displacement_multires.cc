@@ -843,6 +843,7 @@ bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
   }
   data.axis_shadow.extend(corrections);
   data.axis_shadow_strength = layer.strength;
+  subdiv.rc2_force_scalar = true;
   return true;
 }
 
@@ -992,6 +993,7 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
   subdiv.rc2_bound_residual_ranges.reinitialize(ranges.size());
   std::copy(ranges.begin(), ranges.end(), subdiv.rc2_bound_residual_ranges.begin());
   subdiv.rc2_bound_residual_area = area;
+  subdiv.rc2_force_scalar = true;
 
   if (!typed_axis.is_empty() &&
       !displacement_set_multires_axis_shadow(subdiv, *typed_owner, typed_axis.as_span()))

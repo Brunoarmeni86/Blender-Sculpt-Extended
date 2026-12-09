@@ -59,6 +59,98 @@ def validate_axis_phase(phase, uid, row, expected=None):
     return expected
 
 
+def run_q09_pilot(exe, script, prepared, root, clean):
+    root.mkdir(exist_ok=False)
+    report = {"result": "INCOMPLETE", "phases": {}}
+    expected = None
+    uid = None
+    expected_axis = None
+    expected_low = None
+    master_re = re.compile(
+        r"^\[RC2_Q09_MASTER\] result=COMMITTED pages=1 axis=1 low=1 corner=(\d+) "
+        r"uid=(\d+) level=(\d+) high_sample=(\d+) low_sample=(\d+) live_readers=0 scope=FILE_LOAD$")
+    ccg_re = re.compile(
+        r"^\[RC2_Q09_CCG\] result=MATCH samples=(\d+) mismatch=0 axis_changed=1 "
+        r"low_changed=1 outside=0 hash=([0-9a-f]{16}) scope=MODIFIER_CCG$")
+    low_re = re.compile(
+        r"^\[RC2_RESIDUAL_IO_RECORD\] phase=(READ|WRITE) uid=(\d+) corner=(\d+) sample=(\d+) "
+        r"high=([0-9a-f,]+) low=([0-9a-f,]+)$")
+    phases = [
+        ("q09_prepare", prepared),
+        ("q09_seed", root/"q09_prepared.blend"),
+        ("q09_reopen", root/"q09_published.blend"),
+    ]
+    try:
+        for phase, input_path in phases:
+            env = dict(clean, BSE_RC2_IO_ROOT=str(root), BSE_RC2_IO_PHASE=phase,
+                       BSE_RC2_RESIDUAL_IO="TRACE", BSE_RC2_CORRECTED_EVAL="1",
+                       BLENDER_MULTIRES_CCG_FULL_BATCH="1")
+            original_sha = digest(input_path)
+            stdout, stderr = root/(phase+".stdout.log"), root/(phase+".stderr.log")
+            row = report["phases"][phase] = {}
+            with stdout.open("wb") as out, stderr.open("wb") as err:
+                row["exit"] = subprocess.run(
+                    [str(exe), "--background", "--factory-startup", "--disable-autoexec",
+                     str(input_path), "--python-exit-code", "1", "--python", str(script)],
+                    env=env, stdout=out, stderr=err, timeout=600).returncode
+            native = root/(phase+".json")
+            if native.is_file():
+                row["native"] = json.loads(native.read_bytes())
+            if row["exit"] or row.get("native", {}).get("result") != "PASS":
+                raise RuntimeError("Q09 native phase failed: " + phase)
+            if digest(input_path) != original_sha:
+                raise RuntimeError("Q09 input fixture modified")
+            lines = stdout.read_text(encoding="utf-8", errors="replace").splitlines()
+            masters = [master_re.fullmatch(s) for s in lines if s.startswith("[RC2_Q09_MASTER]")]
+            views = [ccg_re.fullmatch(s) for s in lines if s.startswith("[RC2_Q09_CCG]")]
+            if any(m is None for m in masters + views):
+                raise RuntimeError("Q09 native refusal or malformed evidence: " + phase)
+            row["masters"] = [m.groups() for m in masters]
+            row["views"] = [m.groups() for m in views]
+            axis_records, _ = axis_evidence(stdout)
+            low_records = {"READ": [], "WRITE": []}
+            for line in lines:
+                match = low_re.fullmatch(line)
+                if match:
+                    low_records[match[1]].append(match.groups()[1:])
+            row["axis_records"], row["low_records"] = axis_records, low_records
+            if phase == "q09_prepare":
+                uid = row["native"]["uid"]
+                if uid <= 0 or masters or views or any(axis_records.values()) or any(low_records.values()):
+                    raise RuntimeError("Q09 prepare must start empty")
+                continue
+            if row["native"]["uid"] != uid or not views:
+                raise RuntimeError("Q09 original UID or actual CCG evidence missing")
+            if phase == "q09_seed":
+                if len(masters) != 1:
+                    raise RuntimeError("Q09 requires one original master transaction")
+                corner, actual_uid, level, high_sample, low_sample = map(int, masters[0].groups())
+                if (corner <= 0 or actual_uid != uid or not 3 <= level <= 9 or
+                        high_sample != (1 << (level-1)) + 2 or low_sample != high_sample+1):
+                    raise RuntimeError("Q09 wrong original master identity")
+                expected_axis = (str(uid), str(corner), str(high_sample),
+                                 "00000000,00000000,3d000000", "3c800000")
+                expected_low = (str(uid), str(corner), str(low_sample),
+                                "00000000,00000000,00000000", "00000000,00000000,3c000000")
+                expected = views[0].groups()
+                if not axis_records["WRITE"] or not low_records["WRITE"]:
+                    raise RuntimeError("Q09 corrected save missing")
+            elif masters:
+                raise RuntimeError("Q09 reopen must not reseed")
+            if (not axis_records["READ"] or not low_records["READ"] or
+                    any(r != expected_axis for r in axis_records["READ"] + axis_records["WRITE"]) or
+                    any(r != expected_low for r in low_records["READ"] + low_records["WRITE"])):
+                raise RuntimeError("Q09 corrected record persistence mismatch")
+            if int(expected[0]) <= 0 or any(m.groups() != expected for m in views):
+                raise RuntimeError("Q09 real CCG reconstruction hash changed")
+        report["result"] = "PASS"
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        report["error"] = str(exc)
+    finally:
+        (root/"q09_review.json").write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
+    return report["result"] == "PASS"
+
+
 def run_residual_io(exe, source, fixture, fixture_sha, root):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "fixture_sha256": fixture_sha, "phases": {}}
@@ -154,6 +246,11 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
             axis_expected = validate_axis_phase(phase, uid, row, axis_expected)
         if digest(fixture) != fixture_sha:
             raise RuntimeError("Input fixture was modified")
+        report["q08_io"] = "PASS"
+        report["q09_pilot"] = "PASS" if run_q09_pilot(
+            exe, script, root/"prepared.blend", root/"q09", clean) else "FAIL"
+        if report["q09_pilot"] != "PASS":
+            raise RuntimeError("Q09 original-owner/CCG pilot failed")
         report["result"] = "PASS"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         report["error"] = str(exc)

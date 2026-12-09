@@ -175,6 +175,42 @@ def undo():
     report["layers"] = original
     save("redo.blend")
 
+def q09_prepare():
+    obj = bpy.data.objects[SOURCE]
+    set_active(obj)
+    m = modifier(obj)
+    m.sculpt_layers[LAYER].name = "RC2_Q09_PREVIOUS"
+    layer_op("multires_layer_add")
+    m = modifier(active())
+    fresh = m.sculpt_layers[m.active_sculpt_layer_index]
+    fresh.name = LAYER
+    check(fresh.sculpt_uid > 0 and fresh.residual_stage_count == 0,
+          "Q09 fresh implicit layer")
+    check(m.sculpt_levels == m.total_levels and m.total_levels >= 3, "Q09 exact level")
+    if active().mode != "OBJECT":
+        finish(bpy.ops.object.mode_set(mode="OBJECT"), "Q09 leave Sculpt")
+    report["uid"] = marker(active()).sculpt_uid
+    save("q09_prepared.blend")
+
+
+def q09_evaluate(seed):
+    obj = bpy.data.objects[SOURCE]
+    set_active(obj)
+    check(marker(obj).residual_stage_count == 1, "Q09 native master record present")
+    report["uid"] = marker(obj).sculpt_uid
+    if obj.mode != "SCULPT":
+        checkpoint("CALL Q09 enter Sculpt")
+        finish(bpy.ops.object.mode_set(mode="SCULPT"), "Q09 enter Sculpt")
+    check(active().mode == "SCULPT", "Q09 Sculpt context")
+    checkpoint("CALL Q09 depsgraph evaluation")
+    bpy.context.view_layer.update()
+    active().evaluated_get(bpy.context.evaluated_depsgraph_get())
+    check(marker(active()).residual_stage_count == 1, "Q09 original master retained")
+    if seed:
+        # Keep the actual corrected Sculpt evaluation in the saved file.
+        save("q09_published.blend")
+
+
 try:
     check(bpy.app.background, "background disposable probe")
     check(ROOT.is_dir(), "probe output root")
@@ -186,6 +222,12 @@ try:
         reopen()
     elif PHASE == "undo":
         undo()
+    elif PHASE == "q09_prepare":
+        q09_prepare()
+    elif PHASE == "q09_seed":
+        q09_evaluate(True)
+    elif PHASE == "q09_reopen":
+        q09_evaluate(False)
     else:
         raise RuntimeError("unknown phase")
     report["result"] = "PASS"
