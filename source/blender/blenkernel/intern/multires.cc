@@ -13506,10 +13506,59 @@ static bool multires_rc2_owned_carry_verify(
   if (index != stack.size() || active_count != 1) return false;
   shadow.sculpt_layers.first = &stack.first();
   shadow.sculpt_layers.last = &stack.last();
+  /* D4D3a: two genuinely independent evaluator generations. The old
+   * reader keeps the unchanged original descriptors; the next reader
+   * borrows the private proposal descriptors. Never mutate either while
+   * it is in use. Re-evaluate raw points, not cached CCG coordinates. */
+  auto previous = multires_perf06_full_reference(mesh,mmd,ccg,nullptr,{},{},{},true);
+  if (!previous || !previous->subdiv || previous->positions.size()!=ccg.positions.size())
+    return false;
+  struct ReaderSample {
+    uint64_t slot;
+    float3 before, next;
+  };
+  std::vector<ReaderSample> reads;
+  const auto raw = [&](const SubdivCCG &reader,uint64_t slot,float3 &out) {
+    if (!reader.subdiv) return false;
+    int ptex;
+    float u,v;
+    if (!multires_perf06_raw_coordinates(
+            reader,mesh.faces(),bke::subdiv::face_ptex_offset_get(reader.subdiv),
+            slot,ptex,u,v)) return false;
+    out=bke::subdiv::eval_final_point(reader.subdiv,ptex,u,v);
+    return finite_exact(out,out);
+  };
+  for (int64_t slot=0;slot<ccg.positions.size();++slot) {
+    if (finite_exact(previous->positions[slot],ccg.positions[slot])) continue;
+    if (reads.size()>=128) return false;
+    ReaderSample sample{};
+    sample.slot=uint64_t(slot);
+    if (!raw(*previous,sample.slot,sample.before)) return false;
+    reads.push_back(sample);
+  }
+  if (reads.empty()) return false;
   auto view = multires_perf06_full_reference(mesh, shadow, ccg, nullptr, {}, {}, {}, true);
-  if (!view || view->positions.size() != ccg.positions.size()) return false;
+  if (!view || !view->subdiv || view->subdiv==previous->subdiv ||
+      !view->subdiv->displacement_evaluator ||
+      view->subdiv->displacement_evaluator==previous->subdiv->displacement_evaluator ||
+      view->positions.size() != ccg.positions.size()) return false;
   for (int64_t slot = 0; slot < ccg.positions.size(); ++slot)
     if (!finite_exact(view->positions[slot], ccg.positions[slot])) return false;
+  for (auto &sample:reads) {
+    float3 old;
+    if (!raw(*previous,sample.slot,old) || !finite_exact(old,sample.before) ||
+        !raw(*view,sample.slot,sample.next)) return false;
+  }
+  /* Destroy the old independent reader before evaluating the new reader
+   * again. The original owner is not retired by this diagnostic. */
+  previous.reset();
+  for (const auto &sample:reads) {
+    float3 next;
+    if (!raw(*view,sample.slot,next) || !finite_exact(next,sample.next)) return false;
+  }
+  std::printf("[STABLE01_RC2_READER_GENERATIONS] result=MATCH readers=2 "
+              "raw_samples=%llu old_stable=1 next_after_retire=1 master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(reads.size()));
   return true;
 }
 
