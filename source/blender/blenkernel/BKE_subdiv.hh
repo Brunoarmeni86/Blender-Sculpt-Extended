@@ -405,6 +405,13 @@ void displacement_attach_from_multires(Subdiv *subdiv,
                                        const Mesh *mesh,
                                        const MultiresModifierData *mmd,
                                        const float4x4 &texture_matrix = float4x4::identity());
+/** RC2 diagnostic corrected view: own an independent bounded cage and
+ * modifier payload for the lifetime of the displacement evaluator. Only
+ * used by the explicitly admitted background fixture. Discard Subdiv on
+ * refusal, as for the borrowed correction binder. */
+bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
+                                              const Mesh &mesh,
+                                              const MultiresModifierData &mmd);
 struct MultiresAxisCorrection {
   int64_t slot;
   float tangent_z;

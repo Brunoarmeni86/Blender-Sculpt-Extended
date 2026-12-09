@@ -501,11 +501,20 @@ def validate_original_rehearsal(lines, case, evidence):
     if case not in (0,1,3,4):
         if markers or final: raise ValueError("Protected/detached original exchange")
         return dict(result="NOT_ADMITTED",authority=False)
+    capture=re.compile(r"^\[STABLE01_RC2_REHEARSAL_STAGE\] stage=RAW_CAPTURE samples=(\d+) reference_exact=1 authority=0$")
+    captures=[(i,capture.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE")]
+    owned=re.compile(r"^\[STABLE01_RC2_OWNED_EVALUATOR\] result=BOUND logical_bytes=(\d+) cage_owned=1 layers_owned=1 authority=0$")
+    owners=[(i,owned.fullmatch(s)) for i,s in enumerate(lines) if s.startswith("[STABLE01_RC2_OWNED_EVALUATOR]")]
+    if (len(captures)!=1 or not captures[0][1] or int(captures[0][1][1])!=evidence["changed"] or
+        len(ends)!=1 or captures[0][0]<=ends[0] or
+        not owners or any(not m or not 0<int(m[1])<=32*1024*1024 for _,m in owners) or
+        not any(i<ends[0] for i,_ in owners)):
+        raise ValueError("Missing owned reader and independent raw baseline")
     pat=re.compile(r"^\[STABLE01_RC2_ORIGINAL_REHEARSAL\] result=RESTORED pages=(\d+) raw_samples=(\d+) fault_after_high=1 target_exact=1 old_reader_stable=1 restored=1 master_stores=1 live_commit=0 authority=0$")
     expected=("[STABLE01_RC2_ORIGINAL_REHEARSAL_END] result=MATCH pending=1 "
               "master_diff=0 live_diff=0 pbvh_same=1 revisions_same=1 authority=0")
     if (len(ends)!=1 or len(markers)!=1 or len(final)!=1 or
-        not ends[0]<markers[0][0]<final[0][0] or final[0][1]!=expected or
+        not ends[0]<captures[0][0]<markers[0][0]<final[0][0] or final[0][1]!=expected or
         not (m:=pat.fullmatch(markers[0][1])) or
         int(m[1])!=evidence["pages"] or int(m[2])!=evidence["changed"]):
         raise ValueError("Missing or invalid real original exchange restoration")

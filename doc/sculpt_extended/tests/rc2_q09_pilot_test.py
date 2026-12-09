@@ -13,13 +13,15 @@ from rc2_residual_io_runner import validate_channel_snapshot, validate_original_
 class OriginalRehearsalGate(unittest.TestCase):
     def test_actual_restore_required(self):
         end="[RC2_Q09_PENDING_END]"
+        owner="[STABLE01_RC2_OWNED_EVALUATOR] result=BOUND logical_bytes=1024 cage_owned=1 layers_owned=1 authority=0"
+        capture="[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE samples=1 reference_exact=1 authority=0"
         marker=("[STABLE01_RC2_ORIGINAL_REHEARSAL] result=RESTORED pages=1 raw_samples=1 "
                 "fault_after_high=1 target_exact=1 old_reader_stable=1 restored=1 "
                 "master_stores=1 live_commit=0 authority=0")
         final=("[STABLE01_RC2_ORIGINAL_REHEARSAL_END] result=MATCH pending=1 "
                "master_diff=0 live_diff=0 pbvh_same=1 revisions_same=1 authority=0")
         evidence=dict(pages=1,changed=1)
-        self.assertEqual(validate_original_rehearsal([end,marker,final],0,evidence)["result"],"RESTORED")
+        self.assertEqual(validate_original_rehearsal([owner,end,capture,marker,final],0,evidence)["result"],"RESTORED")
         self.assertEqual(validate_original_rehearsal([end],2,evidence)["result"],"NOT_ADMITTED")
         for bad in ([end,marker],[marker,end,final],[end,marker,marker,final],
                     [end,marker.replace("restored=1","restored=0"),final],
@@ -28,6 +30,12 @@ class OriginalRehearsalGate(unittest.TestCase):
                     [end,marker,final.replace("pending=1","pending=0")],
                     [end,marker,final,"[STABLE01_RC2_ORIGINAL_REHEARSAL_REFUSED] reason=forward_reference authority=0"],
                     [end,marker,final,"[STABLE01_RC2_ORIGINAL_REHEARSAL_OUTER_REFUSED] reason=exchange_refused authority=0"]):
+            with self.assertRaises(ValueError):
+                # Keep the new independent baseline for the old negative cases.
+                validate_original_rehearsal([owner,capture,*bad],0,evidence)
+        for bad in ([end,capture,marker,final], [owner,end,marker,final],
+                    [owner,end,capture.replace("reference_exact=1","reference_exact=0"),marker,final],
+                    [owner,end,capture,marker,final.replace("pending=1","pending=0")]):
             with self.assertRaises(ValueError):
                 validate_original_rehearsal(bad,0,evidence)
         with self.assertRaises(ValueError):

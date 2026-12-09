@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <cstring>
 #include <unordered_map>
@@ -28,6 +30,8 @@
 #include "BLI_vector.hh"
 
 #include "BKE_customdata.hh"
+#include "BKE_lib_id.hh"
+#include "BKE_mesh.h"
 #include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
@@ -43,7 +47,23 @@ struct PolyCornerIndex {
   int corner;
 };
 
+struct RC2CageRelease {
+  void operator()(Mesh *mesh) const noexcept { BKE_id_free(nullptr,mesh); }
+};
+struct RC2LayerSnapshotRelease {
+  void operator()(MultiresModifierData *mmd) const noexcept
+  {
+    multires_layers::clear(*mmd);
+    MEM_delete(mmd);
+  }
+};
+
 struct MultiresDisplacementData {
+  /* Destruction order: release the borrowed vectors/spans first, then
+   * the private descriptor stack and cage. Only RC2 corrected fixtures
+   * populate these owners; ordinary Multires allocates neither. */
+  std::unique_ptr<Mesh,RC2CageRelease> rc2_owned_cage;
+  std::unique_ptr<MultiresModifierData,RC2LayerSnapshotRelease> rc2_owned_layers;
   Subdiv *subdiv = nullptr;
   int grid_size = 0;
   int top_level = 0;
@@ -875,6 +895,76 @@ void displacement_attach_from_multires(Subdiv *subdiv,
       *subdiv, *mesh, *mmd, texture_matrix);
 }
 
+bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
+                                              const Mesh &mesh,
+                                              const MultiresModifierData &mmd)
+{
+  /* Deliberately bounded diagnostic owner. A CCG outlives the evaluated
+   * modifier's CoE payloads; a registry of opaque addresses cannot keep
+   * these allocations alive. Do not silently use this copy for production. */
+  const char *enabled=std::getenv("BSE_RC2_CORRECTED_EVAL");
+  if (!enabled || std::strcmp(enabled,"1")!=0 ||
+      std::strcmp(mmd.modifier.name,"RC2_Q09_CORRECTED_FIXTURE")!=0 ||
+      mmd.totlvl<2 || mmd.totlvl>9 ||
+      mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
+      mmd.sculpt_layers.count()>16 || mesh.corners_num<=0 ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data),CD_MDISPS))
+    return false;
+  const int side=grid_size_from_level(mmd.totlvl);
+  if (int64_t(mesh.corners_num)*side*side>131072) return false;
+  try {
+    const auto inventory=multires_layers::inspect_storage(mmd,mesh,true);
+    if (inventory.rejected || inventory.binding!=multires_owner::Binding::Matched)
+      return false;
+    constexpr uint64_t limit=32ULL*1024*1024;
+    uint64_t logical_bytes=0;
+    for (const uint64_t n:inventory.bytes) {
+      if (n>limit-logical_bytes) return false;
+      logical_bytes+=n;
+    }
+    for (const auto &layer:mmd.sculpt_layers) {
+      if (layer.base_deltas || layer.base_verts_num ||
+          !multires_layers::axis_stage_valid(layer) ||
+          !multires_layers::residual_stage_valid(layer)) return false;
+      const uint64_t n=uint64_t(layer.axis_stage_num)*sizeof(MultiresLayerAxisStage)+
+                       uint64_t(layer.residual_stage_num)*sizeof(MultiresLayerResidualStage);
+      if (n>limit-logical_bytes) return false;
+      logical_bytes+=n;
+    }
+    std::unique_ptr<Mesh,RC2CageRelease> cage(BKE_mesh_copy_for_eval(mesh));
+    std::unique_ptr<MultiresModifierData,RC2LayerSnapshotRelease> layers(
+        MEM_new<MultiresModifierData>("RC2 private evaluator layer owner"));
+    if (!cage || !layers) return false;
+    /* Start from an empty DNA object: never shallow-copy owning slots.
+     * The binding consumes only exact level, corner IDs, stack payloads
+     * and disabled procedural controls. Copy uses the established native
+     * layer/companion duplication and cleanup routines. */
+    layers->totlvl=mmd.totlvl;
+    layers->sculptlvl=mmd.sculptlvl;
+    layers->modifier.persistent_uid=mmd.modifier.persistent_uid;
+    multires_layers::copy(*layers,mmd);
+    const auto copied=multires_layers::inspect_storage(*layers,*cage,true);
+    if (copied.rejected || copied.binding!=inventory.binding ||
+        copied.bytes!=inventory.bytes || copied.descriptors!=inventory.descriptors ||
+        copied.materialized!=inventory.materialized) return false;
+    displacement_attach_from_multires(&subdiv,cage.get(),layers.get(),float4x4::identity());
+    if (!subdiv.displacement_evaluator) return false;
+    auto &data=*static_cast<MultiresDisplacementData *>(subdiv.displacement_evaluator->user_data);
+    /* Transfer BEFORE binding the correction ranges. A later refusal
+     * leaves the caller's Subdiv as the sole owner until destruction. */
+    data.rc2_owned_cage=std::move(cage);
+    data.rc2_owned_layers=std::move(layers);
+    if (!displacement_bind_staged_corrections(
+            subdiv,*data.rc2_owned_cage,*data.rc2_owned_layers)) return false;
+    std::printf("[STABLE01_RC2_OWNED_EVALUATOR] result=BOUND logical_bytes=%llu "
+                "cage_owned=1 layers_owned=1 authority=0\n",
+                static_cast<unsigned long long>(logical_bytes));
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return false; }
+}
+
 bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
                                             const MultiresSculptLayer &layer,
                                             const Span<MultiresAxisCorrection> corrections)
@@ -1115,6 +1205,7 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
   if (!data.is_initialized || !data.staged_binding_complete ||
       data.borrowed_native_shadow || data.texture.active ||
       data.subdiv!=&subdiv || data.mesh!=&mesh || data.mmd!=&source ||
+      data.rc2_owned_cage || data.rc2_owned_layers ||
       data.top_level!=source.totlvl ||
       data.grid_size!=grid_size_from_level(source.totlvl) ||
       !data.mdisps ||

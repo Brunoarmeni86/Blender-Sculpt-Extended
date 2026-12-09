@@ -1357,11 +1357,13 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   const double attach_start = trace ? BLI_time_now_seconds() : 0.0;
   const bool corrected = q09_corrected_fixture(*mmd) &&
                          bke::multires_layers::correction_stage_present(*mmd);
-  bke::subdiv::displacement_attach_from_multires(
-      subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *ctx->object));
+  if (!corrected) {
+    bke::subdiv::displacement_attach_from_multires(
+        subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *ctx->object));
+  }
   if (corrected && (mmd->totlvl < 2 || mmd->totlvl > 9 ||
                     ccg_settings.resolution != (1 << mmd->totlvl) + 1 ||
-                    !bke::subdiv::displacement_bind_staged_corrections(*subdiv, *mesh, *mmd))) {
+                    !bke::subdiv::displacement_attach_owned_corrected_rc2(*subdiv, *mesh, *mmd))) {
     /* Descriptor has not yet been consumed by BKE_subdiv_to_ccg_mesh. */
     auto *runtime = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
     if (runtime->subdiv == subdiv) runtime->subdiv = nullptr;

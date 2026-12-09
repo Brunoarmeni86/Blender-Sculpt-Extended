@@ -14264,12 +14264,30 @@ static bool multires_rc2_prepare_original_slots(
               ccg,mesh.faces(),bke::subdiv::face_ptex_offset_get(ccg.subdiv),
               uint64_t(j),r.ptex,r.u,r.v)) return fail("raw_coordinates");
       r.old=bke::subdiv::eval_final_point(ccg.subdiv,r.ptex,r.u,r.v);
-      if (!finite_exact(r.old,r.old)) return fail("raw_nonfinite");
+      int ref_ptex;
+      float ref_u,ref_v;
+      if (!reference->subdiv ||
+          !multires_perf06_raw_coordinates(
+              *reference,mesh.faces(),bke::subdiv::face_ptex_offset_get(reference->subdiv),
+              uint64_t(j),ref_ptex,ref_u,ref_v) ||
+          ref_ptex!=r.ptex || ref_u!=r.u || ref_v!=r.v)
+        return fail("raw_reference_coordinates");
+      const float3 expected=bke::subdiv::eval_final_point(
+          reference->subdiv,ref_ptex,ref_u,ref_v);
+      if (!finite_exact(r.old,expected)) {
+        std::printf("[STABLE01_RC2_REHEARSAL_RAW] slot=%lld ptex=%d u=%a v=%a "
+                    "old=(%a,%a,%a) reference=(%a,%a,%a) authority=0\n",
+                    static_cast<long long>(j),r.ptex,double(r.u),double(r.v),
+                    double(r.old.x),double(r.old.y),double(r.old.z),
+                    double(expected.x),double(expected.y),double(expected.z));
+        std::fflush(stdout);
+        return fail(finite_exact(r.old,r.old) ? "raw_reference_mismatch" : "raw_nonfinite");
+      }
       reads.push_back(r);
     }
     reference.reset();
     if (reads.empty()) return fail("no_raw_samples");
-    std::printf("[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE samples=%llu authority=0\n",
+    std::printf("[STABLE01_RC2_REHEARSAL_STAGE] stage=RAW_CAPTURE samples=%llu reference_exact=1 authority=0\n",
                 static_cast<unsigned long long>(reads.size()));
     std::fflush(stdout);
     const auto old_reads_match=[&]() {
