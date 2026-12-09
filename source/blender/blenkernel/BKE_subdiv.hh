@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 #include "BLI_array.hh"
 #include "BLI_compiler_compat.h"
@@ -420,6 +421,21 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
                                           const Mesh &mesh,
                                           const MultiresModifierData &mmd,
                                           bool explicit_axis = false);
+
+/* RC2 D4D4: observation only, no claim of exclusive access or complete
+ * lifetime coverage. Caller must hold the existing native owner boundary. */
+struct MultiresReaderObservation {
+  uint64_t generation=0;
+  size_t bindings=0;
+  bool registered=false, complete=false, self_matches=false;
+  bool same_mesh=false, same_modifier=false;
+  std::vector<uint64_t> matching;
+};
+bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
+                                                const Mesh &mesh,
+                                                const MultiresModifierData &mmd,
+                                                const MultiresSculptLayer &layer,
+                                                MultiresReaderObservation &result);
 
 /* RC2 D4D4: retarget an already initialized PRIVATE corrected evaluator
  * from a still-alive temporary descriptor stack to an equivalent stack.
