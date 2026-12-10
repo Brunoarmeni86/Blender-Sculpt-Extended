@@ -409,6 +409,7 @@ struct LimitBuildS08 {
   std::atomic<int64_t> reused{0}, captured{0}, nonfinite{0};
   std::atomic<int64_t> checked{0}, mismatched{0};
   bool verify_hits = false;
+  bool verify_all_hits = false;
 };
 
 static int64_t limit_sample_index_s08(const LimitSampleCacheS08 &cache,
@@ -965,7 +966,7 @@ static void subdiv_ccg_eval_prepared_batch(
         /* Independent raw query, not eval_final_point (which repairs
          * derivatives and adds displacement). Sample the first eight hits
          * in each batch, before the usual derivative repair. */
-        if (limit_build->verify_hits && checked < 8) {
+        if (limit_build->verify_hits && (limit_build->verify_all_hits || checked < 8)) {
           LimitSampleS08 fresh;
           subdiv.evaluator->eval_output->evaluatePatchesLimit(
               &scratch.patch_coords[i], 1, fresh.p, fresh.du, fresh.dv);
@@ -1370,6 +1371,140 @@ static bool subdiv_ccg_eval_tiled_batch_s04(SubdivCCG &ccg,
   return true;
 }
 
+/* TABLE02 S08: the same private evaluator, no persistent cache publication.
+ * Reuse the existing interior mapping and tile kernel; the scalar CCG and
+ * its journal remain untouched by the candidate. */
+static bool rc2_corrected_equal_positions(Span<float3> a, Span<float3> b)
+{
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (const int64_t i : a.index_range()) {
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(a[i][axis]) || !std::isfinite(b[i][axis]) ||
+          std::memcmp(&a[i][axis], &b[i][axis], sizeof(float)) != 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* Two private normal/stitch reconstructions using the existing native
+ * arithmetic. Topology is borrowed for this synchronous call only; no
+ * evaluated positions, mask, journal or normal storage aliases the live CCG.
+ * The custom deleter detaches the borrowed Subdiv even on exception. */
+static bool rc2_corrected_normal_shadow(SubdivCCG &native, Span<float3> candidate)
+{
+  if (!native.subdiv || native.normals.size() != native.positions.size() ||
+      candidate.size() != native.positions.size()) {
+    return false;
+  }
+  const auto destroy = [](SubdivCCG *ccg) {
+    ccg->subdiv = nullptr;
+    delete ccg;
+  };
+  std::unique_ptr<SubdivCCG, decltype(destroy)> scratch(new SubdivCCG(), destroy);
+  scratch->level = native.level;
+  scratch->grid_size = native.grid_size;
+  scratch->grid_area = native.grid_area;
+  scratch->grids_num = native.grids_num;
+  scratch->faces = native.faces;
+  scratch->grid_to_face_map = native.grid_to_face_map;
+  scratch->adjacent_edges = native.adjacent_edges;
+  scratch->adjacent_verts = native.adjacent_verts;
+  scratch->subdiv = native.subdiv;
+  scratch->positions = Array<float3>(candidate);
+  scratch->normals.reinitialize(candidate.size());
+  const float3 invalid(std::numeric_limits<float>::quiet_NaN());
+  std::fill(scratch->normals.begin(), scratch->normals.end(), invalid);
+  BKE_subdiv_ccg_recalc_normals(*scratch, false);
+  const Array<float3> candidate_stitched(scratch->positions);
+  const Array<float3> candidate_normals(scratch->normals);
+  scratch->positions = native.positions;
+  std::fill(scratch->normals.begin(), scratch->normals.end(), invalid);
+  BKE_subdiv_ccg_recalc_normals(*scratch, false);
+  return rc2_corrected_equal_positions(candidate_stitched, scratch->positions) &&
+         rc2_corrected_equal_positions(candidate_normals, scratch->normals);
+}
+
+static void rc2_corrected_cache_shadow_s08(SubdivCCG &ccg,
+                                           Subdiv &subdiv,
+                                           Span<int> face_ptex_offset,
+                                           SubdivCCGMaskEvaluator *mask_evaluator)
+{
+  int64_t captured = 0, hits = 0, checked = 0, mismatched = 0;
+  bool raw_exact = false, normals_exact = false, completed = false;
+  double capture_ms = 0.0, replay_ms = 0.0, verify_ms = 0.0;
+  try {
+    /* Same layout and numeric evaluator for all passes. Cache all interior
+     * slots only, with the historical S08 8 MiB payload ceiling. */
+    const int side = ccg.grid_size;
+    const int64_t entries = int64_t(ccg.grids_num) * (side - 2) * (side - 2);
+    if (side >= 3 && side <= 33 && entries > 0 &&
+        entries <= (8 * 1024 * 1024) / sizeof(LimitSampleS08) &&
+        ccg.positions.size() <= 131072) {
+      LimitBuildS08 cold;
+      cold.destination = std::make_shared<LimitSampleCacheS08>();
+      cold.destination->side = side;
+      cold.destination->grids = ccg.grids_num;
+      cold.destination->total_grids = ccg.grids_num;
+      cold.destination->built_level = ccg.level;
+      cold.destination->samples.reinitialize(entries);
+      RC2CorrectedBatchShadow candidate;
+      candidate.candidate.reinitialize(ccg.positions.size());
+      const auto run = [&](LimitBuildS08 &build, double &elapsed_ms) {
+        candidate.written.store(0);
+        candidate.invalid.store(0);
+        std::fill(candidate.candidate.begin(), candidate.candidate.end(),
+                  float3(std::numeric_limits<float>::quiet_NaN()));
+        const double start = BLI_time_now_seconds();
+        const bool ok = subdiv_ccg_eval_tiled_batch_s04(
+            ccg, subdiv, face_ptex_offset, mask_evaluator, false, &build,
+            nullptr, true, nullptr, &candidate);
+        elapsed_ms = (BLI_time_now_seconds() - start) * 1000.0;
+        return ok && candidate.written.load() == ccg.positions.size() &&
+               candidate.invalid.load() == 0 &&
+               rc2_corrected_equal_positions(candidate.candidate, ccg.positions);
+      };
+      const bool cold_exact = run(cold, capture_ms);
+      captured = cold.captured.load();
+      if (cold_exact && captured == entries && cold.nonfinite.load() == 0) {
+        LimitBuildS08 warm;
+        warm.source = cold.destination;
+        const bool warm_exact = run(warm, replay_ms);
+        hits = warm.reused.load();
+        if (warm_exact && hits == entries) {
+          LimitBuildS08 audit;
+          audit.source = cold.destination;
+          audit.verify_hits = true;
+          audit.verify_all_hits = true;
+          raw_exact = run(audit, verify_ms);
+          checked = audit.checked.load();
+          mismatched = audit.mismatched.load();
+          if (raw_exact && audit.reused.load() == entries && checked == entries &&
+              mismatched == 0) {
+            normals_exact = rc2_corrected_normal_shadow(ccg, candidate.candidate);
+            completed = normals_exact;
+          }
+        }
+      }
+    }
+  }
+  catch (const std::bad_alloc &) {
+    /* Optional diagnostic only. Native scalar output is already available. */
+  }
+  std::printf("[STABLE01_RC2_S08_SHADOW] result=%s scope=SAME_EVALUATOR points=%lld "
+              "captured=%lld hits=%lld checked=%lld mismatched=%lld raw_exact=%d "
+              "normals_exact=%d capture_ms=%.6f replay_ms=%.6f verify_ms=%.6f authority=0\n",
+              completed ? "EXACT" : "REFUSED",
+              static_cast<long long>(ccg.positions.size()),
+              static_cast<long long>(captured), static_cast<long long>(hits),
+              static_cast<long long>(checked), static_cast<long long>(mismatched),
+              int(raw_exact), int(normals_exact), capture_ms, replay_ms, verify_ms);
+  std::fflush(stdout);
+}
+
 static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                                           Subdiv &subdiv,
                                           const Span<int> face_ptex_offset,
@@ -1450,7 +1585,15 @@ static bool subdiv_ccg_eval_full_batch_v01(SubdivCCG &subdiv_ccg,
                 double(shadow.scalar_ns.load()) / 1e6,
                 int(evaluated), static_cast<long long>(shadow.written.load()));
     std::fflush(stdout);
-    if (evaluated) return true;
+    if (evaluated) {
+      const char *cache_shadow = std::getenv("BSE_RC2_S08_SHADOW");
+      if (cache_shadow && std::strcmp(cache_shadow, "1") == 0 &&
+          checked == subdiv_ccg.positions.size() && mismatched == 0 &&
+          shadow.invalid.load() == 0) {
+        rc2_corrected_cache_shadow_s08(subdiv_ccg, subdiv, face_ptex_offset, mask_evaluator);
+      }
+      return true;
+    }
   }
   /* The ordinary batch high-only sum bypasses eval_final_point's Low term.
    * Keep the certified scalar route for all explicit correction bindings. */

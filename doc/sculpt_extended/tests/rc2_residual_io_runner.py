@@ -956,9 +956,29 @@ def validate_corrected_batch_shadow(lines, expected_samples, requested):
     return result
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False):
+def validate_s08_shadow(lines, expected_samples, requested):
+    pattern=re.compile(r"^\[STABLE01_RC2_S08_SHADOW\] result=(EXACT|REFUSED) scope=SAME_EVALUATOR points=(\d+) captured=(\d+) hits=(\d+) checked=(\d+) mismatched=(\d+) raw_exact=([01]) normals_exact=([01]) capture_ms=(\d+\.\d+) replay_ms=(\d+\.\d+) verify_ms=(\d+\.\d+) authority=0$")
+    rows=[pattern.fullmatch(s) for s in lines if s.startswith("[STABLE01_RC2_S08_SHADOW]")]
+    if not requested:
+        if rows:
+            raise ValueError("S08 shadow leaked into control")
+        return []
+    if not rows or not all(rows):
+        raise ValueError("Missing or malformed S08 shadow")
+    result=[dict(route=v[1],points=int(v[2]),captured=int(v[3]),hits=int(v[4]),checked=int(v[5]),
+        mismatched=int(v[6]),raw_exact=bool(int(v[7])),normals_exact=bool(int(v[8])),
+        capture_ms=float(v[9]),replay_ms=float(v[10]),verify_ms=float(v[11])) for v in rows]
+    if not all(v["route"]=="EXACT" and 0<v["captured"]==v["hits"]==v["checked"]<v["points"]<=131072
+               and v["mismatched"]==0 and v["raw_exact"] and v["normals_exact"] for v in result):
+        raise ValueError("S08 shadow refused or incomplete")
+    if not any(v["points"]==expected_samples for v in result):
+        raise ValueError("S08 shadow did not exercise pinned fixture extent")
+    return result
+
+
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False, s08_shadow=False):
     root.mkdir(exist_ok=False)
-    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,cases={})
+    report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,s08_shadow=s08_shadow,cases={})
     source_sha=digest(fixture)
     baseline=pilot["phases"]["q09_seed"]["views"][0]
     pending=json.loads((pending_root/"q09_pending_review.json").read_bytes())
@@ -991,6 +1011,8 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 env["BSE_RC2_REGIONAL_INTERIM_WITNESS"]="1"
             if corrected_batch:
                 env["BSE_RC2_CORRECTED_BATCH_SHADOW"]="1"
+            if s08_shadow:
+                env["BSE_RC2_S08_SHADOW"]="1"
             def launch(phase,source,environment):
                 stdout=folder/(phase+".stdout.log")
                 stderr=folder/(phase+".stderr.log")
@@ -1013,6 +1035,11 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows
+            cache_rows=validate_s08_shadow(lines,receipt["samples"],s08_shadow)
+            if s08_shadow:
+                if len(cache_rows)!=len(batch_rows) or any(x["points"]!=y["points"] for x,y in zip(cache_rows,batch_rows)):
+                    raise ValueError("S08 shadow does not cover every batch observation")
+                row["s08_shadow"]=cache_rows
             output=folder/"live_published.blend"
             row["output_sha256"]=digest(output)
             if channel_bytes is not None:
@@ -1024,6 +1051,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                         BSE_RC2_CARRY_UID=str(receipt["layer_uid"]),BSE_RC2_CARRY_LOW_COUNT=str(receipt["after"]["low"]))
             lines,_=launch("q09_import_reopen",output,reopen)
             validate_corrected_batch_shadow(lines,receipt["samples"],False)
+            validate_s08_shadow(lines,receipt["samples"],False)
             row["reopen"]=validate_carry_import_evidence(lines,"q09_import_reopen",receipt,baseline)
             row["clean_rebuild"]=validate_clean_rebuild_evidence(lines,receipt["layer_uid"],receipt["samples"])
             if channel_bytes is not None:
@@ -1212,7 +1240,10 @@ def run_q09_live_publish(exe, script, fixture, pending_root, root, clean, pilot,
     batch_root=root.with_name(root.name+"_corrected_batch_shadow")
     batch_ok=run_q09_live_publish_lane(exe,script,fixture,pending_root,batch_root,
                                       clean,pilot,channel_bytes,True,True,True,True,True)
-    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS" and cost["result"]=="PASS" and batch_ok
+    cache_root=root.with_name(root.name+"_s08_shadow")
+    cache_ok=run_q09_live_publish_lane(exe,script,fixture,pending_root,cache_root,
+                                      clean,pilot,channel_bytes,True,True,True,True,True,True)
+    return result["result"]=="PASS" and review["result"]=="PASS" and lean_review["result"]=="PASS" and cost["result"]=="PASS" and batch_ok and cache_ok
 
 
 def run_q09_materialized(exe, script, prepared, root, clean):

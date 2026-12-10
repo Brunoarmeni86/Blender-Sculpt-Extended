@@ -10,7 +10,7 @@ import struct
 from rc2_residual_io_runner import validate_channel_snapshot, validate_original_rehearsal
 
 
-from rc2_residual_io_runner import validate_live_publication, validate_corrected_batch_shadow, validate_rebuild_cost
+from rc2_residual_io_runner import validate_live_publication, validate_corrected_batch_shadow, validate_rebuild_cost, validate_s08_shadow
 
 
 class CorrectedBatchGate(unittest.TestCase):
@@ -30,6 +30,25 @@ class CorrectedBatchGate(unittest.TestCase):
                 validate_corrected_batch_shadow(bad,93636,True)
         with self.assertRaises(ValueError):
             validate_corrected_batch_shadow([row],93636,False)
+
+
+class S08ShadowGate(unittest.TestCase):
+    def test_exact_complete_and_control(self):
+        row="[STABLE01_RC2_S08_SHADOW] result=EXACT scope=SAME_EVALUATOR points=93636 captured=71524 hits=71524 checked=71524 mismatched=0 raw_exact=1 normals_exact=1 capture_ms=30.000000 replay_ms=15.000000 verify_ms=60.000000 authority=0"
+        self.assertEqual(validate_s08_shadow([row],93636,True)[0]["hits"],71524)
+        self.assertEqual(validate_s08_shadow([],93636,False),[])
+        for bad in ([],[row.replace("points=93636","points=93637")],
+                    [row.replace("hits=71524","hits=0")],
+                    [row.replace("checked=71524","checked=1")],
+                    [row.replace("mismatched=0","mismatched=1")],
+                    [row.replace("raw_exact=1","raw_exact=0")],
+                    [row.replace("normals_exact=1","normals_exact=0")],
+                    [row.replace("result=EXACT","result=REFUSED")],
+                    [row.replace("authority=0","authority=1")]):
+            with self.assertRaises(ValueError):
+                validate_s08_shadow(bad,93636,True)
+        with self.assertRaises(ValueError):
+            validate_s08_shadow([row],93636,False)
 
 
 class RebuildCostGate(unittest.TestCase):
