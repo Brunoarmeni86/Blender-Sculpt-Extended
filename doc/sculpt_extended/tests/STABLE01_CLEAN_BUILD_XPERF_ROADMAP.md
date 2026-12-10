@@ -19,9 +19,9 @@ Open this file, STABLE01_RELEASE_CONTRACT.md, the latest TABLE checkpoint and re
 | TABLE01 | High/Axis/Low, persistent ownership, reader reuse, regional witness and scratch | Historical native diagnostic parity reported; requalify operational path; no production admission |
 | TABLE02 | Corrected CPU batch and S08 | Native F1c/G shadow exact on the pinned fixtures; S08 promotion deferred |
 | TABLE03 | PERF06 CCG/OpenSubdiv reuse and final rebuild | Native rebuild costs measured; final synchronization retained; operational cache promotion deferred |
-| TABLE04 | XPERF storage and journal | Word-clear and shadow journal already ported; immutable store and sparse prewrite shared infrastructure; native writer/lifetime gates before activation |
-| TABLE05 | Solver | Reuse analytic-first, coupled/sparse and S03 where independently confirmed; full acceptance/union/combined oracles retained |
-| TABLE06 | XPERF PBVH/normal/GPU | Recover validated face bounds and normal kernels; qualify actual node/draw updates, channel clocks, partial uploads and native consumers |
+| TABLE04 | XPERF storage and journal | Word Clear and journal replay exercised in the cumulative matrix; native writer and reader-lifetime gates remain |
+| TABLE05 | Solver | RC1B work and S03 scratch verified; native sparse-factor exercise and protected/reopen acceptance remain |
+| TABLE06 | XPERF PBVH/normal/GPU | PBVH bounds verified in diagnostic mode; actual draw uploads, channel clocks and lifetime certification remain |
 | TABLE07 | Live integration | Real Sculpt strokes, Undo/Redo, levels, Preserve Other Layers, Shape Keys, Mask/Polypaint/Face Sets/Visibility; persistence and legacy |
 | STABLE | Audit, cleanup and scale | Remove only superseded/unused paths after equivalent coverage; no invasive default diagnostics; resource-aware L5–L8 and higher where feasible |
 | RELEASE | Clean Release build | Mandatory existing release contract; exact pinned source, fresh install, native CI/regressions, release default performance, user acceptance |
@@ -55,3 +55,7 @@ Source reviewed: `0c1906227f3795159cbdc42f5e55b0ce5b089b7e`. The modifier delibe
 ## Native checkpoint — TABLE02–03 S08 decision
 
 [Native evidence and decision](STABLE01_TABLE02_F1C_TABLE03_F3_S08_NATIVE_20261210.md) for `d05450607cd3d45127ea03df5d5835e98a68423d`. CI 48504308135 PASS and MSVC Release `ResidualIOOnly` PASS. Both fixture families passed all live lanes. G produced 204/204 exact receipts and 11,555,376 fully verified hits on the same evaluator. Independent reopen and all compared channel and carry bytes matched. Defer S08 promotion. The observed warm replay saving of about 2 ms is scoped to the tile pass, and evaluator-generation and ownership gates are still open. Keep final depsgraph synchronization. TABLE02–03 is closed for convergence. Proceed to the 19+12 cumulative TABLE04–06 diagnostics and the existing protected reconstruction gates.
+
+## Native checkpoint — TABLE04–06 cumulative audit
+
+[Cumulative source and native evidence](STABLE01_TABLE04_06_CUMULATIVE_AUDIT_20261210.md) for `0e68cd09af36f58a8e04190c56a91a7b6bad54e1`. The independent MSVC Release installation passed startup. Both suites completed with all hard invariants and numeric review required in all 31 cells. The historical fingerprints matched across the matrix. PBVH, Word Clear and journal replay were exercised, with S03 resolving the two protected fallback changes in six scratch trials. The 34–45 sample independent reopen differences and the protected fallback differences keep production admission and clean Release open. Close the diagnostic audit and defer promotion. Continue from the existing persistence-localization and protected fallback gates before TABLE07 or the release workload.
