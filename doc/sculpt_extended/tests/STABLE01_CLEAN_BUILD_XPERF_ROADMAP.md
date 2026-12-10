@@ -1,6 +1,16 @@
 # STABLE01 — clean build through qualified XPERF convergence
 Status: ACTIVE; scope decision 2026-12-10. Starting head 9cfe19aa43cf8cebaa5a1bacfe8cc033b199f9d3. User decision: finish existing optimization recovery through previously validated XPERF, then deliver a clean build. Freeze new features, not validated performance recovery. This is the controlling convergence roadmap; STABLE01_RELEASE_CONTRACT.md remains the mandatory release gate.
 
+## Required feature recovery — Smooth Very Strong Classic (2026-12-10)
+
+User decision: Smooth Very Strong must be included in the Clean Build. Recover the previously developed Classic/A3 variant (historical identity and exact behavior to be confirmed from source and artist evidence), not the Multiscale variant as a silent substitute. This is a required recovery of existing functionality, an explicit exception to the new-feature freeze, not a new brush architecture.
+
+- Before implementation, identify and pin the historical implementation, compare with current Smooth dispatch and dependencies, and reuse compatible code selectively; no blanket merge. Preserve ordinary Smooth behavior and existing settings. Keep the recovered mode explicitly selectable.
+- Qualify real native strokes on ordinary and Multires meshes, including irregular topology and seams, Mask/Hide, Sculpt Layers and Preserve Other Layers, Undo/Redo, level transitions and save/reopen where applicable. Verify protected samples and channel isolation under the existing release contract; verify supported CPU/GPU dispatch and fallback where applicable. Compare the Classic result against the historical reference, and obtain artist acceptance of the smoothing behavior (including avoidance of unwanted flattening).
+- Record trace-off performance and memory on representative high-resolution fixtures, and confirm the feature is present and usable in the pinned clean Release executable. Do not mark the release complete while this required recovery is missing or unqualified without an explicit user decision. Existing RC2-D persistence, XPERF convergence and correctness gates remain mandatory.
+
+Status: REQUIREMENT RECORDED; source recovery, implementation and native qualification pending.
+
 ## Read before every checkpoint
 Open this file, STABLE01_RELEASE_CONTRACT.md, the latest TABLE checkpoint and relevant historical audit before proposing or implementing the next block. Check current branch HEAD, CI and exact native evidence. Update this ledger (or link a new dated checkpoint here) with source SHA, prior evidence, implementation location, overlap, test results, flags/defaults, fallback, performance, blockers and next gate. Do not silently skip a previously qualified XPERF item, nor promote on historical evidence alone. Distinguish standalone, native shadow, native operational parity, trace-off benefit and release admission. If evidence unavailable label it as such. No blanket branch merges, duplicate authorities, weakened tolerance or removal of independent oracles. Keep existing fallback. No new persistent format for this release. Work in cumulative blocks with independently controlled changes.
 
@@ -24,7 +34,7 @@ Open this file, STABLE01_RELEASE_CONTRACT.md, the latest TABLE checkpoint and re
 | TABLE06 | XPERF PBVH/normal/GPU | PBVH bounds verified in diagnostic mode; actual draw uploads, channel clocks and lifetime certification remain |
 | TABLE07 | Live integration | Real Sculpt strokes, Undo/Redo, levels, Preserve Other Layers, Shape Keys, Mask/Polypaint/Face Sets/Visibility; persistence and legacy |
 | STABLE | Audit, cleanup and scale | Remove only superseded/unused paths after equivalent coverage; no invasive default diagnostics; resource-aware L5–L8 and higher where feasible |
-| RELEASE | Clean Release build | Mandatory existing release contract; exact pinned source, fresh install, native CI/regressions, release default performance, user acceptance |
+| RELEASE | Clean Release build | Mandatory existing release contract; Smooth Very Strong Classic recovery and qualification; exact pinned source, fresh install, native CI/regressions, release default performance, user acceptance |
 
 ## XPERF decision ledger (historical source review, not new native certification)
 | Item | Existing implementation / reference | Required decision before release |
