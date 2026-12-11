@@ -1,0 +1,41 @@
+name: PORT54 S06 native patch
+on:
+  push:
+    branches: [audit/port54-00]
+    paths:
+      - '.github/workflows/port54-s06.yml'
+      - 'doc/sculpt_extended/tests/port54_s06_native.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-port:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: donor
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: cb2693cfa64ec17e028002694d11d864c3442bce
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Apply exact donor kernel to isolated native target
+        run: python3 donor/doc/sculpt_extended/tests/port54_s06_native.py --donor donor --target target --out s06
+      - name: Verify reversible patch
+        run: |
+          git -C target apply --reverse --check "$GITHUB_WORKSPACE/s06/port54_s06.patch"
+          git -C target apply --reverse "$GITHUB_WORKSPACE/s06/port54_s06.patch"
+          test -z "$(git -C target status --porcelain)"
+          git -C target apply --check "$GITHUB_WORKSPACE/s06/port54_s06.patch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: port54-s06-native-patch
+          path: s06/
+          if-no-files-found: error
