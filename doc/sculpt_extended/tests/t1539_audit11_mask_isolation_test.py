@@ -33,7 +33,7 @@ def check(ccg, rna, layers):
         ["subdiv_ccg_eval_full_batch_v01", 1], ["subdiv_ccg_eval_regular_grid", 1],
         ["subdiv_ccg_eval_special_grid", 1], ["BKE_subdiv_ccg_recalc_normals", 1]]
     edges["subdiv_ccg_eval_full_batch_v01"] = [
-        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_tiled_batch_s04", 2]]
+        ["subdiv_ccg_eval_displaced_faces_batch", 1], ["subdiv_ccg_eval_tiled_batch_s04", 3]]
     edges["subdiv_ccg_eval_displaced_faces_batch"] = [
         ["subdiv_ccg_eval_prepared_batch", 1]]
     edges["subdiv_ccg_eval_tiled_batch_s04"] = [
@@ -51,7 +51,7 @@ def check(ccg, rna, layers):
         ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_displaced_faces_batch"): r"update_masks,\s*limit_build",
         ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_tiled_batch_s04"): r"update_masks,\s*limit_build",
         ("subdiv_ccg_eval_displaced_faces_batch", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*-1,\s*limit_build,\s*derivative_repairs",
-        ("subdiv_ccg_eval_tiled_batch_s04", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*int\(start\),\s*limit_build,\s*derivative_repairs",
+        ("subdiv_ccg_eval_tiled_batch_s04", "subdiv_ccg_eval_prepared_batch"): r"update_masks,\s*int\(start\),\s*limit_build,\s*derivative_repairs,\s*corrected_shadow",
         ("BKE_subdiv_ccg_evaluate_faces_existing", "subdiv_ccg_eval_tiled_batch_s04"): r"update_masks,\s*nullptr,\s*&face_mask,\s*native_derivatives,\s*repair_count",
         ("BKE_subdiv_ccg_evaluate_faces_existing", "subdiv_ccg_eval_displaced_faces_batch"): r"update_masks,\s*nullptr,\s*repair_count",
     }
@@ -60,6 +60,14 @@ def check(ccg, rna, layers):
         for callee, count in targets:
             matches = re.findall(r"\b" + callee + r"\(([\s\S]*?)\);", text)
             assert len(matches) == count, (caller, callee)
+            if (caller, callee) == ("subdiv_ccg_eval_full_batch_v01", "subdiv_ccg_eval_tiled_batch_s04"):
+                # The added RC2 candidate is position-only; exactly one call
+                # must have masks disabled and an isolated shadow destination.
+                shadow_tail = r",\s*false,\s*nullptr,\s*nullptr,\s*true,\s*nullptr,\s*&shadow\s*$"
+                shadow = [call for call in matches if re.search(shadow_tail, call)]
+                assert len(shadow) == 1, (caller, callee, "shadow mask isolation")
+                matches = [call for call in matches if call not in shadow]
+                assert len(matches) == 2
             tail = tails.get((caller, callee), r"update_masks")
             assert all(re.search(r",\s*" + tail + r"\s*$", call) for call in matches), (caller, callee)
     assert "BKE_subdiv_ccg_update_normals(*ccg, face_mask, nullptr, false);" in rna
@@ -294,9 +302,13 @@ class Contract(unittest.TestCase):
         self.assertIn("if (coords_pending || hidden_pending)",layer)
         self.assertIn("if (mask_pending)",layer)
         self.assertNotIn("DEG_id_tag_update",layer)
-        copied=body(self.layers,"copy")
+        wrapper=body(self.layers,"copy")
+        self.assertEqual(wrapper.strip(),"copy_impl(dst,src,false);")
+        self.assertIn("const bool omit_high, const bool omit_color_faceset = false",self.layers)
+        copied=body(self.layers,"copy_impl")
         self.assertIn("BLENDER_MULTIRES_LAYER_COPY_TRACE_AUDIT17",copied)
-        self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr)",copied)
+        self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high)",copied)
+        self.assertIn("if (!omit_color_faceset)",copied)
         self.assertIn("AUDIT17_LAYER_COPY",copied)
 
     def test_a10_missing_dirty_mask_is_refused(self):
