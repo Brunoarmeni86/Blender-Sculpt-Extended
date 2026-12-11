@@ -579,6 +579,8 @@ STABLE_PROFILES = {
     "legacy": {"BLENDER_SCULPT_COMMIT_KEEP_CCG": "0",
                "BLENDER_SCULPT_COMMIT_DEFER_SYNC": "0"},
     "default": {},
+    "word_off": {"BLENDER_MULTIRES_XPERF_WORD_CLEAR": "0"},
+    "word_default": {},
     "optimized": {"BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "1"},
 }
 
@@ -591,6 +593,8 @@ def stable_profile_flags(flags, profile, phase, reconstruction):
         result.update(STABLE_PROFILES[profile])
     if phase == "CHECK":
         result["BLENDER_LAYER_RESP_TRACE"] = "1"
+        if profile in ("word_off", "word_default"):
+            result["BLENDER_MULTIRES_XPERF_TRACE"] = "1"
     if reconstruction and phase in ("CHECK", "REOPEN"):
         result["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
     return result
@@ -608,7 +612,7 @@ def stable_fixture_origin(origin, identity, fixture):
                  original.get("stable_profile") is None and
                  original.get("protected_fixture_perf06") is identity.get("protected_fixture_perf06") and
                  original.get("reconstruction") is identity.get("reconstruction")) if recovery else (
-                 original.get("stable_profile") == "legacy" and
+                 original.get("stable_profile") == ("word_off" if identity.get("stable_profile") == "word_default" else "legacy") and
                  original.get("stable_fixture_policy") == "neutral-shared-v1")
     if (not policy_ok or
             original.get("fixture_origin") != "PREPARED_NEUTRAL" or
@@ -674,7 +678,7 @@ def main():
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--candidate-ab", action="store_true")
     p.add_argument("--stable-profile", choices=tuple(STABLE_PROFILES),
-                   help="STABLE01 clean operational defaults / refresh-off control / C02-only candidate")
+                   help="STABLE01 defaults, refresh-off, C02-only and isolated Word Clear profiles")
     p.add_argument("--keep-ccg", action="store_true",
                    help="Explicitly request existing retained-view layer commit policy")
     p.add_argument("--base-sparse", action="store_true", help="Native-base independent sparse diagnostic")
@@ -778,8 +782,8 @@ def main():
         p.error("RC1 shared fixture requires canonical reconstruction A/B")
     if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
         p.error("S03 repair requires protected canonical C02 A/B")
-    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized"):
-        p.error("Shared fixture reuse requires DEFAULT or OPTIMIZED stable profile")
+    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default"):
+        p.error("Shared fixture reuse requires DEFAULT, OPTIMIZED or WORD_DEFAULT stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
             args.keep_ccg or args.keep_implicit_zero or args.xperf_rebuild_ccg or
