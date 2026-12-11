@@ -21,6 +21,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
+#include "BKE_multires_fp32_low_shadow.hh"
 #include <limits>
 #include "BKE_sculpt_cold_start_profile.hh"
 
@@ -403,11 +404,10 @@ void eval_displacement(Subdiv *subdiv,
 
 /* Shared exact native accumulation, before final float32 rounding.
  * No modification of evaluator bindings or record order. */
-bool eval_bound_multires_residual_rc2(Subdiv *subdiv,
-                                     int ptex_face_index,
-                                     float u,
-                                     float v,
-                                     std::array<double, 3> &residual)
+static bool eval_bound_multires_residual_impl(
+    Subdiv *subdiv, int ptex_face_index, float u, float v,
+    std::array<double, 3> &residual,
+    multires_fp32_compensated::LowPointShadow *shadow)
 {
   residual = {};
   if (!subdiv) return false;
@@ -448,11 +448,21 @@ bool eval_bound_multires_residual_rc2(Subdiv *subdiv,
         }
         for (int a = 0; a < 3; ++a)
           residual[a] += double(response[a]) * double(entry->low[axis]);
+        if (shadow) shadow->add_response(response, entry->low[axis]);
       }
     }
     ++range;
   }
   return valid;
+}
+
+bool eval_bound_multires_residual_rc2(Subdiv *subdiv,
+                                     int ptex_face_index,
+                                     float u,
+                                     float v,
+                                     std::array<double, 3> &residual)
+{
+  return eval_bound_multires_residual_impl(subdiv, ptex_face_index, u, v, residual, nullptr);
 }
 
 float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u, const float v)
@@ -474,6 +484,8 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
       std::array<uint64_t, 4> readers{};
       int count = 0;
       const auto &entries = subdiv->rc2_tangent_low_shadow;
+      auto *audit = subdiv->rc2_fp32_low_audit;
+      multires_fp32_compensated::LowPointShadow point_shadow;
       bool valid = subdiv->rc2_tangent_low_area > 0 &&
           displacement_raw_read_slots_rc2(*subdiv, subdiv->rc2_tangent_low_directory,
                                           ptex_face_index, u, v, readers, count);
@@ -494,20 +506,31 @@ float3 eval_final_point(Subdiv *subdiv, const int ptex_face_index, const float u
             break;
           }
           for (int a = 0; a < 3; ++a) residual[a] += double(response[a]) * double(entry->low[axis]);
+          if (audit) point_shadow.add_response(response, entry->low[axis]);
         }
       }
-      if (!valid) return float3(std::numeric_limits<float>::quiet_NaN());
+      if (!valid) {
+        if (audit) audit->invalid_reference();
+        return float3(std::numeric_limits<float>::quiet_NaN());
+      }
       for (int a = 0; a < 3; ++a) {
         if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
       }
+      if (audit) audit->observe(point_shadow, limit, D, r_P);
     }
     if (!subdiv->rc2_bound_residuals.is_empty()) {
       std::array<double, 3> residual{};
-      if (!eval_bound_multires_residual_rc2(subdiv, ptex_face_index, u, v, residual))
+      auto *audit = subdiv->rc2_fp32_low_audit;
+      multires_fp32_compensated::LowPointShadow point_shadow;
+      if (!eval_bound_multires_residual_impl(
+              subdiv, ptex_face_index, u, v, residual, audit ? &point_shadow : nullptr)) {
+        if (audit) audit->invalid_reference();
         return float3(std::numeric_limits<float>::quiet_NaN());
+      }
       for (int a = 0; a < 3; ++a) {
         if (residual[a] != 0.0) r_P[a] = float((double(limit[a]) + double(D[a])) + residual[a]);
       }
+      if (audit) audit->observe(point_shadow, limit, D, r_P);
     }
     if (!subdiv->rc2_raw_position_shadow.is_empty()) {
       const auto &entries = subdiv->rc2_raw_position_shadow;

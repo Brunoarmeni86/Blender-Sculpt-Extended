@@ -9,6 +9,7 @@
 #include "MEM_guardedalloc.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <atomic>
 
 /* for reading old multires */
@@ -95,6 +96,7 @@
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
 #include "BKE_multires_tangent_low_stable01.hh"
+#include "BKE_multires_fp32_low_shadow.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_carry_transfer_stable01.hh"
 #include "BKE_global.hh"
@@ -9488,7 +9490,42 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
   }
   /* eval_begin_from_mesh already initializes the displacement binding. */
   const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};
+  /* B3: observe identical native Low terms in binary32, never select the
+   * candidate as an output. The borrowed audit ends before this helper returns. */
+  bke::multires_fp32_compensated::LowBuildShadow fp32_audit;
+  const char *fp32_env = std::getenv("BLENDER_MULTIRES_FP32_LOW_SHADOW");
+  const bool bound_low = !subdiv->rc2_bound_residuals.is_empty();
+  const bool private_low = !subdiv->rc2_tangent_low_shadow.is_empty();
+  const bool fp32_requested = fp32_env && std::strcmp(fp32_env, "1") == 0 &&
+                              (bound_low || private_low);
+  const char *fp32_lane = bound_low ? "BOUND" : "PRIVATE";
+  const bool fp32_scope = fp32_requested && (bound_low != private_low) &&
+                          subdiv->rc2_raw_position_shadow.is_empty() &&
+                          ccg.positions.size() <= 131072;
+  if (fp32_scope) subdiv->rc2_fp32_low_audit = &fp32_audit;
   auto ref = BKE_subdiv_to_ccg(*subdiv.release(), settings_ccg, mesh, nullptr, false);
+  if (fp32_scope && ref && ref->subdiv) ref->subdiv->rc2_fp32_low_audit = nullptr;
+  if (fp32_requested) {
+    const uint64_t expected = uint64_t(ccg.positions.size());
+    const uint64_t visited = fp32_audit.visited.load(), active = fp32_audit.active.load(),
+                   terms = fp32_audit.terms.load(), exact = fp32_audit.exact.load(),
+                   mismatch = fp32_audit.mismatch.load(), refused = fp32_audit.refused.load(),
+                   invalid = fp32_audit.invalid.load();
+    const char *result = !fp32_scope || !ref || !ref->subdiv || visited != expected ||
+                                 invalid || active != exact + mismatch + refused || terms < active ?
+                             "INCOMPLETE" :
+                         !active ? "NOT_EXERCISED" :
+                         mismatch || refused ? "MISMATCH" : "EXACT_RAW";
+    std::printf("[STABLE01_FP32_LOW_SHADOW] lane=%s result=%s expected=%llu visited=%llu "
+                "active=%llu terms=%llu exact=%llu mismatch=%llu refused=%llu invalid=%llu "
+                "authority=0 master_stores=0\n",
+                fp32_lane, result, static_cast<unsigned long long>(expected),
+                static_cast<unsigned long long>(visited), static_cast<unsigned long long>(active),
+                static_cast<unsigned long long>(terms), static_cast<unsigned long long>(exact),
+                static_cast<unsigned long long>(mismatch), static_cast<unsigned long long>(refused),
+                static_cast<unsigned long long>(invalid));
+    std::fflush(stdout);
+  }
   if (!ref || ref->level != ccg.level || ref->grid_size != side ||
       ref->grids_num != ccg.grids_num || ref->positions.size() != ccg.positions.size() ||
       ref->normals.size() != ccg.normals.size() ||

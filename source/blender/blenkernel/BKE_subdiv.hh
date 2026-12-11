@@ -30,6 +30,10 @@ namespace opensubdiv {
 class TopologyRefinerImpl;
 }
 
+namespace bke::multires_fp32_compensated {
+struct LowBuildShadow;
+}
+
 namespace bke::subdiv {
 
 enum VtxBoundaryInterpolation {
@@ -307,6 +311,8 @@ struct Subdiv {
   int rc2_bound_residual_area = 0;
   /* Explicit correction/reference binding: do not use High-only CCG batches. */
   bool rc2_force_scalar = false;
+  /* Borrowed only for one synchronous detached full-reference CCG build. */
+  multires_fp32_compensated::LowBuildShadow *rc2_fp32_low_audit = nullptr;
 };
 
 /* -------------------------------------------------------------------- */
