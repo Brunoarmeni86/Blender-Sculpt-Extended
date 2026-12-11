@@ -69,3 +69,6 @@ Source reviewed: `0c1906227f3795159cbdc42f5e55b0ce5b089b7e`. The modifier delibe
 ## Native checkpoint — TABLE04–06 cumulative audit
 
 [Cumulative source and native evidence](STABLE01_TABLE04_06_CUMULATIVE_AUDIT_20261210.md) for `0e68cd09af36f58a8e04190c56a91a7b6bad54e1`. The independent MSVC Release installation passed startup. Both suites completed with all hard invariants and numeric review required in all 31 cells. The historical fingerprints matched across the matrix. PBVH, Word Clear and journal replay were exercised, with S03 resolving the two protected fallback changes in six scratch trials. The 34–45 sample independent reopen differences and the protected fallback differences keep production admission and clean Release open. Close the diagnostic audit and defer promotion. Continue from the existing persistence-localization and protected fallback gates before TABLE07 or the release workload.
+
+## Full Blender distribution — user decision 2026-12-11
+[STABLE01_CLEAN_FULL_BLENDER.md](STABLE01_CLEAN_FULL_BLENDER.md) defines the full official Release baseline, CUDA/OptiX/HIP/HIP RT and oneAPI, standard features and native evidence gates. This supplements all existing XPERF and Smooth release requirements; no reduced sculpt-only build, no experimental SDK dependency in standard Cycles.

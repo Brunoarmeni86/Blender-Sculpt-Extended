@@ -27,6 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: CLEAN full Release configure contract self-test
+        run: |
+          python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test
+          python -m py_compile doc/sculpt_extended/tests/stable01_clean_device_probe.py
+        # Does not configure Blender or compile GPU kernels.
       - name: Pinned Smooth historical blobs and policy
         run: |
           python experimental/stable01_smooth_recovery/verify_history.py
