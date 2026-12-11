@@ -9,6 +9,7 @@ on:
       - stable/stable01
       - stable/stable01-next
       - experiment/stable01-operational-word-clear
+      - experiment/stable01-operational-pbvh
   workflow_dispatch:
 permissions:
   contents: read
