@@ -1,0 +1,45 @@
+name: PORT54 portable core
+on:
+  push:
+    branches: [audit/port54-00]
+    paths:
+      - '.github/workflows/port54-portable.yml'
+      - 'doc/sculpt_extended/tests/port54_portable.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: donor
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: cb2693cfa64ec17e028002694d11d864c3442bce
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage and qualify pinned portable sources
+        run: python donor/doc/sculpt_extended/tests/port54_portable.py --donor donor --target target --out qualification
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: port54-portable-${{ matrix.os }}
+          path: |
+            qualification/port54_portable_receipt.json
+            qualification/build/Testing/Temporary/
+          if-no-files-found: warn
