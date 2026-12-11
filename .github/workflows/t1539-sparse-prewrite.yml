@@ -10,6 +10,7 @@ on:
       - stable/stable01-next
       - experiment/stable01-operational-word-clear
       - experiment/stable01-operational-pbvh
+      - experiment/stable01-operational-subdiv
   workflow_dispatch:
 permissions:
   contents: read
