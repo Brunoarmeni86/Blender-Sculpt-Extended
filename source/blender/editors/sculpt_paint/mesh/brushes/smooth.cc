@@ -37,6 +37,7 @@
 #include "editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh"
 #ifdef WITH_STABLE01_SMOOTH_WARP
 #  include "smooth_cuda.hh"
+#  include "smooth_brush_policy.hh"
 #  include "smooth_regional_graph.hh"
 #  include "smooth_ccg_alias.hh"
 #  include <algorithm>
@@ -194,13 +195,9 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
                                     const IndexMask &node_mask,
                                     const float brush_strength)
 {
-  const char *enabled = std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
-  const char *mode = std::getenv("BLENDER_SCULPT_GPU_SMOOTH_MODE");
-  if (!enabled || !STREQ(enabled, "1") || !mode ||
-      !(STREQ(mode, "strong") || STREQ(mode, "dense"))) return false;
   namespace recovery = sculpt_physics::smooth_recovery_d13;
-  const char *policy_env = std::getenv("BLENDER_SCULPT_D13_SMOOTH_RECOVERY");
-  const auto policy = policy_env ? recovery::parse(policy_env) : recovery::Policy::Classic;
+  if (!stable01_smooth_policy::requested(brush)) return false;
+  const auto policy=stable01_smooth_policy::selected(brush);
   const auto fallback = [](const char *reason) {
     if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
       std::printf("[STABLE01_SMOOTH_NATIVE] result=FALLBACK reason=%s\n",reason);
@@ -608,18 +605,14 @@ static bool try_stable01_smooth_grids(const Depsgraph &depsgraph,
   namespace delta=layer_delta_smooth_v01;
   namespace recovery=sculpt_physics::smooth_recovery_d13;
   namespace gpu=stable01_smooth;
-  const char *enabled=std::getenv("BLENDER_STABLE01_SMOOTH_GRIDS");
-  const char *gpu_enabled=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
-  const char *mode=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_MODE");
-  if (!enabled || !STREQ(enabled,"1") || !gpu_enabled || !STREQ(gpu_enabled,"1") ||
-      !mode || !(STREQ(mode,"strong") || STREQ(mode,"dense"))) return false;
+  if (!stable01_smooth_policy::flag("BLENDER_STABLE01_SMOOTH_GRIDS") ||
+      !stable01_smooth_policy::requested(brush)) return false;
   const auto fallback=[](const char *why) {
     if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
       std::printf("[STABLE01_SMOOTH_GRIDS] result=FALLBACK reason=%s\n",why);
     return false;
   };
-  const char *policy_env=std::getenv("BLENDER_SCULPT_D13_SMOOTH_RECOVERY");
-  const auto policy=policy_env?recovery::parse(policy_env):recovery::Policy::Classic;
+  const auto policy=stable01_smooth_policy::selected(brush);
   if (policy!=recovery::Policy::Classic && policy!=recovery::Policy::Original)
     return fallback("policy");
   const int rings=policy==recovery::Policy::Classic?1:2;

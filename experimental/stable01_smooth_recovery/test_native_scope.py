@@ -29,9 +29,17 @@ assert grid.count("apply_translations(Span<float3>")==1
 assert "alias_factor_or_undo" in grid and "alias_position" in grid and "alias_reference" in grid
 assert "aliases.members(targets[i].id)" in grid
 sc=(root/"source/blender/editors/sculpt_paint/mesh/sculpt.cc").read_text()
-assert sc.index("layer_delta_smooth_v01::prepare_region(ob, node_mask)") < sc.index("layer_delta_smooth_v01::prepare_gpu_halo_before_action(ob,node_mask)") < sc.index("layer_detail_v01::prepare(ob, node_mask)")
+assert sc.index("layer_delta_smooth_v01::prepare_region(ob, node_mask)") < sc.index("layer_delta_smooth_v01::prepare_gpu_halo_before_action(ob,brush,node_mask)") < sc.index("layer_detail_v01::prepare(ob, node_mask)")
 layer=(root/"source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh").read_text()
 assert "gpu_halo_disabled" in layer and "capture(raw)" in layer
 print("STABLE01_SMOOTH_GRIDS_INTERIOR_SCOPE_OK")
 
-assert "enabled[1]!=0" in layer and "gpu[1]!=0" in layer
+assert "stable01_smooth_policy::requested(brush)" in layer
+assert "stable01_smooth_policy::requested(brush)" in grid
+assert "stable01_smooth_policy::requested(brush)" in body
+dna=(root/"source/blender/makesdna/DNA_brush_types.h").read_text()
+assert "stable01_smooth_solver = BRUSH_STABLE01_SMOOTH_NATIVE" in dna
+policy=(root/"experimental/stable01_smooth_recovery/smooth_brush_policy.hh").read_text()
+assert "BLENDER_STABLE01_SMOOTH_LEGACY_GLOBAL" in policy
+assert "BRUSH_STABLE01_SMOOTH_CLASSIC:return recovery::Policy::Classic" in policy
+assert "BRUSH_STABLE01_SMOOTH_A3:return recovery::Policy::Original" in policy

@@ -1112,6 +1112,7 @@ def brush_settings(layout, context, brush, popover=False):
             col.prop(brush, "smooth_deform_type")
             # SCULPT_SMOOTH_PRESERVE_SHAPE_V1
             if brush.smooth_deform_type == 'LAPLACIAN':
+                col.prop(brush, "stable01_smooth_solver")
                 col.prop(brush, "use_smooth_shape_preserve")
             if brush.smooth_deform_type == 'SURFACE':
                 col.prop(brush, "surface_smooth_shape_preservation")

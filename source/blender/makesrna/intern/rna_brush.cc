@@ -2836,6 +2836,18 @@ static void rna_def_brush(BlenderRNA *brna)
                           "retain more relief and reduce shrinkage without guaranteeing volume preservation");
   RNA_def_property_update(prop, 0, "rna_Brush_update");
 
+  static const EnumPropertyItem stable01_smooth_solver_items[] = {
+      {BRUSH_STABLE01_SMOOTH_NATIVE, "NATIVE", 0, "Native", "Use the normal Blender Smooth solver"},
+      {BRUSH_STABLE01_SMOOTH_CLASSIC, "CLASSIC", 0, "Very Strong Classic", "Experimental historical one-ring CUDA solver"},
+      {BRUSH_STABLE01_SMOOTH_A3, "A3", 0, "Very Strong A3", "Experimental historical two-ring CUDA solver"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "stable01_smooth_solver", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, stable01_smooth_solver_items);
+  RNA_def_property_ui_text(prop, "Smooth Solver",
+      "Experimental CUDA solver selection; unsupported configurations use native Smooth");
+  RNA_def_property_update(prop, 0, "rna_Brush_update");
+
   prop = RNA_def_property(srna, "smooth_deform_type", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, brush_smooth_deform_type_items);
   RNA_def_property_ui_text(prop, "Deformation", "Deformation type that is used in the brush");

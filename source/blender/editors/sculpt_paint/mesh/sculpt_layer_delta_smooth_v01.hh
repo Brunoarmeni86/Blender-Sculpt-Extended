@@ -30,6 +30,7 @@
 #include "RNA_access.hh"
 #ifdef WITH_STABLE01_SMOOTH_WARP
 #  include "smooth_ccg_alias.hh"
+#  include "smooth_brush_policy.hh"
 #  include "smooth_regional_graph.hh"
 #endif
 
@@ -629,13 +630,11 @@ inline bool prepare_region(Object &object, const IndexMask &node_mask)
  * seam aliases; halo-only grids stay sparse. On a budget/identity failure,
  * disable the extended route for the lifetime of this reference rather than
  * later capturing a sample that may already have been changed. */
-inline bool prepare_gpu_halo_before_action(Object &object,const IndexMask &node_mask)
+inline bool prepare_gpu_halo_before_action(Object &object,const Brush &brush,const IndexMask &node_mask)
 {
-  const char *enabled=std::getenv("BLENDER_STABLE01_SMOOTH_GRIDS");
-  const char *gpu=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
   State &s=state();
-  if (!enabled || enabled[0]!='1' || enabled[1]!=0 ||
-      !gpu || gpu[0]!='1' || gpu[1]!=0 ||
+  if (!stable01_smooth_policy::flag("BLENDER_STABLE01_SMOOTH_GRIDS") ||
+      !stable01_smooth_policy::requested(brush) ||
       s.object!=&object || s.mesh_l0 || s.gpu_halo_disabled) return true;
   if (!s.ready || !s.ccg || object.runtime->sculpt_session->subdiv_ccg!=s.ccg)
     return fail("gpu_halo_surface");

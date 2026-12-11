@@ -403,6 +403,8 @@ struct Brush {
   float surface_smooth_shape_preservation = 0;
   float surface_smooth_current_vertex = 0;
   int surface_smooth_iterations = 0;
+  eBrushStable01SmoothSolver stable01_smooth_solver = BRUSH_STABLE01_SMOOTH_NATIVE;
+  char _pad_stable01_smooth[4] = {};
 
   /* multiplane scrape */
   float multiplane_scrape_angle = 0;

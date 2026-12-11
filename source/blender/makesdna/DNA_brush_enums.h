@@ -195,6 +195,13 @@ enum eBrushSmoothDeformType : int {
   BRUSH_SMOOTH_DEFORM_SURFACE = 1,
 };
 
+/* Persisted separately from the native Laplacian/Surface deformation type. */
+enum eBrushStable01SmoothSolver : int {
+  BRUSH_STABLE01_SMOOTH_NATIVE = 0,
+  BRUSH_STABLE01_SMOOTH_CLASSIC = 1,
+  BRUSH_STABLE01_SMOOTH_A3 = 2,
+};
+
 enum eBrushClothForceFalloffType : int {
   BRUSH_CLOTH_FORCE_FALLOFF_RADIAL = 0,
   BRUSH_CLOTH_FORCE_FALLOFF_PLANE = 1,
