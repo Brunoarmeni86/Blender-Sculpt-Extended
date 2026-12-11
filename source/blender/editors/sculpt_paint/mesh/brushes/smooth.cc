@@ -37,6 +37,7 @@
 #include "editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh"
 #ifdef WITH_STABLE01_SMOOTH_WARP
 #  include "smooth_cuda.hh"
+#  include "smooth_regional_graph.hh"
 #  include <algorithm>
 #  include <cmath>
 #  include <vector>
@@ -446,6 +447,67 @@ BLI_NOINLINE static void do_smooth_brush_mesh(const Depsgraph &depsgraph,
   }
 }
 
+#ifdef WITH_STABLE01_SMOOTH_WARP
+/* S04A read-only diagnostic. PBVH candidates are an upper bound, not an
+ * active brush set. Raw CCG IDs intentionally remain distinct: discovering
+ * seam aliases is not a permission to smooth or publish them. */
+static void stable01_smooth_grid_shadow(const Object &object,
+                                        const bke::pbvh::Tree &pbvh,
+                                        const IndexMask &node_mask)
+{
+  const char *env=std::getenv("BLENDER_STABLE01_SMOOTH_GRID_SHADOW");
+  if (!env || !STREQ(env,"1")) return;
+  try {
+    const SculptSession &ss=*object.runtime->sculpt_session;
+    if (!ss.subdiv_ccg) return;
+    const SubdivCCG &ccg=*ss.subdiv_ccg;
+    const CCGKey key=BKE_subdiv_ccg_key_top_level(ccg);
+    const int64_t total=int64_t(ccg.grids_num)*key.grid_area;
+    constexpr size_t point_cap=32768, edge_cap=524288;
+    if (key.grid_area<=0 || total<=0 || total>2147483647LL ||
+        total!=ccg.positions.size()) return;
+    const auto nodes=pbvh.nodes<bke::pbvh::GridsNode>();
+    std::vector<int> candidates;
+    bool fits=true;
+    node_mask.foreach_index([&](const int i) {
+      for (const int grid:nodes[i].grids()) {
+        if (!fits) return;
+        if (grid<0 || grid>=ccg.grids_num ||
+            size_t(key.grid_area)>point_cap-candidates.size()) {fits=false;return;}
+        for (int j=0;j<key.grid_area;++j) candidates.push_back(grid*key.grid_area+j);
+      }
+    });
+    if (!fits || candidates.empty()) {
+      std::printf("[STABLE01_SMOOTH_GRID_SHADOW] result=SKIP reason=budget_or_empty\\n");
+      return;
+    }
+    std::sort(candidates.begin(),candidates.end());
+    candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+    stable01_smooth::RegionalGraph graph;
+    size_t aliased_rows=0;
+    const bool ok=stable01_smooth::build_regional_graph(
+        candidates,int(total),2,point_cap,edge_cap,
+        [&](int id,std::vector<int> &row) {
+          const auto coord=SubdivCCGCoord::from_index(key,id);
+          SubdivCCGNeighbors neighbors;
+          BKE_subdiv_ccg_neighbor_coords_get(ccg,coord,true,neighbors);
+          if (!neighbors.duplicates().is_empty()) ++aliased_rows;
+          for (const auto n:neighbors.unique()) {
+            if (!BKE_subdiv_ccg_check_coord_valid(ccg,n)) return false;
+            row.push_back(n.to_index(key));
+          }
+          return true;
+        },graph);
+    std::printf("[STABLE01_SMOOTH_GRID_SHADOW] result=%s candidates=%zu support=%zu rows=%zu aliases=%zu edges=%zu\\n",
+                ok?"READ_FOOTPRINT":"SKIP",candidates.size(),graph.global.size(),
+                graph.queried_rows,aliased_rows,graph.neighbors.size());
+  }
+  catch (...) {
+    std::printf("[STABLE01_SMOOTH_GRID_SHADOW] result=SKIP reason=prepare\\n");
+  }
+}
+#endif
+
 static void calc_grids(const Depsgraph &depsgraph,
                        const Sculpt &sd,
                        const OffsetIndices<int> faces,
@@ -763,6 +825,9 @@ void do_smooth_brush(const Depsgraph &depsgraph,
       do_smooth_brush_mesh(depsgraph, sd, brush, object, node_mask, brush_strength);
       break;
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_STABLE01_SMOOTH_WARP
+      stable01_smooth_grid_shadow(object,pbvh,node_mask);
+#endif
       if (do_layer_delta_smooth(depsgraph, sd, brush, object, node_mask, brush_strength)) {
         break;
       }
