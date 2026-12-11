@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "smooth_cuda.hh"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+using namespace stable01_smooth;
+using namespace sculpt_physics::smooth_recovery_d13;
+static void check(bool valid) {if (!valid) std::abort();}
+int main(int argc,char **argv)
+{
+  check(argc==2);
+  const auto policy=parse(argv[1]);
+  check(policy==Policy::Classic || policy==Policy::Original);
+  Workset w;
+  constexpr int side=32;
+  const int center=(side/2)*side+side/2;
+  for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+    const int v=y*side+x;
+    w.positions.push_back({float(x),float(y),v==center?1.0f:0.0f});
+    w.offsets.push_back(int(w.neighbors.size()));
+    if(x>0) w.neighbors.push_back(v-1);
+    if(x+1<side) w.neighbors.push_back(v+1);
+    if(y>0) w.neighbors.push_back(v-side);
+    if(y+1<side) w.neighbors.push_back(v+side);
+    if(std::abs(x-side/2)<=3 && std::abs(y-side/2)<=3) {
+      w.active.push_back(v); w.weights.push_back(0.875f); w.normals.push_back({0,0,1});
+    }
+  }
+  w.offsets.push_back(int(w.neighbors.size()));
+  w.radius=50; w.reference_edge=1;
+  std::vector<Point> a,b;
+  check(solve_cuda(w,policy,a));
+  check(solve_cuda(w,policy,b));
+  check(a.size()==w.active.size() && b.size()==a.size());
+  check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
+  for(size_t i=0;i<w.active.size();++i) if(w.active[i]==center)
+    check(a[i].z>=0 && a[i].z<0.5f);
+  w.active[1]=w.active[0];
+  check(!solve_cuda(w,policy,b) && b.empty());
+  std::printf("STABLE01_NATIVE_CUDA_BRIDGE_OK policy=%s\n",name(policy));
+}

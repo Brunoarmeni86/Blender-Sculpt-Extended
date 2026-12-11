@@ -233,8 +233,8 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
   std::vector<Target> targets;
   stable01_smooth::Workset work;
   std::vector<stable01_smooth::Point> result;
-  Array<int> offsets_storage;
-  Array<float3> translations;
+  Vector<int> write_vertices;
+  Vector<float3> write_translations;
   try {
     /* Bound host work before allocating the full CSR. This first adapter is
      * intentionally not the resident-buffer performance implementation. */
@@ -242,6 +242,7 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
     if (int64_t(mesh.verts_num) * 96 + int64_t(mesh.edges_num) * 8 > host_budget)
       return fallback("budget");
     LocalData tls;
+    bool factors_valid=true;
     node_mask.foreach_index([&](const int ni) {
       const auto &node = nodes[ni];
       const Span<int> verts = node.verts();
@@ -253,11 +254,14 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
       for (const int j : verts.index_range()) {
         const int v = verts[j];
         const float factor = tls.factors[j];
-        if (std::isfinite(factor) && factor > 0.0f &&
-            (attr.mask.is_empty() || attr.mask[v] < 0.999f))
+        if (v<0 || v>=mesh.verts_num || !std::isfinite(factor)) {
+          factors_valid=false; continue;
+        }
+        if (factor > 0.0f && (attr.mask.is_empty() || attr.mask[v] < 0.999f))
           targets.push_back({v,std::min(1.0f,std::clamp(factor,1.0e-4f,1.0f)*1.75f)});
       }
     });
+    if (!factors_valid) return fallback("factors");
     if (targets.empty()) return true;
     std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b) {return a.vertex<b.vertex;});
     for (size_t j=0;j<targets.size();++j) {
@@ -294,39 +298,38 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
     work.radius=double(ss.cache->radius);
     if (!stable01_smooth::solve_cuda(work,policy,result) || result.size()!=targets.size())
       return fallback("cuda");
-    /* Stage native translations in PBVH order. Non-active vertices retain
-     * zero motion even under native clip/lock. */
-    const OffsetIndices<int> offsets=create_node_vert_offsets(nodes,node_mask,offsets_storage);
-    translations.reinitialize(offsets.total_size());
-    bool valid=true;
-    node_mask.foreach_index([&](const int ni,const int slot) {
-      const Span<int> verts=nodes[ni].verts();
-      const MutableSpan<float3> out=translations.as_mutable_span().slice(offsets[slot]);
-      for (const int j:verts.index_range()) {
-        const int v=verts[j];
-        auto it=std::lower_bound(work.active.begin(),work.active.end(),v);
-        if (it==work.active.end() || *it!=v) {out[j]=float3(0);continue;}
-        const auto &p=result[size_t(it-work.active.begin())];
-        out[j]=float3(p.x,p.y,p.z)-pos.eval[v];
+    /* Clip/lock against the current positions, before any native store.
+     * Publish active nonzero translations only, never touch a protected
+     * vertex merely by adding zero to its original floating-point value. */
+    Array<float3> compact_translations(targets.size());
+    for (const int64_t i:compact_translations.index_range()) {
+      const auto &p=result[size_t(i)];
+      compact_translations[i]=float3(p.x,p.y,p.z)-pos.eval[work.active[size_t(i)]];
+    }
+    const Span<int> active_span(work.active.data(),work.active.size());
+    clip_and_lock_translations(sd,ss,pos.eval,active_span,compact_translations.as_mutable_span());
+    write_vertices.reserve(targets.size());
+    write_translations.reserve(targets.size());
+    for (const int64_t i:compact_translations.index_range()) {
+      const float3 p=compact_translations[i];
+      const float3 next=pos.eval[active_span[i]]+p;
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+          !std::isfinite(next.x) || !std::isfinite(next.y) || !std::isfinite(next.z))
+        return fallback("translation");
+      if (p!=float3(0)) {
+        write_vertices.append(active_span[i]);
+        write_translations.append(p);
       }
-      clip_and_lock_translations(sd,ss,pos.eval,verts,out);
-      for (const int j:verts.index_range()) {
-        if (!std::binary_search(work.active.begin(),work.active.end(),verts[j]))
-          out[j]=float3(0);
-        const float3 p=out[j];
-        valid &= std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
-      }
-    });
-    if (!valid) return fallback("translation");
+    }
+
   }
   catch (...) { return fallback("prepare"); }
   /* All potentially failing preparation precedes this native writer. Do not
    * catch a partial store and retry the stock brush. Undo is owned by the
    * existing Sculpt dispatcher, as for the normal Mesh brush. */
-  const OffsetIndices<int> offsets(offsets_storage);
-  node_mask.foreach_index([&](const int ni,const int slot) {
-    pos.deform(translations.as_span().slice(offsets[slot]),nodes[ni].verts());
-  });
+  if (!write_vertices.is_empty()) {
+    pos.deform(write_translations.as_mutable_span(),write_vertices.as_span());
+  }
   if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
     std::printf("[STABLE01_SMOOTH_NATIVE] result=APPLIED policy=%s active=%zu\n",
                 recovery::name(policy),targets.size());
