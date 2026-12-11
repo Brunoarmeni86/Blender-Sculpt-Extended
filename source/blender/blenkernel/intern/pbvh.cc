@@ -547,9 +547,10 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   const int leaf_limit = group_probe_v01::leaf_faces(
       key.grid_area, group_factor == 1 ? nullptr : group_factor_env);
 
-  /* S300-P1: retain the already computed face bounds only for explicit A/B. */
+  /* S300-P1 operational experiment: reuse the already computed finite face bounds.
+   * Explicit zero or invalid override preserves the legacy full scan. */
   const char *reuse_env = std::getenv("BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300");
-  const bool reuse_requested = reuse_env && reuse_env[0] == '1' && reuse_env[1] == '\0';
+  const bool reuse_requested = !reuse_env || (reuse_env[0] == '1' && reuse_env[1] == '\0');
   constexpr int64_t metadata_budget = 16 * 1024 * 1024;
   const bool cache_faces = reuse_requested &&
       faces.size() <= metadata_budget / int64_t(sizeof(Bounds<float3>) + sizeof(uint8_t));
@@ -651,8 +652,8 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   pbvh.tag_positions_changed(nodes.index_range());
 
   const char *verify_env = std::getenv("BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300");
-  const bool verify = reuse_face_bounds && verify_env &&
-      verify_env[0] == '1' && verify_env[1] == '\0';
+  const bool verify_requested = verify_env && verify_env[0] == '1' && verify_env[1] == '\0';
+  const bool verify = reuse_face_bounds && verify_requested;
   if (verify) {
     /* Independent native leaf scan; retain its result regardless of parity.
      * Same ordered face-to-grid conversion and original parent flush. */
@@ -682,7 +683,8 @@ Tree Tree::from_grids(const Mesh &base_mesh, const SubdivCCG &subdiv_ccg)
   else {
     pbvh.update_bounds_grids(positions, key.grid_area);
   }
-  if (reuse_requested) {
+  /* The unset default must not print diagnostics during normal Sculpt use. */
+  if (reuse_requested && (reuse_env || verify_requested)) {
     std::printf("[S300_P1_BOUNDS] route=%s faces=%lld metadata_bytes=%lld authority=0\n",
                 reuse_face_bounds ? (verify ? "VERIFY" : "REUSE") :
                                    (cache_faces ? "FALLBACK_LAYOUT" : "FALLBACK_BUDGET"),
