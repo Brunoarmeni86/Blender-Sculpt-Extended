@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <functional>
+#include <vector>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -91,6 +94,24 @@ bool protected_repair_slot_valid(const Value &old, const Value &live,
     return finite_exact(old, live) && finite_exact(old, repaired);
   }
   return finite_exact(baseline, repaired);
+}
+
+/* FIX01: scratch repair must never mutate a shared or borrowed page.
+ * Check actual allocation identities; no ordering assumptions about pointers.
+ * The caller validates allocation extents and supplies all live directories.
+ * This is not a general allocator/lifetime proof. */
+inline bool protected_repair_pages_disjoint(std::vector<const void *> writable,
+                                            std::vector<const void *> borrowed)
+{
+  const std::less<const void *> less;
+  std::sort(writable.begin(), writable.end(), less);
+  std::sort(borrowed.begin(), borrowed.end(), less);
+  return !writable.empty() &&
+         std::find(writable.begin(), writable.end(), nullptr) == writable.end() &&
+         std::adjacent_find(writable.begin(), writable.end()) == writable.end() &&
+         std::none_of(writable.begin(), writable.end(), [&](const void *page) {
+           return std::binary_search(borrowed.begin(), borrowed.end(), page, less);
+         });
 }
 
 /* S02e: iteration acceptance is per slot, not a net aggregate score.

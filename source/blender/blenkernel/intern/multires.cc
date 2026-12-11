@@ -17946,7 +17946,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       };
       constexpr size_t repair_limit = 4096;
       std::vector<RepairEntry> repair_entries;
-      bool applied = false;
+      bool applied = false, already_exact = false;
+      bool baseline_verified = false, repair_verified = false;
+      const char *reason = "scope";
       uint64_t protected_count = 0, legacy_changed = 0, repaired_changed = 0;
       uint64_t other_changed = 0;
       const auto try_repair = [&]() -> bool {
@@ -17962,6 +17964,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
             mesh->id.lib || mesh->id.override_library || mesh->key || !object->modifiers.is_single() ||
             (mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh) ||
             mmd->sculpt_layers.count() > 16 || live_displacement_active ||
+            bke::multires_layers::correction_stage_present(*mmd) ||
             !bke::multires_reconstruction_audit::rebuild_payload_fits(
                 uint64_t(global_count), uint64_t(global_count), sizeof(float3),
                 64ULL * 1024 * 1024))
@@ -17970,7 +17973,23 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         }
         const int area = ccg->grid_area;
         const size_t bytes = size_t(area) * sizeof(float3);
+        reason = "directory";
         Array<MDisps> directory(layer->grids_num);
+        std::vector<const void *> writable, borrowed;
+        writable.reserve(layer->grids_num);
+        if (!base || MEM_allocN_len(base) < size_t(layer->grids_num) * sizeof(MDisps)) {
+          return false;
+        }
+        for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
+          if (!entry.disps || entry.grids_num != layer->grids_num ||
+              MEM_allocN_len(entry.disps) < size_t(entry.grids_num) * sizeof(MDisps))
+          {
+            return false;
+          }
+          for (int g = 0; g < entry.grids_num; ++g) {
+            if (entry.disps[g].disps) borrowed.push_back(entry.disps[g].disps);
+          }
+        }
         for (const int g : directory.index_range()) {
           const MDisps &old = layer->disps[g];
           const MDisps &candidate = result[g];
@@ -17982,9 +18001,18 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           {
             return false;
           }
+          if (base[g].disps) borrowed.push_back(base[g].disps);
+          writable.push_back(candidate.disps);
           directory[g] = candidate;
           if (keep_implicit_zero && keep_null[g]) directory[g].disps = nullptr;
         }
+        reason = "page_alias";
+        if (!bke::multires_reconstruction_audit::protected_repair_pages_disjoint(
+                std::move(writable), std::move(borrowed)))
+        {
+          return false;
+        }
+        reason = "protected_input";
         const auto protected_slot = [&](int64_t slot) {
           return (!ccg->masks.is_empty() && ccg->masks[slot] == 1.0f) ||
                  (!ccg->grid_hidden.is_empty() &&
@@ -17996,17 +18024,9 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           if (!protected_slot(slot)) continue;
           ++protected_count;
           if (!finite_exact(global_before[slot], ccg->positions[slot])) return false;
-          const int g = int(slot / area), i = int(slot % area);
-          if (!directory[g].disps) continue;
-          const float3 old = layer->disps[g].disps ?
-                                 float3(layer->disps[g].disps[i]) : float3(0.0f);
-          const float3 proposed(directory[g].disps[i]);
-          if (finite_exact(old, proposed)) continue;
-          if (!std::isfinite(old.x) || !std::isfinite(old.y) || !std::isfinite(old.z) ||
-              repair_entries.size() == repair_limit) return false;
-          repair_entries.push_back({g, i, proposed, old});
         }
-        if (!protected_count || repair_entries.empty()) return false;
+        if (!protected_count) return false;
+        reason = "baseline_rebuild";
         /* Same non-owning DNA descriptor contract as S02's preview. */
         MultiresModifierData candidate_mmd = dna::shallow_copy(*mmd);
         Array<MultiresSculptLayer> stack(mmd->sculpt_layers.count());
@@ -18025,9 +18045,47 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         candidate_mmd.sculpt_layers.first = &stack.first();
         candidate_mmd.sculpt_layers.last = &stack.last();
         auto baseline = multires_perf06_full_reference(*mesh, candidate_mmd, *ccg);
-        if (!baseline || baseline->positions.size() != global_count) return false;
+        const auto same_layout = [&](const SubdivCCG &view) {
+          return view.positions.size() == global_count &&
+                 view.grid_size == ccg->grid_size && view.grid_area == ccg->grid_area &&
+                 view.grids_num == ccg->grids_num && view.level == ccg->level;
+        };
+        if (!baseline || !same_layout(*baseline)) return false;
         Array<float3> baseline_positions = std::move(baseline->positions);
         baseline.reset();
+        reason = "baseline_nonfinite";
+        for (int64_t slot = 0; slot < global_count; ++slot) {
+          const float3 &point = baseline_positions[slot];
+          if (!finite_exact(point, point)) return false;
+          if (protected_slot(slot)) legacy_changed += !finite_exact(global_before[slot], point);
+        }
+        baseline_verified = true;
+        if (legacy_changed == 0) {
+          /* Do not restore payloads or rebuild a second CCG if the complete
+           * original candidate already preserves the protected surface. */
+          already_exact = true;
+          reason = "baseline_exact";
+          return true;
+        }
+        reason = "proposal_scope";
+        for (int64_t slot = 0; slot < global_count; ++slot) {
+          if (!protected_slot(slot)) continue;
+          const int g = int(slot / area), i = int(slot % area);
+          if (!directory[g].disps) continue;
+          const float3 old = layer->disps[g].disps ?
+                                 float3(layer->disps[g].disps[i]) : float3(0.0f);
+          const float3 proposed(directory[g].disps[i]);
+          if (finite_exact(old, proposed)) continue;
+          if (!finite_exact(old, old) || !finite_exact(proposed, proposed) ||
+              repair_entries.size() == repair_limit) return false;
+          repair_entries.push_back({g, i, proposed, old});
+        }
+        if (repair_entries.empty()) {
+          /* A protected output can depend on an unprotected neighboring
+           * writer. No local proposal is not evidence of exactness. */
+          reason = "no_local_proposal";
+          return false;
+        }
         /* All allocations and selected entries were prepared above. Roll back
          * only scratch pages on every refusal or allocation exception. */
         BLI_SCOPED_DEFER([&]() {
@@ -18041,7 +18099,8 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           copy_v3_v3(result[entry.grid].disps[entry.offset], entry.restored);
         }
         auto repaired = multires_perf06_full_reference(*mesh, candidate_mmd, *ccg);
-        if (!repaired || repaired->positions.size() != global_count) return false;
+        reason = "repair_rebuild";
+        if (!repaired || !same_layout(*repaired)) return false;
         bool exact_repair = true;
         for (int64_t slot = 0; slot < global_count; ++slot) {
           const bool protect = protected_slot(slot);
@@ -18050,7 +18109,6 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           const float3 &baseline = baseline_positions[slot];
           const float3 &next = repaired->positions[slot];
           if (protect) {
-            legacy_changed += !finite_exact(old, baseline);
             repaired_changed += !finite_exact(old, next);
           }
           else {
@@ -18058,10 +18116,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           }
           exact_repair &= protected_repair_slot_valid(old, live, baseline, next, protect);
         }
+        repair_verified = true;
+        reason = "repair_mismatch";
         if (!exact_repair) return false;
         /* Retain proven original payloads in the existing scratch candidate.
          * The normal global pointer-exchange transaction still owns stores. */
         applied = true;
+        reason = "repair_exact";
         return true;
       };
       try {
@@ -18069,16 +18130,19 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
       catch (const std::bad_alloc &) {
         /* Scope rollback already restored all scratch stores. */
+        reason = "allocation";
       }
       std::printf("[STABLE01_S03_REPAIR] result=%s selected=%llu protected=%llu "
                   "legacy_changed=%llu repaired_changed=%llu other_changed=%llu "
+                  "baseline_verified=%d repair_verified=%d reason=%s "
                   "master_stores=0 authority=0\n",
-                  applied ? "ACCEPTED_SCRATCH" : "REFUSED_LEGACY",
+                  applied ? "ACCEPTED_SCRATCH" : already_exact ? "ALREADY_EXACT" : "REFUSED_LEGACY",
                   static_cast<unsigned long long>(repair_entries.size()),
                   static_cast<unsigned long long>(protected_count),
                   static_cast<unsigned long long>(legacy_changed),
                   static_cast<unsigned long long>(repaired_changed),
-                  static_cast<unsigned long long>(other_changed));
+                  static_cast<unsigned long long>(other_changed),
+                  int(baseline_verified), int(repair_verified), reason);
       std::fflush(stdout);
     }
     GridPaintMask *masks = ccg->dirty.masks ? static_cast<GridPaintMask *>(

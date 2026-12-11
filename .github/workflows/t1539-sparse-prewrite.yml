@@ -19,6 +19,7 @@ on:
       - experiment/stable01-operational-page-retention
       - experiment/stable01-regional-domain
       - experiment/stable01-smooth-classic-recovery
+      - fix/stable01-clean-protected-repair
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +51,10 @@ jobs:
           cmake -S experimental/stable01_smooth_recovery -B /tmp/smooth-recovery -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/smooth-recovery
           ctest --test-dir /tmp/smooth-recovery --output-on-failure
+      - name: FIX01 protected scratch allocation identities and bitwise oracle
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_fix01_protection_test.cc -o /tmp/fix01_protection
+          /tmp/fix01_protection
       - name: Sparse prewrite and missing-writer negative tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_prewrite_test.cc -o /tmp/prewrite

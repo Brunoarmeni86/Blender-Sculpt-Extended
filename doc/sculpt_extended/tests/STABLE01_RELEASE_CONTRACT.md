@@ -739,3 +739,7 @@ constitute native compile or benchmark; all runtime defaults unchanged.
 
 ## Full distribution gate
 Use [STABLE01_CLEAN_FULL_BLENDER.md](STABLE01_CLEAN_FULL_BLENDER.md) for the Windows x64 full official Release configure and device evidence. A stripped build or silently disabled Cycles backend cannot be labelled CLEAN. Configure success is not a render or release pass.
+
+
+### FIX01-A — independent CLEAN protection repair track
+See [STABLE01_CLEAN_FIX01_PROTECTION.md](STABLE01_CLEAN_FIX01_PROTECTION.md). Harden opt-in S03 without default promotion or changes to STAGED; independent native validation required.

@@ -325,10 +325,14 @@ def rc0_probe_evidence(evidence, repair, repair_requested):
             complete = complete and all(
                 len(repair.get(route, [])) == 3 and all(
                     r.get("authority") == "0" and r.get("master_stores") == "0" and
-                    r.get("result") in ("ACCEPTED_SCRATCH","REFUSED_LEGACY") and
-                    (r["result"] != "ACCEPTED_SCRATCH" or
-                     (int(r["selected"]) > 0 and int(r["protected"]) > 0 and
-                      int(r["repaired_changed"]) == int(r["other_changed"]) == 0))
+                    r.get("result") in ("ACCEPTED_SCRATCH","ALREADY_EXACT","REFUSED_LEGACY") and
+                    (r["result"] == "REFUSED_LEGACY" or
+                     (r.get("baseline_verified") == "1" and int(r["protected"]) > 0 and
+                      ((r["result"] == "ALREADY_EXACT" and r.get("repair_verified") == "0" and
+                        int(r["selected"]) == int(r["legacy_changed"]) == 0) or
+                       (r["result"] == "ACCEPTED_SCRATCH" and r.get("repair_verified") == "1" and
+                        int(r["selected"]) > 0 and int(r["legacy_changed"]) > 0 and
+                        int(r["repaired_changed"]) == int(r["other_changed"]) == 0))))
                     for r in repair[route]) for route in ("GLOBAL","REJECT"))
     except (KeyError, TypeError, ValueError):
         complete = False
