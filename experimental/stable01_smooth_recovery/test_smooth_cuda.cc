@@ -37,6 +37,24 @@ int main(int argc,char **argv)
   check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
   for(size_t i=0;i<w.active.size();++i) if(w.active[i]==center)
     check(a[i].z>=0 && a[i].z<0.5f);
+  /* Identical CSR must not imply identical positions: native writes, Undo and
+   * clip can all change coordinates between calls. */
+  w.positions[center].z=0.0f;
+  check(solve_cuda(w,policy,b));
+  for (const Point &p : b) check(p.z==0.0f);
+  w.positions[center].z=1.0f;
+  check(solve_cuda(w,policy,b));
+  check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
+  /* Same dimensions, different CSR contents: compare against restored input
+   * and ensure the changed graph is actually consumed. */
+  const int slot=w.offsets[center];
+  const int saved=w.neighbors[slot];
+  w.neighbors[slot]=center;
+  check(solve_cuda(w,policy,b));
+  check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))!=0);
+  w.neighbors[slot]=saved;
+  check(solve_cuda(w,policy,b));
+  check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
   w.active[1]=w.active[0];
   check(!solve_cuda(w,policy,b) && b.empty());
   std::printf("STABLE01_NATIVE_CUDA_BRIDGE_OK policy=%s\n",name(policy));

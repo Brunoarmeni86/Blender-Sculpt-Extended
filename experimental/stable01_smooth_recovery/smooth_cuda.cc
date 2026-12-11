@@ -27,17 +27,64 @@ struct Runtime {
     scatter = wp_cuda_get_kernel(context, module, "sculpt_smooth_scatter_4021f8a1_cuda_kernel_forward");
   }
   /* As in D13, the module/context are process resources. All dab allocations
-   * are independently freed. A failed initialization is not retried per dab. */
+   * are bounded by the reusable cache below. A failed initialization is not retried per dab. */
 };
 struct Buffer {
-  void *context, *ptr;
-  Buffer(void *ctx, size_t bytes) : context(ctx), ptr(wp_alloc_device(ctx, bytes)) {}
+  void *context, *ptr = nullptr;
+  size_t capacity = 0;
+  explicit Buffer(void *ctx) : context(ctx) {}
   Buffer(const Buffer &) = delete;
   Buffer &operator=(const Buffer &) = delete;
-  ~Buffer() { if (ptr) wp_free_device(context, ptr); }
+  ~Buffer() { reset(); }
+  void reset()
+  {
+    if (ptr) wp_free_device(context, ptr);
+    ptr = nullptr;
+    capacity = 0;
+  }
+  bool reserve(size_t bytes, unsigned &allocations)
+  {
+    if (ptr && capacity >= bytes) return true;
+    reset();
+    ptr = wp_alloc_device(context, bytes);
+    if (!ptr) return false;
+    capacity = bytes;
+    ++allocations;
+    return true;
+  }
   template<class T> bool upload(const std::vector<T> &values)
   {
-    return ptr && wp_memcpy_h2d(context, ptr, values.data(), sizeof(T) * values.size());
+    return ptr && values.size() <= capacity / sizeof(T) &&
+           wp_memcpy_h2d(context, ptr, values.data(), sizeof(T) * values.size());
+  }
+};
+/* Single serialized scratch cache, never an authority for Blender positions.
+ * CSR reuse requires exact content equality, not pointer identity or a hash.
+ * Retain capacity only within the existing device budget. */
+struct Cache {
+  Buffer pos, offsets, neighbors, active, weights, normals, compact;
+  std::vector<int> host_offsets, host_neighbors;
+  size_t vertices = 0, edges = 0, active_capacity = 0;
+  bool csr_valid = false, poisoned = false;
+  explicit Cache(void *ctx)
+      : pos(ctx), offsets(ctx), neighbors(ctx), active(ctx), weights(ctx), normals(ctx), compact(ctx)
+  {}
+  void reset_active()
+  {
+    active.reset(); weights.reset(); normals.reset(); compact.reset();
+    active_capacity = 0;
+  }
+  void reset_shape(size_t n, size_t e)
+  {
+    pos.reset(); offsets.reset(); neighbors.reset(); reset_active();
+    host_offsets.clear(); host_neighbors.clear();
+    vertices = n; edges = e; csr_valid = false;
+  }
+  void invalidate_after_failure(void *ctx)
+  {
+    csr_valid = false;
+    /* Do not reuse or release potentially in-flight allocations after a failed join. */
+    if (!wp_cuda_context_synchronize(ctx)) poisoned = true;
   }
 };
 bool finite(const Point &p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
@@ -75,12 +122,49 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   static Runtime runtime;
   if (!runtime.context || !runtime.laplacian || !runtime.scatter) return false;
   void *ctx = runtime.context;
-  Buffer pos(ctx, n*sizeof(Point)), offsets(ctx, (n+1)*sizeof(int)),
-         neighbors(ctx, w.neighbors.size()*sizeof(int)), active(ctx, k*sizeof(int)),
-         weights(ctx, k*sizeof(float)), normals(ctx, k*sizeof(Point)), compact(ctx, k*sizeof(Point));
-  if (!pos.upload(w.positions) || !offsets.upload(w.offsets) || !neighbors.upload(w.neighbors) ||
-      !active.upload(w.active) || !weights.upload(w.weights) || !normals.upload(w.normals) ||
-      !compact.ptr) return false;
+  /* Deliberately process-lived like Runtime: if a CUDA join fails, do not
+   * invoke device frees on possibly outstanding work during static teardown. */
+  static Cache *cache_ptr = new Cache(ctx);
+  Cache &cache = *cache_ptr;
+  if (cache.poisoned) return false;
+  if (cache.vertices != n || cache.edges != w.neighbors.size())
+    cache.reset_shape(n, w.neighbors.size());
+  const uint64_t fixed_bytes = uint64_t(n)*sizeof(Point) +
+                               uint64_t(n+1+w.neighbors.size())*sizeof(int);
+  constexpr size_t active_stride = sizeof(int)+sizeof(float)+2*sizeof(Point);
+  const size_t max_active = size_t((budget-fixed_bytes)/active_stride);
+  if (cache.active_capacity > max_active) cache.reset_active();
+  cache.active_capacity = std::max(cache.active_capacity, k);
+  auto &pos=cache.pos; auto &offsets=cache.offsets; auto &neighbors=cache.neighbors;
+  auto &active=cache.active; auto &weights=cache.weights; auto &normals=cache.normals;
+  auto &compact=cache.compact;
+  unsigned allocations=0;
+  const bool csr_hit = cache.csr_valid && cache.host_offsets == w.offsets &&
+                       cache.host_neighbors == w.neighbors;
+  /* Finish all throwing host staging before transfers or launches. */
+  std::vector<Point> staged(k);
+  if (!csr_hit) {
+    cache.csr_valid=false;
+    cache.host_offsets=w.offsets;
+    cache.host_neighbors=w.neighbors;
+  }
+  const size_t cap=cache.active_capacity;
+  if (!pos.reserve(n*sizeof(Point),allocations) ||
+      !offsets.reserve((n+1)*sizeof(int),allocations) ||
+      !neighbors.reserve(w.neighbors.size()*sizeof(int),allocations) ||
+      !active.reserve(cap*sizeof(int),allocations) ||
+      !weights.reserve(cap*sizeof(float),allocations) ||
+      !normals.reserve(cap*sizeof(Point),allocations) ||
+      !compact.reserve(cap*sizeof(Point),allocations)) {
+    cache.csr_valid=false;
+    return false;
+  }
+  if ((!csr_hit && (!offsets.upload(w.offsets) || !neighbors.upload(w.neighbors))) ||
+      !pos.upload(w.positions) || !active.upload(w.active) || !weights.upload(w.weights) ||
+      !normals.upload(w.normals)) {
+    cache.invalidate_after_failure(ctx);
+    return false;
+  }
   wp::array_t<wp::vec3> p(static_cast<wp::vec3 *>(pos.ptr), int(n));
   wp::array_t<int> o(static_cast<int *>(offsets.ptr), int(n+1));
   wp::array_t<int> e(static_cast<int *>(neighbors.ptr), int(w.neighbors.size()));
@@ -92,7 +176,6 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   bounds.shape[0] = uint32_t(k); bounds.size = k; bounds.coord_mult = 1;
   int mode = plan.kernel_mode;
   float scale = 1.0f, edge = w.reference_edge;
-  std::vector<Point> staged(k);
   bool ok = true;
   for (int i=0; i<plan.executed; ++i) {
     void *args[] = {&bounds,&p,&o,&e,&a,&f,&v,&mode,&scale,&edge,&c};
@@ -103,12 +186,27 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
     }
   }
   const bool joined = wp_cuda_context_synchronize(ctx);
-  if (!ok || !joined || !wp_memcpy_d2h(ctx,staged.data(),compact.ptr,k*sizeof(Point))) return false;
-  for (const Point &value : staged) if (!finite(value)) return false;
+  if (!joined) {
+    cache.csr_valid=false;
+    cache.poisoned=true;
+    return false;
+  }
+  if (!ok || !wp_memcpy_d2h(ctx,staged.data(),compact.ptr,k*sizeof(Point))) {
+    cache.invalidate_after_failure(ctx);
+    return false;
+  }
+  for (const Point &value : staged) if (!finite(value)) {
+    cache.csr_valid=false;
+    return false;
+  }
+  cache.csr_valid=true;
   output.swap(staged);
   if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG")) {
-    std::printf("[STABLE01_SMOOTH_CUDA] policy=%s mode=%d active=%zu requested=%d executed=%d\n",
-                recovery::name(policy),mode,k,plan.requested,plan.executed);
+    const size_t csr_bytes = csr_hit ? 0 : (n+1+w.neighbors.size())*sizeof(int);
+    const size_t h2d_bytes = csr_bytes+n*sizeof(Point)+k*(sizeof(int)+sizeof(float)+sizeof(Point));
+    std::printf("[STABLE01_SMOOTH_CUDA] policy=%s mode=%d active=%zu requested=%d executed=%d csr_hit=%d allocations=%u h2d_bytes=%zu d2h_bytes=%zu reserved_bytes=%zu\n",
+                recovery::name(policy),mode,k,plan.requested,plan.executed,int(csr_hit),
+                allocations,h2d_bytes,k*sizeof(Point),size_t(fixed_bytes)+cap*active_stride);
   }
   return true;
 }
