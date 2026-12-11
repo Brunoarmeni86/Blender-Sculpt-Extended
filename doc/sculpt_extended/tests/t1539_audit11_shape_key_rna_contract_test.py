@@ -124,7 +124,10 @@ class Contract(unittest.TestCase):
     def test_native_outer_boundary(self):
         src = read("blenkernel/intern/multires.cc").split(
             "Outcome multires_try_set_shape_key_value(", 1)[1].split(
-            "bool multires_try_set_sculpt_level(", 1)[0]
+            "\n}\n", 1)[0]
+        # Stop at the transaction's own unindented closing brace, not at
+        # a later function: RC2 clean rebuild has a separate outer boundary.
+        self.assertTrue(src.rstrip().endswith("return outcome;"))
         markers = ("UnboundNativeBoundary boundary(", "if (!boundary)",
                    "multires_shape_key_view_witness_valid(object)", "ss->cache ||",
                    "bke::shape_key_value_transaction::apply(",
