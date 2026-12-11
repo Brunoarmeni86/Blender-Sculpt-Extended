@@ -97,6 +97,24 @@ def main():
                 source_check(source)
                 if digest(exe) != BINARY or digest(probe) != report["probe_sha256"]:
                     raise ValueError("Binary changed during experiment")
+                # Trace collection must reproduce the existing edited and
+                # published surfaces and the original forward mismatch census.
+                for label in ("INITIAL","EDITED_0","AFTER_0","EDITED_1","AFTER_1",
+                              "EDITED_2","AFTER_2","AFTER_SAVE","LIFECYCLE_FINE"):
+                    filename = label+".mrgeo"
+                    old = hashlib.sha256(z.read(names[prefix+"/STAGED_CHECK/"+filename])).hexdigest()
+                    if digest(folder/filename) != old:
+                        raise ValueError("Original native surface differs: "+label)
+                def forward_rows(raw):
+                    return [line for line in raw.splitlines() if
+                            line.startswith(("[PERF06_F22_FORWARD] ","[PERF06_F22_FORWARD_SAMPLE] "))]
+                old_log = z.read(names[prefix+"/STAGED_CHECK/stdout.log"]).decode("utf-8",errors="replace")
+                new_log = stdout.read_text(encoding="utf-8",errors="replace")
+                old_rows = forward_rows(old_log)
+                if not old_rows or old_rows != forward_rows(new_log):
+                    raise ValueError("Original native forward census differs")
+                entry["original_surfaces_exact"] = True
+                entry["original_forward_census_exact"] = True
                 entry["review"] = run(stdout,probe)
                 entry["status"] = "COMPLETE_DIAGNOSTIC"
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
