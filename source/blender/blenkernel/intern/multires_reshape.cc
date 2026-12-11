@@ -690,9 +690,21 @@ bool multiresModifier_reshapeFromCCG_disposable(const int tot_level,
   const bool skip = !snapshot_env || (snapshot_env[0] == '1' && snapshot_env[1] == '\0');
   const char *detached = BLI_getenv("BLENDER_SCULPT_COMMIT_DETACHED_V01");
   const bool explicit_detached = detached && detached[0] == '1' && detached[1] == '\0';
-  if (!skip || explicit_detached || ccg.level != tot_level || ccg.dirty.masks ||
-      ccg.dirty.hidden || CustomData_external_test(&scratch.corner_data, CD_MDISPS)) {
-    return multiresModifier_reshapeFromCCG(tot_level, &scratch, &ccg);
+  const bool eligible = skip && !explicit_detached && ccg.level == tot_level &&
+                        !ccg.dirty.masks && !ccg.dirty.hidden &&
+                        !CustomData_external_test(&scratch.corner_data, CD_MDISPS);
+  const char *trace_env = BLI_getenv("BLENDER_LAYER_RESP_TRACE");
+  const bool trace = trace_env && trace_env[0] == '1' && trace_env[1] == '\0';
+  const auto receipt = [&](const bool ok) {
+    if (trace) {
+      std::printf("[STABLE01_SCRATCH_RESHAPE] route=%s result=%s level=%d top=%d samples=%lld\n",
+                  eligible ? "NO_SNAPSHOT" : "LEGACY", ok ? "OK" : "REFUSED",
+                  ccg.level, tot_level, static_cast<long long>(ccg.positions.size()));
+    }
+    return ok;
+  };
+  if (!eligible) {
+    return receipt(multiresModifier_reshapeFromCCG(tot_level, &scratch, &ccg));
   }
   if (multires_publication_recovery_required(scratch) ||
       !multires_reshape_ccg_input_valid(tot_level, scratch, ccg)) {
@@ -700,7 +712,7 @@ bool multiresModifier_reshapeFromCCG_disposable(const int tot_level,
   }
   /* Preserve all validation and the original reshape arithmetic. A failure
    * after assignment is authoritative: caller discards the scratch. */
-  return multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true);
+  return receipt(multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true));
 }
 
 /** \} */
