@@ -10,7 +10,9 @@ import sys
 import time
 from pathlib import Path
 
-CASES = ("geometry", "animation", "rig", "obj", "compositor_vse", "eevee")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stable01_public_functional_extra as extra
+CASES = ("geometry", "animation", "rig", "obj", "compositor_vse", "eevee") + extra.CASES
 
 def require(condition, message):
     if not condition:
@@ -58,7 +60,9 @@ def create(bpy,case,out):
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     scene=bpy.context.scene
-    if case=="geometry":
+    if case in extra.CASES:
+        extra.create(bpy,case,out)
+    elif case=="geometry":
         obj=quad(bpy)
         mod=obj.modifiers.new("PUBLIC03 Simple","SUBSURF")
         mod.subdivision_type="SIMPLE"
@@ -133,6 +137,8 @@ def create(bpy,case,out):
 
 def inspect(bpy,case):
     scene=bpy.context.scene
+    if case in extra.CASES:
+        return extra.inspect(bpy,case)
     if case in ("geometry","animation","rig","obj"):
         obj=bpy.data.objects["PUBLIC03 Quad"]
         if case=="geometry":
@@ -199,6 +205,7 @@ def run(a):
         result["build_hash"]=bpy.app.build_hash.decode("ascii")
         result["binary_sha256"]=sha(bpy.app.binary_path)
         result["harness_sha256"]=sha(__file__)
+        result["extra_harness_sha256"]=sha(extra.__file__)
         result["render_harness_sha256"]=sha(Path(__file__).with_name("stable01_public_render_smoke.py"))
         require(len(result["build_hash"])>=7 and a.expect_commit.lower().startswith(result["build_hash"].lower()),"source mismatch")
         require(result["binary_sha256"].lower()==a.expect_binary_sha256.lower(),"binary mismatch")
@@ -213,7 +220,7 @@ def run(a):
         else:
             before=json.loads((a.out/"create.json").read_text(encoding="utf-8"))
             require(before["result"]=="CREATE_PASS" and before["case"]==a.case,"create receipt missing")
-            for key in ("build_hash","binary_sha256","harness_sha256","render_harness_sha256"):
+            for key in ("build_hash","binary_sha256","harness_sha256","extra_harness_sha256","render_harness_sha256"):
                 require(before[key]==result[key],"identity mismatch "+key)
             require(sha(blend)==before["blend_sha256"],"fixture modified")
             require("FINISHED" in bpy.ops.wm.open_mainfile(filepath=str(blend.resolve()),load_ui=False),"reopen failed")
@@ -229,6 +236,8 @@ def run(a):
                 img=bpy.data.images.load(str(output.resolve()),check_existing=False)
                 result["image"]=validate_pixels(list(img.pixels),*img.size)
                 result["image_sha256"]=sha(output)
+            if a.case in extra.CASES:
+                result["native_checks"]=extra.native_after_reopen(bpy,a.case,a.out)
             result["blend_sha256"]=sha(blend)
             require(result["blend_sha256"]==before["blend_sha256"],"fixture changed during reopen")
             result["result"]="REOPEN_PASS"

@@ -22,6 +22,8 @@ jobs:
         run: python doc/sculpt_extended/tests/stable01_public_igc_audit.py --self-test
       - name: Functional numeric contract (synthetic)
         run: python doc/sculpt_extended/tests/stable01_public_functional.py --self-test
+      - name: Extended functional contract (synthetic)
+        run: python doc/sculpt_extended/tests/stable01_public_functional_extra.py
       - name: Parse PowerShell launchers
         shell: powershell
         run: |

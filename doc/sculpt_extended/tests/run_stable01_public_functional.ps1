@@ -4,8 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedCommit,
     [Parameter(Mandatory=$true)][string]$ExpectedBinarySha256,
     [Parameter(Mandatory=$true)][string]$Out,
-    [ValidateSet('geometry','animation','rig','obj','compositor_vse','eevee')]
-    [string[]]$Cases=@('geometry','animation','rig','obj','compositor_vse','eevee')
+    [ValidateSet('geometry','animation','rig','obj','compositor_vse','eevee','fbx','gltf','usd','compositor_render','vse_video','python_addon')]
+    [string[]]$Cases=@('geometry','animation','rig','obj','compositor_vse','eevee','fbx','gltf','usd','compositor_render','vse_video','python_addon')
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 't12_native_process.ps1')
