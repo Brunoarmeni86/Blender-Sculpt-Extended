@@ -1379,7 +1379,7 @@ def main():
                     row["rc2_reconstruction"] = {
                         route: {key: value.get(key) for key in
                                 ("result","reconstruction_signature","support","repeat_payload_exact",
-                                 "fine_payload_exact","saved_payload_exact","localization")}
+                                 "fine_payload_exact","saved_payload_exact","localization","commit_localization")}
                         for route,value in replay.get("routes",{}).items()
                     }
                 row["refresh"]={}
@@ -1585,7 +1585,8 @@ def main():
                 elif not cproof.get("requested_exercised"):
                     row["status"]="RC2C_FEATURE_NOT_EXERCISED"
                 if args.suite == "stable01-rc2-shadow" and (set(row.get("rc2_reconstruction",{})) != {"GLOBAL","STAGED","REJECT"} or any(not v.get("reconstruction_signature") or
-                        not (v.get("localization") or {}).get("observation_complete")
+                        (not (v.get("localization") or {}).get("observation_complete") or
+                          not (v.get("commit_localization") or {}).get("observation_complete"))
                         for v in row["rc2_reconstruction"].values())):
                     row["status"]="RC2_RECONSTRUCTION_EVIDENCE_INCOMPLETE"
             if args.suite == "stable01-xperf-audit":
