@@ -907,6 +907,32 @@ def self_test():
     assert not localization_summary(strokes,boundaries)["observation_complete"]
     del boundaries["repeat"]
     assert not localization_summary(strokes,boundaries)["observation_complete"]
+    from perf05_canonical_replay import staged_commit_localization
+    ordinary = [dict(index=i, samples=9, commit_samples=(2 if i == 1 else 0),
+                     commit_protected=0) for i in range(3)]
+    def commit_observation(n):
+        return dict(samples=9, changed_samples=n, protected_changed=0,
+                    changed_interior=n, changed_boundary=0, exact_protection=True,
+                    nonfinite_samples=0,
+                    sample_detail=dict(records=[{}] if n else [], omitted=max(0,n-1)))
+    observed = {"commit_"+str(i):commit_observation(row["commit_samples"])
+                for i,row in enumerate(ordinary)}
+    result = staged_commit_localization(ordinary, observed)
+    assert result["observation_complete"] and result["first_commit"] == 1
+    assert result["events"][1]["omitted"] == 1 and not result["production_authority"]
+    missing = dict(observed)
+    del missing["commit_0"]
+    assert not staged_commit_localization(ordinary,missing)["observation_complete"]
+    assert staged_commit_localization(ordinary,missing)["first_commit"] is None
+    for bad in (dict(observed["commit_1"],changed_samples=3),
+                dict(observed["commit_1"],changed_boundary=1),
+                dict(observed["commit_1"],protected_changed=1),
+                dict(observed["commit_1"],sample_detail=dict(records=[],omitted=0)),
+                dict(observed["commit_1"],nonfinite_samples=1)):
+        assert not staged_commit_localization(ordinary,dict(observed,commit_1=bad))["observation_complete"]
+    exact = [dict(row,commit_samples=0) for row in ordinary]
+    assert staged_commit_localization(exact,{k:commit_observation(0) for k in observed})["first_commit"] is None
+    assert not staged_commit_localization(ordinary[::-1],observed)["observation_complete"]
     assert len(matrix("all")) == 7
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
