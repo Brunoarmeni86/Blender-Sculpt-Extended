@@ -5,7 +5,8 @@ param(
     [string]$BuildDirectory = '',
     [ValidateRange(2,32)][int]$Repeats = 11,
     [ValidateRange(60,86400)][int]$TimeoutSeconds = 1800,
-    [switch]$WordOperationalOnly
+    [switch]$WordOperationalOnly,
+    [switch]$PbvhOperationalOnly
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell ignores this setting; PS 7 must preserve diagnostic exit 2.
@@ -64,7 +65,7 @@ try {
     & $Exe --version | Out-File (Join-Path $Campaign 'blender_version.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
 
-    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    $Suites = if ($WordOperationalOnly -and $PbvhOperationalOnly) { throw 'Select only one focused suite' } elseif ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
     foreach ($Suite in $Suites) {
         if ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $BinaryHash) { throw 'Binary changed' }
         $Now = (& git rev-parse HEAD).Trim()
