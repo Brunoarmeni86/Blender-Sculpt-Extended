@@ -21,10 +21,15 @@ print("STABLE01_SMOOTH_NATIVE_SCOPE_OK")
 
 # S04B-D restricted live preview: no capture-after-action and no bypass writer.
 grid=src.split("static bool try_stable01_smooth_grids(",1)[1].split("#endif",1)[0]
-for token in ("BLENDER_STABLE01_SMOOTH_GRIDS", "gpu::interior_support", "state.reference.lookup_ptr", "mask>=0.999f", "gpu::solve_cuda", "clip_layer_delta_translations", "apply_translations(Span<float3>"):
+for token in ("BLENDER_STABLE01_SMOOTH_GRIDS", "gpu::CanonicalAliases", "state.reference.lookup_ptr", "mask>=0.999f", "gpu::solve_cuda", "clip_layer_delta_translations", "apply_translations(Span<float3>"):
     assert token in grid, token
 assert "delta::capture(" not in grid and "ccg.positions[" in grid
 assert grid.index("catch (...)") < grid.index("apply_translations(Span<float3>")
 assert grid.count("apply_translations(Span<float3>")==1
-assert "candidate_budget_or_seam" in grid
+assert "alias_factor_or_undo" in grid and "alias_position" in grid and "alias_reference" in grid
+assert "aliases.members(targets[i].id)" in grid
+sc=(root/"source/blender/editors/sculpt_paint/mesh/sculpt.cc").read_text()
+assert sc.index("layer_delta_smooth_v01::prepare_region(ob, node_mask)") < sc.index("layer_delta_smooth_v01::prepare_gpu_halo_before_action(ob,node_mask)") < sc.index("layer_detail_v01::prepare(ob, node_mask)")
+layer=(root/"source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh").read_text()
+assert "gpu_halo_disabled" in layer and "capture(raw)" in layer
 print("STABLE01_SMOOTH_GRIDS_INTERIOR_SCOPE_OK")

@@ -5531,6 +5531,9 @@ static void do_brush_action(const Depsgraph &depsgraph,
 
   /* Capture Auto Smooth's reference before the main brush changes the CCG. */
   if (!layer_delta_smooth_v01::prepare_region(ob, node_mask)) { return; }
+#ifdef WITH_STABLE01_SMOOTH_WARP
+  if (!layer_delta_smooth_v01::prepare_gpu_halo_before_action(ob,node_mask)) { return; }
+#endif
   if (!layer_detail_v01::prepare(ob, node_mask)) { return; }
   struct AnchorReferenceScope {
     StrokeCache &cache;

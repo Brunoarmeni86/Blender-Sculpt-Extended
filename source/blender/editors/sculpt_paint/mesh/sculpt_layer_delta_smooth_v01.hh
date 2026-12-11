@@ -28,6 +28,10 @@
 #include "DNA_modifier_types.h"
 #include "sculpt_intern.hh"
 #include "RNA_access.hh"
+#ifdef WITH_STABLE01_SMOOTH_WARP
+#  include "smooth_ccg_alias.hh"
+#  include "smooth_regional_graph.hh"
+#endif
 
 namespace blender::ed::sculpt_paint::layer_delta_smooth_v01 {
 inline bool enabled()
@@ -157,6 +161,9 @@ struct State {
   Set<int> prepared_grids;
   bool reuse_prepared = true;
   bool ready = false;
+#ifdef WITH_STABLE01_SMOOTH_WARP
+  bool gpu_halo_disabled = false; // sticky for this protected reference
+#endif
 };
 inline State &state() { static State value; return value; }
 inline void reset() { state() = State{}; }
@@ -615,6 +622,74 @@ inline bool prepare_region(Object &object, const IndexMask &node_mask)
   });
   return ok;
 }
+#ifdef WITH_STABLE01_SMOOTH_WARP
+/* Called only at the pre-action hook, never by the post-action delta brush.
+ * Ordinary prepare_region has captured the full candidate grids already.
+ * Their perimeter seeds cover every possible external two-ring read, including
+ * seam aliases; halo-only grids stay sparse. On a budget/identity failure,
+ * disable the extended route for the lifetime of this reference rather than
+ * later capturing a sample that may already have been changed. */
+inline bool prepare_gpu_halo_before_action(Object &object,const IndexMask &node_mask)
+{
+  const char *enabled=std::getenv("BLENDER_STABLE01_SMOOTH_GRIDS");
+  const char *gpu=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
+  State &s=state();
+  if (!enabled || enabled[0]!='1' || enabled[1]!='\\0' ||
+      !gpu || gpu[0]!='1' || gpu[1]!='\\0' ||
+      s.object!=&object || s.mesh_l0 || s.gpu_halo_disabled) return true;
+  if (!s.ready || !s.ccg || object.runtime->sculpt_session->subdiv_ccg!=s.ccg)
+    return fail("gpu_halo_surface");
+  const auto skip=[&]() {s.gpu_halo_disabled=true;return s.ready;};
+  try {
+    const auto &ccg=*s.ccg;
+    const CCGKey key=BKE_subdiv_ccg_key_top_level(ccg);
+    const int64_t total=int64_t(ccg.grids_num)*key.grid_area;
+    constexpr size_t cap=131072, edge_cap=1048576;
+    if (key.grid_size<=1 || key.grid_area<=0 || total<=0 ||
+        total>2147483647LL || total!=ccg.positions.size()) return skip();
+    stable01_smooth::CanonicalAliases aliases(int(total),cap);
+    const auto get=[&](int id,std::vector<int> &v) {
+      return stable01_ccg::alias_ids(ccg,key,id,v);
+    };
+    const auto &pbvh=*bke::object::pbvh_get(object);
+    const auto nodes=pbvh.nodes<bke::pbvh::GridsNode>();
+    std::vector<int> seeds;
+    bool valid=true;
+    node_mask.foreach_index([&](const int ni) {
+      if (!valid) return;
+      for (int grid:nodes[ni].grids()) {
+        if (grid<0 || grid>=ccg.grids_num) {valid=false;return;}
+        const int last=key.grid_size-1;
+        for (int y=0;y<key.grid_size;++y) {
+          const int stride=(y==0 || y==last)?1:last;
+          for (int x=0;x<key.grid_size;x+=stride) {
+            int id;
+            if (seeds.size()>=cap ||
+                !aliases.resolve(grid*key.grid_area+y*key.grid_size+x,get,id)) {
+              valid=false;return;
+            }
+            seeds.push_back(id);
+          }
+        }
+      }
+    });
+    if (!valid) return skip();
+    if (seeds.empty()) return true;
+    std::sort(seeds.begin(),seeds.end());
+    seeds.erase(std::unique(seeds.begin(),seeds.end()),seeds.end());
+    stable01_smooth::RegionalGraph graph;
+    if (!stable01_smooth::build_regional_graph(seeds,int(total),2,cap,edge_cap,
+         [&](int id,std::vector<int> &row) {
+           return stable01_ccg::physical_row(ccg,key,aliases,id,row);
+         },graph)) return skip();
+    for (int id:graph.global) for (int raw:aliases.members(id)) {
+      if (!capture(raw)) {s.gpu_halo_disabled=true;return false;}
+    }
+    return true;
+  }
+  catch (...) {return skip();}
+}
+#endif
 inline bool owns(const Object &object) { return state().object == &object; }
 }  // namespace blender::ed::sculpt_paint::layer_delta_smooth_v01
 
