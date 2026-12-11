@@ -37,7 +37,42 @@ class LayerPublishContract(unittest.TestCase):
         self.assertIn("master_stores=0 authority=0", block)
         self.assertNotIn("before_layer_payload_write", block)
         self.assertNotIn("layer.disps[g].disps =", block)
-        self.assertNotIn("std::swap(", block)
+        # RC2 uses reversible descriptor exchange on a detached stack. Keep
+        # the prohibition for every other swap, including live master slots.
+        for token in ("Array<MDisps> replay_directory(layer.grids_num);",
+                      "Array<MultiresSculptLayer> replay_stack(mmd.sculpt_layers.count());",
+                      "replay_layer = &replay_stack[stack_i];",
+                      "replay_layer->disps = replay_directory.data();",
+                      "replay_mmd.sculpt_layers.first = &replay_stack.first();",
+                      "replay_mmd.sculpt_layers.last = &replay_stack.last();",
+                      "clone_detached(*replay_layer)",
+                      "snapshot->disps == replay_layer->disps",
+                      "replay_directory[g].disps == layer.disps[g].disps",
+                      "pages_to_exchange.emplace_back(g, layer.disps[g].disps)",
+                      "MEM_new<MultiresSculptLayer>(\"RC2 typed Axis owner\")"):
+            self.assertIn(token, block)
+        first_swap = block.index("std::swap(")
+        self.assertLess(block.index("replay_layer = &replay_stack[stack_i];"), first_swap)
+        allowed = {
+            "std::swap(replay_layer->disps, other_directory);": 1,
+            "std::swap(replay_layer->residual_stage, other_stage);": 1,
+            "std::swap(replay_layer->residual_stage_num, other_count);": 1,
+            "std::swap(replay_layer->disps, snapshot->disps);": 1,
+            "std::swap(replay_layer->residual_stage, snapshot->residual_stage);": 1,
+            "std::swap(replay_layer->residual_stage_num, snapshot->residual_stage_num);": 1,
+            "std::swap(replay_directory[page.first].disps, page.second);": 1,
+            "std::swap(replay_layer->residual_stage, other_low);": 1,
+            "std::swap(replay_layer->residual_stage_num, other_low_num);": 1,
+            "std::swap(replay_layer->axis_stage, axis_owner->axis_stage);": 2,
+            "std::swap(replay_layer->axis_stage_num, axis_owner->axis_stage_num);": 2,
+            "std::swap(replay_layer->axis_stage_num, axis_count);": 1,
+            "std::swap(replay_layer->residual_stage_num, low_count);": 1,
+        }
+        remaining = block
+        for statement, count in allowed.items():
+            self.assertEqual(remaining.count(statement), count, statement)
+            remaining = remaining.replace(statement, "")
+        self.assertNotIn("std::swap(", remaining)
         self.assertLess(self.stage.index("STABLE01_S02_PREPUBLICATION"),
                         self.stage.index("before_layer_payload_write"))
 
