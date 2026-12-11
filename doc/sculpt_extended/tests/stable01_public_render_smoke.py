@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 BACKENDS = ("CPU", "CUDA", "OPTIX", "HIP", "HIPRT", "ONEAPI", "METAL")
-PROFILES = ("basic", "curve_transparency", "volume", "denoise")
+PROFILES = ("basic", "curve_transparency", "volume", "denoise", "hair_native", "denoise_gpu", "denoise_optix")
 
 def sha256(path):
     h = hashlib.sha256()
@@ -119,6 +119,41 @@ def scene_setup(bpy, profile):
         obj = bpy.data.objects.new("PUBLIC02 Paths", curve)
         scene.collection.objects.link(obj)
         curve.materials.append(mat)
+    elif profile == "hair_native":
+        # Native Curves ID, deliberately never converted to mesh geometry.
+        count, points = 384, 24
+        hair = bpy.data.hair_curves.new("PUBLIC02 Native strands")
+        hair.add_curves([points] * count)
+        positions, radii = [], []
+        for j in range(count):
+            u, v = (j % 24) / 23, (j // 24) / 15
+            for i in range(points):
+                t = i / (points - 1)
+                positions.extend((-1.65 + 3.3*u + .15*math.sin(9*t+j*.3)*t,
+                                  -.85 + .8*v + .18*math.sin(5*t+j*.15)*t,
+                                  .12 + (1.45 + .6*v)*t))
+                radii.append(.011*(1-.82*t))
+        hair.position_data.foreach_set("vector", positions)
+        radius = hair.attributes.get("radius") or hair.attributes.new("radius", "FLOAT", "POINT")
+        radius.data.foreach_set("value", radii)
+        obj = bpy.data.objects.new("PUBLIC02 Native strands", hair)
+        scene.collection.objects.link(obj)
+        mat = bpy.data.materials.new("PUBLIC02 Hair transparency")
+        mat.use_nodes = True
+        nodes = mat.node_tree.nodes
+        links = mat.node_tree.links
+        transparent = nodes.new("ShaderNodeBsdfTransparent")
+        mix = nodes.new("ShaderNodeMixShader")
+        mix.inputs[0].default_value = .35
+        links.new(nodes.get("Principled BSDF").outputs["BSDF"], mix.inputs[1])
+        links.new(transparent.outputs["BSDF"], mix.inputs[2])
+        links.new(mix.outputs[0], nodes.get("Material Output").inputs["Surface"])
+        hair.materials.append(mat)
+        hair.update_tag()
+        bpy.context.view_layer.update()
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        if evaluated.type != "CURVES" or len(evaluated.data.curves) != count or len(evaluated.data.points) != count*points:
+            raise ValueError("native hair fixture lost topology")
     elif profile == "volume":
         bpy.ops.mesh.primitive_cube_add(size=1.6, location=(0,-.55,1.05))
         obj = bpy.context.object
@@ -132,7 +167,7 @@ def scene_setup(bpy, profile):
         output = nodes.new("ShaderNodeOutputMaterial")
         mat.node_tree.links.new(volume.outputs[0], output.inputs["Volume"])
         obj.data.materials.append(mat)
-    elif profile == "denoise":
+    elif profile in ("denoise", "denoise_gpu", "denoise_optix"):
         scene.cycles.use_denoising = True
         scene.cycles.denoiser = "OPENIMAGEDENOISE"
         # CPU OIDN explicitly: GPU rendering tested separately from GPU denoising.
@@ -190,6 +225,19 @@ def run(a):
                 prefs.use_hiprt = a.backend == "HIPRT"
                 result["hiprt_requested"] = bool(prefs.use_hiprt)
             scene.cycles.device = "GPU"
+        if a.profile in ("denoise_gpu", "denoise_optix"):
+            if a.backend == "CPU" or (a.profile == "denoise_optix" and a.backend != "OPTIX"):
+                result["result"] = "PROFILE_BACKEND_UNSUPPORTED"
+                return
+            scene.cycles.denoiser = "OPTIX" if a.profile == "denoise_optix" else "OPENIMAGEDENOISE"
+            scene.cycles.denoising_use_gpu = True
+        result["settings"]["denoiser"] = scene.cycles.denoiser if scene.cycles.use_denoising else None
+        result["settings"]["denoising_use_gpu"] = bool(scene.cycles.denoising_use_gpu) if scene.cycles.use_denoising else False
+        result["settings"]["hiprt_requested"] = result.get("hiprt_requested", False)
+        result["settings"]["oneapirt_requested"] = bool(prefs.use_oneapirt) if a.backend == "ONEAPI" else False
+        if a.profile == "hair_native":
+            result["settings"]["native_curve_count"] = 384
+            result["settings"]["native_curve_points"] = 9216
         result["scene_device"] = scene.cycles.device
         result["result"] = "RENDER_STARTED"
         save()

@@ -18,6 +18,8 @@ jobs:
         run: python doc/sculpt_extended/tests/stable01_public_render_smoke.py --self-test
       - name: Paired image contract (synthetic)
         run: python doc/sculpt_extended/tests/stable01_public_render_compare.py --self-test
+      - name: IGC diagnostic contract (synthetic)
+        run: python doc/sculpt_extended/tests/stable01_public_igc_audit.py --self-test
       - name: Parse PowerShell launcher
         shell: powershell
         run: |

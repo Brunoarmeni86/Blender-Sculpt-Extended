@@ -7,7 +7,7 @@ param(
     [ValidateSet('CPU','CUDA','OPTIX','HIP','HIPRT','ONEAPI','METAL')]
     [string[]]$Backends = @('CPU','CUDA','OPTIX'),
     [hashtable]$DeviceIds = @{},
-    [ValidateSet('basic','curve_transparency','volume','denoise')]
+    [ValidateSet('basic','curve_transparency','volume','denoise','hair_native','denoise_gpu','denoise_optix')]
     [string[]]$Profiles = @('basic')
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +25,9 @@ $Results=@()
 if (@($Profiles | Select-Object -Unique).Count -ne $Profiles.Count) { throw 'Duplicate profile' }
 foreach ($Profile in $Profiles) {
 foreach ($Backend in $Backends) {
+    # Do not silently downgrade requested GPU denoising to CPU.
+    if (($Profile -eq 'denoise_gpu' -and $Backend -eq 'CPU') -or
+        ($Profile -eq 'denoise_optix' -and $Backend -ne 'OPTIX')) { continue }
     $Case = if ($Profile -eq 'basic') { $Backend } else { "$Profile-$Backend" }
     $Folder=Join-Path $Out $Case
     if ((Get-FileHash $Exe -Algorithm SHA256).Hash -ne $ExpectedBinarySha256) { throw 'Binary changed' }
@@ -51,4 +54,5 @@ foreach ($Backend in $Backends) {
 }
 }
 $Results | Format-Table
+if (!$Results.Count) { throw 'No applicable profile/backend pair selected' }
 if (@($Results | Where-Object {$_.status -ne 'RENDER_SMOKE_PASS'}).Count) { throw 'One or more requested render smoke cases not passed; inspect receipts and process logs' }
