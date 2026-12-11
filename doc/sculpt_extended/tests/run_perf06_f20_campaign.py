@@ -147,7 +147,7 @@ def matrix(suite):
                          (option, "--level", str(level), "--grid", "17", "--layers", "1")))
         rows.append((feature + "_operational_cube_mask",
                      (option, "--level", "4", "--grid", "17", "--layers", "1", "--subdiv-fixture", "cube-mask")))
-    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational", "stable01-page-operational"):
+    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational", "stable01-page-operational", "stable01-domain-operational"):
         feature = suite.split("-")[1]
         for level in ((4,) if feature == "sparse" else (4, 5, 6, 7)):
             for profile in (feature + "_off", feature + "_default"):
@@ -781,6 +781,37 @@ def digest(path):
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
 
+def regional_domain_evidence(lines):
+    """Complete receipts are evidence only, not a local publication permit."""
+    rows = []
+    pattern = (r"\[STABLE01_REGIONAL_DOMAIN\] result=(BLOCKED|OBSERVED_EXACT) "
+               r"selected=(\d+) grids=(\d+) area=(\d+) selected_mismatch=(\d+) "
+               r"nonfinite=(\d+) outside_grids=(\d+) outside_payload=(\d+) "
+               r"outside_alloc=(\d+) outside_samples=(\d+) required_union=(\d+) authority=0")
+    for line in lines:
+        match = re.fullmatch(pattern, line.strip())
+        if not match:
+            rows.append(dict(measured=False, exact=False, receipt=line, production_authority=False))
+            continue
+        result, *values = match.groups()
+        selected, grids, area, mismatch, nonfinite, outside, payload, alloc, samples, union = map(int, values)
+        consistent = (0 < selected <= grids // 2 and area > 0 and
+                      0 <= nonfinite <= mismatch <= selected * area and
+                      0 <= outside <= grids - selected and
+                      0 <= payload <= outside and 0 <= alloc <= outside and
+                      outside <= payload + alloc and
+                      payload <= samples <= payload * area and
+                      union == selected + outside and
+                      (result == "OBSERVED_EXACT") == (mismatch == outside == 0))
+        rows.append(dict(measured=consistent, exact=consistent and result == "OBSERVED_EXACT",
+                         selected=selected, grids=grids, area=area,
+                         selected_mismatch=mismatch, nonfinite=nonfinite,
+                         outside_grids=outside, outside_payload=payload, outside_alloc=alloc,
+                         outside_samples=samples, required_union=union,
+                         required_fraction=union/grids if grids else None,
+                         production_authority=False))
+    return rows
+
 def word_operational_review(cells, repeats, feature="word"):
     """Same-binary, same-fixture review; never certify production from hashes alone."""
     fields = ("positions_hash", "layer_hash", "colors_hash", "base_color_hash",
@@ -880,6 +911,11 @@ def self_test():
     assert len(matrix("stable01-tangent-operational")) == 8
     assert len(matrix("stable01-sparse-operational")) == 2
     assert len(matrix("stable01-page-operational")) == 8
+    assert len(matrix("stable01-domain-operational")) == 8
+    exact = "[STABLE01_REGIONAL_DOMAIN] result=OBSERVED_EXACT selected=2 grids=10 area=81 selected_mismatch=0 nonfinite=0 outside_grids=0 outside_payload=0 outside_alloc=0 outside_samples=0 required_union=2 authority=0"
+    assert regional_domain_evidence([exact])[0]["exact"]
+    assert not regional_domain_evidence([exact.replace("required_union=2", "required_union=3")])[0]["measured"]
+    assert not regional_domain_evidence(["[STABLE01_REGIONAL_DOMAIN] result=REFUSED authority=0"])[0]["measured"]
     assert all(w[1][2:] == a[1][2:] for w,a in zip(word,assign))
     assert all(w[1][2:] == c[1][2:] for w,c in zip(word,compose))
     assert all(w[1][2:] == s[1][2:] for w,s in zip(word,scratch))
@@ -944,7 +980,10 @@ def self_test():
     assert stable_profile_flags(inherited, "sparse_off", "TIMING", True)["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] == "0"
     assert stable_profile_flags(inherited, "page_off", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_RETAIN_EXACT_PAGES": "0", "BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "0"}
     assert stable_profile_flags(inherited, "page_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING", "BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "0"}
-    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default", "compose_off", "compose_default", "assign_off", "assign_default", "tangent_off", "tangent_default", "sparse_off", "sparse_default", "page_off", "page_default"):
+    assert stable_profile_flags(inherited, "domain_default", "CHECK", True)["BLENDER_SCULPT_COMMIT_REGIONAL_DOMAIN_SHADOW"] == "1"
+    assert "BLENDER_SCULPT_COMMIT_REGIONAL_DOMAIN_SHADOW" not in stable_profile_flags(inherited, "domain_default", "TIMING", True)
+    assert "BLENDER_SCULPT_COMMIT_REGIONAL_DOMAIN_SHADOW" not in stable_profile_flags(inherited, "domain_off", "CHECK", True)
+    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default", "compose_off", "compose_default", "assign_off", "assign_default", "tangent_off", "tangent_default", "sparse_off", "sparse_default", "page_off", "page_default", "domain_off", "domain_default"):
         assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert parse_evidence("[STABLE01_S02_PREPUBLICATION] result=MISMATCH master_stores=0 authority=0")["STABLE01_S02_PREPUBLICATION"] == [dict(result="MISMATCH", master_stores="0", authority="0")]
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
@@ -1105,7 +1144,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational","stable01-compose-operational","stable01-assign-operational","stable01-tangent-operational","stable01-sparse-operational","stable01-page-operational"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational","stable01-compose-operational","stable01-assign-operational","stable01-tangent-operational","stable01-sparse-operational","stable01-page-operational","stable01-domain-operational"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -1153,7 +1192,7 @@ def main():
         if name.startswith("stable_"):
             stable_profile = options[options.index("--stable-profile")+1]
             level = options[options.index("--level")+1]
-            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off", "page_off"):
+            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off", "page_off", "domain_off"):
                 origin = stable_origins.get(level)
                 if origin is None:
                     report["cells"].append(dict(cell=name, status="COMMON_FIXTURE_UNAVAILABLE"))
@@ -1352,7 +1391,7 @@ def main():
                     digest(run/"factory_layer.blend") == row["fixture_sha256"] and
                     (prepared/"factory_layer.blend").is_file() and
                     digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
-                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off", "page_off") and row["fixture_provenance_match"]:
+                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off", "page_off", "domain_off") and row["fixture_provenance_match"]:
                     stable_origins[level] = run
                 row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
                 row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
@@ -1435,6 +1474,17 @@ def main():
                     row["operational_check_valid"] = check_log.is_file() and valid and (
                         total > 0 if profile == "page_default" else total == 0)
                     row["retained_payload_bytes_across_commits"] = sum(int(r[3]) for r in receipts)
+                if profile in ("domain_off", "domain_default"):
+                    check_log = run/"GLOBAL_CHECK"/"stdout.log"
+                    log = check_log.read_text(encoding="utf-8", errors="replace") if check_log.is_file() else ""
+                    domain_lines = [line for line in log.splitlines() if "[STABLE01_REGIONAL_DOMAIN]" in line]
+                    observations = regional_domain_evidence(domain_lines)
+                    row["regional_domain"] = observations
+                    row["operational_check_valid"] = check_log.is_file() and (
+                        len(observations) == 3 and all(x["measured"] for x in observations)
+                        if profile == "domain_default" else not domain_lines)
+                    row["regional_domain_exact"] = profile == "domain_default" and bool(observations) and all(x["exact"] for x in observations)
+                    row["production_authority"] = False
                 if "--reconstruction" in options:
                     reconstruction = load(run/"reconstruction.json") or {}
                     row["layer_grid_audit"] = load(run/"layer_grid_audit.json") or {}
@@ -1531,10 +1581,17 @@ def main():
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
             return 2
-    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational", "stable01-page-operational"):
+    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational", "stable01-page-operational", "stable01-domain-operational"):
         feature = args.suite.split("-")[1]
         key = feature + "_operational_review"
         report[key] = word_operational_review(report["cells"], args.repeats, feature)
+        if feature == "domain":
+            report["paired_timing_authorized"] = False
+            report["regional_publication_authorized"] = False
+            report["regional_domain_exact"] = all(
+                row.get("regional_domain_exact") is True for row in report["cells"]
+                if row.get("stable_profile") == "domain_default") and sum(
+                row.get("stable_profile") == "domain_default" for row in report["cells"]) == 4
         write(out/"campaign.json",report)
         if not all(v["matched"] for v in report[key].values()):
             return 2

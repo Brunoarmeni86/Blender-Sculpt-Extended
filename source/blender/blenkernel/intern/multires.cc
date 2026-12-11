@@ -17926,7 +17926,10 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         /* Optional evidence must not affect the prepared global transaction. */
       }
       if (!measured) {
-        std::printf("[STABLE01_REGIONAL_DOMAIN] result=REFUSED authority=0\n");
+        std::printf("[STABLE01_REGIONAL_DOMAIN] result=REFUSED selected=%d grids=%d "
+                    "level=%d top=%d full=%d topology=%d authority=0\n",
+                    int(changes.position_grids.size()), ccg->grids_num,
+                    ccg->level, mmd->totlvl, int(changes.positions_full), int(changes.topology_changed));
       }
       std::fflush(stdout);
     }
