@@ -99,6 +99,20 @@ class LayerPublishContract(unittest.TestCase):
             self.assertIn(token, block)
         self.assertIn("for (const MultiresSculptLayer *visible_layer : effective_layers)", block)
 
+    def test_direct_assignment_stays_disposable(self):
+        src = SOURCE.with_name("multires_reshape.cc").read_text(encoding="utf-8")
+        helper = src.split("static bool multires_reshape_assign_disposable_equal_level(", 1)[1]
+        helper = helper.split("static bool multires_reshape_from_ccg_impl(", 1)[0]
+        for token in ("r.preserve_paint_mask", "r.reshape.level != r.top.level",
+                      "MEM_allocN_len(grid.disps) < bytes",
+                      "std::isfinite(p.x)", "std::isfinite(p.y)", "std::isfinite(p.z)",
+                      "std::memcpy(r.mdisps[g].disps, src.data(), bytes)"):
+            self.assertIn(token, helper)
+        self.assertNotIn("grid_paint_masks", helper)
+        self.assertIn("disposable_assignment && skip_originals && displacements_ready", src)
+        self.assertEqual(src.count("multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true, true)"), 1)
+        self.assertIn("if (!assigned || multires_reshape_reject_after_assign())", src)
+
     def test_detached_modifier_uses_explicit_dna_borrow(self):
         for expression in ("mmd", "*mmd"):
             self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +

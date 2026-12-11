@@ -14,6 +14,7 @@ on:
       - experiment/stable01-operational-normals
       - experiment/stable01-operational-commit
       - experiment/stable01-operational-persistence
+      - experiment/stable01-operational-assignment
   workflow_dispatch:
 permissions:
   contents: read

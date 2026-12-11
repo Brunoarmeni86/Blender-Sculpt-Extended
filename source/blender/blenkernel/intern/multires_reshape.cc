@@ -446,10 +446,53 @@ static bool multires_reshape_ccg_input_valid(const int top, const Mesh &mesh, co
          (ccg.masks.is_empty() || ccg.masks.size() == count);
 }
 
+/* The equal-level lattice is dyadic: u=x/(side-1), v=y/(side-1).
+ * Native rounding maps it exactly to y*side+x. CCG uses the same
+ * contiguous grid-major order. This fast path is private scratch only. */
+static bool multires_reshape_assign_disposable_equal_level(
+    const MultiresReshapeContext &r, const SubdivCCG &ccg)
+{
+  const int64_t area = ccg.grid_area;
+  if (!r.preserve_paint_mask || r.reshape.level != r.top.level ||
+      ccg.level != r.top.level || ccg.grid_size != r.top.grid_size ||
+      area <= 0 || area != int64_t(ccg.grid_size) * ccg.grid_size ||
+      r.num_grids != ccg.grids_num || ccg.positions.size() != area * r.num_grids ||
+      !r.mdisps || MEM_allocN_len(r.mdisps) < size_t(r.num_grids) * sizeof(MDisps)) {
+    return false;
+  }
+  static_assert(sizeof(float3) == sizeof(float[3]));
+  const size_t bytes = size_t(area) * sizeof(float3);
+  /* Descriptor validation before workers. Scratch CustomData already has
+   * writable ownership from context creation; grids are never shared writers. */
+  for (int g = 0; g < r.num_grids; ++g) {
+    const MDisps &grid = r.mdisps[g];
+    if (!grid.disps || grid.level != r.top.level || grid.totdisp != area ||
+        MEM_allocN_len(grid.disps) < bytes) {
+      return false;
+    }
+  }
+  std::atomic<bool> valid{true};
+  threading::parallel_for(IndexRange(r.num_grids), 8, [&](const IndexRange range) {
+    for (const int g : range) {
+      const auto src = ccg.positions.as_span().slice(int64_t(g) * area, area);
+      for (const float3 &p : src) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+          valid.store(false, std::memory_order_relaxed);
+          return;
+        }
+      }
+      /* Object coordinates only, no arithmetic change and no mask stores. */
+      std::memcpy(r.mdisps[g].disps, src.data(), bytes);
+    }
+  });
+  return valid.load(std::memory_order_relaxed);
+}
+
 static bool multires_reshape_from_ccg_impl(const int tot_level,
                                           Mesh *coarse_mesh,
                                           SubdivCCG *subdiv_ccg,
-                                          const bool detached)
+                                          const bool detached,
+                                          const bool disposable_assignment = false)
 try
 {
   if (!coarse_mesh || multires_publication_recovery_required(*coarse_mesh)) {
@@ -508,8 +551,22 @@ try
         coarse_mesh, reshape_context.top.level, reshape_context.preserve_paint_mask);
   }
   t15_trace.mark("ensure_grids");
-  if (!multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg) ||
-      multires_reshape_reject_after_assign()) {
+  const char *assign_env = BLI_getenv("BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN");
+  const bool request_direct = !assign_env || (assign_env[0] == '1' && assign_env[1] == '\0');
+  const bool direct = disposable_assignment && skip_originals && displacements_ready &&
+                      reshape_context.preserve_paint_mask && request_direct;
+  const bool assigned = direct ?
+      multires_reshape_assign_disposable_equal_level(reshape_context, *subdiv_ccg) :
+      multires_reshape_assign_final_coords_from_ccg(&reshape_context, subdiv_ccg);
+  if (disposable_assignment) {
+    const char *trace = BLI_getenv("BLENDER_LAYER_RESP_TRACE");
+    if (trace && trace[0] == '1' && trace[1] == '\0') {
+      std::printf("[STABLE01_DIRECT_ASSIGN] route=%s result=%s samples=%lld\n",
+                  direct ? "DIRECT" : "LEGACY", assigned ? "OK" : "REFUSED",
+                  static_cast<long long>(subdiv_ccg->positions.size()));
+    }
+  }
+  if (!assigned || multires_reshape_reject_after_assign()) {
     return false;
   }
   t15_trace.mark("assign_ccg_coords");
@@ -712,7 +769,7 @@ bool multiresModifier_reshapeFromCCG_disposable(const int tot_level,
   }
   /* Preserve all validation and the original reshape arithmetic. A failure
    * after assignment is authoritative: caller discards the scratch. */
-  return receipt(multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true));
+  return receipt(multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true, true));
 }
 
 /** \} */
