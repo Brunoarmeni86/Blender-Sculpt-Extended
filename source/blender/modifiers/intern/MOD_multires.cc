@@ -895,9 +895,23 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     q09_import_master(*mmd);
   }
   residual_io_trace(*mmd, "READ");
-  /* Upgrade legacy dense zero payloads at the non-interactive file-load
-   * boundary. This reduces resident memory without adding work to strokes. */
-  bke::multires_layers::compact_legacy_zero_payloads(*mmd);
+  /* Loading is not a sculpt write. Preserve the stored allocation and exact
+   * float bits, including signed zeros. The historical zero-grid compactor
+   * does not prove equivalence of the complete weighted stack and must not
+   * silently change file or Undo payloads. Keep it as a file-load A/B control
+   * on disposable fixtures, never on a memfile Undo read. */
+  const char *legacy_load = std::getenv("BLENDER_SCULPT_LAYER_LEGACY_COMPACT_FILE_LOAD");
+  const bool compact_load = !BLO_read_data_is_undo(reader) &&
+                            legacy_load && std::strcmp(legacy_load, "1") == 0;
+  if (compact_load) {
+    bke::multires_layers::compact_legacy_zero_payloads(*mmd);
+  }
+  const char *load_trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
+  if (load_trace && std::strcmp(load_trace, "1") == 0) {
+    std::printf("[STABLE01_LAYER_LOAD] route=%s undo=%d authority=0\n",
+                compact_load ? "LEGACY_COMPACT" : "PRESERVE",
+                int(BLO_read_data_is_undo(reader)));
+  }
   if (mmd->sculpt_color_grids_num > 0 && mmd->sculpt_color_grids) {
     if (!BLO_read_array(reader, &mmd->sculpt_color_grids, mmd->sculpt_color_grids_num)) {
       mmd->sculpt_color_grids = nullptr;

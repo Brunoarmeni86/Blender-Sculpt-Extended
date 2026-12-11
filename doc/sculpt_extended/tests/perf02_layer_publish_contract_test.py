@@ -76,6 +76,29 @@ class LayerPublishContract(unittest.TestCase):
         self.assertLess(self.stage.index("STABLE01_S02_PREPUBLICATION"),
                         self.stage.index("before_layer_payload_write"))
 
+    def test_file_load_preserves_layer_storage_by_default(self):
+        src = (SOURCE.parents[2] / "modifiers/intern/MOD_multires.cc").read_text(encoding="utf-8")
+        reader = src.split("static void blend_read(BlendDataReader", 1)[1]
+        block = reader.split("const char *legacy_load =", 1)[1].split(
+            "if (mmd->sculpt_color_grids_num", 1)[0]
+        self.assertIn("BLENDER_SCULPT_LAYER_LEGACY_COMPACT_FILE_LOAD", block)
+        self.assertIn("!BLO_read_data_is_undo(reader)", block)
+        self.assertIn('std::strcmp(legacy_load, "1") == 0', block)
+        self.assertIn("if (compact_load) {\n    bke::multires_layers::compact_legacy_zero_payloads(*mmd);\n  }", block)
+        self.assertEqual(reader.count("compact_legacy_zero_payloads(*mmd)"), 1)
+
+    def test_equal_level_compose_skip_preserves_global_publication(self):
+        block = self.source.split('const char *compose_env =', 1)[1]
+        block = block.split('trace_phase("native_reshape");', 1)[0]
+        for token in ("!ccg->dirty.masks", "!ccg->dirty.hidden",
+                      "!bke::multires_layers::correction_stage_present(*mmd)",
+                      "!CustomData_external_test", "ccg->level == mmd->totlvl",
+                      "!live_displacement_active", "ordinary_compose_skip",
+                      "if (!skip_reference_compose)", "BKE_mesh_copy_for_eval(*mesh)",
+                      "multiresModifier_reshapeFromCCG_disposable"):
+            self.assertIn(token, block)
+        self.assertIn("for (const MultiresSculptLayer *visible_layer : effective_layers)", block)
+
     def test_detached_modifier_uses_explicit_dna_borrow(self):
         for expression in ("mmd", "*mmd"):
             self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +

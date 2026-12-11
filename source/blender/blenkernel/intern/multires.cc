@@ -17497,8 +17497,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     /* Equal-level reshape overwrites every displacement from CCG before
      * converting to tangent space. Lower-level propagation still needs the
      * composed reference. Keep live procedural displacement on its legacy path. */
-    const bool skip_reference_compose = compose_env != nullptr && compose_env[0] == '1' &&
-                                        compose_env[1] == '\0' &&
+    const bool ordinary_compose_skip = !ccg->dirty.masks && !ccg->dirty.hidden &&
+        !bke::multires_layers::correction_stage_present(*mmd) &&
+        !CustomData_external_test(&mesh->corner_data, CD_MDISPS);
+    const bool compose_skip_requested = compose_env ?
+        (compose_env[0] == '1' && compose_env[1] == '\0') : ordinary_compose_skip;
+    const bool skip_reference_compose = compose_skip_requested &&
                                         ccg->level == mmd->totlvl &&
                                         !live_displacement_active;
     const bool compose_trace = multires_layer_commit_trace_enabled();
