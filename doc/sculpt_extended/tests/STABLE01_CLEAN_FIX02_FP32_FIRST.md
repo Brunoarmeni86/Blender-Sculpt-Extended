@@ -1,0 +1,15 @@
+# FIX02-B1 — FP32-first numerical candidate
+
+User decision: seek exact STAGED reconstruction without native Float64 arithmetic, keep Float32 storage and CLEAN immutable. No generalized precision upgrade, no extra dense buffer, no tolerance relaxation. Existing typed High/Axis/Low records already contain float32 payloads; the current bound evaluator accumulates transformed Low responses in double. Do not silently change its arithmetic/serialized meaning.
+
+## Implementation
+
+BKE_multires_fp32_compensated.hh is an isolated binary32 candidate: TwoSum, explicit float FMA product error, two-float normalized accumulator, compensated final limit/displacement addition. Zero correction preserves ordinary result and signed-zero bits. Failed product/add operations preserve the previous accumulator; failed final calculation preserves output. Conservative normal operand and product magnitude scope; finite checks; no general arbitrary-dot-product or correct-rounding guarantee. No runtime use, new DNA field, persistent storage, live reader, authority or publication change. Pair is two float registers/values, not a dense per-sample array. A compiler may implement float FMA with a library call; performance not assumed.
+
+Standalone test uses deterministic 4096 bounded dyadic cases, 32 products each; reference uses double in test only, exact for this corpus. Explicit cancellation, multiplication-error recovery, rounding ties, signed-zero and refusal cases. CI tests optimized strict FP and ASan/UBSan builds. Requires IEEE binary32 round-to-nearest, no fast-math/reassociation/implicit contraction, appropriate subnormal handling. Test-only double is not production Float64 dependency. TwoFloat is bounded precision and may differ from existing double-order reference, especially cancellation, near ties and wide exponent ranges; do not adopt on standalone success.
+
+## Next stages (not implemented)
+
+B2: replay same native forward input/target bits, with ordinary Float32 operation-order and FMA variants first (no new residual). Compare against current result and independent target, classify representability. Reuse rc2_float_axis_proof.py and existing trace flags. Do not manufacture trace input or claim all 43/34 residuals solved.
+B3: only remaining nonrepresentable cases, shadow existing ordered Low reader response with compensated FP32 accumulator, preserve UID/corner/sample/level identity and no Low storage change. Independently compare both current evaluator and target; no change to default or fallback. Validate actual build FP flags, signed-zero, FTZ/DAZ, overflow, subnormal handling, sparse face ranges, negative strengths, multi-owner and seams. Candidate refusal is not acceptance.
+B4: integrate only after whole-surface bitwise native parity, protected samples, unrelated layer/channel isolation, undo/redo, persistence and representative L5-L8 performance. Do not remove existing reader/lifetime/transaction gates. Existing Float64 arithmetic remains in CLEAN and until a proven replacement is qualified. Normals and Assignment unchanged.
