@@ -236,10 +236,9 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
   Vector<int> write_vertices;
   Vector<float3> write_translations;
   try {
-    /* Bound host work before allocating the full CSR. This first adapter is
-     * intentionally not the resident-buffer performance implementation. */
+    /* Bound host work, including exact CSR key and miss construction. */
     constexpr int64_t host_budget = int64_t(512) * 1024 * 1024;
-    if (int64_t(mesh.verts_num) * 96 + int64_t(mesh.edges_num) * 8 > host_budget)
+    if (int64_t(mesh.verts_num) * 112 + int64_t(mesh.edges_num) * 32 > host_budget)
       return fallback("budget");
     LocalData tls;
     bool factors_valid=true;
@@ -274,29 +273,37 @@ static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
     }
     work.positions.reserve(mesh.verts_num);
     for (const float3 &p : pos.eval) work.positions.push_back({p.x,p.y,p.z});
-    work.offsets.resize(size_t(mesh.verts_num)+1,0);
-    double edge_sum=0; int64_t edge_count=0;
-    for (const int2 edge : mesh.edges()) {
-      if (edge[0]<0 || edge[1]<0 || edge[0]>=mesh.verts_num || edge[1]>=mesh.verts_num)
-        return fallback("edge_identity");
-      if (edge[0]==edge[1]) continue;
-      ++work.offsets[edge[0]+1]; ++work.offsets[edge[1]+1];
-      const float3 a=pos.eval[edge[0]], b=pos.eval[edge[1]];
-      const double x=double(a.x)-b.x,y=double(a.y)-b.y,z=double(a.z)-b.z;
-      edge_sum+=std::sqrt(x*x+y*y+z*z); ++edge_count;
-    }
-    if (!edge_count || edge_count>2147483647LL/2) return fallback("edges");
-    for (int i=1;i<=mesh.verts_num;++i) work.offsets[i]+=work.offsets[i-1];
-    work.neighbors.resize(work.offsets.back());
-    std::vector<int> cursor=work.offsets;
-    for (const int2 edge : mesh.edges()) {
-      if (edge[0]==edge[1]) continue;
-      work.neighbors[cursor[edge[0]]++]=edge[1];
-      work.neighbors[cursor[edge[1]]++]=edge[0];
-    }
+    /* One value-owned host graph per calling thread, no retained Blender pointers.
+     * Exact ordered edge comparison and current edge scale share the same scan.
+     * Oversized graphs use a call-local cache instead of retaining memory. */
+    static thread_local stable01_smooth::CsrCache resident_csr;
+    stable01_smooth::CsrCache local_csr;
+    const auto edges=mesh.edges();
+    constexpr uint64_t csr_budget=uint64_t(64)*1024*1024;
+    const bool retain=stable01_smooth::CsrCache::payload_bytes(mesh.verts_num,edges.size())<=csr_budget;
+    if (!retain) resident_csr=stable01_smooth::CsrCache{};
+    auto &csr=retain?resident_csr:local_csr;
+    double edge_sum=0;
+    int64_t edge_count=0;
+    bool csr_hit=false;
+    if (!csr.prepare(mesh.verts_num,edges.size(),
+                     [&](size_t i) {
+                       const int2 e=edges[i];
+                       return stable01_smooth::CsrCache::Edge{e[0],e[1]};
+                     },
+                     [&](const stable01_smooth::CsrCache::Edge &e) {
+                       const float3 a=pos.eval[e[0]], b=pos.eval[e[1]];
+                       const double x=double(a.x)-b.x,y=double(a.y)-b.y,z=double(a.z)-b.z;
+                       edge_sum+=std::sqrt(x*x+y*y+z*z); ++edge_count;
+                     },csr_hit))
+      return fallback("edge_identity");
     work.reference_edge=float(edge_sum/double(edge_count));
     work.radius=double(ss.cache->radius);
-    if (!stable01_smooth::solve_cuda(work,policy,result) || result.size()!=targets.size())
+    if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
+      std::printf("[STABLE01_SMOOTH_HOST_CSR] hit=%d retained=%d vertices=%d edges=%zu\\n",
+                  int(csr_hit),int(retain),mesh.verts_num,size_t(edges.size()));
+    if (!stable01_smooth::solve_cuda(work,policy,result,csr.offsets,csr.neighbors) ||
+        result.size()!=targets.size())
       return fallback("cuda");
     /* Clip/lock against the current positions, before any native store.
      * Publish active nonzero translations only, never touch a protected

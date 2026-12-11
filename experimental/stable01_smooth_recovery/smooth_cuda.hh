@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <vector>
+#include "smooth_csr.hh"
 #include "historical/d13_smooth_recovery.hh"
 namespace stable01_smooth {
 struct Point { float x, y, z; };
@@ -15,4 +16,9 @@ struct Workset {
 bool solve_cuda(const Workset &work,
                 sculpt_physics::smooth_recovery_d13::Policy policy,
                 std::vector<Point> &output);
+bool solve_cuda(const Workset &work,
+                sculpt_physics::smooth_recovery_d13::Policy policy,
+                std::vector<Point> &output,
+                const std::vector<int> &csr_offsets,
+                const std::vector<int> &csr_neighbors);
 }

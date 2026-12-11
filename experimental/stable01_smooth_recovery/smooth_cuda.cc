@@ -92,26 +92,33 @@ bool finite(const Point &p) { return std::isfinite(p.x) && std::isfinite(p.y) &&
 bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy policy,
                 std::vector<Point> &output)
 {
+  return solve_cuda(w,policy,output,w.offsets,w.neighbors);
+}
+bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy policy,
+                std::vector<Point> &output,
+                const std::vector<int> &csr_offsets,
+                const std::vector<int> &csr_neighbors)
+{
   namespace recovery = sculpt_physics::smooth_recovery_d13;
   output.clear();
   const size_t n = w.positions.size(), k = w.active.size();
   constexpr size_t budget = size_t(512) * 1024 * 1024;
   if (!n || !k || n > size_t(std::numeric_limits<int>::max() - 1) ||
-      w.neighbors.size() > size_t(std::numeric_limits<int>::max()) ||
+      csr_neighbors.size() > size_t(std::numeric_limits<int>::max()) ||
       k > n || k != w.weights.size() || k != w.normals.size() ||
-      w.offsets.size() != n + 1 || w.offsets.front() != 0 ||
-      w.offsets.back() != int(w.neighbors.size()) ||
-      w.neighbors.empty() || !std::is_sorted(w.offsets.begin(), w.offsets.end()) ||
+      csr_offsets.size() != n + 1 || csr_offsets.front() != 0 ||
+      csr_offsets.back() != int(csr_neighbors.size()) ||
+      csr_neighbors.empty() || !std::is_sorted(csr_offsets.begin(), csr_offsets.end()) ||
       !std::is_sorted(w.active.begin(), w.active.end()) ||
       std::adjacent_find(w.active.begin(), w.active.end()) != w.active.end() ||
       w.active.front() < 0 || size_t(w.active.back()) >= n ||
       !std::isfinite(w.reference_edge) || w.reference_edge <= 0 ||
       !std::isfinite(w.radius) || w.radius <= 0 ||
       (policy != recovery::Policy::Classic && policy != recovery::Policy::Original)) return false;
-  const uint64_t bytes = uint64_t(n)*sizeof(Point) + uint64_t(n+1+w.neighbors.size())*sizeof(int) +
+  const uint64_t bytes = uint64_t(n)*sizeof(Point) + uint64_t(n+1+csr_neighbors.size())*sizeof(int) +
                          uint64_t(k)*(sizeof(int)+sizeof(float)+2*sizeof(Point));
   if (bytes > budget) return false;
-  for (int neighbor : w.neighbors) if (neighbor < 0 || size_t(neighbor) >= n) return false;
+  for (int neighbor : csr_neighbors) if (neighbor < 0 || size_t(neighbor) >= n) return false;
   for (const Point &p : w.positions) if (!finite(p)) return false;
   for (const Point &p : w.normals) if (!finite(p)) return false;
   for (float weight : w.weights) if (!std::isfinite(weight) || weight <= 0 || weight > 1) return false;
@@ -127,10 +134,10 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   static Cache *cache_ptr = new Cache(ctx);
   Cache &cache = *cache_ptr;
   if (cache.poisoned) return false;
-  if (cache.vertices != n || cache.edges != w.neighbors.size())
-    cache.reset_shape(n, w.neighbors.size());
+  if (cache.vertices != n || cache.edges != csr_neighbors.size())
+    cache.reset_shape(n, csr_neighbors.size());
   const uint64_t fixed_bytes = uint64_t(n)*sizeof(Point) +
-                               uint64_t(n+1+w.neighbors.size())*sizeof(int);
+                               uint64_t(n+1+csr_neighbors.size())*sizeof(int);
   constexpr size_t active_stride = sizeof(int)+sizeof(float)+2*sizeof(Point);
   const size_t max_active = size_t((budget-fixed_bytes)/active_stride);
   if (cache.active_capacity > max_active) cache.reset_active();
@@ -139,19 +146,19 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   auto &active=cache.active; auto &weights=cache.weights; auto &normals=cache.normals;
   auto &compact=cache.compact;
   unsigned allocations=0;
-  const bool csr_hit = cache.csr_valid && cache.host_offsets == w.offsets &&
-                       cache.host_neighbors == w.neighbors;
+  const bool csr_hit = cache.csr_valid && cache.host_offsets == csr_offsets &&
+                       cache.host_neighbors == csr_neighbors;
   /* Finish all throwing host staging before transfers or launches. */
   std::vector<Point> staged(k);
   if (!csr_hit) {
     cache.csr_valid=false;
-    cache.host_offsets=w.offsets;
-    cache.host_neighbors=w.neighbors;
+    cache.host_offsets=csr_offsets;
+    cache.host_neighbors=csr_neighbors;
   }
   const size_t cap=cache.active_capacity;
   if (!pos.reserve(n*sizeof(Point),allocations) ||
       !offsets.reserve((n+1)*sizeof(int),allocations) ||
-      !neighbors.reserve(w.neighbors.size()*sizeof(int),allocations) ||
+      !neighbors.reserve(csr_neighbors.size()*sizeof(int),allocations) ||
       !active.reserve(cap*sizeof(int),allocations) ||
       !weights.reserve(cap*sizeof(float),allocations) ||
       !normals.reserve(cap*sizeof(Point),allocations) ||
@@ -159,7 +166,7 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
     cache.csr_valid=false;
     return false;
   }
-  if ((!csr_hit && (!offsets.upload(w.offsets) || !neighbors.upload(w.neighbors))) ||
+  if ((!csr_hit && (!offsets.upload(csr_offsets) || !neighbors.upload(csr_neighbors))) ||
       !pos.upload(w.positions) || !active.upload(w.active) || !weights.upload(w.weights) ||
       !normals.upload(w.normals)) {
     cache.invalidate_after_failure(ctx);
@@ -167,7 +174,7 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   }
   wp::array_t<wp::vec3> p(static_cast<wp::vec3 *>(pos.ptr), int(n));
   wp::array_t<int> o(static_cast<int *>(offsets.ptr), int(n+1));
-  wp::array_t<int> e(static_cast<int *>(neighbors.ptr), int(w.neighbors.size()));
+  wp::array_t<int> e(static_cast<int *>(neighbors.ptr), int(csr_neighbors.size()));
   wp::array_t<int> a(static_cast<int *>(active.ptr), int(k));
   wp::array_t<float> f(static_cast<float *>(weights.ptr), int(k));
   wp::array_t<wp::vec3> v(static_cast<wp::vec3 *>(normals.ptr), int(k));
@@ -202,7 +209,7 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   cache.csr_valid=true;
   output.swap(staged);
   if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG")) {
-    const size_t csr_bytes = csr_hit ? 0 : (n+1+w.neighbors.size())*sizeof(int);
+    const size_t csr_bytes = csr_hit ? 0 : (n+1+csr_neighbors.size())*sizeof(int);
     const size_t h2d_bytes = csr_bytes+n*sizeof(Point)+k*(sizeof(int)+sizeof(float)+sizeof(Point));
     std::printf("[STABLE01_SMOOTH_CUDA] policy=%s mode=%d active=%zu requested=%d executed=%d csr_hit=%d allocations=%u h2d_bytes=%zu d2h_bytes=%zu reserved_bytes=%zu\n",
                 recovery::name(policy),mode,k,plan.requested,plan.executed,int(csr_hit),

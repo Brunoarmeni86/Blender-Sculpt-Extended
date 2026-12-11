@@ -11,6 +11,9 @@ for token in ("base_modifier(object)", "ss.shapekey_active", "ss.deform_modifier
 assert body.index("catch (...)") < body.index("pos.deform(")
 assert body.count("pos.deform(")==1
 assert "multiscale" not in body
+assert "csr.prepare(" in body
+assert "solve_cuda(work,policy,result,csr.offsets,csr.neighbors)" in body
+assert "work.offsets.resize" not in body
 assert "if (p!=float3(0))" in body
 cmake=(root/"source/blender/editors/sculpt_paint/CMakeLists.txt").read_text()
 assert 'option(WITH_STABLE01_SMOOTH_WARP "Build isolated Stable01 Smooth Very Strong CUDA adapter" OFF)' in cmake
