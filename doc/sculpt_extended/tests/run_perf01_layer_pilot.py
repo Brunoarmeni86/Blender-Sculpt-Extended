@@ -585,6 +585,8 @@ STABLE_PROFILES = {
     "pbvh_default": {},
     "scratch_off": {"BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT": "0"},
     "scratch_default": {},
+    "compose_off": {"BLENDER_SCULPT_COMMIT_SKIP_COMPOSE": "0"},
+    "compose_default": {},
     "optimized": {"BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "1"},
 }
 
@@ -603,6 +605,8 @@ def stable_profile_flags(flags, profile, phase, reconstruction):
             result["BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300"] = "1"
     if reconstruction and phase in ("CHECK", "REOPEN"):
         result["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
+        result["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] = "1"
+        result["BLENDER_LAYER_RESP_TRACE"] = "1"
     return result
 
 STABLE_FIXTURE_KEYS = ("source_head", "binary_sha256", "native_script_sha256",
@@ -618,7 +622,7 @@ def stable_fixture_origin(origin, identity, fixture):
                  original.get("stable_profile") is None and
                  original.get("protected_fixture_perf06") is identity.get("protected_fixture_perf06") and
                  original.get("reconstruction") is identity.get("reconstruction")) if recovery else (
-                 original.get("stable_profile") == ({"word_default": "word_off", "pbvh_default": "pbvh_off", "scratch_default": "scratch_off"}.get(identity.get("stable_profile"), "legacy")) and
+                 original.get("stable_profile") == ({"word_default": "word_off", "pbvh_default": "pbvh_off", "scratch_default": "scratch_off", "compose_default": "compose_off"}.get(identity.get("stable_profile"), "legacy")) and
                  original.get("stable_fixture_policy") == "neutral-shared-v1")
     if (not policy_ok or
             original.get("fixture_origin") != "PREPARED_NEUTRAL" or
@@ -796,7 +800,7 @@ def main():
         p.error("RC1 shared fixture requires canonical reconstruction A/B")
     if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
         p.error("S03 repair requires protected canonical C02 A/B")
-    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default", "pbvh_default", "scratch_default"):
+    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default", "pbvh_default", "scratch_default", "compose_default"):
         p.error("Shared fixture reuse requires DEFAULT, OPTIMIZED, WORD_DEFAULT or PBVH_DEFAULT stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
@@ -1000,7 +1004,7 @@ def main():
     write(out / "identity.json", identity)
     results = {}
 
-    def invoke(phase, route, count, input_file=None, prepare_retry=0, replay=False):
+    def invoke(phase, route, count, input_file=None, prepare_retry=0, replay=False, legacy_compact=False):
         name = route + "_" + phase
         if prepare_retry:
             if phase != "PREPARE":
@@ -1010,6 +1014,10 @@ def main():
             if phase != "REOPEN" or input_file is None:
                 raise RuntimeError("Canonical replay must reopen the published fixture")
             name += "_REPLAY"
+        if legacy_compact:
+            if phase != "REOPEN" or input_file is None or replay or not args.stable_profile:
+                raise RuntimeError("Legacy compaction probe requires a stable published fixture")
+            name += "_LEGACY_COMPACT"
         d = out / name
         d.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
@@ -1167,6 +1175,8 @@ def main():
             flags["BSE_PERF01_PREPARE_RETRY"] = str(prepare_retry)
         if args.stable_profile:
             flags = stable_profile_flags(flags, args.stable_profile, phase, args.reconstruction)
+            if legacy_compact:
+                flags["BLENDER_SCULPT_LAYER_LEGACY_COMPACT_FILE_LOAD"] = "1"
         if args.rc1_shared_fixture:
             flags = rc1_control_flags(flags, phase, route, args.shared_frame_cache_perf06,
                                       args.retained_assets_perf06, args.rc1_analytic_first,
@@ -1578,13 +1588,16 @@ def main():
         if args.reconstruction and checked["result"] == "COMPLETE_REVIEW_REQUIRED":
             published = out / (route + "_CHECK") / "published.blend"
             reopened = invoke("REOPEN", route, 1, published)
+            if args.stable_profile in ("scratch_default", "compose_default") and reopened["result"] == "COMPLETE_REVIEW_REQUIRED":
+                invoke("REOPEN", route, 1, published, legacy_compact=True)
             if args.canonical_replay and reopened["result"] == "COMPLETE_REVIEW_REQUIRED":
                 invoke("REOPEN", route, 1, published, replay=True)
         if (checked["result"] == "COMPLETE_REVIEW_REQUIRED" and
             checked.get("route_evidence", {}).get("result") == "OBSERVED_REVIEW_REQUIRED"
             and route != "REJECT" and not args.base_sparse):
             invoke("TIMING", route, args.repeats)
-    if args.layer_grid_audit:
+    grid_audit = args.layer_grid_audit or bool(args.stable_profile and args.reconstruction)
+    if grid_audit:
         reports = {}
         snapshots = {}
         for route in routes:
@@ -1629,6 +1642,40 @@ def main():
                 reports[route]["vs_global_reopen"] = layer_grid_compare(
                     snapshots.get("GLOBAL"), snapshots.get(route))
         write(out / "layer_grid_audit.json", dict(routes=reports, production_authority=False))
+    if args.reconstruction and args.stable_profile in ("scratch_default", "compose_default"):
+        load_ab = dict(result="INCOMPLETE", production_authority=False)
+        try:
+            d = out / "GLOBAL_CHECK"
+            normal = out / "GLOBAL_REOPEN"
+            old = out / "GLOBAL_REOPEN_LEGACY_COMPACT"
+            native = lambda p: json.loads((p/"native.json").read_text(encoding="utf-8"))
+            logs = lambda p: (p/"stdout.log").read_text(encoding="utf-8", errors="replace")
+            saved = native(d)["after_save"]
+            new_channels, old_channels = native(normal)["reopened"], native(old)["reopened"]
+            saved_grid = layer_grid_snapshots(logs(d)).get("AFTER_SAVE")
+            new_grid = layer_grid_compare(saved_grid, layer_grid_snapshots(logs(normal)).get("REOPEN"))
+            old_grid = layer_grid_compare(saved_grid, layer_grid_snapshots(logs(old)).get("REOPEN"))
+            new_flags = json.loads((normal/"flags.json").read_text(encoding="utf-8"))
+            old_flags = json.loads((old/"flags.json").read_text(encoding="utf-8"))
+            flag = "BLENDER_SCULPT_LAYER_LEGACY_COMPACT_FILE_LOAD"
+            comparable = (results["GLOBAL_REOPEN"]["result"] == results["GLOBAL_REOPEN_LEGACY_COMPACT"]["result"] == "COMPLETE_REVIEW_REQUIRED" and
+                new_flags["BSE_PERF01_FIXTURE"] == old_flags["BSE_PERF01_FIXTURE"] == str(d/"published.blend") and
+                flag not in new_flags and old_flags.get(flag) == "1" and
+                "[STABLE01_LAYER_LOAD] route=PRESERVE undo=0" in logs(normal) and
+                "[STABLE01_LAYER_LOAD] route=LEGACY_COMPACT undo=0" in logs(old) and
+                new_grid.get("result") == old_grid.get("result") == "MEASURED")
+            diffs = lambda actual: [k for k in saved if k != "positions_hash" and saved[k] != actual[k]]
+            geometry = compare(normal/"REOPEN.mrgeo", old/"REOPEN.mrgeo")
+            load_ab.update(result="MEASURED_REVIEW_REQUIRED" if comparable else "INCOMPLETE",
+                published_sha256=sha(d/"published.blend"),
+                preserve_changed=diffs(new_channels), legacy_changed=diffs(old_channels),
+                preserve_grid=new_grid, legacy_grid=old_grid,
+                preserve_classification=classify_layer_persistence(diffs(new_channels), new_grid),
+                legacy_classification=classify_layer_persistence(diffs(old_channels), old_grid),
+                cross_reopen_surface=geometry)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            load_ab["error"] = str(exc)
+        write(out / "layer_load_ab.json", load_ab)
     if args.reconstruction:
         comparisons = {}
         def measure(name, a, b):
@@ -1759,7 +1806,7 @@ def main():
                 changed_reopen = [k for k in fields if saved[k] != final[k]]
                 # Keep the existing hard gate. Grid hash classification is
                 # explanatory evidence, never a substitute for raw channel parity.
-                route_grids = reports.get(route, {}) if args.layer_grid_audit else {}
+                route_grids = reports.get(route, {}) if grid_audit else {}
                 persistence[route] = dict(result="EXACT_CAPTURED_CHANNELS"
                                           if not changed_save and not changed_reopen else
                                           "CHANNEL_MISMATCH", changed_save=changed_save,
@@ -1830,7 +1877,7 @@ def main():
     if args.reconstruction:
         complete = complete and all(results.get(route + "_REOPEN", {}).get("result")
                     == "COMPLETE_REVIEW_REQUIRED" for route in routes) and hard_invariants
-    if args.layer_grid_audit:
+    if grid_audit:
         # A requested persistence audit is not optional, even when raw hashes match.
         complete = complete and all(
             reports[route][phase]["result"] == "MEASURED"

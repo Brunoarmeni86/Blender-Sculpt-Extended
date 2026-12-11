@@ -147,7 +147,7 @@ def matrix(suite):
                          (option, "--level", str(level), "--grid", "17", "--layers", "1")))
         rows.append((feature + "_operational_cube_mask",
                      (option, "--level", "4", "--grid", "17", "--layers", "1", "--subdiv-fixture", "cube-mask")))
-    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational"):
+    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational"):
         feature = suite.split("-")[1]
         for level in (4, 5, 6, 7):
             for profile in (feature + "_off", feature + "_default"):
@@ -848,6 +848,9 @@ def self_test():
     assert len(pbvh) == 8
     scratch = matrix("stable01-scratch-operational")
     assert len(scratch) == 8
+    compose = matrix("stable01-compose-operational")
+    assert len(compose) == 8
+    assert all(w[1][2:] == c[1][2:] for w,c in zip(word,compose))
     assert all(w[1][2:] == s[1][2:] for w,s in zip(word,scratch))
     topology = matrix("stable01-subdiv-operational")
     assert len(topology) == 5
@@ -899,7 +902,11 @@ def self_test():
     assert stable_profile_flags(inherited, "scratch_off", "TIMING", True) == {
         "BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT": "0"}
     assert stable_profile_flags(inherited, "scratch_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
-    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default"):
+    assert stable_profile_flags(inherited, "compose_off", "TIMING", True) == {
+        "BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_SKIP_COMPOSE": "0"}
+    assert stable_profile_flags(inherited, "compose_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
+    assert stable_profile_flags(inherited, "compose_default", "REOPEN", True)["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] == "1"
+    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default", "compose_off", "compose_default"):
         assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert parse_evidence("[STABLE01_S02_PREPUBLICATION] result=MISMATCH master_stores=0 authority=0")["STABLE01_S02_PREPUBLICATION"] == [dict(result="MISMATCH", master_stores="0", authority="0")]
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
@@ -1060,7 +1067,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational","stable01-compose-operational"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -1108,7 +1115,7 @@ def main():
         if name.startswith("stable_"):
             stable_profile = options[options.index("--stable-profile")+1]
             level = options[options.index("--level")+1]
-            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off"):
+            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off"):
                 origin = stable_origins.get(level)
                 if origin is None:
                     report["cells"].append(dict(cell=name, status="COMMON_FIXTURE_UNAVAILABLE"))
@@ -1307,7 +1314,7 @@ def main():
                     digest(run/"factory_layer.blend") == row["fixture_sha256"] and
                     (prepared/"factory_layer.blend").is_file() and
                     digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
-                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off") and row["fixture_provenance_match"]:
+                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off") and row["fixture_provenance_match"]:
                     stable_origins[level] = run
                 row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
                 row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
@@ -1344,8 +1351,22 @@ def main():
                     row["operational_check_valid"] = len(receipts) >= 3 and all(
                         route == expected_route and result == "OK" and int(level) == int(top) and int(samples) > 0
                         for route, result, level, top, samples in receipts)
+                if profile in ("compose_off", "compose_default"):
+                    check_log = run/"GLOBAL_CHECK"/"stdout.log"
+                    log = check_log.read_text(encoding="utf-8", errors="replace") if check_log.is_file() else ""
+                    receipts = re.findall(r"\[LAYER_COMMIT_REFERENCE\] mode=(\S+) reshape=(\d+) top=(\d+) live=(\d+) skipped_samples=(\d+)", log)
+                    expected_route = "SKIP_EQUAL_LEVEL" if profile == "compose_default" else "COMPOSE"
+                    row["operational_check"] = receipts
+                    row["operational_check_valid"] = len(receipts) >= 3 and all(
+                        route == expected_route and int(level) == int(top) and live == "0"
+                        for route, level, top, live, skipped in receipts)
+                    if profile == "compose_default":
+                        row["operational_check_valid"] &= sum(int(r[4]) for r in receipts) > 0
                 if "--reconstruction" in options:
                     reconstruction = load(run/"reconstruction.json") or {}
+                    row["layer_grid_audit"] = load(run/"layer_grid_audit.json") or {}
+                    if profile in ("scratch_default", "compose_default"):
+                        row["layer_load_ab"] = load(run/"layer_load_ab.json") or {}
                     row["hard_invariants"] = reconstruction.get("hard_invariants")
                     row["numeric_acceptance"] = reconstruction.get("numeric_acceptance")
                     row["residuals"] = reconstruction.get("comparisons", {})
@@ -1437,7 +1458,7 @@ def main():
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
             return 2
-    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational"):
+    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational"):
         feature = args.suite.split("-")[1]
         key = feature + "_operational_review"
         report[key] = word_operational_review(report["cells"], args.repeats, feature)
