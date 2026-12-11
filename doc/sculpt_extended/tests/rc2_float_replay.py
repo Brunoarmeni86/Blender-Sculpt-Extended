@@ -724,12 +724,15 @@ def main():
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--native-axis-shadow", action="store_true")
     parser.add_argument("--native-seam-shadow", action="store_true")
+    parser.add_argument("--fp32-low-shadow", action="store_true")
     parser.add_argument("--require-bound-residuals", action="store_true",
                         help="Fail unless the final Q07E4/Q07F private lanes qualify")
     parser.add_argument("--residual-io", action="store_true")
     parser.add_argument("--residual-io-only", action="store_true")
     parser.add_argument("--radius", default=8, type=int, choices=range(1, 17))
     args = parser.parse_args()
+    if args.fp32_low_shadow and (not args.native_seam_shadow or args.residual_io_only):
+        parser.error("--fp32-low-shadow requires a native seam shadow campaign")
     if args.require_bound_residuals and (not args.native_seam_shadow or args.residual_io_only):
         parser.error("--require-bound-residuals requires a native seam shadow campaign")
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
@@ -781,6 +784,7 @@ def main():
         discovery_evidence = None
         if args.native_seam_shadow:
             flags["BLENDER_MULTIRES_LAYER_COMBINED_SEAM_STABLE01"] = "1"
+        flags["BLENDER_MULTIRES_FP32_LOW_SHADOW"] = "1" if args.fp32_low_shadow else "0"
         # Never inherit an arbitrary previous witness from the original flags.
         flags.pop("BLENDER_MULTIRES_LAYER_CARRY_PAIR_RC2", None)
         for key in ("BSE_RC2_RESIDUAL_IO", "BSE_RC2_IO_PHASE", "BSE_RC2_IO_ROOT"):
@@ -858,6 +862,13 @@ def main():
                                                        stderr=err, timeout=1800).returncode
                     if entry["exit"]:
                         raise RuntimeError(f"Native carry replay exit {entry['exit']}")
+            if args.fp32_low_shadow:
+                from stable01_fp32_low_review import review
+                logs = [folder/"stdout.log"]
+                if stdout != logs[0]:
+                    logs.append(stdout)
+                entry["fp32_low_shadow"] = review(line for log in logs for line in
+                    log.read_text(encoding="utf-8",errors="replace").splitlines())
             entry["commits"] = audit_log(stdout, args.radius)
             if args.native_axis_shadow or args.native_seam_shadow:
                 axis, combined, seam = audit_axis_shadows(stdout)
@@ -929,6 +940,8 @@ def main():
         except (ValueError, RuntimeError, KeyError, TypeError, OSError,
                 subprocess.TimeoutExpired) as exc:
             entry["error"] = f"{type(exc).__name__}: {exc}"
+        if args.fp32_low_shadow and entry.get("fp32_low_shadow", {}).get("result") != "EXACT_RAW":
+            entry.setdefault("error", "FP32 Low shadow requires complete exact PRIVATE and BOUND observations")
         print(folder.name, entry.get("error", "trace captured"), flush=True)
         (root/"float_trace_review.json").write_text(json.dumps(report, indent=2)+"\n",
                                                    encoding="utf-8")
@@ -937,7 +950,8 @@ def main():
                "strict": args.require_bound_residuals, "authority": 0,
                "fixtures": {name: {"error": row.get("error"),
                                   "qualification": row.get("bound_qualification"),
-                                  "q09_boundary": row.get("q09_boundary")}
+                                  "q09_boundary": row.get("q09_boundary"),
+                                  "fp32_low_shadow": row.get("fp32_low_shadow")}
                             for name, row in report.items()},
                "historical_exercised": any(row.get("bound_qualification", {}).get("historical", 0)
                                            for row in report.values()),

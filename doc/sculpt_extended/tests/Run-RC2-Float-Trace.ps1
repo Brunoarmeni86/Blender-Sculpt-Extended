@@ -3,6 +3,7 @@ param(
     [string]$BuildDirectory = 'C:\BlenderDev\build-t15-20261202_215951',
     [switch]$NativeAxisShadow,
     [switch]$NativeSeamShadow,
+    [switch]$FP32LowShadow,
     [switch]$RequireBoundResiduals,
     [switch]$ResidualIO,
     [switch]$ResidualIOOnly,
@@ -12,6 +13,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($FP32LowShadow -and (!$NativeSeamShadow -or $ResidualIOOnly)) {
+    throw 'FP32LowShadow needs NativeSeamShadow and cannot be combined with ResidualIOOnly'
+}
 if ($RequireBoundResiduals -and (!$NativeSeamShadow -or $ResidualIOOnly)) {
     throw 'RequireBoundResiduals needs NativeSeamShadow and cannot be combined with ResidualIOOnly'
 }
@@ -42,7 +46,7 @@ $manifest = [ordered]@{
     source_head=$commit; source=$source; build=$BuildDirectory; campaign=$Campaign
     install=$install; reused_install=[bool]$ExistingInstallDirectory
     strict=[bool]$RequireBoundResiduals; residual_io=[bool]$ResidualIO
-    residual_io_only=[bool]$ResidualIOOnly; native_axis=[bool]$NativeAxisShadow
+    residual_io_only=[bool]$ResidualIOOnly; native_axis=[bool]$NativeAxisShadow; fp32_low_shadow=[bool]$FP32LowShadow
     native_seam=[bool]$NativeSeamShadow; status='started'; exit=$null; error=$null; binary_sha256=$null
 }
 function Save-RC2LaunchStatus {
@@ -69,6 +73,7 @@ try {
     $replayOptions = @()
     if ($NativeAxisShadow) { $replayOptions += '--native-axis-shadow' }
     if ($NativeSeamShadow) { $replayOptions += '--native-seam-shadow' }
+    if ($FP32LowShadow) { $replayOptions += '--fp32-low-shadow' }
     if ($RequireBoundResiduals) { $replayOptions += '--require-bound-residuals' }
     if ($ResidualIO) { $replayOptions += '--residual-io' }
     if ($ResidualIOOnly) { $replayOptions += '--residual-io-only' }
