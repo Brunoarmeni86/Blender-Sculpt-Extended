@@ -17,6 +17,7 @@ on:
       - experiment/stable01-operational-assignment
       - experiment/stable01-operational-tangent-sparse
       - experiment/stable01-operational-page-retention
+      - experiment/stable01-regional-domain
   workflow_dispatch:
 permissions:
   contents: read

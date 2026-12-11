@@ -17803,6 +17803,133 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     }
     trace_phase("extract_active_layer");
+    /* Regional domain witness: solve the journal-selected grids using the
+     * independent native tangent staging path, then compare the entire
+     * proposed persistent directory against the ordinary global result.
+     * This is a read-only qualification path, NEVER a publication permit.
+     * The global result and its ordinary ownership transfer stay unchanged. */
+    const char *domain_env = BLI_getenv("BLENDER_SCULPT_COMMIT_REGIONAL_DOMAIN_SHADOW");
+    const bool domain_requested = domain_env && std::strcmp(domain_env, "1") == 0;
+    if (domain_requested) {
+      const auto domain_probe = [&]() -> bool {
+        const Span<int> selected = changes.position_grids.as_span();
+        const int area = ccg->grid_area;
+        const int count = ccg->grids_num;
+        constexpr uint64_t scratch_budget = 16ULL * 1024 * 1024;
+        if (!ordinary_sparse || changes.positions_full || changes.topology_changed ||
+            !base || !result || !layer->disps || layer->grids_num != count ||
+            count != mesh->corners_num || area <= 0 ||
+            ccg->positions.size() != int64_t(count) * area ||
+            selected.is_empty() || selected.size() > count / 2 ||
+            uint64_t(selected.size()) * uint64_t(area) > scratch_budget / sizeof(float3) ||
+            MEM_allocN_len(base) < size_t(count) * sizeof(MDisps) ||
+            MEM_allocN_len(result) < size_t(count) * sizeof(MDisps) ||
+            MEM_allocN_len(layer->disps) < size_t(count) * sizeof(MDisps)) {
+          return false;
+        }
+        const size_t bytes = size_t(area) * sizeof(float3);
+        static_assert(sizeof(float3) == sizeof(float[3]));
+        /* Read-only staging shares the live scalar evaluator, not the
+         * disposable mesh's base-vertex storage. Exclude base deltas. */
+        for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
+          if (entry.base_deltas || entry.base_verts_num != 0 ||
+              !entry.disps || entry.grids_num != count ||
+              MEM_allocN_len(entry.disps) < size_t(count) * sizeof(MDisps)) {
+            return false;
+          }
+        }
+        Array<uint8_t> in_region(count, uint8_t(0));
+        for (const int g : selected) {
+          if (g < 0 || g >= count || in_region[g]) return false;
+          in_region[g] = 1;
+        }
+        for (int g = 0; g < count; ++g) {
+          const MDisps &old = layer->disps[g];
+          const MDisps &next = result[g];
+          if (!base[g].disps || !next.disps || old.disps == next.disps ||
+              base[g].level != mmd->totlvl || old.level != mmd->totlvl ||
+              next.level != mmd->totlvl || base[g].totdisp != area ||
+              old.totdisp != area || next.totdisp != area ||
+              MEM_allocN_len(base[g].disps) < bytes ||
+              MEM_allocN_len(next.disps) < bytes ||
+              (old.disps && MEM_allocN_len(old.disps) < bytes)) {
+            return false;
+          }
+          for (const MultiresSculptLayer *other : effective_other_layers) {
+            const MDisps &page = other->disps[g];
+            if (page.level != mmd->totlvl || page.totdisp != area ||
+                (page.disps && MEM_allocN_len(page.disps) < bytes)) return false;
+          }
+        }
+        Array<float3> regional(int64_t(selected.size()) * area);
+        if (!multires_reshape_stage_native_grids(*mesh, *ccg, mmd->totlvl,
+                                                 selected, regional.as_mutable_span())) {
+          return false;
+        }
+        int64_t selected_mismatch = 0, selected_nonfinite = 0;
+        int outside_grids = 0, outside_payload_grids = 0, outside_alloc_grids = 0;
+        int64_t outside_samples = 0;
+        for (const int64_t j : selected.index_range()) {
+          const int g = selected[j];
+          for (int i = 0; i < area; ++i) {
+            float3 delta = regional[j * area + i] - float3(base[g].disps[i]);
+            for (const MultiresSculptLayer *other : effective_other_layers) {
+              if (other->disps[g].disps) {
+                delta -= float3(other->disps[g].disps[i]) * other->strength;
+              }
+            }
+            delta /= layer->strength;
+            const bool finite = std::isfinite(delta.x) && std::isfinite(delta.y) &&
+                                std::isfinite(delta.z);
+            selected_nonfinite += !finite;
+            selected_mismatch += !finite ||
+                std::memcmp(&delta, result[g].disps[i], sizeof(float3)) != 0;
+          }
+        }
+        const float zero[3] = {0.0f, 0.0f, 0.0f};
+        for (int g = 0; g < count; ++g) {
+          if (in_region[g]) continue;
+          const MDisps &old = layer->disps[g];
+          const bool next_null = keep_implicit_zero && keep_null[g];
+          const bool alloc_changed = (old.disps == nullptr) != next_null;
+          int64_t changed = 0;
+          if (!(old.disps && !next_null &&
+                std::memcmp(old.disps, result[g].disps, bytes) == 0)) {
+            for (int i = 0; i < area; ++i) {
+              const float *prev = old.disps ? old.disps[i] : zero;
+              const float *next = next_null ? zero : result[g].disps[i];
+              changed += std::memcmp(prev, next, sizeof(float3)) != 0;
+            }
+          }
+          outside_alloc_grids += alloc_changed;
+          outside_payload_grids += changed > 0;
+          outside_grids += alloc_changed || changed > 0;
+          outside_samples += changed;
+        }
+        std::printf("[STABLE01_REGIONAL_DOMAIN] result=%s selected=%d grids=%d area=%d "
+                    "selected_mismatch=%lld nonfinite=%lld outside_grids=%d "
+                    "outside_payload=%d outside_alloc=%d outside_samples=%lld "
+                    "required_union=%d authority=0\n",
+                    selected_mismatch || outside_grids ? "BLOCKED" : "OBSERVED_EXACT",
+                    int(selected.size()), count, area,
+                    static_cast<long long>(selected_mismatch),
+                    static_cast<long long>(selected_nonfinite), outside_grids,
+                    outside_payload_grids, outside_alloc_grids,
+                    static_cast<long long>(outside_samples), int(selected.size()) + outside_grids);
+        return true;
+      };
+      bool measured = false;
+      try {
+        measured = domain_probe();
+      }
+      catch (...) {
+        /* Optional evidence must not affect the prepared global transaction. */
+      }
+      if (!measured) {
+        std::printf("[STABLE01_REGIONAL_DOMAIN] result=REFUSED authority=0\n");
+      }
+      std::fflush(stdout);
+    }
     /* S03a: bounded exact protection repair in the existing isolated scratch.
      * The candidate is accepted ONLY after independent whole-surface replay.
      * Legacy candidate and C02 omission decisions remain untouched on refusal.

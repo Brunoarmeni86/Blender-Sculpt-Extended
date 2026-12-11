@@ -156,6 +156,20 @@ class LayerPublishContract(unittest.TestCase):
         self.assertNotIn("MEM_new", publish)
         self.assertNotIn("position_grids", compare.split("const auto extract_range", 1)[1].split('trace_phase("extract_active_layer")', 1)[0])
 
+    def test_regional_domain_is_read_only_witness(self):
+        block = self.source.split('const char *domain_env = BLI_getenv("BLENDER_SCULPT_COMMIT_REGIONAL_DOMAIN_SHADOW")', 1)[1]
+        block = block.split("/* S03a: bounded exact protection repair", 1)[0]
+        for token in ("ordinary_sparse", "changes.positions_full", "changes.topology_changed",
+                      "scratch_budget", "multires_reshape_stage_native_grids(",
+                      "selected_mismatch", "outside_payload_grids", "outside_alloc_grids",
+                      "std::memcmp(prev, next, sizeof(float3))", "required_union=%d authority=0"):
+            self.assertIn(token, block)
+        self.assertNotIn("before_layer_payload_write", block)
+        self.assertNotIn("std::swap(", block)
+        self.assertNotIn("copy_v3_v3(", block)
+        self.assertNotIn("MEM_SAFE_DELETE", block)
+        self.assertIn("multires_sculpt_local_commit_enabled(), false", self.source)
+
     def test_detached_modifier_uses_explicit_dna_borrow(self):
         for expression in ("mmd", "*mmd"):
             self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +
