@@ -4,7 +4,8 @@ param(
     [string]$Root = 'C:\BlenderDev',
     [string]$BuildDirectory = '',
     [ValidateRange(2,32)][int]$Repeats = 11,
-    [ValidateRange(60,86400)][int]$TimeoutSeconds = 1800
+    [ValidateRange(60,86400)][int]$TimeoutSeconds = 1800,
+    [switch]$WordOperationalOnly
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell ignores this setting; PS 7 must preserve diagnostic exit 2.
@@ -63,7 +64,8 @@ try {
     & $Exe --version | Out-File (Join-Path $Campaign 'blender_version.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
 
-    foreach ($Suite in @('stable01-rc1b-audit','stable01-xperf-audit')) {
+    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    foreach ($Suite in $Suites) {
         if ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $BinaryHash) { throw 'Binary changed' }
         $Now = (& git rev-parse HEAD).Trim()
         $Dirty = @(& git status --porcelain --untracked-files=no)
