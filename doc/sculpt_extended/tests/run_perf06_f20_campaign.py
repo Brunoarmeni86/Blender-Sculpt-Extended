@@ -139,6 +139,12 @@ def matrix(suite):
                 rows.append((name+"_s03_repair",common+("--stable-protected-repair",)))
             # Separate diagnostic census; no performance comparison against this cell.
             rows.append((name+"_component_census", common+("--retained-assets-perf06","--rc1-component-census")))
+    if suite == "stable01-subdiv-operational":
+        for level in (4, 5, 6, 7):
+            rows.append(("subdiv_operational_L" + str(level),
+                         ("--subdiv-operational-only", "--level", str(level), "--grid", "17", "--layers", "1")))
+        rows.append(("subdiv_operational_cube_mask",
+                     ("--subdiv-operational-only", "--level", "4", "--grid", "17", "--layers", "1", "--subdiv-fixture", "cube-mask")))
     if suite in ("stable01-word-operational", "stable01-pbvh-operational"):
         feature = "word" if suite == "stable01-word-operational" else "pbvh"
         for level in (4, 5, 6, 7):
@@ -838,6 +844,10 @@ def self_test():
     word = matrix("stable01-word-operational")
     pbvh = matrix("stable01-pbvh-operational")
     assert len(pbvh) == 8
+    topology = matrix("stable01-subdiv-operational")
+    assert len(topology) == 5
+    assert all("--subdiv-operational-only" in opts for _,opts in topology)
+    assert topology[-1][1][-2:] == ("--subdiv-fixture", "cube-mask")
     assert all(w[1][2:] == p[1][2:] for w,p in zip(word,pbvh))
     assert len(word) == 8
     for i, level in enumerate((4, 5, 6, 7)):
@@ -1038,7 +1048,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -1319,6 +1329,10 @@ def main():
                     row["numeric_acceptance"] = reconstruction.get("numeric_acceptance")
                     row["residuals"] = reconstruction.get("comparisons", {})
                     row["persistence"] = reconstruction.get("persistence", {})
+            elif name.startswith("subdiv_operational_"):
+                row["subdiv_operational"] = load(run/"subdiv_comparison.json") or {}
+                row["subdiv_timing"] = {route: (results or {}).get(route+"_SUBDIV_TIMING", {})
+                                         for route in ("SCALAR", "SCALAR_ASSETS_DEFAULT")}
             elif name.startswith("verified_scale") and results is not None:
                 row["timing_evidence"] = {route: {k: results.get(route+"_TIMING", {}).get(k)
                     for k in ("result", "timing", "completed_steps", "requested_steps", "timing_complete",
@@ -1333,6 +1347,10 @@ def main():
                 row.get("fixture_provenance_match") and
                 row.get("timing_evidence", {}).get("per_stroke_effect_verified") is True):
                 row["status"] = "STABLE_PROFILE_INCOMPLETE"
+            if name.startswith("subdiv_operational_") and not (
+                row.get("subdiv_operational", {}).get("result") == "REVIEW_REQUIRED" and
+                row.get("subdiv_operational", {}).get("operational_flags_match") is True):
+                row["status"] = "SUBDIV_OPERATIONAL_INCOMPLETE"
             if row.get("operational_check_valid") is False:
                 row["status"] = "OPERATIONAL_CHECK_NOT_EXERCISED_OR_INCOMPLETE"
             if row.get("refresh_control_observed") is False:
