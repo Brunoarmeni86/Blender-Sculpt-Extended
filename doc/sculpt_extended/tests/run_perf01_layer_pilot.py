@@ -581,6 +581,8 @@ STABLE_PROFILES = {
     "default": {},
     "word_off": {"BLENDER_MULTIRES_XPERF_WORD_CLEAR": "0"},
     "word_default": {},
+    "pbvh_off": {"BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300": "0"},
+    "pbvh_default": {},
     "optimized": {"BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "1"},
 }
 
@@ -595,6 +597,8 @@ def stable_profile_flags(flags, profile, phase, reconstruction):
         result["BLENDER_LAYER_RESP_TRACE"] = "1"
         if profile in ("word_off", "word_default"):
             result["BLENDER_MULTIRES_XPERF_TRACE"] = "1"
+        if profile in ("pbvh_off", "pbvh_default"):
+            result["BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300"] = "1"
     if reconstruction and phase in ("CHECK", "REOPEN"):
         result["BLENDER_MULTIRES_SURFACE_AUDIT03"] = "1"
     return result
@@ -612,7 +616,7 @@ def stable_fixture_origin(origin, identity, fixture):
                  original.get("stable_profile") is None and
                  original.get("protected_fixture_perf06") is identity.get("protected_fixture_perf06") and
                  original.get("reconstruction") is identity.get("reconstruction")) if recovery else (
-                 original.get("stable_profile") == ("word_off" if identity.get("stable_profile") == "word_default" else "legacy") and
+                 original.get("stable_profile") == ({"word_default": "word_off", "pbvh_default": "pbvh_off"}.get(identity.get("stable_profile"), "legacy")) and
                  original.get("stable_fixture_policy") == "neutral-shared-v1")
     if (not policy_ok or
             original.get("fixture_origin") != "PREPARED_NEUTRAL" or
@@ -782,8 +786,8 @@ def main():
         p.error("RC1 shared fixture requires canonical reconstruction A/B")
     if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
         p.error("S03 repair requires protected canonical C02 A/B")
-    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default"):
-        p.error("Shared fixture reuse requires DEFAULT, OPTIMIZED or WORD_DEFAULT stable profile")
+    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default", "pbvh_default"):
+        p.error("Shared fixture reuse requires DEFAULT, OPTIMIZED, WORD_DEFAULT or PBVH_DEFAULT stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
             args.keep_ccg or args.keep_implicit_zero or args.xperf_rebuild_ccg or
