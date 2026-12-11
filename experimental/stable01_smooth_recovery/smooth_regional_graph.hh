@@ -8,6 +8,15 @@
 #include <vector>
 
 namespace stable01_smooth {
+/* The whole one/two-ring support must lie strictly inside a grid. This
+ * conservative first live route never treats duplicate seam samples as
+ * independent writable vertices or as a physical second-ring identity. */
+inline bool interior_support(int x,int y,int side,int rings)
+{
+  return side>0 && (rings==1 || rings==2) &&
+         x>rings && y>rings && x<side-1-rings && y<side-1-rings;
+}
+
 /* Raw sample IDs, not seam-equivalence classes. This structure certifies
  * the numerical read footprint only. It does NOT authorize a CCG write. */
 struct RegionalGraph {

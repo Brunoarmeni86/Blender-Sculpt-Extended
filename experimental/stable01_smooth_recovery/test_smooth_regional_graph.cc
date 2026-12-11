@@ -17,6 +17,12 @@ static std::vector<int> walk(const RegionalGraph &g,int id,int rings)
 }
 int main()
 {
+  check(interior_support(2,2,7,1));
+  check(!interior_support(2,2,7,2));
+  check(interior_support(3,3,7,2));
+  check(!interior_support(4,3,7,2));
+  check(!interior_support(0,3,7,1));
+  check(!interior_support(3,3,7,0));
   // Disconnected component, asymmetric raw rows, repeated neighbor paths.
   std::vector<std::vector<int>> rows={{1,2,1},{0,3,4},{0,4},{1,5},{1,2,5},{3,4,6},{5},{8},{7}};
   auto get=[&](int i,std::vector<int> &v){v=rows[i];return true;};

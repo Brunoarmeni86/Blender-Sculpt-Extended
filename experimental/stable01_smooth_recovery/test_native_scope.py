@@ -18,3 +18,13 @@ assert "if (p!=float3(0))" in body
 cmake=(root/"source/blender/editors/sculpt_paint/CMakeLists.txt").read_text()
 assert 'option(WITH_STABLE01_SMOOTH_WARP "Build isolated Stable01 Smooth Very Strong CUDA adapter" OFF)' in cmake
 print("STABLE01_SMOOTH_NATIVE_SCOPE_OK")
+
+# S04B-D restricted live preview: no capture-after-action and no bypass writer.
+grid=src.split("static bool try_stable01_smooth_grids(",1)[1].split("#endif",1)[0]
+for token in ("BLENDER_STABLE01_SMOOTH_GRIDS", "gpu::interior_support", "state.reference.lookup_ptr", "mask>=0.999f", "gpu::solve_cuda", "clip_layer_delta_translations", "apply_translations(Span<float3>"):
+    assert token in grid, token
+assert "delta::capture(" not in grid and "ccg.positions[" in grid
+assert grid.index("catch (...)") < grid.index("apply_translations(Span<float3>")
+assert grid.count("apply_translations(Span<float3>")==1
+assert "candidate_budget_or_seam" in grid
+print("STABLE01_SMOOTH_GRIDS_INTERIOR_SCOPE_OK")

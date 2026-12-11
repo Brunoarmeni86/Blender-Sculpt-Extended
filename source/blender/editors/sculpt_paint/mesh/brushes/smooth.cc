@@ -593,6 +593,202 @@ static void clip_layer_delta_translations(const Sculpt &sd,
   }
 }
 
+#ifdef WITH_STABLE01_SMOOTH_WARP
+/* S04B-D preview: operate on a compact physical interior support only.
+ * Whole-dab fallback on any active seam/near-seam sample. No partial
+ * numerical result can reach Blender; no persistent layer writer here. */
+static bool try_stable01_smooth_grids(const Depsgraph &depsgraph,
+                                     const Sculpt &sd,
+                                     const Brush &brush,
+                                     Object &object,
+                                     const IndexMask &node_mask,
+                                     const float brush_strength)
+{
+  namespace delta=layer_delta_smooth_v01;
+  namespace recovery=sculpt_physics::smooth_recovery_d13;
+  namespace gpu=stable01_smooth;
+  const char *enabled=std::getenv("BLENDER_STABLE01_SMOOTH_GRIDS");
+  const char *gpu_enabled=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
+  const char *mode=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_MODE");
+  if (!enabled || !STREQ(enabled,"1") || !gpu_enabled || !STREQ(gpu_enabled,"1") ||
+      !mode || !(STREQ(mode,"strong") || STREQ(mode,"dense"))) return false;
+  const auto fallback=[](const char *why) {
+    if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
+      std::printf("[STABLE01_SMOOTH_GRIDS] result=FALLBACK reason=%s\\n",why);
+    return false;
+  };
+  const char *policy_env=std::getenv("BLENDER_SCULPT_D13_SMOOTH_RECOVERY");
+  const auto policy=policy_env?recovery::parse(policy_env):recovery::Policy::Classic;
+  if (policy!=recovery::Policy::Classic && policy!=recovery::Policy::Original)
+    return fallback("policy");
+  const int rings=policy==recovery::Policy::Classic?1:2;
+  SculptSession &ss=*object.runtime->sculpt_session;
+  const auto *mmd=ss.multires_modifier;
+  if (!ss.cache || !ss.subdiv_ccg || !mmd ||
+      mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled ||
+      ss.deform_modifiers_active || ss.shapekey_active ||
+      ss.cache->tile_pass!=0 || ss.cache->radial_symmetry_pass!=0 ||
+      brush.sculpt_brush_type!=SCULPT_BRUSH_TYPE_SMOOTH ||
+      brush.smooth_deform_type!=BRUSH_SMOOTH_DEFORM_LAPLACIAN ||
+      (brush.flag2 & BRUSH_SCULPT_SMOOTH_SHAPE_PRESERVE) ||
+      !std::isfinite(brush_strength) || !std::isfinite(ss.cache->radius) ||
+      ss.cache->radius<=0) return fallback("scope");
+  SubdivCCG &ccg=*ss.subdiv_ccg;
+  const CCGKey key=BKE_subdiv_ccg_key_top_level(ccg);
+  const int64_t total=int64_t(ccg.grids_num)*key.grid_area;
+  if (key.grid_size<=1 || key.grid_area<=0 || total<=0 ||
+      total>2147483647LL || total!=ccg.positions.size() ||
+      !ccg.grid_hidden.is_empty() ||
+      (!ccg.masks.is_empty() && ccg.masks.size()!=total))
+    return fallback("layout_or_hidden");
+  const auto &state=delta::state();
+  const bool isolated=delta::owns(object) && !delta::uses_native_smooth(object) &&
+                      state.ready && !state.mesh_l0 && state.ccg==&ccg;
+  /* Any layer-stack route not already certified by native preparation stays
+   * native. In particular do not replace failed Preserve Other Layers. */
+  if ((!mmd->sculpt_layers.is_empty() || delta::owns(object)) && !isolated)
+    return fallback("layer_scope");
+  const auto &pbvh=*bke::object::pbvh_get(object);
+  const auto nodes=pbvh.nodes<bke::pbvh::GridsNode>();
+  struct Target {int id;float weight;};
+  std::vector<Target> targets;
+  std::vector<int> write_grids;
+  std::vector<float3> writes;
+  size_t support_count=0;
+  try {
+    constexpr size_t point_cap=32768, edge_cap=524288, candidate_cap=262144;
+    size_t candidates=0;
+    bool valid=true;
+    LocalData tls;
+    node_mask.foreach_index([&](const int ni) {
+      if (!valid) return;
+      const auto &node=nodes[ni];
+      const Span<int> grids=node.grids();
+      if (size_t(grids.size())>(candidate_cap-candidates)/size_t(key.grid_area)) {
+        valid=false;return;
+      }
+      candidates+=size_t(grids.size())*key.grid_area;
+      for (int grid:grids) if (grid<0 || grid>=ccg.grids_num) {valid=false;return;}
+      const auto positions=gather_grids_positions(ccg,grids,tls.positions);
+      calc_factors_common_grids(depsgraph,brush,object,positions,node,tls.factors,tls.distances);
+      if (tls.factors.size()!=positions.size() ||
+          positions.size()!=grids.size()*key.grid_area) {valid=false;return;}
+      scale_factors(tls.factors,std::clamp(brush_strength,0.0f,1.0f));
+      int local=0;
+      for (int grid:grids) for (int j=0;j<key.grid_area;++j,++local) {
+        const int id=grid*key.grid_area+j;
+        const float factor=tls.factors[local];
+        const float mask=ccg.masks.is_empty()?0.0f:ccg.masks[id];
+        if (!std::isfinite(factor) || !std::isfinite(mask)) {valid=false;return;}
+        if (factor<=0 || mask>=0.999f) continue;
+        if (targets.size()>=point_cap ||
+            !gpu::interior_support(j%key.grid_size,j/key.grid_size,key.grid_size,rings)) {
+          valid=false;return;
+        }
+        targets.push_back({id,std::min(1.0f,std::clamp(factor,1.0e-4f,1.0f)*1.75f)});
+      }
+    });
+    if (!valid) return fallback("candidate_budget_or_seam");
+    if (targets.empty()) return true;
+    std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b){return a.id<b.id;});
+    std::vector<int> active_ids;
+    active_ids.reserve(targets.size());
+    for (const Target &t:targets) {
+      if (!active_ids.empty() && active_ids.back()==t.id) return fallback("duplicate_active");
+      active_ids.push_back(t.id);
+    }
+    gpu::RegionalGraph graph;
+    if (!gpu::build_regional_graph(active_ids,int(total),rings,point_cap,edge_cap,
+         [&](int id,std::vector<int> &row) {
+           const auto coord=SubdivCCGCoord::from_index(key,id);
+           if (coord.x<=0 || coord.y<=0 ||
+               coord.x>=key.grid_size-1 || coord.y>=key.grid_size-1) return false;
+           SubdivCCGNeighbors n;
+           BKE_subdiv_ccg_neighbor_coords_get(ccg,coord,true,n);
+           if (!n.duplicates().is_empty()) return false;
+           for (const auto other:n.unique()) {
+             if (!BKE_subdiv_ccg_check_coord_valid(ccg,other) ||
+                 other.grid_index!=coord.grid_index ||
+                 other.x<=0 || other.y<=0 ||
+                 other.x>=key.grid_size-1 || other.y>=key.grid_size-1) return false;
+             row.push_back(other.to_index(key));
+           }
+           return true;
+         },graph)) return fallback("support");
+    support_count=graph.global.size();
+    gpu::Workset work;
+    work.active=graph.active;
+    work.positions.reserve(support_count);
+    for (int id:graph.global) {
+      float3 p=ccg.positions[id];
+      if (isolated) {
+        /* Do not capture new values here: stroke preparation already ran
+         * before brush action. Missing protected references fail closed. */
+        const float3 *ref=state.reference.lookup_ptr(id);
+        if (!ref) return fallback("uncaptured_reference");
+        p-=*ref;
+      }
+      if (!delta::finite(p)) return fallback("support_nonfinite");
+      work.positions.push_back({p.x,p.y,p.z});
+    }
+    double edge_sum=0;
+    size_t edge_count=0;
+    for (size_t i=0;i<targets.size();++i) {
+      const auto &t=targets[i];
+      const auto n=ccg.normal_sample_for_read(t.id);
+      if (!delta::finite(n)) return fallback("normal");
+      work.normals.push_back({n.x,n.y,n.z});
+      work.weights.push_back(t.weight);
+      const int local=graph.active[i];
+      const auto p=ccg.positions[t.id];
+      for (int j=graph.offsets[local];j<graph.offsets[local+1];++j) {
+        const auto q=ccg.positions[graph.global[graph.neighbors[j]]];
+        const double x=double(p.x)-q.x,y=double(p.y)-q.y,z=double(p.z)-q.z;
+        edge_sum+=std::sqrt(x*x+y*y+z*z);++edge_count;
+      }
+    }
+    if (!edge_count) return fallback("edge_scale");
+    /* Regional composed-surface scale is explicitly a preview choice, not
+     * historical global reference-edge parity on a Multires mesh. */
+    work.reference_edge=float(edge_sum/double(edge_count));
+    work.radius=double(ss.cache->radius);
+    std::vector<gpu::Point> result;
+    if (!gpu::solve_cuda(work,policy,result,graph.offsets,graph.neighbors) ||
+        result.size()!=targets.size()) return fallback("cuda");
+    Array<float3> current(targets.size()),changes(targets.size());
+    for (size_t i=0;i<targets.size();++i) {
+      current[i]=ccg.positions[targets[i].id];
+      const auto p=work.positions[work.active[i]],q=result[i];
+      changes[i]=float3(q.x,q.y,q.z)-float3(p.x,p.y,p.z);
+      if (!delta::finite(changes[i])) return fallback("translation");
+    }
+    clip_layer_delta_translations(sd,ss,current,changes);
+    for (size_t i=0;i<targets.size();++i) {
+      const float3 v=changes[i];
+      if (!delta::finite(v) || !delta::finite(current[i]+v)) return fallback("clip");
+      if (v==float3(0)) continue;
+      const int grid=targets[i].id/key.grid_area;
+      if (write_grids.empty() || write_grids.back()!=grid) {
+        write_grids.push_back(grid);
+        writes.resize(writes.size()+key.grid_area,float3(0));
+      }
+      writes[writes.size()-key.grid_area+targets[i].id%key.grid_area]=v;
+    }
+  }
+  catch (...) {return fallback("prepare");}
+  /* Use the existing instrumented CCG translation writer, not direct
+   * position stores or layer payload publication. Never retry after writes. */
+  if (!write_grids.empty()) {
+    apply_translations(Span<float3>(writes.data(),writes.size()),
+                       Span<int>(write_grids.data(),write_grids.size()),ccg);
+  }
+  if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
+    std::printf("[STABLE01_SMOOTH_GRIDS] result=APPLIED policy=%s active=%zu support=%zu grids=%zu isolated=%d\\n",
+                recovery::name(policy),targets.size(),support_count,write_grids.size(),int(isolated));
+  return true;
+}
+#endif
+
 static bool do_layer_delta_smooth(const Depsgraph &depsgraph,
                                  const Sculpt &sd,
                                  const Brush &brush,
@@ -827,6 +1023,9 @@ void do_smooth_brush(const Depsgraph &depsgraph,
     case bke::pbvh::Type::Grids: {
 #ifdef WITH_STABLE01_SMOOTH_WARP
       stable01_smooth_grid_shadow(object,pbvh,node_mask);
+      if (try_stable01_smooth_grids(depsgraph,sd,brush,object,node_mask,brush_strength)) {
+        break;
+      }
 #endif
       if (do_layer_delta_smooth(depsgraph, sd, brush, object, node_mask, brush_strength)) {
         break;
