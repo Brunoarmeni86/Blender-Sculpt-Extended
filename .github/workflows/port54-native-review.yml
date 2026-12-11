@@ -1,0 +1,37 @@
+name: PORT54 native source review
+on:
+  push:
+    branches: [audit/port54-00]
+    paths:
+      - '.github/workflows/port54-native-review.yml'
+      - 'doc/sculpt_extended/tests/port54_native_review.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: donor
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: cb2693cfa64ec17e028002694d11d864c3442bce
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Fetch pinned official comparison snapshot
+        run: git -C target fetch --depth=1 --no-tags origin e13b728c6880d3084d9d57c30031ed5df8b39dee
+      - name: Generate review candidates and evaluator caller inventory
+        run: python3 donor/doc/sculpt_extended/tests/port54_native_review.py --donor donor --target target --out native-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: port54-native-review
+          path: native-review/
+          if-no-files-found: error
