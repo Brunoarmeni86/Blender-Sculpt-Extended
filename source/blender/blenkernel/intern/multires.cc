@@ -17667,7 +17667,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     }
     trace_phase("reference_compose");
-    if (!multiresModifier_reshapeFromCCG(mmd->totlvl, scratch, ccg)) {
+    if (!multiresModifier_reshapeFromCCG_disposable(mmd->totlvl, *scratch, *ccg)) {
       return fail();
     }
     trace_phase("native_reshape");

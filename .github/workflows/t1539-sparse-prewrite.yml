@@ -12,6 +12,7 @@ on:
       - experiment/stable01-operational-pbvh
       - experiment/stable01-operational-subdiv
       - experiment/stable01-operational-normals
+      - experiment/stable01-operational-commit
   workflow_dispatch:
 permissions:
   contents: read

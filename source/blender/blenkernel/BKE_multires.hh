@@ -279,6 +279,9 @@ bool multiresModifier_reshapeFromDeformModifier(Depsgraph *depsgraph,
                                                 MultiresModifierData *mmd,
                                                 ModifierData *deform_md);
 bool multiresModifier_reshapeFromCCG(int tot_level, Mesh *coarse_mesh, SubdivCCG *subdiv_ccg);
+/** Only for an exclusively owned disposable evaluation copy. On failure discard
+ * the entire scratch mesh; never retry against its partially written payload. */
+bool multiresModifier_reshapeFromCCG_disposable(int tot_level, Mesh &scratch, SubdivCCG &ccg);
 
 /** Preserve native and Sculpt Layer displacement when Edit Mode separation
  * changes the Multires limit-surface tangent frames at the new boundary. */

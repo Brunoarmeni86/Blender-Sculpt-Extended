@@ -679,6 +679,30 @@ bool multiresModifier_reshapeFromCCG(const int tot_level, Mesh *coarse_mesh, Sub
   return multires_reshape_from_ccg_impl(tot_level, coarse_mesh, subdiv_ccg, false);
 }
 
+bool multiresModifier_reshapeFromCCG_disposable(const int tot_level,
+                                                Mesh &scratch,
+                                                SubdivCCG &ccg)
+{
+  /* This entry is for the global layer commit's private scratch copy only.
+   * Equal-level assign overwrites every displacement; smoothing returns
+   * before reading originals. No live rollback snapshot is needed here. */
+  const char *snapshot_env = BLI_getenv("BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT");
+  const bool skip = !snapshot_env || (snapshot_env[0] == '1' && snapshot_env[1] == '\0');
+  const char *detached = BLI_getenv("BLENDER_SCULPT_COMMIT_DETACHED_V01");
+  const bool explicit_detached = detached && detached[0] == '1' && detached[1] == '\0';
+  if (!skip || explicit_detached || ccg.level != tot_level || ccg.dirty.masks ||
+      ccg.dirty.hidden || CustomData_external_test(&scratch.corner_data, CD_MDISPS)) {
+    return multiresModifier_reshapeFromCCG(tot_level, &scratch, &ccg);
+  }
+  if (multires_publication_recovery_required(scratch) ||
+      !multires_reshape_ccg_input_valid(tot_level, scratch, ccg)) {
+    return false;
+  }
+  /* Preserve all validation and the original reshape arithmetic. A failure
+   * after assignment is authoritative: caller discards the scratch. */
+  return multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true);
+}
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
