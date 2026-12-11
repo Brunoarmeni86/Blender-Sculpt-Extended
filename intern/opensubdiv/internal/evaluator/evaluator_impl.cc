@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <new>
 #include <cstdint>
 
 /* MULTIRES_EVALUATOR_TRACE_V01: startup diagnostics, no per-sample timers. */
@@ -815,7 +816,12 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   std::shared_ptr<PreparedEvaluatorAssetsS02> prepared;
   if (use_prepared && can_retain_far_stencils_s02(
                           vertex_stencils, varying_stencils, all_face_varying_stencils)) {
-    prepared = std::make_shared<PreparedEvaluatorAssetsS02>();
+    try {
+      prepared = std::make_shared<PreparedEvaluatorAssetsS02>();
+    }
+    catch (const std::bad_alloc &) {
+      /* Optional owner allocation must not discard the completed evaluator. */
+    }
   }
   auto evaluator = std::make_unique<OpenSubdiv_Evaluator>();
   evaluator->type = evaluator_type;

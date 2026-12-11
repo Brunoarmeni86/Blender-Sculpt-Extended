@@ -693,6 +693,8 @@ def main():
     p.add_argument("--lifecycle", action="store_true")
     p.add_argument("--subdiv-compare", action="store_true",
                    help="Compare scalar, adaptive scalar, face batch and tiled CCG entry on one immutable fixture")
+    p.add_argument("--subdiv-operational-only", action="store_true",
+                   help="Compare unset CCG topology/asset defaults with explicit off")
     p.add_argument("--subdiv-fixture", choices=("grid", "cube-mask"), default="grid")
     strength_policy = p.add_mutually_exclusive_group()
     strength_policy.add_argument("--strength-reconstruct", action="store_true",
@@ -766,6 +768,8 @@ def main():
     p.add_argument("--rc2-certificate-shadow", action="store_true")
     p.add_argument("--rc2-sparse", action="store_true")
     args = p.parse_args()
+    if args.subdiv_operational_only:
+        args.subdiv_compare = True
     if args.rc2_sparse and not (args.rc2_coupled and args.rc2_certificate_shadow):
         p.error("RC2 sparse requires the coupled acceptance shadow lane")
     if (args.rc2_coupled or args.rc2_certificate_shadow) and not (
@@ -937,8 +941,8 @@ def main():
         p.error("Candidate A/B requires PERF02-A1 native binary or descendant")
     head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
                                    text=True).strip()
-    if (args.regional_native_derivatives_perf06 or args.regional_tiled_perf06) and (
-            args.binary_commit != head):
+    if (args.regional_native_derivatives_perf06 or args.regional_tiled_perf06 or
+            args.subdiv_operational_only) and args.binary_commit != head:
         p.error("Regional candidate requires exact source HEAD binary")
     out = args.root.resolve() / time.strftime("PERF01_LAYER_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
@@ -965,6 +969,7 @@ def main():
                     smooth_multiscale=args.smooth_multiscale,
                     scale_study=args.scale_study, subdiv_compare=args.subdiv_compare,
                     subdiv_fixture=args.subdiv_fixture,
+                    subdiv_operational_only=args.subdiv_operational_only,
                     canonical_replay=args.canonical_replay,
                     canonical_oracle_perf06=args.canonical_oracle_perf06,
                     shared_raw_perf06=args.shared_raw_perf06,
@@ -1099,6 +1104,9 @@ def main():
                          BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02="1" if route in ("AUTO_CACHE", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT") else "0",
                          BLENDER_SUBDIV_NESTED_PROBE_S08="1" if route == "AUTO" and phase == "SUBDIV_CHECK" else "0",
                          BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02="1" if route == "ASSETS_PROBE" else "0")
+            if route == "SCALAR_ASSETS_DEFAULT" and phase in ("SUBDIV_CHECK", "SUBDIV_TIMING"):
+                flags.pop("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02")
+                flags.pop("BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02")
             if phase == "SUBDIV_CHECK":
                 flags["BLENDER_SCULPT_COLD_START_LOG"] = str(d / "cold.log")
         if args.live_compare_perf06 and route == "STAGED" and phase in ("PREPARE", "CHECK", "REOPEN"):
@@ -1239,6 +1247,7 @@ def main():
                             r"\[SUBDIV_S02B_INVALIDATION\] result=PASS crease_payload=(\d+)", log),
                         asset_reuse=log.count("[OPENSUBDIV_S02_ASSETS] result=REUSE"),
                         topology_cache=re.findall(r"event=CCG_TOPOLOGY_CACHE_S02 result=(\S+)", cold),
+                        topology_assets=re.findall(r"event=CCG_TOPOLOGY_ASSETS_S02 result=(\S+)", cold),
                         root_batches=re.findall(r"\[OPENSUBDIV_S05_ROOT\] points=(\d+) root_hits=(\d+) conversion_ms=([\d.]+)", log),
                         grains=re.findall(r"event=CCG_SCALAR_GRAIN_T11 adaptive=(\d+) faces=\d+ grids=\d+ area=\d+ threads=\d+ grain=(\d+)", cold),
                         face_fallback_reasons=re.findall(r"\[MULTIRES_CCG_FULL_BATCH_V01\] mode=LEGACY reason=(\S+)", log))
@@ -1321,6 +1330,8 @@ def main():
     write(out / "identity.json", identity)
     if args.subdiv_compare:
         routes = ("SCALAR", "SCALAR_ADAPTIVE", "FACE_BATCH", "TILED", "TILED_ROOT", "AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT")
+        if args.subdiv_operational_only:
+            routes = ("SCALAR", "SCALAR_ASSETS_DEFAULT")
         if args.subdiv_fixture == "cube-mask":
             # Extraordinary-heavy closed cage may contain no uniform root.
             # Root lookup has its own positive-evidence grid test.
@@ -1331,7 +1342,7 @@ def main():
         # The probe intentionally constructs a second evaluator and is not
         # part of the performance comparison. Restrict its first native
         # exercise to the small L4 fixture.
-        if args.level == 4:
+        if args.level == 4 and not args.subdiv_operational_only:
             invoke("SUBDIV_CHECK", "ASSETS_PROBE", 3)
         checks = [results[r + "_SUBDIV_CHECK"] for r in routes]
         timing = [results[r + "_SUBDIV_TIMING"] for r in routes]
@@ -1355,12 +1366,21 @@ def main():
                     for cycle in row["subdiv_level_cycles"]]
                 e = row["ccg_evidence"]
                 seen = e["routes"]
-                if route in ("SCALAR", "SCALAR_ADAPTIVE"):
+                if route in ("SCALAR", "SCALAR_ADAPTIVE", "SCALAR_ASSETS_DEFAULT"):
                     expected_adaptive = "1" if route == "SCALAR_ADAPTIVE" else "0"
                     subdiv_route_evidence[route] = (bool(seen) and all(v == "SCALAR" for v in seen) and
                         len(e["grains"]) == len(seen) and all(
                             adaptive == expected_adaptive and int(grain) > 0
                             for adaptive, grain in e["grains"]))
+                    if args.subdiv_operational_only:
+                        if route == "SCALAR_ASSETS_DEFAULT":
+                            hits = e["topology_cache"].count("HIT")
+                            reused = e["topology_assets"].count("REUSE")
+                            subdiv_route_evidence[route] &= (hits > 0 and reused == hits and
+                                "STORE" in e["topology_cache"] and
+                                "NOT_REUSED" not in e["topology_assets"])
+                        else:
+                            subdiv_route_evidence[route] &= not e["topology_cache"] and not e["topology_assets"]
                 elif route in ("AUTO", "AUTO_CACHE", "AUTO_NORMALS", "AUTO_COMBINED", "AUTO_ROWS", "AUTO_LIMIT"):
                     choices = e["auto_choices"]
                     face_count = sum(choice == "FACE" for choice, points, budget, threads in choices)
@@ -1446,7 +1466,7 @@ def main():
                 diffs for rows in parity.values() for diffs in rows) and not any(
                 diffs for rows in level_parity.values() for cycle in rows for diffs in cycle.values()))
         asset_probe = dict(result="NOT_REQUESTED")
-        if args.level == 4:
+        if args.level == 4 and not args.subdiv_operational_only:
             row = results["ASSETS_PROBE_SUBDIV_CHECK"]
             ev = row.get("ccg_evidence", {})
             markers = ev.get("asset_probes", [])
@@ -1470,7 +1490,7 @@ def main():
             complete = complete and probe_pass
         # S08 is an independent research gate, not evidence that inputs
         # are unchanged across builds. Preserve raw and stitched differences.
-        nested = results["AUTO_SUBDIV_CHECK"].get("ccg_evidence", {}).get("nested_samples", [])
+        nested = results.get("AUTO_SUBDIV_CHECK", {}).get("ccg_evidence", {}).get("nested_samples", [])
         raw = [v for v in nested if v["phase"] == "RAW"]
         post = [v for v in nested if v["phase"] == "POST"]
         nested_report = dict(
@@ -1480,7 +1500,7 @@ def main():
             post_interior_exact=bool(post) and all(not (v["nonfinite"] or v["interior_pos_diff"] or
                 v["interior_mask_diff"]) for v in post),
             raw=raw, post=post, cross_build_authority=False)
-        incremental = results["AUTO_SUBDIV_CHECK"].get("ccg_evidence", {}).get(
+        incremental = results.get("AUTO_SUBDIV_CHECK", {}).get("ccg_evidence", {}).get(
             "incremental_samples", [])
         def complete_incremental(v):
             side = (1 << (v["level"] - 1)) + 1
@@ -1495,8 +1515,23 @@ def main():
                 complete_incremental(v) for v in incremental) else "FAIL_OR_INCOMPLETE")
                 if incremental else "NOT_EXERCISED",
             rows=incremental, cross_build_authority=False)
+        operational_flags_match = None
+        if args.subdiv_operational_only:
+            operational_flags_match = True
+            keys = ("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02",
+                    "BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02")
+            for route in routes:
+                for phase in ("SUBDIV_CHECK", "SUBDIV_TIMING"):
+                    flags = json.loads((out / (route + "_" + phase) / "flags.json").read_text(encoding="utf-8"))
+                    operational_flags_match &= all(k not in flags if route == "SCALAR_ASSETS_DEFAULT"
+                                                   else flags.get(k) == "0" for k in keys)
+                    operational_flags_match &= flags.get("BLENDER_SUBDIV_LIMIT_CACHE_S08") == "0"
+                    if phase == "SUBDIV_TIMING":
+                        operational_flags_match &= "BLENDER_SCULPT_COLD_START_LOG" not in flags
+            complete &= operational_flags_match
         write(out / "subdiv_comparison.json", dict(
             result="REVIEW_REQUIRED" if complete else "FAIL_OR_INCOMPLETE",
+            operational_flags_match=operational_flags_match,
             parity=parity, level_parity=level_parity, route_evidence=subdiv_route_evidence,
             prepared_assets_probe=asset_probe, nested_probe=nested_report,
             production_authority=False))

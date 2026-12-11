@@ -1549,6 +1549,12 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
       }
     }
     if (!corrected && ccg.subdiv && ccg.subdiv->request_prepared_cpu_assets_s02) {
+      if (runtime_data->retained_cpu_topology && bke::sculpt_cold_v01::path()) {
+        const bool same_assets = bke::subdiv::uses_retained_cpu_assets_perf06(
+            *ccg.subdiv, *runtime_data->retained_cpu_topology);
+        bke::sculpt_cold_v01::event("CCG_TOPOLOGY_ASSETS_S02", "result=%s",
+                                   same_assets ? "REUSE" : "NOT_REUSED");
+      }
       /* Publish only after a successful CCG build. Retention is optional;
        * failure to allocate a cache entry cannot fail the completed build. */
       bke::subdiv::Subdiv *replacement = nullptr;
