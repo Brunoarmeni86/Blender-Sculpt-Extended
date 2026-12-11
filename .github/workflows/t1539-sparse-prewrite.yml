@@ -31,7 +31,7 @@ jobs:
         run: |
           python experimental/stable01_smooth_recovery/verify_history.py
           python experimental/stable01_smooth_recovery/test_native_scope.py
-          python -m py_compile experimental/stable01_smooth_recovery/run_cuda_smoke.py
+          python -m py_compile experimental/stable01_smooth_recovery/run_cuda_smoke.py experimental/stable01_smooth_recovery/make_smooth_assets.py experimental/stable01_smooth_recovery/verify_smooth_assets.py
           cmake -S experimental/stable01_smooth_recovery -B /tmp/smooth-recovery -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/smooth-recovery
           ctest --test-dir /tmp/smooth-recovery --output-on-failure
