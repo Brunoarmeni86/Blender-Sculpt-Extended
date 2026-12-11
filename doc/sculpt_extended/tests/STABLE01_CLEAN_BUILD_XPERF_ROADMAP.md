@@ -72,3 +72,6 @@ Source reviewed: `0c1906227f3795159cbdc42f5e55b0ce5b089b7e`. The modifier delibe
 
 ## Full Blender distribution — user decision 2026-12-11
 [STABLE01_CLEAN_FULL_BLENDER.md](STABLE01_CLEAN_FULL_BLENDER.md) defines the full official Release baseline, CUDA/OptiX/HIP/HIP RT and oneAPI, standard features and native evidence gates. This supplements all existing XPERF and Smooth release requirements; no reduced sculpt-only build, no experimental SDK dependency in standard Cycles.
+
+## CLEAN02 cumulative native gate
+See STABLE01_CLEAN_FULL_BLENDER.md. Prior native archive 120751: normal scheduling L7 entry 1004.755->149.936 ms, fine update 972.672->126.999 ms; archive 125622: compose L7 total 304.518->289.848 ms, load preservation corrects representation drift on L4 fixtures; archive 134939: assignment L7 282.043->230.391 ms, implicit 911 pages preserved on L4. These are isolated same-binary A/B observations, not combined savings or release certification. Retain automatic candidate defaults already in regional branch; no additional promotion. XPERF-11/12 native evidence, protected STAGED/GLOBAL and numeric acceptance remain open. -CleanRelease runs all existing operational and legacy audit suites with full Release configuration checks, including XPERF-12. Smooth native and GPU render qualification remain separate requirements.

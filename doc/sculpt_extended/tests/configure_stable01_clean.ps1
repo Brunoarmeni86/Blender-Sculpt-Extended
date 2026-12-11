@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory=$true)][string]$InstallDirectory,
     [Parameter(Mandatory=$true)][string]$EvidenceDirectory,
     [Parameter(Mandatory=$true)][string]$PythonExe,
+    [string]$WarpRoot,
     [string[]]$SdkArgs=@()
 )
 $ErrorActionPreference='Stop'
@@ -29,7 +30,17 @@ foreach($arg in $SdkArgs) {
     if ($arg -notmatch '^-D[A-Za-z0-9_]+(:PATH|:FILEPATH)?=.+$' -or
         $arg -match '^-D(WITH_|CYCLES_.*ARCH|CMAKE_INSTALL_PREFIX|CMAKE_BUILD_TYPE|CMAKE_HOME_DIRECTORY|CMAKE_GENERATOR)') {throw "Disallowed SDK argument: $arg"}
 }
-& cmake -S $source -B $BuildDirectory -G 'Visual Studio 17 2022' -A x64 -C $profile "-DCMAKE_INSTALL_PREFIX=$InstallDirectory" @SdkArgs 2>&1 | Tee-Object -FilePath (Join-Path $EvidenceDirectory 'configure.log')
+# Full Cycles does not depend on Warp. Explicit candidate Smooth build is optional
+# until its native qualification.
+$SmoothArgs=@()
+if ($WarpRoot) {
+    $WarpRoot=(Resolve-Path -LiteralPath $WarpRoot).Path
+    foreach($part in @('warp/native/warp.h','warp/bin/warp.lib','warp/bin/warp.dll')) {
+        if (!(Test-Path -LiteralPath (Join-Path $WarpRoot $part) -PathType Leaf)) { throw "Missing Warp SDK file: $part" }
+    }
+    $SmoothArgs=@('-DWITH_STABLE01_SMOOTH_WARP=ON',"-DSCULPT_WARP_ROOT=$WarpRoot")
+}
+& cmake -S $source -B $BuildDirectory -G 'Visual Studio 17 2022' -A x64 -C $profile "-DCMAKE_INSTALL_PREFIX=$InstallDirectory" @SdkArgs @SmoothArgs 2>&1 | Tee-Object -FilePath (Join-Path $EvidenceDirectory 'configure.log')
 if ($LASTEXITCODE -ne 0) {throw 'Full release configure failed; inspect dependencies'}
 & $PythonExe (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $EvidenceDirectory 'configure-check.json')
 if ($LASTEXITCODE -ne 0) {throw 'Full release configuration incomplete'}

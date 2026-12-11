@@ -32,6 +32,16 @@ jobs:
           python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test
           python -m py_compile doc/sculpt_extended/tests/stable01_clean_device_probe.py
         # Does not configure Blender or compile GPU kernels.
+      - name: CLEAN launcher syntax
+        shell: pwsh
+        run: |
+          foreach ($script in @('doc/sculpt_extended/tests/configure_stable01_clean.ps1','doc/sculpt_extended/tests/run_stable01_xperf_combined.ps1','experimental/stable01_smooth_recovery/qualify_windows.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $file = (Resolve-Path $script).Path
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List; exit 1 }
+          }
       - name: Pinned Smooth historical blobs and policy
         run: |
           python experimental/stable01_smooth_recovery/verify_history.py

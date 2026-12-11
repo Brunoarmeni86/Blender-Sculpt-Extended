@@ -16,6 +16,7 @@ param(
     [switch]$PageOperationalOnly,
     [switch]$RegionalDomainOnly,
     [switch]$OperationalAll,
+    [switch]$CleanRelease,
     [string]$PythonExe = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -65,14 +66,20 @@ try {
     $Runner = Join-Path $PSScriptRoot 'run_perf06_f20_campaign.py'
     $Python = if ($PythonExe) { (Get-Command $PythonExe -ErrorAction Stop).Source } else { (Get-Command python -ErrorAction Stop).Source }
     $Focused = @(@($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly, $NormalsOperationalOnly, $ScratchOperationalOnly, $CommitOperationalOnly, $AssignOperationalOnly, $TangentSparseOperationalOnly, $PageOperationalOnly, $RegionalDomainOnly, $OperationalAll) | Where-Object { $_.IsPresent })
+    if ($CleanRelease -and $Focused.Count) { throw 'CleanRelease includes all focused suites; do not combine switches' }
     if ($Focused.Count -gt 1) { throw 'Select only one focused suite or -OperationalAll' }
-    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($TangentSparseOperationalOnly) { @('stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($PageOperationalOnly) { @('stable01-page-operational') } elseif ($RegionalDomainOnly) { @('stable01-domain-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational') } elseif ($OperationalAll) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($TangentSparseOperationalOnly) { @('stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($PageOperationalOnly) { @('stable01-page-operational') } elseif ($RegionalDomainOnly) { @('stable01-domain-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational') } elseif ($OperationalAll -or $CleanRelease) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational','stable01-domain-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
     if (!$SubdivOperationalOnly -and !$NormalsOperationalOnly) {
         & $Python -c "import numpy; print(numpy.__version__)"
         if ($LASTEXITCODE -ne 0) { throw "NumPy missing in runner interpreter $Python. Install NumPy there or pass -PythonExe with a NumPy-enabled interpreter." }
     }
     & $Python $Runner --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Campaign self-test failed' }
+    if ($CleanRelease) {
+        $Suites += @('stable01-rc1b-audit','stable01-xperf-audit')
+        & $Python (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $Campaign 'clean-configure-before.json')
+        if ($LASTEXITCODE -ne 0) { throw 'Incomplete full Release configuration' }
+    }
     & (Join-Path $PSScriptRoot 'build_and_run_t12_candidate.ps1') -BuildDirectory $BuildDirectory -InstallDirectory $Install -Root $Campaign -BuildOnly -SkipWintab
 
     $Exe = Join-Path $Install 'blender.exe'
@@ -82,6 +89,19 @@ try {
     & $Exe --version | Out-File (Join-Path $Campaign 'blender_version.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
 
+    if ($CleanRelease) {
+        & $Python (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $Campaign 'clean-configure-after.json')
+        if ($LASTEXITCODE -ne 0) { throw 'Incomplete full Release configuration after install' }
+        & $Exe --background --factory-startup --python-exit-code 1 --python (Join-Path $PSScriptRoot 'stable01_clean_device_probe.py') -- (Join-Path $Campaign 'cycles-devices.json') 2>&1 | Out-File (Join-Path $Campaign 'cycles-device-probe.log')
+        if ($LASTEXITCODE -ne 0) { throw 'Installed Cycles device probe failed' }
+        $Kernels=@(Get-ChildItem -LiteralPath $Install -Recurse -File |
+            Where-Object { $_.Extension -in @('.cubin','.ptx','.zst','.hsaco','.fatbin','.bin') -and $_.FullName -match 'cycles' } |
+            ForEach-Object { [pscustomobject]@{path=$_.FullName.Substring($Install.Length); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash} })
+        ConvertTo-Json -InputObject $Kernels -Depth 3 | Set-Content (Join-Path $Campaign 'cycles-kernel-inventory.json')
+        'CONFIGURE_AND_ENUMERATION_ONLY; RENDER_NOT_RUN; SMOOTH_NATIVE_NOT_RUN; RELEASE_NOT_AUTHORIZED' |
+            Set-Content (Join-Path $Campaign 'clean-gates.txt')
+    }
+    $NonzeroSuites=@()
     foreach ($Suite in $Suites) {
         if ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $BinaryHash) { throw 'Binary changed' }
         $Now = (& git rev-parse HEAD).Trim()
@@ -94,10 +114,12 @@ try {
         $NativeExit = $LASTEXITCODE
         "$($Suite): $NativeExit" | Out-File (Join-Path $Campaign 'campaign_exits.txt') -Append
         Write-Host "EXIT: $NativeExit"
+        if ($NativeExit -ne 0) { $NonzeroSuites += $Suite }
     }
     # Keep bake validation distinct: these suites do not exercise baking.
     "BAKE: NOT_RUN (requires separate pixel-parity fixtures)" |
         Out-File (Join-Path $Campaign 'campaign_exits.txt') -Append
+    if ($CleanRelease -and $NonzeroSuites.Count) { throw ('Native suites require review: '+($NonzeroSuites -join ', ')) }
 }
 catch {
     $Failure = $_
