@@ -396,6 +396,9 @@ void multires_reshape_smooth_object_grids(const MultiresReshapeContext *reshape_
  */
 void multires_reshape_store_original_grids(MultiresReshapeContext *reshape_context);
 
+/* Equal-level, validated, exclusively owned disposable CCG scratch only. */
+void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_context);
+
 void multires_reshape_object_grids_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context);
 

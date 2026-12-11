@@ -17693,10 +17693,16 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     Array<int> extract_ok(mesh->corners_num, 1);
     /* PERF06-C02: do not materialize previously implicit grids when the
      * complete extracted candidate is bit-equivalent to implicit +0.
-     * Preserve negative zero and every nonzero value. Opt-in diagnostic A/B;
-     * never compact an existing allocation or change descriptor metadata. */
+     * Preserve negative zero and every nonzero value. Default only in the
+     * ordinary exact-level candidate; never compact an existing allocation
+     * or change descriptor metadata. Keep historic diagnostic controls. */
     const char *zero_env = BLI_getenv("BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06");
-    const bool keep_implicit_zero = zero_env && std::strcmp(zero_env, "1") == 0;
+    const bool ordinary_sparse = !perf02_requested && !global_probe && !repair_requested &&
+        ccg->level == mmd->totlvl && !ccg->dirty.masks && !ccg->dirty.hidden &&
+        !live_displacement_active && std::isfinite(layer->strength) && layer->strength > 0.0f &&
+        !bke::multires_layers::correction_stage_present(*mmd) &&
+        !CustomData_external_test(&mesh->corner_data, CD_MDISPS);
+    const bool keep_implicit_zero = zero_env ? std::strcmp(zero_env, "1") == 0 : ordinary_sparse;
     Array<uint8_t> keep_null(keep_implicit_zero ? mesh->corners_num : 0, uint8_t(0));
     const auto extract_range = [&](const IndexRange range) {
       for (const int corner : range) {

@@ -15,6 +15,7 @@ on:
       - experiment/stable01-operational-commit
       - experiment/stable01-operational-persistence
       - experiment/stable01-operational-assignment
+      - experiment/stable01-operational-tangent-sparse
   workflow_dispatch:
 permissions:
   contents: read

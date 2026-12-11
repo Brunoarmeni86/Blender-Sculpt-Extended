@@ -572,7 +572,25 @@ try
   t15_trace.mark("assign_ccg_coords");
   multires_reshape_smooth_object_grids_with_details(&reshape_context);
   t15_trace.mark("smooth_with_details");
-  multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
+  const char *tangent_env = BLI_getenv("BLENDER_SCULPT_COMMIT_DIRECT_TANGENT");
+  const bool request_tangent = !tangent_env ||
+                               (tangent_env[0] == '1' && tangent_env[1] == '\0');
+  const bool direct_tangent = disposable_assignment && skip_originals && displacements_ready &&
+                              reshape_context.preserve_paint_mask && request_tangent;
+  if (direct_tangent) {
+    multires_reshape_disposable_tangent(&reshape_context);
+  }
+  else {
+    multires_reshape_object_grids_to_tangent_displacement(&reshape_context);
+  }
+  if (disposable_assignment) {
+    const char *trace = BLI_getenv("BLENDER_LAYER_RESP_TRACE");
+    if (trace && trace[0] == '1' && trace[1] == '\0') {
+      std::printf("[STABLE01_DIRECT_TANGENT] route=%s samples=%lld\n",
+                  direct_tangent ? "DIRECT" : "LEGACY",
+                  static_cast<long long>(subdiv_ccg->positions.size()));
+    }
+  }
   t15_trace.mark("object_to_tangent");
   fine_masks.publish(reshape_context,*subdiv_ccg);
   t15_trace.mark("fine_mask_publication");

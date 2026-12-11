@@ -606,6 +606,36 @@ ReshapeConstGridElement multires_reshape_orig_grid_element_for_grid_coord(
 /** \name Sample limit surface of the base mesh
  * \{ */
 
+static void reshape_evaluate_grid_frame(const MultiresReshapeContext *reshape_context,
+                                        const int ptex_face_index,
+                                        const bool is_quad,
+                                        const int corner,
+                                        const float u,
+                                        const float v,
+                                        float3 &r_P,
+                                        float3x3 &r_tangent_matrix)
+{
+  PTexCoord ptex_coord;
+  ptex_coord.ptex_face_index = ptex_face_index;
+  if (is_quad) {
+    bke::subdiv::rotate_grid_to_quad(corner, u, v, &ptex_coord.u, &ptex_coord.v);
+  }
+  else {
+    bke::subdiv::grid_uv_to_ptex_face_uv(u, v, &ptex_coord.u, &ptex_coord.v);
+  }
+  float3 dPdu;
+  float3 dPdv;
+  bke::subdiv::eval_limit_point_and_derivatives(reshape_context->subdiv,
+                                                 ptex_coord.ptex_face_index,
+                                                 ptex_coord.u,
+                                                 ptex_coord.v,
+                                                 r_P,
+                                                 dPdu,
+                                                 dPdv);
+  const int tangent_corner = is_quad ? corner : 0;
+  BKE_multires_construct_tangent_matrix(r_tangent_matrix, dPdu, dPdv, tangent_corner);
+}
+
 void multires_reshape_evaluate_base_mesh_limit_at_grid(
     const MultiresReshapeContext *reshape_context,
     const GridCoord *grid_coord,
@@ -620,32 +650,9 @@ void multires_reshape_evaluate_base_mesh_limit_at_grid(
   const int corner = grid_index - reshape_context->face_start_grid_index[face_index];
   const bool is_quad = multires_reshape_is_quad_face(reshape_context, face_index);
 
-  PTexCoord ptex_coord;
-  ptex_coord.ptex_face_index =
-      reshape_context->face_ptex_offset[face_index] + (is_quad ? 0 : corner);
-
-  if (is_quad) {
-    bke::subdiv::rotate_grid_to_quad(
-        corner, grid_coord->u, grid_coord->v, &ptex_coord.u, &ptex_coord.v);
-  }
-  else {
-    bke::subdiv::grid_uv_to_ptex_face_uv(
-        grid_coord->u, grid_coord->v, &ptex_coord.u, &ptex_coord.v);
-  }
-
-  float3 dPdu;
-  float3 dPdv;
-  bke::subdiv::eval_limit_point_and_derivatives(reshape_context->subdiv,
-                                                 ptex_coord.ptex_face_index,
-                                                 ptex_coord.u,
-                                                 ptex_coord.v,
-                                                 r_P,
-                                                 dPdu,
-                                                 dPdv);
-
-  const int tangent_corner = is_quad ? corner : 0;
-  BKE_multires_construct_tangent_matrix(
-      r_tangent_matrix, dPdu, dPdv, tangent_corner);
+  const int ptex = reshape_context->face_ptex_offset[face_index] + (is_quad ? 0 : corner);
+  reshape_evaluate_grid_frame(reshape_context, ptex, is_quad, corner,
+                              grid_coord->u, grid_coord->v, r_P, r_tangent_matrix);
 }
 /** \} */
 
@@ -859,6 +866,49 @@ static void object_grid_element_to_tangent_displacement(
   float3 tangent_D = math::transform_direction(inv_tangent_matrix, D);
 
   *grid_element.displacement = tangent_D;
+}
+
+/* Same face scheduling and scalar evaluator as the legacy traversal.
+ * Resolve PTex/grid metadata once per grid and use the exact integer lattice.
+ * Only the disposable equal-level caller may request this route. */
+static void reshape_disposable_tangent_face(void *__restrict userdata,
+                                            const int face,
+                                            const TaskParallelTLS *__restrict /*tls*/)
+{
+  const auto &r = *static_cast<const MultiresReshapeContext *>(userdata);
+  const int side = r.top.grid_size;
+  const float inv = 1.0f / (float(side) - 1.0f);
+  const int corners = r.base_faces[face].size();
+  const bool quad = multires_reshape_is_quad_face(&r, face);
+  const int first = r.face_start_grid_index[face];
+  for (int corner = 0; corner < corners; ++corner) {
+    MDisps &grid = r.mdisps[first + corner];
+    const int ptex = r.face_ptex_offset[face] + (quad ? 0 : corner);
+    for (int y = 0; y < side; ++y) {
+      const float v = float(y) * inv;
+      for (int x = 0; x < side; ++x) {
+        const float u = float(x) * inv;
+        float3 P;
+        float3x3 tangent_matrix;
+        reshape_evaluate_grid_frame(&r, ptex, quad, corner, u, v, P, tangent_matrix);
+        const float3x3 inv_tangent_matrix = math::invert(tangent_matrix);
+        float3 &position = *reinterpret_cast<float3 *>(grid.disps[y * side + x]);
+        const float3 D = position - P;
+        const float3 tangent_D = math::transform_direction(inv_tangent_matrix, D);
+        position = tangent_D;
+      }
+    }
+  }
+}
+
+void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_context)
+{
+  TaskParallelSettings settings;
+  BLI_parallel_range_settings_defaults(&settings);
+  settings.min_iter_per_thread = 1;
+  BLI_task_parallel_range(0, reshape_context->base_mesh->faces_num,
+                          const_cast<MultiresReshapeContext *>(reshape_context),
+                          reshape_disposable_tangent_face, &settings);
 }
 
 void multires_reshape_object_grids_to_tangent_displacement(
