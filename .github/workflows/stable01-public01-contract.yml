@@ -1,0 +1,24 @@
+name: PUBLIC01 smoke contract
+on:
+  push:
+    branches: [experiment/stable01-public-qualification]
+  workflow_dispatch:
+jobs:
+  contract:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          sparse-checkout: doc/sculpt_extended/tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Synthetic image checks (not native rendering)
+        run: python doc/sculpt_extended/tests/stable01_public_render_smoke.py --self-test
+      - name: Parse PowerShell launcher
+        shell: powershell
+        run: |
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'doc/sculpt_extended/tests/run_stable01_public_render.ps1').Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { $errors | Out-String | Write-Host; throw 'PowerShell parse error' }
