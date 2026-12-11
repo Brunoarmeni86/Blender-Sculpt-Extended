@@ -7,7 +7,10 @@ param(
     [ValidateRange(60,86400)][int]$TimeoutSeconds = 1800,
     [switch]$WordOperationalOnly,
     [switch]$PbvhOperationalOnly,
-    [switch]$SubdivOperationalOnly
+    [switch]$SubdivOperationalOnly,
+    [switch]$NormalsOperationalOnly,
+    [switch]$OperationalAll,
+    [string]$PythonExe = ''
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell ignores this setting; PS 7 must preserve diagnostic exit 2.
@@ -54,7 +57,14 @@ try {
     }
 
     $Runner = Join-Path $PSScriptRoot 'run_perf06_f20_campaign.py'
-    $Python = (Get-Command python -ErrorAction Stop).Source
+    $Python = if ($PythonExe) { (Get-Command $PythonExe -ErrorAction Stop).Source } else { (Get-Command python -ErrorAction Stop).Source }
+    $Focused = @(@($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly, $NormalsOperationalOnly, $OperationalAll) | Where-Object { $_.IsPresent })
+    if ($Focused.Count -gt 1) { throw 'Select only one focused suite or -OperationalAll' }
+    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($OperationalAll) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    if (!$SubdivOperationalOnly -and !$NormalsOperationalOnly) {
+        & $Python -c "import numpy; print(numpy.__version__)"
+        if ($LASTEXITCODE -ne 0) { throw "NumPy missing in runner interpreter $Python. Install NumPy there or pass -PythonExe with a NumPy-enabled interpreter." }
+    }
     & $Python $Runner --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Campaign self-test failed' }
     & (Join-Path $PSScriptRoot 'build_and_run_t12_candidate.ps1') -BuildDirectory $BuildDirectory -InstallDirectory $Install -Root $Campaign -BuildOnly -SkipWintab
@@ -66,9 +76,6 @@ try {
     & $Exe --version | Out-File (Join-Path $Campaign 'blender_version.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
 
-    $Focused = @($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly | Where-Object { $_ })
-    if ($Focused.Count -gt 1) { throw 'Select only one focused suite' }
-    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
     foreach ($Suite in $Suites) {
         if ((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $BinaryHash) { throw 'Binary changed' }
         $Now = (& git rev-parse HEAD).Trim()
