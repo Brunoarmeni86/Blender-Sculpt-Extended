@@ -154,6 +154,42 @@ def localization_summary(strokes, boundaries):
                 observation_complete=complete,diagnostic_only=True,production_authority=False)
 
 
+def staged_commit_localization(strokes, boundaries):
+    """First observed EDITED->AFTER difference, not first native arithmetic operation."""
+    expected = ("commit_0", "commit_1", "commit_2")
+    if [row.get("index") for row in strokes] != [0, 1, 2]:
+        return dict(observation_complete=False, first_commit=None,
+                    diagnostic_only=True, production_authority=False)
+    complete = True
+    events = []
+    for row, name in zip(strokes, expected):
+        v = boundaries.get(name, {})
+        detail = v.get("sample_detail", {})
+        count = v.get("changed_samples")
+        valid = (type(count) is int and count >= 0 and
+                 count == row.get("commit_samples") and
+                 v.get("protected_changed") == row.get("commit_protected") and
+                 v.get("samples") == row.get("samples") and
+                 v.get("exact_protection") is True and
+                 v.get("nonfinite_samples") == 0 and
+                 type(v.get("changed_interior")) is int and
+                 type(v.get("changed_boundary")) is int and
+                 v["changed_interior"] >= 0 and v["changed_boundary"] >= 0 and
+                 v["changed_interior"] + v["changed_boundary"] == count and
+                 isinstance(detail.get("records"), list) and
+                 type(detail.get("omitted")) is int and detail["omitted"] >= 0 and
+                 len(detail["records"]) + detail["omitted"] == count)
+        complete = complete and valid
+        events.append(dict(index=row["index"], valid=valid, changed=count,
+                           interior=v.get("changed_interior"),
+                           boundary=v.get("changed_boundary"),
+                           protected=v.get("protected_changed"),
+                           omitted=detail.get("omitted")))
+    first = next((e["index"] for e in events if e["changed"]), None) if complete else None
+    return dict(observation_complete=complete, first_commit=first,
+                events=events, diagnostic_only=True, production_authority=False)
+
+
 def analyze_route(root, route, snapshots, grid_compare):
     from audit03_surface_compare import compare, file_sha256
     root = Path(root)
@@ -204,16 +240,21 @@ def analyze_route(root, route, snapshots, grid_compare):
         status = "REPEATABLE_CANONICAL"
     strokes = stroke_footprint(check, cs, grid_compare)
     boundaries = dict(saved_to_reopen=saved_reopen,fine_to_reopen=fine,repeat=rep)
-    # Locate first-stage protected commits with the independent raw comparator.
-    # Do not treat bounded detail lists as exhaustive if omitted>0.
+    # FIX02: localize all commits, not only those changing protected sites.
+    # Keep raw bit details bounded, aggregate counts exhaustive.
     for row in strokes:
-        if row["commit_protected"]:
-            i=row["index"]
-            boundaries["commit_"+str(i)] = compare(
-                check / ("EDITED_"+str(i)+".mrgeo"),
-                check / ("AFTER_"+str(i)+".mrgeo"),detail_limit=128)
+        i=row["index"]
+        boundaries["commit_"+str(i)] = compare(
+            check / ("EDITED_"+str(i)+".mrgeo"),
+            check / ("AFTER_"+str(i)+".mrgeo"),detail_limit=128)
+    boundaries["redo_to_fine"] = compare(
+        check / "LIFECYCLE_REDO.mrgeo", check / "LIFECYCLE_FINE.mrgeo", detail_limit=128)
+    boundaries["redo_to_saved"] = compare(
+        check / "LIFECYCLE_REDO.mrgeo", check / "AFTER_SAVE.mrgeo", detail_limit=128)
     localization=localization_summary(strokes,boundaries)
+    commit_localization=staged_commit_localization(strokes,boundaries)
     return dict(result=status,
+                commit_localization=commit_localization,
                 localization=localization, boundary_details=boundaries,
                 published_sha256=file_sha256(check / "published.blend"),
                 canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
