@@ -5,6 +5,7 @@ No production authorization, performance ranking or proof of actual GPU use
 from preferences alone. Preserve --debug-cycles process logs for review.
 """
 import argparse
+import array
 import hashlib
 import json
 import math
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 
 BACKENDS = ("CPU", "CUDA", "OPTIX", "HIP", "HIPRT", "ONEAPI", "METAL")
+PROFILES = ("basic", "curve_transparency", "volume", "denoise")
 
 def sha256(path):
     h = hashlib.sha256()
@@ -45,7 +47,7 @@ def selftest():
         raise AssertionError("invalid image accepted")
     print("PUBLIC01_PIXEL_CONTRACT_OK")
 
-def scene_setup(bpy):
+def scene_setup(bpy, profile):
     from mathutils import Vector
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
@@ -92,6 +94,49 @@ def scene_setup(bpy):
     light.data.shape = "DISK"
     light.data.size = 3
     aim(light,(0,0,0))
+    if profile == "curve_transparency":
+        # Actual legacy curve geometry with bevel, not native hair primitives.
+        mat = bpy.data.materials.new("PUBLIC02 Transparent curve")
+        mat.use_nodes = True
+        nodes = mat.node_tree.nodes
+        links = mat.node_tree.links
+        transparent = nodes.new("ShaderNodeBsdfTransparent")
+        mix = nodes.new("ShaderNodeMixShader")
+        mix.inputs[0].default_value = .55
+        links.new(nodes.get("Principled BSDF").outputs["BSDF"], mix.inputs[1])
+        links.new(transparent.outputs["BSDF"], mix.inputs[2])
+        links.new(mix.outputs[0], nodes.get("Material Output").inputs["Surface"])
+        curve = bpy.data.curves.new("PUBLIC02 Beveled paths", "CURVE")
+        curve.dimensions = "3D"
+        curve.bevel_depth = .065
+        curve.bevel_resolution = 3
+        for j in range(9):
+            spline = curve.splines.new("POLY")
+            spline.points.add(23)
+            for i, point in enumerate(spline.points):
+                t = i / 23
+                point.co = (-1.6 + j*.4 + .12*math.sin(9*t+j), -.9+.2*math.cos(7*t+j), .12+2.3*t, 1)
+        obj = bpy.data.objects.new("PUBLIC02 Paths", curve)
+        scene.collection.objects.link(obj)
+        curve.materials.append(mat)
+    elif profile == "volume":
+        bpy.ops.mesh.primitive_cube_add(size=1.6, location=(0,-.55,1.05))
+        obj = bpy.context.object
+        mat = bpy.data.materials.new("PUBLIC02 Volume")
+        mat.use_nodes = True
+        nodes = mat.node_tree.nodes
+        nodes.clear()
+        volume = nodes.new("ShaderNodeVolumeScatter")
+        volume.inputs["Density"].default_value = .35
+        volume.inputs["Color"].default_value = (.65,.8,1,1)
+        output = nodes.new("ShaderNodeOutputMaterial")
+        mat.node_tree.links.new(volume.outputs[0], output.inputs["Volume"])
+        obj.data.materials.append(mat)
+    elif profile == "denoise":
+        scene.cycles.use_denoising = True
+        scene.cycles.denoiser = "OPENIMAGEDENOISE"
+        # CPU OIDN explicitly: GPU rendering tested separately from GPU denoising.
+        scene.cycles.denoising_use_gpu = False
     return scene
 
 def run(a):
@@ -110,7 +155,9 @@ def run(a):
             raise ValueError("binary source mismatch")
         if result["binary_sha256"].lower() != a.expect_binary_sha256.lower():
             raise ValueError("binary hash mismatch")
-        scene = scene_setup(bpy)
+        scene = scene_setup(bpy, a.profile)
+        result["settings"] = {"profile": a.profile, "samples": scene.cycles.samples, "seed": scene.cycles.seed, "denoise": scene.cycles.use_denoising, "adaptive": scene.cycles.use_adaptive_sampling, "width": 96, "height": 96}
+        result["harness_sha256"] = sha256(__file__)
         prefs = bpy.context.preferences.addons["cycles"].preferences
         if a.backend == "CPU":
             scene.cycles.device = "CPU"
@@ -154,7 +201,14 @@ def run(a):
         if "FINISHED" not in status or not image_path.is_file():
             raise ValueError("render did not finish")
         image = bpy.data.images.load(str(image_path.resolve()),check_existing=False)
-        result["image"] = validate_pixels(list(image.pixels),*image.size)
+        pixels = array.array("f", image.pixels)
+        result["image"] = validate_pixels(pixels,*image.size)
+        if sys.byteorder != "little":
+            pixels.byteswap()
+        raw = a.out / "pixels.f32le"
+        raw.write_bytes(pixels.tobytes())
+        result["pixels_sha256"] = sha256(raw)
+        result["pixel_layout"] = "RGBA_F32LE_96x96"
         result["image_sha256"] = sha256(image_path)
         result["result"] = "RENDER_SMOKE_PASS"
     except Exception as exc:
@@ -170,6 +224,7 @@ def main():
     p.add_argument("--self-test", action="store_true")
     p.add_argument("--backend", choices=BACKENDS)
     p.add_argument("--device-id")
+    p.add_argument("--profile", choices=PROFILES, default="basic")
     p.add_argument("--out",type=Path)
     p.add_argument("--expect-commit")
     p.add_argument("--expect-binary-sha256")

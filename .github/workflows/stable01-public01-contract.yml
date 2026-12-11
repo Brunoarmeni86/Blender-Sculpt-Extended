@@ -16,6 +16,8 @@ jobs:
           python-version: '3.12'
       - name: Synthetic image checks (not native rendering)
         run: python doc/sculpt_extended/tests/stable01_public_render_smoke.py --self-test
+      - name: Paired image contract (synthetic)
+        run: python doc/sculpt_extended/tests/stable01_public_render_compare.py --self-test
       - name: Parse PowerShell launcher
         shell: powershell
         run: |
