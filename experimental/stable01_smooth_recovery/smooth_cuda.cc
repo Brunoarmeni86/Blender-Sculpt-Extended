@@ -43,6 +43,13 @@ struct Runtime {
   /* As in D13, the module/context are process resources. All dab allocations
    * are bounded by the reusable cache below. A failed initialization is not retried per dab. */
 };
+/* Warp 1.19's C ABI declares H2D source as void *, although the
+ * transfer reads host bytes. Keep caller inputs const and adapt only
+ * at this ABI boundary; no host writes or ownership transfer. */
+bool upload_host_bytes(void *context, void *destination, const void *source, size_t bytes)
+{
+  return wp_memcpy_h2d(context, destination, const_cast<void *>(source), bytes);
+}
 struct Buffer {
   void *context, *ptr = nullptr;
   size_t capacity = 0;
@@ -69,7 +76,7 @@ struct Buffer {
   template<class T> bool upload(const std::vector<T> &values)
   {
     return ptr && values.size() <= capacity / sizeof(T) &&
-           wp_memcpy_h2d(context, ptr, values.data(), sizeof(T) * values.size());
+           upload_host_bytes(context, ptr, values.data(), sizeof(T) * values.size());
   }
 };
 /* Single serialized scratch cache, never an authority for Blender positions.
@@ -212,7 +219,7 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
   bool positions_uploaded=true;
   for (const auto &range:upload.ranges) {
     auto *dst=static_cast<unsigned char *>(pos.ptr)+range.begin*sizeof(Point);
-    if (!wp_memcpy_h2d(ctx,dst,w.positions.data()+range.begin,
+    if (!upload_host_bytes(ctx,dst,w.positions.data()+range.begin,
                        (range.end-range.begin)*sizeof(Point))) {
       positions_uploaded=false; break;
     }

@@ -69,3 +69,6 @@ qualify_windows.ps1 builds and runs the standalone actual Warp C++ bridge plus h
 ## G01 — accelerator portability
 
 See ACCELERATOR_ARCHITECTURE.md. Added portable C++ gather/scatter law for modes 0 and 4, CPU fixture and optional CUDA/HIP compile probes. Not yet linked into Blender or used for actual device dispatch; Warp remains untouched. OptiX is a separate spatial-query track, not a Smooth compute backend.
+
+## CLEAN04-FIX02 — Windows native bridge compile
+MSVC build evidence at f62be85abff9: C2664 in smooth_cuda.cc line 215, Warp 1.19 wp_memcpy_h2d declares source as void* rather than const void*. Adapt at a single upload_host_bytes boundary; both full vector and ranged position uploads use it. Keep Workset const, unchanged transfer ranges, memory ownership, kernel and synchronization. Rebuild the existing standalone tree against the new pinned source, then run CTest; no runtime validation yet.
