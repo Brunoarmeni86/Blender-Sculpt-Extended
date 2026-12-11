@@ -35,6 +35,12 @@
 #  include "physics_brush_v15.hh"
 #endif
 #include "editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh"
+#ifdef WITH_STABLE01_SMOOTH_WARP
+#  include "smooth_cuda.hh"
+#  include <algorithm>
+#  include <cmath>
+#  include <vector>
+#endif
 
 namespace blender::ed::sculpt_paint::brushes {
 
@@ -170,6 +176,160 @@ static bool try_smooth_physics_v15(const Depsgraph &depsgraph,
     // The native PBVH writer runs synchronously in try_apply; the next
     // iteration therefore reads the updated mesh, like the stock brush.
   }
+  return true;
+}
+#endif
+
+#ifdef WITH_STABLE01_SMOOTH_WARP
+/* S02: deliberately conservative ordinary Mesh adapter. Every dab reads the
+ * actual native positions, including prior clip/lock writes. No shared GPU
+ * numerical state is trusted between dabs. Prepare every translation before
+ * the first write; unsupported scopes leave the standard Smooth untouched. */
+static bool try_stable01_smooth_cuda(const Depsgraph &depsgraph,
+                                    const Sculpt &sd,
+                                    const Brush &brush,
+                                    Object &object,
+                                    const IndexMask &node_mask,
+                                    const float brush_strength)
+{
+  const char *enabled = std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
+  const char *mode = std::getenv("BLENDER_SCULPT_GPU_SMOOTH_MODE");
+  if (!enabled || !STREQ(enabled, "1") || !mode ||
+      !(STREQ(mode, "strong") || STREQ(mode, "dense"))) return false;
+  namespace recovery = sculpt_physics::smooth_recovery_d13;
+  const char *policy_env = std::getenv("BLENDER_SCULPT_D13_SMOOTH_RECOVERY");
+  const auto policy = policy_env ? recovery::parse(policy_env) : recovery::Policy::Classic;
+  const auto fallback = [](const char *reason) {
+    if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
+      std::printf("[STABLE01_SMOOTH_NATIVE] result=FALLBACK reason=%s\n",reason);
+    return false;
+  };
+  if (policy != recovery::Policy::Classic && policy != recovery::Policy::Original)
+    return fallback("policy");
+  SculptSession &ss = *object.runtime->sculpt_session;
+  bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
+  const auto &layer = layer_delta_smooth_v01::state();
+  if (!ss.cache || pbvh.type() != bke::pbvh::Type::Mesh ||
+      ss.deform_modifiers_active || ss.shapekey_active ||
+      (layer.object == &object && layer.mesh_l0) ||
+      bke::multires_layers::base_modifier(object) != nullptr ||
+      ss.cache->tile_pass != 0 || ss.cache->radial_symmetry_pass != 0 ||
+      (brush.flag2 & BRUSH_SCULPT_SMOOTH_SHAPE_PRESERVE))
+    return fallback("scope");
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  const PositionDeformData pos(depsgraph,object);
+  const MeshAttributeData attr(mesh);
+  const Span<float3> normals = bke::pbvh::vert_normals_eval(depsgraph,object);
+  if (mesh.verts_num <= 0 || pos.eval.size() != mesh.verts_num ||
+      normals.size() != mesh.verts_num || !std::isfinite(brush_strength) ||
+      !std::isfinite(ss.cache->radius) || ss.cache->radius <= 0)
+    return fallback("layout");
+  /* Hidden topology requires a separate neighbor-graph contract. Reject
+   * rather than let hidden edges participate as visible neighbors. */
+  for (const bool hidden : attr.hide_poly) if (hidden) return fallback("hidden_faces");
+  for (const bool hidden : attr.hide_vert) if (hidden) return fallback("hidden_vertices");
+  const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+  struct Target { int vertex; float factor; };
+  std::vector<Target> targets;
+  stable01_smooth::Workset work;
+  std::vector<stable01_smooth::Point> result;
+  Array<int> offsets_storage;
+  Array<float3> translations;
+  try {
+    /* Bound host work before allocating the full CSR. This first adapter is
+     * intentionally not the resident-buffer performance implementation. */
+    constexpr int64_t host_budget = int64_t(512) * 1024 * 1024;
+    if (int64_t(mesh.verts_num) * 96 + int64_t(mesh.edges_num) * 8 > host_budget)
+      return fallback("budget");
+    LocalData tls;
+    node_mask.foreach_index([&](const int ni) {
+      const auto &node = nodes[ni];
+      const Span<int> verts = node.verts();
+      tls.factors.resize(verts.size());
+      tls.distances.resize(verts.size());
+      calc_factors_common_mesh_indexed(depsgraph,brush,object,attr,pos.eval,normals,node,
+                                      tls.factors,tls.distances);
+      scale_factors(tls.factors,std::clamp(brush_strength,0.0f,1.0f));
+      for (const int j : verts.index_range()) {
+        const int v = verts[j];
+        const float factor = tls.factors[j];
+        if (std::isfinite(factor) && factor > 0.0f &&
+            (attr.mask.is_empty() || attr.mask[v] < 0.999f))
+          targets.push_back({v,std::min(1.0f,std::clamp(factor,1.0e-4f,1.0f)*1.75f)});
+      }
+    });
+    if (targets.empty()) return true;
+    std::sort(targets.begin(),targets.end(),[](const Target &a,const Target &b) {return a.vertex<b.vertex;});
+    for (size_t j=0;j<targets.size();++j) {
+      const auto &t=targets[j];
+      if (t.vertex<0 || t.vertex>=mesh.verts_num || (j && targets[j-1].vertex==t.vertex))
+        return fallback("active_identity");
+      const float3 n=normals[t.vertex];
+      work.active.push_back(t.vertex); work.weights.push_back(t.factor);
+      work.normals.push_back({n.x,n.y,n.z});
+    }
+    work.positions.reserve(mesh.verts_num);
+    for (const float3 &p : pos.eval) work.positions.push_back({p.x,p.y,p.z});
+    work.offsets.resize(size_t(mesh.verts_num)+1,0);
+    double edge_sum=0; int64_t edge_count=0;
+    for (const int2 edge : mesh.edges()) {
+      if (edge[0]<0 || edge[1]<0 || edge[0]>=mesh.verts_num || edge[1]>=mesh.verts_num)
+        return fallback("edge_identity");
+      if (edge[0]==edge[1]) continue;
+      ++work.offsets[edge[0]+1]; ++work.offsets[edge[1]+1];
+      const float3 a=pos.eval[edge[0]], b=pos.eval[edge[1]];
+      const double x=double(a.x)-b.x,y=double(a.y)-b.y,z=double(a.z)-b.z;
+      edge_sum+=std::sqrt(x*x+y*y+z*z); ++edge_count;
+    }
+    if (!edge_count || edge_count>2147483647LL/2) return fallback("edges");
+    for (int i=1;i<=mesh.verts_num;++i) work.offsets[i]+=work.offsets[i-1];
+    work.neighbors.resize(work.offsets.back());
+    std::vector<int> cursor=work.offsets;
+    for (const int2 edge : mesh.edges()) {
+      if (edge[0]==edge[1]) continue;
+      work.neighbors[cursor[edge[0]]++]=edge[1];
+      work.neighbors[cursor[edge[1]]++]=edge[0];
+    }
+    work.reference_edge=float(edge_sum/double(edge_count));
+    work.radius=double(ss.cache->radius);
+    if (!stable01_smooth::solve_cuda(work,policy,result) || result.size()!=targets.size())
+      return fallback("cuda");
+    /* Stage native translations in PBVH order. Non-active vertices retain
+     * zero motion even under native clip/lock. */
+    const OffsetIndices<int> offsets=create_node_vert_offsets(nodes,node_mask,offsets_storage);
+    translations.reinitialize(offsets.total_size());
+    bool valid=true;
+    node_mask.foreach_index([&](const int ni,const int slot) {
+      const Span<int> verts=nodes[ni].verts();
+      const MutableSpan<float3> out=translations.as_mutable_span().slice(offsets[slot]);
+      for (const int j:verts.index_range()) {
+        const int v=verts[j];
+        auto it=std::lower_bound(work.active.begin(),work.active.end(),v);
+        if (it==work.active.end() || *it!=v) {out[j]=float3(0);continue;}
+        const auto &p=result[size_t(it-work.active.begin())];
+        out[j]=float3(p.x,p.y,p.z)-pos.eval[v];
+      }
+      clip_and_lock_translations(sd,ss,pos.eval,verts,out);
+      for (const int j:verts.index_range()) {
+        if (!std::binary_search(work.active.begin(),work.active.end(),verts[j]))
+          out[j]=float3(0);
+        const float3 p=out[j];
+        valid &= std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+      }
+    });
+    if (!valid) return fallback("translation");
+  }
+  catch (...) { return fallback("prepare"); }
+  /* All potentially failing preparation precedes this native writer. Do not
+   * catch a partial store and retry the stock brush. Undo is owned by the
+   * existing Sculpt dispatcher, as for the normal Mesh brush. */
+  const OffsetIndices<int> offsets(offsets_storage);
+  node_mask.foreach_index([&](const int ni,const int slot) {
+    pos.deform(translations.as_span().slice(offsets[slot]),nodes[ni].verts());
+  });
+  if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG"))
+    std::printf("[STABLE01_SMOOTH_NATIVE] result=APPLIED policy=%s active=%zu\n",
+                recovery::name(policy),targets.size());
   return true;
 }
 #endif
@@ -570,6 +730,14 @@ void do_smooth_brush(const Depsgraph &depsgraph,
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
 
   boundary::ensure_boundary_info(object);
+
+#ifdef WITH_STABLE01_SMOOTH_WARP
+  if (try_stable01_smooth_cuda(depsgraph,sd,brush,object,node_mask,brush_strength)) {
+    pbvh.tag_positions_changed(node_mask);
+    pbvh.update_bounds(depsgraph,object);
+    return;
+  }
+#endif
 
 #ifdef WITH_SCULPT_XPBD_OTHER_BRUSHES_V15
   if (try_smooth_physics_v15(

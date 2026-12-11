@@ -277,7 +277,28 @@ if(WITH_SCULPT_XPBD_OTHER_BRUSHES_V15)
   )
 endif()
 
+# Narrow, optional A3-only integration. Do not link the historical physics core.
+option(WITH_STABLE01_SMOOTH_WARP "Build isolated Stable01 Smooth Very Strong CUDA adapter" OFF)
+set(SCULPT_WARP_ROOT "" CACHE PATH "Pinned Warp 1.19.0 source and binaries")
+if(WITH_STABLE01_SMOOTH_WARP)
+  if(NOT WIN32 OR NOT EXISTS "${SCULPT_WARP_ROOT}/warp/native/warp.h" OR
+      NOT EXISTS "${SCULPT_WARP_ROOT}/warp/bin/warp.lib" OR
+      NOT EXISTS "${SCULPT_WARP_ROOT}/warp/bin/warp.dll")
+    message(FATAL_ERROR "Stable01 Smooth requires the pinned Windows Warp 1.19.0 SDK")
+  endif()
+  list(APPEND SRC
+    "${CMAKE_SOURCE_DIR}/experimental/stable01_smooth_recovery/smooth_cuda.cc"
+    "${CMAKE_SOURCE_DIR}/experimental/stable01_smooth_recovery/smooth_cuda.hh")
+  list(APPEND INC "${CMAKE_SOURCE_DIR}/experimental/stable01_smooth_recovery")
+  list(APPEND INC_SYS "${SCULPT_WARP_ROOT}/warp/native")
+  list(APPEND LIB "${SCULPT_WARP_ROOT}/warp/bin/warp.lib")
+  install(FILES "${SCULPT_WARP_ROOT}/warp/bin/warp.dll" DESTINATION ".")
+endif()
+
 blender_add_lib(bf_editor_sculpt_paint "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
+if(WITH_STABLE01_SMOOTH_WARP)
+  target_compile_definitions(bf_editor_sculpt_paint PRIVATE WITH_STABLE01_SMOOTH_WARP)
+endif()
 if(WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL)
   target_compile_definitions(bf_editor_sculpt_paint PRIVATE WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL)
 endif()
