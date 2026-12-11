@@ -33,3 +33,5 @@ assert sc.index("layer_delta_smooth_v01::prepare_region(ob, node_mask)") < sc.in
 layer=(root/"source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh").read_text()
 assert "gpu_halo_disabled" in layer and "capture(raw)" in layer
 print("STABLE01_SMOOTH_GRIDS_INTERIOR_SCOPE_OK")
+
+assert "enabled[1]!=0" in layer and "gpu[1]!=0" in layer

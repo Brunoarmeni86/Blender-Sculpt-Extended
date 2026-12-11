@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <map>
 #include <vector>
+#include <utility>
 
 namespace stable01_smooth {
 /* Call-local equivalence classes. Accept only reciprocal, identical groups.

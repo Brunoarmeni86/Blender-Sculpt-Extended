@@ -634,8 +634,8 @@ inline bool prepare_gpu_halo_before_action(Object &object,const IndexMask &node_
   const char *enabled=std::getenv("BLENDER_STABLE01_SMOOTH_GRIDS");
   const char *gpu=std::getenv("BLENDER_SCULPT_GPU_SMOOTH_A1");
   State &s=state();
-  if (!enabled || enabled[0]!='1' || enabled[1]!='\\0' ||
-      !gpu || gpu[0]!='1' || gpu[1]!='\\0' ||
+  if (!enabled || enabled[0]!='1' || enabled[1]!=0 ||
+      !gpu || gpu[0]!='1' || gpu[1]!=0 ||
       s.object!=&object || s.mesh_l0 || s.gpu_halo_disabled) return true;
   if (!s.ready || !s.ccg || object.runtime->sculpt_session->subdiv_ccg!=s.ccg)
     return fail("gpu_halo_surface");
