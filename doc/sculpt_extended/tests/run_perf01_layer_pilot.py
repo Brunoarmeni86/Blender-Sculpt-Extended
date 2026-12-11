@@ -583,10 +583,13 @@ STABLE_PROFILES = {
     "word_default": {},
     "pbvh_off": {"BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300": "0"},
     "pbvh_default": {},
-    "scratch_off": {"BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT": "0"},
-    "scratch_default": {},
+    "scratch_off": {"BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT": "0",
+                    "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"},
+    "scratch_default": {"BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"},
     "compose_off": {"BLENDER_SCULPT_COMMIT_SKIP_COMPOSE": "0"},
     "compose_default": {},
+    "assign_off": {"BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"},
+    "assign_default": {},
     "optimized": {"BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": "1"},
 }
 
@@ -622,7 +625,7 @@ def stable_fixture_origin(origin, identity, fixture):
                  original.get("stable_profile") is None and
                  original.get("protected_fixture_perf06") is identity.get("protected_fixture_perf06") and
                  original.get("reconstruction") is identity.get("reconstruction")) if recovery else (
-                 original.get("stable_profile") == ({"word_default": "word_off", "pbvh_default": "pbvh_off", "scratch_default": "scratch_off", "compose_default": "compose_off"}.get(identity.get("stable_profile"), "legacy")) and
+                 original.get("stable_profile") == ({"word_default": "word_off", "pbvh_default": "pbvh_off", "scratch_default": "scratch_off", "compose_default": "compose_off", "assign_default": "assign_off"}.get(identity.get("stable_profile"), "legacy")) and
                  original.get("stable_fixture_policy") == "neutral-shared-v1")
     if (not policy_ok or
             original.get("fixture_origin") != "PREPARED_NEUTRAL" or
@@ -800,7 +803,7 @@ def main():
         p.error("RC1 shared fixture requires canonical reconstruction A/B")
     if args.stable_protected_repair and not (args.protected_fixture_perf06 and args.keep_implicit_zero):
         p.error("S03 repair requires protected canonical C02 A/B")
-    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default", "pbvh_default", "scratch_default", "compose_default"):
+    if args.stable_fixture_origin and not args.rc1_shared_fixture and args.stable_profile not in ("default", "optimized", "word_default", "pbvh_default", "scratch_default", "compose_default", "assign_default"):
         p.error("Shared fixture reuse requires DEFAULT, OPTIMIZED, WORD_DEFAULT or PBVH_DEFAULT stable profile")
     if args.stable_profile and (
             args.candidate_ab or args.base_sparse or args.subdiv_compare or
