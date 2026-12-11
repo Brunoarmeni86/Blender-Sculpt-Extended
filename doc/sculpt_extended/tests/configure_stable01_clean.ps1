@@ -11,6 +11,7 @@ param(
     [string[]]$SdkArgs=@()
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 't12_native_process.ps1')
 $source=(Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $head=(& git -C $source rev-parse HEAD)
 if ($LASTEXITCODE -ne 0 -or !$head -or $head.Trim() -ne $ExpectedCommit -or $ExpectedCommit -notmatch '^[0-9a-f]{40}$') { throw 'Require pinned source SHA' }
@@ -48,8 +49,14 @@ if ($WarpRoot) {
     }
     $SmoothArgs=@('-DWITH_STABLE01_SMOOTH_WARP=ON',"-DSCULPT_WARP_ROOT=$WarpRoot","-DSCULPT_WARP_SMOOTH_PTX=$SmoothPtx","-DSCULPT_WARP_SMOOTH_PTX_SHA256=$SmoothPtxSha256")
 }
-& cmake -S $source -B $BuildDirectory -G 'Visual Studio 17 2022' -A x64 -C $profile "-DCMAKE_INSTALL_PREFIX=$InstallDirectory" @SdkArgs @SmoothArgs 2>&1 | Tee-Object -FilePath (Join-Path $EvidenceDirectory 'configure.log')
-if ($LASTEXITCODE -ne 0) {throw 'Full release configure failed; inspect dependencies'}
+$cmake=(Get-Command cmake.exe -ErrorAction Stop).Source
+$arguments=@('-S',$source,'-B',$BuildDirectory,'-G','Visual Studio 17 2022','-A','x64','-C',$profile,"-DCMAKE_INSTALL_PREFIX=$InstallDirectory") + $SdkArgs + $SmoothArgs
+# Quote each Windows argv element, including embedded quotes and final backslashes.
+$argumentLine=($arguments | ForEach-Object {
+    '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}) -join ' '
+$configureExit=Invoke-T12NativeProcess -FilePath $cmake -ArgumentLine $argumentLine -LogBase (Join-Path $EvidenceDirectory 'configure') -Live
+if ($configureExit -ne 0) {throw "Full release configure failed (exit $configureExit); inspect configure.log and configure.stderr.log"}
 & $PythonExe (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $EvidenceDirectory 'configure-check.json')
 if ($LASTEXITCODE -ne 0) {throw 'Full release configuration incomplete'}
 'CONFIGURE_PASS; BUILD_AND_RENDER_NOT_RUN' | Set-Content (Join-Path $EvidenceDirectory 'status.txt')

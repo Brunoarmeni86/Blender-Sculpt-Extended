@@ -23,6 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell ignores this setting; PS 7 must preserve diagnostic exit 2.
 $PSNativeCommandUseErrorActionPreference = $false
+. (Join-Path $PSScriptRoot 't12_native_process.ps1')
 $Source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
@@ -94,8 +95,9 @@ try {
     if ($CleanRelease) {
         & $Python (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $Campaign 'clean-configure-after.json')
         if ($LASTEXITCODE -ne 0) { throw 'Incomplete full Release configuration after install' }
-        & $Exe --background --factory-startup --python-exit-code 1 --python (Join-Path $PSScriptRoot 'stable01_clean_device_probe.py') -- (Join-Path $Campaign 'cycles-devices.json') 2>&1 | Out-File (Join-Path $Campaign 'cycles-device-probe.log')
-        if ($LASTEXITCODE -ne 0) { throw 'Installed Cycles device probe failed' }
+        $ProbeArgs = '--background --factory-startup --python-exit-code 1 --python "{0}" -- "{1}"' -f (Join-Path $PSScriptRoot 'stable01_clean_device_probe.py'),(Join-Path $Campaign 'cycles-devices.json')
+        $ProbeExit = Invoke-T12NativeProcess -FilePath $Exe -ArgumentLine $ProbeArgs -LogBase (Join-Path $Campaign 'cycles-device-probe') -Live
+        if ($ProbeExit -ne 0) { throw "Installed Cycles device probe failed (exit $ProbeExit)" }
         $Kernels=@(Get-ChildItem -LiteralPath $Install -Recurse -File |
             Where-Object { $_.Extension -in @('.cubin','.ptx','.zst','.hsaco','.fatbin','.bin') -and $_.FullName -match 'cycles' } |
             ForEach-Object { [pscustomobject]@{path=$_.FullName.Substring($Install.Length); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash} })
