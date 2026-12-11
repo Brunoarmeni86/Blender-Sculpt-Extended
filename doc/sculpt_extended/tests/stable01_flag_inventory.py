@@ -35,7 +35,7 @@ REVIEW = {
     "BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02": (M, "off", "blocked", "legacy control, original owner, equal level, coverage; no promotion yet"),
     "BLENDER_MULTIRES_LAYER_LEGACY_CONTROL_AUDIT04": (M, "off", "test_control", "explicit bypass for legacy A/B only"),
     "BLENDER_MULTIRES_LAYER_REJECT_STAGE_PERF02": (M, "off", "fault_injection", "never release configuration"),
-    "BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": (M, "off", "candidate", "signed-zero prefix and descriptor parity; C02 native review"),
+    "BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06": (M, "guarded", "candidate", "ordinary exact-level positive-strength implicit page retention; C02 native review"),
     "BLENDER_MULTIRES_CCG_FULL_BATCH": (C, "off", "candidate", "face route; not automatic"),
     "BLENDER_MULTIRES_CCG_TILED_BATCH_S04": (C, "off", "candidate", "tiled route; explicit selector"),
     "BLENDER_MULTIRES_CCG_AUTO_BATCH_S05": (C, "off", "candidate", "only if neither forced route selected"),

@@ -113,6 +113,36 @@ class LayerPublishContract(unittest.TestCase):
         self.assertEqual(src.count("multires_reshape_from_ccg_impl(tot_level, &scratch, &ccg, true, true)"), 1)
         self.assertIn("if (!assigned || multires_reshape_reject_after_assign())", src)
 
+    def test_direct_tangent_keeps_scalar_frame_and_arithmetic(self):
+        src = SOURCE.with_name("multires_reshape.cc").read_text(encoding="utf-8")
+        util = SOURCE.with_name("multires_reshape_util.cc").read_text(encoding="utf-8")
+        self.assertIn("direct_tangent = disposable_assignment && skip_originals && displacements_ready", src)
+        self.assertEqual(src.count("multires_reshape_disposable_tangent(&reshape_context)"), 1)
+        frame = util.split("static void reshape_evaluate_grid_frame(", 1)[1].split(
+            "void multires_reshape_evaluate_base_mesh_limit_at_grid(", 1)[0]
+        self.assertIn("eval_limit_point_and_derivatives(", frame)
+        self.assertIn("BKE_multires_construct_tangent_matrix", frame)
+        task = util.split("static void reshape_disposable_tangent_face(", 1)[1].split(
+            "void multires_reshape_disposable_tangent(", 1)[0]
+        for token in ("reshape_evaluate_grid_frame(&r, ptex, quad, corner, u, v",
+                      "math::invert(tangent_matrix)", "math::transform_direction(inv_tangent_matrix, D)",
+                      "grid.disps[y * side + x]"):
+            self.assertIn(token, task)
+        self.assertNotIn("grid_paint_masks", task)
+
+    def test_sparse_default_only_preserves_preexisting_implicit_grids(self):
+        block = self.source.split('const char *zero_env = BLI_getenv("BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06")', 1)[1]
+        block = block.split('trace_phase("extract_active_layer");', 1)[0]
+        for token in ("!perf02_requested && !global_probe && !repair_requested",
+                      "ccg->level == mmd->totlvl", "!ccg->dirty.masks", "!ccg->dirty.hidden",
+                      "layer->strength > 0.0f", "!live_displacement_active",
+                      "!bke::multires_layers::correction_stage_present(*mmd)",
+                      "layer->disps[corner].disps == nullptr",
+                      "std::signbit(delta[axis])", "implicit_zero_sample_equivalent(",
+                      "implicit_zero && extract_ok[corner]"):
+            self.assertIn(token, block)
+        self.assertNotIn("MEM_SAFE_DELETE", block)
+
     def test_detached_modifier_uses_explicit_dna_borrow(self):
         for expression in ("mmd", "*mmd"):
             self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +
