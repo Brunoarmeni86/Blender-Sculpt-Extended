@@ -21,7 +21,7 @@ def analyze(lines):
             spill.append(tuple(map(int,m.groups())))
         m = ARCH.search(line)
         if m:
-            arch = m[1].lower()
+            arch = m[1].rstrip(".").lower()
             arches[arch] = arches.get(arch,0)+1
         retries += "[RetryManager] Start recompilation" in line
         if FATAL.search(line):
@@ -41,6 +41,7 @@ def selftest():
     assert r["private_memory_bytes_values"]==[6960] and r["retry_messages"]==1
     assert r["architecture_success_messages"]=={"dg2":2} and r["register_spill_max_reported"]==205
     assert len(r["fatal_indicators"])==1 and not r["link_verified"]
+    assert analyze(["Build succeeded for : arl-h.", "Build succeeded for : x.y."])["architecture_success_messages"] == {"arl-h":1,"x.y":1}
     assert not analyze([])["architecture_success_messages"]
     print("PUBLIC02_IGC_LOG_CONTRACT_OK")
 def main():

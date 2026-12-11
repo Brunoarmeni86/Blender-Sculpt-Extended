@@ -20,9 +20,13 @@ jobs:
         run: python doc/sculpt_extended/tests/stable01_public_render_compare.py --self-test
       - name: IGC diagnostic contract (synthetic)
         run: python doc/sculpt_extended/tests/stable01_public_igc_audit.py --self-test
-      - name: Parse PowerShell launcher
+      - name: Functional numeric contract (synthetic)
+        run: python doc/sculpt_extended/tests/stable01_public_functional.py --self-test
+      - name: Parse PowerShell launchers
         shell: powershell
         run: |
           $tokens=$null; $errors=$null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'doc/sculpt_extended/tests/run_stable01_public_render.ps1').Path,[ref]$tokens,[ref]$errors) | Out-Null
-          if ($errors.Count) { $errors | Out-String | Write-Host; throw 'PowerShell parse error' }
+          foreach ($script in @('run_stable01_public_render.ps1','run_stable01_public_functional.ps1')) {
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "doc/sculpt_extended/tests/$script").Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | Out-String | Write-Host; throw "PowerShell parse error: $script" }
+          }
