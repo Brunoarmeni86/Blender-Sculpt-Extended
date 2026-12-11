@@ -43,3 +43,9 @@ policy=(root/"experimental/stable01_smooth_recovery/smooth_brush_policy.hh").rea
 assert "BLENDER_STABLE01_SMOOTH_LEGACY_GLOBAL" in policy
 assert "BRUSH_STABLE01_SMOOTH_CLASSIC:return recovery::Policy::Classic" in policy
 assert "BRUSH_STABLE01_SMOOTH_A3:return recovery::Policy::Original" in policy
+
+assert 'SCULPT_WARP_SMOOTH_PTX_SHA256' in cmake
+assert 'RENAME "bse_smooth_a3.ptx"' in cmake
+bridge=(root/"experimental/stable01_smooth_recovery/smooth_cuda.cc").read_text()
+assert 'blender::BKE_appdir_program_dir()' in bridge
+assert 'BLENDER_SCULPT_WARP_SMOOTH_PTX' in bridge

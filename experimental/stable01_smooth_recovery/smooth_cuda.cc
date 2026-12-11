@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <string>
+#ifdef WITH_STABLE01_SMOOTH_WARP
+#  include "BKE_appdir.hh"
+#endif
 
 namespace stable01_smooth {
 namespace {
@@ -19,6 +23,15 @@ struct Runtime {
   Runtime()
   {
     const char *path = std::getenv("BLENDER_SCULPT_WARP_SMOOTH_PTX");
+    std::string installed_path;
+#ifdef WITH_STABLE01_SMOOTH_WARP
+    // Resolve beside the actual executable, never against the working directory.
+    // The standalone smoke still requires an explicit path.
+    if (!path || !*path) {
+      installed_path = std::string(blender::BKE_appdir_program_dir()) + "/bse_smooth_a3.ptx";
+      path = installed_path.c_str();
+    }
+#endif
     if (!path || !*path || wp_init("1.19.0") != 0 || wp_cuda_device_get_arch(0) < 75) return;
     context = wp_cuda_context_create(0);
     if (!context) return;

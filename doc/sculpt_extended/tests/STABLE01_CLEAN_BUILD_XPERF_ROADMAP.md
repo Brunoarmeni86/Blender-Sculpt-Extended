@@ -78,3 +78,6 @@ See STABLE01_CLEAN_FULL_BLENDER.md. Prior native archive 120751: normal scheduli
 
 ## CLEAN03 — independent persistence gate
 CLEAN02 CI run 48804357165 PASS. -PersistenceOnly and -CleanRelease now include existing RC2 shadow 11-cell matrix with bounded raw sample localization in canonical_replay.json. Keep numeric acceptance and hard protection/persistence contracts. Native source and reports pending; no claim that the residuals have been fixed.
+
+## CLEAN04 — native packaging preflight
+Smooth historically required a process environment PTX path, inappropriate for installed brushes. Pack the explicitly pinned/qualified PTX and Warp DLL into native install, check kernel entry names and exact SHA256 at configure and installed evidence; resolve default path beside executable. Standalone smoke and Blender runtime qualification still required. No promotion or new Cycles dependency.

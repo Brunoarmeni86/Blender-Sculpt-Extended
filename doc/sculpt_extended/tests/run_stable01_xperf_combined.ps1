@@ -100,6 +100,19 @@ try {
             Where-Object { $_.Extension -in @('.cubin','.ptx','.zst','.hsaco','.fatbin','.bin') -and $_.FullName -match 'cycles' } |
             ForEach-Object { [pscustomobject]@{path=$_.FullName.Substring($Install.Length); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash} })
         ConvertTo-Json -InputObject $Kernels -Depth 3 | Set-Content (Join-Path $Campaign 'cycles-kernel-inventory.json')
+        $CacheText=Get-Content -LiteralPath (Join-Path $BuildDirectory 'CMakeCache.txt')
+        $SmoothEnabled=@($CacheText | Where-Object { $_ -eq 'WITH_STABLE01_SMOOTH_WARP:BOOL=ON' }).Count -eq 1
+        if ($SmoothEnabled) {
+            $Pin=@($CacheText | Where-Object { $_ -like 'SCULPT_WARP_SMOOTH_PTX_SHA256:STRING=*' })
+            $InstalledPtx=Join-Path $Install 'bse_smooth_a3.ptx'
+            $InstalledWarp=Join-Path $Install 'warp.dll'
+            if ($Pin.Count -ne 1 -or !(Test-Path -LiteralPath $InstalledPtx -PathType Leaf) -or
+                !(Test-Path -LiteralPath $InstalledWarp -PathType Leaf)) { throw 'Missing packaged Smooth dependencies' }
+            if ((Get-FileHash -LiteralPath $InstalledPtx -Algorithm SHA256).Hash -ne $Pin[0].Split('=',2)[1]) { throw 'Installed Smooth PTX mismatch' }
+            Get-FileHash -LiteralPath @($InstalledPtx,$InstalledWarp) -Algorithm SHA256 |
+                ConvertTo-Json -Depth 3 | Set-Content (Join-Path $Campaign 'smooth-package-hashes.json')
+        }
+        else { 'SMOOTH_NOT_BUILT; REQUIRED_FOR_FINAL_RELEASE' | Set-Content (Join-Path $Campaign 'smooth-package-status.txt') }
         'CONFIGURE_AND_ENUMERATION_ONLY; RENDER_NOT_RUN; SMOOTH_NATIVE_NOT_RUN; RELEASE_NOT_AUTHORIZED' |
             Set-Content (Join-Path $Campaign 'clean-gates.txt')
     }

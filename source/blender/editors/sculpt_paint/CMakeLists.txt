@@ -280,12 +280,33 @@ endif()
 # Narrow, optional A3-only integration. Do not link the historical physics core.
 option(WITH_STABLE01_SMOOTH_WARP "Build isolated Stable01 Smooth Very Strong CUDA adapter" OFF)
 set(SCULPT_WARP_ROOT "" CACHE PATH "Pinned Warp 1.19.0 source and binaries")
+set(SCULPT_WARP_SMOOTH_PTX "" CACHE FILEPATH "Validated historical A3 PTX module")
+set(SCULPT_WARP_SMOOTH_PTX_SHA256 "" CACHE STRING "SHA256 of qualified historical A3 PTX")
 if(WITH_STABLE01_SMOOTH_WARP)
   if(NOT WIN32 OR NOT EXISTS "${SCULPT_WARP_ROOT}/warp/native/warp.h" OR
       NOT EXISTS "${SCULPT_WARP_ROOT}/warp/bin/warp.lib" OR
       NOT EXISTS "${SCULPT_WARP_ROOT}/warp/bin/warp.dll")
     message(FATAL_ERROR "Stable01 Smooth requires the pinned Windows Warp 1.19.0 SDK")
   endif()
+  if(NOT EXISTS "${SCULPT_WARP_SMOOTH_PTX}" OR IS_DIRECTORY "${SCULPT_WARP_SMOOTH_PTX}")
+    message(FATAL_ERROR "Stable01 Smooth requires a validated historical PTX module")
+  endif()
+  file(SHA256 "${SCULPT_WARP_SMOOTH_PTX}" _smooth_ptx_sha)
+  string(TOLOWER "${SCULPT_WARP_SMOOTH_PTX_SHA256}" _smooth_expected_sha)
+  if(NOT _smooth_ptx_sha STREQUAL _smooth_expected_sha)
+    message(FATAL_ERROR "Stable01 Smooth PTX SHA256 mismatch or missing qualification pin")
+  endif()
+  file(STRINGS "${SCULPT_WARP_SMOOTH_PTX}" _smooth_ptx_entries REGEX "[.]entry")
+  foreach(_kernel IN ITEMS
+      sculpt_smooth_laplacian_b88c9770_cuda_kernel_forward
+      sculpt_smooth_scatter_4021f8a1_cuda_kernel_forward)
+    if(NOT "${_smooth_ptx_entries}" MATCHES "[.]entry[ \t]+${_kernel}[( \t]")
+      message(FATAL_ERROR "Historical kernel entry missing: ${_kernel}")
+    endif()
+  endforeach()
+  unset(_smooth_ptx_entries)
+  unset(_smooth_ptx_sha)
+  unset(_smooth_expected_sha)
   list(APPEND SRC
     "${CMAKE_SOURCE_DIR}/experimental/stable01_smooth_recovery/smooth_cuda.cc"
     "${CMAKE_SOURCE_DIR}/experimental/stable01_smooth_recovery/smooth_cuda.hh")
@@ -293,6 +314,7 @@ if(WITH_STABLE01_SMOOTH_WARP)
   list(APPEND INC_SYS "${SCULPT_WARP_ROOT}/warp/native")
   list(APPEND LIB "${SCULPT_WARP_ROOT}/warp/bin/warp.lib")
   install(FILES "${SCULPT_WARP_ROOT}/warp/bin/warp.dll" DESTINATION ".")
+  install(FILES "${SCULPT_WARP_SMOOTH_PTX}" DESTINATION "." RENAME "bse_smooth_a3.ptx")
 endif()
 
 blender_add_lib(bf_editor_sculpt_paint "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
