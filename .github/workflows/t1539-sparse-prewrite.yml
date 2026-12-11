@@ -8,6 +8,7 @@ on:
       - audit/t1539-recovery-screening
       - stable/stable01
       - stable/stable01-next
+      - experiment/stable01-operational-word-clear
   workflow_dispatch:
 permissions:
   contents: read
