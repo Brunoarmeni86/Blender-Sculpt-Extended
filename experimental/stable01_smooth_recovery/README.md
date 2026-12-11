@@ -1,0 +1,19 @@
+# STABLE01 — Smooth Very Strong recovery S01
+
+Historical recovery commit 50ee9fa6e36cc397b26ba60ebdde0aaf79e50531. Exact Warp kernel and D13 policy/test blobs recovered here. Manifest pins original native adapter and backend; their full sources remain accessible in the historical commit. Earlier hashes 8a258bc139e, ef1c762f223 and 74327e6000a did not resolve in the remote. Classic (mode 0, one ring, 4–24 passes) and Original A3 (mode 4, two rings, 3–12 passes) remain separate. No Multiscale replacement. Historical kernel law, not proof of byte-identical pre-D13 binaries.
+
+The current STABLE01 physics_core differs from D13 and the dedicated Warp backend is absent. Do not copy the full old Smooth or overwrite the current physics core. This standalone target isolates the pinned pass policy and actual historical kernel. It is not linked into Blender yet.
+
+## Build and smoke (separate checkout)
+```powershell
+cmake -S experimental/stable01_smooth_recovery -B C:/BlenderDev/build-stable01-smooth-recovery -G "Visual Studio 17 2022" -A x64
+cmake --build C:/BlenderDev/build-stable01-smooth-recovery --config Release
+ctest --test-dir C:/BlenderDev/build-stable01-smooth-recovery -C Release --output-on-failure
+$env:PYTHONPATH = "C:\BlenderDev\third_party\warp-1.19.0"
+python experimental/stable01_smooth_recovery/run_cuda_smoke.py --plan-exe C:/BlenderDev/build-stable01-smooth-recovery/Release/smooth_plan.exe --out C:/BlenderDev/STABLE01_SMOOTH_CUDA.json
+```
+
+The Python smoke uses CUDA only and the pinned C++ plan executable. It checks full read-only collar bytes, positive peak relaxation, finite output, exact repeated output, separate kernel modes, and distinct Classic/A3 results on a fixed grid. Nominal edge scale is 1; input factor 0.5*1.75 matches the historical host scaling. This is a kernel qualification, not a native Blender stroke or historical binary parity benchmark. JIT overhead may be present. No CUDA execution claimed in CI.
+
+## Next
+Restore a narrow native Mesh-only adapter using the historical compact resident CSR, buffer and dispatch contract (rather than importing the unrelated XPBD engine wholesale). Current StrokeCache lacks the old physical_solver_session. Validate all outputs before native writes, retain standard clip/lock/Undo/PBVH, and explicitly distinguish fallback from GPU success. Multires, Shape Keys, deform modifiers and other unsupported historical scopes remain separate. Do not disturb ongoing regional qualification. Clean release remains gated on actual native Blender integration and tests.

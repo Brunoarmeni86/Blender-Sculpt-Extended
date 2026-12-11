@@ -1,0 +1,28 @@
+{
+  "source_commit": "50ee9fa6e36cc397b26ba60ebdde0aaf79e50531",
+  "files": [
+    {
+      "path": "historical/d13_smooth_recovery.hh",
+      "original_path": "experimental/sculpt_physics_cpu/d13_smooth_recovery.hh",
+      "git_blob_sha1": "61ed32b9922d7a0dcfb86237e960edb5325ab714"
+    },
+    {
+      "path": "historical/test_d13_smooth_recovery.cc",
+      "original_path": "experimental/sculpt_physics_cpu/test_d13_smooth_recovery.cc",
+      "git_blob_sha1": "597dae78ea3b92791e9603763e73c91d005c1c32"
+    },
+    {
+      "path": "historical/prototype_warp_smooth.py",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "git_blob_sha1": "1666c0e78feed52974d33534a2dd302fec9ffe5c"
+    }
+  ],
+  "backend_reference": {
+    "path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+    "git_blob_sha1": "58dedb7858efff2d88e75179ce349698b665a475"
+  },
+  "adapter_reference": {
+    "path": "source/blender/editors/sculpt_paint/mesh/brushes/smooth.cc",
+    "git_blob_sha1": "3578e2896ac43ab2ab2b73799cec60c884832eb3"
+  }
+}

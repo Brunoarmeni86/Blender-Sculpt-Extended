@@ -18,6 +18,7 @@ on:
       - experiment/stable01-operational-tangent-sparse
       - experiment/stable01-operational-page-retention
       - experiment/stable01-regional-domain
+      - experiment/stable01-smooth-classic-recovery
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Pinned Smooth historical blobs and policy
+        run: |
+          python experimental/stable01_smooth_recovery/verify_history.py
+          python -m py_compile experimental/stable01_smooth_recovery/run_cuda_smoke.py
+          cmake -S experimental/stable01_smooth_recovery -B /tmp/smooth-recovery -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/smooth-recovery
+          ctest --test-dir /tmp/smooth-recovery --output-on-failure
       - name: Sparse prewrite and missing-writer negative tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_sparse_prewrite_test.cc -o /tmp/prewrite
