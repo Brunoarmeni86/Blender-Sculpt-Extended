@@ -1811,7 +1811,10 @@ static void multires_sculpt_changes_clear(SculptSession &ss, bke::pbvh::Tree &pb
        * grid set and conservative invalid-footprint path. Partial words may
        * contain samples from neighboring grids and must not be erased. */
       const char *word_env = BLI_getenv("BLENDER_MULTIRES_XPERF_WORD_CLEAR");
-      const bool word_clear = word_env && word_env[0] == '1' && word_env[1] == '\0';
+      /* Operational A/B candidate only: an unset override selects the guarded
+       * word route. Explicit 0 or an invalid override keeps the legacy loop.
+       * The publication boundary, extent checks and fallback remain unchanged. */
+      const bool word_clear = !word_env || (word_env[0] == '1' && word_env[1] == '\0');
       MutableBitSpan sample_flags = ccg->sculpt_dirty_position_sample_flags;
       const bool use_words = word_clear && !ccg->dirty.coords &&
           ccg->grids_num >= 0 &&
