@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "smooth_cuda.hh"
+#include "smooth_position_upload.hh"
 #include "warp.h"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,9 @@ struct Buffer {
 struct Cache {
   Buffer pos, offsets, neighbors, active, weights, normals, compact;
   std::vector<int> host_offsets, host_neighbors;
+  std::vector<Point> previous_input;
+  std::vector<int> previous_active;
+  bool positions_valid = false;
   size_t vertices = 0, edges = 0, active_capacity = 0;
   bool csr_valid = false, poisoned = false;
   explicit Cache(void *ctx)
@@ -78,11 +82,15 @@ struct Cache {
   {
     pos.reset(); offsets.reset(); neighbors.reset(); reset_active();
     host_offsets.clear(); host_neighbors.clear();
+    std::vector<Point>().swap(previous_input);
+    std::vector<int>().swap(previous_active);
+    positions_valid=false;
     vertices = n; edges = e; csr_valid = false;
   }
   void invalidate_after_failure(void *ctx)
   {
     csr_valid = false;
+    positions_valid = false;
     /* Do not reuse or release potentially in-flight allocations after a failed join. */
     if (!wp_cuda_context_synchronize(ctx)) poisoned = true;
   }
@@ -150,6 +158,28 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
                        cache.host_neighbors == csr_neighbors;
   /* Finish all throwing host staging before transfers or launches. */
   std::vector<Point> staged(k);
+  constexpr size_t mirror_budget = size_t(64)*1024*1024;
+  const bool retain_positions = n*sizeof(Point)+k*sizeof(int)<=mirror_budget;
+  const bool force_full = w.force_full_positions ||
+                          std::getenv("BLENDER_SCULPT_SMOOTH_FULL_UPLOAD")!=nullptr;
+  const auto upload=plan_position_upload(w.positions,cache.previous_input,
+                                         cache.previous_active,
+                                         cache.positions_valid && pos.ptr && retain_positions,
+                                         force_full);
+  /* Stage the CPU mirror and dirty list before transfers. A later error must
+   * invalidate the mirror, so it can never certify a partially updated GPU. */
+  cache.positions_valid=false;
+  if (retain_positions) {
+    if (upload.full) cache.previous_input=w.positions;
+    else for (const auto &range:upload.ranges)
+      std::copy(w.positions.begin()+range.begin,w.positions.begin()+range.end,
+                cache.previous_input.begin()+range.begin);
+    cache.previous_active=w.active;
+  }
+  else {
+    std::vector<Point>().swap(cache.previous_input);
+    std::vector<int>().swap(cache.previous_active);
+  }
   if (!csr_hit) {
     cache.csr_valid=false;
     cache.host_offsets=csr_offsets;
@@ -166,9 +196,17 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
     cache.csr_valid=false;
     return false;
   }
-  if ((!csr_hit && (!offsets.upload(csr_offsets) || !neighbors.upload(csr_neighbors))) ||
-      !pos.upload(w.positions) || !active.upload(w.active) || !weights.upload(w.weights) ||
-      !normals.upload(w.normals)) {
+  bool positions_uploaded=true;
+  for (const auto &range:upload.ranges) {
+    auto *dst=static_cast<unsigned char *>(pos.ptr)+range.begin*sizeof(Point);
+    if (!wp_memcpy_h2d(ctx,dst,w.positions.data()+range.begin,
+                       (range.end-range.begin)*sizeof(Point))) {
+      positions_uploaded=false; break;
+    }
+  }
+  if (!positions_uploaded ||
+      (!csr_hit && (!offsets.upload(csr_offsets) || !neighbors.upload(csr_neighbors))) ||
+      !active.upload(w.active) || !weights.upload(w.weights) || !normals.upload(w.normals)) {
     cache.invalidate_after_failure(ctx);
     return false;
   }
@@ -207,13 +245,15 @@ bool solve_cuda(const Workset &w, sculpt_physics::smooth_recovery_d13::Policy po
     return false;
   }
   cache.csr_valid=true;
+  cache.positions_valid=retain_positions;
   output.swap(staged);
   if (std::getenv("BLENDER_SCULPT_SMOOTH_DIAG")) {
     const size_t csr_bytes = csr_hit ? 0 : (n+1+csr_neighbors.size())*sizeof(int);
-    const size_t h2d_bytes = csr_bytes+n*sizeof(Point)+k*(sizeof(int)+sizeof(float)+sizeof(Point));
-    std::printf("[STABLE01_SMOOTH_CUDA] policy=%s mode=%d active=%zu requested=%d executed=%d csr_hit=%d allocations=%u h2d_bytes=%zu d2h_bytes=%zu reserved_bytes=%zu\n",
+    const size_t h2d_bytes = csr_bytes+upload.points*sizeof(Point)+k*(sizeof(int)+sizeof(float)+sizeof(Point));
+    std::printf("[STABLE01_SMOOTH_CUDA] policy=%s mode=%d active=%zu requested=%d executed=%d csr_hit=%d allocations=%u h2d_bytes=%zu d2h_bytes=%zu reserved_bytes=%zu pos_full=%d pos_ranges=%zu pos_points=%zu pos_bytes=%zu\n",
                 recovery::name(policy),mode,k,plan.requested,plan.executed,int(csr_hit),
-                allocations,h2d_bytes,k*sizeof(Point),size_t(fixed_bytes)+cap*active_stride);
+                allocations,h2d_bytes,k*sizeof(Point),size_t(fixed_bytes)+cap*active_stride,
+                int(upload.full),upload.ranges.size(),upload.points,upload.points*sizeof(Point));
   }
   return true;
 }

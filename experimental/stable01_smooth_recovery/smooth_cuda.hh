@@ -11,6 +11,7 @@ struct Workset {
   std::vector<float> weights;
   float reference_edge = 0.0f;
   double radius = 0.0;
+  bool force_full_positions = false; // reference path for qualification
 };
 /* Read-only input, compact absolute coordinates on success. No CPU fallback. */
 bool solve_cuda(const Workset &work,

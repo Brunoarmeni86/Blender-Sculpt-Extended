@@ -55,6 +55,22 @@ int main(int argc,char **argv)
   w.neighbors[slot]=saved;
   check(solve_cuda(w,policy,b));
   check(std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
+  /* Compare optimized transfer against full upload with moving active sets,
+   * outside-collar edits and simulated native clip/Undo corrections. */
+  for (int dab=0;dab<8;++dab) {
+    w.positions[center].z=float(dab)*0.125f;
+    w.positions[center+4].z=float(dab)*0.25f;
+    w.positions[0].z=float(dab)*0.5f;
+    if (dab==4) {
+      for (int &v:w.active) ++v;
+    }
+    w.force_full_positions=false;
+    check(solve_cuda(w,policy,a));
+    w.force_full_positions=true;
+    check(solve_cuda(w,policy,b));
+    check(a.size()==b.size() && std::memcmp(a.data(),b.data(),a.size()*sizeof(Point))==0);
+    w.force_full_positions=false;
+  }
   w.active[1]=w.active[0];
   check(!solve_cuda(w,policy,b) && b.empty());
   std::printf("STABLE01_NATIVE_CUDA_BRIDGE_OK policy=%s\n",name(policy));
