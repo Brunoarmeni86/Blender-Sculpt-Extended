@@ -17,6 +17,7 @@ param(
     [switch]$RegionalDomainOnly,
     [switch]$OperationalAll,
     [switch]$CleanRelease,
+    [switch]$PersistenceOnly,
     [string]$PythonExe = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -66,9 +67,10 @@ try {
     $Runner = Join-Path $PSScriptRoot 'run_perf06_f20_campaign.py'
     $Python = if ($PythonExe) { (Get-Command $PythonExe -ErrorAction Stop).Source } else { (Get-Command python -ErrorAction Stop).Source }
     $Focused = @(@($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly, $NormalsOperationalOnly, $ScratchOperationalOnly, $CommitOperationalOnly, $AssignOperationalOnly, $TangentSparseOperationalOnly, $PageOperationalOnly, $RegionalDomainOnly, $OperationalAll) | Where-Object { $_.IsPresent })
+    if ($PersistenceOnly -and ($CleanRelease -or $Focused.Count)) { throw 'PersistenceOnly is a separate focused suite' }
     if ($CleanRelease -and $Focused.Count) { throw 'CleanRelease includes all focused suites; do not combine switches' }
     if ($Focused.Count -gt 1) { throw 'Select only one focused suite or -OperationalAll' }
-    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($TangentSparseOperationalOnly) { @('stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($PageOperationalOnly) { @('stable01-page-operational') } elseif ($RegionalDomainOnly) { @('stable01-domain-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational') } elseif ($OperationalAll -or $CleanRelease) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational','stable01-domain-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    $Suites = if ($PersistenceOnly) { @('stable01-rc2-shadow') } elseif ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($TangentSparseOperationalOnly) { @('stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($PageOperationalOnly) { @('stable01-page-operational') } elseif ($RegionalDomainOnly) { @('stable01-domain-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational') } elseif ($OperationalAll -or $CleanRelease) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational','stable01-page-operational','stable01-domain-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
     if (!$SubdivOperationalOnly -and !$NormalsOperationalOnly) {
         & $Python -c "import numpy; print(numpy.__version__)"
         if ($LASTEXITCODE -ne 0) { throw "NumPy missing in runner interpreter $Python. Install NumPy there or pass -PythonExe with a NumPy-enabled interpreter." }
@@ -76,7 +78,7 @@ try {
     & $Python $Runner --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Campaign self-test failed' }
     if ($CleanRelease) {
-        $Suites += @('stable01-rc1b-audit','stable01-xperf-audit')
+        $Suites += @('stable01-rc1b-audit','stable01-xperf-audit','stable01-rc2-shadow')
         & $Python (Join-Path $PSScriptRoot 'stable01_clean_configure_check.py') --build $BuildDirectory --out (Join-Path $Campaign 'clean-configure-before.json')
         if ($LASTEXITCODE -ne 0) { throw 'Incomplete full Release configuration' }
     }
@@ -119,7 +121,7 @@ try {
     # Keep bake validation distinct: these suites do not exercise baking.
     "BAKE: NOT_RUN (requires separate pixel-parity fixtures)" |
         Out-File (Join-Path $Campaign 'campaign_exits.txt') -Append
-    if ($CleanRelease -and $NonzeroSuites.Count) { throw ('Native suites require review: '+($NonzeroSuites -join ', ')) }
+    if (($CleanRelease -or $PersistenceOnly) -and $NonzeroSuites.Count) { throw ('Native suites require review: '+($NonzeroSuites -join ', ')) }
 }
 catch {
     $Failure = $_

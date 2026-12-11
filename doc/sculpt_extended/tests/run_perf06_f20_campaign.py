@@ -894,6 +894,19 @@ def word_operational_review(cells, repeats, feature="word"):
 
 
 def self_test():
+    from perf05_canonical_replay import localization_summary
+    observation=dict(exact_protection=True,nonfinite_samples=0,changed_samples=2,
+                     protected_changed=1,sample_detail=dict(omitted=0))
+    boundaries={k:dict(observation) for k in ("saved_to_reopen","fine_to_reopen","repeat","commit_1")}
+    strokes=[dict(index=0,commit_protected=0,brush_protected=0),
+             dict(index=1,commit_protected=1,brush_protected=0)]
+    summary=localization_summary(strokes,boundaries)
+    assert summary["first_protected_commit"]==1 and summary["observation_complete"]
+    assert summary["protected_counts"]["commit_1"]==1 and not summary["production_authority"]
+    boundaries["repeat"]["exact_protection"]=False
+    assert not localization_summary(strokes,boundaries)["observation_complete"]
+    del boundaries["repeat"]
+    assert not localization_summary(strokes,boundaries)["observation_complete"]
     assert len(matrix("all")) == 7
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
@@ -1340,7 +1353,7 @@ def main():
                     row["rc2_reconstruction"] = {
                         route: {key: value.get(key) for key in
                                 ("result","reconstruction_signature","support","repeat_payload_exact",
-                                 "fine_payload_exact","saved_payload_exact")}
+                                 "fine_payload_exact","saved_payload_exact","localization")}
                         for route,value in replay.get("routes",{}).items()
                     }
                 row["refresh"]={}
@@ -1545,7 +1558,9 @@ def main():
                     row["status"]="RC2C_EVIDENCE_INCOMPLETE_OR_MISMATCH"
                 elif not cproof.get("requested_exercised"):
                     row["status"]="RC2C_FEATURE_NOT_EXERCISED"
-                if args.suite == "stable01-rc2-shadow" and (set(row.get("rc2_reconstruction",{})) != {"GLOBAL","STAGED","REJECT"} or any(not v.get("reconstruction_signature") for v in row["rc2_reconstruction"].values())):
+                if args.suite == "stable01-rc2-shadow" and (set(row.get("rc2_reconstruction",{})) != {"GLOBAL","STAGED","REJECT"} or any(not v.get("reconstruction_signature") or
+                        not (v.get("localization") or {}).get("observation_complete")
+                        for v in row["rc2_reconstruction"].values())):
                     row["status"]="RC2_RECONSTRUCTION_EVIDENCE_INCOMPLETE"
             if args.suite == "stable01-xperf-audit":
                 if not row.get("xperf_flags_match") or not row.get("xperf_recovery",{}).get("complete"):

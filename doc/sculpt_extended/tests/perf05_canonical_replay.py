@@ -138,6 +138,22 @@ def reconstruction_classification(support, repeat_exact, repeat_payload, fine_pa
     return "OBSERVED_EXACT_BOUNDARIES"
 
 
+def localization_summary(strokes, boundaries):
+    """Report separate observed events, never infer cause or relax exactness."""
+    protected = [row["index"] for row in strokes if row["commit_protected"] > 0]
+    brush_protected = [row["index"] for row in strokes if row["brush_protected"] > 0]
+    complete = all(k in boundaries for k in ("saved_to_reopen","fine_to_reopen","repeat"))
+    complete = complete and all(
+        v.get("exact_protection") is True and v.get("nonfinite_samples")==0 and
+        isinstance(v.get("sample_detail"),dict) for v in boundaries.values())
+    return dict(first_protected_commit=protected[0] if protected else None,
+                protected_commits=protected,brush_protected_steps=brush_protected,
+                boundary_counts={k:v["changed_samples"] for k,v in boundaries.items()},
+                protected_counts={k:v["protected_changed"] for k,v in boundaries.items()},
+                omitted_details={k:v.get("sample_detail",{}).get("omitted") for k,v in boundaries.items()},
+                observation_complete=complete,diagnostic_only=True,production_authority=False)
+
+
 def analyze_route(root, route, snapshots, grid_compare):
     from audit03_surface_compare import compare, file_sha256
     root = Path(root)
@@ -153,8 +169,11 @@ def analyze_route(root, route, snapshots, grid_compare):
     require(Path(ca["fixture"]).resolve() == Path(cb["fixture"]).resolve() ==
             (check / "published.blend").resolve(),
             "Reopen source mismatch")
-    rep = compare(a / "REOPEN.mrgeo", b / "REOPEN.mrgeo")
-    fine = compare(check / "LIFECYCLE_FINE.mrgeo", a / "REOPEN.mrgeo")
+    # Existing comparator captures bounded grid/xy, axis and raw float bits.
+    # Run only in the canonical replay diagnostic, outside all timing lanes.
+    rep = compare(a / "REOPEN.mrgeo", b / "REOPEN.mrgeo", detail_limit=128)
+    fine = compare(check / "LIFECYCLE_FINE.mrgeo", a / "REOPEN.mrgeo", detail_limit=128)
+    saved_reopen = compare(check / "AFTER_SAVE.mrgeo", a / "REOPEN.mrgeo", detail_limit=128)
     # Compare persisted channel evidence separately from raw allocation.
     same_channels = ca["reopened"] == cb["reopened"]
     def snap(d):
@@ -183,13 +202,25 @@ def analyze_route(root, route, snapshots, grid_compare):
         status = "FINE_RECONSTRUCTION_MISMATCH"
     else:
         status = "REPEATABLE_CANONICAL"
+    strokes = stroke_footprint(check, cs, grid_compare)
+    boundaries = dict(saved_to_reopen=saved_reopen,fine_to_reopen=fine,repeat=rep)
+    # Locate first-stage protected commits with the independent raw comparator.
+    # Do not treat bounded detail lists as exhaustive if omitted>0.
+    for row in strokes:
+        if row["commit_protected"]:
+            i=row["index"]
+            boundaries["commit_"+str(i)] = compare(
+                check / ("EDITED_"+str(i)+".mrgeo"),
+                check / ("AFTER_"+str(i)+".mrgeo"),detail_limit=128)
+    localization=localization_summary(strokes,boundaries)
     return dict(result=status,
+                localization=localization, boundary_details=boundaries,
                 published_sha256=file_sha256(check / "published.blend"),
                 canonical_repeat=rep, fine_vs_canonical=fine, same_reopen_channels=same_channels,
                 grids=grids, support=support,
                 reconstruction_signature=reconstruction_classification(
                     support,repeat_exact,repeat_payload,fine_payload,saved_payload),
-                strokes=stroke_footprint(check, cs, grid_compare),
+                strokes=strokes,
                 repeat_payload_exact=repeat_payload, fine_payload_exact=fine_payload,
                 saved_payload_exact=saved_payload,
                 diagnostic_only=True, production_authority=False)
