@@ -83,3 +83,5 @@ CLEAN02 CI run 48804357165 PASS. -PersistenceOnly and -CleanRelease now include 
 Smooth historically required a process environment PTX path, inappropriate for installed brushes. Pack the explicitly pinned/qualified PTX and Warp DLL into native install, check kernel entry names and exact SHA256 at configure and installed evidence; resolve default path beside executable. Standalone smoke and Blender runtime qualification still required. No promotion or new Cycles dependency.
 
 CLEAN04-FIX01: repair malformed configure launcher detected by CI 48807569254. Repeat parser and standalone gates before native invocation.
+
+CLEAN04-FIX02: Windows reported standalone MSVC and CTest 11/11 PASS at fe9461331ce0, remote CI 48809749849 PASS. See full Blender contract for evidence limits and next gates. No native Blender, Python Warp smoke or render pass claimed.
