@@ -1,0 +1,70 @@
+name: PORT54 S06 S08 native patch
+on:
+  push:
+    branches: [audit/port54-00]
+    paths:
+      - '.github/workflows/port54-s08.yml'
+      - 'doc/sculpt_extended/tests/port54_s08_native.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-port:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: donor
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: cb2693cfa64ec17e028002694d11d864c3442bce
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Apply exact donor scheduler and S06 kernel
+        run: python3 donor/doc/sculpt_extended/tests/port54_s08_native.py --donor donor --target target --out s08
+      - name: Compile isolated scheduler policy in C++20
+        shell: bash
+        run: |
+          cat > s08/scheduler_test.cc <<'EOF'
+          #include "subdiv_ccg_eval_schedule_t11.hh"
+          #include <cassert>
+          #include <limits>
+          using namespace blender::bke::subdiv_ccg_t11;
+          int main() {
+            assert(scalar_face_grain(1536,6144,4225,16)==7);
+            assert(scalar_face_grain(1536,6144,4225,1)==1024);
+            assert(scalar_face_grain(1536,6144,81,16)==1024);
+            for (int threads : {1,2,8,16,32,64}) {
+              for (int faces : {1,2,8,128,1536,25000}) {
+                int previous = 1024;
+                for (int area : {81,1089,4225,16641,66049,263169}) {
+                  const int grain = scalar_face_grain(faces,faces*4,area,threads);
+                  assert(grain>=1 && grain<=1024 && grain<=previous);
+                  previous=grain;
+                }
+              }
+            }
+            constexpr int m=std::numeric_limits<int>::max();
+            assert(scalar_face_grain(m,m,m,m)>=1);
+          }
+          EOF
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I target/source/blender/blenkernel/intern s08/scheduler_test.cc -o /tmp/port54-scheduler
+          /tmp/port54-scheduler
+      - name: Verify reversible cumulative patch
+        run: |
+          git -C target apply --reverse --check "$GITHUB_WORKSPACE/s08/port54_s06_s08.patch"
+          git -C target apply --reverse "$GITHUB_WORKSPACE/s08/port54_s06_s08.patch"
+          git -C target reset -- source/blender/blenkernel/intern/subdiv_ccg_eval_schedule_t11.hh
+          test -z "$(git -C target status --porcelain)"
+          git -C target apply --check "$GITHUB_WORKSPACE/s08/port54_s06_s08.patch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: port54-s06-s08-native-patch
+          path: s08/
+          if-no-files-found: error
