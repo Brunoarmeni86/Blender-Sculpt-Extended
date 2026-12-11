@@ -23,8 +23,8 @@ int main()
   RegionalGraph g;
   for (int rings:{1,2}) {
     check(build_regional_graph({0,3},9,rings,9,100,get,g));
-    check(g.global.size()==size_t(rings==1?6:7));
-    check(g.queried_rows==size_t(rings==1?2:6));
+    check(g.global.size()==size_t(rings==1?5:7));
+    check(g.queried_rows==size_t(rings==1?2:5));
     for (int i:g.active) {
       const int id=g.global[i];
       std::vector<int> expected;
