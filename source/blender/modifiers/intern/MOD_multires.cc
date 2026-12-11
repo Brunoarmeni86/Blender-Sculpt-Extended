@@ -1011,9 +1011,9 @@ static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
   /* Never feed a retained CPU descriptor to mesh/render/deform paths. */
   const bool corrected = q09_fixture_name(*mmd) &&
                          bke::multires_layers::correction_stage_present(*mmd);
-  const bool use_cache = !corrected && for_cpu_ccg &&
-                         !bke::multires_layers::correction_stage_present(*mmd) &&
-                         multires_topology_cache_s02_enabled();
+  const bool ordinary_sculpt_ccg = !corrected && for_cpu_ccg &&
+                                   !bke::multires_layers::correction_stage_present(*mmd);
+  const bool use_cache = ordinary_sculpt_ccg && multires_topology_cache_s02_enabled();
   if (!use_cache && runtime_data->retained_cpu_topology) {
     bke::subdiv::free(runtime_data->retained_cpu_topology);
     runtime_data->retained_cpu_topology = nullptr;
@@ -1036,6 +1036,7 @@ static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
     }
     if (candidate) {
       candidate->request_prepared_cpu_assets_s02 = true;
+      candidate->operational_sculpt_ccg = ordinary_sculpt_ccg;
       runtime_data->subdiv = candidate;
       bke::sculpt_cold_v01::event("CCG_TOPOLOGY_CACHE_S02", "result=HIT runtime=%p",
                                  static_cast<void *>(runtime_data));
@@ -1048,7 +1049,10 @@ static bke::subdiv::Subdiv *subdiv_descriptor_ensure(MultiresModifierData *mmd,
   }
   bke::subdiv::Subdiv *subdiv = bke::subdiv::update_from_mesh(
       runtime_data->subdiv, subdiv_settings, mesh);
-  if (subdiv) subdiv->request_prepared_cpu_assets_s02 = use_cache;
+  if (subdiv) {
+    subdiv->request_prepared_cpu_assets_s02 = use_cache;
+    subdiv->operational_sculpt_ccg = ordinary_sculpt_ccg;
+  }
   runtime_data->subdiv = subdiv;
   return subdiv;
 }

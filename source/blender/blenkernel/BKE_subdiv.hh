@@ -290,6 +290,9 @@ struct Subdiv {
   /* Operational experiment: opt in only from the ordinary Sculpt CCG caller.
    * Never changes the numeric/displacement evaluator ownership contract. */
   bool request_prepared_cpu_assets_s02 = false;
+  /* Default numerical work scheduling/scratch policy is scoped to the ordinary
+   * Sculpt CCG. Detached witnesses and corrected readers keep legacy defaults. */
+  bool operational_sculpt_ccg = false;
   /* Transferred through the topology-only runtime entry; never consulted
    * by ordinary existing-CCG reevaluation or regional sculpt writers. */
   std::shared_ptr<const LimitSampleCacheS08> limit_samples_s08;

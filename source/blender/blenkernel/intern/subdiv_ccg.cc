@@ -627,7 +627,8 @@ static bool subdiv_ccg_evaluate_existing_impl(SubdivCCG &subdiv_ccg,
   if (!full_batch) {
     const char *grain_env = std::getenv("BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11");
     const char *auto_env = std::getenv("BLENDER_MULTIRES_CCG_AUTO_BATCH_S05");
-    const bool adaptive_grain = (grain_env && grain_env[0] == '1' && grain_env[1] == '\0') ||
+    const bool adaptive_grain = (grain_env ? (grain_env[0] == '1' && grain_env[1] == '\0') :
+                                             subdiv.operational_sculpt_ccg) ||
                                 (auto_env && auto_env[0] == '1' && auto_env[1] == '\0');
     const int threads = std::max(1, BLI_system_thread_count());
     const int grain = adaptive_grain ?
@@ -2885,7 +2886,8 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
   xperf_normal_producer_observe(subdiv_ccg, "RAW_GRID_NORMALS", face_mask.size());
   const int grid_size_1 = subdiv_ccg.grid_size - 1;
   const char *row_env = std::getenv("BLENDER_SUBDIV_NORMAL_ROWS_S06");
-  const bool two_rows = row_env && row_env[0] == '1' && row_env[1] == '\0' &&
+  const bool ordinary = subdiv_ccg.subdiv && subdiv_ccg.subdiv->operational_sculpt_ccg;
+  const bool two_rows = (row_env ? (row_env[0] == '1' && row_env[1] == '\0') : ordinary) &&
                         grid_size_1 >= 2;
   const int64_t scratch_elements = two_rows ? 2LL * grid_size_1 :
                                                int64_t(grid_size_1) * grid_size_1;
@@ -2904,7 +2906,8 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
   const int64_t scratch_per_worker = scratch_elements * sizeof(float3);
   /* Finer tasks may activate more TLS scratch buffers. Limit the new
    * scheduling path at extreme levels; the legacy path remains unchanged. */
-  const bool adaptive = normal_env && normal_env[0] == '1' && normal_env[1] == '\0' &&
+  const bool adaptive = (normal_env ? (normal_env[0] == '1' && normal_env[1] == '\0') :
+                                      ordinary) &&
                         scratch_per_worker <= (16 * 1024 * 1024) / threads;
   /* A face mask may be regional. Estimate its workload using the global
    * average corners per face without enumerating the mask again.

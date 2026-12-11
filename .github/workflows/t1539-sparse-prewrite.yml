@@ -11,6 +11,7 @@ on:
       - experiment/stable01-operational-word-clear
       - experiment/stable01-operational-pbvh
       - experiment/stable01-operational-subdiv
+      - experiment/stable01-operational-normals
   workflow_dispatch:
 permissions:
   contents: read
