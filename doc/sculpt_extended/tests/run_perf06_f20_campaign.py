@@ -139,6 +139,15 @@ def matrix(suite):
                 rows.append((name+"_s03_repair",common+("--stable-protected-repair",)))
             # Separate diagnostic census; no performance comparison against this cell.
             rows.append((name+"_component_census", common+("--retained-assets-perf06","--rc1-component-census")))
+    if suite == "stable01-word-operational":
+        for level in (4, 5, 6, 7):
+            for profile in ("word_off", "word_default"):
+                opts = ("--stable-profile", profile, "--level", str(level), "--grid", "17",
+                        "--layers", "3" if level == 4 else "1",
+                        "--verify-timing-effects", "--timing-path", "offset")
+                if level == 4:
+                    opts += ("--reconstruction",)
+                rows.append(("stable_" + profile + "_L" + str(level), opts))
     if suite in ("stable01", "stable01-all"):
         for level in (4, 5, 6, 7):
             for profile in ("legacy", "default", "optimized"):
@@ -763,12 +772,74 @@ def digest(path):
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
 
+def word_operational_review(cells, repeats):
+    """Same-binary, same-fixture review; never certify production from hashes alone."""
+    fields = ("positions_hash", "layer_hash", "colors_hash", "base_color_hash",
+              "mask_hash", "face_sets_hash", "hidden_samples", "sample_count",
+              "level", "master_level")
+    result = {}
+    by_name = {r["cell"]: r for r in cells}
+    for level in (4, 5, 6, 7):
+        row = dict(matched=False, production_authority=False)
+        result[str(level)] = row
+        try:
+            a, b = (by_name["stable_" + p + "_L" + str(level)]
+                    for p in ("word_off", "word_default"))
+            if not all(r.get("identity_matches") and r.get("profile_identity_matches")
+                       and r.get("profile_flags_match") and r.get("fixture_provenance_match")
+                       and r.get("word_check_valid") and
+                       r.get("timing_evidence", {}).get("per_stroke_effect_verified") is True
+                       and r.get("timing_evidence", {}).get("timing_complete") is True
+                       for r in (a, b)):
+                raise ValueError("Missing or incomplete paired controls")
+            if not a.get("fixture_sha256") or a["fixture_sha256"] != b["fixture_sha256"]:
+                raise ValueError("Different fixture bytes")
+            paths = [Path(r["output"]) for r in (a,b)]
+            for phase, count in (("CHECK", 3), ("TIMING", repeats)):
+                labels = ["initial", "final"] + [f"{kind}_{i}" for i in range(count)
+                                                   for kind in ("edited", "after")]
+                for label in labels:
+                    snapshots = [load(p/("GLOBAL_"+phase)/(label+".json")) for p in paths]
+                    if any(not isinstance(s,dict) or not all(k in s for k in fields) for s in snapshots):
+                        raise ValueError("Missing channel snapshot: " + phase + "/" + label)
+                    if any(snapshots[0][k] != snapshots[1][k] for k in fields):
+                        raise ValueError("Channel hash mismatch: " + phase + "/" + label)
+            if level == 4:
+                from audit03_surface_compare import compare
+                labels = ["INITIAL", "BEFORE_SAVE", "AFTER_SAVE"] + [
+                    f"{kind}_{i}" for i in range(3) for kind in ("EDITED", "AFTER")]
+                boundaries = [("GLOBAL_CHECK", label) for label in labels] + [("GLOBAL_REOPEN", "REOPEN")]
+                for phase, label in boundaries:
+                    evidence = compare(*(p/phase/(label+".mrgeo") for p in paths))
+                    if not (evidence.get("exact_geometry") is True and
+                            evidence.get("exact_protection") is True and
+                            evidence.get("nonfinite_samples") == 0):
+                        raise ValueError("Raw surface mismatch: " + phase + "/" + label)
+                if not all(r.get("hard_invariants") is True for r in (a,b)):
+                    raise ValueError("L4 hard invariants not satisfied")
+                row["numeric_acceptance"] = [r.get("numeric_acceptance") for r in (a,b)]
+            row.update(matched=True, fixture_sha256=a["fixture_sha256"],
+                       timing={p: r["timing_evidence"]["timing"]
+                               for p,r in (("off",a),("default",b))},
+                       scope="SAME_BINARY_DRAW_CHANNEL_PARITY",
+                       raw_surface_parity=(level == 4))
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            row["error"] = str(exc)
+    return result
+
+
 def self_test():
     assert len(matrix("all")) == 7
     assert len(matrix("check")) == 4 and len(matrix("scale")) == 3
     assert len(matrix("f21")) == 11
     assert len(matrix("f22")) == 14
     assert len(matrix("stable01")) == 12 and len(matrix("stable01-all")) == 26
+    word = matrix("stable01-word-operational")
+    assert len(word) == 8
+    for i, level in enumerate((4, 5, 6, 7)):
+        assert word[2*i][0] == "stable_word_off_L" + str(level)
+        assert word[2*i+1][0] == "stable_word_default_L" + str(level)
+        assert word[2*i][1][2:] == word[2*i+1][1][2:]
     assert len({name for name, _ in matrix("stable01-all")}) == 26
     from run_perf01_layer_pilot import stable_profile_flags, rc1_control_flags
     assert rc1_control_flags({"BLENDER_TEST":"1","BSE_TEST":"1"}, "PREPARE", "GLOBAL", True, True) == {"BSE_TEST":"1"}
@@ -791,7 +862,13 @@ def self_test():
     assert stable_profile_flags(inherited, "optimized", "TIMING", True)["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] == "1"
     assert stable_profile_flags(inherited, "default", "CHECK", True)["BLENDER_MULTIRES_SURFACE_AUDIT03"] == "1"
     assert "BLENDER_LAYER_RESP_TRACE" not in stable_profile_flags(inherited, "default", "TIMING", True)
-    for profile in ("legacy", "default", "optimized"):
+    assert stable_profile_flags(inherited, "word_off", "TIMING", True) == {
+        "BSE_PERF01_PHASE": "TIMING", "BLENDER_MULTIRES_XPERF_WORD_CLEAR": "0"}
+    assert stable_profile_flags(inherited, "word_default", "TIMING", True) == {
+        "BSE_PERF01_PHASE": "TIMING"}
+    assert stable_profile_flags(inherited, "word_default", "CHECK", True)["BLENDER_MULTIRES_XPERF_TRACE"] == "1"
+    assert "BLENDER_MULTIRES_XPERF_WORD_CLEAR" not in stable_profile_flags(inherited, "word_default", "CHECK", True)
+    for profile in ("legacy", "default", "optimized", "word_off", "word_default"):
         assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert parse_evidence("[STABLE01_S02_PREPUBLICATION] result=MISMATCH master_stores=0 authority=0")["STABLE01_S02_PREPUBLICATION"] == [dict(result="MISMATCH", master_stores="0", authority="0")]
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
@@ -952,7 +1029,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -1000,7 +1077,7 @@ def main():
         if name.startswith("stable_"):
             stable_profile = options[options.index("--stable-profile")+1]
             level = options[options.index("--level")+1]
-            if stable_profile != "legacy":
+            if stable_profile not in ("legacy", "word_off"):
                 origin = stable_origins.get(level)
                 if origin is None:
                     report["cells"].append(dict(cell=name, status="COMMON_FIXTURE_UNAVAILABLE"))
@@ -1199,7 +1276,7 @@ def main():
                     digest(run/"factory_layer.blend") == row["fixture_sha256"] and
                     (prepared/"factory_layer.blend").is_file() and
                     digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
-                if profile == "legacy" and row["fixture_provenance_match"]:
+                if profile in ("legacy", "word_off") and row["fixture_provenance_match"]:
                     stable_origins[level] = run
                 row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
                 row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
@@ -1219,6 +1296,13 @@ def main():
                 required = ("PREPARE", "CHECK", "TIMING", "REOPEN") if "--reconstruction" in options else ("PREPARE", "CHECK", "TIMING")
                 row["profile_flags"] = flag_records
                 row["profile_flags_match"] = all(flag_records.get(p) == expected[p] for p in required)
+                if profile in ("word_off", "word_default"):
+                    check_log = run/"GLOBAL_CHECK"/"stdout.log"
+                    log = check_log.read_text(encoding="utf-8", errors="replace") if check_log.is_file() else ""
+                    # Explicit-off emits no marker. Default needs actual positive WORD exercise.
+                    xp = xperf_recovery_evidence(log, "word" if profile == "word_default" else "control")
+                    row["word_check"] = xp
+                    row["word_check_valid"] = check_log.is_file() and xp["complete"] and xp["requested_exercised"]
                 if "--reconstruction" in options:
                     reconstruction = load(run/"reconstruction.json") or {}
                     row["hard_invariants"] = reconstruction.get("hard_invariants")
@@ -1239,6 +1323,8 @@ def main():
                 row.get("fixture_provenance_match") and
                 row.get("timing_evidence", {}).get("per_stroke_effect_verified") is True):
                 row["status"] = "STABLE_PROFILE_INCOMPLETE"
+            if row.get("word_check_valid") is False:
+                row["status"] = "WORD_CHECK_NOT_EXERCISED_OR_INCOMPLETE"
             if row.get("refresh_control_observed") is False:
                 row["status"]="REFRESH_CONTROL_NOT_EXERCISED"
             elif row.get("f22_observation", {}).get("complete") is False:
@@ -1299,6 +1385,11 @@ def main():
                 rc2=args.suite=="stable01-rc2-shadow")
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
+            return 2
+    if args.suite == "stable01-word-operational":
+        report["word_operational_review"] = word_operational_review(report["cells"], args.repeats)
+        write(out/"campaign.json",report)
+        if not all(v["matched"] for v in report["word_operational_review"].values()):
             return 2
     print("F20 REPORT:",out,flush=True)
     return 0 if all(c["status"]=="COMPLETE_REVIEW_REQUIRED" for c in report["cells"]) else 2
