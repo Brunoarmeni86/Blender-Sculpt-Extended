@@ -17704,6 +17704,20 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         !CustomData_external_test(&mesh->corner_data, CD_MDISPS);
     const bool keep_implicit_zero = zero_env ? std::strcmp(zero_env, "1") == 0 : ordinary_sparse;
     Array<uint8_t> keep_null(keep_implicit_zero ? mesh->corners_num : 0, uint8_t(0));
+    /* A complete exact comparison is a sufficient certificate to retain
+     * an allocated page. Never infer equality from a dirty footprint.
+     * Keep master generations, evaluator invalidation and full sync unchanged. */
+    const char *retain_env = BLI_getenv("BLENDER_SCULPT_COMMIT_RETAIN_EXACT_PAGES");
+    const bool retain_exact_pages = ordinary_sparse &&
+        (!retain_env || std::strcmp(retain_env, "1") == 0) &&
+        t1532_geometry_only && BLI_thread_is_main() && !ss.cache && !ss.filter_cache &&
+        !ss.expand_cache && !DEG_is_evaluated_id(&object->id) &&
+        !DEG_is_evaluated_id(&mesh->id) && ID_REAL_USERS(&mesh->id) == 1 &&
+        !object->id.lib && !object->id.override_library && !mesh->id.lib &&
+        !mesh->id.override_library && !mesh->key && object->modifiers.is_single() &&
+        !(mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+        !mmd->sculpt_shrinkwrap_enabled;
+    Array<uint8_t> keep_exact(retain_exact_pages ? mesh->corners_num : 0, uint8_t(0));
     const auto extract_range = [&](const IndexRange range) {
       for (const int corner : range) {
         bool implicit_zero = keep_implicit_zero && layer->disps[corner].disps == nullptr &&
@@ -17759,6 +17773,20 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         }
         if (keep_implicit_zero) {
           keep_null[corner] = uint8_t(implicit_zero && extract_ok[corner]);
+        }
+        if (retain_exact_pages && extract_ok[corner]) {
+          const MDisps &old = layer->disps[corner];
+          const MDisps &next = result[corner];
+          const size_t bytes = size_t(next.totdisp) * sizeof(float[3]);
+          /* Compare only complete validated, distinct allocations. Signed
+           * zeros are significant. No numeric tolerance or hash-only proof. */
+          if (old.disps && next.disps && old.disps != next.disps &&
+              old.level == next.level && old.totdisp == next.totdisp &&
+              next.totdisp > 0 && MEM_allocN_len(old.disps) == bytes &&
+              MEM_allocN_len(next.disps) == bytes &&
+              std::memcmp(old.disps, next.disps, bytes) == 0) {
+            keep_exact[corner] = uint8_t(1);
+          }
         }
       }
     };
@@ -18013,7 +18041,14 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     /* All participating storage was acquired and validated above. */
     mesh->runtime->multires_master_writes.before_layer_payload_write();
     int kept_implicit_grids = 0;
+    int kept_exact_grids = 0;
+    uint64_t kept_exact_bytes = 0;
     for (int corner = 0; corner < mesh->corners_num; corner++) {
+      if (retain_exact_pages && keep_exact[corner]) {
+        ++kept_exact_grids;
+        kept_exact_bytes += uint64_t(result[corner].totdisp) * sizeof(float[3]);
+        continue; /* Scratch frees its own equal candidate, not the live page. */
+      }
       if (keep_implicit_zero && keep_null[corner]) {
         /* Scratch retains ownership of its full candidate; no pointer exchange. */
         ++kept_implicit_grids;
@@ -18032,6 +18067,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     }
     if (keep_implicit_zero && commit_route_trace) {
       std::printf("[PERF06_KEEP_IMPLICIT_ZERO] grids=%d authority=0\n", kept_implicit_grids);
+      std::fflush(stdout);
+    }
+    if (commit_route_trace) {
+      std::printf("[STABLE01_RETAIN_EXACT_PAGES] route=%s retained=%d grids=%d bytes=%llu authority=0\n",
+                  retain_exact_pages ? "COMPARE" : "LEGACY", kept_exact_grids,
+                  mesh->corners_num, static_cast<unsigned long long>(kept_exact_bytes));
       std::fflush(stdout);
     }
     trace_phase("publish");

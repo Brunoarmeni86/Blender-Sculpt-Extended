@@ -16,6 +16,7 @@ on:
       - experiment/stable01-operational-persistence
       - experiment/stable01-operational-assignment
       - experiment/stable01-operational-tangent-sparse
+      - experiment/stable01-operational-page-retention
   workflow_dispatch:
 permissions:
   contents: read

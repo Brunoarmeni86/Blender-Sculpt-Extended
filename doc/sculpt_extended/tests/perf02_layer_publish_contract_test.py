@@ -143,6 +143,19 @@ class LayerPublishContract(unittest.TestCase):
             self.assertIn(token, block)
         self.assertNotIn("MEM_SAFE_DELETE", block)
 
+    def test_exact_page_retention_uses_bytes_not_dirty_footprint(self):
+        block = self.source.split('const char *retain_env = BLI_getenv("BLENDER_SCULPT_COMMIT_RETAIN_EXACT_PAGES")', 1)[1]
+        compare, publish = block.split("/* All participating storage was acquired and validated above. */", 1)
+        for token in ("ordinary_sparse", "old.disps != next.disps",
+                      "MEM_allocN_len(old.disps) == bytes", "MEM_allocN_len(next.disps) == bytes",
+                      "std::memcmp(old.disps, next.disps, bytes) == 0", "keep_exact[corner] = uint8_t(1)"):
+            self.assertIn(token, compare)
+        publish = publish.split('trace_phase("publish");', 1)[0]
+        self.assertLess(publish.index("before_layer_payload_write()"), publish.index("if (retain_exact_pages && keep_exact[corner])"))
+        self.assertLess(publish.index("if (retain_exact_pages && keep_exact[corner])"), publish.index("std::swap(layer->disps[corner].disps"))
+        self.assertNotIn("MEM_new", publish)
+        self.assertNotIn("position_grids", compare.split("const auto extract_range", 1)[1].split('trace_phase("extract_active_layer")', 1)[0])
+
     def test_detached_modifier_uses_explicit_dna_borrow(self):
         for expression in ("mmd", "*mmd"):
             self.assertIn("MultiresModifierData candidate_mmd = dna::shallow_copy(" +
