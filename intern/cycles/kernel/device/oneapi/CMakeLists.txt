@@ -244,10 +244,25 @@ if(WITH_CYCLES_DEVICE_ONEAPI)
       -L"${sycl_compiler_root}/../compiler/lib/intel64_win" # To find libircmt.lib (when using `icpx`)
     )
 
+    # Retain the MSVC/Windows SDK toolchain search path. Replacing PATH
+    # with only ocloc and SYCL hides link.exe and other native tools.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.25")
+      set(oneapi_windows_env
+        --modify "PATH=path_list_prepend:${sycl_compiler_root}"
+        --modify "PATH=path_list_prepend:${OCLOC_INSTALL_DIR}"
+        --
+      )
+    else()
+      # Older supported CMake: capture the configure-time developer PATH.
+      string(REPLACE ";" "\\;" oneapi_inherited_path "$ENV{PATH}")
+      set(oneapi_windows_env
+        "PATH=${OCLOC_INSTALL_DIR}\;${sycl_compiler_root}\;${oneapi_inherited_path}"
+      )
+    endif()
     add_custom_command(
       OUTPUT ${cycles_kernel_oneapi_lib} ${cycles_kernel_oneapi_linker_lib}
       COMMAND ${CMAKE_COMMAND} -E env
-        "PATH=${OCLOC_INSTALL_DIR}\;${sycl_compiler_root}"
+        "${oneapi_windows_env}"
         ${SYCL_COMPILER}
         "$<$<CONFIG:Release>:${sycl_compiler_flags_Release}>"
         "$<$<CONFIG:RelWithDebInfo>:${sycl_compiler_flags_RelWithDebInfo}>"
