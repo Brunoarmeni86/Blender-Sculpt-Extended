@@ -199,6 +199,7 @@ struct OpenSubdiv_Evaluator {
 OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     blender::opensubdiv::TopologyRefinerImpl *topology_refiner,
     eOpenSubdivEvaluator evaluator_type,
-    OpenSubdiv_EvaluatorCache *evaluator_cache_descr);
+    OpenSubdiv_EvaluatorCache *evaluator_cache_descr,
+    bool request_prepared_cpu_assets_s02 = false);
 
 #endif  // OPENSUBDIV_EVALUATOR_IMPL_H_

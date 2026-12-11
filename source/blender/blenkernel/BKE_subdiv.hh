@@ -287,6 +287,9 @@ struct Subdiv {
    * owner makes topology_refiner an alias, never a separately deleted pointer.
    * Does not own an evaluator, displacement, Mesh or CCG. */
   std::shared_ptr<const SharedCpuTopologyS02> shared_cpu_topology_s02;
+  /* Operational experiment: opt in only from the ordinary Sculpt CCG caller.
+   * Never changes the numeric/displacement evaluator ownership contract. */
+  bool request_prepared_cpu_assets_s02 = false;
   /* Transferred through the topology-only runtime entry; never consulted
    * by ordinary existing-CCG reevaluation or regional sculpt writers. */
   std::shared_ptr<const LimitSampleCacheS08> limit_samples_s08;

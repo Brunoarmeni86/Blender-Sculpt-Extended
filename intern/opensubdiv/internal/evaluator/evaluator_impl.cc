@@ -581,7 +581,8 @@ OpenSubdiv_Evaluator::~OpenSubdiv_Evaluator()
 OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     blender::opensubdiv::TopologyRefinerImpl *topology_refiner,
     eOpenSubdivEvaluator evaluator_type,
-    OpenSubdiv_EvaluatorCache *evaluator_cache_descr)
+    OpenSubdiv_EvaluatorCache *evaluator_cache_descr,
+    const bool request_prepared_cpu_assets_s02)
 {
   using namespace blender::opensubdiv;
   blender::opensubdiv::trace_v01::Scope eval_trace(topology_refiner);
@@ -645,8 +646,10 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   }
   eval_trace.mark(already_refined ? "topology_reuse" : "topology_refine");
   const char *prepared_env = std::getenv("BLENDER_OPENSUBDIV_PREPARED_ASSETS_S02");
+  const bool explicit_prepared = prepared_env && prepared_env[0] == '1' &&
+                                 prepared_env[1] == '\0';
   const bool use_prepared = evaluator_type == OPENSUBDIV_EVALUATOR_CPU &&
-                            prepared_env && prepared_env[0] == '1' && prepared_env[1] == '\0';
+                            (prepared_env ? explicit_prepared : request_prepared_cpu_assets_s02);
   if (use_prepared && already_refined) {
     auto assets = topology_refiner->prepared_cpu_assets.lock();
     if (assets && assets->refiner == refiner && assets->level == level &&
@@ -663,7 +666,7 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
       evaluator->patch_map = evaluator->prepared_assets->map.get();
       evaluator->patch_table = evaluator->prepared_assets->patches.get();
       eval_trace.mark("prepared_assets_reused");
-      std::printf("[OPENSUBDIV_S02_ASSETS] result=REUSE\n");
+      if (explicit_prepared) std::printf("[OPENSUBDIV_S02_ASSETS] result=REUSE\n");
       return evaluator.release();
     }
   }
@@ -834,12 +837,12 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
     evaluator->patch_map = prepared->map.get();
     evaluator->patch_table = prepared->patches.get();
     topology_refiner->prepared_cpu_assets = prepared;
-    std::printf("[OPENSUBDIV_S02_ASSETS] result=CREATE\n");
+    if (explicit_prepared) std::printf("[OPENSUBDIV_S02_ASSETS] result=CREATE\n");
   }
   else {
     evaluator->patch_map = patch_map.release();
     evaluator->patch_table = patch_owner.release();
-    if (use_prepared) {
+    if (explicit_prepared && use_prepared) {
       std::printf("[OPENSUBDIV_S02_ASSETS] result=BUDGET_FALLBACK\n");
     }
   }

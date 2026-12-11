@@ -83,7 +83,8 @@ bool eval_begin(Subdiv *subdiv,
         opensubdiv_evaluator_from_subdiv_evaluator_type(evaluator_type);
     stats_begin(&subdiv->stats, SUBDIV_STATS_EVALUATOR_CREATE);
     subdiv->evaluator = openSubdiv_createEvaluatorFromTopologyRefiner(
-        subdiv->topology_refiner, opensubdiv_evaluator_type, evaluator_cache);
+        subdiv->topology_refiner, opensubdiv_evaluator_type, evaluator_cache,
+        subdiv->request_prepared_cpu_assets_s02);
     stats_end(&subdiv->stats, SUBDIV_STATS_EVALUATOR_CREATE);
     profile.mark("create_evaluator");
     if (subdiv->evaluator == nullptr) {
