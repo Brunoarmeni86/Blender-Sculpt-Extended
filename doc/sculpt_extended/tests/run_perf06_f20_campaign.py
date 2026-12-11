@@ -147,9 +147,9 @@ def matrix(suite):
                          (option, "--level", str(level), "--grid", "17", "--layers", "1")))
         rows.append((feature + "_operational_cube_mask",
                      (option, "--level", "4", "--grid", "17", "--layers", "1", "--subdiv-fixture", "cube-mask")))
-    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational"):
+    if suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational"):
         feature = suite.split("-")[1]
-        for level in (4, 5, 6, 7):
+        for level in ((4,) if feature == "sparse" else (4, 5, 6, 7)):
             for profile in (feature + "_off", feature + "_default"):
                 opts = ("--stable-profile", profile, "--level", str(level), "--grid", "17",
                         "--layers", "3" if level == 4 else "1",
@@ -788,7 +788,7 @@ def word_operational_review(cells, repeats, feature="word"):
               "level", "master_level")
     result = {}
     by_name = {r["cell"]: r for r in cells}
-    for level in (4, 5, 6, 7):
+    for level in ((4,) if feature == "sparse" else (4, 5, 6, 7)):
         row = dict(matched=False, production_authority=False)
         result[str(level)] = row
         try:
@@ -811,7 +811,8 @@ def word_operational_review(cells, repeats, feature="word"):
                     snapshots = [load(p/("GLOBAL_"+phase)/(label+".json")) for p in paths]
                     if any(not isinstance(s,dict) or not all(k in s for k in fields) for s in snapshots):
                         raise ValueError("Missing channel snapshot: " + phase + "/" + label)
-                    if any(snapshots[0][k] != snapshots[1][k] for k in fields):
+                    compare_fields = tuple(k for k in fields if not (feature == "sparse" and k == "layer_hash" and label != "initial"))
+                    if any(snapshots[0][k] != snapshots[1][k] for k in compare_fields):
                         raise ValueError("Channel hash mismatch: " + phase + "/" + label)
             if level == 4:
                 from audit03_surface_compare import compare
@@ -824,15 +825,39 @@ def word_operational_review(cells, repeats, feature="word"):
                             evidence.get("exact_protection") is True and
                             evidence.get("nonfinite_samples") == 0):
                         raise ValueError("Raw surface mismatch: " + phase + "/" + label)
+                if feature == "sparse":
+                    from run_perf01_layer_pilot import layer_grid_snapshots, layer_grid_compare
+                    audit = {}
+                    for phase, label in boundaries:
+                        snaps = [layer_grid_snapshots((p/phase/"stdout.log").read_text(
+                            encoding="utf-8", errors="replace")).get(label) for p in paths]
+                        evidence = layer_grid_compare(*snaps)
+                        if not (evidence.get("result") == "MEASURED" and
+                                evidence.get("logical_changed") == [] and evidence.get("exact_changed") == [] and
+                                evidence.get("metadata_equal") is True and evidence.get("l0_equal") is True):
+                            raise ValueError("Sparse expanded grid mismatch: " + phase + "/" + label)
+                        allocation = evidence["allocation_changed"]
+                        if len(allocation) != evidence["allocated_zero_compactions"] or (label == "INITIAL" and allocation):
+                            raise ValueError("Unexpected sparse allocation difference: " + label)
+                        # Every differing allocation is zero in both expanded hashes,
+                        # and only the candidate can retain a null grid.
+                        for key in map(tuple, allocation):
+                            if snaps[0]["rows"][key]["allocated"] != "1" or snaps[1]["rows"][key]["allocated"] != "0":
+                                raise ValueError("Unexpected sparse allocation direction")
+                        audit[label] = evidence
+                    if not audit["REOPEN"]["allocation_changed"]:
+                        raise ValueError("Sparse retention not exercised at reopen")
+                    row["expanded_grid_audit"] = audit
+                    row["timing_layer_hash_comparison"] = "NOT_REQUIRED_REPRESENTATION_DIFFERS; expanded grid evidence CHECK only"
                 if not all(r.get("hard_invariants") is True for r in (a,b)):
                     raise ValueError("L4 hard invariants not satisfied")
                 row["numeric_acceptance"] = [r.get("numeric_acceptance") for r in (a,b)]
             row.update(matched=True, fixture_sha256=a["fixture_sha256"],
                        timing={p: r["timing_evidence"]["timing"]
                                for p,r in (("off",a),("default",b))},
-                       scope="SAME_BINARY_DRAW_CHANNEL_PARITY",
+                       scope="SPARSE_EXPANDED_CHECK_PARITY" if feature == "sparse" else "SAME_BINARY_DRAW_CHANNEL_PARITY",
                        raw_surface_parity=(level == 4))
-        except (KeyError, TypeError, ValueError, OSError) as exc:
+        except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
             row["error"] = str(exc)
     return result
 
@@ -852,6 +877,8 @@ def self_test():
     assert len(compose) == 8
     assign = matrix("stable01-assign-operational")
     assert len(assign) == 8
+    assert len(matrix("stable01-tangent-operational")) == 8
+    assert len(matrix("stable01-sparse-operational")) == 2
     assert all(w[1][2:] == a[1][2:] for w,a in zip(word,assign))
     assert all(w[1][2:] == c[1][2:] for w,c in zip(word,compose))
     assert all(w[1][2:] == s[1][2:] for w,s in zip(word,scratch))
@@ -904,15 +931,17 @@ def self_test():
     assert stable_profile_flags(inherited, "pbvh_default", "CHECK", True)["BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300"] == "1"
     assert stable_profile_flags(inherited, "scratch_off", "TIMING", True) == {
         "BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_SCRATCH_NO_SNAPSHOT": "0",
-        "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"}
-    assert stable_profile_flags(inherited, "scratch_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"}
+        "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0", "BLENDER_SCULPT_COMMIT_DIRECT_TANGENT": "0"}
+    assert stable_profile_flags(inherited, "scratch_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0", "BLENDER_SCULPT_COMMIT_DIRECT_TANGENT": "0"}
     assert stable_profile_flags(inherited, "compose_off", "TIMING", True) == {
         "BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_SKIP_COMPOSE": "0"}
     assert stable_profile_flags(inherited, "compose_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert stable_profile_flags(inherited, "compose_default", "REOPEN", True)["BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03"] == "1"
     assert stable_profile_flags(inherited, "assign_off", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING", "BLENDER_SCULPT_COMMIT_DIRECT_ASSIGN": "0"}
     assert stable_profile_flags(inherited, "assign_default", "TIMING", True) == {"BSE_PERF01_PHASE": "TIMING"}
-    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default", "compose_off", "compose_default", "assign_off", "assign_default"):
+    assert stable_profile_flags(inherited, "tangent_off", "TIMING", True)["BLENDER_SCULPT_COMMIT_DIRECT_TANGENT"] == "0"
+    assert stable_profile_flags(inherited, "sparse_off", "TIMING", True)["BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06"] == "0"
+    for profile in ("legacy", "default", "optimized", "word_off", "word_default", "pbvh_off", "pbvh_default", "scratch_off", "scratch_default", "compose_off", "compose_default", "assign_off", "assign_default", "tangent_off", "tangent_default", "sparse_off", "sparse_default"):
         assert stable_profile_flags(inherited, profile, "PREPARE", True) == {"BSE_PERF01_PHASE": "TIMING"}
     assert parse_evidence("[STABLE01_S02_PREPUBLICATION] result=MISMATCH master_stores=0 authority=0")["STABLE01_S02_PREPUBLICATION"] == [dict(result="MISMATCH", master_stores="0", authority="0")]
     assert not f22_observation(parse_evidence(""), {}, True)["complete"]
@@ -1073,7 +1102,7 @@ def main():
     p.add_argument("--blender", type=Path)
     p.add_argument("--binary-commit")
     p.add_argument("--root", type=Path)
-    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational","stable01-compose-operational","stable01-assign-operational"), default="all")
+    p.add_argument("--suite", choices=("all","check","scale","f21","f22","stable01","stable01-all","stable01-repair","stable01-rc0-probe","stable01-rc1-recovery","stable01-rc1b-audit","stable01-xperf-audit","stable01-rc2-shadow","stable01-word-operational","stable01-pbvh-operational","stable01-subdiv-operational","stable01-normals-operational","stable01-scratch-operational","stable01-compose-operational","stable01-assign-operational","stable01-tangent-operational","stable01-sparse-operational"), default="all")
     p.add_argument("--repeats", type=int, default=11, choices=range(2,33))
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
@@ -1121,7 +1150,7 @@ def main():
         if name.startswith("stable_"):
             stable_profile = options[options.index("--stable-profile")+1]
             level = options[options.index("--level")+1]
-            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off"):
+            if stable_profile not in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off"):
                 origin = stable_origins.get(level)
                 if origin is None:
                     report["cells"].append(dict(cell=name, status="COMMON_FIXTURE_UNAVAILABLE"))
@@ -1320,7 +1349,7 @@ def main():
                     digest(run/"factory_layer.blend") == row["fixture_sha256"] and
                     (prepared/"factory_layer.blend").is_file() and
                     digest(prepared/"factory_layer.blend") == row["fixture_sha256"])
-                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off") and row["fixture_provenance_match"]:
+                if profile in ("legacy", "word_off", "pbvh_off", "scratch_off", "compose_off", "assign_off", "tangent_off", "sparse_off") and row["fixture_provenance_match"]:
                     stable_origins[level] = run
                 row["timing_evidence"] = (results or {}).get("GLOBAL_TIMING", {})
                 row["route_evidence"] = (results or {}).get("GLOBAL_CHECK", {}).get("route_evidence")
@@ -1377,6 +1406,18 @@ def main():
                     row["operational_check_valid"] = len(receipts) >= 3 and all(
                         route == expected_route and result == "OK" and int(samples) > 0
                         for route, result, samples in receipts)
+                if profile in ("tangent_off", "tangent_default", "sparse_off", "sparse_default"):
+                    check_log = run/"GLOBAL_CHECK"/"stdout.log"
+                    log = check_log.read_text(encoding="utf-8", errors="replace") if check_log.is_file() else ""
+                    if profile.startswith("tangent_"):
+                        receipts = re.findall(r"\[STABLE01_DIRECT_TANGENT\] route=(\S+) samples=(\d+)", log)
+                        expected_route = "DIRECT" if profile == "tangent_default" else "LEGACY"
+                        valid = len(receipts) >= 3 and all(route == expected_route and int(samples) > 0 for route, samples in receipts)
+                    else:
+                        receipts = re.findall(r"\[PERF06_KEEP_IMPLICIT_ZERO\] grids=(\d+) authority=0", log)
+                        valid = (len(receipts) >= 3 and sum(map(int, receipts)) > 0) if profile == "sparse_default" else not receipts
+                    row["operational_check"] = receipts
+                    row["operational_check_valid"] = check_log.is_file() and valid
                 if "--reconstruction" in options:
                     reconstruction = load(run/"reconstruction.json") or {}
                     row["layer_grid_audit"] = load(run/"layer_grid_audit.json") or {}
@@ -1473,7 +1514,7 @@ def main():
         write(out/"campaign.json",report)
         if not all(x["byte_identical"] for x in report["fixture_pairing"].values()):
             return 2
-    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational"):
+    if args.suite in ("stable01-word-operational", "stable01-pbvh-operational", "stable01-scratch-operational", "stable01-compose-operational", "stable01-assign-operational", "stable01-tangent-operational", "stable01-sparse-operational"):
         feature = args.suite.split("-")[1]
         key = feature + "_operational_review"
         report[key] = word_operational_review(report["cells"], args.repeats, feature)

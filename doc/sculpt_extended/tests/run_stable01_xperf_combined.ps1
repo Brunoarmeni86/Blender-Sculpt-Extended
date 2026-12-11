@@ -12,6 +12,7 @@ param(
     [switch]$ScratchOperationalOnly,
     [switch]$CommitOperationalOnly,
     [switch]$AssignOperationalOnly,
+    [switch]$TangentSparseOperationalOnly,
     [switch]$OperationalAll,
     [string]$PythonExe = ''
 )
@@ -61,9 +62,9 @@ try {
 
     $Runner = Join-Path $PSScriptRoot 'run_perf06_f20_campaign.py'
     $Python = if ($PythonExe) { (Get-Command $PythonExe -ErrorAction Stop).Source } else { (Get-Command python -ErrorAction Stop).Source }
-    $Focused = @(@($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly, $NormalsOperationalOnly, $ScratchOperationalOnly, $CommitOperationalOnly, $AssignOperationalOnly, $OperationalAll) | Where-Object { $_.IsPresent })
+    $Focused = @(@($WordOperationalOnly, $PbvhOperationalOnly, $SubdivOperationalOnly, $NormalsOperationalOnly, $ScratchOperationalOnly, $CommitOperationalOnly, $AssignOperationalOnly, $TangentSparseOperationalOnly, $OperationalAll) | Where-Object { $_.IsPresent })
     if ($Focused.Count -gt 1) { throw 'Select only one focused suite or -OperationalAll' }
-    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational') } elseif ($OperationalAll) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
+    $Suites = if ($WordOperationalOnly) { @('stable01-word-operational') } elseif ($PbvhOperationalOnly) { @('stable01-pbvh-operational') } elseif ($SubdivOperationalOnly) { @('stable01-subdiv-operational') } elseif ($NormalsOperationalOnly) { @('stable01-normals-operational') } elseif ($ScratchOperationalOnly) { @('stable01-scratch-operational') } elseif ($AssignOperationalOnly) { @('stable01-assign-operational') } elseif ($TangentSparseOperationalOnly) { @('stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($CommitOperationalOnly) { @('stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } elseif ($OperationalAll) { @('stable01-word-operational','stable01-pbvh-operational','stable01-subdiv-operational','stable01-normals-operational','stable01-scratch-operational','stable01-compose-operational','stable01-assign-operational','stable01-tangent-operational','stable01-sparse-operational') } else { @('stable01-rc1b-audit','stable01-xperf-audit') }
     if (!$SubdivOperationalOnly -and !$NormalsOperationalOnly) {
         & $Python -c "import numpy; print(numpy.__version__)"
         if ($LASTEXITCODE -ne 0) { throw "NumPy missing in runner interpreter $Python. Install NumPy there or pass -PythonExe with a NumPy-enabled interpreter." }
