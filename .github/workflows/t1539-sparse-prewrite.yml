@@ -34,6 +34,11 @@ jobs:
           /tmp/fix02_fp32
           g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_fp32_compensated_test.cc -o /tmp/fix02_fp32_san
           /tmp/fix02_fp32_san
+      - name: FIX02-B2 strict binary32 forward replay
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_fp32_forward_replay.cc -o /tmp/fix02_forward
+          /tmp/fix02_forward --self-test
+          python -m py_compile doc/sculpt_extended/tests/stable01_fp32_forward_replay.py
       - name: CLEAN full Release configure contract self-test
         run: |
           python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test
