@@ -514,10 +514,13 @@ class Contract(unittest.TestCase):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
         mesh=(root/"sculpt_draw_transport_mesh_v01.hh").read_text()
+        binding=src.split("inline bool binding_valid(State &state",1)[1].split("inline bool move(State &state",1)[0]
+        self.assertIn("bke::object::pbvh_get(*ob) != state.source_pbvh",binding)
+        self.assertIn("!grid_binding_valid(*ccg)",binding)
+        self.assertIn("state.source_pbvh->partition_generation() != state.source_partition_generation",binding)
         move=src.split("inline bool move(State &state",1)[1]
-        self.assertLess(move.index("bke::object::pbvh_get(*ob) != state.source_pbvh"),
+        self.assertLess(move.index("!binding_valid(state, CTX_data_active_object(C))"),
                         move.index("move_mesh(state"))
-        self.assertIn("!grid_binding_valid(*ccg)",move)
         self.assertLess(src.index("!valid_region.load"),src.index("BLI_bvhtree_new(int(triangle_count)"))
         self.assertIn("!finite(sample.position + delta)",mesh)
         self.assertIn("state.mesh_surface.size() >= size_t(std::numeric_limits<int>::max())",mesh)
