@@ -488,6 +488,33 @@ class Contract(unittest.TestCase):
         definition=definition.split('RNA_def_property(srna, "group_id"',1)[0]
         self.assertIn("PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE",definition)
 
+    def test_open_undo_node_binding_is_not_persistent_identity(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        reader=src.split("static const Node *get_node(",1)[1].split(
+            "static void store_vert_visibility_grids(",1)[0]
+        lookup=reader.index("undo_nodes_by_pbvh_node.lookup_ptr(node)")
+        for guard in ("live_node_owner != &object",
+                      "live_node_owner_uid != object.id.session_uid",
+                      "live_node_data != object.data",
+                      "live_node_data_uid != object.data->session_uid",
+                      "live_node_session != object.runtime->sculpt_session",
+                      "tree != step_data->live_node_tree",
+                      "tree->partition_generation() != step_data->live_node_partition"):
+            self.assertLess(reader.index(guard), lookup)
+        begin=src.split("void push_begin_ex(",1)[1].split("void push_pivot_begin(",1)[0]
+        self.assertIn("live_node_partition = pbvh.partition_generation()",begin)
+        end=src.split("void push_end_ex(",1)[1].split("void push_end(",1)[0]
+        self.assertLess(end.index("undo_nodes_by_pbvh_node.clear()"),
+                        end.index("live_node_tree = nullptr"))
+        self.assertLess(end.index("live_node_partition = 0"),
+                        end.index("std::make_unique<PositionUndoStorage>"))
+        getters=src.split("std::optional<OrigPositionData> orig_position_data_lookup_mesh_all_verts(",1)[1]
+        self.assertNotIn("undo::get_node(&node,",getters)
+        self.assertEqual(getters.count("undo::get_node(object, &node,"),8)
+        self.assertIn("unode->position.size() != node.all_verts().size()",getters)
+        self.assertIn("unode->normal.size() != count",getters)
+        self.assertIn("unode->grid_color_present.size() != unode->grids.size()",getters)
+
     def test_draw_transport_modal_owner_and_ablation(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         dt=(root/"sculpt_draw_transport_v01.hh").read_text()
