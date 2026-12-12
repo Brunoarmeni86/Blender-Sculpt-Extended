@@ -131,7 +131,9 @@ class SeparateOwnedPages {
  * must release exactly the recorded allocation, not traverse child pointers.
  * Pointer aliases in candidate descriptors do not grant ownership. The caller
  * must disarm descriptors before ledger cleanup and retire/transfer entries
- * at every remap, replacement and ownership handoff. Not yet a native adapter. */
+ * at every remap, replacement and ownership handoff. The exact detached
+ * companion path uses this journal continuously; native Mesh/BMesh CustomData
+ * lifetimes and Main publication are not covered. */
 class SeparateAllocationLedger {
  public:
   using Release = void (*)(void *) noexcept;
@@ -314,7 +316,9 @@ namespace bke::multires_layers {
  * discarded color/Face Set slots use valid empty/uniform descriptors.
  * With omit_corrections, Axis/Low must be independently reconstructed.
  * Source extents must have been validated by the native source census.
- * Destination must be a disarmed, empty owner. Remap before evaluation. */
+ * Destination must be a disarmed, empty owner. Remap before evaluation.
+ * The caller must abandon the pair on failure and disarm BOTH graphs before
+ * releasing the common ledger. No recursive clear or ownership handoff. */
 bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
