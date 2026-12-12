@@ -5362,7 +5362,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
         return "Separate corrected subset copy refused";
       }
       candidate.sculpt_layer_recording = 0;
-      if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part) ||
+      if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true) || !compatible(candidate, *part) ||
           !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
         return "Separate Low solve probe failed private High remap or identity witness";
       }
@@ -5416,7 +5416,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return "Separate ordinary subset copy refused";
     }
     candidate.sculpt_layer_recording = 0;
-    if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part) ||
+    if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true) || !compatible(candidate, *part) ||
         !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
       return "Separate private companion remap or identity witness failed";
     }
