@@ -413,6 +413,18 @@ struct StepData {
   /** Name of the object associated with this undo data (`object.id.name`). */
   std::string object_name;
 
+  /* Only the OPEN node-map uses PBVH addresses as keys. Never interpret these
+   * addresses as persistent Undo identity: a rebuilt tree may reuse them.
+   * Non-owning tokens are compared to the current live objects, never dereferenced.
+   * Stored Undo/Redo continues to use its existing index and payload authority. */
+  const Object *live_node_owner = nullptr;
+  unsigned int live_node_owner_uid = 0;
+  const ID *live_node_data = nullptr;
+  unsigned int live_node_data_uid = 0;
+  const SculptSession *live_node_session = nullptr;
+  const bke::pbvh::Tree *live_node_tree = nullptr;
+  uint64_t live_node_partition = 0;
+
   /** Name of the object's active shape key when the undo step was created. */
   std::string active_shape_key_name;
   std::string base_modifier_name;
@@ -4556,19 +4568,31 @@ static void free_step_data(StepData &step_data)
  *
  * This is only possible when building an undo step, in between #push_begin and #push_end.
  */
-static const Node *get_node(const bke::pbvh::Node *node, const Type type)
+static const Node *get_node(const Object &object,
+                            const bke::pbvh::Node *node,
+                            const Type type)
 {
-  StepData *step_data = get_step_data();
-  if (!step_data) {
+  const StepData *step_data = get_step_data();
+  if (!step_data || step_data->type != type ||
+      step_data->live_node_owner != &object ||
+      step_data->live_node_owner_uid != object.id.session_uid ||
+      !object.data || step_data->live_node_data != object.data ||
+      step_data->live_node_data_uid != object.data->session_uid ||
+      !object.runtime || !object.runtime->sculpt_session ||
+      step_data->live_node_session != object.runtime->sculpt_session)
+  {
     return nullptr;
   }
-  if (step_data->type != type) {
+  const bke::pbvh::Tree *tree = bke::object::pbvh_get(object);
+  if (!tree || tree != step_data->live_node_tree ||
+      tree->partition_generation() != step_data->live_node_partition)
+  {
     return nullptr;
   }
   /* This access does not need to be locked because this function is not expected to be called
    * while the per-node undo data is being pushed. In other words, this must not be called
    * concurrently with #push_node. */
-  std::unique_ptr<Node> *node_ptr = step_data->undo_nodes_by_pbvh_node.lookup_ptr(node);
+  const std::unique_ptr<Node> *node_ptr = step_data->undo_nodes_by_pbvh_node.lookup_ptr(node);
   if (!node_ptr) {
     return nullptr;
   }
@@ -5720,6 +5744,13 @@ void push_begin_ex(const Scene & /*scene*/, Object &ob, const char *name)
   cold_trace.mark("undo_step_allocate");
   save_common_data(ob, us);
   cold_trace.mark("save_common_metadata");
+  us->data.live_node_owner = &ob;
+  us->data.live_node_owner_uid = ob.id.session_uid;
+  us->data.live_node_data = ob.data;
+  us->data.live_node_data_uid = ob.data ? ob.data->session_uid : 0;
+  us->data.live_node_session = &ss;
+  us->data.live_node_tree = &pbvh;
+  us->data.live_node_partition = pbvh.partition_generation();
 
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
@@ -5899,6 +5930,13 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
     step_data->nodes.append(std::move(node));
   }
   step_data->undo_nodes_by_pbvh_node.clear();
+  step_data->live_node_owner = nullptr;
+  step_data->live_node_owner_uid = 0;
+  step_data->live_node_data = nullptr;
+  step_data->live_node_data_uid = 0;
+  step_data->live_node_session = nullptr;
+  step_data->live_node_tree = nullptr;
+  step_data->live_node_partition = 0;
 
   /* We don't need normals in the undo stack. */
   for (std::unique_ptr<Node> &unode : step_data->nodes) {
@@ -6695,10 +6733,13 @@ void push_multires_mesh_end(bContext *C, const char *str)
 namespace ed::sculpt_paint {
 
 std::optional<OrigPositionData> orig_position_data_lookup_mesh_all_verts(
-    const Object & /*object*/, const bke::pbvh::MeshNode &node)
+    const Object &object, const bke::pbvh::MeshNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Position);
-  if (!unode) {
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Position);
+  if (!unode || unode->unique_verts_num != node.verts().size() ||
+      unode->position.size() != node.all_verts().size() ||
+      unode->normal.size() != unode->position.size())
+  {
     return std::nullopt;
   }
   return OrigPositionData{unode->position.as_span(), unode->normal.as_span()};
@@ -6716,11 +6757,18 @@ std::optional<OrigPositionData> orig_position_data_lookup_mesh(const Object &obj
                           result->normals.take_front(node.verts().size())};
 }
 
-std::optional<OrigPositionData> orig_position_data_lookup_grids(const Object & /*object*/,
+std::optional<OrigPositionData> orig_position_data_lookup_grids(const Object &object,
                                                                 const bke::pbvh::GridsNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Position);
-  if (!unode) {
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Position);
+  if (!unode || !object.runtime->sculpt_session->subdiv_ccg) {
+    return std::nullopt;
+  }
+  const SubdivCCG &ccg = *object.runtime->sculpt_session->subdiv_ccg;
+  const int64_t count = int64_t(node.grids().size()) * ccg.grid_area;
+  if (ccg.grid_area <= 0 || unode->grids.size() != node.grids().size() ||
+      unode->position.size() != count || unode->normal.size() != count)
+  {
     return std::nullopt;
   }
   return OrigPositionData{unode->position.as_span(), unode->normal.as_span()};
@@ -6746,10 +6794,10 @@ void orig_position_data_gather_bmesh(const BMLog &bm_log,
   }
 }
 
-std::optional<Span<float4>> orig_color_data_lookup_mesh(const Object & /*object*/,
+std::optional<Span<float4>> orig_color_data_lookup_mesh(const Object &object,
                                                         const bke::pbvh::MeshNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Color);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Color);
   if (!unode) {
     return std::nullopt;
   }
@@ -6759,10 +6807,16 @@ std::optional<Span<float4>> orig_color_data_lookup_mesh(const Object & /*object*
 std::optional<Span<float4>> orig_color_data_lookup_grids(const Object &object,
                                                          const bke::pbvh::GridsNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Color);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Color);
+  if (!unode) {
+    return std::nullopt;
+  }
   const SculptSession *ss = object.runtime->sculpt_session;
-  if (!unode || !ss || !ss->subdiv_ccg ||
-      unode->grid_color_side != ss->subdiv_ccg->grid_size)
+  if (!ss || !ss->subdiv_ccg ||
+      unode->grid_color_side != ss->subdiv_ccg->grid_size ||
+      unode->grid_color_present.size() != unode->grids.size() ||
+      unode->grids.size() != node.grids().size() ||
+      unode->col.size() != int64_t(node.grids().size()) * ss->subdiv_ccg->grid_area)
   {
     return std::nullopt;
   }
@@ -6776,40 +6830,40 @@ std::optional<Span<float4>> orig_color_data_lookup_grids(const Object &object,
   return unode->col.as_span();
 }
 
-std::optional<Span<int>> orig_face_set_data_lookup_mesh(const Object & /*object*/,
+std::optional<Span<int>> orig_face_set_data_lookup_mesh(const Object &object,
                                                         const bke::pbvh::MeshNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::FaceSet);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::FaceSet);
   if (!unode) {
     return std::nullopt;
   }
   return unode->face_sets.as_span();
 }
 
-std::optional<Span<int>> orig_face_set_data_lookup_grids(const Object & /*object*/,
+std::optional<Span<int>> orig_face_set_data_lookup_grids(const Object &object,
                                                          const bke::pbvh::GridsNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::FaceSet);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::FaceSet);
   if (!unode) {
     return std::nullopt;
   }
   return unode->face_sets.as_span();
 }
 
-std::optional<Span<float>> orig_mask_data_lookup_mesh(const Object & /*object*/,
+std::optional<Span<float>> orig_mask_data_lookup_mesh(const Object &object,
                                                       const bke::pbvh::MeshNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Mask);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Mask);
   if (!unode) {
     return std::nullopt;
   }
   return unode->mask.as_span();
 }
 
-std::optional<Span<float>> orig_mask_data_lookup_grids(const Object & /*object*/,
+std::optional<Span<float>> orig_mask_data_lookup_grids(const Object &object,
                                                        const bke::pbvh::GridsNode &node)
 {
-  const undo::Node *unode = undo::get_node(&node, undo::Type::Mask);
+  const undo::Node *unode = undo::get_node(object, &node, undo::Type::Mask);
   if (!unode) {
     return std::nullopt;
   }
