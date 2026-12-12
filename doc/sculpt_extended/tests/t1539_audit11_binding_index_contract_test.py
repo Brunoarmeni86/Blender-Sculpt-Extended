@@ -1318,4 +1318,21 @@ class Contract(unittest.TestCase):
         self.assertIn("frame_differs |= mmd.sculpt_displacement_enabled",capture)
         self.assertIn("multires_texture_mapping_matrix(mmd_eval, *object_eval)",capture)
 
+    def test_bake_bounded_private_output_staging(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        raster=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
+        self.assertIn("128ULL * 1024 * 1024",raster)
+        self.assertLess(raster.index("IMB_dupImBuf(ibuf)"),raster.index("clear_bake_tile(*ibuf"))
+        self.assertLess(raster.index("stage->float_data_for_write()"),raster.index("ibuf = stage"))
+        self.assertIn("result.staged_clear.add(image)",raster)
+        finish=src.split("static bool finish_images(",1)[1].split("static subdiv::Subdiv *create_subdiv(",1)[0]
+        self.assertLess(finish.index("bake_ibuf_filter("),finish.index("std::swap(dst.byte_buffer"))
+        self.assertLess(finish.index("item.destination->channels != item.ibuf->channels"),finish.index("std::swap(dst.byte_buffer"))
+        self.assertIn("std::swap(dst.float_buffer, stage.float_buffer)",finish)
+        self.assertIn("item.destination = nullptr",finish)
+        entry=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        self.assertLess(entry.index("if (result.staged && !raster_ok)"),entry.index("finish_images(bake,"))
+        self.assertIn("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01",entry)
+        self.assertIn("~MultiresBakeResult()",src)
+
 if __name__ == "__main__": unittest.main()

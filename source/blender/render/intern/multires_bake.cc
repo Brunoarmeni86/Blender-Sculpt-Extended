@@ -591,14 +591,34 @@ struct RasterizeResult {
 };
 
 struct BakedImBuf {
-  Image *image;
-  ImBuf *ibuf;
+  Image *image = nullptr;
+  ImBuf *ibuf = nullptr;
+  /* Non-null only when ibuf is a private staged duplicate. */
+  ImBuf *destination = nullptr;
   ExtraBuffers extra_buffers;
   float2 uv_offset;
 };
 
 struct MultiresBakeResult {
   Vector<BakedImBuf> baked_ibufs;
+  bool staged = false;
+  uint64_t staged_bytes = 0;
+  Set<Image *> staged_clear;
+
+  ~MultiresBakeResult()
+  {
+    for (BakedImBuf &item : baked_ibufs) {
+      if (item.destination) {
+        if (item.ibuf) {
+          IMB_freeImBuf(item.ibuf);
+        }
+        BKE_image_release_ibuf(item.image, item.destination, nullptr);
+      }
+      else if (item.ibuf) {
+        BKE_image_release_ibuf(item.image, item.ibuf, nullptr);
+      }
+    }
+  }
 
   /* Bake-level mesh subdivided to the final multi-resolution level.
    * It is created by displacement baker that used "Use Low Resolution Mesh" OFF.
@@ -2680,6 +2700,35 @@ static bool bake_images(MultiresBakeRender &bake,
         baked_ibuf.image = image;
         baked_ibuf.ibuf = ibuf;
         baked_ibuf.uv_offset = get_tile_uv(*image, image_tile);
+        if (result.staged) {
+          /* Bound additional pixel storage, not total bake scratch. A
+           * large pass must refuse before publishing any destination. */
+          constexpr uint64_t budget = 128ULL * 1024 * 1024;
+          const uint64_t pixels = uint64_t(ibuf->x) * ibuf->y;
+          const uint64_t bytes_per_pixel = (ibuf->byte_data() ? 4ULL : 0ULL) +
+                                           (ibuf->float_data() ? 16ULL : 0ULL);
+          if (!bytes_per_pixel || pixels > (budget - result.staged_bytes) / bytes_per_pixel ||
+              (ibuf->float_data() && ibuf->channels != 4) || ibuf->exrhandle)
+          {
+            return false;
+          }
+          ImBuf *stage = IMB_dupImBuf(ibuf);
+          if (!stage) {
+            return false;
+          }
+          baked_ibuf.destination = ibuf;
+          baked_ibuf.ibuf = stage;
+          /* Force private storage before any clear, raster or filter. */
+          if ((ibuf->byte_data() && (!stage->byte_data_for_write() ||
+                                     stage->byte_data() == ibuf->byte_data())) ||
+              (ibuf->float_data() && (!stage->float_data_for_write() ||
+                                      stage->float_data() == ibuf->float_data())))
+          {
+            return false;
+          }
+          result.staged_bytes += pixels * bytes_per_pixel;
+          ibuf = stage;
+        }
 
         ExtraBuffers &extra_buffers = baked_ibuf.extra_buffers;
         const int64_t pixel_count = int64_t(ibuf->y) * ibuf->x;
@@ -2760,7 +2809,12 @@ static bool bake_images(MultiresBakeRender &bake,
       }
     }
     if (clear) {
-      bake.cleared_images->add(image);
+      if (result.staged) {
+        result.staged_clear.add(image);
+      }
+      else {
+        bake.cleared_images->add(image);
+      }
     }
   }
   return true;
@@ -2858,7 +2912,7 @@ static void bake_ibuf_filter(ImBuf &ibuf,
   }
 }
 
-static void finish_images(MultiresBakeRender &bake,
+static bool finish_images(MultiresBakeRender &bake,
                           const Mesh &bake_level_mesh,
                           MultiresBakeResult &result)
 {
@@ -2883,6 +2937,12 @@ static void finish_images(MultiresBakeRender &bake,
                      bake.bake_margin_type,
                      baked_ibuf.uv_offset);
 
+    if (result.staged) {
+      if (multiresbake_test_break(bake)) {
+        return false;
+      }
+      continue;
+    }
     ibuf->userflags |= IB_DISPLAY_BUFFER_INVALID;
     BKE_image_mark_dirty(image, ibuf);
 
@@ -2891,12 +2951,54 @@ static void finish_images(MultiresBakeRender &bake,
     }
 
     BKE_image_release_ibuf(image, ibuf, nullptr);
+    baked_ibuf.ibuf = nullptr;
     DEG_id_tag_update(&image->id, 0);
     if (bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03")) {
       /* No later image references these per-image arrays. */
       baked_ibuf.extra_buffers = {};
     }
   }
+  if (result.staged) {
+    if (multiresbake_test_break(bake)) {
+      return false;
+    }
+    /* Validate every destination before the first publication. Caller
+     * must exclude concurrent destination edits throughout this pass. */
+    for (const BakedImBuf &item : result.baked_ibufs) {
+      if (!item.destination || !item.ibuf ||
+          item.destination->x != item.ibuf->x || item.destination->y != item.ibuf->y ||
+          item.destination->channels != item.ibuf->channels ||
+          bool(item.destination->byte_data()) != bool(item.ibuf->byte_data()) ||
+          bool(item.destination->float_data()) != bool(item.ibuf->float_data()))
+      {
+        return false;
+      }
+    }
+    for (Image *image : result.staged_clear) {
+      bake.cleared_images->add(image);
+    }
+    /* Transfer owned pixel storage without allocating a second copy.
+     * Do not swap the ImBuf itself: cache identity, metadata and GPU
+     * bookkeeping belong to the destination. No cancellation mid-commit. */
+    for (BakedImBuf &item : result.baked_ibufs) {
+      ImBuf &dst = *item.destination;
+      ImBuf &stage = *item.ibuf;
+      std::swap(dst.byte_buffer, stage.byte_buffer);
+      std::swap(dst.float_buffer, stage.float_buffer);
+      dst.color_mode = stage.color_mode;
+      dst.userflags |= IB_DISPLAY_BUFFER_INVALID;
+      if (dst.float_data()) {
+        dst.userflags |= IB_RECT_INVALID;
+      }
+      BKE_image_mark_dirty(item.image, &dst);
+      IMB_freeImBuf(item.ibuf);
+      item.ibuf = nullptr;
+      BKE_image_release_ibuf(item.image, item.destination, nullptr);
+      item.destination = nullptr;
+      DEG_id_tag_update(&item.image->id, 0);
+    }
+  }
+  return true;
 }
 
 /** \} */
@@ -3140,6 +3242,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
   MultiresBakeResult result;
+  result.staged = bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01");
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
@@ -3210,7 +3313,10 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   const Mesh *filter_mesh = result.highres_bake_mesh ? result.highres_bake_mesh : bake_level_mesh;
   {
     BakeStageTimer timer("image_finish");
-    finish_images(bake, *filter_mesh, result);
+    if (result.staged && !raster_ok) {
+      return false;
+    }
+    raster_ok = finish_images(bake, *filter_mesh, result) && raster_ok;
   }
 
   if (!keep_reference) {
