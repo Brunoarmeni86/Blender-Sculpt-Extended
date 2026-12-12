@@ -3813,31 +3813,48 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
 {
   const int side = subdiv::grid_size_from_level(mmd.totlvl);
   const int area = side * side;
-  /* Allocate descriptor arrays before moving any payload ownership.
-   * Blender's guarded allocator retains its existing fatal-OOM policy. */
-  Vector<MDisps *> staged_layers;
-  Vector<MultiresColorGrid *> staged_attributes;
-  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    (void)layer;
-    staged_layers.append(new_to_old.is_empty() ? nullptr :
-        MEM_new_array_zeroed<MDisps>(new_to_old.size(), "remapped sculpt layer grids"));
-  }
-  for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
-    if (attribute.grids) {
-      staged_attributes.append(new_to_old.is_empty() ? nullptr :
-          MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped Paint attribute"));
+  /* Raw directory allocations remain individually owned until the
+   * complete staging phase has succeeded. Directory deleters never walk
+   * copied payload pointers. A failed stage leaves the old graph untouched. */
+  using MDispsOwner = std::unique_ptr<MDisps, void (*)(MDisps *)>;
+  using ColorOwner = std::unique_ptr<MultiresColorGrid, void (*)(MultiresColorGrid *)>;
+  using FaceSetOwner = std::unique_ptr<MultiresFaceSetGrid, void (*)(MultiresFaceSetGrid *)>;
+  const auto free_disps = [](MDisps *p) { MEM_delete(p); };
+  const auto free_color = [](MultiresColorGrid *p) { MEM_delete(p); };
+  const auto free_facesets = [](MultiresFaceSetGrid *p) { MEM_delete(p); };
+  std::vector<MDispsOwner> staged_layers;
+  std::vector<ColorOwner> staged_attributes;
+  ColorOwner staged_color(nullptr, free_color);
+  FaceSetOwner staged_facesets(nullptr, free_facesets);
+  try {
+    staged_layers.reserve(mmd.sculpt_layers.count());
+    staged_attributes.reserve(mmd.sculpt_color_attributes.count());
+    for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      (void)layer;
+      MDispsOwner next(new_to_old.is_empty() ? nullptr :
+          MEM_new_array_zeroed<MDisps>(new_to_old.size(), "remapped sculpt layer grids"), free_disps);
+      staged_layers.push_back(std::move(next));
     }
+    for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+      if (attribute.grids) {
+        ColorOwner next(new_to_old.is_empty() ? nullptr :
+            MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped Paint attribute"), free_color);
+        staged_attributes.push_back(std::move(next));
+      }
+    }
+    staged_color.reset(!mmd.sculpt_color_grids || new_to_old.is_empty() ? nullptr :
+        MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped polypaint grids"));
+    staged_facesets.reset(!mmd.sculpt_face_set_grids || new_to_old.is_empty() ? nullptr :
+        MEM_new_array<MultiresFaceSetGrid>(new_to_old.size(), "remapped multires face set grids"));
   }
-  MultiresColorGrid *staged_color = !mmd.sculpt_color_grids || new_to_old.is_empty() ? nullptr :
-      MEM_new_array_zeroed<MultiresColorGrid>(new_to_old.size(), "remapped polypaint grids");
-  MultiresFaceSetGrid *staged_facesets =
-      !mmd.sculpt_face_set_grids || new_to_old.is_empty() ? nullptr :
-      MEM_new_array<MultiresFaceSetGrid>(new_to_old.size(), "remapped multires face set grids");
+  catch (...) {
+    return false;
+  }
   int layer_index = 0;
   int attribute_index = 0;
   weight_hot_delta_cache_invalidate();
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    MDisps *remapped = staged_layers[layer_index++];
+    MDisps *remapped = staged_layers[layer_index].get();
     for (const int new_corner : new_to_old.index_range()) {
       MDisps &dst = remapped[new_corner];
       dst.level = layer.level;
@@ -3857,12 +3874,12 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
     free_layer(layer);
     layer.base_deltas = base_deltas;
     layer.base_verts_num = base_verts_num;
-    layer.disps = remapped;
+    layer.disps = staged_layers[layer_index++].release();
     layer.grids_num = int(new_to_old.size());
   }
   if (mmd.sculpt_color_grids) {
     const int stored_level = mmd.sculpt_color_level;
-    MultiresColorGrid *remapped = staged_color;
+    MultiresColorGrid *remapped = staged_color.get();
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
@@ -3871,7 +3888,7 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
       }
     }
     polypaint_clear(mmd);
-    mmd.sculpt_color_grids = remapped;
+    mmd.sculpt_color_grids = staged_color.release();
     mmd.sculpt_color_grids_num = int(new_to_old.size());
     mmd.sculpt_color_level = stored_level;
   }
@@ -3879,7 +3896,7 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
     if (!attribute.grids) {
       continue;
     }
-    MultiresColorGrid *remapped = staged_attributes[attribute_index++];
+    MultiresColorGrid *remapped = staged_attributes[attribute_index].get();
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
@@ -3891,11 +3908,11 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
       MEM_SAFE_DELETE(attribute.grids[i].colors);
     }
     MEM_delete(attribute.grids);
-    attribute.grids = remapped;
+    attribute.grids = staged_attributes[attribute_index++].release();
     attribute.grids_num = int(new_to_old.size());
   }
   if (mmd.sculpt_face_set_grids) {
-    MultiresFaceSetGrid *remapped = staged_facesets;
+    MultiresFaceSetGrid *remapped = staged_facesets.get();
     for (const int new_corner : new_to_old.index_range()) {
       const int old_corner = new_to_old[new_corner];
       if (old_corner >= 0) {
@@ -3909,7 +3926,7 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
     }
     const int stored_level = mmd.sculpt_face_set_level;
     faceset_clear(mmd);
-    mmd.sculpt_face_set_grids = remapped;
+    mmd.sculpt_face_set_grids = staged_facesets.release();
     mmd.sculpt_face_set_grids_num = int(new_to_old.size());
     mmd.sculpt_face_set_level = stored_level;
   }
