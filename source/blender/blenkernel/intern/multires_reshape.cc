@@ -2516,10 +2516,19 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   }
   Mesh *source_mesh = id_cast<Mesh *>(source->data);
   Mesh *destination_mesh = id_cast<Mesh *>(destination->data);
-  if (!source_mesh || !destination_mesh || source_mmd->totlvl <= 0 ||
+  if (!source_mesh || !destination_mesh || source_mmd->totlvl <= 0 || source_mmd->totlvl > 13 ||
       source_mmd->totlvl != destination_mmd->totlvl)
   {
     return "Incompatible Multires separation levels";
+  }
+
+  if (bke::multires_layers::correction_stage_present(*source_mmd) ||
+      bke::multires_layers::correction_stage_present(*destination_mmd))
+  {
+    return "Compensated Multires separation requires a correction-aware rebase";
+  }
+  if (destination_mesh->corners_num == 0) {
+    return nullptr;
   }
 
   const bke::AttributeReader<int> source_ids_reader = source_mesh->attributes().lookup<int>(
@@ -2546,11 +2555,16 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
     }
   }
   Array<int> destination_to_source(destination_mesh->corners_num, -1);
+  Array<bool> used_source_corners(source_mesh->corners_num, false);
   for (const int corner : destination_ids.index_range()) {
     const auto found = source_corner_by_id.find(destination_ids[corner]);
     if (found == source_corner_by_id.end()) {
       return "Separated Multires corner has no source identity";
     }
+    if (used_source_corners[found->second]) {
+      return "Duplicate separated Multires corner identity";
+    }
+    used_source_corners[found->second] = true;
     destination_to_source[corner] = found->second;
   }
 
@@ -2577,25 +2591,31 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   const int area = side * side;
   MDisps *destination_base = static_cast<MDisps *>(CustomData_get_layer_for_write(
       &destination_mesh->corner_data, CD_MDISPS, destination_mesh->corners_num));
-  if (!destination_base) {
+  if (!destination_base ||
+      MEM_allocN_len(destination_base) < size_t(destination_mesh->corners_num) * sizeof(MDisps))
+  {
     return "Separated mesh has no native Multires displacement";
   }
   for (const int corner : destination_to_source.index_range()) {
     if (destination_base[corner].level != destination_mmd->totlvl ||
-        destination_base[corner].totdisp != area || !destination_base[corner].disps)
+        destination_base[corner].totdisp != area || !destination_base[corner].disps ||
+        MEM_allocN_len(destination_base[corner].disps) < size_t(area) * sizeof(float[3]))
     {
       return "Separated mesh has invalid native Multires grids";
     }
   }
   for (const MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
     if (layer.grids_num != destination_mesh->corners_num || !layer.disps ||
-        layer.level != destination_mmd->totlvl)
+        layer.level != destination_mmd->totlvl ||
+        MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps))
     {
       return "Separated mesh has invalid Sculpt Layer grids";
     }
     for (const int corner : destination_to_source.index_range()) {
       const MDisps &grid = layer.disps[corner];
-      if (grid.disps && (grid.level != destination_mmd->totlvl || grid.totdisp != area)) {
+      if (grid.disps && (grid.level != destination_mmd->totlvl || grid.totdisp != area ||
+                         MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3])))
+      {
         return "Separated mesh has invalid Sculpt Layer sample extent";
       }
     }
