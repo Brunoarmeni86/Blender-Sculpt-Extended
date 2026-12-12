@@ -98,6 +98,31 @@ int main()
   assert(pages.size()==3 && !pages.add(&source_page) && !pages.add(&first_page));
   assert(pages.size()==3);
 
+  // Provenance is registered at allocation, not inferred from aliases.
+  // Counters stand in for raw release callbacks; a protected source page
+  // and a transferred candidate must never be released by the journal.
+  int protected_page=0, owned_a=0, owned_b=0, transferred=0, unknown=0;
+  SeparateOwnedPages protected_pages;
+  assert(protected_pages.add(&protected_page));
+  auto release=[](void *p) noexcept { ++*static_cast<int *>(p); };
+  {
+    SeparateAllocationLedger ledger;
+    assert(!ledger.track_fresh(nullptr,release,protected_pages));
+    assert(!ledger.track_fresh(&protected_page,release,protected_pages));
+    assert(!ledger.track_fresh(&unknown,nullptr,protected_pages));
+    assert(ledger.track_fresh(&owned_a,release,protected_pages));
+    assert(!ledger.track_fresh(&owned_a,release,protected_pages));
+    assert(ledger.track_fresh(&owned_b,release,protected_pages));
+    assert(ledger.track_fresh(&transferred,release,protected_pages));
+    assert(ledger.size()==3);
+    assert(!ledger.dispose(&protected_page) && !ledger.dispose(&unknown));
+    assert(ledger.transfer(&transferred) && !ledger.transfer(&transferred));
+    assert(!ledger.dispose(&transferred));
+    assert(ledger.dispose(&owned_a) && !ledger.dispose(&owned_a));
+    assert(owned_a==1 && ledger.size()==1);
+  }
+  assert(owned_b==1 && protected_page==0 && transferred==0 && unknown==0);
+
   // Mirror the exact DNA owning fields; settings and linked owner identity
   // are sentinels. A double exchange restores every field, not just High.
   struct List { void *first; void *last; };
