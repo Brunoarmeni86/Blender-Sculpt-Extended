@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <cstdio>
 #include <cstdlib>
 
 #include "DEG_depsgraph_query.hh"
@@ -666,6 +667,50 @@ static bool bake_setup_pass(Scene *scene, const string &bake_type, const int bak
   return true;
 }
 
+/* Coarse host-wall timings, not GPU kernel timings. Keep instrumentation
+ * independent of the existing Multires CPU baker and disabled by default. */
+class CyclesBakeProfile {
+  bool enabled_ = false;
+  double start_ = 0.0;
+  double boundary_ = 0.0;
+
+ public:
+  CyclesBakeProfile()
+  {
+    const char *value = std::getenv("BLENDER_CYCLES_BAKE_PROFILE_V01");
+    enabled_ = value && value[0] == '1' && value[1] == '\0';
+    if (enabled_) {
+      start_ = boundary_ = time_dt();
+    }
+  }
+
+  void stage(const char *name, const bool executed = true)
+  {
+    if (!enabled_) {
+      return;
+    }
+    const double now = time_dt();
+    std::fprintf(stderr, "[BSE_CYCLES_BAKE] stage=%s executed=%d ms=%.6f\n",
+                 name, int(executed), (now - boundary_) * 1000.0);
+    boundary_ = now;
+  }
+
+  void finish(const bool cancelled, const bool found_target,
+              const int width, const int height,
+              const size_t tracked_bytes, const size_t tracked_peak_bytes)
+  {
+    if (!enabled_) {
+      return;
+    }
+    const double now = time_dt();
+    std::fprintf(stderr,
+                 "[BSE_CYCLES_BAKE] total_ms=%.6f cancelled=%d target=%d width=%d height=%d "
+                 "tracked_bytes=%zu session_peak_bytes=%zu\n",
+                 (now - start_) * 1000.0, int(cancelled), int(found_target), width, height,
+                 tracked_bytes, tracked_peak_bytes);
+  }
+};
+
 void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
                           blender::Object &b_object,
                           const string &bake_type,
@@ -673,6 +718,7 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
                           const int bake_width,
                           const int bake_height)
 {
+  CyclesBakeProfile profile;
   b_depsgraph = &b_depsgraph_;
 
   /* Get session parameters. */
@@ -686,6 +732,7 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
   session->set_output_driver(make_unique<BlenderOutputDriver>(b_engine));
   session->full_buffer_written_cb = [&](string_view filename) { full_buffer_written(filename); };
 
+  profile.stage("setup");
   /* Sync scene. */
   sync->set_bake_target(b_object);
   sync->sync_camera(*b_render, width, height, "");
@@ -697,6 +744,8 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
                   width,
                   height,
                   session_params.denoise_device);
+
+  profile.stage("scene_sync");
 
   /* Save the current state of the denoiser, as it might be disabled by the pass configuration
    * (for passed which do not support denoising). */
@@ -712,10 +761,13 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
   /* Always use transparent background for baking. */
   scene->background->set_transparent(true);
 
-  if (!session->progress.get_cancel()) {
+  profile.stage("pass_setup");
+  const bool load_images = !session->progress.get_cancel();
+  if (load_images) {
     /* Load built-in images from Blender. */
     builtin_images_load();
   }
+  profile.stage("builtin_images", load_images);
 
   /* Object might have been disabled for rendering or excluded in some
    * other way, in that case Blender will report a warning afterwards. */
@@ -735,7 +787,9 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
     bake_object->set_is_shadow_catcher(true);
   }
 
-  if (bake_object && !session->progress.get_cancel()) {
+  profile.stage("target_lookup");
+  const bool reset_session = bake_object && !session->progress.get_cancel();
+  if (reset_session) {
     /* Get buffer parameters. */
     BufferParams buffer_params;
     buffer_params.width = bake_width;
@@ -751,11 +805,14 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
     session->progress.set_update_callback([this] { update_bake_progress(); });
   }
 
+  profile.stage("session_reset", reset_session);
   /* Perform bake. Check cancel to avoid crash with incomplete scene data. */
-  if (bake_object && !session->progress.get_cancel()) {
+  const bool run_bake = bake_object && !session->progress.get_cancel();
+  if (run_bake) {
     session->start();
     session->wait();
   }
+  profile.stage("session_run", run_bake);
 
   /* Restore object state. */
   if (bake_object) {
@@ -765,6 +822,9 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
   /* Restore the state of denoiser to before it was possibly disabled by the pass, so that the
    * next baking pass can use the original value. */
   integrator->set_use_denoise(was_denoiser_enabled);
+  profile.stage("restore");
+  profile.finish(session->progress.get_cancel(), bake_object != nullptr, bake_width, bake_height,
+                 size_t(session->stats.mem_used), size_t(session->stats.mem_peak));
 }
 
 void BlenderSession::synchronize(blender::Depsgraph &b_depsgraph_)
