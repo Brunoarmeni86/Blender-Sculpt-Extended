@@ -425,12 +425,15 @@ struct BakeLayerFrameView {
     modifier.sculpt_layer_uid_high_water = source.sculpt_layer_uid_high_water;
     modifier.sculpt_corner_ids = source.sculpt_corner_ids;
     modifier.sculpt_corner_ids_num = source.sculpt_corner_ids_num;
+    /* Texture ID remains the verified original resource. Modifier controls
+     * come from the evaluated frame; the mapping transform is captured
+     * separately. Never let a graph-owned texture escape to a worker. */
     modifier.sculpt_displacement_texture = source.sculpt_displacement_texture;
-    modifier.sculpt_displacement_enabled = source.sculpt_displacement_enabled;
-    modifier.sculpt_displacement_mapping = source.sculpt_displacement_mapping;
-    modifier.sculpt_displacement_strength = source.sculpt_displacement_strength;
-    modifier.sculpt_displacement_midlevel = source.sculpt_displacement_midlevel;
-    std::memcpy(modifier.sculpt_displacement_uv_layer, source.sculpt_displacement_uv_layer,
+    modifier.sculpt_displacement_enabled = evaluated.sculpt_displacement_enabled;
+    modifier.sculpt_displacement_mapping = evaluated.sculpt_displacement_mapping;
+    modifier.sculpt_displacement_strength = evaluated.sculpt_displacement_strength;
+    modifier.sculpt_displacement_midlevel = evaluated.sculpt_displacement_midlevel;
+    std::memcpy(modifier.sculpt_displacement_uv_layer, evaluated.sculpt_displacement_uv_layer,
                 sizeof(modifier.sculpt_displacement_uv_layer));
     modifier.sculpt_shrinkwrap_enabled = source.sculpt_shrinkwrap_enabled;
     modifier.sculpt_shrinkwrap_target = source.sculpt_shrinkwrap_target;
@@ -498,16 +501,33 @@ static bool multiresbake_capture_source(Depsgraph *depsgraph,
                      layer.strength != evaluated_layer.strength;
     ++eval_layer;
   }
-  if (mmd.sculpt_displacement_enabled != mmd_eval.sculpt_displacement_enabled ||
+  /* Identity, not CoE pointer equality: a distinct evaluated texture may
+   * refer to the same original ID. Internal texture animation is a separate
+   * snapshot problem; this overlay freezes only modifier-level controls. */
+  const auto *evaluated_texture_source = mmd_eval.sculpt_displacement_texture ?
+      DEG_get_original(mmd_eval.sculpt_displacement_texture) : nullptr;
+  if (evaluated_texture_source != mmd.sculpt_displacement_texture) {
+    BKE_report(reports, RPT_ERROR, "Evaluated Multires displacement texture identity changed");
+    return false;
+  }
+  if (!std::isfinite(mmd_eval.sculpt_displacement_strength) ||
+      !std::isfinite(mmd_eval.sculpt_displacement_midlevel) ||
+      mmd_eval.sculpt_displacement_mapping < 0 || mmd_eval.sculpt_displacement_mapping > 3 ||
+      !std::memchr(mmd_eval.sculpt_displacement_uv_layer, '\0',
+                   sizeof(mmd_eval.sculpt_displacement_uv_layer)) ||
+      !std::memchr(mmd.sculpt_displacement_uv_layer, '\0',
+                   sizeof(mmd.sculpt_displacement_uv_layer)) ||
+      !std::memchr(mmd_eval.sculpt_displacement_map_bone, '\0',
+                   sizeof(mmd_eval.sculpt_displacement_map_bone)))
+  {
+    BKE_report(reports, RPT_ERROR, "Invalid evaluated Multires displacement controls");
+    return false;
+  }
+  frame_differs |= mmd.sculpt_displacement_enabled != mmd_eval.sculpt_displacement_enabled ||
       mmd.sculpt_displacement_mapping != mmd_eval.sculpt_displacement_mapping ||
       mmd.sculpt_displacement_strength != mmd_eval.sculpt_displacement_strength ||
       mmd.sculpt_displacement_midlevel != mmd_eval.sculpt_displacement_midlevel ||
-      std::strcmp(mmd.sculpt_displacement_uv_layer, mmd_eval.sculpt_displacement_uv_layer) != 0 ||
-      std::strcmp(mmd.sculpt_displacement_map_bone, mmd_eval.sculpt_displacement_map_bone) != 0)
-  {
-    BKE_report(reports, RPT_ERROR, "Evaluated Multires displacement settings differ from the bake source");
-    return false;
-  }
+      std::strcmp(mmd.sculpt_displacement_uv_layer, mmd_eval.sculpt_displacement_uv_layer) != 0;
   if (frame_differs) {
     r_frame = std::make_unique<BakeLayerFrameView>(mmd, mmd_eval);
   }
@@ -675,7 +695,7 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
       break;
     }
     if (owned_frame && !prepared_enabled) {
-      BKE_report(reports, RPT_ERROR, "Evaluated Sculpt Layer animation requires synchronous Bake");
+      BKE_report(reports, RPT_ERROR, "Evaluated Multires animation requires synchronous Bake");
       MEM_delete(data);
       ok = false;
       break;

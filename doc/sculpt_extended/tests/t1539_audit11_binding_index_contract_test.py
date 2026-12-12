@@ -1301,4 +1301,21 @@ class Contract(unittest.TestCase):
         self.assertLess(init.index("prepare.multires_modifier = &owned_frame->modifier"),init.index("RE_multires_bake_prepare(prepare)"))
         self.assertLess(init.index("RE_multires_bake_prepare(prepare)"),init.index("data->multires_modifier = nullptr"))
 
+    def test_bake_frame_displacement_controls_and_texture_authority(self):
+        src=Path("source/blender/editors/object/object_bake.cc").read_text()
+        overlay=src.split("struct BakeLayerFrameView {",1)[1].split("using OwnedBakeLayerFrame",1)[0]
+        self.assertIn("modifier.sculpt_displacement_texture = source.sculpt_displacement_texture",overlay)
+        for field in ("enabled","mapping","strength","midlevel"):
+            self.assertIn(f"modifier.sculpt_displacement_{field} = evaluated.sculpt_displacement_{field}",overlay)
+        self.assertIn("evaluated.sculpt_displacement_uv_layer",overlay)
+        capture=src.split("static bool multiresbake_capture_source(",1)[1].split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[0]
+        self.assertLess(capture.index("DEG_get_original(mmd_eval.sculpt_displacement_texture)"),
+                        capture.index("std::make_unique<BakeLayerFrameView>"))
+        self.assertIn("evaluated_texture_source != mmd.sculpt_displacement_texture",capture)
+        self.assertIn("!std::isfinite(mmd_eval.sculpt_displacement_strength)",capture)
+        self.assertIn("!std::isfinite(mmd_eval.sculpt_displacement_midlevel)",capture)
+        self.assertIn("mmd_eval.sculpt_displacement_mapping > 3",capture)
+        self.assertIn("frame_differs |= mmd.sculpt_displacement_enabled",capture)
+        self.assertIn("multires_texture_mapping_matrix(mmd_eval, *object_eval)",capture)
+
 if __name__ == "__main__": unittest.main()
