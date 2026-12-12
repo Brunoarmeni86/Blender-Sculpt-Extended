@@ -3382,8 +3382,8 @@ try
     }
   }
 
-  const MultiresSculptLayer *old_layer = source.sculpt_layers.first;
-  const MultiresSculptLayer *new_layer = child.sculpt_layers.first;
+  const auto *old_layer = static_cast<const MultiresSculptLayer *>(source.sculpt_layers.first);
+  const auto *new_layer = static_cast<const MultiresSculptLayer *>(child.sculpt_layers.first);
   for (; old_layer && new_layer; old_layer = old_layer->next, new_layer = new_layer->next) {
     if (old_layer == new_layer || old_layer->sculpt_uid != new_layer->sculpt_uid ||
         std::strcmp(old_layer->name, new_layer->name) != 0 ||
@@ -3426,8 +3426,8 @@ try
                    source.sculpt_color_level, child.sculpt_color_grids,
                    child.sculpt_color_grids_num, child.sculpt_color_level))
     return false;
-  const MultiresColorAttribute *ca = source.sculpt_color_attributes.first;
-  const MultiresColorAttribute *cb = child.sculpt_color_attributes.first;
+  const auto *ca = static_cast<const MultiresColorAttribute *>(source.sculpt_color_attributes.first);
+  const auto *cb = static_cast<const MultiresColorAttribute *>(child.sculpt_color_attributes.first);
   for (; ca && cb; ca = ca->next, cb = cb->next) {
     if (ca == cb || std::strcmp(ca->name, cb->name) != 0 ||
         !color_equal(ca->grids, ca->grids_num, ca->level, cb->grids, cb->grids_num, cb->level))
