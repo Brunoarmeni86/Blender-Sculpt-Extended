@@ -5622,6 +5622,9 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       destination->grids = MEM_new_array_zeroed<MultiresColorGrid>(
           source.grids_num, "Polypaint attribute directory copy");
       for (int i = 0; i < source.grids_num; i++) {
+        if (!retained_corners.is_empty() && !retained_corners[i]) {
+          continue; /* Zero descriptor: discarded by native remap. */
+        }
         /* Never put the source's owning pointer in a destination slot,
          * even temporarily while cloning the inactive color master. */
         destination->grids[i].level = source.grids[i].level;
@@ -5652,6 +5655,9 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
     dst.sculpt_color_grids_num = src.sculpt_color_grids_num;
     dst.sculpt_color_level = src.sculpt_color_level;
     for (int i = 0; i < src.sculpt_color_grids_num; i++) {
+      if (!retained_corners.is_empty() && !retained_corners[i]) {
+        continue;
+      }
       dst.sculpt_color_grids[i].totcolor = src.sculpt_color_grids[i].totcolor;
       dst.sculpt_color_grids[i].level = src.sculpt_color_grids[i].level;
       if (src.sculpt_color_grids[i].colors) {
@@ -5665,6 +5671,15 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
     dst.sculpt_face_set_grids_num = src.sculpt_face_set_grids_num;
     dst.sculpt_face_set_level = src.sculpt_face_set_level;
     for (int i = 0; i < src.sculpt_face_set_grids_num; i++) {
+      if (!retained_corners.is_empty() && !retained_corners[i]) {
+        /* Keep a valid uniform descriptor, including the source schema.
+         * Native preflight still rejects unproven cell orientation. */
+        dst.sculpt_face_set_grids[i] = {};
+        dst.sculpt_face_set_grids[i].level = src.sculpt_face_set_grids[i].level;
+        dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;
+        dst.sculpt_face_set_grids[i].uniform_id = 1;
+        continue;
+      }
       dst.sculpt_face_set_grids[i].totid = src.sculpt_face_set_grids[i].totid;
       dst.sculpt_face_set_grids[i].level = src.sculpt_face_set_grids[i].level;
       dst.sculpt_face_set_grids[i].uniform_id = src.sculpt_face_set_grids[i].uniform_id;
@@ -5701,7 +5716,11 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
 {
   /* Only after source census and exact two-child identity partition. The
    * caller owns a disarmed destination; no writes on admission failure. */
-  if (&dst == &src || !src.sculpt_corner_ids || src.sculpt_corner_ids_num <= 0 ||
+  if (&dst == &src || !dst.sculpt_layers.is_empty() ||
+      !dst.sculpt_color_attributes.is_empty() || dst.sculpt_color_grids ||
+      dst.sculpt_face_set_grids || dst.sculpt_corner_ids ||
+      dst.sculpt_color_grids_num || dst.sculpt_face_set_grids_num || dst.sculpt_corner_ids_num ||
+      !src.sculpt_corner_ids || src.sculpt_corner_ids_num <= 0 ||
       selected_ids.empty() || selected_ids.size() >= size_t(src.sculpt_corner_ids_num) ||
       selected_ids.front() <= 0 || !std::is_sorted(selected_ids.begin(), selected_ids.end()) ||
       std::adjacent_find(selected_ids.begin(), selected_ids.end()) != selected_ids.end())
@@ -5720,8 +5739,24 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
   }
   for (const MultiresSculptLayer &layer : src.sculpt_layers) {
     if (layer.grids_num != src.sculpt_corner_ids_num || !layer.disps ||
+        layer.base_deltas || layer.base_verts_num ||
         (!omit_corrections && correction_stage_present(layer)))
     {
+      return false;
+    }
+  }
+  const auto valid_directory = [&](const auto *directory, const int count) {
+    return directory ? count == src.sculpt_corner_ids_num : count == 0;
+  };
+  if (!valid_directory(src.sculpt_color_grids, src.sculpt_color_grids_num) ||
+      !valid_directory(src.sculpt_face_set_grids, src.sculpt_face_set_grids_num) ||
+      !faceset_remap_descriptors_valid(src, src.sculpt_corner_ids_num) ||
+      faceset_remap_orientation_unproven(src))
+  {
+    return false;
+  }
+  for (const MultiresColorAttribute &attribute : src.sculpt_color_attributes) {
+    if (!valid_directory(attribute.grids, attribute.grids_num)) {
       return false;
     }
   }
