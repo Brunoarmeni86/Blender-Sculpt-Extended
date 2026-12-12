@@ -5478,6 +5478,7 @@ void clear(MultiresModifierData &mmd)
 struct SeparateCopyJournal {
   multires_layer_residual::SeparateAllocationLedger ledger;
   const multires_layer_residual::SeparateOwnedPages &protected_pages;
+  size_t fail_after = 0;
 
   template<typename T> T *record(T *address)
   {
@@ -5488,6 +5489,11 @@ struct SeparateCopyJournal {
     if (!ledger.track_fresh(address, release, protected_pages)) {
       /* Known fresh, not protected or previously tracked. */
       release(address);
+      throw std::bad_alloc();
+    }
+    /* Diagnostic fault after registration, before returning the pointer to
+     * its descriptor. Covers a freshly allocated but not yet linked node. */
+    if (fail_after && ledger.size() == fail_after) {
       throw std::bad_alloc();
     }
     return address;
@@ -5792,7 +5798,18 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
       return false;
     }
   }
-  SeparateCopyJournal journal{{}, protected_pages};
+  /* This entry point is used only by the opt-in Separate diagnostic.
+   * Fault injection is bounded; ordinary copy never creates this journal. */
+  size_t fail_after = 0;
+  if (const char *fault = std::getenv("BLENDER_MULTIRES_SEPARATE_COPY_FAIL_AFTER")) {
+    char *end = nullptr;
+    const long count = std::strtol(fault, &end, 10);
+    if (end == fault || *end != '\0' || count < 1 || count > 1000000) {
+      return false;
+    }
+    fail_after = size_t(count);
+  }
+  SeparateCopyJournal journal{{}, protected_pages, fail_after};
   try {
     copy_impl(dst, src, false, false, omit_corrections, retained.as_span(), &journal);
   }
