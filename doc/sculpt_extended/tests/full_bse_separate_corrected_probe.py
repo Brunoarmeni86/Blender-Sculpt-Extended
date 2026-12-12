@@ -23,6 +23,7 @@ probe must refuse before any private candidate construction or publication.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -64,7 +65,13 @@ def main():
     mode.add_argument("--numeric", action="store_true")
     mode.add_argument("--carry", action="store_true")
     mode.add_argument("--edit-crease", choices=("VERT", "EDGE"))
+    mode.add_argument("--ordinary-sync", action="store_true")
+    parser.add_argument("--sync", action="store_true", help="Require detached Edit Mesh writeback with numeric/carry mode")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    require(not args.sync or args.numeric or args.carry, "--sync requires numeric or carry mode")
+    if args.sync or args.ordinary_sync:
+        require(os.environ.get("BLENDER_MULTIRES_SEPARATE_SYNC_V01") == "1",
+                "detached synchronization environment flag required")
     require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
             and not args.output.exists(), "saved input and new receipt path required")
     obj = bpy.data.objects[args.object]
@@ -101,7 +108,8 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = (crease_refusal if args.edit_crease else
+    expected = ("Separate detached Edit Mesh synchronized; publication is not yet available" if args.ordinary_sync else
+                crease_refusal if args.edit_crease else
                 "Separate carry probe validated both children; publication is not yet available"
                 if args.carry else
                 "Separate Low solve probe validated both children; publication is not yet available"
@@ -115,9 +123,11 @@ def main():
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
     args.output.write_text(json.dumps(dict(result=expected,
-                                          mode="edited_crease_" + args.edit_crease.lower() if args.edit_crease else
+                                          mode="ordinary_sync" if args.ordinary_sync else
+                                               "edited_crease_" + args.edit_crease.lower() if args.edit_crease else
                                                "carry" if args.carry else "numeric" if args.numeric else "partition",
                                           object=obj.name, faces=sorted(selected),
+                                          detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
     # Do not flush Edit Mode, save, or reopen: those are separate gates.
