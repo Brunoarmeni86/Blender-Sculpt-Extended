@@ -2285,7 +2285,8 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   }
   /* The second traversal is over the already subdivided mesh. Validate the
    * four-corner grid association before the parallel interpolation. */
-  for (const IndexRange face : data.bake_level_faces) {
+  for (const int face_index : data.bake_level_faces.index_range()) {
+    const IndexRange face = data.bake_level_faces[face_index];
     if (face.size() != 4) {
       return {};
     }

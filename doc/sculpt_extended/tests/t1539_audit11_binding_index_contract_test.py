@@ -1004,6 +1004,8 @@ class Contract(unittest.TestCase):
                         high.index("foreach_context.loop"))
         self.assertIn("data.bake_level_corner_grid_coords[corner].grid_index != grid",high)
         self.assertIn("OffsetIndices<int> bake_level_faces",high)
+        self.assertIn("data.bake_level_faces.index_range()",high)
+        self.assertIn("data.bake_level_faces[face_index]",high)
         self.assertNotIn("MeshArrays(bake_level_mesh)",high)
         entry=src.split("bool RE_multires_bake_images(",1)[1]
         self.assertLess(entry.index("create_highres_mesh("),entry.index("get_highres_mesh_loop_grid_coords("))
