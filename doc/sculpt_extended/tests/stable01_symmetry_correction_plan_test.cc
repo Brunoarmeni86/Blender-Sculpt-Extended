@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_symmetry_correction_plan.hh"
+#include "BKE_multires_separate_correction_plan.hh"
 #include <cassert>
 #include <iostream>
 
@@ -35,5 +36,40 @@ int main()
   assert(plan.keys == expected);
   assert(plan_symmetry_corrections(CorrectionState{}, 7, 4, mirror, valid, plan));
   assert(plan.keys.empty() && plan.axis_count == 0 && plan.low_count == 0);
+  SeparateCorrectionPlan split;
+  auto unchanged = [](bool first, const auto &row) {
+    return first && row.corner_id == 101;
+  };
+  assert(plan_separate_corrections(prior, 7, 4, {303,101,202}, {101}, {303,202},
+                                   valid, unchanged, split));
+  assert(split.first.axis.size() == 1 && split.first.low.size() == 1);
+  assert(split.second.axis.empty() && split.second.low.size() == 1);
+  assert(same_axis_record(split.first.axis[0], axis));
+  assert(same_record(split.first.low[0], low));
+  assert(same_record(split.second.low[0], seam));
+  assert(split.first_rebase.empty());
+  const std::vector<ResidualKey> seam_rebase{{303,2}};
+  assert(split.second_rebase == seam_rebase);
+  // A non-correction corner must still be partitioned exactly once.
+  assert(!plan_separate_corrections(prior,7,4,{101,202,303},{101},{101,303},
+                                    valid,unchanged,split));
+  assert(!plan_separate_corrections(prior,7,4,{101,202,303},{101},{202,404},
+                                    valid,unchanged,split));
+  assert(!plan_separate_corrections(prior,7,4,{101,202,303},{101},{303},
+                                    valid,unchanged,split));
+  assert(!plan_separate_corrections(prior,7,4,{101,101,303},{101},{202,303},
+                                    valid,unchanged,split));
+  assert(!plan_separate_corrections(prior,7,4,{101,202,303},{101},{202,303},
+                                    [](const auto &){return false;},unchanged,split));
+  assert(split.second_rebase == seam_rebase && same_record(split.second.low[0],seam));
+  assert(plan_separate_corrections(prior,7,4,{101,202,303},{303},{202,101},
+                                    valid,[](bool,const auto &){return false;},split));
+  const std::vector<ResidualKey> shared_key{{101,11}};
+  assert(split.second_rebase == shared_key); // Axis + Low at same sample.
+  assert(split.first_rebase == seam_rebase);
+  assert(plan_separate_corrections(CorrectionState{},7,4,{101,202,303},{303},{101,202},
+                                    valid,unchanged,split));
+  assert(split.first.low.empty() && split.second.axis.empty() && split.first_rebase.empty());
+  std::cout << "SEPARATE_CORRECTION_PLAN PASS\n";
   std::cout << "SYMMETRY_CORRECTION_PLAN PASS\n";
 }
