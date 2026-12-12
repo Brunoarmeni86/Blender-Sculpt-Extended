@@ -3279,6 +3279,11 @@ struct BakeReferenceCache {
   const Mesh *highres_bake_mesh = nullptr;
   Array<GridCoord> corner_grid_coords;
   Array<float4> uv_tangents;
+  /* Optional batch-local materialized views, never owned by an image pass.
+   * Their backing mesh must outlive the views. */
+  std::unique_ptr<MeshArrays> mesh_arrays;
+  const Mesh *arrays_mesh = nullptr;
+  bool arrays_need_tangents = false;
   bool ready = false;
   bool high_reference = false;
 
@@ -3288,6 +3293,9 @@ struct BakeReferenceCache {
 
   void clear_arrays()
   {
+    mesh_arrays.reset();
+    arrays_mesh = nullptr;
+    arrays_need_tangents = false;
     corner_grid_coords = {};
     uv_tangents = {};
   }
@@ -3437,13 +3445,27 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
    * tangent or grid data across objects, geometry changes or separate jobs. */
   {
     /* Own materialized VArraySpans for the complete raster phase. The mesh
-     * outlives this scope and all parallel raster workers join per tile.
-     * Never copy this view or retain it between bake invocations. */
+     * outlives the views and all parallel raster workers join per tile.
+     * Only share across consecutive compatible passes of this synchronous
+     * batch, and only on a private reference (not a borrowed L0 cage). */
+    const bool tangent_data = need_tangent(bake);
+    const bool reuse_arrays =
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_MESH_ARRAYS_V01") &&
+        (geometry.level != 0 || reference.highres_bake_mesh != nullptr);
     std::unique_ptr<MeshArrays> mesh_arrays;
+    if (reuse_arrays && reference.mesh_arrays && reference.arrays_mesh == &raster_mesh &&
+        reference.arrays_need_tangents == tangent_data)
     {
-      BakeStageTimer timer("mesh_arrays");
-      mesh_arrays = std::make_unique<MeshArrays>(raster_mesh, need_tangent(bake));
+      BakeStageTimer timer("mesh_arrays_reuse");
+      mesh_arrays = std::move(reference.mesh_arrays);
     }
+    else {
+      reference.mesh_arrays.reset();
+      BakeStageTimer timer("mesh_arrays");
+      mesh_arrays = std::make_unique<MeshArrays>(raster_mesh, tangent_data);
+    }
+    reference.arrays_mesh = nullptr;
+    reference.arrays_need_tangents = false;
     if (mesh_arrays->uv_map.size() != raster_mesh.corners_num ||
         mesh_arrays->material_indices.size() != raster_mesh.faces_num ||
         mesh_arrays->sharp_faces.size() != raster_mesh.faces_num)
@@ -3469,6 +3491,11 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
       BakeStageTimer timer("image_evaluate");
       raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, samples,
                               corner_grid_coords.as_span(), uv_tangents, result);
+    }
+    if (raster_ok && reuse_arrays && keep_reference && !multiresbake_test_break(bake)) {
+      reference.mesh_arrays = std::move(mesh_arrays);
+      reference.arrays_mesh = &raster_mesh;
+      reference.arrays_need_tangents = tangent_data;
     }
   }
   if (!keep_reference) {
