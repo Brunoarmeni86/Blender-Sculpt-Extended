@@ -1,0 +1,28 @@
+name: PORT54 historical coverage
+on:
+  push:
+    branches: [audit/port54-00]
+    paths:
+      - '.github/workflows/port54-historical.yml'
+      - 'doc/sculpt_extended/tests/port54_historical_inventory.py'
+      - 'doc/sculpt_extended/port54_all_branch_pins_20261212.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: donor
+          fetch-depth: 0
+      - name: Inventory historical branches and tags
+        run: python3 donor/doc/sculpt_extended/tests/port54_historical_inventory.py --repo donor --pins donor/doc/sculpt_extended/port54_all_branch_pins_20261212.json --out historical-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: port54-historical-coverage
+          path: historical-review/
+          if-no-files-found: warn
