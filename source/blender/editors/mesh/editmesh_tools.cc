@@ -5042,6 +5042,21 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     return "Separate private candidates do not partition the source corner identities";
   }
 
+  /* SEP09C: retain both private companion owners until the complete pair
+   * finishes validation. Shallow descriptors initially borrow source pages;
+   * disarm BOTH before constructing the cleanup guards. copy() then creates
+   * independent pages and remap transfers only those private allocations.
+   * Neither the source owner nor the modifier stack is exchanged here. */
+  MultiresModifierData first_candidate = dna::shallow_copy(*mmd);
+  MultiresModifierData second_candidate = dna::shallow_copy(*mmd);
+  bke::multires_layer_residual::forget_borrowed_separate_companions(first_candidate);
+  bke::multires_layer_residual::forget_borrowed_separate_companions(second_candidate);
+  const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
+  std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> first_owner(
+      &first_candidate, clear_candidate);
+  std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> second_owner(
+      &second_candidate, clear_candidate);
+
   if (corrected) {
     /* SEP07A: bind actual persisted records to the private topology pair.
      * All keys need a numeric response witness; generic remap would free
@@ -5082,11 +5097,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     source_frames.sculpt_layers = {};
     for (int child_index = 0; child_index < 2; child_index++) {
       Mesh *part = child_index == 0 ? first.get() : second.get();
-      MultiresModifierData candidate = dna::shallow_copy(*mmd);
+      MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
       copy(candidate, *mmd);
-      const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
-      std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> owner(
-          &candidate, clear_candidate);
       candidate.sculpt_layer_recording = 0;
       /* Remove only the independent private copies; the complete original
        * record partition stays in plans and is checked again by the solver. */
@@ -5134,14 +5146,10 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
 
   Object source_before = dna::shallow_copy(object);
   source_before.data = &source_mesh->id;
-  for (Mesh *part : {first.get(), second.get()}) {
-    /* Independent modifier storage for one child at a time; no borrowed
-     * master High/Mask/Color/Face Set arrays and no live owner exchange. */
-    MultiresModifierData candidate = dna::shallow_copy(*mmd);
+  for (int child_index = 0; child_index < 2; child_index++) {
+    Mesh *part = child_index == 0 ? first.get() : second.get();
+    MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
     copy(candidate, *mmd);
-    const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
-    std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> owner(
-        &candidate, clear_candidate);
     candidate.sculpt_layer_recording = 0;
     if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
       return "Separate private companion remap failed";
@@ -5163,6 +5171,9 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return "Separate private HR channel ownership or payload mismatch";
     }
   }
+  /* This is still a diagnostic: the candidate pair is destroyed here.
+   * The cross-owner census is intentionally not called until alias-safe
+   * disposal is implemented, since ordinary clear assumes unique ownership. */
   std::fprintf(stderr,
                "[BSE_SEPARATE] partition=1 corrected=0 native_rebase=1 channels_exact=1 publish=0\n");
   return nullptr;
