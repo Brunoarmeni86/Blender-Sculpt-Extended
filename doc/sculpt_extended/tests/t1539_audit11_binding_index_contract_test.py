@@ -1437,7 +1437,9 @@ class Contract(unittest.TestCase):
         self.assertLess(probe.index("next.residual_stage = MEM_new_array"),probe.index("auto before = evaluator("))
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
-        self.assertIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
+        self.assertNotIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
+        self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",corrected)
         self.assertIn("separate_corrected_carry_probe(",corrected)
         self.assertIn('return "Separate carry probe validated both children; publication is not yet available";',corrected)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
