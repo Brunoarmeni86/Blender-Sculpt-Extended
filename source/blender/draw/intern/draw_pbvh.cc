@@ -200,6 +200,7 @@ class DrawCacheImpl : public DrawCache {
     int faces_num = 0;
     int corners_num = 0;
     bool supported = false;
+    bool legacy_preferred = false;
     bool layout_dirty = false;
     bool positions_dirty = true;
     bool normals_dirty = true;
@@ -3011,6 +3012,12 @@ Span<gpu::IndexBufPtr> DrawCacheImpl::ensure_tri_indices(const Object &object,
       IndexMaskMemory memory;
       const IndexMask nodes_to_calculate = IndexMask::from_predicate(
           node_mask, memory, [&](const int i) { return !ibos[i]; });
+      /* Do not request mesh triangulation on an entirely cached index path.
+       * Position edits can invalidate the mesh corner-triangle cache even
+       * when the draw IBO policy does not require a rebuild. */
+      if (nodes_to_calculate.is_empty()) {
+        return ibos;
+      }
 
       const Mesh &mesh = DRW_object_get_data_for_drawing<Mesh>(object);
       const OffsetIndices<int> faces = mesh.faces();
@@ -3271,16 +3278,15 @@ void DrawCacheImpl::tag_compact_mesh_layout(const IndexMask &node_mask)
   });
 }
 
-/* Reuse PBVH vertex order, including shared boundary vertices. The lookup is temporary
- * and only built when triangle indices change; no per-corner map is retained. */
+/* Reuse the PBVH's existing local vertex map and order, including shared
+ * boundary vertices. No duplicate hash table is needed for compact IBO construction. */
 static gpu::IndexBufPtr create_tri_index_compact_mesh(const OffsetIndices<int> faces,
                                                       const Span<int> corner_verts,
                                                       const Span<int3> corner_tris,
                                                       const VArray<bool> &hide_poly,
                                                       const bke::pbvh::MeshNode &node)
 {
-  VectorSet<int> local_verts;
-  local_verts.add_multiple(node.all_verts());
+  const bke::pbvh::MeshNode::LocalVertMap &local_verts = node.vert_indices_;
   BLI_assert(local_verts.size() == node.all_verts().size());
   int triangles_num = 0;
   for (const int face : node.faces()) {
@@ -3337,6 +3343,18 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
   compact_mesh_nodes_.resize(nodes.size());
   compact_mesh_draw_batches_.resize(nodes.size(), nullptr);
 
+  /* Optional admission-only policy. Existing legacy buffers may be borrowed
+   * by other viewport passes, so never evict them here. Prefer their reuse
+   * if both geometry attributes already exist when a compact entry is created. */
+  static const bool avoid_duplicate = []() {
+    const char *value = std::getenv("BLENDER_SCULPT_V4_COMPACT_AVOID_DUPLICATE");
+    return value && value[0] == '1' && value[1] == '\0';
+  }();
+  const AttributeData *legacy_positions = avoid_duplicate ?
+      attribute_vbos_.lookup_ptr(CustomRequest::Position) : nullptr;
+  const AttributeData *legacy_normals = avoid_duplicate ?
+      attribute_vbos_.lookup_ptr(CustomRequest::Normal) : nullptr;
+
   /* Independent owners prevent mixing compact and per-corner VBOs between viewport requests.
    * Layout changes discard the dependent batch before its borrowed buffers are released. */
   nodes_to_update.foreach_index(
@@ -3360,7 +3378,12 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
           entry->verts_num = verts.size();
           entry->faces_num = node_faces.size();
           entry->corners_num = node.corners_num();
-          entry->supported = !verts.is_empty();
+          entry->legacy_preferred = avoid_duplicate &&
+              (verts.size() >= node.corners_num() ||
+               (legacy_positions && legacy_normals &&
+                i < legacy_positions->vbos.size() && i < legacy_normals->vbos.size() &&
+                legacy_positions->vbos[i] && legacy_normals->vbos[i]));
+          entry->supported = !verts.is_empty() && !entry->legacy_preferred;
           for (const int face : node_faces) {
             if (!sharp_faces.is_empty() && sharp_faces[face]) {
               entry->supported = false;
@@ -3463,6 +3486,18 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
     const Span<gpu::Batch *> legacy = this->ensure_tris_batches_legacy(
         object, request, fallback_mask);
     fallback_mask.foreach_index([&](const int i) { compact_mesh_draw_batches_[i] = legacy[i]; });
+  }
+  if (trace && avoid_duplicate && !fallback_mask.is_empty()) {
+    int64_t preferred = 0;
+    fallback_mask.foreach_index([&](const int i) {
+      preferred += int(compact_mesh_nodes_[i]->legacy_preferred);
+    });
+    if (preferred) {
+      std::fprintf(stderr,
+                   "[SculptMeshV4CompactAdmission] legacy_preferred=%lld fallback=%lld\n",
+                   static_cast<long long>(preferred),
+                   static_cast<long long>(fallback_mask.size()));
+    }
   }
   const double end = trace ? BLI_time_now_seconds() : 0.0;
   /* Report compact uploads separately; estimates exclude IBOs and legacy fallback nodes. */
