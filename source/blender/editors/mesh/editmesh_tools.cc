@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -4851,7 +4852,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   /* Equal element counts alone do not prove that the live cage still
    * represents the persisted displacement frames. Check positions and
    * oriented face loops by identity before making any private copies.
-   * Edge/vertex crease and other edited attributes need further coverage. */
+   * Creases are also compared below because they affect limit frames.
+   * Other edited attributes still need further coverage. */
   const auto point_reader = mesh->attributes().lookup<int>(vertex_id_attribute,
                                                             bke::AttrDomain::Point);
   const int vertex_offset = CustomData_get_offset_named(
@@ -4870,6 +4872,20 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return "Separate preparation requires the canonical vertex binding";
     }
   }
+  const auto vertex_crease = mesh->attributes().lookup<float>("crease_vert", bke::AttrDomain::Point);
+  const auto edge_crease = mesh->attributes().lookup<float>("crease_edge", bke::AttrDomain::Edge);
+  const int vertex_crease_offset = CustomData_get_offset_named(&live_bm.vdata, CD_PROP_FLOAT, "crease_vert");
+  const int edge_crease_offset = CustomData_get_offset_named(&live_bm.edata, CD_PROP_FLOAT, "crease_edge");
+  if (bool(vertex_crease) != (vertex_crease_offset >= 0) ||
+      bool(edge_crease) != (edge_crease_offset >= 0) ||
+      (vertex_crease && vertex_crease.varray.size() != mesh->verts_num) ||
+      (edge_crease && edge_crease.varray.size() != mesh->edges_num))
+  {
+    return "Separate preparation requires matching crease storage";
+  }
+  const auto crease_matches = [](float a, float b) {
+    return std::isfinite(a) && std::isfinite(b) && std::memcmp(&a, &b, sizeof(float)) == 0;
+  };
   const Span<float3> positions = mesh->vert_positions();
   Array<bool> seen_verts(mesh->verts_num, false);
   BMIter iter;
@@ -4881,7 +4897,50 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     {
       return "Separate preparation detected a changed or ambiguous cage vertex";
     }
+    if (vertex_crease && !crease_matches(vertex_crease.varray[id - 1],
+                                         BM_ELEM_CD_GET_FLOAT(vert, vertex_crease_offset))) {
+      return "Separate preparation detected changed vertex crease";
+    }
     seen_verts[id - 1] = true;
+  }
+  /* Include loose edges, not just edges already certified by face cycles.
+   * Endpoint identities must form a bijection with the original edge array. */
+  using EdgeKey = std::pair<int, int>;
+  std::vector<std::pair<EdgeKey, int>> edge_lookup;
+  edge_lookup.reserve(mesh->edges_num);
+  const auto edge_key = [](int a, int b) -> EdgeKey {
+    return {std::min(a, b), std::max(a, b)};
+  };
+  const Span<int2> edges = mesh->edges();
+  for (const int index : edges.index_range()) {
+    const int2 endpoints = edges[index];
+    if (endpoints[0] < 0 || endpoints[1] < 0 || endpoints[0] >= mesh->verts_num ||
+        endpoints[1] >= mesh->verts_num || endpoints[0] == endpoints[1]) {
+      return "Separate preparation detected invalid source edge";
+    }
+    edge_lookup.emplace_back(edge_key(endpoints[0] + 1, endpoints[1] + 1), index);
+  }
+  std::sort(edge_lookup.begin(), edge_lookup.end());
+  if (std::adjacent_find(edge_lookup.begin(), edge_lookup.end(), [](const auto &a, const auto &b) {
+        return a.first == b.first;
+      }) != edge_lookup.end()) {
+    return "Separate preparation detected ambiguous source edges";
+  }
+  Array<bool> seen_edges(mesh->edges_num, false);
+  BMEdge *edge;
+  BM_ITER_MESH (edge, &iter, &live_bm, BM_EDGES_OF_MESH) {
+    const EdgeKey key = edge_key(BM_ELEM_CD_GET_INT(edge->v1, vertex_offset),
+                                 BM_ELEM_CD_GET_INT(edge->v2, vertex_offset));
+    const auto found = std::lower_bound(edge_lookup.begin(), edge_lookup.end(),
+                                        std::pair<EdgeKey, int>{key, -1});
+    if (found == edge_lookup.end() || found->first != key || seen_edges[found->second]) {
+      return "Separate preparation detected changed or ambiguous edge topology";
+    }
+    if (edge_crease && !crease_matches(edge_crease.varray[found->second],
+                                       BM_ELEM_CD_GET_FLOAT(edge, edge_crease_offset))) {
+      return "Separate preparation detected changed edge crease";
+    }
+    seen_edges[found->second] = true;
   }
   std::vector<std::pair<int, int>> corner_lookup;
   corner_lookup.reserve(mesh->corners_num);
