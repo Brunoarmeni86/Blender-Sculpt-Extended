@@ -401,15 +401,68 @@ static bool multiresbake_capture_shrinkwrap(Depsgraph *depsgraph,
   return true;
 }
 
+/* Borrow original payloads only during synchronous preparation. The
+ * descriptor list is private and is never passed to modifier free/copy,
+ * registered in Main or retained by a raster worker. */
+struct BakeLayerFrameView {
+  MultiresModifierData modifier;
+  Vector<MultiresSculptLayer> layers;
+
+  BakeLayerFrameView(const BakeLayerFrameView &) = delete;
+  BakeLayerFrameView &operator=(const BakeLayerFrameView &) = delete;
+  BakeLayerFrameView(const MultiresModifierData &source,
+                     const MultiresModifierData &evaluated)
+  {
+    modifier.modifier.persistent_uid = source.modifier.persistent_uid;
+    modifier.lvl = source.lvl;
+    modifier.sculptlvl = source.sculptlvl;
+    modifier.renderlvl = source.renderlvl;
+    modifier.totlvl = source.totlvl;
+    modifier.flags = source.flags;
+    modifier.quality = source.quality;
+    modifier.uv_smooth = source.uv_smooth;
+    modifier.boundary_smooth = source.boundary_smooth;
+    modifier.sculpt_layer_uid_high_water = source.sculpt_layer_uid_high_water;
+    modifier.sculpt_corner_ids = source.sculpt_corner_ids;
+    modifier.sculpt_corner_ids_num = source.sculpt_corner_ids_num;
+    modifier.sculpt_displacement_texture = source.sculpt_displacement_texture;
+    modifier.sculpt_displacement_enabled = source.sculpt_displacement_enabled;
+    modifier.sculpt_displacement_mapping = source.sculpt_displacement_mapping;
+    modifier.sculpt_displacement_strength = source.sculpt_displacement_strength;
+    modifier.sculpt_displacement_midlevel = source.sculpt_displacement_midlevel;
+    std::memcpy(modifier.sculpt_displacement_uv_layer, source.sculpt_displacement_uv_layer,
+                sizeof(modifier.sculpt_displacement_uv_layer));
+    modifier.sculpt_shrinkwrap_enabled = source.sculpt_shrinkwrap_enabled;
+    modifier.sculpt_shrinkwrap_target = source.sculpt_shrinkwrap_target;
+    modifier.sculpt_shrinkwrap_strength = source.sculpt_shrinkwrap_strength;
+    layers.reserve(source.sculpt_layers.count());
+    auto eval_layer = evaluated.sculpt_layers.begin();
+    for (const MultiresSculptLayer &layer : source.sculpt_layers) {
+      layers.append(layer);
+      MultiresSculptLayer &view = layers.last();
+      view.next = view.prev = nullptr;
+      view.strength = (*eval_layer).strength;
+      view.flag = (layer.flag & ~MULTIRES_SCULPT_LAYER_VISIBLE) |
+                  ((*eval_layer).flag & MULTIRES_SCULPT_LAYER_VISIBLE);
+      ++eval_layer;
+    }
+    /* Link after all allocation; vector addresses never change afterwards. */
+    for (MultiresSculptLayer &view : layers) {
+      BLI_addtail(&modifier.sculpt_layers, &view);
+    }
+  }
+};
+using OwnedBakeLayerFrame = std::unique_ptr<BakeLayerFrameView>;
+
 /* Payload authority stays with the original modifier after Sculpt flush.
- * Do not substitute evaluated CoW payloads or pass their pointers to a job.
- * Until a scalar snapshot is qualified, refuse a divergent composition
- * rather than silently baking a different animation frame. */
+ * A private scalar overlay is required only when the evaluated frame
+ * differs. No evaluated layer payload is borrowed. */
 static bool multiresbake_capture_source(Depsgraph *depsgraph,
                                         Scene *scene,
                                         Object &object,
                                         MultiresModifierData *&r_modifier,
                                         float4x4 &r_mapping,
+                                        OwnedBakeLayerFrame &r_frame,
                                         ReportList *reports)
 {
   r_modifier = get_multires_modifier(scene, &object, false);
@@ -431,16 +484,18 @@ static bool multiresbake_capture_source(Depsgraph *depsgraph,
     BKE_report(reports, RPT_ERROR, "Multires evaluation differs from the published bake source");
     return false;
   }
+  bool frame_differs = false;
   auto eval_layer = mmd_eval.sculpt_layers.begin();
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     const MultiresSculptLayer &evaluated_layer = *eval_layer;
     if (layer.sculpt_uid != evaluated_layer.sculpt_uid ||
-        ((layer.flag ^ evaluated_layer.flag) & MULTIRES_SCULPT_LAYER_VISIBLE) ||
-        !std::isfinite(layer.strength) || layer.strength != evaluated_layer.strength)
+        !std::isfinite(layer.strength) || !std::isfinite(evaluated_layer.strength))
     {
-      BKE_report(reports, RPT_ERROR, "Evaluated Sculpt Layer composition differs from the bake source");
+      BKE_report(reports, RPT_ERROR, "Invalid evaluated Sculpt Layer identity or strength");
       return false;
     }
+    frame_differs |= ((layer.flag ^ evaluated_layer.flag) & MULTIRES_SCULPT_LAYER_VISIBLE) ||
+                     layer.strength != evaluated_layer.strength;
     ++eval_layer;
   }
   if (mmd.sculpt_displacement_enabled != mmd_eval.sculpt_displacement_enabled ||
@@ -452,6 +507,9 @@ static bool multiresbake_capture_source(Depsgraph *depsgraph,
   {
     BKE_report(reports, RPT_ERROR, "Evaluated Multires displacement settings differ from the bake source");
     return false;
+  }
+  if (frame_differs) {
+    r_frame = std::make_unique<BakeLayerFrameView>(mmd, mmd_eval);
   }
   r_mapping = multires_texture_mapping_matrix(mmd_eval, *object_eval);
   for (int col = 0; col < 4; ++col) {
@@ -477,6 +535,7 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
 
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
   Vector<OwnedBakeCage> owned_cages;
+  Vector<OwnedBakeLayerFrame> owned_frames;
   Vector<MultiresBakeRender> prepared;
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     Object &object = *base->object;
@@ -499,16 +558,21 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     bake.ob_image = bake_object_image_get_array(object);
 
     OwnedBakeCage owned_cage;
+    OwnedBakeLayerFrame owned_frame;
     if (!multiresbake_capture_cage(depsgraph, scene, object, bake.base_mesh,
                                   owned_cage, op->reports) ||
         !multiresbake_capture_source(depsgraph, scene, object, bake.multires_modifier,
-                                     bake.texture_mapping_matrix, op->reports) ||
+                                     bake.texture_mapping_matrix, owned_frame, op->reports) ||
         !multiresbake_capture_shrinkwrap(depsgraph, object, *bake.multires_modifier,
                                         &bake, op->reports))
     {
       failed = true;
       break;
     }
+    if (owned_frame) {
+      bake.multires_modifier = &owned_frame->modifier;
+    }
+    owned_frames.append(std::move(owned_frame));
     owned_cages.append(std::move(owned_cage));
     prepared.append(std::move(bake));
   }
@@ -584,11 +648,12 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
     MultiresBakerJobData *data = MEM_new<MultiresBakerJobData>(__func__);
 
     data->ob_image = bake_object_image_get_array(object);
+    OwnedBakeLayerFrame owned_frame;
 
     if (!multiresbake_capture_cage(depsgraph, scene, object, data->base_mesh,
                                   data->owned_cage, reports) ||
         !multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
-                                     data->texture_mapping_matrix, reports))
+                                     data->texture_mapping_matrix, owned_frame, reports))
     {
       MEM_delete(data);
       ok = false;
@@ -609,14 +674,23 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
       ok = false;
       break;
     }
-    if (prepare.shrinkwrap_modifier) {
+    if (owned_frame && !prepared_enabled) {
+      BKE_report(reports, RPT_ERROR, "Evaluated Sculpt Layer animation requires synchronous Bake");
+      MEM_delete(data);
+      ok = false;
+      break;
+    }
+    if (owned_frame) {
+      prepare.multires_modifier = &owned_frame->modifier;
+    }
+    if (prepare.shrinkwrap_modifier || owned_frame) {
       /* Bound the retained HR surface count to one. Do not prepare all
        * selected objects on the main thread or copy a dense master. */
       if (selected_count != 1 || G.is_rendering ||
           WM_jobs_has_running(CTX_wm_manager(C)))
       {
         BKE_report(reports, RPT_ERROR,
-                   "Experimental live Shrinkwrap Bake requires one selected object and no active jobs");
+                   "Experimental evaluated Multires Bake requires one selected object and no active jobs");
         MEM_delete(data);
         ok = false;
         break;
@@ -624,7 +698,7 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
       G.is_break = false;
       data->prepared.reset(RE_multires_bake_prepare(prepare));
       if (!data->prepared) {
-        BKE_report(reports, RPT_ERROR, "Cannot prepare detached Multires Shrinkwrap surface");
+        BKE_report(reports, RPT_ERROR, "Cannot prepare detached evaluated Multires surface");
         MEM_delete(data);
         ok = false;
         break;

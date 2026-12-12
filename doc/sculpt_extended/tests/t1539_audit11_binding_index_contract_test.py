@@ -1280,4 +1280,25 @@ class Contract(unittest.TestCase):
         self.assertLess(invoke.index("WM_locked_interface_set_with_flags("),invoke.index("WM_jobs_start("))
         self.assertIn("BLENDER_MULTIRES_BAKE_PREPARED_JOB_V01",src)
 
+    def test_bake_frame_scalar_overlay_borrows_original_payload_only(self):
+        src=Path("source/blender/editors/object/object_bake.cc").read_text()
+        overlay=src.split("struct BakeLayerFrameView {",1)[1].split("using OwnedBakeLayerFrame",1)[0]
+        self.assertIn("layers.append(layer)",overlay)
+        self.assertIn("view.strength = (*eval_layer).strength",overlay)
+        self.assertIn("((*eval_layer).flag & MULTIRES_SCULPT_LAYER_VISIBLE)",overlay)
+        self.assertIn("modifier.sculpt_corner_ids = source.sculpt_corner_ids",overlay)
+        self.assertLess(overlay.index("layers.reserve("),overlay.index("layers.append(layer)"))
+        self.assertLess(overlay.index("layers.append(layer)"),overlay.index("BLI_addtail("))
+        self.assertNotIn("BKE_modifier_free",overlay)
+        capture=src.split("static bool multiresbake_capture_source(",1)[1].split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[0]
+        self.assertLess(capture.index("layer.sculpt_uid != evaluated_layer.sculpt_uid"),capture.index("std::make_unique<BakeLayerFrameView>"))
+        self.assertIn("!std::isfinite(evaluated_layer.strength)",capture)
+        self.assertIn("if (frame_differs)",capture)
+        self.assertIn("Vector<OwnedBakeLayerFrame> owned_frames;",src)
+        self.assertIn("owned_frames.append(std::move(owned_frame))",src)
+        init=src.split("static bool init_multiresbake_job(",1)[1].split("static void multiresbake_startjob(",1)[0]
+        self.assertIn("if (owned_frame && !prepared_enabled)",init)
+        self.assertLess(init.index("prepare.multires_modifier = &owned_frame->modifier"),init.index("RE_multires_bake_prepare(prepare)"))
+        self.assertLess(init.index("RE_multires_bake_prepare(prepare)"),init.index("data->multires_modifier = nullptr"))
+
 if __name__ == "__main__": unittest.main()
