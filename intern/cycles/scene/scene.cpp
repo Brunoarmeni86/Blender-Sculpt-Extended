@@ -250,6 +250,21 @@ void Scene::device_update(Device *device_, Progress &progress)
     }
   }
 
+  /* The pre-kernel timer above ends before manager updates. For bake
+   * diagnostics report the completed post-kernel phase separately, so
+   * BVH/attribute/image timings are actually visible in the report. */
+  const char *detail = update_stats && bake_manager->get_baking() ?
+                           std::getenv("BLENDER_CYCLES_BAKE_DETAIL_V01") : nullptr;
+  const bool detailed_bake = detail && detail[0] == '1' && detail[1] == '\0';
+  bool post_kernel_completed = false;
+  const scoped_callback_timer post_kernel_timer([this, detailed_bake, &post_kernel_completed](double time) {
+    if (detailed_bake && update_stats) {
+      update_stats->scene.times.add_entry({"device_update (post kernel)", time});
+      printf("[BSE_CYCLES_DETAIL] completed=%d\n%s\n",
+             int(post_kernel_completed), update_stats->full_report().c_str());
+    }
+  });
+
   /* Upload shaders to GPU and compile OSL kernels, after kernels have been loaded. */
   shader_manager->device_update_post(device, &dscene, this, progress);
   osl_manager->device_update_post(device, this, progress, kernels_reloaded);
@@ -413,6 +428,8 @@ void Scene::device_update(Device *device_, Progress &progress)
     object_manager->update_interactive_motion(this);
     geometry_manager->update_interactive_motion(this);
   }
+
+  post_kernel_completed = !progress.get_cancel() && !device->have_error();
 
   if (print_stats) {
     const size_t mem_used = util_guarded_get_mem_used();
