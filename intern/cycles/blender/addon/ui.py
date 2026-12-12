@@ -2100,6 +2100,7 @@ class CYCLES_RENDER_PT_bake(CyclesButtonsPanel, Panel):
 
         if cbk.use_multires:
             layout.operator("object.bake_image", icon='RENDER_STILL')
+            layout.operator("object.bake_multires_multipass", text="Bake Multipass", icon='RENDER_STILL')
             layout.prop(cbk, "use_multires")
             layout.prop(cbk, "type")
 
