@@ -244,8 +244,10 @@ namespace bke::multires_layers {
  * correction is conservatively marked for numeric response validation.
  * No modifier, Mesh or evaluator publication on success or refusal. */
 /* Detached Separate only, after verified source census and exact partition.
- * Old-order directories retain metadata; only routed High/hidden pages are
- * copied. With omit_corrections, Axis/Low must be independently reconstructed.
+ * Old-order directories contain routed High/hidden/color/Face Set pages;
+ * discarded color/Face Set slots use valid empty/uniform descriptors.
+ * With omit_corrections, Axis/Low must be independently reconstructed.
+ * Source extents must have been validated by the native source census.
  * Destination must be a disarmed, empty owner. Remap before evaluation. */
 bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
