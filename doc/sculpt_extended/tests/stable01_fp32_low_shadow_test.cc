@@ -2,11 +2,50 @@
 #include "BKE_multires_fp32_low_shadow.hh"
 #include <cassert>
 #include <iostream>
+#if defined(__x86_64__) || defined(_M_X64)
+#  include <xmmintrin.h>
+#endif
 
 using namespace blender::bke::multires_fp32_compensated;
 using V = std::array<float, 3>;
+/* Deliberately change only this standalone test thread, restoring both
+ * the floating-point environment and the complete original MXCSR. */
+static void test_worker_environment()
+{
+  std::fenv_t original{};
+  assert(std::fegetenv(&original) == 0);
+#if defined(__x86_64__) || defined(_M_X64)
+  const unsigned original_mxcsr = _mm_getcsr();
+  constexpr unsigned ftz = 1u << 15;
+  constexpr unsigned daz = 1u << 6;
+  const unsigned gradual = original_mxcsr & ~(ftz | daz);
+#endif
+  assert(std::fesetround(FE_DOWNWARD) == 0);
+  assert(shadow_environment_refusal() == Refusal::Rounding);
+  assert(std::fesetround(FE_TONEAREST) == 0);
+#if defined(__x86_64__) || defined(_M_X64)
+  _mm_setcsr(gradual);
+  assert(shadow_environment_refusal() == Refusal::None);
+  for (const unsigned mode : {ftz, daz, ftz | daz}) {
+    _mm_setcsr(gradual | mode);
+    assert(shadow_environment_refusal() == Refusal::Underflow);
+    assert((_mm_getcsr() & (ftz | daz)) == mode);
+  }
+  _mm_setcsr(gradual);
+  assert(shadow_environment_refusal() == Refusal::None);
+#endif
+  assert(std::fesetenv(&original) == 0);
+#if defined(__x86_64__) || defined(_M_X64)
+  _mm_setcsr(original_mxcsr);
+  assert(_mm_getcsr() == original_mxcsr);
+#endif
+  std::cout << "FP32_WORKER_ENVIRONMENT PASS\n";
+}
+
 int main()
 {
+  assert(shadow_environment_ok());
+  test_worker_environment();
   assert(shadow_environment_ok());
   LowBuildShadow audit;
   const V zero{}, base{1.0f, -0.0f, 0.0f};
