@@ -5494,6 +5494,7 @@ struct SeparateCopyJournal {
     /* Diagnostic fault after registration, before returning the pointer to
      * its descriptor. Covers a freshly allocated but not yet linked node. */
     if (fail_after && ledger.size() == fail_after) {
+      std::fprintf(stderr, "[BSE_SEPARATE] clone_fault_after=%zu publish=0\n", fail_after);
       throw std::bad_alloc();
     }
     return address;
