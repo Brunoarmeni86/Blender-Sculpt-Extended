@@ -3395,11 +3395,13 @@ static bool separate_collect_owned_pages(
   return true;
 }
 
-bool separate_source_ownership_valid(const Mesh &mesh, const MultiresModifierData &mmd)
+bool separate_source_ownership_valid(const Mesh &mesh,
+                                     const MultiresModifierData &mmd,
+                                     multires_layer_residual::SeparateOwnedPages *additional)
 try
 {
   multires_layer_residual::SeparateOwnedPages pages;
-  return separate_collect_owned_pages(mesh, mmd, pages);
+  return separate_collect_owned_pages(mesh, mmd, additional ? *additional : pages);
 }
 catch (...) {
   return false;
