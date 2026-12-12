@@ -28,6 +28,10 @@ Use --direct-subset on an ordinary disconnected fixture, with the direct
 subset environment flag set; require the direct_subset=1 native log marker.
 Use --direct-reject for a connected cut or another unsupported direct input.
 Both must refuse publication, preserving the original Edit Mode state.
+Use --flush with --sync or --ordinary-sync and
+BLENDER_MULTIRES_SEPARATE_FLUSH_V01=1 for the independent native detached
+Edit Mesh tessellation and flush witness. Require detached_native_flush=1
+in the native log, not just the operator refusal receipt.
 """
 import argparse
 import json
@@ -60,8 +64,22 @@ def snapshot(obj):
                     edge[ec] if ec else None) for edge in bm.edges)
     layers = [(l.name, l.sculpt_uid, l.strength, l.visible, l.residual_stage_count)
               for l in obj.modifiers[0].sculpt_layers]
-    return (verts, edges, faces, selection, layers, tuple(sorted(bpy.data.objects.keys())),
-            tuple(sorted(bpy.data.meshes.keys())), obj.mode)
+    def element_key(elem):
+        if isinstance(elem, bmesh.types.BMVert):
+            return ("VERT", elem[vid], elem.index)
+        if isinstance(elem, bmesh.types.BMEdge):
+            return ("EDGE", tuple(sorted(v[vid] for v in elem.verts)), elem.index)
+        return ("FACE", tuple(loop[cid] for loop in elem.loops), elem.index)
+
+    indices = sorted(element_key(e) for domain in (bm.verts, bm.edges, bm.faces) for e in domain)
+    history = tuple(element_key(e) for e in bm.select_history)
+    active = element_key(bm.faces.active) if bm.faces.active else None
+    ids = tuple(sorted((o.name, o.data.name if o.data else None,
+                        tuple(sorted(c.name for c in o.users_collection)))
+                       for o in bpy.data.objects))
+    mesh_users = tuple(sorted((m.name, m.users) for m in bpy.data.meshes))
+    return (verts, edges, faces, selection, layers, indices, history, active,
+            ids, mesh_users, obj.mode, tuple(sorted(bm.select_mode)))
 
 
 def main():
@@ -80,7 +98,12 @@ def main():
     mode.add_argument("--remap-fail-after", type=int, help="Ordinary fixture: refuse after N tracked directory allocations")
     parser.add_argument("--solver-fail-after", type=int, help="Numeric/carry fixture: refuse after N staged solver lanes")
     parser.add_argument("--sync", action="store_true", help="Require detached Edit Mesh writeback with numeric/carry mode")
+    parser.add_argument("--flush", action="store_true", help="Require detached native flush and tessellation witness")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.flush:
+        require((args.sync or args.ordinary_sync) and args.solver_fail_after is None and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_FLUSH_V01") == "1",
+                "flush requires successful sync mode and native flush environment flag")
     require(not args.sync or args.numeric or args.carry or args.direct_subset,
             "--sync requires numeric, carry or direct-subset mode")
     if args.direct_subset or args.direct_reject:
@@ -175,6 +198,7 @@ def main():
                                           solver_fail_after=args.solver_fail_after,
                                           required_fault_log=required_fault_log,
                                           required_direct_log="direct_subset=1" if args.direct_subset else None,
+                                          required_flush_log="detached_native_flush=1" if args.flush else None,
                                           detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: expected operator refusal and visible-state equality. Check required_fault_log and BSE_SEPARATE logs for native fault evidence.")
