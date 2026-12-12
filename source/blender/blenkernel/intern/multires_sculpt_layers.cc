@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include <vector>
+#include <type_traits>
 #include "BLI_kdtree.hh"
 #include <cfloat>
 #include <climits>
@@ -3935,6 +3936,163 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
   return true;
 }
 
+/* SEP09G6: ownership of these private companions comes exclusively from
+ * allocation sites. Read only registered nodes and directories. Unlike the
+ * ordinary clear path, an invalid graph is never used as a destruction plan. */
+static bool separate_collect_modifier_ledger_graph(
+    const MultiresModifierData &mmd,
+    const multires_layer_residual::SeparateAllocationLedger &ledger,
+    multires_layer_residual::SeparateOwnedPages &seen)
+{
+  const auto add = [&](const void *p) {
+    return !p || (ledger.contains(p) && seen.add(p));
+  };
+  const auto directory = [&](const auto *p, const int count, const auto &visit) {
+    if (count < 0 || bool(p) != (count > 0) || !add(p)) return false;
+    if (!p) return true;
+    if (MEM_allocN_len(p) / sizeof(*p) < size_t(count)) return false;
+    for (int i = 0; i < count; i++) {
+      if (!visit(p[i])) return false;
+    }
+    return true;
+  };
+  const auto colors = [&](const auto *p, const int n) {
+    return directory(p, n, [&](const MultiresColorGrid &g) { return add(g.colors); });
+  };
+  if (!directory(mmd.sculpt_corner_ids, mmd.sculpt_corner_ids_num, [](int) { return true; }) ||
+      !colors(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num) ||
+      !directory(mmd.sculpt_face_set_grids, mmd.sculpt_face_set_grids_num,
+                 [&](const MultiresFaceSetGrid &g) { return add(g.ids); }))
+  {
+    return false;
+  }
+  const MultiresSculptLayer *previous = nullptr;
+  for (auto *layer = static_cast<const MultiresSculptLayer *>(mmd.sculpt_layers.first);
+       layer; layer = layer->next)
+  {
+    if (!add(layer) || MEM_allocN_len(layer) < sizeof(*layer) || layer->prev != previous ||
+        !add(layer->base_deltas) || !add(layer->axis_stage) || !add(layer->residual_stage) ||
+        !directory(layer->disps, layer->grids_num,
+                   [&](const MDisps &g) { return add(g.disps) && add(g.hidden); }))
+    {
+      return false;
+    }
+    previous = layer;
+  }
+  if (previous != mmd.sculpt_layers.last) return false;
+  const MultiresColorAttribute *previous_color = nullptr;
+  for (auto *attribute = static_cast<const MultiresColorAttribute *>(mmd.sculpt_color_attributes.first);
+       attribute; attribute = attribute->next)
+  {
+    if (!add(attribute) || MEM_allocN_len(attribute) < sizeof(*attribute) ||
+        attribute->prev != previous_color || !colors(attribute->grids, attribute->grids_num))
+    {
+      return false;
+    }
+    previous_color = attribute;
+  }
+  return previous_color == mmd.sculpt_color_attributes.last;
+}
+
+bool separate_modifier_pair_provenance_valid(
+    const MultiresModifierData &first,
+    const MultiresModifierData &second,
+    const multires_layer_residual::SeparateAllocationLedger &ledger)
+{
+  multires_layer_residual::SeparateOwnedPages seen;
+  return &first != &second && separate_collect_modifier_ledger_graph(first, ledger, seen) &&
+         separate_collect_modifier_ledger_graph(second, ledger, seen) && seen.size() == ledger.size();
+}
+
+template<typename T>
+static T *separate_track_new(T *address,
+                             multires_layer_residual::SeparateAllocationLedger &ledger,
+                             const multires_layer_residual::SeparateOwnedPages &protected_pages)
+{
+  if (!address || protected_pages.contains(address) || ledger.contains(address)) {
+    throw std::bad_alloc();
+  }
+  const auto release = [](void *p) noexcept { MEM_delete(static_cast<T *>(p)); };
+  if (!ledger.track_fresh(address, release, protected_pages)) {
+    release(address); /* Proven fresh, not an already registered/protected pointer. */
+    throw std::bad_alloc();
+  }
+  return address;
+}
+
+/* Exact subset only: the preceding no-discard admission guarantees every
+ * materialized page is retained. Stage final-order directories, then retire
+ * only the old raw directories. The same ledger continues to own all pages,
+ * both old and newly allocated directories on interruption, and list nodes.
+ * Never invoke recursive layer/color/Face Set clear on this graph. */
+static bool remap_separate_corners_tracked(
+    MultiresModifierData &mmd,
+    const Span<int> new_to_old,
+    multires_layer_residual::SeparateAllocationLedger &ledger,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages)
+try
+{
+  multires_layer_residual::SeparateOwnedPages seen;
+  if (new_to_old.is_empty() || !separate_collect_modifier_ledger_graph(mmd, ledger, seen)) {
+    return false;
+  }
+  const auto stage = [&](const auto *old, const char *name) {
+    using Grid = std::remove_cv_t<std::remove_pointer_t<decltype(old)>>;
+    if (!old) return static_cast<Grid *>(nullptr);
+    Grid *next = separate_track_new(MEM_new_array<Grid>(new_to_old.size(), name),
+                                    ledger, protected_pages);
+    for (const int corner : new_to_old.index_range()) {
+      next[corner] = old[new_to_old[corner]];
+    }
+    return next;
+  };
+  std::vector<std::pair<MultiresSculptLayer *, MDisps *>> layers;
+  std::vector<std::pair<MultiresColorAttribute *, MultiresColorGrid *>> attributes;
+  layers.reserve(mmd.sculpt_layers.count());
+  attributes.reserve(mmd.sculpt_color_attributes.count());
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    layers.emplace_back(&layer, stage(layer.disps, "Separate tracked High directory"));
+  }
+  for (MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (attribute.grids) {
+      attributes.emplace_back(&attribute, stage(attribute.grids, "Separate tracked color directory"));
+    }
+  }
+  auto *color = stage(mmd.sculpt_color_grids, "Separate tracked active color directory");
+  auto *facesets = stage(mmd.sculpt_face_set_grids, "Separate tracked Face Set directory");
+
+  /* All potentially throwing work has finished. The old directories contain
+   * only borrowed descriptor values; raw deletion must not traverse pages. */
+  weight_hot_delta_cache_invalidate();
+  const auto publish = [&](auto *&directory, int &count, auto *next) {
+    auto *old = directory;
+    directory = next;
+    count = next ? int(new_to_old.size()) : 0;
+    return !old || ledger.dispose(old);
+  };
+  for (const auto &[layer, next] : layers) {
+    if (!publish(layer->disps, layer->grids_num, next)) return false;
+  }
+  for (const auto &[attribute, next] : attributes) {
+    if (!publish(attribute->grids, attribute->grids_num, next)) return false;
+  }
+  if (!publish(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num, color) ||
+      !publish(mmd.sculpt_face_set_grids, mmd.sculpt_face_set_grids_num, facesets))
+  {
+    return false;
+  }
+  if (!ledger.dispose(mmd.sculpt_corner_ids)) return false;
+  mmd.sculpt_corner_ids = nullptr;
+  mmd.sculpt_corner_ids_num = 0;
+  mmd.sculpt_layer_recording = 0;
+  return true;
+}
+catch (...) {
+  /* The caller abandons this detached candidate pair. All allocations,
+   * even directories never attached to a descriptor, remain journaled. */
+  return false;
+}
+
 bool remap_surviving_corners(MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
@@ -4187,9 +4345,18 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                               Mesh &mesh,
                               BitVector<> *r_reset_corners,
                               const Span<int> old_corner_ids,
-                              const bool exact_detached_subset)
+                              const bool exact_detached_subset,
+                              multires_layer_residual::SeparateAllocationLedger *separate_ledger,
+                              const multires_layer_residual::SeparateOwnedPages *protected_pages)
 {
   if (correction_stage_present(mmd)) return false;
+  if (bool(separate_ledger) != bool(protected_pages) || (separate_ledger && !exact_detached_subset)) {
+    return false;
+  }
+  if (separate_ledger) {
+    multires_layer_residual::SeparateOwnedPages seen;
+    if (!separate_collect_modifier_ledger_graph(mmd, *separate_ledger, seen)) return false;
+  }
   if (exact_detached_subset && (mmd.totlvl <= 0 || !mmd.sculpt_corner_ids ||
                                 !has_persistent_companions(mmd) || mesh.corners_num <= 0 ||
                                 mesh.corners_num >= mmd.sculpt_corner_ids_num)) {
@@ -4496,15 +4663,29 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
    * Publish by ownership transfer, without allocating after companion publication. */
   struct StagedBinding {
     int *data = nullptr;
+    bool journal_owned = false;
     ~StagedBinding()
     {
-      if (data) {
+      if (data && !journal_owned) {
         MEM_delete(data);
       }
     }
   } staged_binding;
   if (!stable_ids.is_empty()) {
-    staged_binding.data = MEM_new_array<int>(stable_ids.size(), "Multires staged corner binding");
+    if (separate_ledger) {
+      try {
+        staged_binding.data = separate_track_new(
+            MEM_new_array<int>(stable_ids.size(), "Separate tracked corner binding"),
+            *separate_ledger, *protected_pages);
+        staged_binding.journal_owned = true;
+      }
+      catch (...) {
+        return false;
+      }
+    }
+    else {
+      staged_binding.data = MEM_new_array<int>(stable_ids.size(), "Multires staged corner binding");
+    }
     std::copy(stable_ids.begin(), stable_ids.end(), staged_binding.data);
   }
 
@@ -4664,7 +4845,10 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
   if (!counter) {
     staged_counter.property = IDP_NewInt(next_id, corner_counter_property);
   }
-  if (!remap_surviving_corners_prevalidated(mmd, new_to_old)) {
+  const bool remapped = separate_ledger ?
+      remap_separate_corners_tracked(mmd, new_to_old, *separate_ledger, *protected_pages) :
+      remap_surviving_corners_prevalidated(mmd, new_to_old);
+  if (!remapped) {
     published_ids.finish();
     published_previous.finish();
     published_next.finish();
@@ -4718,7 +4902,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     base_ids.finish();
   }
   base_plan.publish();
-  corner_storage_binding_clear(mmd);
+  if (!separate_ledger) {
+    corner_storage_binding_clear(mmd);
+  }
   mmd.sculpt_corner_ids = staged_binding.data;
   mmd.sculpt_corner_ids_num = int(stable_ids.size());
   staged_binding.data = nullptr;
@@ -5532,12 +5718,13 @@ void clear(MultiresModifierData &mmd)
 
 /* A10.12: measure the bytes already duplicated by the native copy, without
  * an additional scan of the displacement/color/Face Set sample arrays. */
-/* During detached clone construction only, record allocations at the
- * producing sites. A partial descriptor graph is not a cleanup authority. */
+/* During detached clone construction, register allocations in the same
+ * journal that survives remap and solver. The graph is not a cleanup authority. */
 struct SeparateCopyJournal {
-  multires_layer_residual::SeparateAllocationLedger ledger;
+  multires_layer_residual::SeparateAllocationLedger &ledger;
   const multires_layer_residual::SeparateOwnedPages &protected_pages;
   size_t fail_after = 0;
+  size_t allocated = 0;
 
   template<typename T> T *record(T *address)
   {
@@ -5552,7 +5739,7 @@ struct SeparateCopyJournal {
     }
     /* Diagnostic fault after registration, before returning the pointer to
      * its descriptor. Covers a freshly allocated but not yet linked node. */
-    if (fail_after && ledger.size() == fail_after) {
+    if (++allocated == fail_after) {
       std::fprintf(stderr, "[BSE_SEPARATE] clone_fault_after=%zu publish=0\n", fail_after);
       throw std::bad_alloc();
     }
@@ -5810,7 +5997,8 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
                                   const bool omit_corrections,
-                                  const multires_layer_residual::SeparateOwnedPages &protected_pages)
+                                  const multires_layer_residual::SeparateOwnedPages &protected_pages,
+                                  multires_layer_residual::SeparateAllocationLedger &ledger)
 {
   /* Only after source census and exact two-child identity partition. The
    * caller owns a disarmed destination; no writes on admission failure. */
@@ -5869,18 +6057,17 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
     }
     fail_after = size_t(count);
   }
-  SeparateCopyJournal journal{{}, protected_pages, fail_after};
+  SeparateCopyJournal journal{ledger, protected_pages, fail_after};
   try {
     copy_impl(dst, src, false, false, omit_corrections, retained.as_span(), &journal);
   }
   catch (...) {
-    /* The journal owns raw allocations, including nodes not yet linked.
-     * Remove borrowed/partial descriptors before its destructor runs. */
+    /* The pair-wide journal owns raw allocations, including unlinked nodes.
+     * Disarm this partial graph; the caller must abandon the pair. */
     multires_layer_residual::forget_borrowed_separate_companions(dst);
     return false;
   }
-  journal.ledger.release_all_to_owner();
-  return true;
+  return true; /* The pair-wide journal remains the only cleanup authority. */
 }
 
 void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src,
