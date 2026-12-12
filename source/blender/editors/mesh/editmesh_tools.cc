@@ -4957,7 +4957,55 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     std::fprintf(stderr,
                  "[BSE_SEPARATE] partition=1 corrected=1 layers=%zu axis=%zu low=%zu rebase=%zu publish=0\n",
                  plans.size(), axis, low, rebase);
-    return "Separate corrected partition validated; numeric rebase is not yet available";
+    const char *numeric = BLI_getenv("BLENDER_MULTIRES_SEPARATE_LOW_SOLVE_V01");
+    if (!numeric || numeric[0] != '1' || numeric[1] != '\0') {
+      return "Separate corrected partition validated; numeric rebase is not yet available";
+    }
+    if (plans.size() != 1 || mmd->sculpt_layers.count() != 1 ||
+        axis != 0 || low == 0 || mmd->sculpt_displacement_enabled ||
+        mmd->sculpt_shrinkwrap_enabled)
+    {
+      return "Separate Low solve probe requires one effective Low-only layer without modifiers";
+    }
+    Object source_before = dna::shallow_copy(object);
+    source_before.data = &source_mesh->id;
+    /* Borrow only source settings for the ordinary frame conversion; the
+     * source's real corrected layer remains intact for the native oracle. */
+    MultiresModifierData source_frames = dna::shallow_copy(*mmd);
+    source_frames.sculpt_layers = {};
+    for (int child_index = 0; child_index < 2; child_index++) {
+      Mesh *part = child_index == 0 ? first.get() : second.get();
+      const auto &prior = child_index == 0 ? plans[0].split.first : plans[0].split.second;
+      MultiresModifierData candidate = dna::shallow_copy(*mmd);
+      copy(candidate, *mmd);
+      const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
+      std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> owner(
+          &candidate, clear_candidate);
+      candidate.sculpt_layer_recording = 0;
+      /* Remove only the independent private copies; the complete original
+       * record partition stays in plans and is checked again by the solver. */
+      for (MultiresSculptLayer &layer : candidate.sculpt_layers) {
+        MEM_SAFE_DELETE(layer.residual_stage);
+        layer.residual_stage_num = 0;
+      }
+      if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
+        return "Separate Low solve probe failed private High remap";
+      }
+      Object destination = dna::shallow_copy(object);
+      destination.data = &part->id;
+      if (const char *error = multiresModifier_rebaseAfterSeparate(
+              &source_before, &source_frames, &destination, &candidate))
+      {
+        return error;
+      }
+      if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior)) {
+        return "Separate Low solve probe refused native reconstruction";
+      }
+      std::fprintf(stderr,
+                   "[BSE_SEPARATE] low_solve_child=%d full_exact=1 muted_exact=1 publish=0\n",
+                   child_index);
+    }
+    return "Separate Low solve probe validated both children; publication is not yet available";
   }
 
   Object source_before = dna::shallow_copy(object);
