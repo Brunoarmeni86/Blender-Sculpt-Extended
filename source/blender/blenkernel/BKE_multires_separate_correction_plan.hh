@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "BKE_multires_layer_residual_stable01.hh"
+
+namespace blender::bke::multires_layer_residual {
+
+/* Detached record partition, not a topology transaction. Both destinations
+ * must form a disjoint, complete partition of persistent source corners.
+ * A record whose High, native frame or weighted response changes requires
+ * a separate numeric proposal; no silent folding, dropping or rebinding. */
+struct SeparateCorrectionPlan {
+  CorrectionState first;
+  CorrectionState second;
+  std::vector<ResidualKey> first_rebase;
+  std::vector<ResidualKey> second_rebase;
+};
+
+/* source/first/second may be in arbitrary grid order. resolve_prior must
+ * certify source High; unchanged_response must certify exact destination
+ * High AND unchanged numerical correction response. A false response
+ * identifies a re-solve dependency, not permission to publish that record.
+ * The caller must independently verify full geometry and native ownership. */
+template<typename Resolve, typename Unchanged>
+bool plan_separate_corrections(const CorrectionState &prior,
+                              const int uid,
+                              const int level,
+                              std::vector<int> source,
+                              std::vector<int> first,
+                              std::vector<int> second,
+                              Resolve resolve_prior,
+                              Unchanged unchanged_response,
+                              SeparateCorrectionPlan &out)
+{
+  if (uid <= 0 || level < 1 || level > 13 || first.empty() || second.empty() ||
+      first.size() > source.size() || second.size() != source.size() - first.size())
+    return false;
+  const uint32_t side = (uint32_t(1) << (level - 1)) + 1;
+  const uint32_t area = side * side;
+  try {
+    const auto canonical = [](std::vector<int> &ids) {
+      std::sort(ids.begin(), ids.end());
+      return !ids.empty() && ids.front() > 0 &&
+             std::adjacent_find(ids.begin(), ids.end()) == ids.end();
+    };
+    if (!canonical(source) || !canonical(first) || !canonical(second)) return false;
+    /* Check every source corner has exactly one destination, not just
+     * those carrying sparse corrections. Equal counts are insufficient. */
+    size_t a = 0, b = 0;
+    for (const int id : source) {
+      const bool in_a = a < first.size() && first[a] == id;
+      const bool in_b = b < second.size() && second[b] == id;
+      if (in_a == in_b) return false;
+      a += in_a;
+      b += in_b;
+    }
+    if (a != first.size() || b != second.size()) return false;
+    const auto valid_source = [&](const auto &row) {
+      return std::binary_search(source.begin(), source.end(), row.corner_id) &&
+             resolve_prior(row);
+    };
+    if ((!prior.axis.empty() && !validate_axis_records(prior.axis, uid, level, area, valid_source)) ||
+        (!prior.low.empty() && !validate_records(prior.low, uid, level, area, valid_source)))
+      return false;
+    SeparateCorrectionPlan candidate;
+    const auto route = [&](const auto &rows, auto &out_a, auto &out_b, auto key) {
+      for (const auto &row : rows) {
+        const bool to_first = std::binary_search(first.begin(), first.end(), row.corner_id);
+        auto &destination = to_first ? out_a : out_b;
+        auto &rebase = to_first ? candidate.first_rebase : candidate.second_rebase;
+        destination.push_back(row);
+        if (!unchanged_response(to_first, row)) rebase.push_back(key(row));
+      }
+    };
+    route(prior.axis, candidate.first.axis, candidate.second.axis, axis_key);
+    route(prior.low, candidate.first.low, candidate.second.low, record_key);
+    const auto unique_keys = [](auto &keys) {
+      std::sort(keys.begin(), keys.end());
+      keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    };
+    unique_keys(candidate.first_rebase);
+    unique_keys(candidate.second_rebase);
+    out = std::move(candidate);
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
+}
+
+}  // namespace blender::bke::multires_layer_residual
