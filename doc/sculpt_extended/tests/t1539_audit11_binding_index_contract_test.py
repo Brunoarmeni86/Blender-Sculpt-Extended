@@ -1122,4 +1122,23 @@ class Contract(unittest.TestCase):
         self.assertLess(batch.index("owned_cage(nullptr, free_mesh)"),batch.index("std::unique_ptr<SubdivCCG> subdiv_ccg"))
         self.assertIn("bake_prepared_pass(passes[i], subdiv_ccg, *source_cage",batch)
 
+    def test_bake_frame_and_mapping_admission(self):
+        editor=Path("source/blender/editors/object/object_bake.cc").read_text()
+        render=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        source=editor.split("static bool multiresbake_capture_source(",1)[1].split(
+            "static wmOperatorStatus multiresbake_image_exec_locked(",1)[0]
+        self.assertIn("BKE_modifier_get_evaluated",source)
+        self.assertIn("layer.sculpt_uid != eval_layer->sculpt_uid",source)
+        self.assertIn("layer.strength != eval_layer->strength",source)
+        self.assertIn("multires_texture_mapping_matrix(mmd_eval, *object_eval)",source)
+        sync=editor.split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[1].split(
+            "static bool init_multiresbake_job(",1)[0]
+        self.assertLess(sync.index("multiresbake_capture_source("),sync.index("clear_images_poly("))
+        self.assertIn("bake.texture_mapping_matrix = data.texture_mapping_matrix",editor)
+        batch=render.split("bool RE_multires_bake_passes(",1)[1]
+        self.assertLess(batch.index("value != first.texture_mapping_matrix[col][row]"),
+                        batch.index("create_subdiv_ccg("))
+        self.assertIn("create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
+        self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
+
 if __name__ == "__main__": unittest.main()

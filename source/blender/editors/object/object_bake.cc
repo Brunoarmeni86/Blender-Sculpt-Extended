@@ -6,8 +6,10 @@
  * \ingroup edobj
  */
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "MEM_guardedalloc.h"
 
@@ -42,6 +44,8 @@
 
 #include "WM_api.hh"
 #include "WM_types.hh"
+
+#include "DEG_depsgraph_query.hh"
 
 #include "ED_screen.hh"
 #include "ED_uvedit.hh"
@@ -82,6 +86,7 @@ struct MultiresBakerJobData {
 
   /* Multi-resolution modifier which is being baked. */
   MultiresModifierData *multires_modifier = nullptr;
+  float4x4 texture_mapping_matrix = float4x4::identity();
 
   Set<Image *> images;
 };
@@ -308,6 +313,69 @@ static bool multiresbake_flush_selected(bContext *C, wmOperator *op)
   return ok;
 }
 
+/* Payload authority stays with the original modifier after Sculpt flush.
+ * Do not substitute evaluated CoW payloads or pass their pointers to a job.
+ * Until a scalar snapshot is qualified, refuse a divergent composition
+ * rather than silently baking a different animation frame. */
+static bool multiresbake_capture_source(Depsgraph *depsgraph,
+                                        Scene *scene,
+                                        Object &object,
+                                        MultiresModifierData *&r_modifier,
+                                        float4x4 &r_mapping,
+                                        ReportList *reports)
+{
+  r_modifier = get_multires_modifier(scene, &object, false);
+  if (!depsgraph || !r_modifier) {
+    BKE_report(reports, RPT_ERROR, "Cannot resolve Multires bake source");
+    return false;
+  }
+  ModifierData *evaluated = BKE_modifier_get_evaluated(depsgraph, &object, &r_modifier->modifier);
+  const Object *object_eval = DEG_get_evaluated(depsgraph, &object);
+  if (!evaluated || evaluated->type != eModifierType_Multires || !object_eval) {
+    BKE_report(reports, RPT_ERROR, "Cannot resolve evaluated Multires bake source");
+    return false;
+  }
+  const auto &mmd_eval = *reinterpret_cast<const MultiresModifierData *>(evaluated);
+  const auto &mmd = *r_modifier;
+  if (mmd.sculpt_layers.count() != mmd_eval.sculpt_layers.count() ||
+      mmd.lvl != mmd_eval.lvl || mmd.totlvl != mmd_eval.totlvl)
+  {
+    BKE_report(reports, RPT_ERROR, "Multires evaluation differs from the published bake source");
+    return false;
+  }
+  auto eval_layer = mmd_eval.sculpt_layers.begin();
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.sculpt_uid != eval_layer->sculpt_uid ||
+        ((layer.flag ^ eval_layer->flag) & MULTIRES_SCULPT_LAYER_VISIBLE) ||
+        !std::isfinite(layer.strength) || layer.strength != eval_layer->strength)
+    {
+      BKE_report(reports, RPT_ERROR, "Evaluated Sculpt Layer composition differs from the bake source");
+      return false;
+    }
+    ++eval_layer;
+  }
+  if (mmd.sculpt_displacement_enabled != mmd_eval.sculpt_displacement_enabled ||
+      mmd.sculpt_displacement_mapping != mmd_eval.sculpt_displacement_mapping ||
+      mmd.sculpt_displacement_strength != mmd_eval.sculpt_displacement_strength ||
+      mmd.sculpt_displacement_midlevel != mmd_eval.sculpt_displacement_midlevel ||
+      std::strcmp(mmd.sculpt_displacement_uv_layer, mmd_eval.sculpt_displacement_uv_layer) != 0 ||
+      std::strcmp(mmd.sculpt_displacement_map_bone, mmd_eval.sculpt_displacement_map_bone) != 0)
+  {
+    BKE_report(reports, RPT_ERROR, "Evaluated Multires displacement settings differ from the bake source");
+    return false;
+  }
+  r_mapping = multires_texture_mapping_matrix(mmd_eval, *object_eval);
+  for (int col = 0; col < 4; ++col) {
+    for (int row = 0; row < 4; ++row) {
+      if (!std::isfinite(r_mapping[col][row])) {
+        BKE_report(reports, RPT_ERROR, "Invalid Multires displacement mapping transform");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *op)
 {
   Scene *scene = CTX_data_scene(C);
@@ -318,28 +386,8 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     return OPERATOR_CANCELLED;
   }
 
-  if (scene->r.bake.flag & R_BAKE_CLEAR) { /* clear images */
-    CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
-      Object &object = *base->object;
-      BLI_assert(object.type == OB_MESH);
-
-      ClearFlag clear_flag = ClearFlag(0);
-
-      if (scene->r.bake.type == R_BAKE_NORMALS) {
-        clear_flag = CLEAR_TANGENT_NORMAL;
-      }
-      else if (scene->r.bake.type == R_BAKE_DISPLACEMENT) {
-        clear_flag = CLEAR_DISPLACEMENT;
-      }
-
-      {
-        const Vector<Image *> ob_image_array = bake_object_image_get_array(object);
-        clear_images_poly(ob_image_array, clear_flag);
-      }
-    }
-    CTX_DATA_END;
-  }
-
+  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  Vector<MultiresBakeRender> prepared;
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     Object &object = *base->object;
     BLI_assert(object.type == OB_MESH);
@@ -361,16 +409,38 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     bake.ob_image = bake_object_image_get_array(object);
 
     bake.base_mesh = id_cast<Mesh *>(object.data);
-    bake.multires_modifier = get_multires_modifier(scene, &object, false);
+    if (!multiresbake_capture_source(depsgraph, scene, object, bake.multires_modifier,
+                                     bake.texture_mapping_matrix, op->reports))
+    {
+      failed = true;
+      break;
+    }
+    prepared.append(std::move(bake));
+  }
+  CTX_DATA_END;
 
+  if (failed) {
+    return OPERATOR_CANCELLED;
+  }
+  if (scene->r.bake.flag & R_BAKE_CLEAR) {
+    for (MultiresBakeRender &bake : prepared) {
+      ClearFlag clear_flag = ClearFlag(0);
+      if (bake.type == R_BAKE_NORMALS) {
+        clear_flag = CLEAR_TANGENT_NORMAL;
+      }
+      else if (bake.type == R_BAKE_DISPLACEMENT) {
+        clear_flag = CLEAR_DISPLACEMENT;
+      }
+      clear_images_poly(bake.ob_image, clear_flag);
+    }
+  }
+  for (MultiresBakeRender &bake : prepared) {
     if (!RE_multires_bake_images(bake)) {
       failed = true;
       break;
     }
-
     objects_baked++;
   }
-  CTX_DATA_END;
 
   if (failed) {
     BKE_report(op->reports, RPT_ERROR, "Cannot prepare Multires bake surface; images may be partially updated");
@@ -387,9 +457,11 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
 /**
  * Multi-resolution-bake adopted for job-system executing.
  */
-static void init_multiresbake_job(bContext *C, MultiresBakeJob *bkj)
+static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList *reports)
 {
   Scene *scene = CTX_data_scene(C);
+  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  bool ok = true;
 
   /* backup scene settings, so their changing in UI would take no effect on baker */
   bkj->scene = scene;
@@ -414,11 +486,18 @@ static void init_multiresbake_job(bContext *C, MultiresBakeJob *bkj)
     data->ob_image = bake_object_image_get_array(object);
 
     data->base_mesh = id_cast<Mesh *>(object.data);
-    data->multires_modifier = get_multires_modifier(scene, &object, false);
+    if (!multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
+                                     data->texture_mapping_matrix, reports))
+    {
+      MEM_delete(data);
+      ok = false;
+      break;
+    }
 
     BLI_addtail(&bkj->data, data);
   }
   CTX_DATA_END;
+  return ok;
 }
 
 static void multiresbake_startjob(void *bkv, wmJobWorkerStatus *worker_status)
@@ -456,6 +535,7 @@ static void multiresbake_startjob(void *bkv, wmJobWorkerStatus *worker_status)
 
     bake.base_mesh = data.base_mesh;
     bake.multires_modifier = data.multires_modifier;
+    bake.texture_mapping_matrix = data.texture_mapping_matrix;
 
     /* needed for proper progress bar */
     bake.num_total_objects = tot_obj;
@@ -508,7 +588,10 @@ static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
   }
 
   MultiresBakeJob *bkr = MEM_new_zeroed<MultiresBakeJob>(__func__);
-  init_multiresbake_job(C, bkr);
+  if (!init_multiresbake_job(C, bkr, op->reports)) {
+    multiresbake_freejob(bkr);
+    return OPERATOR_CANCELLED;
+  }
 
   if (!bkr->data.first) {
     BKE_report(op->reports, RPT_ERROR, "No objects found to bake from");

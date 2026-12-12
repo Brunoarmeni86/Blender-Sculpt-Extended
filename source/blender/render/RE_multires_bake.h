@@ -10,6 +10,7 @@
 
 #include "DNA_scene_types.h"
 
+#include "BLI_math_matrix_types.hh"
 #include "BLI_set.hh"
 #include "BLI_span.hh"
 #include "BLI_vector.hh"
@@ -28,6 +29,8 @@ struct MultiresBakeRender {
    * baked. */
   Mesh *base_mesh = nullptr;
   MultiresModifierData *multires_modifier = nullptr;
+  /* Frozen at operator admission; never query scene transforms from raster workers. */
+  float4x4 texture_mapping_matrix = float4x4::identity();
 
   int bake_margin = 0;
   eBakeMarginType bake_margin_type = R_BAKE_ADJACENT_FACES;

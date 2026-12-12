@@ -2809,7 +2809,8 @@ static void finish_images(MultiresBakeRender &bake,
  * \{ */
 
 static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
-                                     const MultiresModifierData &multires_modifier)
+                                     const MultiresModifierData &multires_modifier,
+                                     const float4x4 &texture_mapping_matrix)
 {
   subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, &multires_modifier);
@@ -2817,7 +2818,7 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
   if (!subdiv) {
     return nullptr;
   }
-  subdiv::displacement_attach_from_multires(subdiv, &mesh, &multires_modifier);
+  subdiv::displacement_attach_from_multires(subdiv, &mesh, &multires_modifier, texture_mapping_matrix);
 
   /* Initialization evaluation of the limit surface and the displacement. */
   if (!subdiv::eval_begin_from_mesh(subdiv, &mesh, subdiv::SUBDIV_EVALUATOR_TYPE_CPU)) {
@@ -2830,9 +2831,10 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
 }
 
 static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
-                                                    const MultiresModifierData &multires_modifier)
+                                                    const MultiresModifierData &multires_modifier,
+                                                    const float4x4 &texture_mapping_matrix)
 {
-  subdiv::Subdiv *subdiv = create_subdiv(mesh, multires_modifier);
+  subdiv::Subdiv *subdiv = create_subdiv(mesh, multires_modifier, texture_mapping_matrix);
   if (!subdiv) {
     return nullptr;
   }
@@ -2846,16 +2848,17 @@ static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
 }
 
 static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
-                                    const MultiresModifierData &multires_modifier)
+                                    const MultiresModifierData &multires_modifier,
+                                    const float4x4 &texture_mapping_matrix)
 {
-  subdiv::Subdiv *subdiv = create_subdiv(base_mesh, multires_modifier);
+  subdiv::Subdiv *subdiv = create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix);
   if (!subdiv) {
     return nullptr;
   }
 
   subdiv::ToMeshSettings mesh_settings;
   mesh_settings.resolution = (1 << multires_modifier.lvl) + 1;
-  subdiv::displacement_attach_from_multires(subdiv, &base_mesh, &multires_modifier);
+  subdiv::displacement_attach_from_multires(subdiv, &base_mesh, &multires_modifier, texture_mapping_matrix);
   Mesh *result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
   subdiv::free(subdiv);
   return result;
@@ -3085,6 +3088,14 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     {
       return false;
     }
+    for (int col = 0; col < 4; ++col) {
+      for (int row = 0; row < 4; ++row) {
+        const float value = pass.texture_mapping_matrix[col][row];
+        if (!std::isfinite(value) || value != first.texture_mapping_matrix[col][row]) {
+          return false;
+        }
+      }
+    }
     displacement_only &= pass.type != R_BAKE_NORMALS;
     /* Multiple material slots may target one image within a pass, but two
      * passes must not overwrite the same output in this batch. */
@@ -3133,7 +3144,7 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   {
     BakeStageTimer timer("ccg_create");
-    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier);
+    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix);
   }
   if (!subdiv_ccg) {
     return false;
@@ -3161,7 +3172,7 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   Mesh *bake_level_mesh = source_cage;
   if (first.multires_modifier->lvl != 0) {
     BakeStageTimer timer("bake_level_mesh");
-    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier);
+    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix);
     if (!bake_level_mesh) {
       return false;
     }

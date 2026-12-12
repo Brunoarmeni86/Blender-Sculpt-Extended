@@ -11,6 +11,7 @@ section="bool RE_multires_bake_passes("+src.split("bool RE_multires_bake_passes(
     "}  // namespace blender",1)[0]
 mocks=r'''
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -19,6 +20,7 @@ mocks=r'''
 #include <vector>
 namespace blender {
 struct float3 { float x,y,z; };
+struct float4x4 {float data[4][4]={{1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}}; const float*operator[](int i)const{return data[i];}};
 template<class T> struct Set:std::set<T>{
   void add(T v){this->insert(v);}
   bool contains(T v)const{return this->count(v)!=0;}
@@ -62,7 +64,7 @@ enum Type{R_BAKE_NORMALS,R_BAKE_DISPLACEMENT,R_BAKE_VECTOR_DISPLACEMENT,R_BAKE_A
 template<class T,class... A>bool ELEM(T a,A... b){return ((a==b)||...);}
 struct MultiresBakeRender {
   Mesh*base_mesh=nullptr;MultiresModifierData*multires_modifier=nullptr;
-  Type type=R_BAKE_NORMALS;std::vector<Image*> ob_image;
+  Type type=R_BAKE_NORMALS;std::vector<Image*> ob_image;float4x4 texture_mapping_matrix;
   bool stop=false,fail=false,stop_after=false,high_reference=false;
 };
 namespace render {
@@ -84,8 +86,8 @@ bool bake_vse_flag(const char *n){
 bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
 struct BakeReferenceCache{bool ready=false;bool high=false;};
 Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
-std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
-Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
+std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
+Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
 void BKE_id_free(void*,Mesh *m){++mesh_destroy;delete m;}
 }
 using namespace render;
@@ -125,7 +127,7 @@ int main(){
   auto run=[](std::vector<MultiresBakeRender>& v){
     return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(v.data(),int64_t(v.size())));
   };
-  for(int mode=0;mode<7;++mode){
+  for(int mode=0;mode<9;++mode){
     reset();std::vector<MultiresBakeRender> p{scalar,normal,vector};
     if(mode==0)p[1].base_mesh=&other;
     if(mode==1)p[1].multires_modifier=&other_m;
@@ -134,6 +136,8 @@ int main(){
     if(mode==4)p[1].stop=true;
     if(mode==5)p[1].ob_image={nullptr};
     if(mode==6)p.resize(9,normal);
+    if(mode==7)p[1].texture_mapping_matrix.data[3][0]=2;
+    if(mode==8)p[1].texture_mapping_matrix.data[3][0]=NAN;
     assert(!run(p));assert(ccg_create==0&&level_create==0&&completed==0);
   }
   reset();std::vector<MultiresBakeRender> p{scalar,normal,vector};
