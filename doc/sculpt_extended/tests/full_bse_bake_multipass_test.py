@@ -7,7 +7,7 @@ import tempfile
 
 root=pathlib.Path(__file__).resolve().parents[3]
 src=(root/"source/blender/render/intern/multires_bake.cc").read_text()
-section="bool RE_multires_bake_passes("+src.split("bool RE_multires_bake_passes(",1)[1].split(
+section="static bool bake_passes_impl("+src.split("static bool bake_passes_impl(",1)[1].split(
     "}  // namespace blender",1)[0]
 mocks=r'''
 #include <cassert>
@@ -44,6 +44,7 @@ template<class T>struct MutableSpan {
 struct Mesh {
   int id;
   float position=0;
+  int corner_data=0;
   float &vert_positions_for_write(){return position;}
   void tag_positions_changed(){}
 };
@@ -63,7 +64,9 @@ bool base_deltas_apply(const MultiresModifierData &mmd,float &position){
 struct Image {int id;};
 enum Type{R_BAKE_NORMALS,R_BAKE_DISPLACEMENT,R_BAKE_VECTOR_DISPLACEMENT,R_BAKE_AO};
 template<class T,class... A>bool ELEM(T a,A... b){return ((a==b)||...);}
+enum Space {R_BAKE_SPACE_OBJECT,R_BAKE_SPACE_TANGENT};
 struct MultiresBakeRender {
+  Space displacement_space=R_BAKE_SPACE_OBJECT;bool use_low_resolution_mesh=false;
   Mesh*base_mesh=nullptr;MultiresModifierData*multires_modifier=nullptr;
   Type type=R_BAKE_NORMALS;std::vector<Image*> ob_image;float4x4 texture_mapping_matrix;
   Depsgraph *shrinkwrap_depsgraph=nullptr;Object *shrinkwrap_object=nullptr;
@@ -94,7 +97,7 @@ bool bake_vse_flag(const char *n){
 struct BakeGeometrySettings {int level;int top_level;subdiv::Settings subdivision;};
 void BKE_multires_subdiv_settings_init(subdiv::Settings*,const MultiresModifierData*){}
 bool bake_uses_highres_reference(const MultiresBakeRender &p,const BakeGeometrySettings &){return p.high_reference;}
-struct BakeReferenceCache{bool ready=false;bool high=false;};
+struct BakeReferenceCache{bool ready=false;bool high=false;void clear(){ready=false;}};
 Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
 std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,bool){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
 Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,const MultiresBakeRender &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
@@ -105,6 +108,29 @@ bool shrinkwrap_ccg(Depsgraph*,Object&,const MultiresModifierData&,const Mesh&,r
 bool shrinkwrap_mesh(Depsgraph*,Object&,const MultiresModifierData&,Mesh&){return true;}
 }
 using namespace render;
+struct MockSamples {
+  std::vector<float> positions,normals;
+  void take(SubdivCCG &c){positions=std::move(c.positions);normals=std::move(c.normals);}
+  MockSamples &view(){return *this;}
+  void clear(){positions.clear();normals.clear();}
+};
+struct MultiresBakePrepared {
+  struct Release {void operator()(Mesh *m)const{if(m)BKE_id_free(nullptr,m);}};
+  BakeGeometrySettings geometry{};
+  std::unique_ptr<Mesh,Release> level_mesh;
+  BakeReferenceCache reference;
+  MockSamples samples;
+  Type type=R_BAKE_NORMALS;Space space=R_BAKE_SPACE_OBJECT;
+  bool use_low_resolution_mesh=false,consumed=false;
+};
+enum {CD_MDISPS,CD_GRID_PAINT_MASK};
+void CustomData_free_layers(int*,int){}
+bool prepare_bake_reference(const MultiresBakeRender &p,const BakeGeometrySettings&,const SubdivCCG&,const Mesh&,const Mesh&,BakeReferenceCache &r){r.ready=true;r.high=p.high_reference;return !p.fail;}
+bool sampled_surface_valid(const SubdivCCG&,Type){return true;}
+const SubdivCCG &sampled_surface_view(const SubdivCCG &c){return c;}
+template<class ReleaseFn>bool raster_prepared_pass(MultiresBakeRender &p,const BakeGeometrySettings&,MockSamples &s,Mesh *mesh,BakeReferenceCache &r,bool,bool,bool,ReleaseFn release){
+  assert(mesh&&r.ready&&!s.positions.empty());++completed;release();return !p.fail;
+}
 void BKE_subdiv_ccg_average_grids(SubdivCCG&,bool){}
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG&,bool){}
 bool bake_prepared_pass(MultiresBakeRender &p,const BakeGeometrySettings &geometry,std::unique_ptr<SubdivCCG>& ccg,const Mesh &source,Mesh *mesh,
@@ -182,7 +208,20 @@ int main(){
   assert(cage_copies==1&&ccg_source_position==1.5f&&mesh_destroy==1&&base.position==0);
   reset();m.sculpt_layers={{false,1,true,1}};assert(!RE_multires_bake_images(normal));
   assert(cage_copies==1&&ccg_create==0&&mesh_destroy==1&&base.position==0);
-  std::puts("PASS: multipass preflight, shared surface, normal lifetime, failure/cancel cleanup and single-pass.");
+  reset();m.sculpt_layers.clear();m.lvl=1;
+  auto *prepared=RE_multires_bake_prepare(normal);
+  assert(prepared&&ccg_destroy==1&&mesh_destroy==0&&completed==0);
+  assert(!RE_multires_bake_prepared(normal,*prepared));
+  auto output=normal;output.base_mesh=nullptr;output.multires_modifier=nullptr;
+  output.type=R_BAKE_DISPLACEMENT;assert(!RE_multires_bake_prepared(output,*prepared));
+  output.type=R_BAKE_NORMALS;assert(RE_multires_bake_prepared(output,*prepared));
+  assert(completed==1&&mesh_destroy==1);
+  assert(!RE_multires_bake_prepared(output,*prepared));
+  RE_multires_bake_prepared_free(prepared);assert(mesh_destroy==1);
+  reset();m.lvl=0;assert(!RE_multires_bake_prepare(normal));assert(ccg_create==0);
+  reset();m.lvl=1;prepared=RE_multires_bake_prepare(normal);
+  assert(prepared);RE_multires_bake_prepared_free(prepared);assert(mesh_destroy==1&&completed==0);
+  std::puts("PASS: multipass and detached single-use geometry handoff.");
 }
 '''
 with tempfile.TemporaryDirectory() as d:

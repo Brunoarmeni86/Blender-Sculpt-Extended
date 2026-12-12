@@ -25,6 +25,7 @@ struct Depsgraph;
 struct Object;
 struct MultiresBakeRender;
 struct MultiresModifierData;
+struct MultiresBakePrepared;
 
 struct MultiresBakeRender {
   /* Base mesh at the input of the multiresolution modifier and data of the modifier which is being
@@ -67,6 +68,16 @@ struct MultiresBakeRender {
   bool *do_update = nullptr;
   float *progress = nullptr;
 };
+
+/** Prepare a single detached geometry payload without touching output images.
+ * Caller must serialize source evaluation on the owning thread. Initially
+ * requires an owned bake-level mesh (subdivided, composed or projected).
+ * Returns null on refusal. Output image lifetime is still caller-owned. */
+MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake);
+/** Consume at most once, using the same map kind, space and reference mode.
+ * Geometry source pointers must be null; no graph access is needed. */
+bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared);
+void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared);
 
 /** False if the native bake surface could not be prepared. */
 bool RE_multires_bake_images(MultiresBakeRender &bake);

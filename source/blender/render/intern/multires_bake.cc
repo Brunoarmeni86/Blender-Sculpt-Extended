@@ -82,6 +82,7 @@
 #include "DNA_modifier_types.h"
 
 #include "BLI_array.hh"
+#include "BLI_function_ref.hh"
 #include "BLI_listbase.h"
 #include "BLI_map.hh"
 #include "BLI_math_base.hh"
@@ -200,6 +201,40 @@ struct BakeSampledSurface {
   Span<float3> positions;
   Span<float3> normals;
 };
+
+/* Move-only sample owner; views are produced on demand, never persisted
+ * across an owner move or release. */
+struct BakeOwnedSamples {
+  int grid_size = 0, grid_area = 0, grids_num = 0;
+  Array<float3> positions, normals;
+
+  void take(SubdivCCG &ccg)
+  {
+    grid_size = ccg.grid_size;
+    grid_area = ccg.grid_area;
+    grids_num = ccg.grids_num;
+    positions = std::move(ccg.positions);
+    normals = std::move(ccg.normals);
+  }
+  BakeSampledSurface view() const
+  {
+    return {grid_size, grid_area, grids_num, positions.as_span(), normals.as_span()};
+  }
+  void clear()
+  {
+    positions = {};
+    normals = {};
+  }
+};
+
+static bool sampled_surface_valid(const BakeSampledSurface &samples, const eBakeType type)
+{
+  const int64_t expected_samples = int64_t(samples.grids_num) * samples.grid_area;
+  return samples.grid_size >= 2 && samples.grid_size <= 4097 &&
+         samples.grid_area == samples.grid_size * samples.grid_size &&
+         samples.grids_num > 0 && samples.positions.size() == expected_samples &&
+         (type != R_BAKE_NORMALS || samples.normals.size() == expected_samples);
+}
 
 static BakeSampledSurface sampled_surface_view(const SubdivCCG &ccg)
 {
@@ -2993,6 +3028,27 @@ struct BakeReferenceCache {
 }  // namespace
 }  // namespace render
 
+/* Opaque, invocation-local owner. No source or graph pointer is stored.
+ * Output IDs remain the caller's separate lifetime responsibility. */
+struct MultiresBakePrepared {
+  struct MeshRelease {
+    void operator()(Mesh *mesh) const
+    {
+      if (mesh) {
+        BKE_id_free(nullptr, mesh);
+      }
+    }
+  };
+  render::BakeGeometrySettings geometry{};
+  std::unique_ptr<Mesh, MeshRelease> level_mesh;
+  render::BakeReferenceCache reference;
+  render::BakeOwnedSamples samples;
+  eBakeType type = R_BAKE_NORMALS;
+  eBakeSpace space = R_BAKE_SPACE_OBJECT;
+  bool use_low_resolution_mesh = false;
+  bool consumed = false;
+};
+
 /* Pass-local image buffers and output extrema are never shared. Reference
  * geometry can be borrowed only by a consecutive compatible pass. */
 /* Preparation-only boundary: the raster phase consumes the mapped mesh
@@ -3061,56 +3117,25 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
   return reference.ready;
 }
 
-static bool bake_prepared_pass(MultiresBakeRender &bake,
-                               const render::BakeGeometrySettings &geometry,
-                               std::unique_ptr<SubdivCCG> &subdiv_ccg,
-                               const Mesh &source_cage,
-                               Mesh *bake_level_mesh,
-                               render::BakeReferenceCache &reference,
-                               const bool keep_reference,
-                               const bool last_pass)
+static bool raster_prepared_pass(MultiresBakeRender &bake,
+                                 const render::BakeGeometrySettings &geometry,
+                                 render::BakeSampledSurface samples,
+                                 Mesh *bake_level_mesh,
+                                 render::BakeReferenceCache &reference,
+                                 const bool keep_reference,
+                                 const bool last_pass,
+                                 const bool release_sampled_ccg,
+                                 FunctionRef<void()> release_samples)
 {
   using namespace blender::render;
-  if (!subdiv_ccg || !bake_level_mesh || multiresbake_test_break(bake)) {
-    return false;
-  }
-  if (multires_bake_quality_trace_enabled()) {
-    const int side = multires_bake_quality_sample_side();
-    std::fprintf(stderr,
-                 "[MULTIRES_BAKE_QUALITY] type=%d supersample=%dx%d samples=%d\n",
-                 int(bake.type), side, side, side * side);
-  }
-  const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
-  const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
-
-  MultiresBakeResult result;
-  if (!prepare_bake_reference(bake, geometry, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
-    return false;
-  }
-  /* All mapping traversals have completed. A final pass can transfer the
-   * dense samples in O(1), then destroy the now-unused CCG/refiner.
-   * Keep the baseline lifetime available for native same-binary A/B. */
-  BakeSampledSurface samples = sampled_surface_view(*subdiv_ccg);
-  const int64_t expected_samples = int64_t(samples.grids_num) * samples.grid_area;
-  if (samples.grid_size < 2 || samples.grid_size > 4097 ||
-      samples.grid_area != samples.grid_size * samples.grid_size ||
-      samples.grids_num <= 0 || samples.positions.size() != expected_samples ||
-      (bake.type == R_BAKE_NORMALS && samples.normals.size() != expected_samples))
+  if (!bake_level_mesh || !reference.ready ||
+      !sampled_surface_valid(samples, bake.type) || multiresbake_test_break(bake))
   {
     return false;
   }
-  Array<float3> owned_positions;
-  Array<float3> owned_normals;
-  const bool release_sampled_ccg = last_pass &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01");
-  if (release_sampled_ccg) {
-    BakeStageTimer timer("ccg_retire_sampled");
-    owned_positions = std::move(subdiv_ccg->positions);
-    owned_normals = std::move(subdiv_ccg->normals);
-    samples.positions = owned_positions.as_span();
-    samples.normals = owned_normals.as_span();
-    subdiv_ccg.reset();
-  }
+  const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
+  const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
+  MultiresBakeResult result;
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
@@ -3175,9 +3200,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   if (last_pass && early_release) {
     samples.positions = {};
     samples.normals = {};
-    owned_positions = {};
-    owned_normals = {};
-    subdiv_ccg.reset();
+    release_samples();
   }
 
   const Mesh *filter_mesh = result.highres_bake_mesh ? result.highres_bake_mesh : bake_level_mesh;
@@ -3192,13 +3215,59 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   return raster_ok;
 }
 
+static bool bake_prepared_pass(MultiresBakeRender &bake,
+                               const render::BakeGeometrySettings &geometry,
+                               std::unique_ptr<SubdivCCG> &subdiv_ccg,
+                               const Mesh &source_cage,
+                               Mesh *bake_level_mesh,
+                               render::BakeReferenceCache &reference,
+                               const bool keep_reference,
+                               const bool last_pass)
+{
+  using namespace blender::render;
+  if (!subdiv_ccg || !bake_level_mesh || multiresbake_test_break(bake)) {
+    return false;
+  }
+  if (multires_bake_quality_trace_enabled()) {
+    const int side = multires_bake_quality_sample_side();
+    std::fprintf(stderr,
+                 "[MULTIRES_BAKE_QUALITY] type=%d supersample=%dx%d samples=%d\n",
+                 int(bake.type), side, side, side * side);
+  }
+  if (!prepare_bake_reference(bake, geometry, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
+    return false;
+  }
+  /* All mapping traversals have completed. A final pass can transfer the
+   * dense samples in O(1), then destroy the now-unused CCG/refiner.
+   * Keep the baseline lifetime available for native same-binary A/B. */
+  BakeSampledSurface samples = sampled_surface_view(*subdiv_ccg);
+  if (!sampled_surface_valid(samples, bake.type)) {
+    return false;
+  }
+  BakeOwnedSamples owned_samples;
+  const bool release_sampled_ccg = last_pass &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01");
+  if (release_sampled_ccg) {
+    BakeStageTimer timer("ccg_retire_sampled");
+    owned_samples.take(*subdiv_ccg);
+    samples = owned_samples.view();
+    subdiv_ccg.reset();
+  }
+  return raster_prepared_pass(bake, geometry, samples, bake_level_mesh, reference,
+                              keep_reference, last_pass, release_sampled_ccg, [&]() {
+    owned_samples.clear();
+    subdiv_ccg.reset();
+  });
+}
+
 /* Internal synchronous batch boundary. Callers must hold the same immutable
  * source mesh/modifier snapshot and exclusive output images for the entire
  * call. Pointer equality here is admission, not a persistent cache key. */
-bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
+static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
+                             MultiresBakePrepared *prepare_only)
 {
   using namespace blender::render;
-  if (passes.is_empty() || passes.size() > 8) {
+  if (passes.is_empty() || passes.size() > 8 || (prepare_only && passes.size() != 1)) {
     return false;
   }
   MultiresBakeRender &first = passes[0];
@@ -3287,6 +3356,11 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     }
   }
 
+  /* Do not copy a dense original MDisps cage just to keep L0 alive.
+   * For this initial handoff require an existing private reference. */
+  if (prepare_only && geometry.level == 0 && !owned_cage && !live_shrinkwrap) {
+    return false;
+  }
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   {
     BakeStageTimer timer("ccg_create");
@@ -3363,6 +3437,30 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     subdiv::displacement_detach(subdiv_ccg->subdiv);
   }
 
+  if (prepare_only) {
+    if ((!owned_level_mesh && !owned_cage) ||
+        !prepare_bake_reference(first, geometry, *subdiv_ccg, *source_cage,
+                                *bake_level_mesh, prepare_only->reference) ||
+        !sampled_surface_valid(sampled_surface_view(*subdiv_ccg), first.type) ||
+        multiresbake_test_break(first))
+    {
+      return false;
+    }
+    prepare_only->geometry = geometry;
+    prepare_only->type = first.type;
+    prepare_only->space = first.displacement_space;
+    prepare_only->use_low_resolution_mesh = first.use_low_resolution_mesh;
+    prepare_only->samples.take(*subdiv_ccg);
+    subdiv_ccg.reset();
+    prepare_only->level_mesh.reset(owned_level_mesh ? owned_level_mesh.release() :
+                                                      owned_cage.release());
+    /* Reference mapping is finished, no consumer needs grid displacement
+     * or mask payloads on the private raster mesh. */
+    CustomData_free_layers(&prepare_only->level_mesh->corner_data, CD_MDISPS);
+    CustomData_free_layers(&prepare_only->level_mesh->corner_data, CD_GRID_PAINT_MASK);
+    return true;
+  }
+
   BakeReferenceCache reference;
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
@@ -3380,6 +3478,44 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     }
   }
   return true;
+}
+
+bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
+{
+  return bake_passes_impl(passes, nullptr);
+}
+
+MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)
+{
+  auto prepared = std::make_unique<MultiresBakePrepared>();
+  if (!bake_passes_impl(MutableSpan<MultiresBakeRender>(&bake, 1), prepared.get())) {
+    return nullptr;
+  }
+  return prepared.release();
+}
+
+bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)
+{
+  if (prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||
+      bake.shrinkwrap_depsgraph || bake.shrinkwrap_object || bake.shrinkwrap_modifier ||
+      bake.type != prepared.type || bake.displacement_space != prepared.space ||
+      bake.use_low_resolution_mesh != prepared.use_low_resolution_mesh)
+  {
+    return false;
+  }
+  prepared.consumed = true;
+  const bool ok = raster_prepared_pass(bake, prepared.geometry, prepared.samples.view(),
+                                      prepared.level_mesh.get(), prepared.reference,
+                                      false, true, true, [&]() { prepared.samples.clear(); });
+  prepared.reference.clear();
+  prepared.samples.clear();
+  prepared.level_mesh.reset();
+  return ok;
+}
+
+void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared)
+{
+  delete prepared;
 }
 
 bool RE_multires_bake_images(MultiresBakeRender &bake)
