@@ -1037,4 +1037,20 @@ class Contract(unittest.TestCase):
         self.assertLess(mesh_restore.index("!preview_node_indices_valid"),mesh_restore.index("data.deform("))
         self.assertLess(mesh_restore.index("const IndexMask nodes"),mesh_restore.index("data.deform("))
 
+    def test_bake_mesh_arrays_lifetime_and_conditional_tangent_caches(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        arrays=src.split("struct MeshArrays {",1)[1].split("static float2 face_center_tex_uv_calc",1)[0]
+        self.assertIn("const bool need_tangent_data",arrays)
+        for token in ("corner_tris = mesh.corner_tris()", "corner_normals = mesh.corner_normals()",
+                      "tri_faces = mesh.corner_tri_faces()"):
+            self.assertLess(arrays.index("if (need_tangent_data)"),arrays.index(token))
+        entry=src.split("bool RE_multires_bake_images(",1)[1]
+        self.assertEqual(src.count("std::make_unique<MeshArrays>"),1)
+        self.assertNotIn("MeshArrays mesh_arrays(",src)
+        self.assertLess(entry.index("mesh_arrays->uv_map.size() != raster_mesh.corners_num"),
+                        entry.index("bake_images(bake,"))
+        self.assertLess(entry.index("bake_images(bake,"),entry.index("corner_grid_coords = {};"))
+        self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
+        self.assertIn("bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
+
 if __name__ == "__main__": unittest.main()

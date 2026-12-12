@@ -242,7 +242,7 @@ struct MeshArrays {
 
   MeshArrays() = default;
 
-  explicit MeshArrays(const Mesh &mesh)
+  explicit MeshArrays(const Mesh &mesh, const bool need_tangent_data)
   {
     bke::AttributeAccessor attributes = mesh.attributes();
 
@@ -251,10 +251,13 @@ struct MeshArrays {
     vert_normals = mesh.vert_normals();
 
     corner_verts = mesh.corner_verts();
-    corner_tris = mesh.corner_tris();
-    corner_normals = mesh.corner_normals();
-
-    tri_faces = mesh.corner_tri_faces();
+    /* Only tangent generation consumes these potentially dense caches.
+     * Scalar and object-space vector displacement never need them here. */
+    if (need_tangent_data) {
+      corner_tris = mesh.corner_tris();
+      corner_normals = mesh.corner_normals();
+      tri_faces = mesh.corner_tri_faces();
+    }
 
     faces = mesh.faces();
     face_normals = mesh.face_normals();
@@ -1878,7 +1881,7 @@ static void rasterize_base_face(const MultiresBaker &baker,
 }
 
 static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
-                                           const Mesh &bake_level_mesh,
+                                           const MeshArrays &mesh_arrays,
                                            const SubdivCCG &subdiv_ccg,
                                            Span<float4> uv_tangents,
                                            Image &image,
@@ -1892,7 +1895,6 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
     return;
   }
 
-  MeshArrays mesh_arrays(bake_level_mesh);
   Array<float4> local_tangents;
   if (need_tangent(bake) && uv_tangents.is_empty()) {
     local_tangents = calc_uv_tangents(mesh_arrays);
@@ -2075,7 +2077,7 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
 }
 
 static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
-                                                 const Mesh &bake_level_mesh,
+                                                 const MeshArrays &mesh_arrays,
                                                  const SubdivCCG &subdiv_ccg,
                                                  Span<GridCoord> corner_grid_coords,
                                                  Span<float4> uv_tangents,
@@ -2090,7 +2092,6 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
     return;
   }
 
-  MeshArrays mesh_arrays(bake_level_mesh);
   Array<float4> local_tangents;
   if (need_tangent(bake) && uv_tangents.is_empty()) {
     local_tangents = calc_uv_tangents(mesh_arrays);
@@ -2321,6 +2322,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
 }
 
 static void bake_single_image_displacement(MultiresBakeRender &bake,
+                                           const MeshArrays &mesh_arrays,
                                            const SubdivCCG &subdiv_ccg,
                                            Span<GridCoord> corner_grid_coords,
                                            Span<float4> uv_tangents,
@@ -2335,10 +2337,6 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
     return;
   }
 
-  const Mesh *highres_bake_mesh = result.highres_bake_mesh;
-  BLI_assert(highres_bake_mesh != nullptr);
-
-  MeshArrays mesh_arrays(*highres_bake_mesh);
   Array<float4> local_tangents;
   if (need_tangent(bake) && uv_tangents.is_empty()) {
     local_tangents = calc_uv_tangents(mesh_arrays);
@@ -2412,7 +2410,7 @@ static bool bake_uses_highres_reference(const MultiresBakeRender &bake)
 }
 
 static void bake_single_image(MultiresBakeRender &bake,
-                              const Mesh &bake_level_mesh,
+                              const MeshArrays &mesh_arrays,
                               const SubdivCCG &subdiv_ccg,
                               Span<GridCoord> corner_grid_coords,
                               Span<float4> uv_tangents,
@@ -2425,18 +2423,20 @@ static void bake_single_image(MultiresBakeRender &bake,
   if (bake_uses_highres_reference(bake))
   {
     bake_single_image_displacement(
-        bake, subdiv_ccg, corner_grid_coords, uv_tangents, image, image_tile, ibuf, extra_buffers, result);
+        bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
+        image, image_tile, ibuf, extra_buffers, result);
     return;
   }
 
   if (bake.multires_modifier->lvl == 0) {
     bake_single_image_to_base_mesh(
-        bake, bake_level_mesh, subdiv_ccg, uv_tangents, image, image_tile, ibuf, extra_buffers, result);
+        bake, mesh_arrays, subdiv_ccg, uv_tangents, image, image_tile, ibuf, extra_buffers, result);
     return;
   }
 
   bake_single_image_to_subdivided_mesh(
-      bake, bake_level_mesh, subdiv_ccg, corner_grid_coords, uv_tangents, image, image_tile, ibuf, extra_buffers, result);
+      bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
+      image, image_tile, ibuf, extra_buffers, result);
 }
 
 /* EB01: coarse opt-in timings, outside all per-sample loops. The existing
@@ -2466,6 +2466,7 @@ class BakeStageTimer {
 
 static void bake_images(MultiresBakeRender &bake,
                         const Mesh &bake_level_mesh,
+                        const MeshArrays &mesh_arrays,
                         const SubdivCCG &subdiv_ccg,
                         const Span<GridCoord> corner_grid_coords,
                         const Span<float4> uv_tangents,
@@ -2522,7 +2523,7 @@ static void bake_images(MultiresBakeRender &bake,
         {
           BakeStageTimer timer("tile_evaluate");
           bake_single_image(
-              bake, bake_level_mesh, subdiv_ccg, corner_grid_coords, uv_tangents,
+              bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
               *image, image_tile, *ibuf, extra_buffers, result);
         }
         extra_buffers.quality_pixel_owner = {};
@@ -2870,22 +2871,39 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
    * tangent or grid data across objects, geometry changes or separate jobs. */
-  Array<float4> uv_tangents;
-  if (need_tangent(bake) && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01")) {
-    BakeStageTimer timer("uv_tangents");
-    uv_tangents = calc_uv_tangents(MeshArrays(raster_mesh));
-  }
   {
-    BakeStageTimer timer("image_initialize");
-    initialize_images(bake);
-  }
-  {
-    BakeStageTimer timer("image_evaluate");
-    bake_images(bake, *bake_level_mesh, *subdiv_ccg,
-                corner_grid_coords.as_span(), uv_tangents.as_span(), result);
+    /* Own materialized VArraySpans for the complete raster phase. The mesh
+     * outlives this scope and all parallel raster workers join per tile.
+     * Never copy this view or retain it between bake invocations. */
+    std::unique_ptr<MeshArrays> mesh_arrays;
+    {
+      BakeStageTimer timer("mesh_arrays");
+      mesh_arrays = std::make_unique<MeshArrays>(raster_mesh, need_tangent(bake));
+    }
+    if (mesh_arrays->uv_map.size() != raster_mesh.corners_num ||
+        mesh_arrays->material_indices.size() != raster_mesh.faces_num ||
+        mesh_arrays->sharp_faces.size() != raster_mesh.faces_num)
+    {
+      mesh_arrays.reset();
+      free_reference_meshes();
+      return false;
+    }
+    Array<float4> uv_tangents;
+    if (need_tangent(bake) && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01")) {
+      BakeStageTimer timer("uv_tangents");
+      uv_tangents = calc_uv_tangents(*mesh_arrays);
+    }
+    {
+      BakeStageTimer timer("image_initialize");
+      initialize_images(bake);
+    }
+    {
+      BakeStageTimer timer("image_evaluate");
+      bake_images(bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
+                  corner_grid_coords.as_span(), uv_tangents.as_span(), result);
+    }
   }
   corner_grid_coords = {};
-  uv_tangents = {};
   if (memory_trace) {
     uint64_t retained_scratch = 0;
     for (const BakedImBuf &item : result.baked_ibufs) {
