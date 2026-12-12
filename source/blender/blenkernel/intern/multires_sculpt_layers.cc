@@ -5595,7 +5595,10 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       destination->grids = MEM_new_array_zeroed<MultiresColorGrid>(
           source.grids_num, "Polypaint attribute directory copy");
       for (int i = 0; i < source.grids_num; i++) {
-        destination->grids[i] = source.grids[i];
+        /* Never put the source's owning pointer in a destination slot,
+         * even temporarily while cloning the inactive color master. */
+        destination->grids[i].level = source.grids[i].level;
+        destination->grids[i].totcolor = source.grids[i].totcolor;
         destination->grids[i].colors = source.grids[i].colors ?
             copy_measured_payload(source.grids[i].colors, trace ? &color_bytes : nullptr) : nullptr;
       }
