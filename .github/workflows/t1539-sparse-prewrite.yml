@@ -60,6 +60,12 @@ jobs:
           /tmp/symmetry_plan
           g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_correction_plan_test.cc -o /tmp/symmetry_plan_san
           /tmp/symmetry_plan_san
+      - name: CONV03 detached symmetry response proposal
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_response_test.cc -o /tmp/symmetry_response
+          /tmp/symmetry_response
+          g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_response_test.cc -o /tmp/symmetry_response_san
+          /tmp/symmetry_response_san
       - name: CONV03 integrated symmetry and remesh Python syntax
         run: |
           python -m compileall -q scripts/startup/sculpt_extended_integrated
