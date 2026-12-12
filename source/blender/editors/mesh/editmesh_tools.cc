@@ -534,6 +534,13 @@ static void mesh_separate_rebase_remaining(Main *bmain,
       BKE_modifier_set_error(&source, &md, "Remaining Sculpt layer separation remap failed; REC disabled");
       continue;
     }
+    if (bke::multires_layers::has_persistent_companions(destination_mmd) &&
+        !bke::multires_layers::compatible(destination_mmd, *remaining_mesh))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&source, &md, "Remaining Sculpt Layer binding is incompatible");
+      continue;
+    }
     if (destination_mmd.totlvl == 0) {
       continue;
     }
@@ -562,7 +569,9 @@ static void mesh_separate_rebase_remaining(Main *bmain,
               grid->disps && base[corner].disps && grid->totdisp == base[corner].totdisp &&
               grid->level == base[corner].level)
           {
-            std::copy_n(base[corner].disps[0], size_t(grid->totdisp) * 3, grid->disps[0]);
+            for (int sample = 0; sample < grid->totdisp; sample++) {
+              std::copy_n(base[corner].disps[sample], 3, grid->disps[sample]);
+            }
           }
         } while ((loop = loop->next) != first);
       }
