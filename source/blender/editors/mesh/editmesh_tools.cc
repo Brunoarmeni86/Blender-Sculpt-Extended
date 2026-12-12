@@ -4870,6 +4870,15 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   {
     return "Separate preparation requires native displacement storage";
   }
+  const auto *source_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
+  const bool live_masks = CustomData_has_layer(&live_bm.ldata, CD_GRID_PAINT_MASK);
+  if (bool(source_masks) != live_masks ||
+      (source_masks && MEM_allocN_len(source_masks) <
+                           size_t(mesh->corners_num) * sizeof(GridPaintMask)))
+  {
+    return "Separate preparation requires matching native mask storage";
+  }
   const int area = int(side * side);
   const size_t page_bytes = size_t(area) * sizeof(float[3]);
   const size_t hidden_bytes = size_t((area + 31) / 32) * sizeof(BLI_bitmap);
@@ -4913,6 +4922,29 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       {
         return "Separate preparation detected invalid or changed native displacement";
       }
+      if (source_masks) {
+        const auto *live_mask = static_cast<const GridPaintMask *>(
+            CustomData_bmesh_get(&live_bm.ldata, loop->head.data, CD_GRID_PAINT_MASK));
+        const GridPaintMask &stored = source_masks[corner];
+        if (!live_mask || bool(live_mask->data) != bool(stored.data)) {
+          return "Separate preparation detected changed native mask storage";
+        }
+        if (stored.data) {
+          if (stored.level < 1 || stored.level > unsigned(mmd->totlvl) ||
+              live_mask->level != stored.level)
+          {
+            return "Separate preparation detected changed native mask level";
+          }
+          const size_t mask_side = (size_t(1) << (stored.level - 1)) + 1;
+          const size_t mask_bytes = mask_side * mask_side * sizeof(float);
+          if (MEM_allocN_len(stored.data) < mask_bytes ||
+              MEM_allocN_len(live_mask->data) < mask_bytes ||
+              std::memcmp(stored.data, live_mask->data, mask_bytes) != 0)
+          {
+            return "Separate preparation detected invalid or changed native mask";
+          }
+        }
+      }
       seen_corners[corner] = true;
     } while ((loop = loop->next) != first_loop);
   }
@@ -4933,6 +4965,9 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   BMeshCreateParams create_params{};
   create_params.use_toolflags = true;
   BMeshOwner separated(BM_mesh_create(&bm_mesh_allocsize_default, &create_params), BM_mesh_free);
+  if (!source_mesh || !remaining || !separated) {
+    return "Separate private preparation allocation failed";
+  }
   BM_mesh_elem_toolflags_ensure(remaining.get());
   BM_mesh_elem_toolflags_ensure(separated.get());
   BM_mesh_copy_init_customdata(separated.get(), remaining.get(), &bm_mesh_allocsize_default);
@@ -4950,6 +4985,9 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
 
   MeshOwner first(BKE_mesh_copy_for_eval(*mesh), free_mesh);
   MeshOwner second(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  if (!first || !second) {
+    return "Separate private candidate allocation failed";
+  }
   BMeshToMeshParams params{};
   BM_mesh_bm_to_me(nullptr, remaining.get(), first.get(), &params);
   BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params);
