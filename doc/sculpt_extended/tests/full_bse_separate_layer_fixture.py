@@ -6,7 +6,10 @@ Run:
 The input is never saved over. Fixture: one mesh, one Multires modifier,
 one or more nonempty layers, a chosen visible layer affecting BOTH subsets;
 no animated controls or compensated residuals in this first test.
-Surface comparison is nearest evaluated vertex, not a proof of grid identity.
+General surface comparison is nearest evaluated vertex. With --disconnected,
+require a bijective vertex match across both outputs for full, muted, negative
+and fractional strength states; also verify the exact stable corner partition.
+This bounded surface test is still not a raw CCG grid identity certificate.
 """
 import argparse
 import array
@@ -54,6 +57,53 @@ def digest(values):
     return hashlib.sha256(memoryview(values).cast("B")).hexdigest()
 
 
+def corner_ids(obj):
+    attr = obj.data.attributes.get(".sculpt_layer_corner_id_v2")
+    require(attr is not None and attr.domain == "CORNER" and attr.data_type == "INT",
+            "persistent corner identity attribute missing")
+    ids = [row.value for row in attr.data]
+    require(len(ids) == len(obj.data.loops) and all(i > 0 for i in ids)
+            and len(set(ids)) == len(ids), "invalid or duplicate corner identity")
+    return set(ids)
+
+
+def make_tree(values):
+    require(len(values) > 0 and len(values) % 3 == 0, "invalid reference surface")
+    tree = KDTree(len(values)//3)
+    for i in range(len(values)//3):
+        tree.insert(values[i*3:i*3+3], i)
+    tree.balance()
+    return tree
+
+
+def verify_bijective_surface(reference, surfaces, tolerance):
+    # A missing vertex cannot be hidden behind duplicated nearest matches.
+    # This intentionally refuses ambiguous/coincident vertex matches; use
+    # nondegenerate disconnected fixtures for the strict lane.
+    tree = make_tree(reference)
+    require(sum(len(v) for v in surfaces) == len(reference),
+            "evaluated vertex inventory mismatch")
+    seen = set()
+    error = 0.0
+    for surface in surfaces:
+        require(surface and len(surface) % 3 == 0, "invalid child surface")
+        for i in range(0, len(surface), 3):
+            _, index, distance = tree.find(surface[i:i+3])
+            require(index not in seen and math.isfinite(distance) and distance <= tolerance,
+                    "non-bijective or out-of-tolerance vertex correspondence")
+            seen.add(index)
+            error = max(error, distance)
+    require(len(seen) == len(reference)//3, "missing source vertices")
+    return error
+
+
+def set_strength(obj, index, value):
+    layer = modifier(obj).sculpt_layers[index]
+    layer.strength = value
+    require(layer.strength == value, "strength setter refused")
+    bpy.context.view_layer.update()
+
+
 def set_visibility(obj, index, state):
     layer = modifier(obj).sculpt_layers[index]
     layer.visible = state
@@ -69,12 +119,15 @@ def main():
     parser.add_argument("--layer-index", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--tolerance", type=float, default=1e-4)
+    parser.add_argument("--disconnected", action="store_true")
+    parser.add_argument("--object-mode", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     require(bpy.data.filepath, "saved source fixture required")
     output = args.output.resolve()
     require(output != Path(bpy.data.filepath).resolve() and not output.exists(),
             "choose a new output file, never overwrite fixture")
     require(math.isfinite(args.tolerance) and args.tolerance > 0, "positive tolerance required")
+    require(not args.object_mode or args.type != "SELECTED", "Object Mode selection unsupported")
     obj = bpy.data.objects[args.object]
     require(obj.type == "MESH" and obj.mode == "OBJECT", "Object Mode mesh fixture")
     m = modifier(obj)
@@ -86,19 +139,35 @@ def main():
     m.levels = m.total_levels
     m.sculpt_layer_recording = False
     metadata = layers(obj)
+    top_level = m.total_levels
+    original_strength = m.sculpt_layers[args.layer_index].strength
     before = coords(obj)
-    require(len(before) > 0, "empty reference surface")
-    tree = KDTree(len(before)//3)
-    for i in range(len(before)//3):
-        tree.insert(before[i*3:i*3+3], i)
-    tree.balance()
+    tree = make_tree(before)
+    states = {}
+    if args.disconnected:
+        # Retain independent source oracles before any topology mutation.
+        for label, strength, visible in (("muted", original_strength, False),
+                                         ("negative", -1.0, True),
+                                         ("fractional", 0.5, True),
+                                         ("zero", 0.0, True)):
+            set_strength(obj, args.layer_index, strength)
+            set_visibility(obj, args.layer_index, visible)
+            states[label] = (strength, visible, coords(obj))
+        set_strength(obj, args.layer_index, original_strength)
+        set_visibility(obj, args.layer_index, True)
+        require(digest(coords(obj)) == digest(before), "source state restore failed")
+        require(digest(states["muted"][2]) != digest(before), "vacuous source layer")
+        require(digest(states["negative"][2]) != digest(states["muted"][2]),
+                "vacuous negative strength")
+        original_ids = corner_ids(obj)
 
     original_faces = len(obj.data.polygons)
     old_objects = set(bpy.data.objects.keys())
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}, "enter Edit")
+    if not args.object_mode:
+        require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}, "enter Edit")
     if args.type == "SELECTED":
         chosen = {int(i) for i in args.faces.split(",") if i}
         require(chosen and len(chosen) < original_faces and min(chosen)>=0 and max(chosen)<original_faces,
@@ -112,22 +181,42 @@ def main():
         bm.select_flush_mode()
         bmesh.update_edit_mesh(obj.data)
     require(bpy.ops.mesh.separate(type=args.type) == {"FINISHED"}, "Separate failed")
-    require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "leave Edit")
+    if not args.object_mode:
+        require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "leave Edit")
     names = [obj.name] + sorted(set(bpy.data.objects.keys()) - old_objects)
     require(len(names) == 2, "fixture must produce exactly two outputs")
     outputs = [bpy.data.objects[name] for name in names]
     require(outputs[0].data != outputs[1].data, "shared mesh ownership")
     require(sum(len(o.data.polygons) for o in outputs) == original_faces, "face inventory changed")
+    strict = {}
+    if args.disconnected:
+        a, b = [corner_ids(o) for o in outputs]
+        require(not a.intersection(b) and a.union(b) == original_ids,
+                "corner identities do not form an exact partition")
+        strict["corner_partition"] = True
+        strict["full"] = verify_bijective_surface(before, [coords(o) for o in outputs],
+                                                  args.tolerance)
+        for label, (strength, visible, reference) in states.items():
+            for o in outputs:
+                set_strength(o, args.layer_index, strength)
+                set_visibility(o, args.layer_index, visible)
+            strict[label] = verify_bijective_surface(reference, [coords(o) for o in outputs],
+                                                       args.tolerance)
+        for o in outputs:
+            set_strength(o, args.layer_index, original_strength)
+            set_visibility(o, args.layer_index, True)
+        verify_bijective_surface(before, [coords(o) for o in outputs], args.tolerance)
     result = []
     for o in outputs:
         require(layers(o) == metadata, "layer metadata changed")
-        require(modifier(o).total_levels == m.total_levels, "level mismatch")
-        modifier(o).levels = m.total_levels
+        require(modifier(o).total_levels == top_level, "level mismatch")
+        modifier(o).levels = top_level
         surface = coords(o)
         require(len(surface) > 0, "empty output surface")
         max_error = max(tree.find(surface[i:i+3])[2] for i in range(0,len(surface),3))
         require(max_error <= args.tolerance, f"separated surface drift {o.name}: {max_error}")
-        result.append(dict(name=o.name, hr_hash=digest(surface), max_source_vertex_distance=max_error))
+        result.append(dict(name=o.name, hr_hash=digest(surface), max_source_vertex_distance=max_error,
+                           strict_disconnected=dict(strict), corner_ids=sorted(corner_ids(o)) if args.disconnected else []))
 
     # Toggle the chosen layer independently on both outputs. Verify nonvacuous
     # deformation and that the sibling remains bitwise unchanged.
@@ -145,13 +234,15 @@ def main():
     for item,o in zip(result,outputs):
         modifier(o).levels = 0
         item["l0_hash"] = digest(coords(o))
-        modifier(o).levels = m.total_levels
+        modifier(o).levels = top_level
         require(digest(coords(o)) == item["hr_hash"], "level switch changed HR")
-    bpy.ops.wm.save_as_mainfile(filepath=str(output))
-    bpy.ops.wm.open_mainfile(filepath=str(output))
+    require(bpy.ops.wm.save_as_mainfile(filepath=str(output)) == {"FINISHED"}, "save failed")
+    require(bpy.ops.wm.open_mainfile(filepath=str(output)) == {"FINISHED"}, "reopen failed")
     for item in result:
         o = bpy.data.objects[item["name"]]
         require(layers(o) == metadata, "reopen metadata changed")
+        if args.disconnected:
+            require(sorted(corner_ids(o)) == item["corner_ids"], "reopen corner identity changed")
         require(digest(coords(o)) == item["hr_hash"], "reopen changed HR")
         modifier(o).levels = 0
         require(digest(coords(o)) == item["l0_hash"], "reopen changed L0")
