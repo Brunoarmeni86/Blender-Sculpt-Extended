@@ -4823,6 +4823,16 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     corner_lookup.emplace_back(mmd->sculpt_corner_ids[corner], corner);
   }
   std::sort(corner_lookup.begin(), corner_lookup.end());
+  const auto *source_base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+  if (!source_base ||
+      MEM_allocN_len(source_base) < size_t(mesh->corners_num) * sizeof(MDisps))
+  {
+    return "Separate preparation requires native displacement storage";
+  }
+  const int area = int(side * side);
+  const size_t page_bytes = size_t(area) * sizeof(float[3]);
+  const size_t hidden_bytes = size_t((area + 31) / 32) * sizeof(BLI_bitmap);
   const Span<int> corner_verts = mesh->corner_verts();
   const Span<int> corner_faces = mesh->corner_to_face_map();
   const auto faces = mesh->faces();
@@ -4846,6 +4856,22 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
           BM_ELEM_CD_GET_INT(loop->next, corner_offset) != mmd->sculpt_corner_ids[next_corner])
       {
         return "Separate preparation detected changed face topology or orientation";
+      }
+      const auto *live_grid = static_cast<const MDisps *>(
+          CustomData_bmesh_get(&live_bm.ldata, loop->head.data, CD_MDISPS));
+      const MDisps &stored_grid = source_base[corner];
+      const auto valid_grid = [&](const MDisps &grid) {
+        return grid.level == mmd->totlvl && grid.totdisp == area && grid.disps &&
+               MEM_allocN_len(grid.disps) >= page_bytes &&
+               (!grid.hidden || MEM_allocN_len(grid.hidden) >= hidden_bytes);
+      };
+      if (!live_grid || !valid_grid(*live_grid) || !valid_grid(stored_grid) ||
+          std::memcmp(live_grid->disps, stored_grid.disps, page_bytes) != 0 ||
+          bool(live_grid->hidden) != bool(stored_grid.hidden) ||
+          (live_grid->hidden &&
+           std::memcmp(live_grid->hidden, stored_grid.hidden, hidden_bytes) != 0))
+      {
+        return "Separate preparation detected invalid or changed native displacement";
       }
       seen_corners[corner] = true;
     } while ((loop = loop->next) != first_loop);
