@@ -148,6 +148,59 @@ void exchange_separate_companion_payload(Modifier &a, Modifier &b) noexcept
   swap(a.sculpt_corner_ids_num, b.sculpt_corner_ids_num);
 }
 
+/* Only for a newly shallow-copied descriptor which does not own any
+ * companion allocation. Remove every borrowed owning field without freeing
+ * anything. Preserve non-owning settings/ID references. Never call on an
+ * already-owned modifier: that would leak its payloads. */
+template<typename Modifier>
+void forget_borrowed_separate_companions(Modifier &m) noexcept
+{
+  m.sculpt_layers.first = nullptr;
+  m.sculpt_layers.last = nullptr;
+  m.sculpt_layer_active = 0;
+  m.sculpt_layer_recording = 0;
+  m.sculpt_layer_uid_high_water = 0;
+  m.sculpt_color_grids = nullptr;
+  m.sculpt_color_grids_num = 0;
+  m.sculpt_color_level = 0;
+  for (char &c : m.sculpt_color_attribute) c = '\0';
+  m.sculpt_color_attributes.first = nullptr;
+  m.sculpt_color_attributes.last = nullptr;
+  m.sculpt_face_set_grids = nullptr;
+  m.sculpt_face_set_grids_num = 0;
+  m.sculpt_face_set_level = 0;
+  m.sculpt_corner_ids = nullptr;
+  m.sculpt_corner_ids_num = 0;
+}
+
+/* Reversible private two-owner exchange. No callback may throw or allocate
+ * in this phase: all admission, readers and topology must be settled first.
+ * It deliberately has no Mesh/Main/Depsgraph side effects. Returning false
+ * from the final witness restores the original two sets of fields. */
+template<typename Modifier, typename Witness>
+bool try_exchange_separate_pair(Modifier &live_first,
+                                Modifier &live_second,
+                                Modifier &private_first,
+                                Modifier &private_second,
+                                Witness &&witness) noexcept
+{
+  static_assert(noexcept(witness()));
+  if (&live_first == &live_second || &live_first == &private_first ||
+      &live_first == &private_second || &live_second == &private_first ||
+      &live_second == &private_second || &private_first == &private_second ||
+      live_first.totlvl != private_first.totlvl ||
+      live_second.totlvl != private_second.totlvl)
+    return false;
+  exchange_separate_companion_payload(live_first, private_first);
+  exchange_separate_companion_payload(live_second, private_second);
+  if (!witness()) {
+    exchange_separate_companion_payload(live_second, private_second);
+    exchange_separate_companion_payload(live_first, private_first);
+    return false;
+  }
+  return true;
+}
+
 struct SeparateLayerPlan {
   int uid = 0;
   SeparateCorrectionPlan split;
