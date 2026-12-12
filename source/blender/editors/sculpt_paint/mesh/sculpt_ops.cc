@@ -3327,6 +3327,8 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
       const Mesh *mesh = id_cast<const Mesh *>(ob->data);
       if (!mesh || !bke::multires_layers::symmetry_correction_preflight(
                        *ob, *mesh, *mmd, origin, normal, distance,
+                       RNA_boolean_get(op->ptr, "positive_source") ? 1.0f : -1.0f,
+                       RNA_boolean_get(op->ptr, "respect_mask"),
                        RNA_boolean_get(op->ptr, "base_surface"), error)) {
         BKE_report(op->reports, RPT_ERROR,
                    error.empty() ? "Correction symmetry preflight failed" : error.c_str());

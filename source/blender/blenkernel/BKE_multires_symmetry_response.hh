@@ -69,6 +69,50 @@ inline bool mirror_response_target(const D3 &without_active,
   return true;
 }
 
+/* Native float32 displacement has already undergone layer composition and
+ * tangent transformation. Only the final addition/Low accumulation is
+ * unrounded here. This marginal is conditional, not a pure layer derivative. */
+struct RawPoint {
+  F3 limit, displacement, final;
+  D3 low;
+};
+
+inline bool raw_sum(const RawPoint &point, D3 &out)
+{
+  if (!finite_vector(point.limit) || !finite_vector(point.displacement) ||
+      !finite_vector(point.final) || !finite_vector(point.low)) return false;
+  D3 candidate{};
+  for (int a=0;a<3;++a) {
+    candidate[a]=(double(point.limit[a])+double(point.displacement[a]))+point.low[a];
+    if (!std::isfinite(candidate[a]) ||
+        std::abs(candidate[a])>std::numeric_limits<float>::max()) return false;
+    const float rounded=point.low[a]==0.0 ?
+        point.limit[a]+point.displacement[a] : float(candidate[a]);
+    if (!same_float(rounded,point.final[a])) return false;
+  }
+  out=candidate;
+  return true;
+}
+
+inline bool native_marginal(const RawPoint &full,const RawPoint &muted,
+                            D3 &baseline,D3 &response)
+{
+  D3 full_sum{},muted_sum{},difference{};
+  if (!exact(full.limit,muted.limit) || !raw_sum(full,full_sum) ||
+      !raw_sum(muted,muted_sum)) return false;
+  for (int a=0;a<3;++a) {
+    difference[a]=(double(full.displacement[a])-double(muted.displacement[a]))+
+                  (full.low[a]-muted.low[a]);
+    const double rebuilt=muted_sum[a]+difference[a];
+    if (!std::isfinite(rebuilt) ||
+        std::abs(rebuilt)>std::numeric_limits<float>::max() ||
+        !same_float(float(rebuilt),full.final[a])) return false;
+  }
+  baseline=muted_sum;
+  response=difference;
+  return true;
+}
+
 struct Witness {
   /* All these samples are from an independently specified reader closure.
    * Positions for other-only reconstruction (active disabled) must remain

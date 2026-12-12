@@ -45,6 +45,8 @@ bool symmetry_correction_preflight(const Object &object,
                                    const float3 &origin,
                                    const float3 &normal,
                                    float tolerance,
+                                   float source_sign,
+                                   bool respect_mask,
                                    bool base_surface,
                                    std::string &error);
 

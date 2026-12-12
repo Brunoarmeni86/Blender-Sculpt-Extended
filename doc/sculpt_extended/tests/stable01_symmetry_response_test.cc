@@ -22,6 +22,20 @@ int main()
   assert(!mirror_response_target(base,source,old,original,normal,-1,false,target));
   assert(exact(target,original));
 
+  // Native lanes differ before the final float32 addition, even when
+  // the rounded positions are identical. Do not subtract final positions.
+  const RawPoint full{{1,2,3},{0x1p-25f,0,0},{1,2,3},{0x1p-28,0,0}};
+  const RawPoint muted{{1,2,3},{0,0,0},{1,2,3},{0,0,0}};
+  D3 baseline{},response{};
+  assert(native_marginal(full,muted,baseline,response));
+  assert(response[0]==0x1p-25+0x1p-28 && response[0]!=0);
+  assert((baseline==D3{1,2,3}));
+  auto stale=full;stale.final[0]=std::nextafter(1.0f,2.0f);
+  assert(!native_marginal(stale,muted,baseline,response));
+  auto wrong_limit=muted;wrong_limit.limit[0]=2;
+  assert(!native_marginal(full,wrong_limit,baseline,response));
+  assert(response[0]==0x1p-25+0x1p-28);
+
   // Three components of one writer, independently reconstruct full and
   // other-only samples. A second reader is protected and unaffected.
   const std::vector<std::vector<double>> matrix{{2,0,0},{0,-4,0},{0,0,1}};

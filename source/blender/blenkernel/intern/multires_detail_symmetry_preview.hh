@@ -256,6 +256,8 @@ bool symmetry_correction_preflight(const Object &object,
                                    const float3 &origin,
                                    const float3 &normal,
                                    const float tolerance,
+                                   const float source_sign,
+                                   const bool respect_mask,
                                    const bool base_surface,
                                    std::string &error)
 {
@@ -269,7 +271,8 @@ bool symmetry_correction_preflight(const Object &object,
       mmd.sculpt_layers.count() > 16 || mesh.corners_num <= 0 ||
       !finite(origin) || !finite(normal) ||
       std::abs(math::length(normal) - 1.0f) > 1e-4f ||
-      !std::isfinite(tolerance) || tolerance <= 0.0f)
+      !std::isfinite(tolerance) || tolerance <= 0.0f ||
+      (source_sign!=1.0f && source_sign!=-1.0f))
     return fail("Correction symmetry preflight: incompatible owner or plane");
   const auto inventory = inspect_storage(mmd, mesh, true);
   if (inventory.binding != multires_owner::Binding::Matched || inventory.rejected ||
@@ -577,6 +580,104 @@ bool symmetry_correction_preflight(const Object &object,
           axis_effect+=axis_changed;
           low_effect+=low_changed;
           other_low+=other_nonzero;
+        }
+        const char *target_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_TARGET");
+        if (target_probe && std::strcmp(target_probe,"1")==0) {
+          namespace response=multires_corrections::symmetry;
+          const auto f3=[](const float3 &v) -> response::F3 { return {v.x,v.y,v.z}; };
+          const auto *native=static_cast<const MDisps *>(
+              CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
+          const auto *masks=respect_mask ? static_cast<const GridPaintMask *>(
+              CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK)) : nullptr;
+          if (!native || MEM_allocN_len(native)<size_t(mesh.corners_num)*sizeof(MDisps))
+            return fail("Correction symmetry target: invalid base directory");
+          if (masks && MEM_allocN_len(masks)<size_t(mesh.corners_num)*sizeof(GridPaintMask))
+            return fail("Correction symmetry target: invalid mask directory");
+          if (respect_mask) {
+            /* Point-mask projection has not been certified in this pilot. */
+            const auto point=mesh.attributes().lookup_or_default<float>(
+                ".sculpt_mask",AttrDomain::Point,0.0f).varray;
+            for (const int v:positions.index_range())
+              if (!std::isfinite(point[v]) || point[v]!=0.0f)
+                return fail("Correction symmetry target: point mask requires native projection");
+          }
+          const auto hidden_faces=mesh.attributes().lookup_or_default<bool>(
+              ".hide_poly",AttrDomain::Face,false).varray;
+          response::D3 unit{double(normal.x),double(normal.y),double(normal.z)};
+          const double length=std::sqrt(unit[0]*unit[0]+unit[1]*unit[1]+unit[2]*unit[2]);
+          for (double &x:unit) x/=length;
+          std::vector<response::D3> baseline(samples.size()),marginal(samples.size());
+          std::vector<double> signed_side(samples.size());
+          std::vector<float> sample_mask(samples.size(),0.0f);
+          std::vector<unsigned char> hidden(samples.size(),0);
+          for (size_t j=0;j<samples.size();++j) {
+            const auto &p=samples[j];
+            const auto &o=others[j];
+            if (!response::native_marginal(
+                    {f3(p.limit),f3(p.high_axis),f3(p.final),p.low},
+                    {f3(o.limit),f3(o.displacement),f3(o.final),o.low},
+                    baseline[j],marginal[j]))
+              return fail("Correction symmetry target: nonrepresentable native marginal");
+            const int g=resolved.at(p.key.first), i=int(p.key.second);
+            if (i%side==0 || i%side==side-1 || i/side==0 || i/side==side-1)
+              return fail("Correction symmetry target: seam closure not yet admitted");
+            const auto &grid=native[g];
+            if (!grid.disps || grid.level!=mmd.totlvl || grid.totdisp!=area ||
+                (grid.hidden && MEM_allocN_len(grid.hidden)<BLI_BITMAP_SIZE(area)))
+              return fail("Correction symmetry target: invalid base/visibility lattice");
+            hidden[j]=hidden_faces[grid_faces[g]] ||
+                      (grid.hidden && BLI_BITMAP_TEST_BOOL(grid.hidden,i));
+            if (masks && masks[g].data) {
+              if (masks[g].level!=mmd.totlvl ||
+                  MEM_allocN_len(masks[g].data)<size_t(area)*sizeof(float))
+                return fail("Correction symmetry target: mask resampling not yet admitted");
+              const float value=masks[g].data[i];
+              if (!std::isfinite(value))
+                return fail("Correction symmetry target: nonfinite mask");
+              sample_mask[j]=std::clamp(value,0.0f,1.0f);
+            }
+            signed_side[j]=double(math::dot(p.limit-origin,normal))*source_sign;
+            if (!std::isfinite(signed_side[j]))
+              return fail("Correction symmetry target: nonfinite plane distance");
+          }
+          size_t changed=0,protected_count=0,source_count=0;
+          std::vector<response::Witness> targets;
+          targets.reserve(samples.size());
+          for (size_t j=0;j<samples.size();++j) {
+            const auto &p=samples[j];
+            const int mirrored=mirror(p.key.first);
+            const uint32_t transpose=(p.key.second%side)*side+p.key.second/side;
+            const storage::ResidualKey opposite{mirrored,transpose};
+            const auto it=std::lower_bound(raw_keys.begin(),raw_keys.end(),opposite);
+            if (it==raw_keys.end() || *it!=opposite)
+              return fail("Correction symmetry target: missing reciprocal sample");
+            const size_t k=size_t(it-raw_keys.begin());
+            const bool source=signed_side[j]>=-1e-7;
+            const bool protect=source || hidden[j] || sample_mask[j]==1.0f;
+            response::F3 desired=f3(p.final);
+            if (!protect) {
+              if (signed_side[k]<-1e-7 || hidden[k])
+                return fail("Correction symmetry target: invalid source side");
+              if (!response::mirror_response_target(baseline[j],marginal[k],marginal[j],
+                       f3(p.final),unit,sample_mask[j],false,desired))
+                return fail("Correction symmetry target: conditional reflection refused");
+            }
+            if (protect && !response::exact(desired,f3(p.final)))
+              return fail("Correction symmetry target: protected sample changed");
+            changed+=!response::exact(desired,f3(p.final));
+            protected_count+=protect;
+            source_count+=source;
+            targets.push_back({desired,f3(others[j].final),protect});
+          }
+          if (targets.size()!=samples.size())
+            return fail("Correction symmetry target: incomplete candidate");
+          std::printf("[BSE_SYMMETRY_CORRECTION_TARGET] result=PLANNED samples=%llu "
+                      "changed=%llu protected=%llu source=%llu master_stores=0 authority=0\n",
+                      static_cast<unsigned long long>(targets.size()),
+                      static_cast<unsigned long long>(changed),
+                      static_cast<unsigned long long>(protected_count),
+                      static_cast<unsigned long long>(source_count));
+          std::fflush(stdout);
         }
         std::printf("[BSE_SYMMETRY_CORRECTION_ISOLATION] result=LANES_EXACT samples=%llu "
                     "active_effect=%llu axis_effect=%llu low_effect=%llu other_low=%llu "
