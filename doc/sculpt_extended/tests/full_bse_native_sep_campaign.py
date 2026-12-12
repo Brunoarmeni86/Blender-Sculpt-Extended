@@ -66,7 +66,10 @@ def main():
     def run(name, argv, extra_env=None):
         env = os.environ.copy()
         for key in list(env):
-            if key.startswith("BLENDER_MULTIRES_SEPARATE_"):
+            # Clear inherited experimental tuning, diagnostic and fixture
+            # flags; leave OS/toolchain/GPU configuration intact.
+            if key.upper().startswith(("BLENDER_MULTIRES_", "BLENDER_SCULPT_",
+                                       "BLENDER_CYCLES_BAKE_", "T1539_", "BSE_")):
                 del env[key]
         env.update(extra_env or {})
         command = [str(blender), "--background", "--factory-startup",
@@ -113,7 +116,7 @@ def main():
         case.update(status="PASS", native=startup)
         save()
         if not args.q0_only:
-            for script in (seed, fixture):
+            for script in (Path(__file__).resolve(), seed, fixture):
                 manifest["script_sha256"][script.name] = sha256(script)
             source = out / "source.blend"
             case, log = run("Q2SEP_seed", ["--python", str(seed), "--", "--output", str(source)])
@@ -124,20 +127,31 @@ def main():
                     "invalid or vacuous seed receipt")
             case.update(status="PASS", seed=seeded)
             save()
-            for name, mode, flags in (
-                ("Q2SEP_selected", "SELECTED", {}),
-                ("Q2SEP_material", "MATERIAL", {}),
-                ("Q2SEP_loose", "LOOSE", {}),
-                ("Q2SEP_selected_prepare", "SELECTED", {"BLENDER_MULTIRES_SEPARATE_PREPARE_V01": "1"}),
+            for name, mode, object_mode, flags in (
+                ("Q2SEP_selected", "SELECTED", False, {}),
+                ("Q2SEP_material", "MATERIAL", False, {}),
+                ("Q2SEP_loose", "LOOSE", False, {}),
+                ("Q2SEP_object_material", "MATERIAL", True, {}),
+                ("Q2SEP_object_loose", "LOOSE", True, {}),
+                ("Q2SEP_selected_prepare", "SELECTED", False, {"BLENDER_MULTIRES_SEPARATE_PREPARE_V01": "1"}),
             ):
                 target = out / (name + ".blend")
                 case, log = run(name, [str(source), "--python", str(fixture), "--",
                                        "--object", seeded["object"], "--faces", "0,1,2,3",
-                                       "--type", mode, "--output", str(target)], flags)
+                                       "--type", mode, "--output", str(target),
+                                       "--disconnected", *(["--object-mode"] if object_mode else [])], flags)
                 rows = json.loads(target.with_suffix(".separate.json").read_text(encoding="utf-8"))
                 require(target.is_file() and len(rows) == 2 and
-                        all(row["hr_hash"] and row["l0_hash"] and
-                            row["max_source_vertex_distance"] <= 1e-4 for row in rows),
+                        len({row["name"] for row in rows}) == 2 and
+                        all(re.fullmatch(r"[a-f0-9]{64}", row["hr_hash"]) and
+                            re.fullmatch(r"[a-f0-9]{64}", row["l0_hash"]) and
+                            row["max_source_vertex_distance"] <= 1e-4 and
+                            row["strict_disconnected"]["corner_partition"] is True and
+                            all(0 <= row["strict_disconnected"][state] <= 1e-4
+                                for state in ("full", "muted", "negative", "fractional", "zero"))
+                            and len(row["corner_ids"]) == len(set(row["corner_ids"])) > 0
+                            for row in rows) and
+                        not set(rows[0]["corner_ids"]).intersection(rows[1]["corner_ids"]),
                         f"{name}: missing or invalid parity receipt")
                 output = log.read_text(encoding="utf-8", errors="replace")
                 require("PASS: native fixture subset geometry" in output, f"{name}: missing PASS marker")
