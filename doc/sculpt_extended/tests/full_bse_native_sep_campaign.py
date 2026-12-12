@@ -99,15 +99,16 @@ def main():
                 "h=bpy.app.build_hash; "
                 "d=dict(version=bpy.app.version_string,"
                 "build_hash=h.decode() if isinstance(h,bytes) else str(h),"
-                "multires_layer_add=hasattr(bpy.ops.sculpt,'multires_layer_add'),"
-                "multires_shrinkwrap_bake=hasattr(bpy.ops.sculpt,'multires_shrinkwrap_bake')); "
+                "multires_layer_add=bpy.ops.sculpt.multires_layer_add.get_rna_type().identifier,"
+                "multires_shrinkwrap_bake=bpy.ops.sculpt.multires_shrinkwrap_bake.get_rna_type().identifier); "
                 f"pathlib.Path({str(startup_file)!r}).write_text(json.dumps(d),encoding='utf-8')")
         case, _ = run("Q0_startup", ["--python-expr", expr])
         startup = json.loads(startup_file.read_text(encoding="utf-8"))
         actual = startup["build_hash"].lower()
         require(re.fullmatch(r"[0-9a-f]{7,40}", actual) and
                 args.source.lower().startswith(actual), f"native source hash mismatch: {actual}")
-        require(startup["multires_layer_add"] and startup["multires_shrinkwrap_bake"],
+        require(startup["multires_layer_add"] == "SCULPT_OT_multires_layer_add" and
+                startup["multires_shrinkwrap_bake"] == "SCULPT_OT_multires_shrinkwrap_bake",
                 "required BSE RNA operators missing")
         case.update(status="PASS", native=startup)
         save()
