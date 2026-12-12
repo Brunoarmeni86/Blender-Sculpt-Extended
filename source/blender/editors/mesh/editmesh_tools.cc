@@ -559,6 +559,50 @@ static void mesh_separate_rebase_remaining(Main *bmain,
     if (destination_mmd.totlvl == 0) {
       continue;
     }
+    if (remaining_mesh->corners_num == 0) {
+      continue;
+    }
+    /* Certify the complete next-flush writeback before touching Mesh
+     * displacement values. Never copy a valid prefix then silently skip
+     * mismatched live BMesh pages. Index mapping was set by BM->Mesh. */
+    const MDisps *base_before = static_cast<const MDisps *>(
+        CustomData_get_layer(&remaining_mesh->corner_data, CD_MDISPS));
+    Array<MDisps *> live_grids(remaining_mesh->corners_num, nullptr);
+    bool writeback_valid = base_before &&
+        MEM_allocN_len(base_before) >= size_t(remaining_mesh->corners_num) * sizeof(MDisps) &&
+        bm->totloop == remaining_mesh->corners_num;
+    BMIter iter;
+    BMFace *face;
+    BM_ITER_MESH (face, &iter, bm, BM_FACES_OF_MESH) {
+      if (!writeback_valid) break;
+      BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+      BMLoop *first = loop;
+      do {
+        const int corner = BM_elem_index_get(loop);
+        MDisps *grid = static_cast<MDisps *>(
+            CustomData_bmesh_get(&bm->ldata, loop->head.data, CD_MDISPS));
+        if (corner < 0 || corner >= remaining_mesh->corners_num || live_grids[corner] ||
+            !grid || !grid->disps || !base_before[corner].disps ||
+            grid->totdisp <= 0 || !(grid->totdisp == base_before[corner].totdisp) ||
+            grid->level != base_before[corner].level ||
+            MEM_allocN_len(grid->disps) < size_t(grid->totdisp) * sizeof(float[3]) ||
+            MEM_allocN_len(base_before[corner].disps) <
+                size_t(grid->totdisp) * sizeof(float[3]))
+        {
+          writeback_valid = false;
+          break;
+        }
+        live_grids[corner] = grid;
+      } while ((loop = loop->next) != first);
+    }
+    if (!writeback_valid ||
+        std::find(live_grids.begin(), live_grids.end(), nullptr) != live_grids.end())
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&source, &md, "Remaining Multires BMesh writeback is incompatible");
+      continue;
+    }
+
     if (const char *error = multiresModifier_rebaseAfterSeparate(
             &source_before, &destination_mmd, &source, &destination_mmd))
     {
@@ -566,29 +610,14 @@ static void mesh_separate_rebase_remaining(Main *bmain,
       BKE_modifier_set_error(&source, &md, "%s", error);
       continue;
     }
-    /* The live BMesh is the next flush's authority. Copy the rebased native
-     * displacement values back, otherwise exit/save restores old frames. */
+    /* Reacquire the Mesh directory after the rebase's copy-on-write.
+     * Descriptors and sample extents remain the same by contract. */
     const MDisps *base = static_cast<const MDisps *>(
         CustomData_get_layer(&remaining_mesh->corner_data, CD_MDISPS));
-    if (base) {
-      BMIter iter;
-      BMFace *face;
-      BM_ITER_MESH (face, &iter, bm, BM_FACES_OF_MESH) {
-        BMLoop *loop = BM_FACE_FIRST_LOOP(face);
-        BMLoop *first = loop;
-        do {
-          const int corner = BM_elem_index_get(loop);
-          MDisps *grid = static_cast<MDisps *>(
-              CustomData_bmesh_get(&bm->ldata, loop->head.data, CD_MDISPS));
-          if (corner >= 0 && corner < remaining_mesh->corners_num && grid &&
-              grid->disps && base[corner].disps && grid->totdisp == base[corner].totdisp &&
-              grid->level == base[corner].level)
-          {
-            for (int sample = 0; sample < grid->totdisp; sample++) {
-              std::copy_n(base[corner].disps[sample], 3, grid->disps[sample]);
-            }
-          }
-        } while ((loop = loop->next) != first);
+    for (const int corner : live_grids.index_range()) {
+      MDisps *grid = live_grids[corner];
+      for (int sample = 0; sample < grid->totdisp; sample++) {
+        std::copy_n(base[corner].disps[sample], 3, grid->disps[sample]);
       }
     }
   }
