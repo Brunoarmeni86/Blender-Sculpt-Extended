@@ -1460,10 +1460,12 @@ static bool sculpt_mesh_v3deep_enabled()
   return enabled;
 }
 
-static bool update_normals_mesh(Object &object_orig,
+static void update_normals_mesh(Object &object_orig,
                                 Object &object_eval,
                                 const Span<MeshNode> nodes,
-                                const IndexMask &nodes_to_update)
+                                const IndexMask &nodes_to_update,
+                                DrawCache *draw_cache,
+                                const uint64_t partition_generation)
 {
   /* Position changes are tracked on a per-node level, so all the vertex and face normals for every
    * affected node are recalculated. However, the additional complexity comes from the fact that
@@ -1483,7 +1485,7 @@ static bool update_normals_mesh(Object &object_orig,
       !vert_normals_cache_eval(object_orig, object_eval).is_dirty() &&
       !face_normals_cache_eval(object_orig, object_eval).is_dirty())
   {
-    return false;
+    return;
   }
 
   const bool v3deep = sculpt_mesh_v3deep_enabled();
@@ -1499,8 +1501,10 @@ static bool update_normals_mesh(Object &object_orig,
   SharedCache<Vector<float3>> &face_normals_cache = face_normals_cache_eval_for_write(object_orig,
                                                                                       object_eval);
 
-  const bool v3deep_face_full = v3deep && face_normals_cache.is_dirty();
-  const bool v3deep_vert_full = v3deep && vert_normals_cache.is_dirty();
+  const bool face_full = face_normals_cache.is_dirty();
+  const bool vert_full = vert_normals_cache.is_dirty();
+  const bool v3deep_face_full = v3deep && face_full;
+  const bool v3deep_vert_full = v3deep && vert_full;
   const double v3deep_boundary_start = v3deep ? BLI_time_now_seconds() : 0.0;
   VectorSet<int> boundary_faces;
   nodes_to_update.foreach_index([&](const int i) {
@@ -1569,7 +1573,15 @@ static bool update_normals_mesh(Object &object_orig,
                    (end - v3deep_verts_start) * 1000.0);
     }
   }
-  return true;
+  if (draw_cache) {
+    if (face_full || vert_full) {
+      draw_cache->tag_compact_mesh_normals_refreshed();
+    }
+    else {
+      draw_cache->tag_compact_mesh_normals_region(
+          nodes, nodes_to_update, boundary_verts.as_span(), partition_generation);
+    }
+  }
 }
 
 bool multires_seam_producer_supported(const Object &object, const Tree &pbvh)
@@ -1766,11 +1778,12 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
 
   switch (this->type()) {
     case Type::Mesh: {
-      if (update_normals_mesh(object_orig, object_eval, this->nodes<MeshNode>(), nodes_to_update) &&
-          this->draw_data)
-      {
-        this->draw_data->tag_compact_mesh_normals_refreshed();
-      }
+      update_normals_mesh(object_orig,
+                          object_eval,
+                          this->nodes<MeshNode>(),
+                          nodes_to_update,
+                          this->draw_data.get(),
+                          this->partition_generation());
       break;
     }
     case Type::Grids: {

@@ -216,6 +216,11 @@ class DrawCache {
   virtual void tag_positions_changed(const IndexMask &node_mask) = 0;
   /** Mesh normal cache was refreshed, possibly beyond the position-tagged nodes. */
   virtual void tag_compact_mesh_normals_refreshed() {}
+  /** Completed local normal producer footprint; borrowed only during this call. */
+  virtual void tag_compact_mesh_normals_region(Span<MeshNode>, const IndexMask &, Span<int>, uint64_t)
+  {
+    this->tag_compact_mesh_normals_refreshed();
+  }
   virtual void tag_visibility_changed(const IndexMask &node_mask) = 0;
   virtual void tag_topology_changed(const IndexMask &node_mask) = 0;
   virtual void tag_face_sets_changed(const IndexMask &node_mask) = 0;

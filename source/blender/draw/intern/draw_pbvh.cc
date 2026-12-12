@@ -21,6 +21,7 @@
 #include <cstdio>
 #include "multires_draw_profile_v01.hh"
 #include "multires_draw_node_limits.hh"
+#include "compact_mesh_normal_halo.hh"
 #include "BLI_map.hh"
 #include "BLI_math_geom.h"
 #include "BLI_math_vector_types.hh"
@@ -212,6 +213,8 @@ class DrawCacheImpl : public DrawCache {
   };
   Vector<std::unique_ptr<CompactMeshNodeData>> compact_mesh_nodes_;
   uint64_t compact_mesh_normal_generation_ = 1;
+  compact_normal_halo::Index compact_halo_;
+  uint64_t compact_halo_partition_ = 0;
   /* Borrowed batch pointers; the compact entries and legacy tris_batches_ own the batches. */
   Vector<gpu::Batch *> compact_mesh_draw_batches_;
 
@@ -265,6 +268,10 @@ class DrawCacheImpl : public DrawCache {
 
   void tag_positions_changed(const IndexMask &node_mask) override;
   void tag_compact_mesh_normals_refreshed() override;
+  void tag_compact_mesh_normals_region(Span<bke::pbvh::MeshNode> nodes,
+                                       const IndexMask &dirty,
+                                       Span<int> boundary_verts,
+                                       uint64_t partition) override;
   void tag_visibility_changed(const IndexMask &node_mask) override;
   void tag_topology_changed(const IndexMask &node_mask) override;
   void tag_face_sets_changed(const IndexMask &node_mask) override;
@@ -282,6 +289,7 @@ class DrawCacheImpl : public DrawCache {
   Span<int> ensure_material_indices(const Object &object) override;
 
  private:
+  void prepare_compact_mesh_normal_halo(const bke::pbvh::Tree &tree, const Mesh &mesh);
   void tag_compact_mesh_positions(const IndexMask &node_mask);
   void tag_compact_mesh_indices(const IndexMask &node_mask);
   void tag_compact_mesh_layout(const IndexMask &node_mask);
@@ -356,6 +364,8 @@ void DrawCacheImpl::tag_visibility_changed(const IndexMask &node_mask)
 void DrawCacheImpl::tag_topology_changed(const IndexMask &node_mask)
 {
   this->tag_compact_mesh_layout(node_mask);
+  compact_halo_.clear();
+  compact_halo_partition_ = 0;
   const char *hybrid_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY");
   const char *borrowed_env = std::getenv("BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY");
   if ((hybrid_env && std::strcmp(hybrid_env, "1") == 0) ||
@@ -3132,6 +3142,98 @@ void DrawCacheImpl::tag_compact_mesh_normals_refreshed()
   }
 }
 
+/* The regional candidate is independently selectable for same-binary A/B.
+ * Only build on the original topology of an explicitly requested compact view. */
+void DrawCacheImpl::prepare_compact_mesh_normal_halo(const bke::pbvh::Tree &tree,
+                                                     const Mesh &mesh)
+{
+  static const bool enabled = []() {
+    const char *value = std::getenv("BLENDER_SCULPT_V4_COMPACT_HALO");
+    return value && value[0] == '1' && value[1] == '\0';
+  }();
+  if (!enabled || compact_halo_partition_ == tree.partition_generation()) return;
+  compact_halo_.clear();
+  compact_halo_partition_ = tree.partition_generation();
+  const Span<bke::pbvh::MeshNode> nodes = tree.nodes<bke::pbvh::MeshNode>();
+  const OffsetIndices<int> faces = mesh.faces();
+  const Span<int> corners = mesh.corner_verts();
+  const GroupedSpan<int> vert_faces = mesh.vert_to_face_map();
+  if (vert_faces.size() != mesh.verts_num) return;
+  IndexMaskMemory memory;
+  const IndexMask leaves = bke::pbvh::all_leaf_nodes(tree, memory);
+  compact_halo_.build(
+      [&](auto emit) {
+        bool ok = true;
+        leaves.foreach_index([&](const int i) {
+          if (!ok) return;
+          const auto &node = nodes[i];
+          for (int v : node.all_verts().drop_front(node.verts().size())) {
+            if (v < 0 || v >= mesh.verts_num || !emit(v)) { ok = false; break; }
+          }
+        });
+        return ok;
+      },
+      [&](int v, auto emit) {
+        if (v < 0 || v >= mesh.verts_num) return false;
+        for (int f : vert_faces[v]) {
+          if (f < 0 || f >= faces.size()) return false;
+          for (int w : corners.slice(faces[f])) {
+            if (w < 0 || w >= mesh.verts_num || !emit(w)) return false;
+          }
+        }
+        return true;
+      },
+      [&](auto emit) {
+        bool ok = true;
+        leaves.foreach_index([&](const int i) {
+          if (!ok) return;
+          for (int v : nodes[i].all_verts()) {
+            if (v < 0 || v >= mesh.verts_num || !emit(v, i)) { ok = false; break; }
+          }
+        });
+        return ok;
+      });
+}
+
+void DrawCacheImpl::tag_compact_mesh_normals_region(
+    Span<bke::pbvh::MeshNode> nodes,
+    const IndexMask &dirty,
+    Span<int> boundary_verts,
+    const uint64_t partition)
+{
+  if (compact_mesh_nodes_.is_empty()) return;
+  if (!compact_halo_.ready() || partition != compact_halo_partition_) {
+    this->tag_compact_mesh_normals_refreshed();
+    return;
+  }
+  size_t work = 0;
+  auto charge = [&]() { return ++work <= compact_normal_halo::Index::query_limit; };
+  auto mark = [&](const int i) {
+    if (!charge() || i < 0 || i >= nodes.size()) return false;
+    if (i < compact_mesh_nodes_.size() && compact_mesh_nodes_[i]) {
+      compact_mesh_nodes_[i]->normals_dirty = true;
+    }
+    return true;
+  };
+  bool ok = true;
+  dirty.foreach_index([&](const int i) {
+    if (!ok) return;
+    if (!mark(i)) { ok = false; return; }
+    for (int v : nodes[i].verts()) {
+      if (!charge() || !compact_halo_.visit(v, false, mark)) { ok = false; break; }
+    }
+  });
+  for (int v : boundary_verts) {
+    if (!ok || !charge() || !compact_halo_.visit(v, true, mark)) {
+      ok = false;
+      break;
+    }
+  }
+  /* Partial marks cannot authorize a regional result. All cached normals
+   * remain conservatively invalidated if coverage/budget is not complete. */
+  if (!ok) this->tag_compact_mesh_normals_refreshed();
+}
+
 void DrawCacheImpl::tag_compact_mesh_positions(const IndexMask &node_mask)
 {
   if (compact_mesh_nodes_.is_empty()) {
@@ -3227,9 +3329,11 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
   const bke::AttributeAccessor attributes = mesh.attributes();
   const VArray<bool> sharp_faces = *attributes.lookup<bool>("sharp_face", bke::AttrDomain::Face);
   const Object &object_orig = *DEG_get_original(&object);
-  const bke::AttributeAccessor orig_attributes = id_cast<const Mesh *>(object_orig.data)->attributes();
+  const Mesh &orig_mesh = *id_cast<const Mesh *>(object_orig.data);
+  const bke::AttributeAccessor orig_attributes = orig_mesh.attributes();
   const VArray<bool> hide_poly = *orig_attributes.lookup<bool>(".hide_poly", bke::AttrDomain::Face);
 
+  this->prepare_compact_mesh_normal_halo(pbvh, orig_mesh);
   compact_mesh_nodes_.resize(nodes.size());
   compact_mesh_draw_batches_.resize(nodes.size(), nullptr);
 
