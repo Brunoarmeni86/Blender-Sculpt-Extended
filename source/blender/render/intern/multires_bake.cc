@@ -71,6 +71,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -2348,6 +2349,31 @@ static void bake_single_image(MultiresBakeRender &bake,
       bake, bake_level_mesh, subdiv_ccg, image, image_tile, ibuf, extra_buffers, result);
 }
 
+/* EB01: coarse opt-in timings, outside all per-sample loops. The existing
+ * VSE03 memory controls and the bake-quality routes remain independent. */
+class BakeStageTimer {
+  using Clock = std::chrono::steady_clock;
+  const char *stage_;
+  bool enabled_;
+  Clock::time_point start_;
+
+ public:
+  explicit BakeStageTimer(const char *stage)
+      : stage_(stage),
+        enabled_(bake_vse_flag("BLENDER_EXTENDED_BAKE_PROFILE")),
+        start_(enabled_ ? Clock::now() : Clock::time_point{})
+  {
+  }
+
+  ~BakeStageTimer()
+  {
+    if (enabled_) {
+      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+      std::fprintf(stderr, "[EB01] stage=%s ms=%.3f\n", stage_, ms);
+    }
+  }
+};
+
 static void bake_images(MultiresBakeRender &bake,
                         const Mesh &bake_level_mesh,
                         const SubdivCCG &subdiv_ccg,
@@ -2395,8 +2421,11 @@ static void bake_images(MultiresBakeRender &bake,
           extra_buffers.displacement_center_valid = {};
         }
 
-        bake_single_image(
-            bake, bake_level_mesh, subdiv_ccg, *image, image_tile, *ibuf, extra_buffers, result);
+        {
+          BakeStageTimer timer("tile_evaluate");
+          bake_single_image(
+              bake, bake_level_mesh, subdiv_ccg, *image, image_tile, *ibuf, extra_buffers, result);
+        }
         extra_buffers.quality_pixel_owner = {};
         /* All three raster routes join their workers and finalize scalar
          * coverage before returning. Only displacement_buffer and mask_buffer
@@ -2639,8 +2668,12 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
       bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03");
   const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
-  std::unique_ptr<SubdivCCG> subdiv_ccg = create_subdiv_ccg(*bake.base_mesh,
-                                                            *bake.multires_modifier);
+  BakeStageTimer total_timer("multires_total");
+  std::unique_ptr<SubdivCCG> subdiv_ccg;
+  {
+    BakeStageTimer timer("ccg_create");
+    subdiv_ccg = create_subdiv_ccg(*bake.base_mesh, *bake.multires_modifier);
+  }
   const uint64_t built_normal_bytes = subdiv_ccg ?
       uint64_t(subdiv_ccg->normals.size()) * sizeof(float3) : 0;
   if (release_normals && subdiv_ccg) {
@@ -2660,12 +2693,19 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
 
   Mesh *bake_level_mesh = bake.base_mesh;
   if (bake.multires_modifier->lvl != 0) {
+    BakeStageTimer timer("bake_level_mesh");
     bake_level_mesh = create_bake_level_mesh(*bake.base_mesh, *bake.multires_modifier);
   }
 
   MultiresBakeResult result;
-  initialize_images(bake);
-  bake_images(bake, *bake_level_mesh, *subdiv_ccg, result);
+  {
+    BakeStageTimer timer("image_initialize");
+    initialize_images(bake);
+  }
+  {
+    BakeStageTimer timer("image_evaluate");
+    bake_images(bake, *bake_level_mesh, *subdiv_ccg, result);
+  }
   if (memory_trace) {
     uint64_t retained_scratch = 0;
     for (const BakedImBuf &item : result.baked_ibufs) {
@@ -2685,7 +2725,10 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
   }
 
   const Mesh *filter_mesh = result.highres_bake_mesh ? result.highres_bake_mesh : bake_level_mesh;
-  finish_images(bake, *filter_mesh, result);
+  {
+    BakeStageTimer timer("image_finish");
+    finish_images(bake, *filter_mesh, result);
+  }
 
   if (result.highres_bake_mesh && result.highres_bake_mesh != bake_level_mesh) {
     BKE_id_free(nullptr, const_cast<Mesh *>(result.highres_bake_mesh));
