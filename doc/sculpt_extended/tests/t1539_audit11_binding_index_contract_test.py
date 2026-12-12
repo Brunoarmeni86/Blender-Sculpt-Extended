@@ -1228,7 +1228,7 @@ class Contract(unittest.TestCase):
         self.assertLess(probe.index("remaining.reset();"),probe.index("copy_separate_private_subset(candidate, *mmd,"))
         self.assertLess(probe.index("if (corrected) {"),probe.index("separate_correction_storage_plan("))
         self.assertLess(probe.index("return \"Separate corrected partition validated; numeric rebase is not yet available\";"),
-                        probe.index("remap_after_topology_edit(candidate, *part)"))
+                        probe.index("remap_after_topology_edit(candidate, *part, nullptr, {}, true)"))
         self.assertIn("std::unique_ptr<MultiresModifierData",probe)
         entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
         self.assertLess(entry.index("mesh_separate_prepare_selected_probe("),entry.index("mesh_separate_selected("))
@@ -1432,6 +1432,25 @@ class Contract(unittest.TestCase):
         self.assertLess(subset.index("catch (...)"),subset.index("forget_borrowed_separate_companions(dst)"))
         self.assertLess(subset.index("forget_borrowed_separate_companions(dst)"),subset.index("journal.ledger.release_all_to_owner()"))
         self.assertNotIn("clear(dst)",subset)
+
+    def test_separate_remap_directory_staging_and_no_discard(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        staged=src.split("static bool remap_surviving_corners_prevalidated(",1)[1].split("bool remap_surviving_corners(",1)[0]
+        self.assertIn("std::vector<MDispsOwner>",staged)
+        self.assertIn("std::vector<ColorOwner>",staged)
+        self.assertLess(staged.index("catch (...)"),staged.index("dst = layer.disps[old_corner]"))
+        for marker in ("staged_layers[layer_index++].release()", "staged_attributes[attribute_index++].release()",
+                       "staged_color.release()", "staged_facesets.release()"):
+            self.assertIn(marker,staged)
+        remap=src.split("bool remap_after_topology_edit(",1)[1].split("/* Q07E1",1)[0]
+        exact=remap.split("if (exact_detached_subset) {",1)[1].split("/* Without a persisted binding",1)[0]
+        for marker in ("remap_surviving_corners_preflight", "old < 0 || storage_ids[old] != ids[corner]",
+                       "layer.disps[old].disps || layer.disps[old].hidden", "grids[old].colors",
+                       "mmd.sculpt_face_set_grids[old].ids", "layer.base_deltas || layer.base_verts_num"):
+            self.assertIn(marker,exact)
+        self.assertNotIn("MEM_delete",exact)
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        self.assertEqual(editor.count("remap_after_topology_edit(candidate, *part, nullptr, {}, true)"),2)
 
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
