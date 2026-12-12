@@ -3337,6 +3337,77 @@ static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
   return false;
 }
 
+bool separate_pair_ownership_valid(const Mesh &source_mesh,
+                                   const MultiresModifierData &source,
+                                   const Mesh &first_mesh,
+                                   const MultiresModifierData &first,
+                                   const Mesh &second_mesh,
+                                   const MultiresModifierData &second)
+try
+{
+  multires_layer_residual::SeparateOwnedPages pages;
+  const auto collect = [&](const Mesh &mesh, const MultiresModifierData &mmd) {
+    const auto inventory = inspect_storage(mmd, mesh, true);
+    if (inventory.rejected || inventory.binding != multires_owner::Binding::Matched ||
+        mesh.corners_num <= 0 || !pages.add(&mesh) || !pages.add(&mmd) ||
+        !pages.add(mmd.sculpt_corner_ids))
+    {
+      return false;
+    }
+    const auto disps = [&](const MDisps *directory, int count) {
+      if (!directory) return true;
+      if (!pages.add(directory)) return false;
+      for (int i = 0; i < count; i++) {
+        if (!pages.add(directory[i].disps) || !pages.add(directory[i].hidden)) return false;
+      }
+      return true;
+    };
+    const auto colors = [&](const MultiresColorGrid *directory, int count) {
+      if (!directory) return true;
+      if (!pages.add(directory)) return false;
+      for (int i = 0; i < count; i++) {
+        if (!pages.add(directory[i].colors)) return false;
+      }
+      return true;
+    };
+    const auto *base = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+    const auto *masks = static_cast<const GridPaintMask *>(
+        CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+    if (!base || !disps(base, mesh.corners_num) || !pages.add(masks)) return false;
+    if (masks) {
+      for (int i = 0; i < mesh.corners_num; i++) {
+        if (!pages.add(masks[i].data)) return false;
+      }
+    }
+    for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      if (!pages.add(&layer) || !pages.add(layer.base_deltas) ||
+          !pages.add(layer.axis_stage) || !pages.add(layer.residual_stage) ||
+          !disps(layer.disps, layer.grids_num))
+        return false;
+    }
+    if (!colors(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num)) return false;
+    for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+      if (!pages.add(&attribute) || !colors(attribute.grids, attribute.grids_num))
+        return false;
+    }
+    if (!pages.add(mmd.sculpt_face_set_grids)) return false;
+    if (mmd.sculpt_face_set_grids) {
+      for (int i = 0; i < mmd.sculpt_face_set_grids_num; i++) {
+        if (!pages.add(mmd.sculpt_face_set_grids[i].ids)) return false;
+      }
+    }
+    return true;
+  };
+  /* One census, not three independent comparisons. Detect same-owner
+   * duplicates and aliases between siblings, even at unrelated corners. */
+  return collect(source_mesh, source) && collect(first_mesh, first) &&
+         collect(second_mesh, second);
+}
+catch (...) {
+  return false;
+}
+
 bool separate_channel_subset_matches(const Mesh &source_mesh,
                                      const MultiresModifierData &source,
                                      const Mesh &child_mesh,
