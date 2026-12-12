@@ -3142,8 +3142,9 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
         ++result.rejected;
         return;
       }
+      /* Registry counts logical packed bits, not allocator word padding. */
       result.add({Channel::Visibility, Layout::PointBits, grid.level, sites,
-                  bytes, true});
+                  (sites+7)/8, true});
     }
   };
   if (mmd.totlvl < 0 || mmd.totlvl > 13) {
