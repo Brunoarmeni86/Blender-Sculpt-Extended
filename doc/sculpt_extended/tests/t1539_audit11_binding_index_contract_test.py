@@ -304,7 +304,9 @@ class Contract(unittest.TestCase):
         self.assertIn("if (nodes[i])",storage)
         self.assertIn("data->retained_memory_size()",storage)
         self.assertNotIn("nodes_to_compress.clear_and_shrink()",storage)
-        self.assertEqual(undo.count("undo_data.read_positions(i, scratch, incoming)"),2)
+        self.assertIn("if (!undo_data.read_positions(i, stage.captured_count, scratch, incoming))",undo)
+        self.assertIn("if (!undo_data.read_positions(i, int64_t(grids.size()) * area, scratch, incoming))",undo)
+        self.assertEqual(undo.count("if (!undo_data.read_positions("),2)
         self.assertIn("undo_data.raw_node(i)",undo)
         self.assertIn("std::swap(undo_data.compressed_positions[i], stage.alternate)",undo)
         layer=undo.split("static bool sculpt_layer_undo_persistent_payload_swap(",1)[1].split(
