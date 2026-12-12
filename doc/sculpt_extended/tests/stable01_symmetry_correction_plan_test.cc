@@ -70,6 +70,27 @@ int main()
   assert(plan_separate_corrections(CorrectionState{},7,4,{101,202,303},{303},{101,202},
                                     valid,unchanged,split));
   assert(split.first.low.empty() && split.second.axis.empty() && split.first_rebase.empty());
+  std::vector<SeparateCarryWitness> witnesses;
+  for (int layers=1; layers<=4; ++layers) {
+    assert(separate_carry_witnesses(layers,witnesses));
+    const size_t states=size_t(2+3*layers);
+    assert(witnesses.size()==2*states);
+    for (size_t j=0;j<states;++j) {
+      const auto &a=witnesses[j], &b=witnesses[j+states];
+      assert(!a.plain && b.plain && a.isolated==b.isolated &&
+             a.omitted==b.omitted && a.strength==b.strength);
+    }
+    assert(witnesses[0].isolated==-1 && witnesses[0].omitted==-1);
+    assert(witnesses[1].isolated==-1 && witnesses[1].omitted==layers);
+    for (int k=0;k<layers;++k) {
+      assert(witnesses[2+3*k].omitted==k && witnesses[2+3*k].isolated==-1);
+      assert(witnesses[3+3*k].isolated==k && witnesses[3+3*k].strength==1.0f);
+      assert(witnesses[4+3*k].isolated==k && witnesses[4+3*k].strength==-1.0f);
+    }
+  }
+  assert(!separate_carry_witnesses(0,witnesses) && witnesses.size()==28);
+  assert(!separate_carry_witnesses(5,witnesses) && witnesses.size()==28);
+  std::cout << "SEPARATE_CARRY_WITNESSES PASS\n";
   std::cout << "SEPARATE_CORRECTION_PLAN PASS\n";
   std::cout << "SYMMETRY_CORRECTION_PLAN PASS\n";
 }
