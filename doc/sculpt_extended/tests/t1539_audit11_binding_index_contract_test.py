@@ -1276,9 +1276,8 @@ class Contract(unittest.TestCase):
                        "displacement_bind_staged_corrections(*eval, mesh, mmd)",
                        "std::vector<MultiresSculptLayer> ol(count), nl(count)",
                        "exact_low(al, bl)", "BKE_subdiv_to_ccg(",
-                       "verify(-1, count, 0, plain)", "verify(-1, k, 0, plain)",
-                       "verify(k, -1, 1.0f, plain)", "verify(k, -1, -1.0f, plain)",
-                       "for (bool plain : {false, true})"):
+                       "storage::separate_carry_witnesses(count, witnesses)",
+                       "verify(w.isolated, w.omitted, w.strength, w.plain)"):
             self.assertIn(marker,probe)
         self.assertLess(probe.index("next.axis_stage = MEM_new_array"),probe.index("auto before = evaluator("))
         self.assertLess(probe.index("next.residual_stage = MEM_new_array"),probe.index("auto before = evaluator("))
