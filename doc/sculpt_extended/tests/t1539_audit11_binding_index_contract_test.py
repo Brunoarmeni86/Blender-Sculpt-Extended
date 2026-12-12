@@ -1171,6 +1171,33 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/cyc02_native_bake_ab.py")
         compile(kit.read_text(), str(kit), "exec")
 
+    def test_separate_native_rebase_survives_bmesh_flush(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        remaining=src.split("static void mesh_separate_rebase_remaining(",1)[1].split("static void edbm_report_delete_info(",1)[0]
+        self.assertIn("if (in_edit_mode)",remaining)
+        self.assertIn("EDBM_mesh_load_ex(bmain, &source, false);",remaining)
+        self.assertIn("!in_edit_mode && bke::multires_layers::has_persistent_companions",remaining)
+        self.assertLess(remaining.index("bke::multires_layers::compatible("),remaining.index("multiresModifier_rebaseAfterSeparate("))
+        self.assertLess(remaining.index("multiresModifier_rebaseAfterSeparate("),remaining.index("std::copy_n(base[corner].disps[sample], 3, grid->disps[sample])"))
+        self.assertIn("grid->totdisp == base[corner].totdisp",remaining)
+        self.assertEqual(src.count("mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before, bm_old);"),2)
+        loose=src.split("static bool mesh_separate_loose(",1)[1].split("static bool mesh_separate_correction_preflight(",1)[0]
+        self.assertLess(loose.index("clear_object_data = false;"),loose.index("ED_mesh_geometry_clear("))
+        preflight=src.split("static bool mesh_separate_correction_preflight(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn("correction_stage_present(",preflight)
+        entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
+        self.assertLess(entry.index("mesh_separate_correction_preflight("),entry.index("mesh_separate_selected("))
+        self.assertEqual(entry.count("mesh_separate_correction_preflight("),2)
+
+    def test_separate_rebase_checks_layer_extents_and_dry_run(self):
+        src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
+        entry=src.split("const char *multiresModifier_rebaseAfterSeparate(",1)[1].split("const char *multiresModifier_conform_layers(",1)[0]
+        self.assertLess(entry.index("grid.totdisp != area"),entry.index("for (const bool publish : {false, true})"))
+        self.assertIn("grid.level != destination_mmd->totlvl",entry)
+        self.assertLess(entry.index("!preserves(before, after, native_sample"),entry.index("std::copy_n(rebased, 3, native_sample);"))
+        self.assertLess(entry.index("!preserves(before, after, layer_sample"),entry.index("std::copy_n(rebased, 3, layer_sample);"))
+        self.assertEqual(entry.count("if (publish)"),2)
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
