@@ -701,11 +701,16 @@ void ImageManager::device_load_images(Device *device,
   /* Resize devices arrays to match number of images. */
   device_resize_image_textures(scene);
 
-  /* Load handles. */
+  /* Load handles. The caller's scene update owns the image inventory;
+   * resident images with users and no pending load have no work to submit.
+   * Keep the worker's checks for both reclamation and pending loads. */
   TaskPool pool;
   for (const ImageSingle *img : images) {
+    assert(img != nullptr);
+    if (img->users != 0 && !img->need_load) {
+      continue;
+    }
     pool.push([this, device, scene, img, &progress] {
-      assert(img != nullptr);
       if (img->users == 0) {
         device_free_image(scene, img->image_texture_id);
       }
