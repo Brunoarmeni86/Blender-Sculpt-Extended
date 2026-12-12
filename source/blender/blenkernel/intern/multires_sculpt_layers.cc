@@ -3308,6 +3308,150 @@ static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
   return false;
 }
 
+bool separate_channel_subset_matches(const Mesh &source_mesh,
+                                     const MultiresModifierData &source,
+                                     const Mesh &child_mesh,
+                                     const MultiresModifierData &child)
+try
+{
+  const auto si = inspect_storage(source, source_mesh, true);
+  const auto ci = inspect_storage(child, child_mesh, true);
+  if (si.rejected || ci.rejected || si.binding != multires_owner::Binding::Matched ||
+      ci.binding != multires_owner::Binding::Matched ||
+      source.totlvl != child.totlvl || source.totlvl < 1 ||
+      source.sculpt_layers.count() != child.sculpt_layers.count() ||
+      source.sculpt_color_attributes.count() != child.sculpt_color_attributes.count() ||
+      source.sculpt_layer_active != child.sculpt_layer_active ||
+      source.sculpt_layer_uid_high_water != child.sculpt_layer_uid_high_water ||
+      std::strcmp(source.sculpt_color_attribute, child.sculpt_color_attribute) != 0 ||
+      !source.sculpt_corner_ids || !child.sculpt_corner_ids ||
+      source.sculpt_corner_ids == child.sculpt_corner_ids ||
+      source.sculpt_corner_ids_num != source_mesh.corners_num ||
+      child.sculpt_corner_ids_num != child_mesh.corners_num ||
+      MEM_allocN_len(source.sculpt_corner_ids) < size_t(source_mesh.corners_num) * sizeof(int) ||
+      MEM_allocN_len(child.sculpt_corner_ids) < size_t(child_mesh.corners_num) * sizeof(int))
+  {
+    return false;
+  }
+  std::unordered_map<int, int> old_grids;
+  for (int g = 0; g < source_mesh.corners_num; g++) {
+    if (!old_grids.emplace(source.sculpt_corner_ids[g], g).second) return false;
+  }
+  std::vector<int> mapping;
+  std::unordered_set<int> seen;
+  for (int g = 0; g < child_mesh.corners_num; g++) {
+    const auto found = old_grids.find(child.sculpt_corner_ids[g]);
+    if (found == old_grids.end() || !seen.insert(found->second).second) return false;
+    mapping.push_back(found->second);
+  }
+  /* Null is meaningful (implicit zero or uniform); do not materialize it.
+   * Check byte extents before comparison and reject any borrowed writable page. */
+  const auto page_equal = [](const void *a, const void *b, size_t bytes) {
+    if (!a || !b) return a == b;
+    return a != b && MEM_allocN_len(a) >= bytes && MEM_allocN_len(b) >= bytes &&
+           std::memcmp(a, b, bytes) == 0;
+  };
+  const auto hidden_equal = [&](const MDisps &a, const MDisps &b) {
+    return a.level == b.level && a.totdisp == b.totdisp && a.totdisp >= 0 &&
+           page_equal(a.hidden, b.hidden,
+                      size_t((uint64_t(a.totdisp) + 31) / 32) * sizeof(BLI_bitmap));
+  };
+  const auto *old_base = static_cast<const MDisps *>(
+      CustomData_get_layer(&source_mesh.corner_data, CD_MDISPS));
+  const auto *new_base = static_cast<const MDisps *>(
+      CustomData_get_layer(&child_mesh.corner_data, CD_MDISPS));
+  const auto *old_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&source_mesh.corner_data, CD_GRID_PAINT_MASK));
+  const auto *new_masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&child_mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!old_base || !new_base || old_base == new_base ||
+      bool(old_masks) != bool(new_masks) || (old_masks && old_masks == new_masks))
+    return false;
+  for (int g = 0; g < child_mesh.corners_num; g++) {
+    const int old = mapping[g];
+    if (!hidden_equal(old_base[old], new_base[g])) return false;
+    if (old_masks) {
+      const auto &a = old_masks[old];
+      const auto &b = new_masks[g];
+      if (a.level != b.level || a.level > unsigned(source.totlvl)) return false;
+      const int side = a.level ? subdiv::grid_size_from_level(a.level) : 0;
+      if (!page_equal(a.data, b.data, size_t(side) * side * sizeof(float))) return false;
+    }
+  }
+
+  const MultiresSculptLayer *old_layer = source.sculpt_layers.first;
+  const MultiresSculptLayer *new_layer = child.sculpt_layers.first;
+  for (; old_layer && new_layer; old_layer = old_layer->next, new_layer = new_layer->next) {
+    if (old_layer == new_layer || old_layer->sculpt_uid != new_layer->sculpt_uid ||
+        std::strcmp(old_layer->name, new_layer->name) != 0 ||
+        std::memcmp(&old_layer->strength, &new_layer->strength, sizeof(float)) != 0 ||
+        old_layer->flag != new_layer->flag || old_layer->group_id != new_layer->group_id ||
+        old_layer->group_flag != new_layer->group_flag ||
+        std::strcmp(old_layer->group_name, new_layer->group_name) != 0 ||
+        old_layer->base_deltas || new_layer->base_deltas ||
+        !old_layer->disps || !new_layer->disps || old_layer->disps == new_layer->disps ||
+        old_layer->grids_num != source_mesh.corners_num ||
+        new_layer->grids_num != child_mesh.corners_num)
+      return false;
+    for (int g = 0; g < child_mesh.corners_num; g++) {
+      const MDisps &a = old_layer->disps[mapping[g]], &b = new_layer->disps[g];
+      if (!hidden_equal(a, b) || bool(a.disps) != bool(b.disps) ||
+          (a.disps && a.disps == b.disps))
+        return false;
+    }
+  }
+
+  const auto color_equal = [&](const MultiresColorGrid *a, int an, int al,
+                               const MultiresColorGrid *b, int bn, int bl) {
+    if (al != bl || bool(a) != bool(b)) return false;
+    if (!a) return an == 0 && bn == 0;
+    if (a == b || an != source_mesh.corners_num || bn != child_mesh.corners_num)
+      return false;
+    for (int g = 0; g < bn; g++) {
+      const auto &x = a[mapping[g]], &y = b[g];
+      if (x.level != y.level || x.totcolor != y.totcolor || x.totcolor < 0 ||
+          !page_equal(x.colors, y.colors, size_t(x.totcolor) * sizeof(float[4])))
+        return false;
+    }
+    return true;
+  };
+  if (!color_equal(source.sculpt_color_grids, source.sculpt_color_grids_num,
+                   source.sculpt_color_level, child.sculpt_color_grids,
+                   child.sculpt_color_grids_num, child.sculpt_color_level))
+    return false;
+  const MultiresColorAttribute *ca = source.sculpt_color_attributes.first;
+  const MultiresColorAttribute *cb = child.sculpt_color_attributes.first;
+  for (; ca && cb; ca = ca->next, cb = cb->next) {
+    if (ca == cb || std::strcmp(ca->name, cb->name) != 0 ||
+        !color_equal(ca->grids, ca->grids_num, ca->level, cb->grids, cb->grids_num, cb->level))
+      return false;
+  }
+
+  const auto *fa = source.sculpt_face_set_grids;
+  const auto *fb = child.sculpt_face_set_grids;
+  if (source.sculpt_face_set_level != child.sculpt_face_set_level || bool(fa) != bool(fb))
+    return false;
+  if (fa) {
+    if (fa == fb || source.sculpt_face_set_grids_num != source_mesh.corners_num ||
+        child.sculpt_face_set_grids_num != child_mesh.corners_num)
+      return false;
+    for (int g = 0; g < child_mesh.corners_num; g++) {
+      const auto &a = fa[mapping[g]], &b = fb[g];
+      if (a.level != b.level || a.totid != b.totid || a.totid < 0 ||
+          a.storage_version != b.storage_version || a.uniform_id != b.uniform_id ||
+          !page_equal(a.ids, b.ids, size_t(a.totid) * sizeof(int)))
+        return false;
+    }
+  }
+  else if (source.sculpt_face_set_grids_num || child.sculpt_face_set_grids_num) {
+    return false;
+  }
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 bool separate_correction_storage_plan(
     const MultiresModifierData &source,
     const Mesh &mesh,
