@@ -18,6 +18,8 @@ High/Axis/Low carry and full, muted, omitted and isolated +/-1 native
 witnesses for up to four layers on bounded quad fixtures. Use disconnected
 islands first, then exercise expected refusal for changed frames separately.
 A numerical refusal is not PASS.
+Use --edit-crease VERT or EDGE for a negative source/live cage witness; the
+probe must refuse before any private candidate construction or publication.
 """
 import argparse
 import json
@@ -38,13 +40,15 @@ def snapshot(obj):
     vid = bm.verts.layers.int.get(".sculpt_layer_vertex_id")
     cid = bm.loops.layers.int.get(".sculpt_layer_corner_id_v2")
     require(vid is not None and cid is not None, "stable BMesh identities required")
-    verts = sorted((v[vid], tuple(v.co), v.select, v.hide) for v in bm.verts)
+    vc = bm.verts.layers.float.get("crease_vert")
+    ec = bm.edges.layers.float.get("crease_edge")
+    verts = sorted((v[vid], tuple(v.co), v.select, v.hide, v[vc] if vc else None) for v in bm.verts)
     faces = sorted(tuple((loop[cid], loop.vert[vid]) for loop in face.loops)
                    for face in bm.faces)
     selection = sorted((tuple(loop[cid] for loop in face.loops), face.select, face.hide)
                        for face in bm.faces)
-    edges = sorted((tuple(sorted(v[vid] for v in edge.verts)), edge.select, edge.hide)
-                   for edge in bm.edges)
+    edges = sorted((tuple(sorted(v[vid] for v in edge.verts)), edge.select, edge.hide,
+                    edge[ec] if ec else None) for edge in bm.edges)
     layers = [(l.name, l.sculpt_uid, l.strength, l.visible, l.residual_stage_count)
               for l in obj.modifiers[0].sculpt_layers]
     return (verts, edges, faces, selection, layers, tuple(sorted(bpy.data.objects.keys())),
@@ -59,6 +63,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--numeric", action="store_true")
     mode.add_argument("--carry", action="store_true")
+    mode.add_argument("--edit-crease", choices=("VERT", "EDGE"))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
             and not args.output.exists(), "saved input and new receipt path required")
@@ -82,9 +87,22 @@ def main():
     for i in selected:
         bm.faces[i].select_set(True)
     bm.select_flush_mode()
+    crease_refusal = None
+    if args.edit_crease:
+        domain = bm.verts if args.edit_crease == "VERT" else bm.edges
+        name = "crease_vert" if args.edit_crease == "VERT" else "crease_edge"
+        layer = domain.layers.float.get(name)
+        crease_refusal = ("Separate preparation detected changed vertex crease" if args.edit_crease == "VERT"
+                          else "Separate preparation detected changed edge crease")
+        if layer is None:
+            layer = domain.layers.float.new(name)
+            crease_refusal = "Separate preparation requires matching crease storage"
+        element = next(iter(domain))
+        element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate carry probe validated both children; publication is not yet available"
+    expected = (crease_refusal if args.edit_crease else
+                "Separate carry probe validated both children; publication is not yet available"
                 if args.carry else
                 "Separate Low solve probe validated both children; publication is not yet available"
                 if args.numeric else
@@ -97,7 +115,8 @@ def main():
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
     args.output.write_text(json.dumps(dict(result=expected,
-                                          mode="carry" if args.carry else "numeric" if args.numeric else "partition",
+                                          mode="edited_crease_" + args.edit_crease.lower() if args.edit_crease else
+                                               "carry" if args.carry else "numeric" if args.numeric else "partition",
                                           object=obj.name, faces=sorted(selected),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
