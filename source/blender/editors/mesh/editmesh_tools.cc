@@ -483,6 +483,14 @@ static void mesh_separate_remap_multires(Object &source, Object &destination)
     if (destination_mmd.totlvl == 0) {
       continue;
     }
+    const auto inventory = bke::multires_layers::inspect_storage(destination_mmd, *mesh, true);
+    if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+        !bke::multires_layers::compatible(destination_mmd, *mesh))
+    {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&destination, &destination_md, "Separated Multires binding is invalid");
+      continue;
+    }
     if (const char *error = multiresModifier_rebaseAfterSeparate(
             &source, &source_mmd, &destination, &destination_mmd))
     {
@@ -560,6 +568,13 @@ static void mesh_separate_rebase_remaining(Main *bmain,
       continue;
     }
     if (remaining_mesh->corners_num == 0) {
+      continue;
+    }
+    const auto inventory = bke::multires_layers::inspect_storage(
+        destination_mmd, *remaining_mesh, true);
+    if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched) {
+      destination_mmd.sculpt_layer_recording = 0;
+      BKE_modifier_set_error(&source, &md, "Remaining Multires corner ownership is invalid");
       continue;
     }
     /* Certify the complete next-flush writeback before touching Mesh
@@ -4738,7 +4753,7 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
 {
   const Mesh *mesh = id_cast<Mesh *>(object.data);
   int multires_count = 0;
-  bool companions = false;
+  const MultiresModifierData *companion_owner = nullptr;
   for (const ModifierData &md : object.modifiers) {
     if (md.type != eModifierType_Multires) {
       continue;
@@ -4750,9 +4765,11 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
                  "Separate cannot yet partition compensated Multires layer corrections");
       return false;
     }
-    companions |= bke::multires_layers::has_persistent_companions(mmd);
+    if (bke::multires_layers::has_persistent_companions(mmd)) {
+      companion_owner = &mmd;
+    }
   }
-  if (!companions) {
+  if (!companion_owner) {
     return true;
   }
   /* A Mesh-owned MDisps grid cannot be rebased once per independent
@@ -4764,6 +4781,15 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
     BKE_report(reports, RPT_ERROR,
                "Separate layered Multires requires one Multires modifier and single-user internal displacement");
     return false;
+  }
+  if (companion_owner->totlvl > 0) {
+    const auto inventory = bke::multires_layers::inspect_storage(*companion_owner, *mesh, true);
+    if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+        !bke::multires_layers::compatible(*companion_owner, *mesh))
+    {
+      BKE_report(reports, RPT_ERROR, "Separate layered Multires source payload or binding is invalid");
+      return false;
+    }
   }
   return true;
 }
