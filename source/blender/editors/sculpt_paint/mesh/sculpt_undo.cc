@@ -578,12 +578,15 @@ void filter_compress(const Span<T> src,
                                         filter_buffer.data(),
                                         filter_buffer.size(),
                                         zstd_level);
+  if (ZSTD_isError(dst_size)) {
+    store_raw_undo(src, compress_buffer);
+    return;
+  }
   /* Incompressible nodes need not occupy more retained memory than the
    * existing exact raw representation. Its marker is already supported
    * by all readers; no new encoding or Undo layout. */
-  if (ZSTD_isError(dst_size) ||
-      (dst_size >= sizeof(raw_undo_magic) &&
-       dst_size - sizeof(raw_undo_magic) >= size_t(src.size_in_bytes()))) {
+  if (dst_size >= sizeof(raw_undo_magic) &&
+      dst_size - sizeof(raw_undo_magic) >= size_t(src.size_in_bytes())) {
     store_raw_undo(src, compress_buffer);
     return;
   }

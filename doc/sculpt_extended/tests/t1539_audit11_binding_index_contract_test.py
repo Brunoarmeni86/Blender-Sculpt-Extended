@@ -357,7 +357,17 @@ class Contract(unittest.TestCase):
         self.assertIn("MEM_allocN_len(dest_masks)",detached)
         undo=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
         compress=undo.split("void filter_compress(",1)[1].split("void filter_decompress(",1)[0]
-        self.assertIn("store_raw_undo(src, compress_buffer)",compress.split("if (ZSTD_isError(dst_size))",1)[1])
+        error_guard=compress.split("if (ZSTD_isError(dst_size))",1)[1].split("}",1)[0]
+        self.assertIn("store_raw_undo(src, compress_buffer)",error_guard)
+        self.assertIn("return;",error_guard)
+        empty_guard=compress.split("if (src.is_empty()",1)[1].split("}",1)[0]
+        self.assertIn("store_raw_undo(src, compress_buffer)",empty_guard)
+        self.assertIn("return;",empty_guard)
+        self.assertLess(compress.index("if (src.is_empty()"),compress.index("filter_transpose_delta("))
+        size_guard=compress.split("if (dst_size >= sizeof(raw_undo_magic) &&",1)[1].split("}",1)[0]
+        self.assertIn("dst_size - sizeof(raw_undo_magic) >= size_t(src.size_in_bytes())",size_guard)
+        self.assertIn("store_raw_undo(src, compress_buffer)",size_guard)
+        self.assertIn("return;",size_guard)
         self.assertIn("BLENDER_SCULPT_UNDO_FORCE_RAW_V01",compress)
         self.assertIn("result != dst_size_in_bytes",undo)
         self.assertIn("std::memcmp(src.data(), raw_undo_magic",undo)
