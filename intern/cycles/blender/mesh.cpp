@@ -492,7 +492,7 @@ static void attr_create_pointiness(Mesh *mesh,
   vector<float> raw_data(num_verts, 0.0f);
   vector<float3> edge_accum(num_verts, zero_float3());
   EdgeMap visited_edges;
-  memset(counter.data(), 0, sizeof(int) * counter.size());
+  /* counter was initialized to zero by its constructor. */
 
   for (const int i : edges.index_range()) {
     const blender::int2 b_edge = edges[i];
@@ -525,6 +525,10 @@ static void attr_create_pointiness(Mesh *mesh,
       raw_data[vert_index] = 0.0f;
     }
   }
+  /* These dense arrays have no readers in the blur phase. Retire them
+   * before allocating/materializing the pointiness output attribute. */
+  vert_normal.free_memory();
+  edge_accum.free_memory();
   /* STEP 3: Blur vertices to approximate 2 ring neighborhood. */
   AttributeSet &attributes = (subdivision) ? mesh->subd_attributes : mesh->attributes;
   Attribute *attr = attributes.add(ATTR_STD_POINTINESS);
