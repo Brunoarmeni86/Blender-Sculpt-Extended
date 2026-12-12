@@ -3273,6 +3273,71 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
   return result;
 }
 
+/* SEP10B: validation is deliberately separate from compatible(), which
+ * must still refuse correction stages for recording and general remapping. */
+bool corrected_identity_storage_valid(const MultiresModifierData &mmd, const Mesh &mesh)
+try
+{
+  if (!correction_stage_present(mmd) || mmd.totlvl < 1 || mmd.totlvl > 13 ||
+      mesh.corners_num <= 0 || mesh.key || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled ||
+      CustomData_external_test(&mesh.corner_data, CD_MDISPS))
+  {
+    return false;
+  }
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.rejected || inventory.binding != multires_owner::Binding::Matched) {
+    return false;
+  }
+  const int side = subdiv::grid_size_from_level(mmd.totlvl);
+  const int area = side * side;
+  const auto *base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) {
+    return false;
+  }
+  for (int g = 0; g < mesh.corners_num; g++) {
+    if (!base[g].disps || base[g].level != mmd.totlvl || base[g].totdisp != area ||
+        MEM_allocN_len(base[g].disps) < size_t(area) * sizeof(float[3]))
+    {
+      return false;
+    }
+  }
+  std::unordered_map<int, int> grid_by_id;
+  grid_by_id.reserve(mesh.corners_num);
+  for (int g = 0; g < mesh.corners_num; g++) {
+    if (!grid_by_id.emplace(mmd.sculpt_corner_ids[g], g).second) return false;
+  }
+  std::vector<int> uids;
+  uids.reserve(mmd.sculpt_layers.count());
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    uids.push_back(layer.sculpt_uid);
+    if (layer.base_deltas || layer.base_verts_num || !layer.disps ||
+        layer.level != mmd.totlvl || layer.grids_num != mesh.corners_num ||
+        !axis_stage_valid(layer) || !residual_stage_valid(layer))
+    {
+      return false;
+    }
+    const auto record_matches = [&](const auto &record) {
+      const auto found = grid_by_id.find(record.corner_id);
+      if (found == grid_by_id.end() || record.sample < 0 || record.sample >= area) return false;
+      const MDisps &grid = layer.disps[found->second];
+      return grid.disps &&
+             std::memcmp(grid.disps[record.sample], record.high, sizeof(float[3])) == 0;
+    };
+    for (int i = 0; i < layer.axis_stage_num; i++) {
+      if (!record_matches(layer.axis_stage[i])) return false;
+    }
+    for (int i = 0; i < layer.residual_stage_num; i++) {
+      if (!record_matches(layer.residual_stage[i])) return false;
+    }
+  }
+  return multires_layer_residual::inspect_ids(uids, mmd.sculpt_layer_uid_high_water).valid;
+}
+catch (...) {
+  return false;
+}
+
 void initialize_layer_grids(MultiresModifierData &mmd, const int level, const int corners_num)
 {
   /* This legacy void entry point cannot report refusal to all callers.
