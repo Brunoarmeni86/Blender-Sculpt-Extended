@@ -1257,7 +1257,12 @@ class Contract(unittest.TestCase):
         self.assertIn("get_rna_type().identifier",text)
         self.assertIn("args.source.lower().startswith(actual)",text)
         self.assertIn("out.mkdir(parents=True, exist_ok=False)",text)
-        self.assertIn('key.startswith("BLENDER_MULTIRES_SEPARATE_")',text)
+        self.assertIn('key.upper().startswith(("BLENDER_MULTIRES_", "BLENDER_SCULPT_",',text)
+        self.assertIn('set(rows[0]["corner_ids"]).union(rows[1]["corner_ids"])',text)
+        self.assertIn('set(seeded["corner_ids"])',text)
+        self.assertIn("Q2SEP_object_material",text)
+        self.assertIn("Q2SEP_object_loose",text)
+        self.assertIn('"--disconnected"',text)
         self.assertIn('sha256(source) == seeded["sha256"]',text)
         for marker in ("Q2SEP_selected", "Q2SEP_material", "Q2SEP_loose",
                        "partition=1 corrected=0 native_rebase=1 channels_exact=1 publish=0",
@@ -1265,6 +1270,38 @@ class Contract(unittest.TestCase):
             self.assertIn(marker,text)
         self.assertIn("min(effect) > 1e-4",seed.read_text())
         self.assertIn("bpy.ops.sculpt.multires_shrinkwrap_bake",seed.read_text())
+
+    def test_separate_bijective_oracle_rejects_missing_and_duplicated_vertices(self):
+        # Exercise the actual fixture function without importing Blender.
+        # A small deterministic KDTree substitute is enough for the
+        # correspondence logic; this does not qualify Blender evaluation.
+        import ast
+        import math
+        path=Path("doc/sculpt_extended/tests/full_bse_separate_layer_fixture.py")
+        tree=ast.parse(path.read_text())
+        wanted={"require","make_tree","verify_bijective_surface"}
+        class Tree:
+            def __init__(self,n):
+                self.rows=[]
+            def insert(self,point,index):
+                self.rows.append((tuple(point),index))
+            def balance(self):
+                pass
+            def find(self,point):
+                p,i=min(self.rows,key=lambda row:math.dist(row[0],point))
+                return p,i,math.dist(p,point)
+        scope={"KDTree":Tree,"math":math}
+        exec(compile(ast.Module(body=[node for node in tree.body
+            if isinstance(node,ast.FunctionDef) and node.name in wanted],
+            type_ignores=[]),str(path),"exec"),scope)
+        verify=scope["verify_bijective_surface"]
+        a=[0.,0.,0.]; b=[1.,0.,0.]; c=[3.,0.,0.]
+        ref=a+b+c
+        self.assertEqual(verify(ref,[c+a,b],1e-4),0)
+        self.assertLess(verify(ref,[c+[1e-5,0.,0.],b],1e-4),1e-4)
+        for bad in ([a+b,a],[a,b],[a+c,[2.,0.,0.]], [a+b,c+c]):
+            with self.assertRaises(RuntimeError):
+                verify(ref,bad,1e-4)
 
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
