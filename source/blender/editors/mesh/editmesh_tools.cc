@@ -5103,16 +5103,10 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     for (int child_index = 0; child_index < 2; child_index++) {
       Mesh *part = child_index == 0 ? first.get() : second.get();
       MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
-      copy(candidate, *mmd);
+      /* The validated original record partition remains in plans; avoid
+       * allocating two full copies of Axis/Low just to discard them. */
+      copy_separate_private_without_corrections(candidate, *mmd);
       candidate.sculpt_layer_recording = 0;
-      /* Remove only the independent private copies; the complete original
-       * record partition stays in plans and is checked again by the solver. */
-      for (MultiresSculptLayer &layer : candidate.sculpt_layers) {
-        MEM_SAFE_DELETE(layer.residual_stage);
-        layer.residual_stage_num = 0;
-        MEM_SAFE_DELETE(layer.axis_stage);
-        layer.axis_stage_num = 0;
-      }
       if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
         return "Separate Low solve probe failed private High remap";
       }
