@@ -1205,6 +1205,40 @@ class Contract(unittest.TestCase):
         self.assertLess(entry.index("MEM_allocN_len(grid.disps)"),entry.index("for (const bool publish : {false, true})"))
         self.assertLess(entry.index("MEM_allocN_len(destination_base)"),entry.index("destination_base[corner].level"))
 
+    def test_separate_detached_pair_before_main_publication(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn('BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01")',probe)
+        self.assertLess(probe.index("inventory.binding != bke::multires_owner::Binding::Matched"),probe.index("BM_mesh_copy(&live_bm)"))
+        self.assertLess(probe.index("seen_verts[id - 1]"),probe.index("BM_mesh_copy(&live_bm)"))
+        self.assertLess(probe.index("mmd->sculpt_corner_ids[next_corner]"),probe.index("BM_mesh_copy(&live_bm)"))
+        self.assertLess(probe.index("std::memcmp(live_grid->disps, stored_grid.disps, page_bytes)"),probe.index("BM_mesh_copy(&live_bm)"))
+        self.assertIn("BMO_op_callf(remaining.get()",probe)
+        self.assertNotIn("BMO_op_callf(&live_bm",probe)
+        self.assertNotIn("ed::object::add_duplicate",probe)
+        self.assertNotIn("EDBM_mesh_load_ex",probe)
+        self.assertLess(probe.index("BM_mesh_bm_to_me(nullptr, separated.get()"),probe.index("separate_corner_partition_valid("))
+        self.assertLess(probe.index("remaining.reset();"),probe.index("copy(candidate, *mmd);"))
+        self.assertLess(probe.index("if (corrected) {"),probe.index("separate_correction_storage_plan("))
+        self.assertLess(probe.index("return \"Separate corrected partition validated; numeric rebase is not yet available\";"),
+                        probe.index("remap_after_topology_edit(candidate, *part)"))
+        self.assertIn("std::unique_ptr<MultiresModifierData",probe)
+        entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
+        self.assertLess(entry.index("mesh_separate_prepare_selected_probe("),entry.index("mesh_separate_selected("))
+
+    def test_separate_correction_storage_bridge_is_read_only(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        bridge=src.split("bool separate_correction_storage_plan(",1)[1].split("static bool remap_surviving_corners_preflight(",1)[0]
+        for marker in ("Binding::Matched", "separate_corner_partition_valid(",
+                       "inspect_ids(", "axis_stage_valid(layer)", "residual_stage_valid(layer)",
+                       "axis_owners > 1 || low_count > 512",
+                       "bits(grid.disps[record.sample]) == record.expected_high"):
+            self.assertIn(marker,bridge)
+        self.assertIn("resolve, [](bool, const auto &) { return false; }, entry.split",bridge)
+        self.assertIn("out.swap(candidate);",bridge)
+        self.assertNotIn("free_layer(",bridge)
+        self.assertNotIn("remap_after_topology_edit(",bridge)
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
