@@ -161,7 +161,8 @@ bool prepare_l0_subdivision_corner_binding(const MultiresModifierData &mmd,
 bool remap_after_topology_edit(MultiresModifierData &mmd,
                                Mesh &mesh,
                                BitVector<> *r_reset_corners = nullptr,
-                               Span<int> old_corner_ids = {});
+                               Span<int> old_corner_ids = {},
+                               bool exact_detached_subset = false);
 /** Recording requires a visible layer with finite non-zero strength at a valid sculpt level, including L0. */
 bool can_record(const MultiresModifierData &mmd, const Mesh &mesh);
 /** Bake contributions into the native CD_MDISPS base. Reject hidden variants,
