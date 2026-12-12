@@ -191,30 +191,46 @@ template<class T> class Grid {
   }
 };
 
+/* Raster workers need only a sampled grid view. They cannot reach an
+ * OpenSubdiv descriptor, a Sculpt Session or a mutable layer payload. */
+struct BakeSampledSurface {
+  int grid_size;
+  int grid_area;
+  int grids_num;
+  Span<float3> positions;
+  Span<float3> normals;
+};
+
+static BakeSampledSurface sampled_surface_view(const SubdivCCG &ccg)
+{
+  return {ccg.grid_size, ccg.grid_area, ccg.grids_num,
+          ccg.positions.as_span(), ccg.normals.as_span()};
+}
+
 template<class T>
-Grid<T> get_subdiv_ccg_grid(const SubdivCCG &subdiv_ccg, const int grid_index, const Span<T> data)
+Grid<T> get_subdiv_ccg_grid(const BakeSampledSurface &subdiv_ccg, const int grid_index, const Span<T> data)
 {
   const int64_t offset = int64_t(grid_index) * subdiv_ccg.grid_area;
   return Grid(Span(data.data() + offset, subdiv_ccg.grid_area), subdiv_ccg.grid_size);
 }
 
-float3 sample_position_on_subdiv_ccg(const SubdivCCG &subdiv_ccg,
+float3 sample_position_on_subdiv_ccg(const BakeSampledSurface &subdiv_ccg,
                                      const int grid_index,
                                      const float2 grid_uv)
 {
   const Grid<float3> grid = get_subdiv_ccg_grid(
-      subdiv_ccg, grid_index, subdiv_ccg.positions.as_span());
+      subdiv_ccg, grid_index, subdiv_ccg.positions);
   return grid.sample(grid_uv);
 }
 
-float3 sample_normal_on_subdiv_ccg(const SubdivCCG &subdiv_ccg,
+float3 sample_normal_on_subdiv_ccg(const BakeSampledSurface &subdiv_ccg,
                                    const int grid_index,
                                    const float2 grid_uv)
 {
   /* TODO(sergey): Support flat normals.
    * It seems that the baker always used smooth interpolation for CCG. */
   const Grid<float3> grid = get_subdiv_ccg_grid(
-      subdiv_ccg, grid_index, subdiv_ccg.normals.as_span());
+      subdiv_ccg, grid_index, subdiv_ccg.normals);
   return grid.sample(grid_uv);
 }
 
@@ -1565,10 +1581,10 @@ static void rasterize_quad(const MultiresBaker &baker,
  * \{ */
 
 class MultiresDisplacementBaker : public MultiresBaker {
-  const SubdivCCG &high_subdiv_ccg_;
+  const BakeSampledSurface &high_subdiv_ccg_;
 
  public:
-  MultiresDisplacementBaker(const SubdivCCG &subdiv_ccg,
+  MultiresDisplacementBaker(const BakeSampledSurface &subdiv_ccg,
                             const ImBuf &ibuf,
                             ExtraBuffers &extra_buffers)
       : high_subdiv_ccg_(subdiv_ccg)
@@ -1619,11 +1635,11 @@ class MultiresDisplacementBaker : public MultiresBaker {
 };
 
 class MultiresVectorDisplacementBaker : public MultiresBaker {
-  const SubdivCCG &high_subdiv_ccg_;
+  const BakeSampledSurface &high_subdiv_ccg_;
   eBakeSpace space_;
 
  public:
-  MultiresVectorDisplacementBaker(const SubdivCCG &subdiv_ccg, const eBakeSpace space)
+  MultiresVectorDisplacementBaker(const BakeSampledSurface &subdiv_ccg, const eBakeSpace space)
       : high_subdiv_ccg_(subdiv_ccg), space_(space)
   {
   }
@@ -1711,10 +1727,10 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
  * \{ */
 
 class MultiresNormalsBaker : public MultiresBaker {
-  const SubdivCCG &subdiv_ccg_;
+  const BakeSampledSurface &subdiv_ccg_;
 
  public:
-  explicit MultiresNormalsBaker(const SubdivCCG &subdiv_ccg) : subdiv_ccg_(subdiv_ccg) {}
+  explicit MultiresNormalsBaker(const BakeSampledSurface &subdiv_ccg) : subdiv_ccg_(subdiv_ccg) {}
 
   /* Legacy 1x1 reference path. Keep it unchanged for diagnostics. */
   float3 bake_pixel(const RasterizeTriangle &triangle,
@@ -1815,7 +1831,7 @@ static void initialize_images(MultiresBakeRender &bake)
  * \{ */
 
 static std::unique_ptr<MultiresBaker> create_baker(const MultiresBakeRender &bake,
-                                                   const SubdivCCG &subdiv_ccg,
+                                                   const BakeSampledSurface &subdiv_ccg,
                                                    const ImBuf &ibuf,
                                                    ExtraBuffers &extra_buffers)
 {
@@ -2022,7 +2038,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
 
 static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
                                            const MeshArrays &mesh_arrays,
-                                           const SubdivCCG &subdiv_ccg,
+                                           const BakeSampledSurface &subdiv_ccg,
                                            Span<float4> uv_tangents,
                                            const Vector<int> *face_indices,
                                            Image &image,
@@ -2226,7 +2242,7 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
 
 static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
                                                  const MeshArrays &mesh_arrays,
-                                                 const SubdivCCG &subdiv_ccg,
+                                                 const BakeSampledSurface &subdiv_ccg,
                                                  Span<GridCoord> corner_grid_coords,
                                                  Span<float4> uv_tangents,
                                                  const Vector<int> *face_indices,
@@ -2447,7 +2463,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
 
 static void bake_single_image_displacement(MultiresBakeRender &bake,
                                            const MeshArrays &mesh_arrays,
-                                           const SubdivCCG &subdiv_ccg,
+                                           const BakeSampledSurface &subdiv_ccg,
                                            Span<GridCoord> corner_grid_coords,
                                            Span<float4> uv_tangents,
                                            const Vector<int> *face_indices,
@@ -2506,7 +2522,7 @@ static bool bake_uses_highres_reference(const MultiresBakeRender &bake,
 static void bake_single_image(MultiresBakeRender &bake,
                               const BakeGeometrySettings &geometry,
                               const MeshArrays &mesh_arrays,
-                              const SubdivCCG &subdiv_ccg,
+                              const BakeSampledSurface &subdiv_ccg,
                               Span<GridCoord> corner_grid_coords,
                               Span<float4> uv_tangents,
                               const Vector<int> *face_indices,
@@ -2580,7 +2596,7 @@ static bool bake_images(MultiresBakeRender &bake,
                         const BakeGeometrySettings &geometry,
                         const Mesh &bake_level_mesh,
                         const MeshArrays &mesh_arrays,
-                        const SubdivCCG &subdiv_ccg,
+                        const BakeSampledSurface &subdiv_ccg,
                         const Span<GridCoord> corner_grid_coords,
                         const Span<float4> uv_tangents,
                         MultiresBakeResult &result)
@@ -3071,6 +3087,30 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   if (!prepare_bake_reference(bake, geometry, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
     return false;
   }
+  /* All mapping traversals have completed. A final pass can transfer the
+   * dense samples in O(1), then destroy the now-unused CCG/refiner.
+   * Keep the baseline lifetime available for native same-binary A/B. */
+  BakeSampledSurface samples = sampled_surface_view(*subdiv_ccg);
+  const int64_t expected_samples = int64_t(samples.grids_num) * samples.grid_area;
+  if (samples.grid_size < 2 || samples.grid_size > 4097 ||
+      samples.grid_area != samples.grid_size * samples.grid_size ||
+      samples.grids_num <= 0 || samples.positions.size() != expected_samples ||
+      (bake.type == R_BAKE_NORMALS && samples.normals.size() != expected_samples))
+  {
+    return false;
+  }
+  Array<float3> owned_positions;
+  Array<float3> owned_normals;
+  const bool release_sampled_ccg = last_pass &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01");
+  if (release_sampled_ccg) {
+    BakeStageTimer timer("ccg_retire_sampled");
+    owned_positions = std::move(subdiv_ccg->positions);
+    owned_normals = std::move(subdiv_ccg->normals);
+    samples.positions = owned_positions.as_span();
+    samples.normals = owned_normals.as_span();
+    subdiv_ccg.reset();
+  }
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
@@ -3111,7 +3151,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
     }
     {
       BakeStageTimer timer("image_evaluate");
-      raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
+      raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, samples,
                               corner_grid_coords.as_span(), uv_tangents, result);
     }
   }
@@ -3128,11 +3168,15 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
                  "highres_mesh=%d ccg_release=%d authority=0\n",
                  static_cast<long long>(result.baked_ibufs.size()),
                  static_cast<unsigned long long>(retained_scratch),
-                 int(result.highres_bake_mesh != nullptr), int(last_pass && early_release));
+                 int(result.highres_bake_mesh != nullptr), int(release_sampled_ccg || (last_pass && early_release)));
   }
   /* Filtering and global scalar normalization consume only the resulting
    * arrays, image buffers and filter mesh, not the high-resolution CCG. */
   if (last_pass && early_release) {
+    samples.positions = {};
+    samples.normals = {};
+    owned_positions = {};
+    owned_normals = {};
     subdiv_ccg.reset();
   }
 

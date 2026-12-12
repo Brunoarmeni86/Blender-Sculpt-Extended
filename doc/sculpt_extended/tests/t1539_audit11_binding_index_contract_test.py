@@ -1055,7 +1055,7 @@ class Contract(unittest.TestCase):
                         entry.index("bake_images(bake,"))
         self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.clear_arrays();"))
         self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
-        self.assertIn("bake, geometry, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
+        self.assertIn("bake, geometry, *bake_level_mesh, *mesh_arrays, samples",entry)
 
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
@@ -1222,5 +1222,24 @@ class Contract(unittest.TestCase):
         batch=src.split("bool RE_multires_bake_passes(",1)[1]
         self.assertLess(batch.index("BakeGeometrySettings geometry"),batch.index("create_subdiv_ccg("))
         self.assertIn("BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier)",batch)
+
+    def test_bake_sampled_surface_has_no_evaluator_dependency(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        view=src.split("struct BakeSampledSurface {",1)[1].split("};",1)[0]
+        self.assertIn("Span<float3> positions;",view)
+        self.assertIn("Span<float3> normals;",view)
+        self.assertNotIn("Subdiv",view)
+        self.assertNotIn("*",view)
+        raster=src.split("template<class T>\nGrid<T> get_subdiv_ccg_grid(",1)[1].split(
+            "static std::unique_ptr<SubdivCCG> create_subdiv_ccg(",1)[0]
+        self.assertNotIn("const SubdivCCG &",raster)
+        self.assertIn("const BakeSampledSurface &",raster)
+        entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertLess(entry.index("prepare_bake_reference("),entry.index("owned_positions = std::move("))
+        self.assertLess(entry.index("owned_positions = std::move("),entry.index("subdiv_ccg.reset()"))
+        self.assertLess(entry.index("subdiv_ccg.reset()"),entry.index("raster_ok = bake_images("))
+        self.assertIn("last_pass &&\n      bake_vse_flag(\"BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01\")",entry)
+        self.assertLess(entry.index("raster_ok = bake_images("),entry.index("owned_positions = {};"))
+        self.assertLess(entry.index("owned_positions = {};"),entry.index("finish_images(bake,"))
 
 if __name__ == "__main__": unittest.main()
