@@ -3197,12 +3197,32 @@ static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
 static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
                                     const MultiresModifierData &multires_modifier,
                                     const float4x4 &texture_mapping_matrix,
-                                    const MultiresBakeRender &bake)
+                                    const MultiresBakeRender &bake,
+                                    subdiv::Subdiv *high_subdiv)
 {
   const bool single_init = bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01");
-  ScopedBakeSubdiv owner(
-      create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix, single_init),
-      subdiv::free);
+  /* Reuse only invocation-local immutable assets. The low evaluator and its
+   * displacement binding must have independent numerical state. */
+  ScopedBakeSubdiv retained(nullptr, subdiv::free);
+  ScopedBakeSubdiv owner(nullptr, subdiv::free);
+  bool reused = false;
+  if (high_subdiv && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_CPU_ASSETS_V01")) {
+    BakeStageTimer timer("low_topology_reuse");
+    retained.reset(subdiv::retain_cpu_topology_s02(*high_subdiv));
+    if (retained) {
+      subdiv::Settings settings;
+      BKE_multires_subdiv_settings_init(&settings, &multires_modifier);
+      owner.reset(subdiv::new_from_retained_cpu_topology_s02(*retained, settings, base_mesh));
+      if (owner) {
+        subdiv::displacement_attach_from_multires(
+            owner.get(), &base_mesh, &multires_modifier, texture_mapping_matrix);
+        reused = true;
+      }
+    }
+  }
+  if (!owner) {
+    owner.reset(create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix, single_init));
+  }
   subdiv::Subdiv *subdiv = owner.get();
   if (!subdiv) {
     return nullptr;
@@ -3210,13 +3230,26 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
 
   subdiv::ToMeshSettings mesh_settings;
   mesh_settings.resolution = (1 << multires_modifier.lvl) + 1;
-  if (!single_init) {
+  if (!single_init && !reused) {
     subdiv::displacement_attach_from_multires(
         subdiv, &base_mesh, &multires_modifier, texture_mapping_matrix);
   }
   /* Both routes enter the native mesh converter. Its eval_begin_from_mesh
    * initializes displacement and refines the exact same coarse geometry. */
   Mesh *result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
+  if (reused && (!result || result == &base_mesh ||
+                 !subdiv::uses_retained_cpu_assets_perf06(*subdiv, *retained)))
+  {
+    /* Refusal is not a bake failure. Discard only private output and retry
+     * from an independent descriptor, before any projection or image write. */
+    if (result && result != &base_mesh) {
+      BKE_id_free(nullptr, result);
+    }
+    owner.reset();
+    retained.reset();
+    return create_bake_level_mesh(
+        base_mesh, multires_modifier, texture_mapping_matrix, bake, nullptr);
+  }
   if (result && result != &base_mesh && bake.shrinkwrap_modifier) {
     Array<float> masks;
     if (!bke::multires_layers::shrinkwrap_mesh_masks(
@@ -3668,7 +3701,8 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   Mesh *bake_level_mesh = source_cage;
   if (first.multires_modifier->lvl != 0) {
     BakeStageTimer timer("bake_level_mesh");
-    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first);
+    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first,
+                                             subdiv_ccg->subdiv);
     if (!bake_level_mesh || bake_level_mesh == source_cage) {
       return false;
     }

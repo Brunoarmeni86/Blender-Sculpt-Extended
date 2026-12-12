@@ -1142,7 +1142,7 @@ class Contract(unittest.TestCase):
         self.assertLess(batch.index("value != first.texture_mapping_matrix[col][row]"),
                         batch.index("create_subdiv_ccg("))
         self.assertIn("create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix,",batch)
-        self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first)",batch)
+        self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first,",batch)
 
     def test_bake_leading_deform_cage_snapshot_lifetime(self):
         src=Path("source/blender/editors/object/object_bake.cc").read_text()
@@ -1365,11 +1365,25 @@ class Contract(unittest.TestCase):
         low=src.split("static Mesh *create_bake_level_mesh(",1)[1].split("}  // namespace render",1)[0]
         self.assertIn("ScopedBakeSubdiv owner(",low)
         self.assertIn("texture_mapping_matrix, single_init)",low)
-        self.assertLess(low.index("if (!single_init)"),low.index("subdiv::displacement_attach_from_multires("))
+        self.assertLess(low.index("if (!single_init && !reused)"),low.index("subdiv::displacement_attach_from_multires(",low.index("if (!single_init && !reused)")))
         self.assertLess(low.index("subdiv::displacement_attach_from_multires("),low.index("subdiv::subdiv_to_mesh("))
         self.assertNotIn("subdiv::free(subdiv);",low)
         converter=mesh.split("Mesh *subdiv_to_mesh(",1)[1]
         self.assertIn("eval_begin_from_mesh(subdiv, coarse_mesh, SUBDIV_EVALUATOR_TYPE_CPU)",converter)
         self.assertIn("eval_init_displacement(subdiv);",ev.split("bool eval_begin_from_mesh(",1)[0])
+
+    def test_bake_cpu_asset_reuse_is_bounded_and_fallback_precedes_projection(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        low=src.split("static Mesh *create_bake_level_mesh(",1)[1].split("}  // namespace render",1)[0]
+        self.assertIn("BLENDER_MULTIRES_BAKE_REUSE_CPU_ASSETS_V01",low)
+        self.assertIn("retain_cpu_topology_s02(*high_subdiv)",low)
+        self.assertIn("new_from_retained_cpu_topology_s02(*retained, settings, base_mesh)",low)
+        self.assertIn("uses_retained_cpu_assets_perf06(*subdiv, *retained)",low)
+        self.assertLess(low.index("subdiv::subdiv_to_mesh("),low.index("uses_retained_cpu_assets_perf06("))
+        self.assertLess(low.index("owner.reset();"),low.index("retained.reset();"))
+        self.assertLess(low.index("bake, nullptr);"),low.index("shrinkwrap_mesh_masks("))
+        self.assertIn("if (!owner)",low)
+        self.assertIn("if (!single_init && !reused)",low)
+        self.assertNotIn("->evaluator =",low)
 
 if __name__ == "__main__": unittest.main()

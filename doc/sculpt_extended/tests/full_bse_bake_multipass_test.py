@@ -100,7 +100,7 @@ bool bake_uses_highres_reference(const MultiresBakeRender &p,const BakeGeometryS
 struct BakeReferenceCache{bool ready=false;bool high=false;void clear(){ready=false;}};
 Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
 std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,bool){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
-Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,const MultiresBakeRender &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
+Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,const MultiresBakeRender &,subdiv::Subdiv *){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
 void BKE_id_free(void*,Mesh *m){++mesh_destroy;delete m;}
 }
 namespace bke::multires_layers {
