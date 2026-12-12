@@ -2280,21 +2280,27 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
  * level. */
 using ScopedBakeSubdiv = std::unique_ptr<subdiv::Subdiv, decltype(&subdiv::free)>;
 
+/* Immutable value-only settings required after the high/low surfaces have
+ * been sampled. No layer descriptors, ID pointers or evaluator ownership. */
+struct BakeGeometrySettings {
+  int level;
+  int top_level;
+  subdiv::Settings subdivision;
+};
+
 static const Mesh *create_highres_mesh(const Mesh &bake_level_mesh,
-                                       const MultiresModifierData &multires_modifier,
+                                       const BakeGeometrySettings &geometry,
                                        ScopedBakeSubdiv &reference_subdiv)
 {
-  const int top_level = multires_modifier.totlvl;
-  const int bake_level = multires_modifier.lvl;
+  const int top_level = geometry.top_level;
+  const int bake_level = geometry.level;
   const int subdivide_level = top_level - bake_level;
   if (subdivide_level == 0) {
     return &bake_level_mesh;
   }
 
-  subdiv::Settings subdiv_settings;
-  BKE_multires_subdiv_settings_init(&subdiv_settings, &multires_modifier);
   reference_subdiv.reset(
-      subdiv::update_from_mesh(nullptr, &subdiv_settings, &bake_level_mesh));
+      subdiv::update_from_mesh(nullptr, &geometry.subdivision, &bake_level_mesh));
   if (!reference_subdiv) {
     return nullptr;
   }
@@ -2309,15 +2315,15 @@ static const Mesh *create_highres_mesh(const Mesh &bake_level_mesh,
 static Array<GridCoord> get_highres_mesh_loop_grid_coords(
     subdiv::Subdiv &base_subdiv,
     subdiv::Subdiv &reference_subdiv,
-    const MultiresModifierData &multires_modifier,
+    const BakeGeometrySettings &geometry,
     const Mesh &base_mesh,
     const Mesh &bake_level_mesh,
     const Mesh &highres_bake_mesh)
 {
-  if (multires_modifier.lvl == 0) {
+  if (geometry.level == 0) {
     /* Simple case: baking from subdivided mesh highres_bake_mesh to the base mesh. */
     return get_subdivided_corner_grid_coords(
-        reference_subdiv, bake_level_mesh, multires_modifier.totlvl - multires_modifier.lvl);
+        reference_subdiv, bake_level_mesh, geometry.top_level - geometry.level);
   }
 
   /* More tricky case:
@@ -2344,8 +2350,8 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
     Array<GridCoord> corner_grid_coords;
   };
 
-  const int top_level = multires_modifier.totlvl;
-  const int bake_level = multires_modifier.lvl;
+  const int top_level = geometry.top_level;
+  const int bake_level = geometry.level;
   const int subdivide_level = top_level - bake_level;
 
   subdiv::ToMeshSettings mesh_settings;
@@ -2354,7 +2360,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   HighresCornerGridCoordData data;
   data.bake_level_faces = bake_level_mesh.faces();
   data.bake_level_corner_grid_coords = get_subdivided_corner_grid_coords(
-      base_subdiv, base_mesh, multires_modifier.lvl);
+      base_subdiv, base_mesh, geometry.level);
   if (data.bake_level_corner_grid_coords.size() != bake_level_mesh.corners_num) {
     return {};
   }
@@ -2489,14 +2495,16 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
 /** \name Image baking entry point
  * \{ */
 
-static bool bake_uses_highres_reference(const MultiresBakeRender &bake)
+static bool bake_uses_highres_reference(const MultiresBakeRender &bake,
+                                        const BakeGeometrySettings &geometry)
 {
   return ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) &&
          !bake.use_low_resolution_mesh &&
-         bake.multires_modifier->lvl != bake.multires_modifier->totlvl;
+         geometry.level != geometry.top_level;
 }
 
 static void bake_single_image(MultiresBakeRender &bake,
+                              const BakeGeometrySettings &geometry,
                               const MeshArrays &mesh_arrays,
                               const SubdivCCG &subdiv_ccg,
                               Span<GridCoord> corner_grid_coords,
@@ -2508,7 +2516,7 @@ static void bake_single_image(MultiresBakeRender &bake,
                               ExtraBuffers &extra_buffers,
                               MultiresBakeResult &result)
 {
-  if (bake_uses_highres_reference(bake))
+  if (bake_uses_highres_reference(bake, geometry))
   {
     bake_single_image_displacement(
         bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
@@ -2516,7 +2524,7 @@ static void bake_single_image(MultiresBakeRender &bake,
     return;
   }
 
-  if (bake.multires_modifier->lvl == 0) {
+  if (geometry.level == 0) {
     bake_single_image_to_base_mesh(
         bake, mesh_arrays, subdiv_ccg, uv_tangents, face_indices,
         image, image_tile, ibuf, extra_buffers, result);
@@ -2569,6 +2577,7 @@ static void clear_bake_tile(ImBuf &ibuf, const eBakeType type)
 }
 
 static bool bake_images(MultiresBakeRender &bake,
+                        const BakeGeometrySettings &geometry,
                         const Mesh &bake_level_mesh,
                         const MeshArrays &mesh_arrays,
                         const SubdivCCG &subdiv_ccg,
@@ -2628,7 +2637,7 @@ static bool bake_images(MultiresBakeRender &bake,
         {
           const int64_t quad_count = result.highres_bake_mesh ?
                                          result.highres_bake_mesh->faces_num :
-                                         (bake.multires_modifier->lvl == 0 ?
+                                         (geometry.level == 0 ?
                                               bake_level_mesh.corners_num :
                                               bake_level_mesh.faces_num);
           const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
@@ -2659,7 +2668,7 @@ static bool bake_images(MultiresBakeRender &bake,
         {
           BakeStageTimer timer("tile_evaluate");
           bake_single_image(
-              bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
+              bake, geometry, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
               face_indices, *image, image_tile, *ibuf, extra_buffers, result);
         }
         if (reuse_owner) {
@@ -2974,16 +2983,17 @@ struct BakeReferenceCache {
  * and sampled CCG arrays, never the displacement evaluator. A later
  * asynchronous handoff may prepare this reference on the owning thread. */
 static bool prepare_bake_reference(const MultiresBakeRender &bake,
+                                   const render::BakeGeometrySettings &geometry,
                                    const SubdivCCG &subdiv_ccg,
                                    const Mesh &source_cage,
                                    const Mesh &bake_level_mesh,
                                    render::BakeReferenceCache &reference)
 {
   using namespace blender::render;
-  if (!subdiv_ccg.subdiv || !bake.multires_modifier) {
+  if (!subdiv_ccg.subdiv) {
     return false;
   }
-  const bool high_reference = bake_uses_highres_reference(bake);
+  const bool high_reference = bake_uses_highres_reference(bake, geometry);
   if (reference.ready && reference.high_reference != high_reference) {
     reference.clear();
   }
@@ -2992,7 +3002,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     if (high_reference) {
       BakeStageTimer timer("highres_reference");
       const Mesh *mesh = create_highres_mesh(
-          bake_level_mesh, *bake.multires_modifier, reference_subdiv);
+          bake_level_mesh, geometry, reference_subdiv);
       /* The high-reference route must own a distinct mesh. */
       if (!mesh || mesh == &bake_level_mesh) {
         return false;
@@ -3005,18 +3015,18 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
 
     const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
                                                               bake_level_mesh;
-    const bool needs_grid_coords = high_reference || bake.multires_modifier->lvl != 0;
+    const bool needs_grid_coords = high_reference || geometry.level != 0;
     Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
     if (needs_grid_coords) {
       BakeStageTimer timer("grid_coordinates");
       if (high_reference) {
         corner_grid_coords = get_highres_mesh_loop_grid_coords(
-            *subdiv_ccg.subdiv, *reference_subdiv, *bake.multires_modifier,
+            *subdiv_ccg.subdiv, *reference_subdiv, geometry,
             source_cage, bake_level_mesh, raster_mesh);
       }
       else {
         corner_grid_coords = get_subdivided_corner_grid_coords(
-            *subdiv_ccg.subdiv, source_cage, bake.multires_modifier->lvl);
+            *subdiv_ccg.subdiv, source_cage, geometry.level);
       }
       if (corner_grid_coords.size() != raster_mesh.corners_num ||
           !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
@@ -3036,6 +3046,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
 }
 
 static bool bake_prepared_pass(MultiresBakeRender &bake,
+                               const render::BakeGeometrySettings &geometry,
                                std::unique_ptr<SubdivCCG> &subdiv_ccg,
                                const Mesh &source_cage,
                                Mesh *bake_level_mesh,
@@ -3057,7 +3068,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
 
   MultiresBakeResult result;
-  if (!prepare_bake_reference(bake, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
+  if (!prepare_bake_reference(bake, geometry, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
     return false;
   }
   result.highres_bake_mesh = reference.highres_bake_mesh;
@@ -3100,7 +3111,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
     }
     {
       BakeStageTimer timer("image_evaluate");
-      raster_ok = bake_images(bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
+      raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
                               corner_grid_coords.as_span(), uv_tangents, result);
     }
   }
@@ -3205,6 +3216,8 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     }
   }
 
+  BakeGeometrySettings geometry{first.multires_modifier->lvl, first.multires_modifier->totlvl, {}};
+  BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier);
   BakeStageTimer total_timer("multires_total");
   /* Match the modifier's L0 composition, but never write into the original
    * cage or merge a visible layer into native MDisps. Both CCG and the
@@ -3312,8 +3325,9 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   for (const int64_t i : passes.index_range()) {
     const bool last_pass = i + 1 == passes.size();
     const bool keep_reference = reuse_reference && !last_pass &&
-        bake_uses_highres_reference(passes[i]) == bake_uses_highres_reference(passes[i + 1]);
-    if (!bake_prepared_pass(passes[i], subdiv_ccg, *source_cage, bake_level_mesh, reference,
+        bake_uses_highres_reference(passes[i], geometry) ==
+        bake_uses_highres_reference(passes[i + 1], geometry);
+    if (!bake_prepared_pass(passes[i], geometry, subdiv_ccg, *source_cage, bake_level_mesh, reference,
                             keep_reference, last_pass)) {
       return false;
     }

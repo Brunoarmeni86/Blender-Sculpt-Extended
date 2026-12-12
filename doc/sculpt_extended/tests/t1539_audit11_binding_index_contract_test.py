@@ -997,7 +997,7 @@ class Contract(unittest.TestCase):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         high=src.split("static Array<GridCoord> get_highres_mesh_loop_grid_coords(",1)[1].split(
             "static void bake_single_image_displacement(",1)[0]
-        self.assertIn("base_subdiv, base_mesh, multires_modifier.lvl",high)
+        self.assertIn("base_subdiv, base_mesh, geometry.level",high)
         self.assertIn("&reference_subdiv, &foreach_context, &mesh_settings, &bake_level_mesh",high)
         self.assertNotIn("&base_subdiv, &foreach_context, &mesh_settings, &bake_level_mesh",high)
         self.assertLess(high.index("data.bake_level_corner_grid_coords.size() != bake_level_mesh.corners_num"),
@@ -1055,7 +1055,7 @@ class Contract(unittest.TestCase):
                         entry.index("bake_images(bake,"))
         self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.clear_arrays();"))
         self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
-        self.assertIn("bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
+        self.assertIn("bake, geometry, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
 
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
@@ -1089,7 +1089,7 @@ class Contract(unittest.TestCase):
         self.assertIn("i + 1 == passes.size()",batch)
         self.assertIn("BakeReferenceCache reference;",batch)
         self.assertIn("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01",batch)
-        self.assertIn("bake_uses_highres_reference(passes[i]) == bake_uses_highres_reference(passes[i + 1])",batch)
+        self.assertIn("bake_uses_highres_reference(passes[i], geometry) ==",batch)
         per_pass=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
         self.assertIn("MultiresBakeResult result;",per_pass)
         self.assertIn("if (last_pass && early_release)",per_pass)
@@ -1123,7 +1123,7 @@ class Contract(unittest.TestCase):
         self.assertIn("create_bake_level_mesh(*source_cage,",batch)
         self.assertIn("bake_level_mesh == source_cage ? nullptr : bake_level_mesh",batch)
         self.assertLess(batch.index("owned_cage(nullptr, free_mesh)"),batch.index("std::unique_ptr<SubdivCCG> subdiv_ccg"))
-        self.assertIn("bake_prepared_pass(passes[i], subdiv_ccg, *source_cage",batch)
+        self.assertIn("bake_prepared_pass(passes[i], geometry, subdiv_ccg, *source_cage",batch)
 
     def test_bake_frame_and_mapping_admission(self):
         editor=Path("source/blender/editors/object/object_bake.cc").read_text()
@@ -1197,7 +1197,7 @@ class Contract(unittest.TestCase):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
         raster=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
-        self.assertIn("if (!subdiv_ccg.subdiv || !bake.multires_modifier)",prepare)
+        self.assertIn("if (!subdiv_ccg.subdiv)",prepare)
         self.assertNotIn("bake_images(",prepare)
         self.assertNotIn("get_highres_mesh_loop_grid_coords(",raster)
         self.assertLess(raster.index("prepare_bake_reference("),raster.index("bake_images("))
@@ -1205,5 +1205,22 @@ class Contract(unittest.TestCase):
         self.assertLess(batch.index("create_bake_level_mesh("),batch.index("subdiv::displacement_detach("))
         self.assertLess(batch.index("subdiv::displacement_detach("),batch.index("bake_prepared_pass("))
         self.assertIn("BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01",batch)
+
+    def test_bake_reference_and_raster_use_value_only_settings(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        settings=src.split("struct BakeGeometrySettings {",1)[1].split("};",1)[0]
+        self.assertIn("int level;",settings)
+        self.assertIn("int top_level;",settings)
+        self.assertIn("subdiv::Settings subdivision;",settings)
+        self.assertNotIn("*",settings)
+        self.assertNotIn("bake.multires_modifier->",src)
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        raster=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertNotIn("bake.multires_modifier",prepare)
+        self.assertNotIn("bake.multires_modifier",raster)
+        self.assertIn("geometry.subdivision",src)
+        batch=src.split("bool RE_multires_bake_passes(",1)[1]
+        self.assertLess(batch.index("BakeGeometrySettings geometry"),batch.index("create_subdiv_ccg("))
+        self.assertIn("BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier)",batch)
 
 if __name__ == "__main__": unittest.main()

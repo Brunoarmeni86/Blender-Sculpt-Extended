@@ -77,7 +77,7 @@ bool detach_enabled=false;
 float ccg_source_position=0,level_source_position=0;
 int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
-namespace subdiv {struct Subdiv {};void displacement_detach(Subdiv *s){assert(s);++detach_calls;}}
+namespace subdiv {struct Settings {};struct Subdiv {};void displacement_detach(Subdiv *s){assert(s);++detach_calls;}}
 struct SubdivCCG{
   subdiv::Subdiv descriptor;
   subdiv::Subdiv *subdiv=&descriptor;
@@ -91,7 +91,9 @@ bool bake_vse_flag(const char *n){
          (std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals)||
          (std::string(n)=="BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"&&reuse_reference);
 }
-bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
+struct BakeGeometrySettings {int level;int top_level;subdiv::Settings subdivision;};
+void BKE_multires_subdiv_settings_init(subdiv::Settings*,const MultiresModifierData*){}
+bool bake_uses_highres_reference(const MultiresBakeRender &p,const BakeGeometrySettings &){return p.high_reference;}
 struct BakeReferenceCache{bool ready=false;bool high=false;};
 Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
 std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,bool){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
@@ -105,9 +107,10 @@ bool shrinkwrap_mesh(Depsgraph*,Object&,const MultiresModifierData&,Mesh&){retur
 using namespace render;
 void BKE_subdiv_ccg_average_grids(SubdivCCG&,bool){}
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG&,bool){}
-bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,const Mesh &source,Mesh *mesh,
+bool bake_prepared_pass(MultiresBakeRender &p,const BakeGeometrySettings &geometry,std::unique_ptr<SubdivCCG>& ccg,const Mesh &source,Mesh *mesh,
                         BakeReferenceCache &reference,bool keep,bool last){
   assert(ccg&&mesh&&source.position==ccg_source_position);
+  assert(geometry.level==p.multires_modifier->lvl&&geometry.top_level==p.multires_modifier->totlvl);
   if(reference.ready)assert(reference.high==p.high_reference);
   else {++reference_builds;reference.ready=true;reference.high=p.high_reference;}
   if(!keep)reference.ready=false;
