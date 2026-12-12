@@ -1085,20 +1085,31 @@ void GeometryManager::device_update(Device *device,
       }
     });
 
-    size_t i = 0;
+    /* Count before submitting any work. The previous worker captured a
+     * reference to num_bvh while the submitting thread incremented it.
+     * TaskPool::push may execute immediately, so that was a data race. */
     size_t num_bvh = 0;
+    for (Geometry *geom : scene->geometry) {
+      if ((geom->is_modified() || geom->need_update_bvh_for_offset) &&
+          geom->need_build_bvh(bvh_layout))
+      {
+        num_bvh++;
+      }
+    }
+
+    size_t i = 0;
     for (Geometry *geom : scene->geometry) {
       if (geom->is_modified() || geom->need_update_bvh_for_offset) {
         need_update_scene_bvh = true;
-
+        const size_t index = i;
         if (geom->need_build_bvh(bvh_layout)) {
           i++;
-          num_bvh++;
         }
 
-        /* Note the use of #bvh_task_pool_, see its definition for details. */
-        bvh_task_pool_.push([geom, device, dscene, scene, &progress, i, &num_bvh] {
-          geom->compute_bvh(device, dscene, &scene->params, &progress, i, num_bvh);
+        /* compute_bvh expects a zero-based index. Both progress values
+         * are immutable copies; bounds-only work still runs as before. */
+        bvh_task_pool_.push([geom, device, dscene, scene, &progress, index, num_bvh] {
+          geom->compute_bvh(device, dscene, &scene->params, &progress, index, num_bvh);
         });
       }
     }
