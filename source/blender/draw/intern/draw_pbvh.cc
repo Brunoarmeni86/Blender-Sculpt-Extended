@@ -2727,12 +2727,12 @@ BLI_NOINLINE static void flush_vbo_data(const Span<gpu::VertBufPtr> vbos,
   node_mask.foreach_index([&](const int i) { GPU_vertbuf_use(vbos[i].get()); });
 }
 
-/* Sculpt Mesh V3 Deep Probe: diagnostics only, enabled unless explicitly set to 0. */
+/* Sculpt Mesh V3 Deep Probe: opt-in diagnostics, never required for local updates. */
 static bool sculpt_mesh_v3deep_enabled()
 {
   static const bool enabled = []() {
     const char *value = std::getenv("BLENDER_SCULPT_V3_DEEP_PROBE");
-    return !value || value[0] != '0';
+    return value && value[0] == '1' && value[1] == '\0';
   }();
   return enabled;
 }

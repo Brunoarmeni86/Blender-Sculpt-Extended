@@ -1450,12 +1450,12 @@ static void calc_node_vert_normals(const GroupedSpan<int> vert_to_face_map,
       exec_mode::grain_size(1));
 }
 
-/* Sculpt Mesh V3 Deep Probe: diagnostics only, enabled unless explicitly set to 0. */
+/* Sculpt Mesh V3 Deep Probe: opt-in diagnostics, never required for local updates. */
 static bool sculpt_mesh_v3deep_enabled()
 {
   static const bool enabled = []() {
     const char *value = std::getenv("BLENDER_SCULPT_V3_DEEP_PROBE");
-    return !value || value[0] != '0';
+    return value && value[0] == '1' && value[1] == '\0';
   }();
   return enabled;
 }
