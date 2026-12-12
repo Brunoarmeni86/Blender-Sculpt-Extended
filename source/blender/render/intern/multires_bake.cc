@@ -2511,7 +2511,7 @@ static void bake_images(MultiresBakeRender &bake,
    * For a single image the extra partition has little value. */
   const bool indexed = bake_vse_flag("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01") &&
                        bake.images.size() > 1 &&
-                       int64_t(mesh_arrays.faces.size()) <= (int64_t(32) * 1024 * 1024) / sizeof(int);
+                       int64_t(mesh_arrays.faces.size()) <= (int64_t(32) * 1024 * 1024) / int64_t(sizeof(int));
   BakeImageFaces image_faces;
   if (indexed) {
     BakeStageTimer timer("image_face_index");
