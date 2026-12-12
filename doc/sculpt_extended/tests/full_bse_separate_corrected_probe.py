@@ -6,7 +6,11 @@ Run with BLENDER_MULTIRES_SEPARATE_PREPARE_V01=1 set before launching Blender:
 Input must be a saved, bounded corrected HR fixture with canonical vertex IDs,
 one internal single-user Multires modifier, no base deltas/shape keys.
 A successful probe MUST refuse before publishing topology. No file save.
-This checks native partition activation and refusal, not numeric rebase.
+Default checks partition only. With --numeric and the additional environment
+flag BLENDER_MULTIRES_SEPARATE_LOW_SOLVE_V01=1, require both children to
+pass the native Low-only raw and stitched oracle before refusal. Use a single
+effective Low-only layer with interior records, preferably disconnected islands.
+A numerical refusal is not PASS.
 """
 import argparse
 import json
@@ -45,6 +49,7 @@ def main():
     parser.add_argument("--object", required=True)
     parser.add_argument("--faces", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--numeric", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
             and not args.output.exists(), "saved input and new receipt path required")
@@ -70,7 +75,9 @@ def main():
     bm.select_flush_mode()
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = "Separate corrected partition validated; numeric rebase is not yet available"
+    expected = ("Separate Low solve probe validated both children; publication is not yet available"
+                if args.numeric else
+                "Separate corrected partition validated; numeric rebase is not yet available")
     try:
         bpy.ops.mesh.separate(type="SELECTED")
     except RuntimeError as error:
@@ -78,7 +85,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    args.output.write_text(json.dumps(dict(result="partition validated, publication refused",
+    args.output.write_text(json.dumps(dict(result="both native Low candidates validated, publication refused" if args.numeric
+                                          else "partition validated, publication refused",
                                           object=obj.name, faces=sorted(selected),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
