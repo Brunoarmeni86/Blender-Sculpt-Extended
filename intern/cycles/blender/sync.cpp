@@ -100,7 +100,15 @@ void BlenderSync::tag_update()
 
 void BlenderSync::set_bake_target(blender::Object &b_object)
 {
+  if (b_bake_target == &b_object) {
+    return;
+  }
   b_bake_target = &b_object;
+  /* A target change is a sync dependency even if the frame and evaluated
+   * scene are otherwise unchanged. Object sync publishes is_bake_target;
+   * the bake manager then consumes the final object and primitive offsets. */
+  tag_update();
+  scene->bake_manager->tag_update();
 }
 
 /* Sync */
