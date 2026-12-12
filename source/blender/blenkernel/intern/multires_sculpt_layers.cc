@@ -4186,9 +4186,15 @@ bool bind_initialized_corner_grids(MultiresModifierData &mmd, const Mesh &mesh)
 bool remap_after_topology_edit(MultiresModifierData &mmd,
                               Mesh &mesh,
                               BitVector<> *r_reset_corners,
-                              const Span<int> old_corner_ids)
+                              const Span<int> old_corner_ids,
+                              const bool exact_detached_subset)
 {
   if (correction_stage_present(mmd)) return false;
+  if (exact_detached_subset && (mmd.totlvl <= 0 || !mmd.sculpt_corner_ids ||
+                                !has_persistent_companions(mmd) || mesh.corners_num <= 0 ||
+                                mesh.corners_num >= mmd.sculpt_corner_ids_num)) {
+    return false;
+  }
   /* CORNER_STORAGE_REMAP_B10_V02: validate the stored order before any L0,
    * identity, payload or output-bitset writes. Explicit captured old IDs must
    * agree with a binding that already exists; never overwrite stale evidence. */
@@ -4382,6 +4388,42 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
         new_to_old[corner] = -1;
       }
       identity &= new_to_old[corner] == corner;
+    }
+  }
+  if (exact_detached_subset) {
+    /* The routed clone must not lose any materialized companion page or
+     * manufacture an identity during its private remap. This is a stricter
+     * admission rule than ordinary topology edits. */
+    if (!remap_surviving_corners_preflight(mmd, old_corners_num, new_to_old)) {
+      return false;
+    }
+    for (const int corner : new_to_old.index_range()) {
+      const int old = new_to_old[corner];
+      if (old < 0 || storage_ids[old] != ids[corner]) {
+        return false;
+      }
+    }
+    for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+      if (layer.base_deltas || layer.base_verts_num) return false;
+      for (int old = 0; old < old_corners_num; old++) {
+        if (!counts[old] && (layer.disps[old].disps || layer.disps[old].hidden)) return false;
+      }
+    }
+    const auto discarded_color_empty = [&](const MultiresColorGrid *grids) {
+      if (!grids) return true;
+      for (int old = 0; old < old_corners_num; old++) {
+        if (!counts[old] && grids[old].colors) return false;
+      }
+      return true;
+    };
+    if (!discarded_color_empty(mmd.sculpt_color_grids)) return false;
+    for (const MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+      if (!discarded_color_empty(attribute.grids)) return false;
+    }
+    if (mmd.sculpt_face_set_grids) {
+      for (int old = 0; old < old_corners_num; old++) {
+        if (!counts[old] && mmd.sculpt_face_set_grids[old].ids) return false;
+      }
     }
   }
   /* Without a persisted binding or explicit old order, canonical numbering
