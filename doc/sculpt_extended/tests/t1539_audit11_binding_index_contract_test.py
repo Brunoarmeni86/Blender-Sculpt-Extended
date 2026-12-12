@@ -1345,8 +1345,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(probe.count("MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;"),2)
         self.assertEqual(probe.count("copy_separate_private_subset(candidate, *mmd,"),2)
         self.assertNotIn("copy(candidate, *mmd);",probe)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",probe)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, false)",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, false, live_pages)",probe)
         self.assertLess(probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"),probe.index("BM_mesh_copy(&live_bm)"))
         self.assertLess(probe.index("live_pages.add(live_grid->disps)"),probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"))
         self.assertLess(probe.index("live_pages.add(live_mask->data)"),probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"))
@@ -1411,6 +1411,28 @@ class Contract(unittest.TestCase):
         self.assertIn("!protected_pages.contains(address)",header)
         self.assertIn("entries_.erase(found);",header)
 
+    def test_separate_copy_journal_partial_construction(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        journal=src.split("struct SeparateCopyJournal {",1)[1].split("static void copy_layer(",1)[0]
+        self.assertIn("protected_pages.contains(address) || ledger.contains(address)",journal)
+        self.assertIn("ledger.track_fresh(address, release, protected_pages)",journal)
+        self.assertIn("return record_copy_allocation(MEM_dupalloc(source), journal);",journal)
+        layer=src.split("static void copy_layer(",1)[1].split("MultiresSculptLayer *clone_detached(",1)[0]
+        clone=src.split("static void copy_impl(",1)[1].split("void copy(MultiresModifierData",1)[0]
+        self.assertEqual(layer.count("record_copy_allocation(MEM_new"),1)
+        self.assertEqual(clone.count("record_copy_allocation(MEM_new"),5)
+        for text in (layer, clone):
+            for line in text.splitlines():
+                if "copy_measured_payload(" in line:
+                    self.assertIn(", journal)",line)
+                if "MEM_new" in line:
+                    self.assertIn("record_copy_allocation(",line)
+        subset=src.split("bool copy_separate_private_subset(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
+        self.assertLess(subset.index("SeparateCopyJournal journal"),subset.index("copy_impl(dst,"))
+        self.assertLess(subset.index("catch (...)"),subset.index("forget_borrowed_separate_companions(dst)"))
+        self.assertLess(subset.index("forget_borrowed_separate_companions(dst)"),subset.index("journal.ledger.release_all_to_owner()"))
+        self.assertNotIn("clear(dst)",subset)
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
@@ -1457,14 +1479,14 @@ class Contract(unittest.TestCase):
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
         self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",corrected)
         self.assertNotIn("MEM_SAFE_DELETE(layer.residual_stage);",corrected)
         kernel=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         layer_copy=kernel.split("static void copy_layer(",1)[1].split("MultiresSculptLayer *clone_detached(",1)[0]
         self.assertIn("const bool omit_corrections = false",layer_copy)
         self.assertLess(layer_copy.index("dst.residual_stage_num = 0;"),layer_copy.index("if (!omit_corrections)"))
         self.assertLess(layer_copy.index("dst.axis_stage_num = 0;"),layer_copy.index("if (!omit_corrections)"))
-        self.assertIn("copy_impl(dst, src, false, false, omit_corrections, retained.as_span());",kernel)
+        self.assertIn("copy_impl(dst, src, false, false, omit_corrections, retained.as_span(), &journal);",kernel)
         self.assertIn("retained && !omit_high && src.disps[i].disps",layer_copy)
         self.assertIn("retained && src.disps[i].hidden",layer_copy)
         subset=kernel.split("bool copy_separate_private_subset(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
@@ -1493,7 +1515,7 @@ class Contract(unittest.TestCase):
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
         self.assertNotIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
         self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",corrected)
         self.assertIn("separate_corrected_carry_probe(",corrected)
         self.assertIn('return "Separate carry probe validated both children; publication is not yet available";',corrected)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
