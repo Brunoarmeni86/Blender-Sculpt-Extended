@@ -252,6 +252,7 @@ jobs:
           python tests/python/sculpt_extended_multires_bake_raster_guard_test.py
           python doc/sculpt_extended/tests/full_bse_bake_owner_test.py
           python doc/sculpt_extended/tests/full_bse_bake_stage_budget_test.py
+          python doc/sculpt_extended/tests/full_bse_bake_normalize_test.py
           python doc/sculpt_extended/tests/full_bse_bake_face_partition_test.py
           python doc/sculpt_extended/tests/full_bse_bake_multipass_test.py
           python doc/sculpt_extended/tests/full_bse_bake_ui_contract_test.py

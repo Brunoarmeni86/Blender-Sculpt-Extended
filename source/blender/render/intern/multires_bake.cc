@@ -2930,48 +2930,64 @@ static bool bake_images(MultiresBakeRender &bake,
 /** \name Image postprocessing
  * \{ */
 
+/* Independent pixel ranges; no reduction, no change to the original
+ * normalization expression or to untouched pixels. */
+static void normalize_displacement_range(const IndexRange range,
+                                         const float *displacement,
+                                         const char *mask,
+                                         const float max_distance,
+                                         uchar *byte_data,
+                                         float *float_data)
+{
+  for (const int64_t i : range) {
+    if (mask[i] != FILTER_MASK_USED) {
+      continue;
+    }
+    const float normalized_displacement = (displacement[i] + max_distance) /
+                                          (max_distance * 2);
+    if (float_data) {
+      float *fp = float_data + i * 4;
+      fp[0] = fp[1] = fp[2] = normalized_displacement;
+      fp[3] = 1.0f;
+    }
+    if (byte_data) {
+      uchar *cp = byte_data + i * 4;
+      cp[0] = cp[1] = cp[2] = unit_float_to_uchar_clamp(normalized_displacement);
+      cp[3] = 255;
+    }
+  }
+}
+
 static void bake_ibuf_normalize_displacement(ImBuf &ibuf,
                                              const MutableSpan<float> displacement,
                                              const Span<char> mask,
                                              const float displacement_min,
                                              const float displacement_max)
 {
-  const float *current_displacement = displacement.data();
-  const char *current_mask = mask.data();
   const float max_distance = math::max(math::abs(displacement_min), math::abs(displacement_max));
-
   if (max_distance <= 1e-5f) {
     const float col[4] = {0.5f, 0.5f, 0.5f, 1.0f};
     IMB_rectfill(&ibuf, col);
     return;
   }
 
-  /* TODO(sergey): Look into multi-threading this loop. */
-  const size_t ibuf_pixel_count = IMB_get_pixel_count(&ibuf);
+  const int64_t pixel_count = int64_t(ibuf.x) * ibuf.y;
+  BLI_assert(displacement.size() == pixel_count && mask.size() == pixel_count);
+  /* Detach shared storage exactly once, before launching any workers. */
   uchar *byte_data = ibuf.byte_data_for_write();
   float *float_data = ibuf.float_data_for_write();
-  for (size_t i = 0; i < ibuf_pixel_count; i++) {
-    if (*current_mask == FILTER_MASK_USED) {
-      const float normalized_displacement = (*current_displacement + max_distance) /
-                                            (max_distance * 2);
-
-      if (float_data) {
-        /* TODO(sergey): Properly tackle ibuf.channels. */
-        BLI_assert(ibuf.channels == 4);
-        float *fp = float_data + int64_t(i) * 4;
-        fp[0] = fp[1] = fp[2] = normalized_displacement;
-        fp[3] = 1.0f;
-      }
-
-      if (byte_data) {
-        uchar *cp = byte_data + int64_t(i) * 4;
-        cp[0] = cp[1] = cp[2] = unit_float_to_uchar_clamp(normalized_displacement);
-        cp[3] = 255;
-      }
-    }
-
-    current_displacement++;
-    current_mask++;
+  BLI_assert(!float_data || ibuf.channels == 4);
+  const auto normalize = [&](const IndexRange range) {
+    normalize_displacement_range(range, displacement.data(), mask.data(),
+                                 max_distance, byte_data, float_data);
+  };
+  if (pixel_count >= 262144 &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_NORMALIZE_V01"))
+  {
+    threading::parallel_for(IndexRange(pixel_count), 32768, normalize);
+  }
+  else {
+    normalize(IndexRange(pixel_count));
   }
 }
 
