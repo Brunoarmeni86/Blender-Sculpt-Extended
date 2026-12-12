@@ -9,7 +9,10 @@ A successful probe MUST refuse before publishing topology. No file save.
 Default checks partition only. With --numeric and the additional environment
 flag BLENDER_MULTIRES_SEPARATE_LOW_SOLVE_V01=1, require both children to
 pass the native Low-only raw and stitched oracle before refusal. Use a single
-effective Low-only layer with interior records, preferably disconnected islands.
+effective Low-only layer with records on quad faces. Exercise interior and
+same-face boundary readers separately; connected cuts may legitimately refuse
+when exact stitched parity cannot be reached. HR companion payload and
+independent page checks are required in numeric mode.
 A numerical refusal is not PASS.
 """
 import argparse
