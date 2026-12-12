@@ -254,6 +254,7 @@ jobs:
           python doc/sculpt_extended/tests/full_bse_bake_face_partition_test.py
           python doc/sculpt_extended/tests/full_bse_bake_multipass_test.py
           python doc/sculpt_extended/tests/full_bse_bake_ui_contract_test.py
+          python -m py_compile doc/sculpt_extended/tests/full_bse_bake_single_ab.py
           python tests/python/sculpt_extended_multires_bake_coverage_test.py
           python -m py_compile tests/python/sculpt_extended_multires_bake_native_coverage.py tests/python/sculpt_extended_multires_bake_native_normal_tbn.py tests/python/sculpt_extended_multires_bake_native_vector_frame.py doc/sculpt_extended/tests/full_bse_animation_native.py doc/sculpt_extended/tests/eb01_parse_profile.py
       - name: Python comparators and validation
