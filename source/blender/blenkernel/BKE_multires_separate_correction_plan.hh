@@ -105,6 +105,34 @@ struct SeparateLayerPlan {
   SeparateCorrectionPlan split;
 };
 
+/* Explicit finite set of native carry witnesses. Keep layer ordering and
+ * the real current state, then test all muted, each omitted, isolated
+ * positive/negative strengths. Repeat with correction lanes removed.
+ * This is not a proof over all possible animation curves. */
+struct SeparateCarryWitness {
+  int isolated = -1;
+  int omitted = -1;
+  float strength = 0.0f;
+  bool plain = false;
+};
+
+inline bool separate_carry_witnesses(int layers, std::vector<SeparateCarryWitness> &out)
+{
+  if (layers < 1 || layers > 4) return false;
+  std::vector<SeparateCarryWitness> candidate;
+  for (bool plain : {false, true}) {
+    candidate.push_back({-1, -1, 0.0f, plain});
+    candidate.push_back({-1, layers, 0.0f, plain});
+    for (int k = 0; k < layers; k++) {
+      candidate.push_back({-1, k, 0.0f, plain});
+      candidate.push_back({k, -1, 1.0f, plain});
+      candidate.push_back({k, -1, -1.0f, plain});
+    }
+  }
+  out.swap(candidate);
+  return true;
+}
+
 }  // namespace blender::bke::multires_layer_residual
 
 namespace blender {
