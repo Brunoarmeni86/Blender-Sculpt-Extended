@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BKE_multires_layer_residual_stable01.hh"
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -121,7 +122,61 @@ class SeparateOwnedPages {
     }
   }
 
+  bool contains(const void *address) const { return addresses_.find(address) != addresses_.end(); }
   size_t size() const { return addresses_.size(); }
+};
+
+/* Provenance journal for DETACHED raw allocations. Record only at a proven
+ * allocation site, never infer ownership from a descriptor walk. Deleters
+ * must release exactly the recorded allocation, not traverse child pointers.
+ * Pointer aliases in candidate descriptors do not grant ownership. The caller
+ * must disarm descriptors before ledger cleanup and retire/transfer entries
+ * at every remap, replacement and ownership handoff. Not yet a native adapter. */
+class SeparateAllocationLedger {
+ public:
+  using Release = void (*)(void *) noexcept;
+
+ private:
+  std::unordered_map<void *, Release> entries_;
+
+ public:
+  SeparateAllocationLedger() = default;
+  SeparateAllocationLedger(const SeparateAllocationLedger &) = delete;
+  SeparateAllocationLedger &operator=(const SeparateAllocationLedger &) = delete;
+  ~SeparateAllocationLedger() noexcept { dispose_all(); }
+
+  bool track_fresh(void *address, Release release, const SeparateOwnedPages &protected_pages) noexcept
+  {
+    try {
+      return address && release && !protected_pages.contains(address) &&
+             entries_.emplace(address, release).second;
+    }
+    catch (...) {
+      return false; /* Caller retains its allocation guard on refusal. */
+    }
+  }
+
+  /* Transfer ownership away without freeing. Unknown addresses never free. */
+  bool transfer(void *address) noexcept { return entries_.erase(address) == 1; }
+
+  bool dispose(void *address) noexcept
+  {
+    const auto found = entries_.find(address);
+    if (found == entries_.end()) return false;
+    const Release release = found->second;
+    entries_.erase(found);
+    release(address);
+    return true;
+  }
+
+  void dispose_all() noexcept
+  {
+    while (!entries_.empty()) {
+      dispose(entries_.begin()->first);
+    }
+  }
+
+  size_t size() const noexcept { return entries_.size(); }
 };
 
 /* Allocation-free, reversible exchange of exactly the DNA companion owner
