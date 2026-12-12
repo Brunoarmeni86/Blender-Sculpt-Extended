@@ -1179,7 +1179,14 @@ class Contract(unittest.TestCase):
         self.assertIn("!in_edit_mode && bke::multires_layers::has_persistent_companions",remaining)
         self.assertLess(remaining.index("bke::multires_layers::compatible("),remaining.index("multiresModifier_rebaseAfterSeparate("))
         self.assertLess(remaining.index("multiresModifier_rebaseAfterSeparate("),remaining.index("std::copy_n(base[corner].disps[sample], 3, grid->disps[sample])"))
-        self.assertIn("grid->totdisp == base[corner].totdisp",remaining)
+        self.assertIn("grid->totdisp == base_before[corner].totdisp",remaining)
+        self.assertLess(remaining.index("if (!writeback_valid ||"),remaining.index("multiresModifier_rebaseAfterSeparate("))
+        self.assertIn("std::find(live_grids.begin(), live_grids.end(), nullptr)",remaining)
+        self.assertIn("MEM_allocN_len(grid->disps)",remaining)
+        snapshot=src.split("static Mesh *mesh_separate_snapshot_source(",1)[1].split("static void mesh_separate_rebase_remaining(",1)[0]
+        self.assertLess(snapshot.index("has_persistent_companions("),snapshot.index("BKE_mesh_copy_for_eval("))
+        remap=src.split("static void mesh_separate_remap_multires(",1)[1].split("static Mesh *mesh_separate_snapshot_source(",1)[0]
+        self.assertLess(remap.index("!bke::multires_layers::has_persistent_companions("),remap.index("multiresModifier_rebaseAfterSeparate("))
         self.assertEqual(src.count("mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before, bm_old);"),2)
         loose=src.split("static bool mesh_separate_loose(",1)[1].split("static bool mesh_separate_correction_preflight(",1)[0]
         self.assertLess(loose.index("clear_object_data = false;"),loose.index("ED_mesh_geometry_clear("))
@@ -1238,6 +1245,29 @@ class Contract(unittest.TestCase):
         self.assertIn("out.swap(candidate);",bridge)
         self.assertNotIn("free_layer(",bridge)
         self.assertNotIn("remap_after_topology_edit(",bridge)
+
+    def test_separate_native_api_and_strict_extent_audit(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
+        for marker in ("MEM_allocN_len(grid.hidden) < bytes",
+                       "MEM_allocN_len(layer.base_deltas)",
+                       "MEM_allocN_len(grid.colors) < sites * sizeof(float[4])",
+                       "MEM_allocN_len(grid.ids) < sites * sizeof(int)",
+                       "!axis_stage_valid(layer) || !residual_stage_valid(layer)"):
+            self.assertIn(marker,inv)
+        self.assertIn("(sites+7)/8, true",inv) # Logical bitmap accounting.
+        channels=src.split("bool separate_channel_subset_matches(",1)[1].split("bool separate_correction_storage_plan(",1)[0]
+        self.assertIn("static_cast<const MultiresSculptLayer *>(source.sculpt_layers.first)",channels)
+        self.assertIn("static_cast<const MultiresSculptLayer *>(child.sculpt_layers.first)",channels)
+        self.assertIn("static_cast<const MultiresColorAttribute *>(source.sculpt_color_attributes.first)",channels)
+        self.assertIn("static_cast<const MultiresColorAttribute *>(child.sculpt_color_attributes.first)",channels)
+        reshape=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
+        low=reshape.split("bool bke::multires_layers::separate_corrected_low_probe(",1)[1].split("const char *multiresModifier_conform_layers(",1)[0]
+        self.assertIn("static_cast<const MultiresSculptLayer *>(source.sculpt_layers.first)",low)
+        self.assertIn("static_cast<MultiresSculptLayer *>(child.sculpt_layers.first)",low)
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=editor.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertLess(probe.index("std::memcmp(stored.data, live_mask->data, mask_bytes)"),probe.index("BM_mesh_copy(&live_bm)"))
 
     def test_separate_native_low_response_probe(self):
         src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
