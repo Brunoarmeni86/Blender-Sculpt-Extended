@@ -266,7 +266,17 @@ bool symmetry_correction_preflight(const Object &object,
   const auto finite = [](const float3 &v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
   };
-  if (object.data != &mesh.id || mesh.key || mesh.id.lib || object.id.lib ||
+  bool modifier_member=false;
+  int multires_count=0;
+  for (const ModifierData &md:object.modifiers) {
+    if (md.type!=eModifierType_Multires) continue;
+    ++multires_count;
+    modifier_member |= reinterpret_cast<const MultiresModifierData *>(&md)==&mmd;
+  }
+  if (!BLI_thread_is_main() || !modifier_member || multires_count!=1 ||
+      DEG_is_evaluated_id(&object.id) || DEG_is_evaluated_id(&mesh.id) ||
+      object.data != &mesh.id || mesh.key || mesh.id.lib || object.id.lib ||
+      mesh.id.override_library || object.id.override_library ||
       mesh.id.us > 1 || mmd.totlvl < 1 || mmd.totlvl > 13 ||
       mmd.sculpt_layers.count() > 16 || mesh.corners_num <= 0 ||
       !finite(origin) || !finite(normal) ||
@@ -499,7 +509,8 @@ bool symmetry_correction_preflight(const Object &object,
                                  int replacement_count=-1,
                                  MDisps *high_directory=nullptr,
                                  MultiresLayerAxisStage *axis_replacement=nullptr,
-                                 int axis_count=-1) {
+                                 int axis_count=-1,
+                                 Array<float3> *whole=nullptr) {
           MultiresModifierData shadow=dna::shallow_copy(mmd);
           Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
           int index=0, matched=0;
@@ -572,6 +583,19 @@ bool symmetry_correction_preflight(const Object &object,
               if (std::memcmp(&rebuilt[a],&item.final[a],sizeof(float))!=0) return false;
             }
             result.push_back(item);
+          }
+          if (whole) {
+            /* The bounded full oracle uses the same native CCG construction
+             * as STABLE01 references. Keep the shadow alive until CCG
+             * destruction; only position values leave this scope. */
+            if (int64_t(mesh.corners_num)*area>131072) return false;
+            const SubdivToCCGSettings ccg_settings{2*side-1,true,false};
+            auto full=BKE_subdiv_to_ccg(*lane.release(),ccg_settings,mesh,nullptr,false);
+            if (!full || full->level!=mmd.totlvl || full->grid_size!=side ||
+                full->grid_area!=area || full->grids_num!=mesh.corners_num ||
+                full->positions.size()!=int64_t(mesh.corners_num)*area) return false;
+            *whole=std::move(full->positions);
+            full.reset();
           }
           out.swap(result);
           return true;
@@ -890,6 +914,53 @@ bool symmetry_correction_preflight(const Object &object,
               if (!response::exact(f3(verified[j].final),targets[j].target) ||
                   !response::exact(f3(verified_others[j].final),targets[j].other_only))
                 return fail("Correction symmetry Low trial: target or other-only mismatch");
+            }
+            const char *whole_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_WHOLE");
+            if (whole_probe && std::strcmp(whole_probe,"1")==0) {
+              if (int64_t(mesh.corners_num)*area>131072)
+                return fail("Correction symmetry whole trial: lattice budget exceeded");
+              Array<float3> before,after;
+              std::vector<LaneSample> scratch;
+              if (!capture(false,false,false,scratch,nullptr,-1,nullptr,nullptr,-1,&before) ||
+                  !capture(false,false,false,scratch,terms.data,int(candidate.size()),
+                           high.directory,high.axis,high.axis_count,&after))
+                return fail("Correction symmetry whole trial: full reference refused");
+              std::map<int64_t,size_t> slots;
+              for (size_t j=0;j<samples.size();++j) {
+                const int64_t slot=int64_t(resolved.at(samples[j].key.first))*area+
+                                   samples[j].key.second;
+                if (slot<0 || slot>=before.size() || !slots.emplace(slot,j).second ||
+                    !response::exact(f3(before[slot]),f3(samples[j].final)))
+                  return fail("Correction symmetry whole trial: baseline raw/CCG mismatch");
+              }
+              size_t changed_whole=0,outside=0;
+              for (int64_t slot=0;slot<before.size();++slot) {
+                const auto it=slots.find(slot);
+                const auto expected=it==slots.end()?f3(before[slot]):targets[it->second].target;
+                if (!response::exact(f3(after[slot]),expected))
+                  return fail("Correction symmetry whole trial: target or outside mismatch");
+                changed_whole+=!response::exact(f3(before[slot]),f3(after[slot]));
+                outside+=it==slots.end();
+              }
+              const auto total=before.size();
+              before=Array<float3>();after=Array<float3>();
+              if (!capture(true,true,true,scratch,nullptr,-1,nullptr,nullptr,-1,&before) ||
+                  !capture(true,true,true,scratch,terms.data,int(candidate.size()),
+                           high.directory,high.axis,high.axis_count,&after))
+                return fail("Correction symmetry whole trial: other-only reference refused");
+              for (int64_t slot=0;slot<before.size();++slot)
+                if (!response::exact(f3(before[slot]),f3(after[slot])))
+                  return fail("Correction symmetry whole trial: other-only surface mismatch");
+              if (changed_whole!=changed)
+                return fail("Correction symmetry whole trial: unexpected change count");
+              std::printf("[BSE_SYMMETRY_CORRECTION_WHOLE] result=FOOTPRINT_EXACT "
+                          "samples=%lld changed=%llu outside=%llu other_exact=%lld "
+                          "master_stores=0 authority=0\n",
+                          static_cast<long long>(total),
+                          static_cast<unsigned long long>(changed_whole),
+                          static_cast<unsigned long long>(outside),
+                          static_cast<long long>(before.size()));
+              std::fflush(stdout);
             }
             if (high_trial) {
               std::printf("[BSE_SYMMETRY_CORRECTION_HIGH_TRIAL] result=SPARSE_EXACT "

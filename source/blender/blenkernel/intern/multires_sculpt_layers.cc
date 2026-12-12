@@ -87,6 +87,7 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_path_utils.hh"
 #include "BLI_task.hh"
+#include "BLI_threads.h"
 #include "BLI_time.h"
 
 #include "DEG_depsgraph_query.hh"

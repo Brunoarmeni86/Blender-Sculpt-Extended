@@ -23,6 +23,7 @@
 #include "multires_draw_node_limits.hh"
 #include "compact_mesh_normal_halo.hh"
 #include "BLI_map.hh"
+#include "BLI_grouped_span.hh"
 #include "BLI_math_geom.h"
 #include "BLI_math_vector_types.hh"
 #include "BLI_utildefines.h"
