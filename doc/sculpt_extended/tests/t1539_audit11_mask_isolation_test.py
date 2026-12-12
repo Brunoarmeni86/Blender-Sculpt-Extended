@@ -307,7 +307,7 @@ class Contract(unittest.TestCase):
         self.assertIn("const bool omit_high, const bool omit_color_faceset = false",self.layers)
         copied=self.layers.split("static void copy_impl(",1)[1].split("\nvoid copy(MultiresModifierData",1)[0]
         self.assertIn("BLENDER_MULTIRES_LAYER_COPY_TRACE_AUDIT17",copied)
-        self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners)",copied)
+        self.assertIn("copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners, journal)",copied)
         self.assertIn("const bool omit_corrections = false",Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text())
         self.assertIn("if (!omit_color_faceset)",copied)
         self.assertIn("AUDIT17_LAYER_COPY",copied)
