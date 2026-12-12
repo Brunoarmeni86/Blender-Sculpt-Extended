@@ -168,7 +168,7 @@ MultiresTextureEvaluation multires_texture_evaluation(const Mesh &mesh,
     if (uv_name.is_empty()) {
       uv_name = uv_names[0];
     }
-    binding.uv_channel = uv_names.index_of(uv_name);
+    binding.uv_channel = uv_names.index_of_try(uv_name);
     binding.active = binding.uv_channel >= 0;
   }
   return binding;

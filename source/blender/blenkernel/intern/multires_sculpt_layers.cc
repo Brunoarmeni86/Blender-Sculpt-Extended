@@ -24,6 +24,7 @@
 #include "BKE_sculpt_cold_start_profile.hh"
 #include <unordered_map>
 #include <memory>
+#include <stdexcept>
 #include "polypaint_cpu_math.hh"
 #include "BLI_color.hh"
 #include "multires_layer_base_math.hh"
@@ -1038,6 +1039,10 @@ static Array<float3> shrinkwrap_grid_projection_positions(const SubdivCCG &ccg,
   }
   const int faces_num = ccg.grids_num * (side-1) * (side-1);
   Mesh *mesh = BKE_mesh_new_nomain(verts_num, 0, faces_num, faces_num * 4);
+  if (!mesh) {
+    return {};
+  }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, mesh); });
   Array<int> original_indices(verts_num);
   MutableSpan<float3> positions = mesh->vert_positions_for_write();
   for (const int i : map.index_range()) {
@@ -1117,14 +1122,13 @@ static Array<float3> shrinkwrap_grid_projection_positions(const SubdivCCG &ccg,
   for (const int i : map.index_range()) {
     result[i] = smooth[map[i]];
   }
-  BKE_id_free(nullptr, mesh);
   return result;
 }
 
 /* The normal modifier projects along angle-weighted mesh vertex normals. Sculpt CCG
  * normals use a different averaging rule, so compute the native mesh rule directly on
  * grids and sum contributions at logical seams. No high-resolution topology is allocated. */
-static void shrinkwrap_grid_mesh_normals(SubdivCCG &ccg)
+static Array<float3> shrinkwrap_grid_mesh_normals(SubdivCCG &ccg)
 {
   BKE_subdiv_ccg_xperf_normal_producer_observe(ccg, "SHRINKWRAP_ANGLE_WEIGHTED",
                                             ccg.faces.size());
@@ -1157,6 +1161,9 @@ static void shrinkwrap_grid_mesh_normals(SubdivCCG &ccg)
       }
     }
   });
+  /* Keep the native CCG normals intact until the projection succeeds.
+   * In particular, a missing/invalid target must not change draw normals. */
+  Array<float3> normals(ccg.positions.size());
   threading::parallel_for(IndexRange(ccg.grids_num), 16, [&](const IndexRange range) {
     SubdivCCGNeighbors neighbors;
     for (const int grid : range) {
@@ -1170,11 +1177,12 @@ static void shrinkwrap_grid_mesh_normals(SubdivCCG &ccg)
               normal += sums[coord.grid_index * area + coord.y * side + coord.x];
             }
           }
-          ccg.normals[i] = math::normalize(normal);
+          normals[i] = math::normalize(normal);
         }
       }
     }
   });
+  return normals;
 }
 
 bool shrinkwrap_ccg(Depsgraph *depsgraph,
@@ -1184,23 +1192,42 @@ bool shrinkwrap_ccg(Depsgraph *depsgraph,
                     SubdivCCG &ccg,
                     const bool respect_mask)
 {
-  if (!depsgraph || !shrinkwrap_enabled(mmd)) {
+  if (!depsgraph || !shrinkwrap_enabled(mmd) ||
+      !std::isfinite(mmd.sculpt_shrinkwrap_strength) ||
+      ccg.grid_size < 2 || ccg.grid_size > 4097 || ccg.grids_num <= 0 ||
+      ccg.grids_num != base_mesh.corners_num ||
+      ccg.grid_area != ccg.grid_size * ccg.grid_size ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      ccg.positions.size() > INT_MAX ||
+      (respect_mask && !ccg.masks.is_empty() && ccg.masks.size() != ccg.positions.size())) {
     return false;
   }
   ShrinkwrapModifierData smd = shrinkwrap_settings(mmd);
+  const bool normal_projection = smd.shrinkType == MOD_SHRINKWRAP_PROJECT && smd.projAxis == 0;
+  if (normal_projection && smd.subsurfLevels > 0 &&
+      int64_t(ccg.grids_num) * (ccg.grid_size - 1) * (ccg.grid_size - 1) > INT_MAX / 4) {
+    /* Temporary welded mesh uses signed int face/corner indices. */
+    return false;
+  }
   const Array<float> weights = shrinkwrap_grid_weights(object, mmd, base_mesh, ccg, respect_mask);
-  if (smd.shrinkType == MOD_SHRINKWRAP_PROJECT && smd.projAxis == 0) {
-    shrinkwrap_grid_mesh_normals(ccg);
+  Array<float3> normals;
+  if (normal_projection) {
+    normals = shrinkwrap_grid_mesh_normals(ccg);
   }
   Array<float3> subdivided;
-  if (smd.shrinkType == MOD_SHRINKWRAP_PROJECT && smd.projAxis == 0 && smd.subsurfLevels > 0) {
+  if (normal_projection && smd.subsurfLevels > 0) {
     subdivided = shrinkwrap_grid_projection_positions(ccg, base_mesh, smd.subsurfLevels);
+    if (subdivided.size() != ccg.positions.size()) {
+      return false;
+    }
   }
   const Span<float3> reference = subdivided.is_empty() ? ccg.positions.as_span() : subdivided.as_span();
   const ModifierEvalContext ctx{depsgraph, &object, ModifierApplyFlag(0)};
   BKE_subdiv_ccg_xperf_normal_producer_observe(ccg, "SHRINKWRAP_DEFORM",
                                             ccg.faces.size());
-  return shrinkwrap_samples_deform(ctx, smd, ccg.positions, ccg.normals, reference, weights);
+  const Span<float3> projection_normals = normal_projection ? normals.as_span() :
+                                                               ccg.normals.as_span();
+  return shrinkwrap_samples_deform(ctx, smd, ccg.positions, projection_normals, reference, weights);
 }
 
 void polypaint_clear(MultiresModifierData &mmd)
@@ -5361,96 +5388,161 @@ bool bake_texture_displacement_to_active(Depsgraph *depsgraph,
                                          Object &object,
                                          const bool respect_mask,
                                          bool &r_used_mask)
+try
 {
   weight_hot_delta_cache_invalidate();
   r_used_mask = false;
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(
       BKE_modifiers_findby_type(&object, eModifierType_Multires));
   Mesh *mesh = BKE_mesh_from_object(&object);
-  if (!mmd || !mesh || !mmd->sculpt_displacement_enabled ||
-      !mmd->sculpt_displacement_texture || mmd->sculpt_displacement_strength == 0.0f)
-  {
+  if (!depsgraph || !mmd || !mesh || !mmd->sculpt_displacement_enabled ||
+      !mmd->sculpt_displacement_texture ||
+      !std::isfinite(mmd->sculpt_displacement_strength) ||
+      !std::isfinite(mmd->sculpt_displacement_midlevel) ||
+      mmd->sculpt_displacement_strength == 0.0f) {
     return false;
   }
 
   MultiresSculptLayer *layer = active(*mmd);
   if (!layer || (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) == 0 ||
       layer->disps == nullptr || layer->grids_num != mesh->corners_num ||
-      std::abs(layer->strength) <= 1e-8f)
-  {
+      layer->grids_num <= 0 || layer->level < 1 || layer->level > 13 ||
+      !std::isfinite(layer->strength) || std::abs(layer->strength) <= 1e-8f ||
+      MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps)) {
     return false;
   }
-
-  MultiresReshapeContext reshape_context{};
-  if (!multires_reshape_context_create_from_object(
-          &reshape_context, depsgraph, &object, mmd))
-  {
-    return false;
-  }
-
-  const Object *object_eval = DEG_get_evaluated(depsgraph, &object);
-  const Object *map_eval = mmd->sculpt_displacement_map_object ?
-      DEG_get_evaluated(depsgraph, mmd->sculpt_displacement_map_object) : nullptr;
-  const float4x4 texture_matrix = multires_texture_mapping_matrix(*mmd, *object_eval, map_eval);
   const int side = subdiv::grid_size_from_level(layer->level);
-  if (side < 2) {
-    multires_reshape_context_free(&reshape_context);
+  const int area = side * side;
+  const GridPaintMask *masks = respect_mask ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+  if (masks && MEM_allocN_len(masks) < size_t(layer->grids_num) * sizeof(GridPaintMask)) {
     return false;
   }
-  const float inv = 1.0f / float(side - 1);
-  const GridPaintMask *masks = static_cast<const GridPaintMask *>(
-      CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
-  const float inv_strength = 1.0f / layer->strength;
-
-  for (int grid_index = 0; grid_index < layer->grids_num; grid_index++) {
-    MDisps &grid = layer->disps[grid_index];
-
-    /* Sparse Sculpt Layer grids are implicit zero until an operation writes
-     * to them. Texture bake can affect every grid, so materialize this grid
-     * on demand before storing the baked displacement. */
-    if (grid.totdisp != side * side ||
-        grid_ensure(*layer, grid_index) == nullptr)
-    {
-      multires_reshape_context_free(&reshape_context);
+  /* Validate all descriptors before allocating or sampling a candidate. */
+  for (const int g : IndexRange(layer->grids_num)) {
+    const MDisps &grid = layer->disps[g];
+    if (grid.level != layer->level || grid.totdisp != area ||
+        (grid.disps && MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3]))) {
       return false;
     }
-
-    for (int y = 0; y < side; y++) {
-      for (int x = 0; x < side; x++) {
-        const GridCoord grid_coord{grid_index, float(x) * inv, float(y) * inv};
-        const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&reshape_context, &grid_coord);
-        float influence = 1.0f;
-        if (respect_mask && masks && masks[grid_index].data) {
-          const GridPaintMask &mask_grid = masks[grid_index];
-          const int mask_side = CCG_grid_size(mask_grid.level);
-          const int mx = std::clamp(int(std::round(float(x) * float(mask_side - 1) * inv)),
-                                    0,
-                                    mask_side - 1);
-          const int my = std::clamp(int(std::round(float(y) * float(mask_side - 1) * inv)),
-                                    0,
-                                    mask_side - 1);
-          const float mask = std::clamp(mask_grid.data[my * mask_side + mx], 0.0f, 1.0f);
-          if (mask > 0.0f) {
-            r_used_mask = true;
-          }
-          influence = 1.0f - mask;
-        }
-
-        const float delta = multires_texture_displacement_sample(*reshape_context.base_mesh,
-                                                                  *reshape_context.subdiv,
-                                                                  *mmd,
-                                                                  ptex.ptex_face_index,
-                                                                  ptex.u,
-                                                                  ptex.v,
-                                                                  &texture_matrix) *
-                            influence;
-        grid.disps[y * side + x][2] += delta * inv_strength;
+    if (masks && masks[g].data) {
+      if (masks[g].level < 1 || masks[g].level > 13) {
+        return false;
+      }
+      const int mask_side = CCG_grid_size(masks[g].level);
+      if (MEM_allocN_len(masks[g].data) < size_t(mask_side) * mask_side * sizeof(float)) {
+        return false;
       }
     }
   }
 
-  multires_reshape_context_free(&reshape_context);
+  MultiresReshapeContext reshape_context{};
+  if (!multires_reshape_context_create_from_object(&reshape_context, depsgraph, &object, mmd)) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&reshape_context); });
+  const Object *object_eval = DEG_get_evaluated(depsgraph, &object);
+  if (!object_eval || !reshape_context.base_mesh || !reshape_context.subdiv) {
+    return false;
+  }
+  const Object *map_eval = mmd->sculpt_displacement_map_object ?
+      DEG_get_evaluated(depsgraph, mmd->sculpt_displacement_map_object) : nullptr;
+  const float4x4 texture_matrix = multires_texture_mapping_matrix(*mmd, *object_eval, map_eval);
+  /* The binding belongs to this synchronous evaluator, not to the master.
+   * Resolve the named UV channel once, not once per lattice sample. */
+  const MultiresTextureEvaluation texture =
+      multires_texture_evaluation(*reshape_context.base_mesh, *mmd);
+  if (!texture.active) {
+    return false;
+  }
+  const float inv = 1.0f / float(side - 1);
+  const float inv_strength = 1.0f / layer->strength;
+  bool used_mask = false;
+
+  /* Existing pages only change Z: stage one float per sample. Missing
+   * pages own their detached candidate directly, with no second Z array.
+   * No live layer stores are permitted until all samples are finite. */
+  Array<Array<float>> staged_z(layer->grids_num);
+  Array<float (*)[3]> staged_pages(layer->grids_num, nullptr);
+  BLI_SCOPED_DEFER([&]() {
+    for (auto *page : staged_pages) {
+      if (page) {
+        MEM_delete(page);
+      }
+    }
+  });
+  for (const int g : IndexRange(layer->grids_num)) {
+    const MDisps &grid = layer->disps[g];
+    if (grid.disps) {
+      staged_z[g].reinitialize(area);
+    }
+    else {
+      staged_pages[g] = MEM_new_array_zeroed<float[3]>(area, "staged texture displacement bake");
+      if (!staged_pages[g]) {
+        return false;
+      }
+    }
+    for (int y = 0; y < side; y++) {
+      for (int x = 0; x < side; x++) {
+        const int i = y * side + x;
+        const GridCoord grid_coord{g, float(x) * inv, float(y) * inv};
+        const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&reshape_context, &grid_coord);
+        float influence = 1.0f;
+        if (masks && masks[g].data) {
+          const GridPaintMask &mask_grid = masks[g];
+          const int mask_side = CCG_grid_size(mask_grid.level);
+          const int mx = std::clamp(int(std::round(float(x) * float(mask_side - 1) * inv)),
+                                    0, mask_side - 1);
+          const int my = std::clamp(int(std::round(float(y) * float(mask_side - 1) * inv)),
+                                    0, mask_side - 1);
+          const float value = mask_grid.data[my * mask_side + mx];
+          if (!std::isfinite(value)) {
+            return false;
+          }
+          const float mask = std::clamp(value, 0.0f, 1.0f);
+          used_mask |= mask > 0.0f;
+          influence = 1.0f - mask;
+        }
+        const float delta = multires_texture_displacement_sample(
+            texture, *reshape_context.subdiv, ptex.ptex_face_index, ptex.u, ptex.v, &texture_matrix) *
+            influence;
+        const float old_z = grid.disps ? grid.disps[i][2] : 0.0f;
+        const float candidate = old_z + delta * inv_strength;
+        if (!std::isfinite(candidate)) {
+          return false;
+        }
+        if (grid.disps) {
+          staged_z[g][i] = candidate;
+        }
+        else {
+          staged_pages[g][i][2] = candidate;
+        }
+      }
+    }
+  }
+  /* Publish with no allocation or texture sampling. */
+  for (const int g : IndexRange(layer->grids_num)) {
+    MDisps &grid = layer->disps[g];
+    if (grid.disps) {
+      for (const int i : IndexRange(area)) {
+        grid.disps[i][2] = staged_z[g][i];
+      }
+    }
+    else {
+      grid.disps = staged_pages[g];
+      staged_pages[g] = nullptr;
+    }
+  }
+  r_used_mask = used_mask;
   return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
 }
 
 /* V4.5a sparse Sculpt Layer foundation.

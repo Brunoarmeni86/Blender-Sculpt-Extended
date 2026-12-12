@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1333,7 +1334,10 @@ bool shrinkwrap_samples_deform(const ModifierEvalContext &ctx,
                                Span<float3> projection_positions,
                                Span<float> weights)
 {
-  if (!smd.target || smd.target == ctx.object || smd.target->type != OB_MESH ||
+  if (!ctx.depsgraph || !ctx.object || positions.size() > INT_MAX ||
+      !smd.target || smd.target == ctx.object || smd.target->type != OB_MESH ||
+      !ELEM(smd.shrinkType, MOD_SHRINKWRAP_NEAREST_SURFACE, MOD_SHRINKWRAP_TARGET_PROJECT,
+            MOD_SHRINKWRAP_PROJECT, MOD_SHRINKWRAP_NEAREST_VERTEX) ||
       (smd.auxTarget && smd.auxTarget->type != OB_MESH) ||
       (!weights.is_empty() && weights.size() != positions.size()) ||
       (smd.shrinkType == MOD_SHRINKWRAP_PROJECT &&
@@ -1343,6 +1347,9 @@ bool shrinkwrap_samples_deform(const ModifierEvalContext &ctx,
     return false;
   }
   Object *target = DEG_get_evaluated(ctx.depsgraph, smd.target);
+  if (!target || target == ctx.object) {
+    return false;
+  }
   Mesh *target_mesh = BKE_modifier_get_evaluated_mesh_from_evaluated_object(target);
   ShrinkwrapTreeData tree{};
   if (!BKE_shrinkwrap_init_tree(&tree, target_mesh, smd.shrinkType, smd.shrinkMode, false)) {

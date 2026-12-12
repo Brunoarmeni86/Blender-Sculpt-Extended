@@ -431,6 +431,22 @@ class Contract(unittest.TestCase):
         self.assertLess(body.index("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE"),
                         body.index("std::memcpy(target.data(), stage.raw_redo.data()"))
 
+    def test_multires_procedural_bake_and_projection_admission(self):
+        src=read("intern/multires_sculpt_layers.cc")
+        bind=read("intern/multires.cc").split("MultiresTextureEvaluation multires_texture_evaluation(",1)[1]
+        self.assertIn("uv_names.index_of_try(uv_name)",bind.split("float multires_texture_displacement_sample(",1)[0])
+        bake=src.split("bool bake_texture_displacement_to_active(",1)[1].split("/* V4.5a",1)[0]
+        self.assertEqual(bake.count("multires_texture_evaluation("),1)
+        self.assertLess(bake.index("if (!texture.active)"),bake.index("staged_z(layer->grids_num)"))
+        self.assertLess(bake.index("!std::isfinite(candidate)"),bake.index("grid.disps[i][2] = staged_z[g][i]"))
+        self.assertLess(bake.index("MEM_allocN_len(layer->disps)"),bake.index("const MDisps &grid"))
+        self.assertIn("staged_pages[g] = nullptr",bake)
+        normals=src.split("static Array<float3> shrinkwrap_grid_mesh_normals(",1)[1].split("bool shrinkwrap_ccg(",1)[0]
+        self.assertNotIn("ccg.normals[i] =",normals)
+        ccg=src.split("bool shrinkwrap_ccg(",1)[1].split("void polypaint_clear(",1)[0]
+        self.assertLess(ccg.index("INT_MAX / 4"),ccg.index("shrinkwrap_grid_weights("))
+        self.assertIn("projection_normals",ccg)
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
