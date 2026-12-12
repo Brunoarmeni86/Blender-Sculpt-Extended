@@ -4795,6 +4795,160 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
   return true;
 }
 
+/* SEP09G1: synchronize only the privately owned remaining Edit Mesh after
+ * native rebase. No Main insertion, live BMesh writes, or reader publication.
+ * All checks precede the in-place copies; no dense replacement pages needed.
+ * The caller must own independently constructed Mesh/BMesh scratch. */
+static bool mesh_separate_sync_detached_remaining(BMesh &bm,
+                                                 const Mesh &part,
+                                                 const MultiresModifierData &candidate)
+{
+  using namespace bke::multires_layers;
+  if (bm.totvert != part.verts_num || bm.totedge != part.edges_num ||
+      bm.totface != part.faces_num || bm.totloop != part.corners_num ||
+      !candidate.sculpt_corner_ids || candidate.sculpt_corner_ids_num != part.corners_num)
+  {
+    return false;
+  }
+  const int vertex_offset = CustomData_get_offset_named(&bm.vdata, CD_PROP_INT32, vertex_id_attribute);
+  const int corner_offset = CustomData_get_offset_named(&bm.ldata, CD_PROP_INT32, corner_id_attribute);
+  const int prev_offset = CustomData_get_offset_named(&bm.ldata, CD_PROP_INT32, corner_prev_attribute);
+  const int next_offset = CustomData_get_offset_named(&bm.ldata, CD_PROP_INT32, corner_next_attribute);
+  const int size_offset = CustomData_get_offset_named(&bm.ldata, CD_PROP_INT32, corner_face_size_attribute);
+  if (vertex_offset < 0 || corner_offset < 0 || prev_offset < 0 || next_offset < 0 || size_offset < 0) {
+    return false;
+  }
+  const auto point_reader = part.attributes().lookup<int>(vertex_id_attribute, bke::AttrDomain::Point);
+  const auto id_reader = part.attributes().lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
+  const auto prev_reader = part.attributes().lookup<int>(corner_prev_attribute, bke::AttrDomain::Corner);
+  const auto next_reader = part.attributes().lookup<int>(corner_next_attribute, bke::AttrDomain::Corner);
+  const auto size_reader = part.attributes().lookup<int>(corner_face_size_attribute, bke::AttrDomain::Corner);
+  if (!point_reader || !id_reader || !prev_reader || !next_reader || !size_reader ||
+      point_reader.varray.size() != part.verts_num || id_reader.varray.size() != part.corners_num ||
+      prev_reader.varray.size() != part.corners_num || next_reader.varray.size() != part.corners_num ||
+      size_reader.varray.size() != part.corners_num)
+  {
+    return false;
+  }
+  const VArraySpan<int> points(point_reader.varray), ids(id_reader.varray),
+      previous(prev_reader.varray), next(next_reader.varray), sizes(size_reader.varray);
+  const auto *base = static_cast<const MDisps *>(CustomData_get_layer(&part.corner_data, CD_MDISPS));
+  const auto *masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK));
+  if (!base || bool(masks) != CustomData_has_layer(&bm.ldata, CD_GRID_PAINT_MASK) ||
+      !CustomData_has_layer(&bm.ldata, CD_MDISPS) || candidate.totlvl < 1 || candidate.totlvl > 13 ||
+      MEM_allocN_len(base) < size_t(part.corners_num) * sizeof(MDisps) ||
+      (masks && MEM_allocN_len(masks) < size_t(part.corners_num) * sizeof(GridPaintMask)) ||
+      MEM_allocN_len(candidate.sculpt_corner_ids) < size_t(part.corners_num) * sizeof(int))
+  {
+    return false;
+  }
+  const size_t side = (size_t(1) << (candidate.totlvl - 1)) + 1;
+  const size_t area = side * side;
+  const size_t bytes = area * sizeof(float[3]);
+  const size_t hidden_bytes = ((area + 31) / 32) * sizeof(BLI_bitmap);
+  const Span<float3> positions = part.vert_positions();
+  const Span<int> corner_verts = part.corner_verts();
+  Array<BMVert *> vertices(part.verts_num, nullptr);
+  Array<BMLoop *> loops(part.corners_num, nullptr);
+  Array<MDisps *> grids(part.corners_num, nullptr);
+  BMIter iter;
+  BMVert *vert;
+  /* BM_mesh_bm_to_me assigned the indices. Validate them instead of
+   * refreshing tables or guessing the post-remap vertex ID ordering. */
+  BM_ITER_MESH (vert, &iter, &bm, BM_VERTS_OF_MESH) {
+    const int v = BM_elem_index_get(vert);
+    if (v < 0 || v >= part.verts_num || vertices[v] || points[v] <= 0 ||
+        std::memcmp(vert->co, &positions[v][0], sizeof(float[3])) != 0)
+    {
+      return false;
+    }
+    vertices[v] = vert;
+  }
+  const auto valid_grid = [&](const MDisps &grid) {
+    return grid.level == candidate.totlvl && size_t(grid.totdisp) == area && grid.disps &&
+           MEM_allocN_len(grid.disps) >= bytes &&
+           (!grid.hidden || MEM_allocN_len(grid.hidden) >= hidden_bytes);
+  };
+  BMFace *face;
+  BM_ITER_MESH (face, &iter, &bm, BM_FACES_OF_MESH) {
+    BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+    const BMLoop *first_loop = loop;
+    do {
+      const int g = BM_elem_index_get(loop);
+      const int p = BM_elem_index_get(loop->prev), n = BM_elem_index_get(loop->next);
+      if (g < 0 || g >= part.corners_num || loops[g] ||
+          p < 0 || p >= part.corners_num || n < 0 || n >= part.corners_num ||
+          ids[g] != candidate.sculpt_corner_ids[g] ||
+          BM_ELEM_CD_GET_INT(loop, corner_offset) != ids[g] ||
+          BM_elem_index_get(loop->v) != corner_verts[g] ||
+          previous[g] != ids[p] || next[g] != ids[n] || sizes[g] != face->len)
+      {
+        return false;
+      }
+      auto *grid = static_cast<MDisps *>(CustomData_bmesh_get(&bm.ldata, loop->head.data, CD_MDISPS));
+      const MDisps &stored = base[g];
+      if (!grid || !valid_grid(*grid) || !valid_grid(stored) || grid->disps == stored.disps ||
+          bool(grid->hidden) != bool(stored.hidden) ||
+          (grid->hidden && (grid->hidden == stored.hidden ||
+                            std::memcmp(grid->hidden, stored.hidden, hidden_bytes) != 0)))
+      {
+        return false;
+      }
+      if (masks) {
+        const auto *mask = static_cast<const GridPaintMask *>(
+            CustomData_bmesh_get(&bm.ldata, loop->head.data, CD_GRID_PAINT_MASK));
+        const GridPaintMask &stored_mask = masks[g];
+        if (!mask || bool(mask->data) != bool(stored_mask.data) || mask->level != stored_mask.level) {
+          return false;
+        }
+        if (mask->data) {
+          if (mask->data == stored_mask.data || mask->level < 1 ||
+              mask->level > unsigned(candidate.totlvl))
+          {
+            return false;
+          }
+          const size_t mask_side = (size_t(1) << (mask->level - 1)) + 1;
+          const size_t mask_bytes = mask_side * mask_side * sizeof(float);
+          if (MEM_allocN_len(mask->data) < mask_bytes || MEM_allocN_len(stored_mask.data) < mask_bytes ||
+              std::memcmp(mask->data, stored_mask.data, mask_bytes) != 0)
+          {
+            return false;
+          }
+        }
+      }
+      loops[g] = loop;
+      grids[g] = grid;
+    } while ((loop = loop->next) != first_loop);
+  }
+  for (const int v : vertices.index_range()) {
+    if (!vertices[v]) return false;
+  }
+  for (const int g : loops.index_range()) {
+    if (!loops[g] || !grids[g]) return false;
+  }
+  /* Rebase changed only displacement values; the existing owned scratch
+   * pages can be reused. Visibility/Mask are certified unchanged above. */
+  for (const int v : vertices.index_range()) {
+    BM_ELEM_CD_SET_INT(vertices[v], vertex_offset, points[v]);
+  }
+  for (const int g : loops.index_range()) {
+    std::memcpy(grids[g]->disps, base[g].disps, bytes);
+    BM_ELEM_CD_SET_INT(loops[g], corner_offset, ids[g]);
+    BM_ELEM_CD_SET_INT(loops[g], prev_offset, previous[g]);
+    BM_ELEM_CD_SET_INT(loops[g], next_offset, next[g]);
+    BM_ELEM_CD_SET_INT(loops[g], size_offset, sizes[g]);
+  }
+  for (const int g : loops.index_range()) {
+    if (std::memcmp(grids[g]->disps, base[g].disps, bytes) != 0 ||
+        BM_ELEM_CD_GET_INT(loops[g], corner_offset) != ids[g])
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 /* SEP06: opt-in, bounded detached preparation experiment for Selection.
  * Run before the ordinary operator allocates a Main object or deletes any
  * live topology. BM_mesh_copy can refresh source index caches, but no
@@ -5090,7 +5244,11 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params);
   /* The candidate Meshes now own their copies. Release BMesh scratch before
    * copying modifier companions, to avoid overlapping both dense phases. */
-  remaining.reset();
+  const char *sync_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SYNC_V01");
+  const bool sync_remaining = sync_flag && sync_flag[0] == '1' && sync_flag[1] == '\0';
+  if (!sync_remaining) {
+    remaining.reset();
+  }
   separated.reset();
   const auto corner_ids = [](const Mesh &part, std::vector<int> &ids) {
     const auto reader = part.attributes().lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
@@ -5226,6 +5384,12 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
                    "[BSE_SEPARATE] %s_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
                    carry ? "carry" : "low_solve", child_index);
     }
+    if (sync_remaining) {
+      if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate)) {
+        return "Separate detached remaining Edit Mesh synchronization failed";
+      }
+      std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
+    }
     if (carry) {
       return "Separate carry probe validated both children; publication is not yet available";
     }
@@ -5263,6 +5427,13 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
         !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
       return "Separate private HR channel ownership or payload mismatch";
     }
+  }
+  if (sync_remaining) {
+    if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate)) {
+      return "Separate detached remaining Edit Mesh synchronization failed";
+    }
+    std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
+    return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
   /* This is still a diagnostic: the candidate pair is destroyed here.
    * The cross-owner census is intentionally not called until alias-safe
