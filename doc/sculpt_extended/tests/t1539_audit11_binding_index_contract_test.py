@@ -1228,7 +1228,7 @@ class Contract(unittest.TestCase):
         self.assertLess(probe.index("remaining.reset();"),probe.index("copy_separate_private_subset(candidate, *mmd,"))
         self.assertLess(probe.index("if (corrected) {"),probe.index("separate_correction_storage_plan("))
         self.assertLess(probe.index("return \"Separate corrected partition validated; numeric rebase is not yet available\";"),
-                        probe.index("remap_after_topology_edit(candidate, *part, nullptr, {}, true)"))
+                        probe.index("remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages)"))
         self.assertIn("std::unique_ptr<MultiresModifierData",probe)
         entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
         self.assertLess(entry.index("mesh_separate_prepare_selected_probe("),entry.index("mesh_separate_selected("))
@@ -1345,8 +1345,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(probe.count("MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;"),2)
         self.assertEqual(probe.count("copy_separate_private_subset(candidate, *mmd,"),2)
         self.assertNotIn("copy(candidate, *mmd);",probe)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",probe)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, false, live_pages)",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, false, live_pages, candidate_ledger)",probe)
         self.assertLess(probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"),probe.index("BM_mesh_copy(&live_bm)"))
         self.assertLess(probe.index("live_pages.add(live_grid->disps)"),probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"))
         self.assertLess(probe.index("live_pages.add(live_mask->data)"),probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"))
@@ -1430,7 +1430,8 @@ class Contract(unittest.TestCase):
         subset=src.split("bool copy_separate_private_subset(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
         self.assertLess(subset.index("SeparateCopyJournal journal"),subset.index("copy_impl(dst,"))
         self.assertLess(subset.index("catch (...)"),subset.index("forget_borrowed_separate_companions(dst)"))
-        self.assertLess(subset.index("forget_borrowed_separate_companions(dst)"),subset.index("journal.ledger.release_all_to_owner()"))
+        self.assertIn("SeparateCopyJournal journal{ledger, protected_pages, fail_after}",subset)
+        self.assertNotIn("journal.ledger.release_all_to_owner()",subset)
         self.assertNotIn("clear(dst)",subset)
 
     def test_separate_remap_directory_staging_and_no_discard(self):
@@ -1450,7 +1451,7 @@ class Contract(unittest.TestCase):
             self.assertIn(marker,exact)
         self.assertNotIn("MEM_delete",exact)
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        self.assertEqual(editor.count("remap_after_topology_edit(candidate, *part, nullptr, {}, true)"),2)
+        self.assertEqual(editor.count("remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages)"),2)
 
     def test_separate_solver_lane_provenance(self):
         src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
@@ -1458,11 +1459,13 @@ class Contract(unittest.TestCase):
         self.assertIn("separate_source_ownership_valid(source_mesh, source, &protected_pages_)",guard)
         self.assertIn("separate_source_ownership_valid(child_mesh, child_, &protected_pages_)",guard)
         self.assertLess(guard.index("ledger_.track_fresh(allocation,"),guard.index("slot = allocation;"))
-        self.assertLess(guard.index("++installed_ == fail_after_"),guard.index("slot = allocation;"))
+        self.assertLess(guard.index("installed_ == fail_after_"),guard.index("slot = allocation;"))
         self.assertIn("!protected_pages_.contains(allocation) && !ledger_.contains(allocation)",guard)
-        self.assertIn("ledger_.release_all_to_owner();",guard)
-        self.assertIn("if (ledger_.contains(layer.axis_stage))",guard)
-        self.assertIn("if (ledger_.contains(layer.residual_stage))",guard)
+        self.assertIn("committed_ = true;",guard)
+        self.assertNotIn("ledger_.release_all_to_owner();",guard)
+        self.assertIn("ledger_.dispose(lanes_[i]);",guard)
+        self.assertIn("if (owns(layer.axis_stage))",guard)
+        self.assertIn("if (owns(layer.residual_stage))",guard)
         self.assertIn("layer.axis_stage = nullptr;",guard)
         self.assertIn("layer.residual_stage = nullptr;",guard)
         for marker,end in (("separate_corrected_carry_probe(", "bool bke::multires_layers::separate_corrected_low_probe("),
@@ -1472,6 +1475,32 @@ class Contract(unittest.TestCase):
             self.assertLess(probe.index("stage_guard.install("),probe.index("stage_guard.commit();"))
             self.assertIn("catch (...) {",probe)
         self.assertLess(src.index("stage_guard.commit();",src.index("for (const auto &w : witnesses)")),src.index("bool bke::multires_layers::separate_corrected_low_probe("))
+
+    def test_separate_pair_continuous_companion_provenance(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        graph=src.split("static bool separate_collect_modifier_ledger_graph(",1)[1].split("template<typename T>",1)[0]
+        for marker in ("ledger.contains(p) && seen.add(p)", "MEM_allocN_len(p) / sizeof(*p)",
+                       "layer->prev != previous", "attribute->prev != previous_color",
+                       "add(g.disps) && add(g.hidden)", "add(g.colors)", "add(g.ids)",
+                       "seen.size() == ledger.size()"):
+            self.assertIn(marker,graph)
+        tracked=src.split("static bool remap_separate_corners_tracked(",1)[1].split("bool remap_surviving_corners(",1)[0]
+        self.assertLess(tracked.index("separate_collect_modifier_ledger_graph"),tracked.index("separate_track_new("))
+        self.assertLess(tracked.index("auto *facesets = stage("),tracked.index("directory = next;"))
+        self.assertIn("ledger.dispose(old)",tracked)
+        self.assertIn("ledger.dispose(mmd.sculpt_corner_ids)",tracked)
+        self.assertNotIn("free_layer(",tracked)
+        self.assertNotIn("polypaint_clear(",tracked)
+        self.assertNotIn("faceset_clear(",tracked)
+        self.assertIn("staged_binding.journal_owned = true;",src)
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=editor.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertLess(probe.index("SeparateAllocationLedger candidate_ledger;"),probe.index("> first_owner("))
+        self.assertIn("forget_borrowed_separate_companions(*value);",probe)
+        self.assertNotIn("clear(*value)",probe)
+        self.assertEqual(probe.count("separate_modifier_pair_provenance_valid(first_candidate, second_candidate, candidate_ledger)"),2)
+        self.assertEqual(probe.count("companion_pair_provenance=1 publish=0"),2)
+        self.assertNotIn("separate_pair_ownership_valid(",probe)
 
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
@@ -1519,7 +1548,7 @@ class Contract(unittest.TestCase):
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
         self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)",corrected)
         self.assertNotIn("MEM_SAFE_DELETE(layer.residual_stage);",corrected)
         kernel=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         layer_copy=kernel.split("static void copy_layer(",1)[1].split("MultiresSculptLayer *clone_detached(",1)[0]
@@ -1555,7 +1584,7 @@ class Contract(unittest.TestCase):
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
         self.assertNotIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
         self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
-        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages)",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)",corrected)
         self.assertIn("separate_corrected_carry_probe(",corrected)
         self.assertIn('return "Separate carry probe validated both children; publication is not yet available";',corrected)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
