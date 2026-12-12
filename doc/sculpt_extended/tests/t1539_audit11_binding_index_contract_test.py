@@ -1185,6 +1185,9 @@ class Contract(unittest.TestCase):
         self.assertLess(loose.index("clear_object_data = false;"),loose.index("ED_mesh_geometry_clear("))
         preflight=src.split("static bool mesh_separate_correction_preflight(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
         self.assertIn("correction_stage_present(",preflight)
+        self.assertIn("ID_REAL_USERS(&mesh->id) > 1",preflight)
+        self.assertIn("multires_count != 1",preflight)
+        self.assertIn("CustomData_external_test(",preflight)
         entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
         self.assertLess(entry.index("mesh_separate_correction_preflight("),entry.index("mesh_separate_selected("))
         self.assertEqual(entry.count("mesh_separate_correction_preflight("),2)
@@ -1197,6 +1200,10 @@ class Contract(unittest.TestCase):
         self.assertLess(entry.index("!preserves(before, after, native_sample"),entry.index("std::copy_n(rebased, 3, native_sample);"))
         self.assertLess(entry.index("!preserves(before, after, layer_sample"),entry.index("std::copy_n(rebased, 3, layer_sample);"))
         self.assertEqual(entry.count("if (publish)"),2)
+        self.assertLess(entry.index("correction_stage_present(*source_mmd)"),entry.index("multires_reshape_context_create_from_modifier("))
+        self.assertIn("Duplicate separated Multires corner identity",entry)
+        self.assertLess(entry.index("MEM_allocN_len(grid.disps)"),entry.index("for (const bool publish : {false, true})"))
+        self.assertLess(entry.index("MEM_allocN_len(destination_base)"),entry.index("destination_base[corner].level"))
 
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
