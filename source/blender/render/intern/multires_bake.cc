@@ -3135,7 +3135,8 @@ static bool finish_images(MultiresBakeRender &bake,
 
 static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
                                      const MultiresModifierData &multires_modifier,
-                                     const float4x4 &texture_mapping_matrix)
+                                     const float4x4 &texture_mapping_matrix,
+                                     const bool defer_evaluation = false)
 {
   subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, &multires_modifier);
@@ -3145,12 +3146,22 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
   }
   subdiv::displacement_attach_from_multires(subdiv, &mesh, &multires_modifier, texture_mapping_matrix);
 
+  /* subdiv_to_mesh initializes/refines its own evaluator. When preparing
+   * only its input descriptor, do not perform that work a second time. */
+  if (defer_evaluation) {
+    return subdiv;
+  }
+
   /* Initialization evaluation of the limit surface and the displacement. */
   if (!subdiv::eval_begin_from_mesh(subdiv, &mesh, subdiv::SUBDIV_EVALUATOR_TYPE_CPU)) {
     subdiv::free(subdiv);
     return nullptr;
   }
-  subdiv::eval_init_displacement(subdiv);
+  /* eval_begin_from_mesh already calls eval_init_displacement through
+   * eval_begin. Retain the historical explicit call for native A/B. */
+  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01")) {
+    subdiv::eval_init_displacement(subdiv);
+  }
 
   return subdiv;
 }
@@ -3188,14 +3199,23 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
                                     const float4x4 &texture_mapping_matrix,
                                     const MultiresBakeRender &bake)
 {
-  subdiv::Subdiv *subdiv = create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix);
+  const bool single_init = bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01");
+  ScopedBakeSubdiv owner(
+      create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix, single_init),
+      subdiv::free);
+  subdiv::Subdiv *subdiv = owner.get();
   if (!subdiv) {
     return nullptr;
   }
 
   subdiv::ToMeshSettings mesh_settings;
   mesh_settings.resolution = (1 << multires_modifier.lvl) + 1;
-  subdiv::displacement_attach_from_multires(subdiv, &base_mesh, &multires_modifier, texture_mapping_matrix);
+  if (!single_init) {
+    subdiv::displacement_attach_from_multires(
+        subdiv, &base_mesh, &multires_modifier, texture_mapping_matrix);
+  }
+  /* Both routes enter the native mesh converter. Its eval_begin_from_mesh
+   * initializes displacement and refines the exact same coarse geometry. */
   Mesh *result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
   if (result && result != &base_mesh && bake.shrinkwrap_modifier) {
     Array<float> masks;
@@ -3209,7 +3229,6 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
       result = nullptr;
     }
   }
-  subdiv::free(subdiv);
   return result;
 }
 

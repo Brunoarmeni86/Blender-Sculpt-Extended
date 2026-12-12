@@ -1354,4 +1354,22 @@ class Contract(unittest.TestCase):
         self.assertLess(finish.index("item.destination->float_data() != item.destination_float"),finish.index("std::swap(dst.float_buffer"))
         self.assertIn("BLENDER_MULTIRES_BAKE_STAGE_MIB",src)
 
+    def test_bake_single_evaluator_init_admission(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        mesh=Path("source/blender/blenkernel/intern/subdiv_mesh.cc").read_text()
+        ev=Path("source/blender/blenkernel/intern/subdiv_eval.cc").read_text()
+        create=src.split("static subdiv::Subdiv *create_subdiv(",1)[1].split("static std::unique_ptr<SubdivCCG> create_subdiv_ccg(",1)[0]
+        self.assertLess(create.index("displacement_attach_from_multires("),create.index("if (defer_evaluation)"))
+        self.assertLess(create.index("if (defer_evaluation)"),create.index("if (!subdiv::eval_begin_from_mesh"))
+        self.assertIn('if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01"))',create)
+        low=src.split("static Mesh *create_bake_level_mesh(",1)[1].split("}  // namespace render",1)[0]
+        self.assertIn("ScopedBakeSubdiv owner(",low)
+        self.assertIn("texture_mapping_matrix, single_init)",low)
+        self.assertLess(low.index("if (!single_init)"),low.index("subdiv::displacement_attach_from_multires("))
+        self.assertLess(low.index("subdiv::displacement_attach_from_multires("),low.index("subdiv::subdiv_to_mesh("))
+        self.assertNotIn("subdiv::free(subdiv);",low)
+        converter=mesh.split("Mesh *subdiv_to_mesh(",1)[1]
+        self.assertIn("eval_begin_from_mesh(subdiv, coarse_mesh, SUBDIV_EVALUATOR_TYPE_CPU)",converter)
+        self.assertIn("eval_init_displacement(subdiv);",ev.split("bool eval_begin_from_mesh(",1)[0])
+
 if __name__ == "__main__": unittest.main()
