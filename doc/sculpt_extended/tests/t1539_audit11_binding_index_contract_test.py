@@ -1225,7 +1225,7 @@ class Contract(unittest.TestCase):
         self.assertNotIn("ed::object::add_duplicate",probe)
         self.assertNotIn("EDBM_mesh_load_ex",probe)
         self.assertLess(probe.index("BM_mesh_bm_to_me(nullptr, separated.get()"),probe.index("separate_corner_partition_valid("))
-        self.assertLess(probe.index("remaining.reset();"),probe.index("copy_separate_private_without_corrections(candidate, *mmd);"))
+        self.assertLess(probe.index("remaining.reset();"),probe.index("copy_separate_private_subset(candidate, *mmd,"))
         self.assertLess(probe.index("if (corrected) {"),probe.index("separate_correction_storage_plan("))
         self.assertLess(probe.index("return \"Separate corrected partition validated; numeric rebase is not yet available\";"),
                         probe.index("remap_after_topology_edit(candidate, *part)"))
@@ -1341,10 +1341,12 @@ class Contract(unittest.TestCase):
         for name in ("first","second"):
             self.assertLess(probe.index("forget_borrowed_separate_companions("+name+"_candidate)"),
                             probe.index("> "+name+"_owner("))
-            self.assertLess(probe.index("> "+name+"_owner("),probe.index("copy_separate_private_without_corrections(candidate, *mmd);"))
+            self.assertLess(probe.index("> "+name+"_owner("),probe.index("copy_separate_private_subset(candidate, *mmd,"))
         self.assertEqual(probe.count("MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;"),2)
-        self.assertEqual(probe.count("copy(candidate, *mmd);"),1)
-        self.assertEqual(probe.count("copy_separate_private_without_corrections(candidate, *mmd);"),1)
+        self.assertEqual(probe.count("copy_separate_private_subset(candidate, *mmd,"),2)
+        self.assertNotIn("copy(candidate, *mmd);",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",probe)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, false)",probe)
         self.assertLess(probe.index("separate_source_ownership_valid(*mesh, *mmd)"),probe.index("BM_mesh_copy(&live_bm)"))
         self.assertNotIn("try_exchange_separate_pair(",probe)
         self.assertNotIn("separate_pair_ownership_valid(",probe)
@@ -1400,14 +1402,20 @@ class Contract(unittest.TestCase):
         self.assertIn("response::exact(f3(original->positions",probe)
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
-        self.assertIn("copy_separate_private_without_corrections(candidate, *mmd);",corrected)
+        self.assertIn("copy_separate_private_subset(candidate, *mmd,",corrected)
+        self.assertIn("child_index == 0 ? first_ids : second_ids, true)",corrected)
         self.assertNotIn("MEM_SAFE_DELETE(layer.residual_stage);",corrected)
         kernel=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         layer_copy=kernel.split("static void copy_layer(",1)[1].split("MultiresSculptLayer *clone_detached(",1)[0]
         self.assertIn("const bool omit_corrections = false",layer_copy)
         self.assertLess(layer_copy.index("dst.residual_stage_num = 0;"),layer_copy.index("if (!omit_corrections)"))
         self.assertLess(layer_copy.index("dst.axis_stage_num = 0;"),layer_copy.index("if (!omit_corrections)"))
-        self.assertIn("copy_impl(dst, src, false, false, true);",kernel)
+        self.assertIn("copy_impl(dst, src, false, false, omit_corrections, retained.as_span());",kernel)
+        self.assertIn("retained && !omit_high && src.disps[i].disps",layer_copy)
+        self.assertIn("retained && src.disps[i].hidden",layer_copy)
+        subset=kernel.split("bool copy_separate_private_subset(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
+        self.assertLess(subset.index("found != selected_ids.size()"),subset.index("copy_impl(dst,"))
+        self.assertIn("std::binary_search(selected_ids.begin(), selected_ids.end(),",subset)
         self.assertIn("separate_corrected_low_probe(*source_mesh, *mmd",corrected)
         self.assertIn("return \"Separate Low solve probe validated both children; publication is not yet available\";",corrected)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
