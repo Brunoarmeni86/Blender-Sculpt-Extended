@@ -1653,12 +1653,22 @@ static bool reference_symmetry_read(const Depsgraph &depsgraph,
   }
   const float4x4 &world = object.object_to_world();
   const float3 x = world.x_axis(), y = world.y_axis(), z = world.z_axis();
+  for (int c = 0; c < 4; c++) {
+    for (int row = 0; row < 4; row++) {
+      if (!std::isfinite(world[c][row])) {
+        return reject("Custom symmetry object transform must be finite");
+      }
+    }
+  }
   const float sx = math::length(x), sy = math::length(y), sz = math::length(z);
-  if (!std::isfinite(sx) || sx < 1e-8f ||
+  const float xy = math::dot(x,y), xz = math::dot(x,z), yz = math::dot(y,z);
+  const float orientation = math::dot(math::cross(x,y),z);
+  if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz) ||
+      !std::isfinite(xy) || !std::isfinite(xz) || !std::isfinite(yz) ||
+      !std::isfinite(orientation) || sx < 1e-8f ||
       std::abs(sx-sy) > sx*1e-5f || std::abs(sx-sz) > sx*1e-5f ||
-      std::abs(math::dot(x,y)) > sx*sx*1e-5f ||
-      std::abs(math::dot(x,z)) > sx*sx*1e-5f ||
-      std::abs(math::dot(y,z)) > sx*sx*1e-5f || math::dot(math::cross(x,y),z) <= 0) {
+      std::abs(xy) > sx*sx*1e-5f || std::abs(xz) > sx*sx*1e-5f ||
+      std::abs(yz) > sx*sx*1e-5f || orientation <= 0) {
     return reject("Custom symmetry prototype requires a positive uniform object scale without shear");
   }
   float3 location, rotation;
@@ -1768,6 +1778,13 @@ static bool reference_combined_passes(Object &object, const float4x4 &frame,
         custom = frame * flip * inverse;
       }
       const float4x4 candidate = local_matrix * custom;
+      for (int c = 0; c < 4; c++) {
+        for (int row = 0; row < 4; row++) {
+          if (!std::isfinite(candidate[c][row])) {
+            return reject("Combined symmetry transform is not finite");
+          }
+        }
+      }
       bool duplicate = false;
       for (const float4x4 &existing : passes) {
         float difference = 0.0f;

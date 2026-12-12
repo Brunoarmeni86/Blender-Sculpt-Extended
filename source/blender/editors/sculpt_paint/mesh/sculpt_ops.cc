@@ -3299,21 +3299,37 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     BKE_report(op->reports, RPT_ERROR, "Preview: use the highest Sculpt level and disable Sculpt Base Mesh");
     return OPERATOR_CANCELLED;
   }
+  /* Reject invalid operator inputs before preparing Undo or publishing a
+   * pending layer stroke. The BKE transfer remains the final authority. */
+  float3 origin, normal;
+  RNA_float_get_array(op->ptr, "plane_origin", origin);
+  RNA_float_get_array(op->ptr, "plane_normal", normal);
+  const float distance = RNA_float_get(op->ptr, "distance");
+  for (int axis = 0; axis < 3; axis++) {
+    if (!std::isfinite(origin[axis]) || !std::isfinite(normal[axis])) {
+      BKE_report(op->reports, RPT_ERROR, "Multires symmetry plane must be finite");
+      return OPERATOR_CANCELLED;
+    }
+  }
+  const float normal_length = math::length(normal);
+  if (!std::isfinite(normal_length) || normal_length < 1e-8f ||
+      !std::isfinite(distance) || distance <= 0.0f)
+  {
+    BKE_report(op->reports, RPT_ERROR, "Invalid Multires symmetry normal or distance");
+    return OPERATOR_CANCELLED;
+  }
   if (UndoStack *stack = ED_undo_stack_get()) {
     BKE_undosys_sculpt_step_pair_memfile(stack, C);
     ED_undosys_stack_memfile_id_changed_tag(stack, &ob->id);
     ED_undosys_stack_memfile_id_changed_tag(stack, ob->data);
   }
   if (!sculpt_multires_layer_commit_if_pending(*ob, *op)) return OPERATOR_CANCELLED;
-  float3 origin, normal;
-  RNA_float_get_array(op->ptr, "plane_origin", origin);
-  RNA_float_get_array(op->ptr, "plane_normal", normal);
   std::string error;
   const auto transfer = RNA_boolean_get(op->ptr, "base_surface") ?
       bke::multires_layers::symmetrize_multires_base : bke::multires_layers::symmetrize_active_detail;
   if (!transfer(*ob, origin, normal,
         RNA_boolean_get(op->ptr, "positive_source") ? 1.0f : -1.0f,
-        RNA_float_get(op->ptr, "distance"), RNA_boolean_get(op->ptr, "respect_mask"), error)) {
+        distance, RNA_boolean_get(op->ptr, "respect_mask"), error)) {
     BKE_report(op->reports, RPT_ERROR, error.c_str());
     return OPERATOR_CANCELLED;
   }

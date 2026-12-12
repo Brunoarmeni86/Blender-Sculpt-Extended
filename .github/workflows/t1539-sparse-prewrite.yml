@@ -54,6 +54,10 @@ jobs:
           /tmp/compact_halo
           g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_compact_mesh_normal_halo_test.cc -o /tmp/compact_halo_san
           /tmp/compact_halo_san
+      - name: CONV03 integrated symmetry and remesh Python syntax
+        run: |
+          python -m compileall -q scripts/startup/sculpt_extended_integrated
+          python -m py_compile doc/sculpt_extended/tests/pre54_symmetry_remesh_regression.py doc/sculpt_extended/tests/masked_remesh_operator_probe.py
       - name: CLEAN full Release configure contract self-test
         run: |
           python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test

@@ -1,5 +1,6 @@
 """Multires detail transfer in the shared Sculpt reference frame."""
 import bpy
+import math
 from bpy.props import FloatProperty, BoolProperty
 
 def install(reference_module):
@@ -20,11 +21,14 @@ def install(reference_module):
             if self.base_surface:self.layout.label(text='Preview: requires layers without L0 displacement')
         def execute(self,c):
             ob=c.object;s=ob.sculpt_symref_preview
+            if not all(math.isfinite(value) for row in ob.matrix_world for value in row):
+                self.report({'ERROR'},'Invalid object transform');return {'CANCELLED'}
             linear=ob.matrix_world.to_3x3();lengths=[linear.col[i].length for i in range(3)]
-            if min(lengths)<1e-8 or max(lengths)-min(lengths)>max(lengths)*1e-5 or linear.determinant()<=0 or any(abs(linear.col[i].dot(linear.col[j]))>lengths[i]*lengths[j]*1e-5 for i,j in ((0,1),(0,2),(1,2))):
+            if not all(math.isfinite(length) for length in lengths) or min(lengths)<1e-8 or max(lengths)-min(lengths)>max(lengths)*1e-5 or linear.determinant()<=0 or any(abs(linear.col[i].dot(linear.col[j]))>lengths[i]*lengths[j]*1e-5 for i,j in ((0,1),(0,2),(1,2))):
                 self.report({'ERROR'},'Preview: apply non-uniform or negative scale before continuing');return {'CANCELLED'}
             frame,valid=reference_module.reference_matrix(ob,c.evaluated_depsgraph_get())
-            if not valid:self.report({'ERROR'},'Invalid reference');return {'CANCELLED'}
+            if not valid or not all(math.isfinite(value) for row in frame for value in row):
+                self.report({'ERROR'},'Invalid reference');return {'CANCELLED'}
             axis='XYZ'.index(s.edit_direction[-1]);origin=ob.matrix_world.inverted()@frame.translation
             normal=(linear.transposed()@frame.to_3x3().col[axis]).normalized()
             try:

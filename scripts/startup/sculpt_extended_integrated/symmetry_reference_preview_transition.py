@@ -674,7 +674,7 @@ class MESH_OT_symmetrize_reference_preview(bpy.types.Operator):
         from pathlib import Path
         import importlib.util
         ob=c.object;s=ob.sculpt_symref_preview;sculpt=c.mode=='SCULPT'
-        if ob.data.users!=1 or ob.data.library or ob.data.shape_keys or any(m.type=='MULTIRES' for m in ob.modifiers) or (sculpt and ob.use_dynamic_topology_sculpting):
+        if (not sculpt and len(c.objects_in_mode)!=1) or ob.data.users!=1 or ob.data.library or ob.data.shape_keys or any(m.type=='MULTIRES' for m in ob.modifiers) or (sculpt and ob.use_dynamic_topology_sculpting):
             self.report({'ERROR'},'Rebuild requires a single-user mesh without Multires, shape keys or Dyntopo');return {'CANCELLED'}
         frame,valid=(ob.matrix_world,True) if self.space=='LOCAL' else reference_matrix(ob,c.evaluated_depsgraph_get())
         if not valid or abs(ob.matrix_world.determinant())<1e-12:
