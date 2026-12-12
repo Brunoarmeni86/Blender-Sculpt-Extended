@@ -176,6 +176,12 @@ class SeparateAllocationLedger {
     }
   }
 
+  bool contains(void *address) const { return entries_.find(address) != entries_.end(); }
+
+  /* Handoff only after complete detached construction. The descriptor now
+   * owns all registered allocations; never use on a partial copy. */
+  void release_all_to_owner() noexcept { entries_.clear(); }
+
   size_t size() const noexcept { return entries_.size(); }
 };
 
@@ -312,7 +318,8 @@ namespace bke::multires_layers {
 bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
-                                  bool omit_corrections);
+                                  bool omit_corrections,
+                                  const multires_layer_residual::SeparateOwnedPages &protected_pages);
 
 bool separate_correction_storage_plan(
     const MultiresModifierData &source,
