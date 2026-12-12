@@ -1031,6 +1031,24 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
   BLI_spin_unlock(&lock);
 }
 
+/* Preserve ordinary scanline rounding, but never convert out-of-range floats
+ * to int. A nonfinite edge is rejected by its caller; the defensive guard
+ * here also keeps this helper safe in isolation. */
+static int raster_clamped_ceil(const float coordinate, const int extent)
+{
+  if (extent <= 0 || !std::isfinite(coordinate)) {
+    return 0;
+  }
+  return int(std::clamp(double(ceilf(coordinate)), 0.0, double(extent)));
+}
+
+static bool raster_finite_triangle(const float2 &a, const float2 &b, const float2 &c)
+{
+  return std::isfinite(a.x) && std::isfinite(a.y) &&
+         std::isfinite(b.x) && std::isfinite(b.y) &&
+         std::isfinite(c.x) && std::isfinite(c.y);
+}
+
 static void rasterize_half_center_reference(const MultiresBaker &baker,
                                             const RasterizeTile &tile,
                                             const RasterizeTriangle &triangle,
@@ -1062,14 +1080,15 @@ static void rasterize_half_center_reference(const MultiresBaker &baker,
       std::swap(xl, xr);
     }
 
-    int xb = int(ceilf(xl));
-    int xe = int(ceilf(xr));
+    if (!std::isfinite(xl) || !std::isfinite(xr)) {
+      continue;
+    }
+    const int xb = raster_clamped_ceil(xl, w);
+    const int xe = raster_clamped_ceil(xr, w);
     if (xe <= 0 || xb >= w) {
       continue;
     }
 
-    xb = xb < 0 ? 0 : xb;
-    xe = xe >= w ? w : xe;
 
     for (int x = xb; x < xe; x++) {
       coverage_store_center_sample(baker, tile, triangle, x, y, result);
@@ -1096,6 +1115,9 @@ static void rasterize_triangle_center_reference(const MultiresBaker &baker,
     return;
   }
 
+  if (!raster_finite_triangle(low, mid, high)) {
+    return;
+  }
   if (low.y > mid.y && low.y > high.y) {
     std::swap(high, low);
   }
@@ -1106,10 +1128,14 @@ static void rasterize_triangle_center_reference(const MultiresBaker &baker,
     std::swap(low, mid);
   }
 
-  const bool mid_right = math::cross(mid - high, high - low) > 0;
-  const int y0 = int(ceilf(low.y));
-  const int ym = int(ceilf(mid.y));
-  const int y1 = int(ceilf(high.y));
+  const float orientation = math::cross(mid - high, high - low);
+  if (!std::isfinite(orientation)) {
+    return;
+  }
+  const bool mid_right = orientation > 0;
+  const int y0 = raster_clamped_ceil(low.y, tile.ibuf->y);
+  const int ym = raster_clamped_ceil(mid.y, tile.ibuf->y);
+  const int y1 = raster_clamped_ceil(high.y, tile.ibuf->y);
 
   rasterize_half_center_reference(
       baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, result);
@@ -1148,13 +1174,14 @@ static void rasterize_half_coverage(const MultiresBaker &baker,
       std::swap(xl, xr);
     }
 
-    int xb = int(ceilf(xl));
-    int xe = int(ceilf(xr));
+    if (!std::isfinite(xl) || !std::isfinite(xr)) {
+      continue;
+    }
+    const int xb = raster_clamped_ceil(xl, w);
+    const int xe = raster_clamped_ceil(xr, w);
     if (xe <= 0 || xb >= w) {
       continue;
     }
-    xb = xb < 0 ? 0 : xb;
-    xe = xe >= w ? w : xe;
 
     for (int x = xb; x < xe; x++) {
       coverage_store_sample(
@@ -1182,6 +1209,9 @@ static void rasterize_triangle_coverage(const MultiresBaker &baker,
     return;
   }
 
+  if (!raster_finite_triangle(low, mid, high)) {
+    return;
+  }
   if (low.y > mid.y && low.y > high.y) {
     std::swap(high, low);
   }
@@ -1192,10 +1222,14 @@ static void rasterize_triangle_coverage(const MultiresBaker &baker,
     std::swap(low, mid);
   }
 
-  const bool mid_right = math::cross(mid - high, high - low) > 0;
-  const int y0 = int(ceilf(low.y));
-  const int ym = int(ceilf(mid.y));
-  const int y1 = int(ceilf(high.y));
+  const float orientation = math::cross(mid - high, high - low);
+  if (!std::isfinite(orientation)) {
+    return;
+  }
+  const bool mid_right = orientation > 0;
+  const int y0 = raster_clamped_ceil(low.y, tile.ibuf->y);
+  const int ym = raster_clamped_ceil(mid.y, tile.ibuf->y);
+  const int y1 = raster_clamped_ceil(high.y, tile.ibuf->y);
 
   rasterize_half_coverage(
       baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, sample_offset, sample_index, result);
@@ -1311,12 +1345,13 @@ static void rasterize_half(const MultiresBaker &baker,
       std::swap(x_l, x_r);
     }
 
-    int iXl = int(ceilf(x_l));
-    int iXr = int(ceilf(x_r));
+    if (!std::isfinite(x_l) || !std::isfinite(x_r)) {
+      continue;
+    }
+    const int iXl = raster_clamped_ceil(x_l, w);
+    const int iXr = raster_clamped_ceil(x_r, w);
 
     if (iXr > 0 && iXl < w) {
-      iXl = iXl < 0 ? 0 : iXl;
-      iXr = iXr >= w ? w : iXr;
 
       for (int x = iXl; x < iXr; x++) {
         set_rast_triangle(baker, tile, triangle, x, y, result);
@@ -1440,6 +1475,9 @@ static void rasterize_triangle(const MultiresBaker &baker,
     return;
   }
 
+  if (!raster_finite_triangle(p_low, p_mid, p_high)) {
+    return;
+  }
   /* Sort by T. */
   if (p_low.y > p_mid.y && p_low.y > p_high.y) {
     std::swap(p_high.x, p_low.x);
@@ -1456,10 +1494,14 @@ static void rasterize_triangle(const MultiresBaker &baker,
   }
 
   /* Check if mid-point is to the left or to the right of the lo-hi edge. */
-  const bool is_mid_right = math::cross(p_mid - p_high, p_high - p_low) > 0;
-  const int ylo = int(ceilf(p_low.y));
-  const int yhi_beg = int(ceilf(p_mid.y));
-  const int yhi = int(ceilf(p_high.y));
+  const float orientation = math::cross(p_mid - p_high, p_high - p_low);
+  if (!std::isfinite(orientation)) {
+    return;
+  }
+  const bool is_mid_right = orientation > 0;
+  const int ylo = raster_clamped_ceil(p_low.y, tile.ibuf->y);
+  const int yhi_beg = raster_clamped_ceil(p_mid.y, tile.ibuf->y);
+  const int yhi = raster_clamped_ceil(p_high.y, tile.ibuf->y);
 
   rasterize_half(
       baker, tile, triangle, p_low, p_mid, p_low, p_high, ylo, yhi_beg, is_mid_right, result);

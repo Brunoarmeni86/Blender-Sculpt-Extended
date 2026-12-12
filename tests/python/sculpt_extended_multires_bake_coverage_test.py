@@ -178,6 +178,20 @@ int main(int argc,char **){
       Fixture mirrored;mirrored.raster(t);assert(f.buffers.mask_buffer==mirrored.buffers.mask_buffer);
     }
   }
+  // Legacy center route: reject nonfinite/overflowed coordinates, clamp large
+  // finite scanline bounds before integer conversion.
+  assert(raster_clamped_ceil(-1e30f,8)==0);
+  assert(raster_clamped_ceil(1e30f,8)==8);
+  assert(raster_clamped_ceil(3.125f,8)==4);
+  assert(raster_clamped_ceil(std::numeric_limits<float>::quiet_NaN(),8)==0);
+  assert(raster_clamped_ceil(2147483648.0f,std::numeric_limits<int>::max())==std::numeric_limits<int>::max());
+  quality_side=1;
+  {Fixture f(8,8,false);
+   auto t=tri(0,1,{{{1e30f,1e30f},{2e30f,1e30f},{1e30f,2e30f}}});f.raster(t);
+   t.tex_uvs[0].x=std::numeric_limits<float>::quiet_NaN();f.raster(t);
+   for(char mask:f.buffers.mask_buffer)assert(mask==FILTER_MASK_NULL);
+   t=tri(0,1,{{{0,0},{8,0},{0,8}}});f.raster(t);
+   assert(f.buffers.mask_buffer[0]==FILTER_MASK_USED);}
   quality_side=4;
   std::vector<RasterizeTriangle> triangles;
   for(int i=0;i<48;++i){float d=float(i%7)*.025f;triangles.push_back(tri(uint32_t(i),i+1,{{{d,d},{7.8f,d},{d,7.8f}}}));}
@@ -210,7 +224,8 @@ def main():
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     source = args.source.read_text()
-    names = ["barycentric_inside_triangle", "flush_pixel", "set_rast_triangle", "rasterize_half"]
+    names = ["barycentric_inside_triangle", "flush_pixel", "set_rast_triangle",
+             "raster_clamped_ceil", "raster_finite_triangle", "rasterize_half"]
     if "static void rasterize_triangle_quality_pixels(" in source:
         names.append("rasterize_triangle_quality_pixels")
     names.append("rasterize_triangle")
