@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include <fmt/format.h>
 
@@ -4959,6 +4960,116 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
   return true;
 }
 
+/* SEP09H1: copy two disconnected, completely selected/unselected
+ * face components directly into empty private BMeshes. Each corner's
+ * native displacement/visibility/mask is copied once, not first to a
+ * complete scratch BMesh and then again to the separated scratch.
+ * No general connected cut or loose geometry is admitted here.
+ * BM_mesh_copy_arrays temporarily writes source vertex/edge indices;
+ * restore every index and the dirty mask on all exits. Selection history,
+ * UV selection and custom-normal publication are NOT certified by this
+ * diagnostic. No private candidate is promoted to the live Edit Mesh. */
+static bool mesh_separate_copy_disconnected_probe(BMesh &source,
+                                                 BMesh &remaining,
+                                                 BMesh &separated)
+{
+  if (source.lnor_spacearr || source.uv_select_sync_valid ||
+      CustomData_has_layer(&source.ldata, CD_CUSTOMLOOPNORMAL) ||
+      remaining.totvert || remaining.totedge || remaining.totface ||
+      separated.totvert || separated.totedge || separated.totface)
+  {
+    return false;
+  }
+  struct Part {
+    std::vector<BMVert *> verts;
+    std::vector<BMEdge *> edges;
+    std::vector<BMFace *> faces;
+    int loops = 0;
+  };
+  Part parts[2];
+  std::unordered_map<const BMVert *, int> vertex_part;
+  std::unordered_map<const BMEdge *, int> edge_part;
+  vertex_part.reserve(source.totvert);
+  edge_part.reserve(source.totedge);
+  const auto claim = [](auto &map, const auto *elem, int side) {
+    const auto [it, inserted] = map.emplace(elem, side);
+    return inserted || it->second == side;
+  };
+  BMIter iter;
+  BMFace *face;
+  BM_ITER_MESH (face, &iter, &source, BM_FACES_OF_MESH) {
+    const int side = BM_elem_flag_test(face, BM_ELEM_SELECT) ? 1 : 0;
+    Part &part = parts[side];
+    part.faces.push_back(face);
+    part.loops += face->len;
+    BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+    const BMLoop *first = loop;
+    do {
+      if (!claim(vertex_part, loop->v, side) || !claim(edge_part, loop->e, side)) {
+        return false; /* A cut shares an edge or vertex with the other child. */
+      }
+    } while ((loop = loop->next) != first);
+  }
+  if (parts[0].faces.empty() || parts[1].faces.empty() ||
+      vertex_part.size() != size_t(source.totvert) ||
+      edge_part.size() != size_t(source.totedge) ||
+      parts[0].loops + parts[1].loops != source.totloop)
+  {
+    return false;
+  }
+
+  /* Allocate all source-index backup storage before native subset copies. */
+  struct IndexRestore {
+    BMesh &bm;
+    const char dirty;
+    std::vector<std::pair<BMVert *, int>> verts;
+    std::vector<std::pair<BMEdge *, int>> edges;
+    ~IndexRestore()
+    {
+      for (const auto &[v, index] : verts) BM_elem_index_set(v, index);
+      for (const auto &[e, index] : edges) BM_elem_index_set(e, index);
+      bm.elem_index_dirty = dirty;
+    }
+  } restore{source, source.elem_index_dirty, {}, {}};
+  restore.verts.reserve(source.totvert);
+  restore.edges.reserve(source.totedge);
+  BMVert *vert;
+  BM_ITER_MESH (vert, &iter, &source, BM_VERTS_OF_MESH) {
+    const auto it = vertex_part.find(vert);
+    if (it == vertex_part.end() ||
+        int(BM_elem_flag_test(vert, BM_ELEM_SELECT) != 0) != it->second) return false;
+    parts[it->second].verts.push_back(vert);
+    restore.verts.emplace_back(vert, BM_elem_index_get(vert));
+  }
+  BMEdge *edge;
+  BM_ITER_MESH (edge, &iter, &source, BM_EDGES_OF_MESH) {
+    const auto it = edge_part.find(edge);
+    if (it == edge_part.end() ||
+        int(BM_elem_flag_test(edge, BM_ELEM_SELECT) != 0) != it->second) return false;
+    parts[it->second].edges.push_back(edge);
+    restore.edges.emplace_back(edge, BM_elem_index_get(edge));
+  }
+  for (int side = 0; side < 2; side++) {
+    BMesh &dst = side == 0 ? remaining : separated;
+    Part &part = parts[side];
+    const BMAllocTemplate allocsize{int(part.verts.size()), int(part.edges.size()),
+                                    part.loops, int(part.faces.size())};
+    BM_mesh_copy_init_customdata(&dst, &source, &allocsize);
+    BM_mesh_copy_arrays(&source, &dst,
+                        part.verts.data(), uint(part.verts.size()),
+                        part.edges.data(), uint(part.edges.size()),
+                        part.faces.data(), uint(part.faces.size()));
+    dst.selectmode = source.selectmode;
+    dst.shapenr = source.shapenr;
+    if (dst.totvert != allocsize.totvert || dst.totedge != allocsize.totedge ||
+        dst.totloop != allocsize.totloop || dst.totface != allocsize.totface)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 /* SEP06: opt-in, bounded detached preparation experiment for Selection.
  * Run before the ordinary operator allocates a Main object or deletes any
  * live topology. BM_mesh_copy can refresh source index caches, but no
@@ -5222,16 +5333,26 @@ try
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
   using MeshOwner = std::unique_ptr<Mesh, decltype(free_mesh)>;
   using BMeshOwner = std::unique_ptr<BMesh, decltype(&BM_mesh_free)>;
+  const char *direct_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01");
+  const bool direct_subset = direct_flag && direct_flag[0] == '1' && direct_flag[1] == '\0';
   MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
-  BMeshOwner remaining(BM_mesh_copy(&live_bm), BM_mesh_free);
   BMeshCreateParams create_params{};
   create_params.use_toolflags = true;
+  BMeshOwner remaining(direct_subset ? BM_mesh_create(&bm_mesh_allocsize_default, &create_params) :
+                                      BM_mesh_copy(&live_bm), BM_mesh_free);
   BMeshOwner separated(BM_mesh_create(&bm_mesh_allocsize_default, &create_params), BM_mesh_free);
   if (!source_mesh || !remaining || !separated) {
     return "Separate private preparation allocation failed";
   }
-  BM_mesh_elem_toolflags_ensure(remaining.get());
-  BM_mesh_elem_toolflags_ensure(separated.get());
+  if (direct_subset) {
+    if (!mesh_separate_copy_disconnected_probe(live_bm, *remaining, *separated)) {
+      return "Separate direct subset requires disconnected fully selected face components without loose geometry or custom normals";
+    }
+    std::fprintf(stderr, "[BSE_SEPARATE] direct_subset=1 native_corner_copies=%d publish=0\n", live_bm.totloop);
+  }
+  else {
+    BM_mesh_elem_toolflags_ensure(remaining.get());
+    BM_mesh_elem_toolflags_ensure(separated.get());
   BM_mesh_copy_init_customdata(separated.get(), remaining.get(), &bm_mesh_allocsize_default);
   BM_mesh_elem_hflag_disable_all(
       remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, false);
@@ -5243,6 +5364,7 @@ try
                    "delete geom=%hvef context=%i", BM_ELEM_TAG, DEL_FACES))
   {
     return "Separate private BMesh preparation failed";
+    }
   }
 
   MeshOwner first(BKE_mesh_copy_for_eval(*mesh), free_mesh);
@@ -5456,6 +5578,9 @@ try
     }
     std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
+  }
+  if (direct_subset) {
+    return "Separate direct subset validated; publication is not yet available";
   }
   /* This is still a diagnostic: the candidate pair is destroyed here.
    * Companion ownership is now journaled. The complete Mesh/BMesh census
