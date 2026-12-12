@@ -330,6 +330,66 @@ static float4 face_center_uv_tangent_calc(const MeshArrays &mesh_arrays,
 /** \name Common data types and utilities
  * \{ */
 
+/* Compact owner keys preserve the exact lexicographic ordering of the wide
+ * key (center priority, raster triangle index). A reserved all-ones sentinel
+ * requires strictly fewer than 2^30 source quads. Larger surfaces keep the
+ * original 64-bit path; no lossy truncation or changed overlap policy. */
+struct QualityPixelOwners {
+  Array<uint32_t> compact;
+  Array<uint64_t> wide;
+
+  static bool compact_admitted(const int64_t quad_count)
+  {
+    return quad_count > 0 && quad_count < (int64_t(1) << 30);
+  }
+
+  static uint32_t compact_key(const uint64_t key)
+  {
+    return (uint32_t(key >> 32) << 31) | uint32_t(key);
+  }
+
+  bool is_empty() const
+  {
+    return compact.is_empty() && wide.is_empty();
+  }
+
+  uint64_t bytes() const
+  {
+    return uint64_t(compact.size()) * sizeof(uint32_t) +
+           uint64_t(wide.size()) * sizeof(uint64_t);
+  }
+
+  void initialize(const int64_t pixels, const bool use_compact)
+  {
+    compact = {};
+    wide = {};
+    if (use_compact) {
+      compact.reinitialize(pixels);
+      compact.fill(std::numeric_limits<uint32_t>::max());
+    }
+    else {
+      wide.reinitialize(pixels);
+      wide.fill(std::numeric_limits<uint64_t>::max());
+    }
+  }
+
+  /* Called only under the existing per-pixel coverage lock. */
+  bool better(const int64_t pixel, const uint64_t key) const
+  {
+    return compact.is_empty() ? key < wide[pixel] : compact_key(key) < compact[pixel];
+  }
+
+  void publish(const int64_t pixel, const uint64_t key)
+  {
+    if (compact.is_empty()) {
+      wide[pixel] = key;
+    }
+    else {
+      compact[pixel] = compact_key(key);
+    }
+  }
+};
+
 struct ExtraBuffers {
   Array<float> displacement_buffer;
   Array<char> mask_buffer;
@@ -344,7 +404,7 @@ struct ExtraBuffers {
 
   /* Normal/vector HQ chooses a stable triangle per texel, including partial
    * UV coverage. This temporary buffer is released after rasterization. */
-  Array<uint64_t> quality_pixel_owner;
+  QualityPixelOwners quality_pixel_owner;
 };
 
 struct CoverageLockPool {
@@ -454,7 +514,7 @@ static uint64_t extra_buffer_bytes(const ExtraBuffers &b)
          uint64_t(b.displacement_coverage_mask.size()) * sizeof(uint16_t) +
          uint64_t(b.displacement_center_buffer.size()) * sizeof(float) +
          uint64_t(b.displacement_center_valid.size()) * sizeof(char) +
-         uint64_t(b.quality_pixel_owner.size()) * sizeof(uint64_t);
+         b.quality_pixel_owner.bytes();
 }
 
 struct RasterizeResult {
@@ -1200,9 +1260,9 @@ static void set_rast_triangle(const MultiresBaker &baker,
           (uint64_t(!barycentric_inside_triangle(bary_uv)) << 32) | triangle.raster_index;
       SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
       BLI_spin_lock(&lock);
-      uint64_t &previous_owner = tile.extra_buffers->quality_pixel_owner[pixel];
-      if (owner < previous_owner && flush_pixel(baker, tile, triangle, x, y, result)) {
-        previous_owner = owner;
+      QualityPixelOwners &owners = tile.extra_buffers->quality_pixel_owner;
+      if (owners.better(pixel, owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
+        owners.publish(pixel, owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
       }
       BLI_spin_unlock(&lock);
@@ -1855,7 +1915,8 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
 
       /* Check whether the face is to be baked into the current image. */
       const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr < bake.ob_image.size() ? bake.ob_image[mat_nr] : nullptr;
+      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
+                                    bake.ob_image[mat_nr] : nullptr;
       if (face_image != &image) {
         continue;
       }
@@ -2050,7 +2111,8 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
 
       /* Check whether the face is to be baked into the current image. */
       const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr < bake.ob_image.size() ? bake.ob_image[mat_nr] : nullptr;
+      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
+                                    bake.ob_image[mat_nr] : nullptr;
       if (face_image != &image) {
         continue;
       }
@@ -2106,6 +2168,9 @@ static const Mesh *create_highres_mesh(const Mesh &bake_level_mesh,
   subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, &multires_modifier);
   subdiv::Subdiv *subdiv = subdiv::update_from_mesh(nullptr, &subdiv_settings, &bake_level_mesh);
+  if (!subdiv) {
+    return nullptr;
+  }
 
   subdiv::ToMeshSettings mesh_settings;
   mesh_settings.resolution = (1 << subdivide_level) + 1;
@@ -2245,10 +2310,7 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
   }
 
   const Mesh *highres_bake_mesh = result.highres_bake_mesh;
-  if (!highres_bake_mesh) {
-    highres_bake_mesh = create_highres_mesh(bake_level_mesh, *bake.multires_modifier);
-    result.highres_bake_mesh = highres_bake_mesh;
-  }
+  BLI_assert(highres_bake_mesh != nullptr);
 
   const Array<GridCoord> corner_grid_coords = get_highres_mesh_loop_grid_coords(
       *subdiv_ccg.subdiv,
@@ -2282,7 +2344,8 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
 
       /* Check whether the face is to be baked into the current image. */
       const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr < bake.ob_image.size() ? bake.ob_image[mat_nr] : nullptr;
+      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
+                                    bake.ob_image[mat_nr] : nullptr;
       if (face_image != &image) {
         continue;
       }
@@ -2321,6 +2384,13 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
 /** \name Image baking entry point
  * \{ */
 
+static bool bake_uses_highres_reference(const MultiresBakeRender &bake)
+{
+  return ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) &&
+         !bake.use_low_resolution_mesh &&
+         bake.multires_modifier->lvl != bake.multires_modifier->totlvl;
+}
+
 static void bake_single_image(MultiresBakeRender &bake,
                               const Mesh &bake_level_mesh,
                               const SubdivCCG &subdiv_ccg,
@@ -2330,9 +2400,7 @@ static void bake_single_image(MultiresBakeRender &bake,
                               ExtraBuffers &extra_buffers,
                               MultiresBakeResult &result)
 {
-  if (ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) &&
-      !bake.use_low_resolution_mesh &&
-      bake.multires_modifier->lvl != bake.multires_modifier->totlvl)
+  if (bake_uses_highres_reference(bake))
   {
     bake_single_image_displacement(
         bake, bake_level_mesh, subdiv_ccg, image, image_tile, ibuf, extra_buffers, result);
@@ -2403,8 +2471,14 @@ static void bake_images(MultiresBakeRender &bake,
         if (ELEM(bake.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) && quality_side > 1 &&
             multires_bake_quality_uv_coverage_enabled())
         {
-          extra_buffers.quality_pixel_owner.reinitialize(pixel_count);
-          extra_buffers.quality_pixel_owner.fill(std::numeric_limits<uint64_t>::max());
+          const int64_t quad_count = result.highres_bake_mesh ?
+                                         result.highres_bake_mesh->faces_num :
+                                         (bake.multires_modifier->lvl == 0 ?
+                                              bake_level_mesh.corners_num :
+                                              bake_level_mesh.faces_num);
+          const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
+                               QualityPixelOwners::compact_admitted(quad_count);
+          extra_buffers.quality_pixel_owner.initialize(pixel_count, compact);
         }
         if (bake.type == R_BAKE_DISPLACEMENT && quality_side > 1 && quality_side <= 4) {
           extra_buffers.displacement_coverage_mask.reinitialize(pixel_count);
@@ -2720,6 +2794,18 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
   }
 
   MultiresBakeResult result;
+  /* Prepare the high-reference mesh once, before acquiring any raster tile.
+   * It also provides the actual triangle-index bound for compact owners. */
+  if (bake_uses_highres_reference(bake)) {
+    BakeStageTimer timer("highres_reference");
+    result.highres_bake_mesh = create_highres_mesh(*bake_level_mesh, *bake.multires_modifier);
+    if (!result.highres_bake_mesh) {
+      if (bake_level_mesh != bake.base_mesh) {
+        BKE_id_free(nullptr, bake_level_mesh);
+      }
+      return false;
+    }
+  }
   {
     BakeStageTimer timer("image_initialize");
     initialize_images(bake);
