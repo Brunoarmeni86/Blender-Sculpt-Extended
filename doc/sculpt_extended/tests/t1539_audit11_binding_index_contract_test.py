@@ -993,4 +993,28 @@ class Contract(unittest.TestCase):
         self.assertIn("const bool success = RE_multires_bake_images(bake)",editor)
         self.assertIn("images may be partially updated",editor)
 
+    def test_bake_reference_refiner_and_invocation_scoped_geometry(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        high=src.split("static Array<GridCoord> get_highres_mesh_loop_grid_coords(",1)[1].split(
+            "static void bake_single_image_displacement(",1)[0]
+        self.assertIn("base_subdiv, base_mesh, multires_modifier.lvl",high)
+        self.assertIn("&reference_subdiv, &foreach_context, &mesh_settings, &bake_level_mesh",high)
+        self.assertNotIn("&base_subdiv, &foreach_context, &mesh_settings, &bake_level_mesh",high)
+        self.assertLess(high.index("data.bake_level_corner_grid_coords.size() != bake_level_mesh.corners_num"),
+                        high.index("foreach_context.loop"))
+        self.assertIn("data.bake_level_corner_grid_coords[corner].grid_index != grid",high)
+        self.assertIn("OffsetIndices<int> bake_level_faces",high)
+        self.assertNotIn("MeshArrays(bake_level_mesh)",high)
+        entry=src.split("bool RE_multires_bake_images(",1)[1]
+        self.assertLess(entry.index("create_highres_mesh("),entry.index("get_highres_mesh_loop_grid_coords("))
+        self.assertLess(entry.index("get_highres_mesh_loop_grid_coords("),entry.index("reference_subdiv.reset();",entry.index("get_highres_mesh_loop_grid_coords(")))
+        self.assertLess(entry.index("coord.grid_index < subdiv_ccg->grids_num"),entry.index("initialize_images(bake)"))
+        self.assertLess(entry.index("bake_images(bake,"),entry.index("corner_grid_coords = {};"))
+        self.assertLess(entry.index("corner_grid_coords = {};"),entry.index("finish_images(bake,"))
+        raster=src.split("static void bake_single_image_displacement(",1)[1].split(
+            "static bool bake_uses_highres_reference(",1)[0]
+        self.assertNotIn("get_highres_mesh_loop_grid_coords(",raster)
+        self.assertEqual(src.count("return std::move(data.corner_grid_coords);"),2)
+        self.assertIn("return std::move(tangent_data[0]);",src)
+
 if __name__ == "__main__": unittest.main()

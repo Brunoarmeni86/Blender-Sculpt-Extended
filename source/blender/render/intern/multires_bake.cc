@@ -76,6 +76,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <utility>
 
 #include "DNA_mesh_types.h"
 #include "DNA_modifier_types.h"
@@ -308,7 +309,7 @@ Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
                                                                   mesh_arrays.corner_normals,
                                                                   {mesh_arrays.uv_map});
 
-  return tangent_data[0];
+  return std::move(tangent_data[0]);
 }
 
 /* Calculate tangent space at the center of the face (grid coordinates (0, 0)). */
@@ -1961,7 +1962,7 @@ static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv
                                                           const int level)
 {
   struct SubdividedCornerGridCoordData {
-    MeshArrays coarse_mesh_arrays;
+    OffsetIndices<int> coarse_faces;
     Array<GridCoord> corner_grid_coords;
   };
 
@@ -1969,7 +1970,7 @@ static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv
   mesh_settings.resolution = (1 << level) + 1;
 
   SubdividedCornerGridCoordData data;
-  data.coarse_mesh_arrays = MeshArrays(coarse_mesh);
+  data.coarse_faces = coarse_mesh.faces();
 
   subdiv::ForeachContext foreach_context;
   foreach_context.user_data = &data;
@@ -2001,7 +2002,7 @@ static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv
         context->user_data);
 
     const float2 ptex_uv(u, v);
-    const IndexRange coarse_face = data->coarse_mesh_arrays.faces[coarse_face_index];
+    const IndexRange coarse_face = data->coarse_faces[coarse_face_index];
 
     GridCoord &corner_grid_coord = data->corner_grid_coords[subdiv_corner_index];
     corner_grid_coord.grid_index = coarse_face.start() + coarse_corner;
@@ -2019,7 +2020,7 @@ static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv
     return {};
   }
 
-  return data.corner_grid_coords;
+  return std::move(data.corner_grid_coords);
 }
 
 static void rasterize_subdivided_face(const MultiresBaker &baker,
@@ -2219,7 +2220,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
    * faces. */
 
   struct HighresCornerGridCoordData {
-    MeshArrays bake_level_mesh_arrays;
+    OffsetIndices<int> bake_level_faces;
     Array<GridCoord> bake_level_corner_grid_coords;
 
     Array<GridCoord> corner_grid_coords;
@@ -2233,7 +2234,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   mesh_settings.resolution = (1 << subdivide_level) + 1;
 
   HighresCornerGridCoordData data;
-  data.bake_level_mesh_arrays = MeshArrays(bake_level_mesh);
+  data.bake_level_faces = bake_level_mesh.faces();
   data.bake_level_corner_grid_coords = get_subdivided_corner_grid_coords(
       base_subdiv, base_mesh, multires_modifier.lvl);
   if (data.bake_level_corner_grid_coords.size() != bake_level_mesh.corners_num) {
@@ -2241,7 +2242,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   }
   /* The second traversal is over the already subdivided mesh. Validate the
    * four-corner grid association before the parallel interpolation. */
-  for (const IndexRange face : data.bake_level_mesh_arrays.faces) {
+  for (const IndexRange face : data.bake_level_faces) {
     if (face.size() != 4) {
       return {};
     }
@@ -2284,7 +2285,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
 
     const Span<GridCoord> bake_level_corner_grid_coords = data->bake_level_corner_grid_coords;
 
-    const IndexRange bake_level_face = data->bake_level_mesh_arrays.faces[bake_level_face_index];
+    const IndexRange bake_level_face = data->bake_level_faces[bake_level_face_index];
     BLI_assert(bake_level_face.size() == 4);
 
     const int bake_level_face_start = bake_level_face.start();
@@ -2316,7 +2317,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   {
     return {};
   }
-  return data.corner_grid_coords;
+  return std::move(data.corner_grid_coords);
 }
 
 static void bake_single_image_displacement(MultiresBakeRender &bake,
