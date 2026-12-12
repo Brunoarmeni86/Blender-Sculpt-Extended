@@ -559,7 +559,7 @@ void filter_compress(const Span<T> src,
 {
   PRF_scope(ProfileCategory::Editor);
   const char *force_raw = std::getenv("BLENDER_SCULPT_UNDO_FORCE_RAW_V01");
-  if (force_raw && force_raw[0] == '1' && force_raw[1] == '\0') {
+  if (src.is_empty() || (force_raw && force_raw[0] == '1' && force_raw[1] == '\0')) {
     store_raw_undo(src, compress_buffer);
     return;
   }
@@ -578,7 +578,12 @@ void filter_compress(const Span<T> src,
                                         filter_buffer.data(),
                                         filter_buffer.size(),
                                         zstd_level);
-  if (ZSTD_isError(dst_size)) {
+  /* Incompressible nodes need not occupy more retained memory than the
+   * existing exact raw representation. Its marker is already supported
+   * by all readers; no new encoding or Undo layout. */
+  if (ZSTD_isError(dst_size) ||
+      (dst_size >= sizeof(raw_undo_magic) &&
+       dst_size - sizeof(raw_undo_magic) >= size_t(src.size_in_bytes()))) {
     store_raw_undo(src, compress_buffer);
     return;
   }
