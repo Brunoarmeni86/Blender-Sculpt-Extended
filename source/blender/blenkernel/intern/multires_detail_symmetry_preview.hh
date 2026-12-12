@@ -474,6 +474,120 @@ bool symmetry_correction_preflight(const Object &object,
         }
         samples.push_back(sample);
       }
+      /* Capture other-only and active-without-Axis/Low lanes from independent
+       * bindings. Retire the previous evaluator before building the next;
+       * never mute an owner borrowed by an existing evaluator. */
+      const char *isolate=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_ISOLATE");
+      if (isolate && std::strcmp(isolate,"1")==0) {
+        if (base_surface || !read_active || selected->sculpt_uid<=0)
+          return fail("Correction symmetry isolation: requires effective active detail");
+        evaluator.reset();
+        struct LaneSample {
+          float3 limit, displacement, final;
+          std::array<double,3> low;
+        };
+        const auto capture = [&](bool mute, bool clear_axis, bool clear_low,
+                                 std::vector<LaneSample> &out) {
+          MultiresModifierData shadow=dna::shallow_copy(mmd);
+          Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+          int index=0, matched=0;
+          for (const auto &entry : mmd.sculpt_layers) {
+            auto &dst=stack[index++];
+            dst=entry;
+            if (&entry!=selected) continue;
+            ++matched;
+            if (mute) dst.strength=0.0f;
+            if (mute || clear_axis) {
+              dst.axis_stage=nullptr;
+              dst.axis_stage_num=0;
+            }
+            if (mute || clear_low) {
+              dst.residual_stage=nullptr;
+              dst.residual_stage_num=0;
+            }
+          }
+          if (matched!=1 || index!=stack.size()) return false;
+          for (int j=0;j<stack.size();++j) {
+            stack[j].prev=j?&stack[j-1]:nullptr;
+            stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
+          }
+          shadow.sculpt_layers.first=&stack.first();
+          shadow.sculpt_layers.last=&stack.last();
+          /* Declaration order ensures borrowed stack lives until reader death. */
+          subdiv::Settings lane_settings;
+          BKE_multires_subdiv_settings_init(&lane_settings,&shadow);
+          std::unique_ptr<subdiv::Subdiv,decltype(&subdiv::free)> lane(
+              subdiv::new_from_mesh(&lane_settings,&mesh),subdiv::free);
+          if (!lane) return false;
+          subdiv::displacement_attach_from_multires(lane.get(),&mesh,&shadow,float4x4::identity());
+          if (!subdiv::displacement_bind_staged_corrections(*lane,mesh,shadow) ||
+              !subdiv::eval_begin_from_mesh(lane.get(),&mesh,subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+            return false;
+          const auto lane_offsets=subdiv::face_ptex_offset_get(lane.get());
+          /* Recheck the mapping from the fresh reader, not the freed baseline. */
+          if (lane_offsets.size()!=faces.size()+1) return false;
+          std::vector<LaneSample> result;
+          result.reserve(samples.size());
+          for (const auto &sample : samples) {
+            const int g=resolved.at(sample.key.first), f=grid_faces[g];
+            if (lane_offsets[f]!=sample.ptex || lane_offsets[f+1]-lane_offsets[f]!=1)
+              return false;
+            LaneSample item{};
+            float3 du,dv;
+            subdiv::eval_limit_point_and_derivatives(lane.get(),sample.ptex,sample.u,sample.v,
+                                                      item.limit,du,dv);
+            subdiv::eval_displacement(lane.get(),sample.ptex,sample.u,sample.v,du,dv,item.displacement);
+            if (!subdiv::eval_bound_multires_residual_rc2(lane.get(),sample.ptex,sample.u,
+                                                          sample.v,item.low)) return false;
+            item.final=subdiv::eval_final_point(lane.get(),sample.ptex,sample.u,sample.v);
+            if (!finite(item.limit) || !finite(item.displacement) || !finite(item.final))
+              return false;
+            float3 rebuilt=item.limit+item.displacement;
+            for (int a=0;a<3;++a) {
+              if (!std::isfinite(item.low[a]) ||
+                  std::memcmp(&item.limit[a],&sample.limit[a],sizeof(float))!=0) return false;
+              if (item.low[a]!=0.0)
+                rebuilt[a]=float((double(item.limit[a])+double(item.displacement[a]))+item.low[a]);
+              if (std::memcmp(&rebuilt[a],&item.final[a],sizeof(float))!=0) return false;
+            }
+            result.push_back(item);
+          }
+          out.swap(result);
+          return true;
+        };
+        std::vector<LaneSample> others, high_only, no_low;
+        if (!capture(true,true,true,others) ||
+            !capture(false,true,true,high_only) ||
+            !capture(false,false,true,no_low))
+          return fail("Correction symmetry isolation: detached native lane refused");
+        size_t active_effect=0,axis_effect=0,low_effect=0,other_low=0;
+        for (size_t j=0;j<samples.size();++j) {
+          bool active_changed=false,axis_changed=false,low_changed=false,other_nonzero=false;
+          for (int a=0;a<3;++a) {
+            /* Compare evaluated lanes, not a purported linear tangent delta.
+             * Other Low is independently evaluated in original stack order. */
+            active_changed |= std::memcmp(&samples[j].final[a],&others[j].final[a],sizeof(float))!=0;
+            axis_changed |= std::memcmp(&no_low[j].final[a],&high_only[j].final[a],sizeof(float))!=0;
+            low_changed |= std::memcmp(&samples[j].final[a],&no_low[j].final[a],sizeof(float))!=0;
+            other_nonzero |= others[j].low[a]!=0.0;
+            if (high_only[j].low[a]!=others[j].low[a] || no_low[j].low[a]!=others[j].low[a])
+              return fail("Correction symmetry isolation: other Low response changed");
+          }
+          active_effect+=active_changed;
+          axis_effect+=axis_changed;
+          low_effect+=low_changed;
+          other_low+=other_nonzero;
+        }
+        std::printf("[BSE_SYMMETRY_CORRECTION_ISOLATION] result=LANES_EXACT samples=%llu "
+                    "active_effect=%llu axis_effect=%llu low_effect=%llu other_low=%llu "
+                    "master_stores=0 authority=0\n",
+                    static_cast<unsigned long long>(samples.size()),
+                    static_cast<unsigned long long>(active_effect),
+                    static_cast<unsigned long long>(axis_effect),
+                    static_cast<unsigned long long>(low_effect),
+                    static_cast<unsigned long long>(other_low));
+        std::fflush(stdout);
+      }
       std::printf("[BSE_SYMMETRY_CORRECTION_RESPONSE] result=RAW_EXACT samples=%llu "
                   "low_active=%llu reader_visits=%llu response_columns=%llu active_census=%d "
                   "master_stores=0 authority=0\n",
