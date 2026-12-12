@@ -4958,12 +4958,15 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
                  "[BSE_SEPARATE] partition=1 corrected=1 layers=%zu axis=%zu low=%zu rebase=%zu publish=0\n",
                  plans.size(), axis, low, rebase);
     const char *numeric = BLI_getenv("BLENDER_MULTIRES_SEPARATE_LOW_SOLVE_V01");
-    if (!numeric || numeric[0] != '1' || numeric[1] != '\0') {
+    const bool solve_low = numeric && numeric[0] == '1' && numeric[1] == '\0';
+    const char *carry_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CARRY_V01");
+    const bool carry = carry_flag && carry_flag[0] == '1' && carry_flag[1] == '\0';
+    if (!solve_low && !carry) {
       return "Separate corrected partition validated; numeric rebase is not yet available";
     }
-    if (plans.size() != 1 || mmd->sculpt_layers.count() != 1 ||
-        axis != 0 || low == 0 || mmd->sculpt_displacement_enabled ||
-        mmd->sculpt_shrinkwrap_enabled)
+    if ((!carry && (plans.size() != 1 || mmd->sculpt_layers.count() != 1 ||
+                   axis != 0 || low == 0)) ||
+        mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled)
     {
       return "Separate Low solve probe requires one effective Low-only layer without modifiers";
     }
@@ -4975,7 +4978,6 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     source_frames.sculpt_layers = {};
     for (int child_index = 0; child_index < 2; child_index++) {
       Mesh *part = child_index == 0 ? first.get() : second.get();
-      const auto &prior = child_index == 0 ? plans[0].split.first : plans[0].split.second;
       MultiresModifierData candidate = dna::shallow_copy(*mmd);
       copy(candidate, *mmd);
       const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
@@ -4987,6 +4989,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       for (MultiresSculptLayer &layer : candidate.sculpt_layers) {
         MEM_SAFE_DELETE(layer.residual_stage);
         layer.residual_stage_num = 0;
+        MEM_SAFE_DELETE(layer.axis_stage);
+        layer.axis_stage_num = 0;
       }
       if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
         return "Separate Low solve probe failed private High remap";
@@ -4998,15 +5002,28 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       {
         return error;
       }
-      if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior)) {
-        return "Separate Low solve probe refused native reconstruction";
+      if (carry) {
+        if (!separate_corrected_carry_probe(
+                *source_mesh, *mmd, *part, candidate, plans, child_index == 0))
+        {
+          return "Separate carry probe refused exact High or multilayer native response";
+        }
+      }
+      else {
+        const auto &prior = child_index == 0 ? plans[0].split.first : plans[0].split.second;
+        if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior)) {
+          return "Separate Low solve probe refused native reconstruction";
+        }
       }
       if (!separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
         return "Separate Low solve probe refused HR channel ownership or payload mismatch";
       }
       std::fprintf(stderr,
-                   "[BSE_SEPARATE] low_solve_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
-                   child_index);
+                   "[BSE_SEPARATE] %s_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
+                   carry ? "carry" : "low_solve", child_index);
+    }
+    if (carry) {
+      return "Separate carry probe validated both children; publication is not yet available";
     }
     return "Separate Low solve probe validated both children; publication is not yet available";
   }
