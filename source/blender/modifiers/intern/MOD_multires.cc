@@ -1275,39 +1275,6 @@ static void polypaint_evaluated_mesh_color(const MultiresModifierData &source,
 
 /* Use the same mask evaluator and subdivision vertex indexing as CCG. This keeps
  * Object/Render evaluation and Bake consistent with the live Sculpt preview. */
-static Array<float> multires_shrinkwrap_mesh_masks(bke::subdiv::Subdiv &subdiv,
-                                                 const bke::subdiv::ToMeshSettings &settings,
-                                                 const Mesh &base_mesh,
-                                                 const int verts_num)
-{
-  SubdivCCGMaskEvaluator evaluator{};
-  if (!BKE_subdiv_ccg_mask_init_from_paint(&evaluator, &base_mesh)) {
-    return {};
-  }
-  Array<float> masks(verts_num, 0.0f);
-  struct UserData {
-    SubdivCCGMaskEvaluator *evaluator;
-    MutableSpan<float> masks;
-  } data{&evaluator, masks};
-  bke::subdiv::ForeachContext context{};
-  context.user_data = &data;
-  context.vert_corner = context.vert_edge = [](
-      const bke::subdiv::ForeachContext *ctx, void *, const int ptex, const float u,
-      const float v, int, int, int, const int vert) {
-    auto &data = *static_cast<UserData *>(ctx->user_data);
-    data.masks[vert] = data.evaluator->eval_mask(data.evaluator, ptex, u, v);
-  };
-  context.vert_inner = [](
-      const bke::subdiv::ForeachContext *ctx, void *, const int ptex, const float u,
-      const float v, int, int, const int vert) {
-    auto &data = *static_cast<UserData *>(ctx->user_data);
-    data.masks[vert] = data.evaluator->eval_mask(data.evaluator, ptex, u, v);
-  };
-  bke::subdiv::foreach_subdiv_geometry(&subdiv, &context, &settings, &base_mesh);
-  evaluator.free(&evaluator);
-  return masks;
-}
-
 static Mesh *multires_as_mesh(const MultiresModifierData *mmd,
                               const ModifierEvalContext *ctx,
                               Mesh *mesh,
@@ -1338,10 +1305,17 @@ static Mesh *multires_as_mesh(const MultiresModifierData *mmd,
       polypaint_evaluated_mesh_color(*source, *mesh, *result, subdiv, &mesh_settings);
     }
     if (mmd->sculpt_shrinkwrap_enabled) {
-      const Array<float> masks = multires_shrinkwrap_mesh_masks(
-          *subdiv, mesh_settings, *mesh, result->verts_num);
-      bke::multires_layers::shrinkwrap_mesh(
-          ctx->depsgraph, *ctx->object, *mmd, *result, true, masks);
+      Array<float> masks;
+      if (bke::multires_layers::shrinkwrap_mesh_masks(
+              *subdiv, mesh_settings, *mesh, result->verts_num, masks))
+      {
+        bke::multires_layers::shrinkwrap_mesh(
+            ctx->depsgraph, *ctx->object, *mmd, *result, true, masks);
+      }
+      else {
+        BKE_modifier_set_error(ctx->object, const_cast<ModifierData *>(&mmd->modifier),
+                               "Cannot evaluate Multires Shrinkwrap masks");
+      }
     }
   }
   return result;

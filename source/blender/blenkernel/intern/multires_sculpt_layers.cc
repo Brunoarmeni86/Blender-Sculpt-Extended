@@ -56,6 +56,8 @@
 #include "BKE_shrinkwrap.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_subdiv_eval.hh"
+#include "BKE_subdiv_foreach.hh"
+#include "BKE_subdiv_mesh.hh"
 #ifdef WITH_OPENSUBDIV
 #  include "opensubdiv_evaluator.hh"
 #  include "opensubdiv_evaluator_capi.hh"
@@ -884,6 +886,55 @@ static bool shrinkwrap_enabled(const MultiresModifierData &mmd)
 {
   return mmd.sculpt_shrinkwrap_enabled && mmd.sculpt_shrinkwrap_target &&
          mmd.sculpt_shrinkwrap_strength > 0.0f;
+}
+
+bool shrinkwrap_mesh_masks(bke::subdiv::Subdiv &subdiv,
+                                                 const bke::subdiv::ToMeshSettings &settings,
+                                                 const Mesh &base_mesh,
+                                                 const int verts_num,
+                                                 Array<float> &r_masks)
+{
+  r_masks = {};
+  if (!CustomData_has_layer(&base_mesh.corner_data, CD_GRID_PAINT_MASK)) {
+    return true;
+  }
+  if (verts_num <= 0) {
+    return false;
+  }
+  SubdivCCGMaskEvaluator evaluator{};
+  if (!BKE_subdiv_ccg_mask_init_from_paint(&evaluator, &base_mesh)) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { evaluator.free(&evaluator); });
+  Array<float> masks(verts_num, 0.0f);
+  struct UserData {
+    SubdivCCGMaskEvaluator *evaluator;
+    MutableSpan<float> masks;
+  } data{&evaluator, masks};
+  bke::subdiv::ForeachContext context{};
+  context.user_data = &data;
+  context.vert_corner = context.vert_edge = [](
+      const bke::subdiv::ForeachContext *ctx, void *, const int ptex, const float u,
+      const float v, int, int, int, const int vert) {
+    auto &data = *static_cast<UserData *>(ctx->user_data);
+    data.masks[vert] = data.evaluator->eval_mask(data.evaluator, ptex, u, v);
+  };
+  context.vert_inner = [](
+      const bke::subdiv::ForeachContext *ctx, void *, const int ptex, const float u,
+      const float v, int, int, const int vert) {
+    auto &data = *static_cast<UserData *>(ctx->user_data);
+    data.masks[vert] = data.evaluator->eval_mask(data.evaluator, ptex, u, v);
+  };
+  if (!bke::subdiv::foreach_subdiv_geometry(&subdiv, &context, &settings, &base_mesh)) {
+    return false;
+  }
+  for (const float mask : masks) {
+    if (!std::isfinite(mask)) {
+      return false;
+    }
+  }
+  r_masks = std::move(masks);
+  return true;
 }
 
 bool shrinkwrap_mesh(Depsgraph *depsgraph,

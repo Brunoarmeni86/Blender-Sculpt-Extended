@@ -1138,8 +1138,8 @@ class Contract(unittest.TestCase):
         batch=render.split("bool RE_multires_bake_passes(",1)[1]
         self.assertLess(batch.index("value != first.texture_mapping_matrix[col][row]"),
                         batch.index("create_subdiv_ccg("))
-        self.assertIn("create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
-        self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
+        self.assertIn("create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix,",batch)
+        self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first)",batch)
 
     def test_bake_leading_deform_cage_snapshot_lifetime(self):
         src=Path("source/blender/editors/object/object_bake.cc").read_text()
@@ -1158,5 +1158,20 @@ class Contract(unittest.TestCase):
             "static bool init_multiresbake_job(",1)[0]
         self.assertLess(sync.index("multiresbake_capture_cage("),sync.index("multiresbake_capture_source("))
         self.assertLess(sync.index("owned_cages.append"),sync.index("clear_images_poly("))
+
+    def test_bake_shrinkwrap_synchronous_projection_contract(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        editor=Path("source/blender/editors/object/object_bake.cc").read_text()
+        mod=Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        batch=src.split("bool RE_multires_bake_passes(",1)[1]
+        self.assertIn("live_shrinkwrap != (first.shrinkwrap_modifier != nullptr)",batch)
+        self.assertLess(batch.index("bke::multires_layers::shrinkwrap_ccg("),batch.index("BKE_subdiv_ccg_recalc_normals"))
+        self.assertLess(batch.index("BKE_subdiv_ccg_recalc_normals"),batch.index("subdiv_ccg->normals = {};"))
+        self.assertIn("bke::multires_layers::shrinkwrap_mesh_masks(",src)
+        self.assertIn("bke::multires_layers::shrinkwrap_mesh_masks(",mod)
+        self.assertIn("shrinkwrap_l0_reference",batch)
+        self.assertIn("Live Multires Shrinkwrap currently requires synchronous Bake",editor)
+        self.assertIn("nullptr, reports))",editor)
+        self.assertIn("&bake, op->reports))",editor)
 
 if __name__ == "__main__": unittest.main()

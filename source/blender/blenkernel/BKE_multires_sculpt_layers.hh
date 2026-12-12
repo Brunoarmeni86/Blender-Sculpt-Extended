@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include "BLI_array.hh"
 #include "BLI_span.hh"
 #include "BLI_function_ref.hh"
 #include "BLI_vector.hh"
@@ -28,6 +29,11 @@ struct MultiresLayerResidualStage;
 struct MultiresLayerAxisStage;
 struct MultiresColorGrid;
 struct MultiresFaceSetGrid;
+
+namespace bke::subdiv {
+struct Subdiv;
+struct ToMeshSettings;
+}
 
 namespace bke::multires_layers {
 
@@ -180,6 +186,13 @@ bool bake_texture_displacement_to_active(Depsgraph *depsgraph,
                                          Object &object,
                                          bool respect_mask,
                                          bool &r_used_mask);
+/** Sample the native grid mask onto a detached subdivided mesh.
+ * True with an empty result means no grid mask exists; false is a sampling failure. */
+bool shrinkwrap_mesh_masks(subdiv::Subdiv &subdiv,
+                           const subdiv::ToMeshSettings &settings,
+                           const Mesh &base_mesh,
+                           int verts_num,
+                           Array<float> &r_masks);
 bool shrinkwrap_mesh(Depsgraph *depsgraph,
                      Object &object,
                      const MultiresModifierData &mmd,

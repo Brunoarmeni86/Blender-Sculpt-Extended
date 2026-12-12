@@ -21,6 +21,8 @@ namespace blender {
 
 struct Image;
 struct Mesh;
+struct Depsgraph;
+struct Object;
 struct MultiresBakeRender;
 struct MultiresModifierData;
 
@@ -31,6 +33,10 @@ struct MultiresBakeRender {
   MultiresModifierData *multires_modifier = nullptr;
   /* Frozen at operator admission; never query scene transforms from raster workers. */
   float4x4 texture_mapping_matrix = float4x4::identity();
+  /* Optional synchronous live projection context. Never retained by worker jobs. */
+  Depsgraph *shrinkwrap_depsgraph = nullptr;
+  Object *shrinkwrap_object = nullptr;
+  const MultiresModifierData *shrinkwrap_modifier = nullptr;
 
   int bake_margin = 0;
   eBakeMarginType bake_margin_type = R_BAKE_ADJACENT_FACES;

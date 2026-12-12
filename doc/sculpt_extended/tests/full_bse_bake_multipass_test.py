@@ -48,7 +48,8 @@ struct Mesh {
   void tag_positions_changed(){}
 };
 struct MultiresSculptLayer{bool base_deltas=false;int base_verts_num=0;bool effective=false;float weight=0;};
-struct MultiresModifierData{int lvl=1,totlvl=4;std::vector<MultiresSculptLayer> sculpt_layers;};
+struct Object{};struct Depsgraph{};
+struct MultiresModifierData{int lvl=1,totlvl=4;std::vector<MultiresSculptLayer> sculpt_layers;bool sculpt_shrinkwrap_enabled=false;Object *sculpt_shrinkwrap_target=nullptr;float sculpt_shrinkwrap_strength=1;};
 namespace bke::multires_layers {
 bool is_effective(const MultiresSculptLayer &layer){return layer.effective;}
 bool base_deltas_apply(const MultiresModifierData &mmd,float &position){
@@ -65,6 +66,8 @@ template<class T,class... A>bool ELEM(T a,A... b){return ((a==b)||...);}
 struct MultiresBakeRender {
   Mesh*base_mesh=nullptr;MultiresModifierData*multires_modifier=nullptr;
   Type type=R_BAKE_NORMALS;std::vector<Image*> ob_image;float4x4 texture_mapping_matrix;
+  Depsgraph *shrinkwrap_depsgraph=nullptr;Object *shrinkwrap_object=nullptr;
+  const MultiresModifierData *shrinkwrap_modifier=nullptr;
   bool stop=false,fail=false,stop_after=false,high_reference=false;
 };
 namespace render {
@@ -74,7 +77,7 @@ float ccg_source_position=0,level_source_position=0;
 int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
 struct SubdivCCG{
-  std::vector<float> positions{1,2,3},normals{1,2,3};
+  std::vector<float> positions{1,2,3},normals{1,2,3},masks;
   ~SubdivCCG(){++ccg_destroy;}
 };
 struct BakeStageTimer{explicit BakeStageTimer(const char*){}};
@@ -86,11 +89,17 @@ bool bake_vse_flag(const char *n){
 bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
 struct BakeReferenceCache{bool ready=false;bool high=false;};
 Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
-std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
-Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
+std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,bool){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
+Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &,const float4x4 &,const MultiresBakeRender &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
 void BKE_id_free(void*,Mesh *m){++mesh_destroy;delete m;}
 }
+namespace bke::multires_layers {
+bool shrinkwrap_ccg(Depsgraph*,Object&,const MultiresModifierData&,const Mesh&,render::SubdivCCG&,bool){return true;}
+bool shrinkwrap_mesh(Depsgraph*,Object&,const MultiresModifierData&,Mesh&){return true;}
+}
 using namespace render;
+void BKE_subdiv_ccg_average_grids(SubdivCCG&,bool){}
+void BKE_subdiv_ccg_recalc_normals(SubdivCCG&,bool){}
 bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,const Mesh &source,Mesh *mesh,
                         BakeReferenceCache &reference,bool keep,bool last){
   assert(ccg&&mesh&&source.position==ccg_source_position);

@@ -2832,7 +2832,8 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
 
 static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
                                                     const MultiresModifierData &multires_modifier,
-                                                    const float4x4 &texture_mapping_matrix)
+                                                    const float4x4 &texture_mapping_matrix,
+                                                    const bool need_shrinkwrap_mask)
 {
   subdiv::Subdiv *subdiv = create_subdiv(mesh, multires_modifier, texture_mapping_matrix);
   if (!subdiv) {
@@ -2842,14 +2843,25 @@ static std::unique_ptr<SubdivCCG> create_subdiv_ccg(const Mesh &mesh,
   SubdivToCCGSettings settings;
   settings.resolution = (1 << multires_modifier.totlvl) + 1;
   settings.need_normal = true;
-  settings.need_mask = false;
-
-  return BKE_subdiv_to_ccg(*subdiv, settings, mesh);
+  settings.need_mask = need_shrinkwrap_mask &&
+      CustomData_has_layer(&mesh.corner_data, CD_GRID_PAINT_MASK);
+  SubdivCCGMaskEvaluator mask_evaluator{};
+  if (settings.need_mask && !BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator, &mesh)) {
+    subdiv::free(subdiv);
+    return nullptr;
+  }
+  std::unique_ptr<SubdivCCG> ccg = BKE_subdiv_to_ccg(
+      *subdiv, settings, mesh, settings.need_mask ? &mask_evaluator : nullptr);
+  if (settings.need_mask) {
+    mask_evaluator.free(&mask_evaluator);
+  }
+  return ccg;
 }
 
 static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
                                     const MultiresModifierData &multires_modifier,
-                                    const float4x4 &texture_mapping_matrix)
+                                    const float4x4 &texture_mapping_matrix,
+                                    const MultiresBakeRender &bake)
 {
   subdiv::Subdiv *subdiv = create_subdiv(base_mesh, multires_modifier, texture_mapping_matrix);
   if (!subdiv) {
@@ -2860,6 +2872,18 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
   mesh_settings.resolution = (1 << multires_modifier.lvl) + 1;
   subdiv::displacement_attach_from_multires(subdiv, &base_mesh, &multires_modifier, texture_mapping_matrix);
   Mesh *result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
+  if (result && result != &base_mesh && bake.shrinkwrap_modifier) {
+    Array<float> masks;
+    if (!bke::multires_layers::shrinkwrap_mesh_masks(
+            *subdiv, mesh_settings, base_mesh, result->verts_num, masks) ||
+        !bke::multires_layers::shrinkwrap_mesh(
+            bake.shrinkwrap_depsgraph, *bake.shrinkwrap_object,
+            *bake.shrinkwrap_modifier, *result, true, masks))
+    {
+      BKE_id_free(nullptr, result);
+      result = nullptr;
+    }
+  }
   subdiv::free(subdiv);
   return result;
 }
@@ -3078,11 +3102,23 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     return false;
   }
 
+  const bool live_shrinkwrap = first.multires_modifier->sculpt_shrinkwrap_enabled &&
+      first.multires_modifier->sculpt_shrinkwrap_target &&
+      first.multires_modifier->sculpt_shrinkwrap_strength > 0.0f;
+  if (live_shrinkwrap != (first.shrinkwrap_modifier != nullptr) ||
+      (live_shrinkwrap && (!first.shrinkwrap_depsgraph || !first.shrinkwrap_object)))
+  {
+    return false;
+  }
+
   Set<Image *> batch_images;
   bool displacement_only = true;
   for (const MultiresBakeRender &pass : passes) {
     if (pass.base_mesh != first.base_mesh ||
         pass.multires_modifier != first.multires_modifier ||
+        pass.shrinkwrap_modifier != first.shrinkwrap_modifier ||
+        pass.shrinkwrap_depsgraph != first.shrinkwrap_depsgraph ||
+        pass.shrinkwrap_object != first.shrinkwrap_object ||
         !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) ||
         multiresbake_test_break(pass))
     {
@@ -3144,10 +3180,25 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   {
     BakeStageTimer timer("ccg_create");
-    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix);
+    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix,
+                                   live_shrinkwrap);
   }
   if (!subdiv_ccg) {
     return false;
+  }
+  /* The synchronous context owns the graph throughout projection. Raster
+   * workers are launched only after this call returns; they read geometry. */
+  if (live_shrinkwrap) {
+    BakeStageTimer timer("shrinkwrap_high");
+    if (!bke::multires_layers::shrinkwrap_ccg(
+            first.shrinkwrap_depsgraph, *first.shrinkwrap_object, *first.shrinkwrap_modifier,
+            *source_cage, *subdiv_ccg, true))
+    {
+      return false;
+    }
+    BKE_subdiv_ccg_average_grids(*subdiv_ccg, false);
+    BKE_subdiv_ccg_recalc_normals(*subdiv_ccg, false);
+    subdiv_ccg->masks = {};
   }
   /* Native CCG construction stitches positions as part of normal
    * calculation. Only retire normals after construction, and only if
@@ -3172,10 +3223,22 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   Mesh *bake_level_mesh = source_cage;
   if (first.multires_modifier->lvl != 0) {
     BakeStageTimer timer("bake_level_mesh");
-    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix);
-    if (!bake_level_mesh) {
+    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first);
+    if (!bake_level_mesh || bake_level_mesh == source_cage) {
       return false;
     }
+  }
+  else if (live_shrinkwrap) {
+    BakeStageTimer timer("shrinkwrap_l0_reference");
+    std::unique_ptr<Mesh, decltype(free_mesh)> projected(BKE_mesh_copy_for_eval(*source_cage), free_mesh);
+    if (!projected ||
+        !bke::multires_layers::shrinkwrap_mesh(
+            first.shrinkwrap_depsgraph, *first.shrinkwrap_object,
+            *first.shrinkwrap_modifier, *projected))
+    {
+      return false;
+    }
+    bake_level_mesh = projected.release();
   }
   /* Destroy the shared temporary mesh even when a later pass refuses. */
   std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(

@@ -409,6 +409,50 @@ static bool multiresbake_capture_cage(Depsgraph *depsgraph,
   return true;
 }
 
+/* Only a synchronous caller may borrow the evaluated Shrinkwrap target.
+ * The job path refuses live projection rather than querying a changing graph
+ * or silently producing maps without the projection. */
+static bool multiresbake_capture_shrinkwrap(Depsgraph *depsgraph,
+                                           Object &object,
+                                           MultiresModifierData &original,
+                                           MultiresBakeRender *sync_bake,
+                                           ReportList *reports)
+{
+  ModifierData *md_eval = BKE_modifier_get_evaluated(depsgraph, &object, &original.modifier);
+  if (!md_eval || md_eval->type != eModifierType_Multires) {
+    return false;
+  }
+  const auto &evaluated = *reinterpret_cast<const MultiresModifierData *>(md_eval);
+  const bool original_active = original.sculpt_shrinkwrap_enabled &&
+      original.sculpt_shrinkwrap_target && original.sculpt_shrinkwrap_strength > 0.0f;
+  const bool evaluated_active = evaluated.sculpt_shrinkwrap_enabled &&
+      evaluated.sculpt_shrinkwrap_target && evaluated.sculpt_shrinkwrap_strength > 0.0f;
+  if (original_active != evaluated_active) {
+    BKE_report(reports, RPT_ERROR, "Evaluated Shrinkwrap activation differs from Multires source");
+    return false;
+  }
+  if (!evaluated_active) {
+    return true;
+  }
+  if (!sync_bake) {
+    BKE_report(reports, RPT_ERROR, "Live Multires Shrinkwrap currently requires synchronous Bake");
+    return false;
+  }
+  Object *object_eval = DEG_get_evaluated(depsgraph, &object);
+  if (!object_eval || object_eval == &object || object.mode != OB_MODE_OBJECT ||
+      !std::isfinite(evaluated.sculpt_shrinkwrap_strength) ||
+      !std::isfinite(evaluated.sculpt_shrinkwrap_offset) ||
+      !std::isfinite(evaluated.sculpt_shrinkwrap_project_limit))
+  {
+    BKE_report(reports, RPT_ERROR, "Invalid evaluated Multires Shrinkwrap context");
+    return false;
+  }
+  sync_bake->shrinkwrap_depsgraph = depsgraph;
+  sync_bake->shrinkwrap_object = object_eval;
+  sync_bake->shrinkwrap_modifier = &evaluated;
+  return true;
+}
+
 /* Payload authority stays with the original modifier after Sculpt flush.
  * Do not substitute evaluated CoW payloads or pass their pointers to a job.
  * Until a scalar snapshot is qualified, refuse a divergent composition
@@ -510,7 +554,9 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     if (!multiresbake_capture_cage(depsgraph, scene, object, bake.base_mesh,
                                   owned_cage, op->reports) ||
         !multiresbake_capture_source(depsgraph, scene, object, bake.multires_modifier,
-                                     bake.texture_mapping_matrix, op->reports))
+                                     bake.texture_mapping_matrix, op->reports) ||
+        !multiresbake_capture_shrinkwrap(depsgraph, object, *bake.multires_modifier,
+                                        &bake, op->reports))
     {
       failed = true;
       break;
@@ -589,7 +635,9 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
     if (!multiresbake_capture_cage(depsgraph, scene, object, data->base_mesh,
                                   data->owned_cage, reports) ||
         !multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
-                                     data->texture_mapping_matrix, reports))
+                                     data->texture_mapping_matrix, reports) ||
+        !multiresbake_capture_shrinkwrap(depsgraph, object, *data->multires_modifier,
+                                        nullptr, reports))
     {
       MEM_delete(data);
       ok = false;
