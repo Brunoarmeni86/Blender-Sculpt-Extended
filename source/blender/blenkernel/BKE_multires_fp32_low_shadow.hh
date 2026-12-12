@@ -13,33 +13,48 @@ namespace blender::bke::multires_fp32_compensated {
 
 /* Only used by the explicitly requested, detached native reference build.
  * The current evaluator remains the reference and sole output producer. */
-inline bool shadow_environment_ok()
+enum class Refusal : uint8_t {
+  None, FastMath, Rounding, Underflow, Product, Final
+};
+
+inline Refusal shadow_environment_refusal()
 {
 #if defined(__FAST_MATH__) || defined(_M_FP_FAST)
-  return false;
+  return Refusal::FastMath;
 #else
-  if (std::fegetround() != FE_TONEAREST) return false;
-  /* Detect flush-to-zero and denormals-are-zero on this worker. Volatile
-   * inputs prevent constant evaluation of the environment check. */
+  if (std::fegetround() != FE_TONEAREST) return Refusal::Rounding;
+  /* Probe the worker without changing its FP environment. Use a bitwise
+   * check for the multiplication result and an arithmetic check for
+   * subnormal input handling. Neither test writes global FP state. */
   volatile float normal = std::numeric_limits<float>::min();
   volatile float half = 0.5f;
   volatile float sub = normal * half;
-  return sub != 0.0f && sub + sub == normal;
+  const float stored = sub;
+  uint32_t bits = 0;
+  static_assert(sizeof(bits) == sizeof(stored));
+  std::memcpy(&bits, &stored, sizeof(bits));
+  return bits == 0x00400000u && sub + sub == normal ?
+             Refusal::None : Refusal::Underflow;
 #endif
+}
+
+inline bool shadow_environment_ok()
+{
+  return shadow_environment_refusal() == Refusal::None;
 }
 
 struct LowPointShadow {
   std::array<Pair, 3> residual{};
   uint64_t terms = 0;
-  bool valid = true;
+  Refusal refusal = Refusal::None;
 
   template<typename V> void add_response(const V &response, float low)
   {
-    if (terms++ == 0) valid = shadow_environment_ok();
-    if (!valid) return;
+    if (terms++ == 0) refusal = shadow_environment_refusal();
+    if (refusal != Refusal::None) return;
     for (int a = 0; a < 3; ++a) {
       if (!add_product(residual[a], response[a], low)) {
-        valid = false;
+        refusal = Refusal::Product;
         return;
       }
     }
@@ -52,6 +67,21 @@ struct LowPointShadow {
 struct LowBuildShadow {
   std::atomic<uint64_t> visited{0}, active{0}, terms{0};
   std::atomic<uint64_t> exact{0}, mismatch{0}, refused{0}, invalid{0};
+  std::atomic<uint64_t> refuse_fastmath{0}, refuse_rounding{0}, refuse_underflow{0},
+      refuse_product{0}, refuse_final{0};
+
+  void record_refusal(Refusal reason)
+  {
+    switch (reason) {
+      case Refusal::FastMath: refuse_fastmath.fetch_add(1, std::memory_order_relaxed); break;
+      case Refusal::Rounding: refuse_rounding.fetch_add(1, std::memory_order_relaxed); break;
+      case Refusal::Underflow: refuse_underflow.fetch_add(1, std::memory_order_relaxed); break;
+      case Refusal::Product: refuse_product.fetch_add(1, std::memory_order_relaxed); break;
+      case Refusal::Final: refuse_final.fetch_add(1, std::memory_order_relaxed); break;
+      case Refusal::None: return;
+    }
+    refused.fetch_add(1, std::memory_order_relaxed);
+  }
 
   void invalid_reference()
   {
@@ -73,16 +103,21 @@ struct LowBuildShadow {
     if (!point.terms) return;
     active.fetch_add(1, std::memory_order_relaxed);
     terms.fetch_add(point.terms, std::memory_order_relaxed);
-    bool valid = point.valid, same = true;
-    for (int a = 0; valid && a < 3; ++a) {
-      float candidate = 0.0f;
-      valid = final_candidate(limit[a], displacement[a], point.residual[a], candidate);
-      if (valid) {
-        const float expected = reference[a];
-        same &= std::memcmp(&candidate, &expected, sizeof(float)) == 0;
-      }
+    if (point.refusal != Refusal::None) {
+      record_refusal(point.refusal);
+      return;
     }
-    (valid ? (same ? exact : mismatch) : refused).fetch_add(1, std::memory_order_relaxed);
+    bool same = true;
+    for (int a = 0; a < 3; ++a) {
+      float candidate = 0.0f;
+      if (!final_candidate(limit[a], displacement[a], point.residual[a], candidate)) {
+        record_refusal(Refusal::Final);
+        return;
+      }
+      const float expected = reference[a];
+      same &= std::memcmp(&candidate, &expected, sizeof(float)) == 0;
+    }
+    (same ? exact : mismatch).fetch_add(1, std::memory_order_relaxed);
   }
 };
 

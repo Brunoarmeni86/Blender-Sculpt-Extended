@@ -9511,19 +9511,29 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
                    terms = fp32_audit.terms.load(), exact = fp32_audit.exact.load(),
                    mismatch = fp32_audit.mismatch.load(), refused = fp32_audit.refused.load(),
                    invalid = fp32_audit.invalid.load();
+    const uint64_t fastmath = fp32_audit.refuse_fastmath.load(),
+                   rounding = fp32_audit.refuse_rounding.load(),
+                   underflow = fp32_audit.refuse_underflow.load(),
+                   product = fp32_audit.refuse_product.load(),
+                   final = fp32_audit.refuse_final.load();
     const char *result = !fp32_scope || !ref || !ref->subdiv || visited != expected ||
-                                 invalid || active != exact + mismatch + refused || terms < active ?
+                                 invalid || active != exact + mismatch + refused || terms < active ||
+                                 refused != fastmath + rounding + underflow + product + final ?
                              "INCOMPLETE" :
                          !active ? "NOT_EXERCISED" :
                          mismatch || refused ? "MISMATCH" : "EXACT_RAW";
     std::printf("[STABLE01_FP32_LOW_SHADOW] lane=%s result=%s expected=%llu visited=%llu "
                 "active=%llu terms=%llu exact=%llu mismatch=%llu refused=%llu invalid=%llu "
-                "authority=0 master_stores=0\n",
+                "refuse_fastmath=%llu refuse_rounding=%llu refuse_underflow=%llu "
+                "refuse_product=%llu refuse_final=%llu authority=0 master_stores=0\n",
                 fp32_lane, result, static_cast<unsigned long long>(expected),
                 static_cast<unsigned long long>(visited), static_cast<unsigned long long>(active),
                 static_cast<unsigned long long>(terms), static_cast<unsigned long long>(exact),
                 static_cast<unsigned long long>(mismatch), static_cast<unsigned long long>(refused),
-                static_cast<unsigned long long>(invalid));
+                static_cast<unsigned long long>(invalid),
+                static_cast<unsigned long long>(fastmath), static_cast<unsigned long long>(rounding),
+                static_cast<unsigned long long>(underflow), static_cast<unsigned long long>(product),
+                static_cast<unsigned long long>(final));
     std::fflush(stdout);
   }
   if (!ref || ref->level != ccg.level || ref->grid_size != side ||

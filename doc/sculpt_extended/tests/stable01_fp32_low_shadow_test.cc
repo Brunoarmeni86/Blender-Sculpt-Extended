@@ -28,5 +28,18 @@ int main()
   assert(audit.terms.load() == 5 && audit.exact.load() == 1 &&
          audit.mismatch.load() == 1 && audit.refused.load() == 1 &&
          audit.invalid.load() == 2);
+  assert(audit.refuse_product.load() == 1);
+  LowBuildShadow causes;
+  for (const Refusal reason : {Refusal::FastMath, Refusal::Rounding, Refusal::Underflow}) {
+    LowPointShadow rejected;
+    rejected.terms = 1;
+    rejected.refusal = reason;
+    causes.observe(rejected, base, zero, high);
+  }
+  causes.observe(point, V{std::numeric_limits<float>::infinity(),0,0}, zero, high);
+  assert(causes.active.load() == 4 && causes.refused.load() == 4 &&
+         causes.refuse_fastmath.load() == 1 && causes.refuse_rounding.load() == 1 &&
+         causes.refuse_underflow.load() == 1 && causes.refuse_final.load() == 1 &&
+         causes.exact.load() == 0 && causes.mismatch.load() == 0);
   std::cout << "FP32_LOW_SHADOW_COUNTERS PASS\n";
 }
