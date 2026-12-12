@@ -4801,7 +4801,8 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
  * The caller must own independently constructed Mesh/BMesh scratch. */
 static bool mesh_separate_sync_detached_remaining(BMesh &bm,
                                                  const Mesh &part,
-                                                 const MultiresModifierData &candidate)
+                                                 const MultiresModifierData &candidate,
+                                                 const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
 {
   using namespace bke::multires_layers;
   if (bm.totvert != part.verts_num || bm.totedge != part.edges_num ||
@@ -4852,6 +4853,10 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
   Array<BMVert *> vertices(part.verts_num, nullptr);
   Array<BMLoop *> loops(part.corners_num, nullptr);
   Array<MDisps *> grids(part.corners_num, nullptr);
+  bke::multires_layer_residual::SeparateOwnedPages scratch_pages;
+  const auto private_page = [&](const void *address) {
+    return !address || (!protected_pages.contains(address) && scratch_pages.add(address));
+  };
   BMIter iter;
   BMVert *vert;
   /* BM_mesh_bm_to_me assigned the indices. Validate them instead of
@@ -4895,11 +4900,16 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
       {
         return false;
       }
+      if (!private_page(grid->disps) || !private_page(grid->hidden) ||
+          !private_page(stored.disps) || !private_page(stored.hidden)) {
+        return false;
+      }
       if (masks) {
         const auto *mask = static_cast<const GridPaintMask *>(
             CustomData_bmesh_get(&bm.ldata, loop->head.data, CD_GRID_PAINT_MASK));
         const GridPaintMask &stored_mask = masks[g];
-        if (!mask || bool(mask->data) != bool(stored_mask.data) || mask->level != stored_mask.level) {
+        if (!mask || bool(mask->data) != bool(stored_mask.data) || mask->level != stored_mask.level ||
+            !private_page(mask->data) || !private_page(stored_mask.data)) {
           return false;
         }
         if (mask->data) {
@@ -5242,8 +5252,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   BMeshToMeshParams params{};
   BM_mesh_bm_to_me(nullptr, remaining.get(), first.get(), &params);
   BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params);
-  /* The candidate Meshes now own their copies. Release BMesh scratch before
-   * copying modifier companions, to avoid overlapping both dense phases. */
+  /* Release both BMesh scratch copies normally. The optional sync witness
+   * retains only the remaining BMesh, increasing transient memory explicitly. */
   const char *sync_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SYNC_V01");
   const bool sync_remaining = sync_flag && sync_flag[0] == '1' && sync_flag[1] == '\0';
   if (!sync_remaining) {
@@ -5385,7 +5395,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
                    carry ? "carry" : "low_solve", child_index);
     }
     if (sync_remaining) {
-      if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate)) {
+      if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate, live_pages)) {
         return "Separate detached remaining Edit Mesh synchronization failed";
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
@@ -5429,7 +5439,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     }
   }
   if (sync_remaining) {
-    if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate)) {
+    if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate, live_pages)) {
       return "Separate detached remaining Edit Mesh synchronization failed";
     }
     std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
