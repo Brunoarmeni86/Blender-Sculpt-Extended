@@ -151,7 +151,9 @@ def main():
                                 for state in ("full", "muted", "negative", "fractional", "zero"))
                             and len(row["corner_ids"]) == len(set(row["corner_ids"])) > 0
                             for row in rows) and
-                        not set(rows[0]["corner_ids"]).intersection(rows[1]["corner_ids"]),
+                        not set(rows[0]["corner_ids"]).intersection(rows[1]["corner_ids"]) and
+                        set(rows[0]["corner_ids"]).union(rows[1]["corner_ids"]) ==
+                            set(seeded["corner_ids"]),
                         f"{name}: missing or invalid parity receipt")
                 output = log.read_text(encoding="utf-8", errors="replace")
                 require("PASS: native fixture subset geometry" in output, f"{name}: missing PASS marker")
