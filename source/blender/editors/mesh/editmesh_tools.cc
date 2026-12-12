@@ -5001,8 +5001,11 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior)) {
         return "Separate Low solve probe refused native reconstruction";
       }
+      if (!separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
+        return "Separate Low solve probe refused HR channel ownership or payload mismatch";
+      }
       std::fprintf(stderr,
-                   "[BSE_SEPARATE] low_solve_child=%d full_exact=1 muted_exact=1 publish=0\n",
+                   "[BSE_SEPARATE] low_solve_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
                    child_index);
     }
     return "Separate Low solve probe validated both children; publication is not yet available";
@@ -5035,9 +5038,12 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     {
       return error;
     }
+    if (!separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
+      return "Separate private HR channel ownership or payload mismatch";
+    }
   }
   std::fprintf(stderr,
-               "[BSE_SEPARATE] partition=1 corrected=0 native_rebase=1 publish=0\n");
+               "[BSE_SEPARATE] partition=1 corrected=0 native_rebase=1 channels_exact=1 publish=0\n");
   return nullptr;
 }
 
