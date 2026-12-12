@@ -1057,6 +1057,25 @@ class Contract(unittest.TestCase):
         self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
         self.assertIn("bake, geometry, *bake_level_mesh, *mesh_arrays, samples",entry)
 
+    def test_bake_multipass_mesh_arrays_private_compatible_lifetime(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        cache=src.split("struct BakeReferenceCache {",1)[1].split("}  // namespace",1)[0]
+        self.assertIn("std::unique_ptr<MeshArrays> mesh_arrays;",cache)
+        self.assertLess(cache.index("mesh_arrays.reset();"),cache.index("corner_grid_coords = {};"))
+        self.assertLess(cache.index("clear_arrays();"),cache.index("BKE_id_free("))
+        entry=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        for token in ("BLENDER_MULTIRES_BAKE_REUSE_MESH_ARRAYS_V01",
+                      "geometry.level != 0 || reference.highres_bake_mesh != nullptr",
+                      "reference.arrays_mesh == &raster_mesh",
+                      "reference.arrays_need_tangents == tangent_data"):
+            self.assertLess(entry.index(token),entry.index("mesh_arrays = std::move(reference.mesh_arrays)"))
+        self.assertLess(entry.index("reference.mesh_arrays.reset();"),
+                        entry.index("std::make_unique<MeshArrays>"))
+        self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.mesh_arrays = std::move(mesh_arrays)"))
+        self.assertIn("raster_ok && reuse_arrays && keep_reference && !multiresbake_test_break(bake)",entry)
+        self.assertLess(entry.index("reference.clear_arrays();"),entry.index("release_samples();"))
+        self.assertLess(entry.index("finish_images(bake,"),entry.rindex("reference.clear();"))
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
