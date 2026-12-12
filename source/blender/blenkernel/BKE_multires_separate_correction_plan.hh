@@ -3,6 +3,7 @@
 
 #include "BKE_multires_layer_residual_stable01.hh"
 #include <unordered_set>
+#include <utility>
 
 namespace blender::bke::multires_layer_residual {
 
@@ -117,6 +118,35 @@ class SeparateOwnedPages {
 
   size_t size() const { return addresses_.size(); }
 };
+
+/* Allocation-free, reversible exchange of exactly the DNA companion owner
+ * fields. The modifier ID, linked-list position, runtime, subdivision
+ * settings, texture/shrinkwrap ID references and padding stay in place.
+ * Requires independent fully-owned descriptors, equal top levels and no
+ * live readers. Caller must retire/invalidate all dependent native views
+ * and synchronize Mesh/BMesh authority. This is NOT a complete Separate
+ * transaction; no Main or undo operations occur here. */
+template<typename Modifier>
+void exchange_separate_companion_payload(Modifier &a, Modifier &b) noexcept
+{
+  using std::swap;
+  swap(a.sculpt_layers.first, b.sculpt_layers.first);
+  swap(a.sculpt_layers.last, b.sculpt_layers.last);
+  swap(a.sculpt_layer_active, b.sculpt_layer_active);
+  swap(a.sculpt_layer_recording, b.sculpt_layer_recording);
+  swap(a.sculpt_layer_uid_high_water, b.sculpt_layer_uid_high_water);
+  swap(a.sculpt_color_grids, b.sculpt_color_grids);
+  swap(a.sculpt_color_grids_num, b.sculpt_color_grids_num);
+  swap(a.sculpt_color_level, b.sculpt_color_level);
+  swap(a.sculpt_color_attribute, b.sculpt_color_attribute);
+  swap(a.sculpt_color_attributes.first, b.sculpt_color_attributes.first);
+  swap(a.sculpt_color_attributes.last, b.sculpt_color_attributes.last);
+  swap(a.sculpt_face_set_grids, b.sculpt_face_set_grids);
+  swap(a.sculpt_face_set_grids_num, b.sculpt_face_set_grids_num);
+  swap(a.sculpt_face_set_level, b.sculpt_face_set_level);
+  swap(a.sculpt_corner_ids, b.sculpt_corner_ids);
+  swap(a.sculpt_corner_ids_num, b.sculpt_corner_ids_num);
+}
 
 struct SeparateLayerPlan {
   int uid = 0;
