@@ -3786,6 +3786,17 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   BakeReferenceCache reference;
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
+  /* Retire the stitched high normals as soon as the last consumer has
+   * returned, not before CCG construction or while any raster worker reads
+   * them. Displacement-only batches already release them above. */
+  int64_t last_normal_pass = -1;
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03")) {
+    for (const int64_t i : passes.index_range()) {
+      if (passes[i].type == R_BAKE_NORMALS) {
+        last_normal_pass = i;
+      }
+    }
+  }
   for (const int64_t i : passes.index_range()) {
     const bool last_pass = i + 1 == passes.size();
     const bool keep_reference = reuse_reference && !last_pass &&
@@ -3797,6 +3808,10 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     }
     if (multiresbake_test_break(passes[i])) {
       return false;
+    }
+    if (!last_pass && i == last_normal_pass && subdiv_ccg) {
+      BakeStageTimer timer("ccg_retire_last_normal");
+      subdiv_ccg->normals = {};
     }
   }
   return true;
