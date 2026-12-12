@@ -48,6 +48,12 @@ jobs:
           /tmp/fix02_low_san
           python doc/sculpt_extended/tests/stable01_fp32_low_review.py --self-test
           python -m py_compile doc/sculpt_extended/tests/rc2_float_replay.py
+      - name: CONV01-02 compact mesh sparse normal halo
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_compact_mesh_normal_halo_test.cc -o /tmp/compact_halo
+          /tmp/compact_halo
+          g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_compact_mesh_normal_halo_test.cc -o /tmp/compact_halo_san
+          /tmp/compact_halo_san
       - name: CLEAN full Release configure contract self-test
         run: |
           python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test
