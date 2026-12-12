@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_symmetry_response.hh"
+#include "BKE_multires_separate_low_response.hh"
 #include <cassert>
 #include <iostream>
 
@@ -92,5 +93,29 @@ int main()
   zero_witnesses[0].target = {1,2,3};
   assert(propose_low_verified(matrix,{0,0,0},zero_witnesses,reconstruct,solved));
   assert((solved == std::vector<float>{0,0,0}));
+  namespace sep = blender::bke::multires_corrections::separate;
+  // Same rounded position, but the original correction is still nonzero.
+  const RawPoint tiny_source{{1,2,3},{0,0,0},{1,2,3},{0x1p-30,0,0}};
+  const RawPoint tiny_child{{1,2,3},{0,0,0},{1,2,3},{0,0,0}};
+  D3 rhs_separate{};
+  assert(sep::response_rhs(tiny_source,tiny_child,rhs_separate));
+  assert((rhs_separate == D3{0x1p-30,0,0}));
+  const std::array<F3,3> rotated_signed{{{0,-2,0},{2,0,0},{0,0,-2}}};
+  F3 term{};
+  assert(sep::propose_low(rhs_separate,rotated_signed,term));
+  assert((term == F3{0,0x1p-31f,0}));
+  assert(!sep::response_matches(rhs_separate,D3{}));
+  const auto saved_term=term;
+  assert(!sep::propose_low(rhs_separate,{},term));
+  assert(term==saved_term);
+  auto stale_child=tiny_child;stale_child.final[0]=2;
+  assert(!sep::response_rhs(tiny_source,stale_child,rhs_separate));
+  assert((rhs_separate==D3{0x1p-30,0,0}));
+  const RawPoint shifted{{2,2,3},{-1,0,0},{1,2,3},{0,0,0}};
+  assert(sep::response_rhs(tiny_source,shifted,rhs_separate));
+  assert((rhs_separate==D3{0x1p-30,0,0}));
+  assert(sep::propose_low(D3{},rotated_signed,term));
+  assert((term==F3{}));
+  std::cout << "SEPARATE_LOW_RESPONSE PASS\n";
   std::cout << "SYMMETRY_RESPONSE PASS\n";
 }
