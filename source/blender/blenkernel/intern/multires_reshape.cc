@@ -19,6 +19,9 @@
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_separate_correction_plan.hh"
+#include "BKE_multires_symmetry_response.hh"
+#include "BKE_subdiv_eval.hh"
 #include "BKE_object.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_subdiv.hh"
@@ -2673,6 +2676,243 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   }
   destination_mesh->tag_positions_changed();
   return nullptr;
+}
+
+bool bke::multires_layers::separate_corrected_low_probe(
+    const Mesh &source_mesh,
+    const MultiresModifierData &source,
+    const Mesh &child_mesh,
+    MultiresModifierData &child,
+    const multires_layer_residual::CorrectionState &prior)
+{
+  namespace storage = multires_layer_residual;
+  namespace response = multires_corrections::symmetry;
+  using namespace bke::subdiv;
+  const int level = source.totlvl;
+  if (level < 2 || level > 9 || child.totlvl != level ||
+      source.sculpt_layers.count() != 1 || child.sculpt_layers.count() != 1 ||
+      !prior.axis.empty() || source.sculpt_displacement_enabled ||
+      child.sculpt_displacement_enabled || source.sculpt_shrinkwrap_enabled ||
+      child.sculpt_shrinkwrap_enabled || correction_stage_present(child))
+  {
+    return false;
+  }
+  const int side = grid_size_from_level(level), area = side * side;
+  const auto &old_layer = *source.sculpt_layers.first;
+  auto &layer = *child.sculpt_layers.first;
+  if (axis_stage_present(old_layer) || !residual_stage_valid(old_layer) ||
+      !residual_stage_present(old_layer) || !is_effective(old_layer) ||
+      std::abs(old_layer.strength) < 1e-6f || old_layer.strength != layer.strength ||
+      old_layer.sculpt_uid <= 0 || old_layer.sculpt_uid != layer.sculpt_uid ||
+      old_layer.base_deltas || old_layer.base_verts_num || layer.base_deltas ||
+      layer.base_verts_num || !old_layer.disps || !layer.disps ||
+      !source.sculpt_corner_ids || !child.sculpt_corner_ids ||
+      source.sculpt_corner_ids_num != source_mesh.corners_num ||
+      child.sculpt_corner_ids_num != child_mesh.corners_num ||
+      int64_t(source_mesh.corners_num) * area > 1048576 ||
+      int64_t(child_mesh.corners_num) * area > 1048576)
+  {
+    return false;
+  }
+  const auto source_inventory = inspect_storage(source, source_mesh, true);
+  const auto child_inventory = inspect_storage(child, child_mesh, true);
+  if (source_inventory.rejected || child_inventory.rejected ||
+      source_inventory.binding != multires_owner::Binding::Matched ||
+      child_inventory.binding != multires_owner::Binding::Matched ||
+      !compatible(child, child_mesh))
+  {
+    return false;
+  }
+  std::unordered_map<int, int> old_grids, child_grids;
+  for (int g = 0; g < source_mesh.corners_num; g++) {
+    if (!old_grids.emplace(source.sculpt_corner_ids[g], g).second) {
+      return false;
+    }
+  }
+  for (int g = 0; g < child_mesh.corners_num; g++) {
+    const int id = child.sculpt_corner_ids[g];
+    if (!old_grids.count(id) || !child_grids.emplace(id, g).second) {
+      return false;
+    }
+  }
+  /* Revalidate the actual source record partition. A caller may not omit
+   * a surviving record or introduce a foreign record. */
+  size_t retained = 0;
+  for (int j = 0; j < old_layer.residual_stage_num; j++) {
+    const auto &record = old_layer.residual_stage[j];
+    if (!child_grids.count(record.corner_id)) {
+      continue;
+    }
+    if (retained >= prior.low.size()) {
+      return false;
+    }
+    storage::Record expected{old_layer.sculpt_uid, record.corner_id, level,
+                             uint32_t(record.sample)};
+    std::memcpy(expected.expected_high.data(), record.high, sizeof(record.high));
+    std::memcpy(expected.low.data(), record.low, sizeof(record.low));
+    if (!storage::same_record(expected, prior.low[retained++])) {
+      return false;
+    }
+  }
+  if (retained != prior.low.size()) {
+    return false;
+  }
+
+  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto evaluator = [](const Mesh &mesh, const MultiresModifierData &mmd) {
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &mmd);
+    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (!eval) {
+      return eval;
+    }
+    displacement_attach_from_multires(eval.get(), &mesh, &mmd);
+    if (!eval->displacement_evaluator ||
+        (correction_stage_present(mmd) &&
+         !displacement_bind_staged_corrections(*eval, mesh, mmd)) ||
+        !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+    {
+      eval.reset();
+    }
+    return eval;
+  };
+  auto before = evaluator(source_mesh, source);
+  auto after = evaluator(child_mesh, child);
+  if (!before || !after) {
+    return false;
+  }
+  const auto old_faces = source_mesh.faces();
+  const auto new_faces = child_mesh.faces();
+  const Span<int> old_grid_faces = source_mesh.corner_to_face_map();
+  const Span<int> new_grid_faces = child_mesh.corner_to_face_map();
+  const auto coord = [&](Subdiv &eval, const OffsetIndices<int> faces,
+                         const Span<int> grid_faces, int grid, int sample,
+                         int &ptex, float &u, float &v) {
+    if (!grid_faces.index_range().contains(grid)) {
+      return false;
+    }
+    const int f = grid_faces[grid];
+    const Span<int> offsets = face_ptex_offset_get(&eval);
+    if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
+        !faces[f].contains(grid) || offsets.size() != faces.size() + 1 ||
+        offsets[f + 1] - offsets[f] != 1)
+    {
+      return false;
+    }
+    ptex = offsets[f];
+    const float inv = 1.0f / float(side - 1);
+    rotate_grid_to_quad(grid - faces[f].start(),
+                        (sample % side) * inv, (sample / side) * inv, &u, &v);
+    return true;
+  };
+  const auto single_read = [&](Subdiv &eval, const MDisps *directory,
+                               int ptex, float u, float v, int grid, int sample) {
+    std::array<uint64_t, 4> reads{};
+    int count = 0;
+    return displacement_raw_read_slots_rc2(eval, directory, ptex, u, v, reads, count) &&
+           count == 1 && reads[0] == uint64_t(grid) * area + sample;
+  };
+  const auto f3 = [](const float3 &v) { return response::F3{v.x, v.y, v.z}; };
+  Vector<MultiresLayerResidualStage> solved;
+  for (const auto &record : prior.low) {
+    const int i = int(record.sample);
+    if (i < 0 || i >= area || i % side == 0 || i % side == side - 1 ||
+        i / side == 0 || i / side == side - 1 ||
+        !old_grids.count(record.corner_id) || !child_grids.count(record.corner_id))
+    {
+      return false;
+    }
+    const int og = old_grids.at(record.corner_id), ng = child_grids.at(record.corner_id);
+    int op, np;
+    float ou, ov, nu, nv;
+    if (!coord(*before, old_faces, old_grid_faces, og, i, op, ou, ov) ||
+        !coord(*after, new_faces, new_grid_faces, ng, i, np, nu, nv) ||
+        !single_read(*before, old_layer.disps, op, ou, ov, og, i) ||
+        !single_read(*after, layer.disps, np, nu, nv, ng, i))
+    {
+      return false;
+    }
+    const response::F3 target = f3(eval_final_point(before.get(), op, ou, ov));
+    float3 limit, du, dv, displacement;
+    eval_limit_point_and_derivatives(after.get(), np, nu, nv, limit, du, dv);
+    eval_displacement(after.get(), np, nu, nv, du, dv, displacement);
+    response::RawPoint baseline{f3(limit), f3(displacement),
+                               f3(eval_final_point(after.get(), np, nu, nv)), {}};
+    std::array<response::F3, 3> columns{};
+    for (int a = 0; a < 3; a++) {
+      float3 column;
+      if (!displacement_raw_layer_response_stable01(
+              *after, layer.disps, np, nu, nv, ng, i, a, column))
+      {
+        return false;
+      }
+      columns[a] = f3(column);
+    }
+    response::F3 low{};
+    if (!response::propose_interior_low(baseline, target, columns, low)) {
+      return false;
+    }
+    if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) {
+      continue; /* Explicit zero proposal, subject to complete reconstruction below. */
+    }
+    MultiresLayerResidualStage term{};
+    term.corner_id = record.corner_id;
+    term.sample = i;
+    std::copy_n(layer.disps[ng].disps[i], 3, term.high);
+    std::copy_n(low.data(), 3, term.low);
+    solved.append(term);
+  }
+  /* End both borrowed evaluators before modifying the private child. */
+  before.reset();
+  after.reset();
+  if (!solved.is_empty()) {
+    layer.residual_stage = MEM_new_array<MultiresLayerResidualStage>(
+        solved.size(), "Separate private solved Low");
+    std::copy(solved.begin(), solved.end(), layer.residual_stage);
+    layer.residual_stage_num = int(solved.size());
+    if (!residual_stage_valid(layer)) {
+      return false;
+    }
+  }
+
+  /* Independent native stitched reconstruction, not just the local solver
+   * equations. Compare every surviving sample with its original corner.
+   * The muted oracle also checks the rebased native base independently. */
+  const auto reconstruct = [&](const Mesh &mesh, const MultiresModifierData &mmd) {
+    auto eval = evaluator(mesh, mmd);
+    if (!eval) {
+      return std::unique_ptr<SubdivCCG>();
+    }
+    const SubdivToCCGSettings settings{2 * side - 1, true, false};
+    return BKE_subdiv_to_ccg(*eval.release(), settings, mesh, nullptr, false);
+  };
+  for (bool muted : {false, true}) {
+    MultiresModifierData old_view = dna::shallow_copy(source);
+    MultiresModifierData new_view = dna::shallow_copy(child);
+    if (muted) {
+      old_view.sculpt_layers = {};
+      new_view.sculpt_layers = {};
+    }
+    auto original = reconstruct(source_mesh, old_view);
+    auto candidate = reconstruct(child_mesh, new_view);
+    if (!original || !candidate ||
+        original->positions.size() != int64_t(source_mesh.corners_num) * area ||
+        candidate->positions.size() != int64_t(child_mesh.corners_num) * area)
+    {
+      return false;
+    }
+    for (int ng = 0; ng < child_mesh.corners_num; ng++) {
+      const int og = old_grids.at(child.sculpt_corner_ids[ng]);
+      for (int i = 0; i < area; i++) {
+        if (!response::exact(f3(original->positions[int64_t(og) * area + i]),
+                             f3(candidate->positions[int64_t(ng) * area + i])))
+        {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 const char *multiresModifier_conform_layers(Object *object,
