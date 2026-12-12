@@ -2,6 +2,8 @@
 
 Usage: python full_bse_bake_single_ab.py --blender /path/to/blender --output /path/to/results
 Tests candidate flags individually and cumulatively, keeping HQ sampling fixed.
+Use separate output directories for --mode parity and --mode profile.
+Profile mode skips RNA pixel readback; its lifetime RSS includes setup and all cases.
 Native test kit, not a certificate of a completed native run.
 """
 import argparse
@@ -14,6 +16,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+
+MIB = 1024**2
 
 FLAGS = (
     "BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01",
@@ -36,7 +40,83 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-def native(output, size):
+def process_peak_rss_bytes():
+    """OS process lifetime peak; never a per-bake allocation measurement."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (name, ctypes.c_size_t) for name in (
+                    "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                    "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                    "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")
+            ]
+
+        counters = Counters()
+        counters.cb = ctypes.sizeof(counters)
+        get_current_process = ctypes.WinDLL("kernel32").GetCurrentProcess
+        get_current_process.restype = wintypes.HANDLE
+        get_info = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+        get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        get_info.restype = wintypes.BOOL
+        if not get_info(get_current_process(), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(counters.PeakWorkingSetSize)
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(peak if sys.platform == "darwin" else peak * 1024)
+    return None
+
+
+def available_host_bytes():
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
+                (name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                    "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                    "ullAvailExtendedVirtual")
+            ]
+
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(status)
+        query = ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx
+        query.argtypes = [ctypes.POINTER(MemoryStatus)]
+        query.restype = wintypes.BOOL
+        if not query(ctypes.byref(status)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(status.ullAvailPhys)
+    if sys.platform.startswith("linux"):
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return None
+
+
+def admission(size, mode, stage_mib, headroom_mib):
+    # Four resident RGBA32F tiles plus one RNA readback in parity mode,
+    # requested staging allowance and a conservative fixture margin.
+    # This is NOT a hard process/OS memory cap or a full allocation model.
+    tile_bytes = size * size * 16
+    estimate = (4 + (mode == "parity")) * tile_bytes + (stage_mib + 1024) * MIB
+    available = available_host_bytes()
+    if size >= 2048:
+        require(headroom_mib is not None, "2K+ requires explicit --host-headroom-mib")
+        require(available is not None, "2K+ requires supported host memory query")
+    if headroom_mib is not None:
+        require(headroom_mib * MIB >= estimate, "declared headroom below fixture estimate")
+    if available is not None:
+        require(available >= estimate, "available host memory below fixture estimate")
+    return dict(estimated_fixture_bytes=estimate, available_host_bytes=available)
+
+
+def native(output, size, mode, stage_mib):
     import bpy
     require(bpy.app.background, "Run in background")
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -110,9 +190,18 @@ def native(output, size):
                 node.image=im
                 images.append(im)
             bpy.context.view_layer.update()
+            peak_before = process_peak_rss_bytes() if mode == "profile" else None
             start=time.perf_counter()
             require(bpy.ops.object.bake_image("EXEC_DEFAULT")=={"FINISHED"},f"bake {kind} L{level}")
             elapsed=time.perf_counter()-start
+            if mode == "profile":
+                peak_after = process_peak_rss_bytes()
+                for im in images:
+                    bpy.data.images.remove(im)
+                results.append(dict(level=level,kind=kind,space=space,lores=lores,
+                                    seconds=elapsed,peak_before_bytes=peak_before,
+                                    peak_after_bytes=peak_after))
+                continue
             tiles=[]
             for i,im in enumerate(images):
                 # RNA Image.pixels passes a null ImageUser, so it always
@@ -126,7 +215,7 @@ def native(output, size):
                     im.pixels.foreach_get(pixels)
                     require(len(pixels)==size*size*4,f"tile buffer extent {tile_number}")
                     require(all(math.isfinite(x) for x in pixels),"non-finite output")
-                    covered=sum(x>0.5 for x in pixels[3::4])
+                    covered=sum(x>0.5 for x in memoryview(pixels)[3::4])
                     # The occupied tile must be nonempty; an unoccupied tile must remain clear.
                     expected=(tile_number==1001+i)
                     # Alpha conventions for scalar images require native inspection; record coverage,
@@ -142,7 +231,9 @@ def native(output, size):
                                 "second tile retained")
                 bpy.data.images.remove(im)
             results.append(dict(level=level,kind=kind,space=space,lores=lores,tiles=tiles,seconds=elapsed))
-    output.write_text(json.dumps(dict(version=bpy.app.version_string,size=size,results=results),indent=2))
+    output.write_text(json.dumps(dict(version=bpy.app.version_string,size=size,mode=mode,
+        stage_mib=stage_mib,results=results,
+        process_peak_rss_bytes=process_peak_rss_bytes() if mode == "profile" else None),indent=2))
 
 def main():
     parser=argparse.ArgumentParser()
@@ -150,14 +241,34 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--native",action="store_true")
     parser.add_argument("--size",type=int,default=64,choices=(64,512,1024,2048,4096,8192))
+    parser.add_argument("--mode",choices=("parity","profile"),default="parity")
+    parser.add_argument("--stage-mib",type=int,default=None,
+                        help="Requested protected staging budget, not total memory")
+    parser.add_argument("--host-headroom-mib",type=int,
+                        help="Declared available RAM allowance; mandatory at 2K+")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else sys.argv[1:])
+    if args.size >= 2048:
+        require(args.stage_mib is not None, "2K+ requires explicit --stage-mib")
+    stage_mib = args.stage_mib if args.stage_mib is not None else 128
+    require(stage_mib > 0, "positive stage budget required")
+    if args.host_headroom_mib is not None:
+        require(args.host_headroom_mib > 0, "positive headroom required")
     if args.native:
-        native(args.output,args.size)
+        require(os.environ.get("BLENDER_MULTIRES_BAKE_STAGE_MIB") == str(stage_mib),
+                "native stage budget differs from launcher")
+        # Parent checks before launching; recheck after Blender startup.
+        admission(args.size,args.mode,stage_mib,args.host_headroom_mib)
+        native(args.output,args.size,args.mode,stage_mib)
         return
     require(args.blender,"--blender required")
     args.output.mkdir(parents=True,exist_ok=True)
     reports={}
+    admissions={}
+    summary_path=args.output/"summary.json"
+    if summary_path.exists():
+        summary_path.unlink()
     for name,enabled in [("reference",()),*((flag,(flag,)) for flag in FLAGS),("combined",FLAGS)]:
+        admissions[name]=admission(args.size,args.mode,stage_mib,args.host_headroom_mib)
         env=os.environ.copy()
         for flag in FLAGS:
             env[flag]="1" if flag in enabled else "0"
@@ -169,27 +280,39 @@ def main():
         env["BLENDER_EXTENDED_BAKE_PROFILE"]="1"
         # Four float RGBA tiles in one pass. Budget only staged pixels,
         # not total memory; large cases require explicit host headroom.
-        env["BLENDER_MULTIRES_BAKE_STAGE_MIB"]=str(max(128,4*16*args.size**2//(1024**2)))
+        env["BLENDER_MULTIRES_BAKE_STAGE_MIB"]=str(stage_mib)
         path=args.output/(name+".json")
         if path.exists():
             path.unlink()
+        command=[args.blender,"--background","--factory-startup","--python-exit-code","1",
+                 "--python",str(Path(__file__).resolve()),"--","--native","--output",str(path),
+                 "--size",str(args.size),"--mode",args.mode,"--stage-mib",str(stage_mib)]
+        if args.host_headroom_mib is not None:
+            command.extend(["--host-headroom-mib",str(args.host_headroom_mib)])
         with (args.output/(name+".log")).open("w") as log:
-            subprocess.run([args.blender,"--background","--factory-startup","--python-exit-code","1",
-                            "--python",str(Path(__file__).resolve()),"--","--native","--output",str(path),"--size",str(args.size)],
-                           env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+            subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
         reports[name]=json.loads(path.read_text())
-    require(all(report["size"]==args.size for report in reports.values()),"size mismatch")
+    require(all(report["size"]==args.size and report["mode"]==args.mode and
+                report["stage_mib"]==stage_mib for report in reports.values()),"run configuration mismatch")
     reference=reports["reference"]["results"]
     differences=[]
     for name,report in reports.items():
         require(len(report["results"])==len(reference),"case count mismatch")
         for a,b in zip(reference,report["results"]):
-            if {k:v for k,v in a.items() if k!="seconds"}!={k:v for k,v in b.items() if k!="seconds"}:
+            keys=("level","kind","space","lores")
+            require(all(a[k]==b[k] for k in keys),"case identity mismatch")
+            if args.mode=="parity" and a["tiles"]!=b["tiles"]:
                 differences.append(dict(candidate=name,level=a["level"],kind=a["kind"],space=a["space"],lores=a["lores"]))
-    (args.output/"summary.json").write_text(json.dumps(dict(differences=differences,
+    summary_path.write_text(json.dumps(dict(mode=args.mode, size=args.size,
+        stage_mib=stage_mib, host_headroom_mib=args.host_headroom_mib,
+        admissions=admissions, differences=differences if args.mode=="parity" else None,
+        process_peak_rss_bytes={k:v["process_peak_rss_bytes"] for k,v in reports.items()},
         seconds={k:sum(r["seconds"] for r in v["results"]) for k,v in reports.items()}),indent=2))
-    require(not differences,f"Native exact output differences: {differences}")
-    print("PASS: native single-map raw tile hash parity; inspect timings and memory separately.")
+    if args.mode=="parity":
+        require(not differences,f"Native exact output differences: {differences}")
+        print("PASS: native single-map raw tile hash parity.")
+    else:
+        print("PROFILE COMPLETE: process lifetime RSS peaks; no pixel parity checked.")
 
 if __name__=="__main__":
     main()
