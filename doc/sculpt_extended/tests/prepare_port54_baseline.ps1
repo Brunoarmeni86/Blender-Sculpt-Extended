@@ -49,7 +49,7 @@ if ($Build) {
         $Exe = Join-Path $BuildDir 'bin\Release\blender.exe'
         if (!(Test-Path $Exe)) { throw "Expected Blender executable missing: $Exe" }
         Invoke-Checked $Exe @('--version')
-        Invoke-Checked $Exe @('--background','--factory-startup','--python-expr','import bpy; assert bpy.app.version[:2] == (5,4)')
+        Invoke-Checked $Exe @('--background','--factory-startup','--python-exit-code','1','--python-expr','import bpy; assert bpy.app.version[:2] == (5,4)')
         $Info['build_result'] = 'STARTUP_PASS'
         $Info['binary_sha256'] = (Get-FileHash -Algorithm SHA256 $Exe).Hash
     } catch {
