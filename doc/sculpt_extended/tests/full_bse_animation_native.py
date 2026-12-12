@@ -21,7 +21,10 @@ def positions(ob):
     ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
     me = ev.to_mesh()
     try:
-        return [tuple(v.co) for v in me.vertices]
+        coords = [tuple(v.co) for v in me.vertices]
+        require(all(math.isfinite(c) for v in coords for c in v),
+                "non-finite evaluated geometry")
+        return coords
     finally:
         ev.to_mesh_clear()
 
@@ -55,37 +58,86 @@ def run_case(level, output):
     layer = m.sculpt_layers[0]
     layer.name = 'Animated "Detail"'
     layer.visible = True
-    base = None
+    samples = ((1, 0., True), (11, .5, True), (21, 1., True),
+               (31, -1., True), (41, 1., False))
     references = {}
-    for frame, weight, visible in ((1, 0., True), (11, .5, True), (21, 1., True),
-                                   (31, -1., True), (41, 1., False)):
+    scene = bpy.context.scene
+    # Establish the unanimated oracle completely before creating any F-curve.
+    # Otherwise a graph update may reapply an earlier key to the reference.
+    for frame, weight, visible in samples:
         layer.strength = weight
         layer.visible = visible
         references[frame] = positions(ob)
-        require(layer.keyframe_insert(data_path="strength", frame=frame), "strength key")
-        require(layer.keyframe_insert(data_path="visible", frame=frame), "visibility key")
+        require(abs(layer.strength - weight) < 1e-6 and layer.visible == visible,
+                f"reference scalar {frame}")
     base = references[1]
     require(distance(base, references[21]) > 1e-4, "vacuous layer payload")
+    require(distance(base, references[11]) > 1e-5, "vacuous half strength")
+    require(distance(references[11], references[21]) > 1e-5, "half equals full")
+    require(distance(base, references[31]) > 1e-5, "vacuous negative strength")
+    require(distance(references[31], references[21]) > 1e-5, "negative equals positive")
     require(distance(base, references[41]) < 1e-5, "hidden layer geometry")
-    layer.name = "Renamed Animated Detail"
-    path = layer.path_from_id("strength")
-    require(ob.path_resolve(path) is not None, "rename path")
-    scene = bpy.context.scene
-    def check_frames():
+    for frame, weight, visible in samples:
+        scene.frame_set(frame)
+        layer.strength = weight
+        layer.visible = visible
+        require(layer.keyframe_insert(data_path="strength", frame=frame), "strength key")
+        require(layer.keyframe_insert(data_path="visible", frame=frame), "visibility key")
+
+    def check_frames(cases, strength_path, visible_path):
         errors = {}
-        for frame, ref in references.items():
+        for frame, weight, visible, ref_frame in cases:
             scene.frame_set(frame)
-            errors[frame] = distance(ref, positions(ob))
+            actual = positions(ob)
+            ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            require(abs(ev.path_resolve(strength_path) - weight) < 1e-6,
+                    f"evaluated strength {frame}")
+            require(ev.path_resolve(visible_path) == visible, f"evaluated visibility {frame}")
+            errors[frame] = distance(references[ref_frame], actual)
             require(errors[frame] < 2e-5, f"frame {frame}: {errors[frame]}")
         return errors
-    before = check_frames()
+
+    keys = [(frame, weight, visible, frame) for frame, weight, visible in samples]
+    strength_path = layer.path_from_id("strength")
+    visible_path = layer.path_from_id("visible")
+    original = check_frames(keys, strength_path, visible_path)
+    layer.name = "Renamed Animated Detail"
+    strength_path = layer.path_from_id("strength")
+    visible_path = layer.path_from_id("visible")
+    before = check_frames(list(reversed(keys)), strength_path, visible_path)
     filepath = output / f"animation_l{level}.blend"
     done(bpy.ops.wm.save_as_mainfile(filepath=str(filepath)), "save")
     done(bpy.ops.wm.open_mainfile(filepath=str(filepath)), "reopen")
     ob = bpy.data.objects["AnimationSource"]
     scene = bpy.context.scene
-    after = check_frames()
-    return dict(level=level, before=before, after=after, nonzero=distance(base, references[21]))
+    after = check_frames(keys, strength_path, visible_path)
+
+    # Independent driver case, using a disposable copy of the keyframed scene.
+    # Keep the original keyframe .blend intact for diagnosis.
+    ob.animation_data_clear()
+    m = ob.modifiers['Multires "Animation"']
+    layer = m.sculpt_layers[0]
+    layer.visible = True
+    layer.strength = 0.0
+    strength_curve = ob.driver_add(strength_path)
+    strength_curve.driver.type = "SCRIPTED"
+    strength_curve.driver.expression = "min(1.0, frame / 20.0)"
+    visible_curve = ob.driver_add(visible_path)
+    visible_curve.driver.type = "SCRIPTED"
+    visible_curve.driver.expression = "frame < 30"
+    drivers = [(0, 0., True, 1), (10, .5, True, 11),
+               (20, 1., True, 21), (-20, -1., True, 31),
+               (40, 1., False, 41)]
+    driver_before = check_frames(drivers, strength_path, visible_path)
+    driver_file = output / f"animation_drivers_l{level}.blend"
+    done(bpy.ops.wm.save_as_mainfile(filepath=str(driver_file)), "save drivers")
+    done(bpy.ops.wm.open_mainfile(filepath=str(driver_file)), "reopen drivers")
+    ob = bpy.data.objects["AnimationSource"]
+    scene = bpy.context.scene
+    driver_after = check_frames(list(reversed(drivers)), strength_path, visible_path)
+    return dict(level=level, original=original, before=before, after=after,
+                driver_before=driver_before, driver_after=driver_after,
+                nonzero=distance(base, references[21]))
 
 def main():
     directory = os.environ.get("BSE_ANIMATION_OUT")
@@ -96,6 +148,10 @@ def main():
         for level in (0, 2):
             report["cases"].append(run_case(level, output))
         report["result"] = "PASS"
+    except Exception as exc:
+        report["result"] = "FAIL"
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        raise
     finally:
         (output / "animation_probe.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
