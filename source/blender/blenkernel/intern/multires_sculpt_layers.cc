@@ -5486,7 +5486,8 @@ static void copy_layer(MultiresSculptLayer &dst,
                        const MultiresSculptLayer &src,
                        uint64_t *payload_bytes = nullptr,
                        const bool omit_high = false,
-                       const bool omit_corrections = false)
+                       const bool omit_corrections = false,
+                       const Span<bool> retained_corners = {})
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
@@ -5534,10 +5535,13 @@ static void copy_layer(MultiresSculptLayer &dst,
   for (int i = 0; i < dst.grids_num; i++) {
     dst.disps[i].totdisp = src.disps[i].totdisp;
     dst.disps[i].level = src.disps[i].level;
-    if (!omit_high && src.disps[i].disps != nullptr) {
+    /* In a detached Separate copy, keep the old directory order for the
+     * native remap, but materialize only pages routed to this child. */
+    const bool retained = retained_corners.is_empty() || retained_corners[i];
+    if (retained && !omit_high && src.disps[i].disps != nullptr) {
       dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes);
     }
-    if (src.disps[i].hidden != nullptr) {
+    if (retained && src.disps[i].hidden != nullptr) {
       dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes);
     }
   }
@@ -5587,7 +5591,8 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
 
 static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src,
                       const bool omit_high, const bool omit_color_faceset = false,
-                      const bool omit_corrections = false)
+                      const bool omit_corrections = false,
+                      const Span<bool> retained_corners = {})
 {
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -5638,7 +5643,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -5689,12 +5694,39 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
   copy_impl(dst,src,false);
 }
 
-void copy_separate_private_without_corrections(MultiresModifierData &dst,
-                                               const MultiresModifierData &src)
+bool copy_separate_private_subset(MultiresModifierData &dst,
+                                  const MultiresModifierData &src,
+                                  const std::vector<int> &selected_ids,
+                                  const bool omit_corrections)
 {
-  /* The caller has validated the original record partition and will solve
-   * against it. Do not duplicate records that would immediately be deleted. */
-  copy_impl(dst, src, false, false, true);
+  /* Only after source census and exact two-child identity partition. The
+   * caller owns a disarmed destination; no writes on admission failure. */
+  if (&dst == &src || !src.sculpt_corner_ids || src.sculpt_corner_ids_num <= 0 ||
+      selected_ids.empty() || selected_ids.size() >= size_t(src.sculpt_corner_ids_num) ||
+      selected_ids.front() <= 0 || !std::is_sorted(selected_ids.begin(), selected_ids.end()) ||
+      std::adjacent_find(selected_ids.begin(), selected_ids.end()) != selected_ids.end())
+  {
+    return false;
+  }
+  Array<bool> retained(src.sculpt_corner_ids_num, false);
+  size_t found = 0;
+  for (const int corner : retained.index_range()) {
+    retained[corner] = std::binary_search(selected_ids.begin(), selected_ids.end(),
+                                          src.sculpt_corner_ids[corner]);
+    found += retained[corner];
+  }
+  if (found != selected_ids.size()) {
+    return false;
+  }
+  for (const MultiresSculptLayer &layer : src.sculpt_layers) {
+    if (layer.grids_num != src.sculpt_corner_ids_num || !layer.disps ||
+        (!omit_corrections && correction_stage_present(layer)))
+    {
+      return false;
+    }
+  }
+  copy_impl(dst, src, false, false, omit_corrections, retained.as_span());
+  return true;
 }
 
 void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src,
