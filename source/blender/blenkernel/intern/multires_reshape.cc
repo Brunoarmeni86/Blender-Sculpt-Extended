@@ -2936,8 +2936,8 @@ bool bke::multires_layers::separate_corrected_low_probe(
     return false;
   }
   const int side = grid_size_from_level(level), area = side * side;
-  const auto &old_layer = *source.sculpt_layers.first;
-  auto &layer = *child.sculpt_layers.first;
+  const auto &old_layer = *static_cast<const MultiresSculptLayer *>(source.sculpt_layers.first);
+  auto &layer = *static_cast<MultiresSculptLayer *>(child.sculpt_layers.first);
   if (axis_stage_present(old_layer) || !residual_stage_valid(old_layer) ||
       !residual_stage_present(old_layer) || !is_effective(old_layer) ||
       std::abs(old_layer.strength) < 1e-6f || old_layer.strength != layer.strength ||
