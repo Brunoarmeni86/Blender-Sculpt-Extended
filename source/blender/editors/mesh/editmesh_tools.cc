@@ -4960,6 +4960,104 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
   return true;
 }
 
+/* SEP10A: independent native flush witness for the already synchronized
+ * detached remaining Edit Mesh. In particular, corrected layers cannot
+ * simply enter EDBM_mesh_load_ex's general topology remapper: that remapper
+ * refuses correction stages. Verify that native conversion alone preserves
+ * the bound topology and rebased base pages before designing a live commit.
+ * No modifier remap, Main insertion, or live reader publication here. */
+static bool mesh_separate_verify_detached_flush(
+    BMesh &bm,
+    const Mesh &part,
+    const MultiresModifierData &candidate)
+{
+  using namespace bke::multires_layers;
+  const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
+  std::unique_ptr<Mesh, decltype(free_mesh)> flushed(BKE_mesh_copy_for_eval(part), free_mesh);
+  if (!flushed) return false;
+  BMeshToMeshParams params{};
+  BM_mesh_bm_to_me(nullptr, &bm, flushed.get(), &params);
+  if (flushed->verts_num != part.verts_num || flushed->edges_num != part.edges_num ||
+      flushed->faces_num != part.faces_num || flushed->corners_num != part.corners_num)
+  {
+    return false;
+  }
+  const auto same_array = [](const auto a, const auto b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+  };
+  if (!same_array(part.edges(), flushed->edges()) ||
+      !same_array(part.corner_verts(), flushed->corner_verts()) ||
+      !same_array(part.corner_edges(), flushed->corner_edges()) ||
+      !same_array(part.face_offsets(), flushed->face_offsets()) ||
+      std::memcmp(part.vert_positions().data(), flushed->vert_positions().data(),
+                  size_t(part.verts_num) * sizeof(float3)) != 0)
+  {
+    return false;
+  }
+  const auto same_int_attribute = [&](const char *name, const bke::AttrDomain domain, int count) {
+    const auto a = part.attributes().lookup<int>(name, domain);
+    const auto b = flushed->attributes().lookup<int>(name, domain);
+    if (!a || !b || a.varray.size() != count || b.varray.size() != count) return false;
+    return same_array(VArraySpan<int>(a.varray), VArraySpan<int>(b.varray));
+  };
+  if (!same_int_attribute(vertex_id_attribute, bke::AttrDomain::Point, part.verts_num)) {
+    return false;
+  }
+  for (const char *name : {corner_id_attribute, corner_prev_attribute,
+                           corner_next_attribute, corner_face_size_attribute})
+  {
+    if (!same_int_attribute(name, bke::AttrDomain::Corner, part.corners_num)) return false;
+  }
+  const auto old_inventory = inspect_storage(candidate, part, true);
+  const auto new_inventory = inspect_storage(candidate, *flushed, true);
+  if (old_inventory.rejected || new_inventory.rejected ||
+      old_inventory.binding != bke::multires_owner::Binding::Matched ||
+      new_inventory.binding != bke::multires_owner::Binding::Matched)
+  {
+    return false;
+  }
+  const auto *old_base = static_cast<const MDisps *>(
+      CustomData_get_layer(&part.corner_data, CD_MDISPS));
+  const auto *new_base = static_cast<const MDisps *>(
+      CustomData_get_layer(&flushed->corner_data, CD_MDISPS));
+  const auto *old_mask = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK));
+  const auto *new_mask = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&flushed->corner_data, CD_GRID_PAINT_MASK));
+  if (!old_base || !new_base || old_base == new_base || bool(old_mask) != bool(new_mask) ||
+      (old_mask && old_mask == new_mask))
+  {
+    return false;
+  }
+  const size_t side = (size_t(1) << (candidate.totlvl - 1)) + 1;
+  const size_t area = side * side;
+  const size_t hidden_bytes = ((area + 31) / 32) * sizeof(BLI_bitmap);
+  for (int g = 0; g < part.corners_num; g++) {
+    const MDisps &a = old_base[g], &b = new_base[g];
+    if (a.level != b.level || a.totdisp != b.totdisp || !a.disps || !b.disps ||
+        a.disps == b.disps || bool(a.hidden) != bool(b.hidden) ||
+        std::memcmp(a.disps, b.disps, area * sizeof(float[3])) != 0 ||
+        (a.hidden && (a.hidden == b.hidden ||
+                      std::memcmp(a.hidden, b.hidden, hidden_bytes) != 0)))
+    {
+      return false;
+    }
+    if (old_mask) {
+      const auto &ma = old_mask[g], &mb = new_mask[g];
+      if (ma.level != mb.level || bool(ma.data) != bool(mb.data)) return false;
+      if (ma.data) {
+        const size_t mask_side = (size_t(1) << (ma.level - 1)) + 1;
+        if (ma.data == mb.data ||
+            std::memcmp(ma.data, mb.data, mask_side * mask_side * sizeof(float)) != 0)
+        {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /* SEP09H1: copy two disconnected, completely selected/unselected
  * face components directly into empty private BMeshes. Each corner's
  * native displacement/visibility/mask is copied once, not first to a
@@ -5379,6 +5477,11 @@ try
    * retains only the remaining BMesh, increasing transient memory explicitly. */
   const char *sync_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SYNC_V01");
   const bool sync_remaining = sync_flag && sync_flag[0] == '1' && sync_flag[1] == '\0';
+  const char *flush_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_FLUSH_V01");
+  const bool verify_flush = flush_flag && flush_flag[0] == '1' && flush_flag[1] == '\0';
+  if (verify_flush && !sync_remaining) {
+    return "Separate detached flush requires detached synchronization";
+  }
   if (!sync_remaining) {
     remaining.reset();
   }
@@ -5529,6 +5632,12 @@ try
         return "Separate detached remaining Edit Mesh synchronization failed";
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
+      if (verify_flush) {
+        if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
+          return "Separate detached Edit Mesh native flush mismatch";
+        }
+        std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+      }
     }
     if (carry) {
       return "Separate carry probe validated both children; publication is not yet available";
@@ -5577,6 +5686,12 @@ try
       return "Separate detached remaining Edit Mesh synchronization failed";
     }
     std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
+      if (verify_flush) {
+        if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
+          return "Separate detached Edit Mesh native flush mismatch";
+        }
+        std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+      }
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
   if (direct_subset) {
