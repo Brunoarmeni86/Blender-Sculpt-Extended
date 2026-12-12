@@ -496,7 +496,10 @@ bool symmetry_correction_preflight(const Object &object,
         const auto capture = [&](bool mute, bool clear_axis, bool clear_low,
                                  std::vector<LaneSample> &out,
                                  MultiresLayerResidualStage *replacement=nullptr,
-                                 int replacement_count=-1) {
+                                 int replacement_count=-1,
+                                 MDisps *high_directory=nullptr,
+                                 MultiresLayerAxisStage *axis_replacement=nullptr,
+                                 int axis_count=-1) {
           MultiresModifierData shadow=dna::shallow_copy(mmd);
           Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
           int index=0, matched=0;
@@ -506,9 +509,14 @@ bool symmetry_correction_preflight(const Object &object,
             if (&entry!=selected) continue;
             ++matched;
             if (mute) dst.strength=0.0f;
+            if (high_directory) dst.disps=high_directory;
             if (mute || clear_axis) {
               dst.axis_stage=nullptr;
               dst.axis_stage_num=0;
+            }
+            else if (axis_count>=0) {
+              dst.axis_stage=axis_replacement;
+              dst.axis_stage_num=axis_count;
             }
             if (mute || clear_low) {
               dst.residual_stage=nullptr;
@@ -702,6 +710,120 @@ bool symmetry_correction_preflight(const Object &object,
                      MEM_allocN_len(grid.disps)>=size_t(area)*sizeof(float[3]) &&
                      bits(grid.disps[row.sample])==row.expected_high;
             };
+            const char *high_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SOLVE_HIGH");
+            const bool high_trial=high_probe && std::strcmp(high_probe,"1")==0;
+            /* Own only the detached directory and changed pages. The rest
+             * are immutable borrowed master pages; never free them here. */
+            struct HighOwner {
+              MDisps *directory=nullptr;
+              std::vector<float (*)[3]> pages;
+              MultiresLayerAxisStage *axis=nullptr;
+              int axis_count=-1;
+              ~HighOwner() {
+                for (auto *page:pages) MEM_SAFE_DELETE(page);
+                MEM_SAFE_DELETE(axis);
+                MEM_SAFE_DELETE(directory);
+              }
+            } high;
+            std::vector<LaneSample> candidate_plain;
+            if (high_trial) {
+              constexpr size_t budget=32ULL*1024*1024;
+              const size_t directory_bytes=size_t(mesh.corners_num)*sizeof(MDisps);
+              const size_t page_bytes=size_t(area)*sizeof(float[3]);
+              if (directory_bytes>budget || page_bytes>budget-directory_bytes ||
+                  !axis_stage_valid(*selected))
+                return fail("Correction symmetry High trial: budget or Axis invalid");
+              high.pages.reserve(changed);
+              high.directory=MEM_new_array<MDisps>(mesh.corners_num,"symmetry candidate directory");
+              if (!high.directory) return fail("Correction symmetry High trial: allocation failed");
+              std::copy_n(selected->disps,mesh.corners_num,high.directory);
+              std::vector<storage::ResidualKey> high_keys;
+              for (size_t j=0;j<samples.size();++j) {
+                const auto &p=samples[j];
+                if (response::exact(targets[j].target,f3(p.final))) continue;
+                if (targets[j].protected_sample || !p.single_writer)
+                  return fail("Correction symmetry High trial: shared or protected writer");
+                const int g=resolved.at(p.key.first);
+                const auto &old=selected->disps[g];
+                auto &dst=high.directory[g];
+                if (!old.disps || old.level!=selected->level || old.totdisp!=area ||
+                    MEM_allocN_len(old.disps)<page_bytes)
+                  return fail("Correction symmetry High trial: missing High page");
+                response::F3 proposal{};
+                if (!response::propose_interior_high(
+                        {f3(p.limit),f3(p.high_axis),f3(p.final),p.low},targets[j].target,
+                        f3(float3(old.disps[p.key.second])),p.columns,proposal))
+                  return fail("Correction symmetry High trial: solver refused");
+                if (bits(proposal.data())==bits(old.disps[p.key.second])) continue;
+                if (dst.disps==old.disps) {
+                  if (high.pages.size()>=(budget-directory_bytes)/page_bytes)
+                    return fail("Correction symmetry High trial: page budget exceeded");
+                  auto *page=MEM_new_array<float[3]>(area,"symmetry candidate High page");
+                  if (!page) return fail("Correction symmetry High trial: allocation failed");
+                  high.pages.push_back(page);
+                  std::memcpy(page,old.disps,page_bytes);
+                  dst.disps=page;
+                }
+                std::memcpy(dst.disps[p.key.second],proposal.data(),sizeof(float)*3);
+                high_keys.push_back(p.key);
+              }
+              /* Rebind unchanged Axis values explicitly to the proposed High
+               * bits. This is a fixed-Axis trial, not an Axis optimizer. */
+              std::vector<storage::AxisRecord> axis_prior,axis_candidate;
+              std::vector<storage::AxisEdit> axis_edits;
+              for (int j=0;j<selected->axis_stage_num;++j) {
+                const auto &row=selected->axis_stage[j];
+                uint32_t z;
+                std::memcpy(&z,&row.tangent_z,sizeof(z));
+                storage::AxisRecord record{selected->sculpt_uid,row.corner_id,selected->level,
+                                          uint32_t(row.sample),bits(row.high),z};
+                axis_prior.push_back(record);
+                if (std::binary_search(high_keys.begin(),high_keys.end(),storage::axis_key(record))) {
+                  auto next=record;
+                  next.expected_high=bits(high.directory[resolved.at(row.corner_id)].disps[row.sample]);
+                  axis_edits.push_back({record,next});
+                }
+              }
+              const auto axis_resolve=[&](const storage::AxisRecord &row,const MDisps *directory) {
+                const auto it=resolved.find(row.corner_id);
+                if (it==resolved.end() || row.sample>=uint32_t(area)) return false;
+                const auto &grid=directory[it->second];
+                return grid.disps && grid.level==selected->level && grid.totdisp==area &&
+                       MEM_allocN_len(grid.disps)>=page_bytes &&
+                       bits(grid.disps[row.sample])==row.expected_high;
+              };
+              if (!storage::reconcile_axis_records(axis_prior,high_keys,axis_edits,
+                     selected->sculpt_uid,selected->level,uint32_t(area),
+                     [&](const auto &row){return axis_resolve(row,selected->disps);},
+                     [&](const auto &row){return axis_resolve(row,high.directory);},axis_candidate))
+                return fail("Correction symmetry High trial: Axis binding refused");
+              high.axis_count=int(axis_candidate.size());
+              if (high.axis_count) {
+                high.axis=MEM_new_array<MultiresLayerAxisStage>(high.axis_count,"symmetry candidate Axis");
+                if (!high.axis) return fail("Correction symmetry High trial: Axis allocation failed");
+                for (int j=0;j<high.axis_count;++j) {
+                  const auto &row=axis_candidate[j];
+                  auto &dst=high.axis[j];
+                  dst.corner_id=row.corner_id;
+                  dst.sample=int(row.sample);
+                  std::memcpy(dst.high,row.expected_high.data(),sizeof(dst.high));
+                  std::memcpy(&dst.tangent_z,&row.tangent_z,sizeof(float));
+                }
+              }
+              if (!capture(false,false,true,candidate_plain,nullptr,-1,
+                           high.directory,high.axis,high.axis_count) ||
+                  candidate_plain.size()!=samples.size())
+                return fail("Correction symmetry High trial: candidate evaluation failed");
+            }
+            const auto resolve_candidate_high=[&](const storage::Record &row) {
+              if (!high_trial) return resolve_high(row);
+              const auto it=resolved.find(row.corner_id);
+              if (it==resolved.end() || row.sample>=uint32_t(area)) return false;
+              const auto &grid=high.directory[it->second];
+              return grid.disps && grid.level==selected->level && grid.totdisp==area &&
+                     MEM_allocN_len(grid.disps)>=size_t(area)*sizeof(float[3]) &&
+                     bits(grid.disps[row.sample])==row.expected_high;
+            };
             std::vector<storage::ResidualKey> edited;
             std::vector<storage::ResidualEdit> edits;
             for (size_t j=0;j<samples.size();++j) {
@@ -714,7 +836,8 @@ bool symmetry_correction_preflight(const Object &object,
               if (!grid.disps || grid.level!=selected->level || grid.totdisp!=area ||
                   MEM_allocN_len(grid.disps)<size_t(area)*sizeof(float[3]))
                 return fail("Correction symmetry Low trial: missing High page");
-              const auto &plain=no_low[j];
+              const auto &plain=high_trial ? candidate_plain[j] : no_low[j];
+              const auto &candidate_grid=high_trial ? high.directory[g] : grid;
               response::F3 low{};
               if (!response::propose_interior_low(
                       {f3(plain.limit),f3(plain.displacement),f3(plain.final),plain.low},
@@ -727,15 +850,17 @@ bool symmetry_correction_preflight(const Object &object,
                 edit.expected=*previous;
               if (low[0]!=0.0f || low[1]!=0.0f || low[2]!=0.0f) {
                 edit.proposed=storage::Record{selected->sculpt_uid,p.key.first,selected->level,
-                    p.key.second,bits(grid.disps[p.key.second]),bits(low.data())};
+                    p.key.second,bits(candidate_grid.disps[p.key.second]),bits(low.data())};
               }
-              if (!edit.expected && !edit.proposed)
+              if (!edit.expected && !edit.proposed) {
+                if (high_trial) continue; /* High alone may reach the target. */
                 return fail("Correction symmetry Low trial: no correction proposal");
+              }
               edited.push_back(p.key);
               edits.push_back(edit);
             }
             if (!storage::reconcile_records(prior,edited,edits,selected->sculpt_uid,
-                    selected->level,uint32_t(area),resolve_high,resolve_high,candidate))
+                    selected->level,uint32_t(area),resolve_high,resolve_candidate_high,candidate))
               return fail("Correction symmetry Low trial: stale High or record budget");
             struct TermOwner {
               MultiresLayerResidualStage *data=nullptr;
@@ -755,14 +880,23 @@ bool symmetry_correction_preflight(const Object &object,
               }
             }
             std::vector<LaneSample> verified,verified_others;
-            if (!capture(false,false,false,verified,terms.data,int(candidate.size())) ||
-                !capture(true,true,true,verified_others,terms.data,int(candidate.size())) ||
+            if (!capture(false,false,false,verified,terms.data,int(candidate.size()),
+                         high.directory,high.axis,high.axis_count) ||
+                !capture(true,true,true,verified_others,terms.data,int(candidate.size()),
+                         high.directory,high.axis,high.axis_count) ||
                 verified.size()!=targets.size() || verified_others.size()!=targets.size())
               return fail("Correction symmetry Low trial: independent reconstruction refused");
             for (size_t j=0;j<targets.size();++j) {
               if (!response::exact(f3(verified[j].final),targets[j].target) ||
                   !response::exact(f3(verified_others[j].final),targets[j].other_only))
                 return fail("Correction symmetry Low trial: target or other-only mismatch");
+            }
+            if (high_trial) {
+              std::printf("[BSE_SYMMETRY_CORRECTION_HIGH_TRIAL] result=SPARSE_EXACT "
+                          "pages=%llu axis=%d low=%llu master_stores=0 authority=0\n",
+                          static_cast<unsigned long long>(high.pages.size()),high.axis_count,
+                          static_cast<unsigned long long>(candidate.size()));
+              std::fflush(stdout);
             }
             std::printf("[BSE_SYMMETRY_CORRECTION_LOW_TRIAL] result=SPARSE_EXACT "
                         "samples=%llu edits=%llu prior=%llu candidate=%llu "

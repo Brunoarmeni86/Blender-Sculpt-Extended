@@ -142,6 +142,25 @@ inline bool propose_interior_low(const RawPoint &without_active_low,
   return true;
 }
 
+/* Propose High by applying a native local response to the desired position
+ * delta. Float32 layer accumulation is nonlinear: this is only an initial
+ * candidate and must be reevaluated before solving the remaining Low. */
+inline bool propose_interior_high(const RawPoint &before,const F3 &target,
+                                  const F3 &old_high,
+                                  const std::array<F3,3> &columns,F3 &out)
+{
+  if (!finite_vector(old_high)) return false;
+  F3 delta{};
+  if (!propose_interior_low(before,target,columns,delta)) return false;
+  F3 candidate{};
+  for (int a=0;a<3;++a) {
+    candidate[a]=old_high[a]+delta[a];
+    if (!std::isfinite(candidate[a])) return false;
+  }
+  out=candidate;
+  return true;
+}
+
 struct Witness {
   /* All these samples are from an independently specified reader closure.
    * Positions for other-only reconstruction (active disabled) must remain

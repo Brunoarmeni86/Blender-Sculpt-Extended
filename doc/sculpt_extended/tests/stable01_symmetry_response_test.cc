@@ -47,6 +47,14 @@ int main()
   assert(propose_interior_low(no_active_low,{1,2,3},columns,low_candidate));
   assert((low_candidate==F3{}));
 
+  F3 high_candidate{};
+  assert(propose_interior_high(no_active_low,{1.5f,1,3.25f},
+                               {2,-3,4},columns,high_candidate));
+  assert((high_candidate==F3{2.25f,-2.75f,4.25f}));
+  const auto saved_high=high_candidate;
+  assert(!propose_interior_high(no_active_low,{2,2,3},{2,-3,4},{},high_candidate));
+  assert(high_candidate==saved_high);
+
   // Three components of one writer, independently reconstruct full and
   // other-only samples. A second reader is protected and unaffected.
   const std::vector<std::vector<double>> matrix{{2,0,0},{0,-4,0},{0,0,1}};
