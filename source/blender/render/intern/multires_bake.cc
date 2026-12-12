@@ -208,6 +208,10 @@ struct BakeOwnedSamples {
   int grid_size = 0, grid_area = 0, grids_num = 0;
   Array<float3> positions, normals;
 
+  BakeOwnedSamples() = default;
+  BakeOwnedSamples(const BakeOwnedSamples &) = delete;
+  BakeOwnedSamples &operator=(const BakeOwnedSamples &) = delete;
+
   void take(SubdivCCG &ccg)
   {
     grid_size = ccg.grid_size;

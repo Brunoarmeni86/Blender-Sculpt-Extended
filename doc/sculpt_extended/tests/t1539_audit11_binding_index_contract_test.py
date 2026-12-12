@@ -1008,7 +1008,7 @@ class Contract(unittest.TestCase):
         self.assertIn("data.bake_level_faces[face_index]",high)
         self.assertNotIn("MeshArrays(bake_level_mesh)",high)
         entry=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
-        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool raster_prepared_pass(",1)[0]
         self.assertLess(prepare.index("create_highres_mesh("),prepare.index("get_highres_mesh_loop_grid_coords("))
         self.assertLess(prepare.index("get_highres_mesh_loop_grid_coords("),prepare.index("reference_subdiv.reset();",prepare.index("get_highres_mesh_loop_grid_coords(")))
         self.assertIn("coord.grid_index < subdiv_ccg.grids_num",prepare)
@@ -1104,7 +1104,7 @@ class Contract(unittest.TestCase):
         self.assertIn("clear_arrays();",cache)
         self.assertIn("BKE_id_free(nullptr, const_cast<Mesh *>(highres_bake_mesh))",cache)
         entry=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
-        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool raster_prepared_pass(",1)[0]
         self.assertLess(prepare.index("reference.high_reference != high_reference"),prepare.index("if (!reference.ready)"))
         self.assertLess(prepare.index("mesh == &bake_level_mesh"),prepare.index("reference.highres_bake_mesh = mesh"))
         self.assertLess(prepare.index("reference_subdiv.reset();"),prepare.index("reference.ready = true"))
@@ -1195,7 +1195,7 @@ class Contract(unittest.TestCase):
 
     def test_bake_reference_phase_and_displacement_retirement(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
-        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool raster_prepared_pass(",1)[0]
         raster=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
         self.assertIn("if (!subdiv_ccg.subdiv)",prepare)
         self.assertNotIn("bake_images(",prepare)
@@ -1214,7 +1214,7 @@ class Contract(unittest.TestCase):
         self.assertIn("subdiv::Settings subdivision;",settings)
         self.assertNotIn("*",settings)
         self.assertNotIn("bake.multires_modifier->",src)
-        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool raster_prepared_pass(",1)[0]
         raster=src.split("static bool raster_prepared_pass(",1)[1].split("static bool bake_prepared_pass(",1)[0]
         self.assertNotIn("bake.multires_modifier",prepare)
         self.assertNotIn("bake.multires_modifier",raster)
