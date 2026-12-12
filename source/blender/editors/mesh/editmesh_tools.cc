@@ -4689,15 +4689,34 @@ static bool mesh_separate_loose(
 
 static bool mesh_separate_correction_preflight(const Object &object, ReportList *reports)
 {
+  const Mesh *mesh = id_cast<Mesh *>(object.data);
+  int multires_count = 0;
+  bool companions = false;
   for (const ModifierData &md : object.modifiers) {
-    if (md.type == eModifierType_Multires &&
-        bke::multires_layers::correction_stage_present(
-            reinterpret_cast<const MultiresModifierData &>(md)))
-    {
+    if (md.type != eModifierType_Multires) {
+      continue;
+    }
+    multires_count++;
+    const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+    if (bke::multires_layers::correction_stage_present(mmd)) {
       BKE_report(reports, RPT_ERROR,
                  "Separate cannot yet partition compensated Multires layer corrections");
       return false;
     }
+    companions |= bke::multires_layers::has_persistent_companions(mmd);
+  }
+  if (!companions) {
+    return true;
+  }
+  /* A Mesh-owned MDisps grid cannot be rebased once per independent
+   * modifier owner, nor can a shared/external master be rewritten in
+   * place by a split of just this object. Refuse before BMesh mutation. */
+  if (!mesh || multires_count != 1 || ID_REAL_USERS(&mesh->id) > 1 ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh->corner_data), CD_MDISPS))
+  {
+    BKE_report(reports, RPT_ERROR,
+               "Separate layered Multires requires one Multires modifier and single-user internal displacement");
+    return false;
   }
   return true;
 }
