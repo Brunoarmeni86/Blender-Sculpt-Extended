@@ -3137,8 +3137,13 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
     /* Layer hidden descriptors are counted if they exist; they are not
      * implicitly treated as native base visibility. */
     if (grid.hidden) {
+      const uint64_t bytes = ((sites + 31) / 32) * sizeof(BLI_bitmap);
+      if (strict_extents && MEM_allocN_len(grid.hidden) < bytes) {
+        ++result.rejected;
+        return;
+      }
       result.add({Channel::Visibility, Layout::PointBits, grid.level, sites,
-                  (sites+7)/8, true});
+                  bytes, true});
     }
   };
   if (mmd.totlvl < 0 || mmd.totlvl > 13) {
@@ -3175,8 +3180,19 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
     }
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (strict_extents &&
+        (!axis_stage_valid(layer) || !residual_stage_valid(layer) ||
+         !std::isfinite(layer.strength))) {
+      ++result.rejected;
+      continue;
+    }
     if (layer.base_deltas) {
-      if (layer.base_verts_num != mesh.verts_num) { ++result.rejected; }
+      if (layer.base_verts_num < 0 || layer.base_verts_num != mesh.verts_num ||
+          (strict_extents && MEM_allocN_len(layer.base_deltas) <
+                                 size_t(layer.base_verts_num) * sizeof(float[3])))
+      {
+        ++result.rejected;
+      }
       else {
         const uint64_t sites = uint64_t(layer.base_verts_num);
         result.add({Channel::Positions, Layout::Vertices, 0, sites,
@@ -3208,6 +3224,12 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
         ++result.rejected;
         continue;
       }
+      if (strict_extents && grid.colors &&
+          MEM_allocN_len(grid.colors) < sites * sizeof(float[4]))
+      {
+        ++result.rejected;
+        continue;
+      }
       result.add({Channel::Colors, Layout::Points, level, sites,
                   grid.colors ? sites*sizeof(float[4]) : 0, grid.colors != nullptr});
     }
@@ -3234,6 +3256,10 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
           continue;
         }
         const uint64_t sites = quad::dense_storage_count(grid.storage_version, side);
+        if (strict_extents && grid.ids && MEM_allocN_len(grid.ids) < sites * sizeof(int)) {
+          ++result.rejected;
+          continue;
+        }
         result.add({Channel::FaceSets, grid.storage_version == 0 ? Layout::Points : Layout::Cells,
                     level, sites, grid.ids ? sites*sizeof(int) : 0, grid.ids != nullptr});
       }
