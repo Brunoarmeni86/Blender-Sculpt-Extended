@@ -1344,6 +1344,7 @@ class Contract(unittest.TestCase):
             self.assertLess(probe.index("> "+name+"_owner("),probe.index("copy(candidate, *mmd);"))
         self.assertEqual(probe.count("MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;"),2)
         self.assertEqual(probe.count("copy(candidate, *mmd);"),2)
+        self.assertLess(probe.index("separate_source_ownership_valid(*mesh, *mmd)"),probe.index("BM_mesh_copy(&live_bm)"))
         self.assertNotIn("try_exchange_separate_pair(",probe)
         self.assertNotIn("separate_pair_ownership_valid(",probe)
         self.assertNotIn("BKE_mesh_nomain_to_mesh(",probe)
