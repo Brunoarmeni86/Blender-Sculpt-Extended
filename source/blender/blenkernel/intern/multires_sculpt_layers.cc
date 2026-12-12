@@ -3369,7 +3369,10 @@ try
     return false;
   for (int g = 0; g < child_mesh.corners_num; g++) {
     const int old = mapping[g];
-    if (!hidden_equal(old_base[old], new_base[g])) return false;
+    if (!hidden_equal(old_base[old], new_base[g]) ||
+        !old_base[old].disps || !new_base[g].disps ||
+        old_base[old].disps == new_base[g].disps)
+      return false;
     if (old_masks) {
       const auto &a = old_masks[old];
       const auto &b = new_masks[g];
@@ -3391,7 +3394,11 @@ try
         old_layer->base_deltas || new_layer->base_deltas ||
         !old_layer->disps || !new_layer->disps || old_layer->disps == new_layer->disps ||
         old_layer->grids_num != source_mesh.corners_num ||
-        new_layer->grids_num != child_mesh.corners_num)
+        new_layer->grids_num != child_mesh.corners_num ||
+        !axis_stage_valid(*old_layer) || !axis_stage_valid(*new_layer) ||
+        !residual_stage_valid(*old_layer) || !residual_stage_valid(*new_layer) ||
+        (old_layer->axis_stage && old_layer->axis_stage == new_layer->axis_stage) ||
+        (old_layer->residual_stage && old_layer->residual_stage == new_layer->residual_stage))
       return false;
     for (int g = 0; g < child_mesh.corners_num; g++) {
       const MDisps &a = old_layer->disps[mapping[g]], &b = new_layer->disps[g];
