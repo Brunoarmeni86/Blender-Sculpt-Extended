@@ -72,18 +72,23 @@ struct MultiresBakeRender {
 };
 namespace render {
 int ccg_create=0,level_create=0,ccg_destroy=0,mesh_destroy=0;
-int cage_copies=0;
+int cage_copies=0,detach_calls=0;
+bool detach_enabled=false;
 float ccg_source_position=0,level_source_position=0;
 int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
+namespace subdiv {struct Subdiv {};void displacement_detach(Subdiv *s){assert(s);++detach_calls;}}
 struct SubdivCCG{
+  subdiv::Subdiv descriptor;
+  subdiv::Subdiv *subdiv=&descriptor;
   std::vector<float> positions{1,2,3},normals{1,2,3},masks;
   ~SubdivCCG(){++ccg_destroy;}
 };
 struct BakeStageTimer{explicit BakeStageTimer(const char*){}};
 bool multiresbake_test_break(const MultiresBakeRender &p){return p.stop;}
 bool bake_vse_flag(const char *n){
-  return (std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals)||
+  return (std::string(n)=="BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01"&&detach_enabled)||
+         (std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals)||
          (std::string(n)=="BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"&&reuse_reference);
 }
 bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
@@ -118,6 +123,7 @@ bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,co
 void reset(){
   ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=reference_builds=cage_copies=0;
   ccg_source_position=level_source_position=0;
+  detach_calls=0;detach_enabled=false;
   shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;reuse_reference=true;
 }
 '''
@@ -152,7 +158,7 @@ int main(){
   reset();std::vector<MultiresBakeRender> p{scalar,normal,vector};
   assert(run(p));assert(ccg_create==1&&level_create==1&&completed==3&&normal_calls==1);
   assert(ccg_destroy==1&&mesh_destroy==1);
-  reset();p={scalar,vector};assert(run(p));
+  reset();detach_enabled=true;p={scalar,vector};assert(run(p));assert(detach_calls==1);
   assert(ccg_create==1&&completed==2&&normal_calls==0&&ccg_destroy==1&&mesh_destroy==1);
   reset();p={normal,scalar,vector};p[1].fail=true;assert(!run(p));
   assert(completed==1&&ccg_destroy==1&&mesh_destroy==1);

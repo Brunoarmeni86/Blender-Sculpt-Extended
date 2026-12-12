@@ -2970,6 +2970,71 @@ struct BakeReferenceCache {
 
 /* Pass-local image buffers and output extrema are never shared. Reference
  * geometry can be borrowed only by a consecutive compatible pass. */
+/* Preparation-only boundary: the raster phase consumes the mapped mesh
+ * and sampled CCG arrays, never the displacement evaluator. A later
+ * asynchronous handoff may prepare this reference on the owning thread. */
+static bool prepare_bake_reference(const MultiresBakeRender &bake,
+                                   const SubdivCCG &subdiv_ccg,
+                                   const Mesh &source_cage,
+                                   const Mesh &bake_level_mesh,
+                                   render::BakeReferenceCache &reference)
+{
+  using namespace blender::render;
+  if (!subdiv_ccg.subdiv || !bake.multires_modifier) {
+    return false;
+  }
+  const bool high_reference = bake_uses_highres_reference(bake);
+  if (reference.ready && reference.high_reference != high_reference) {
+    reference.clear();
+  }
+  if (!reference.ready) {
+    ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
+    if (high_reference) {
+      BakeStageTimer timer("highres_reference");
+      const Mesh *mesh = create_highres_mesh(
+          bake_level_mesh, *bake.multires_modifier, reference_subdiv);
+      /* The high-reference route must own a distinct mesh. */
+      if (!mesh || mesh == &bake_level_mesh) {
+        return false;
+      }
+      reference.highres_bake_mesh = mesh;
+      if (!reference_subdiv) {
+        return false;
+      }
+    }
+
+    const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
+                                                              bake_level_mesh;
+    const bool needs_grid_coords = high_reference || bake.multires_modifier->lvl != 0;
+    Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
+    if (needs_grid_coords) {
+      BakeStageTimer timer("grid_coordinates");
+      if (high_reference) {
+        corner_grid_coords = get_highres_mesh_loop_grid_coords(
+            *subdiv_ccg.subdiv, *reference_subdiv, *bake.multires_modifier,
+            source_cage, bake_level_mesh, raster_mesh);
+      }
+      else {
+        corner_grid_coords = get_subdivided_corner_grid_coords(
+            *subdiv_ccg.subdiv, source_cage, bake.multires_modifier->lvl);
+      }
+      if (corner_grid_coords.size() != raster_mesh.corners_num ||
+          !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
+                       [&](const GridCoord &coord) {
+                         return coord.grid_index >= 0 && coord.grid_index < subdiv_ccg.grids_num &&
+                                std::isfinite(coord.uv.x) && std::isfinite(coord.uv.y);
+                       }))
+      {
+        return false;
+      }
+    }
+    reference_subdiv.reset();
+    reference.high_reference = high_reference;
+    reference.ready = true;
+  }
+  return reference.ready;
+}
+
 static bool bake_prepared_pass(MultiresBakeRender &bake,
                                std::unique_ptr<SubdivCCG> &subdiv_ccg,
                                const Mesh &source_cage,
@@ -2992,54 +3057,8 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
 
   MultiresBakeResult result;
-  const bool high_reference = bake_uses_highres_reference(bake);
-  if (reference.ready && reference.high_reference != high_reference) {
-    reference.clear();
-  }
-  if (!reference.ready) {
-    ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
-    if (high_reference) {
-      BakeStageTimer timer("highres_reference");
-      const Mesh *mesh = create_highres_mesh(
-          *bake_level_mesh, *bake.multires_modifier, reference_subdiv);
-      /* The high-reference route must own a distinct mesh. */
-      if (!mesh || mesh == bake_level_mesh) {
-        return false;
-      }
-      reference.highres_bake_mesh = mesh;
-      if (!reference_subdiv) {
-        return false;
-      }
-    }
-
-    const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
-                                                              *bake_level_mesh;
-    const bool needs_grid_coords = high_reference || bake.multires_modifier->lvl != 0;
-    Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
-    if (needs_grid_coords) {
-      BakeStageTimer timer("grid_coordinates");
-      if (high_reference) {
-        corner_grid_coords = get_highres_mesh_loop_grid_coords(
-            *subdiv_ccg->subdiv, *reference_subdiv, *bake.multires_modifier,
-            source_cage, *bake_level_mesh, raster_mesh);
-      }
-      else {
-        corner_grid_coords = get_subdivided_corner_grid_coords(
-            *subdiv_ccg->subdiv, source_cage, bake.multires_modifier->lvl);
-      }
-      if (corner_grid_coords.size() != raster_mesh.corners_num ||
-          !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
-                       [&](const GridCoord &coord) {
-                         return coord.grid_index >= 0 && coord.grid_index < subdiv_ccg->grids_num &&
-                                std::isfinite(coord.uv.x) && std::isfinite(coord.uv.y);
-                       }))
-      {
-        return false;
-      }
-    }
-    reference_subdiv.reset();
-    reference.high_reference = high_reference;
-    reference.ready = true;
+  if (!prepare_bake_reference(bake, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
+    return false;
   }
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
@@ -3277,6 +3296,16 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   /* Destroy the shared temporary mesh even when a later pass refuses. */
   std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(
       bake_level_mesh == source_cage ? nullptr : bake_level_mesh, free_mesh);
+  /* Geometry is fully sampled; subsequent reference traversal uses only
+   * the retained topology refiner. Retire the borrowed layer/texture binding
+   * early in the opt-in candidate, never before low-level evaluation. */
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01")) {
+    if (!subdiv_ccg->subdiv) {
+      return false;
+    }
+    subdiv::displacement_detach(subdiv_ccg->subdiv);
+  }
+
   BakeReferenceCache reference;
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");

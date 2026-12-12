@@ -1008,9 +1008,11 @@ class Contract(unittest.TestCase):
         self.assertIn("data.bake_level_faces[face_index]",high)
         self.assertNotIn("MeshArrays(bake_level_mesh)",high)
         entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
-        self.assertLess(entry.index("create_highres_mesh("),entry.index("get_highres_mesh_loop_grid_coords("))
-        self.assertLess(entry.index("get_highres_mesh_loop_grid_coords("),entry.index("reference_subdiv.reset();",entry.index("get_highres_mesh_loop_grid_coords(")))
-        self.assertLess(entry.index("coord.grid_index < subdiv_ccg->grids_num"),entry.index("initialize_images(bake)"))
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        self.assertLess(prepare.index("create_highres_mesh("),prepare.index("get_highres_mesh_loop_grid_coords("))
+        self.assertLess(prepare.index("get_highres_mesh_loop_grid_coords("),prepare.index("reference_subdiv.reset();",prepare.index("get_highres_mesh_loop_grid_coords(")))
+        self.assertIn("coord.grid_index < subdiv_ccg.grids_num",prepare)
+        self.assertLess(entry.index("prepare_bake_reference("),entry.index("initialize_images(bake)"))
         self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.clear_arrays();"))
         self.assertLess(entry.index("reference.clear_arrays();"),entry.index("finish_images(bake,"))
         raster=src.split("static void bake_single_image_displacement(",1)[1].split(
@@ -1102,9 +1104,10 @@ class Contract(unittest.TestCase):
         self.assertIn("clear_arrays();",cache)
         self.assertIn("BKE_id_free(nullptr, const_cast<Mesh *>(highres_bake_mesh))",cache)
         entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
-        self.assertLess(entry.index("reference.high_reference != high_reference"),entry.index("if (!reference.ready)"))
-        self.assertLess(entry.index("mesh == bake_level_mesh"),entry.index("reference.highres_bake_mesh = mesh"))
-        self.assertLess(entry.index("reference_subdiv.reset();"),entry.index("reference.ready = true"))
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        self.assertLess(prepare.index("reference.high_reference != high_reference"),prepare.index("if (!reference.ready)"))
+        self.assertLess(prepare.index("mesh == &bake_level_mesh"),prepare.index("reference.highres_bake_mesh = mesh"))
+        self.assertLess(prepare.index("reference_subdiv.reset();"),prepare.index("reference.ready = true"))
         self.assertIn("if (reference.uv_tangents.is_empty())",entry)
         self.assertIn("reference.uv_tangents.size() != raster_mesh.corners_num",entry)
         self.assertLess(entry.index("finish_images(bake,"),entry.rindex("reference.clear();"))
@@ -1189,5 +1192,18 @@ class Contract(unittest.TestCase):
         self.assertEqual(editor.count("Set<Image *> cleared_images;"),2)
         self.assertNotIn("clear_images_poly(",editor)
         self.assertNotIn("ID_TAG_DOIT",editor)
+
+    def test_bake_reference_phase_and_displacement_retirement(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        prepare=src.split("static bool prepare_bake_reference(",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        raster=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertIn("if (!subdiv_ccg.subdiv || !bake.multires_modifier)",prepare)
+        self.assertNotIn("bake_images(",prepare)
+        self.assertNotIn("get_highres_mesh_loop_grid_coords(",raster)
+        self.assertLess(raster.index("prepare_bake_reference("),raster.index("bake_images("))
+        batch=src.split("bool RE_multires_bake_passes(",1)[1]
+        self.assertLess(batch.index("create_bake_level_mesh("),batch.index("subdiv::displacement_detach("))
+        self.assertLess(batch.index("subdiv::displacement_detach("),batch.index("bake_prepared_pass("))
+        self.assertIn("BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01",batch)
 
 if __name__ == "__main__": unittest.main()
