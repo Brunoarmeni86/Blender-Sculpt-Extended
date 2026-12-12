@@ -18,6 +18,7 @@ mocks=r'''
 #include <string>
 #include <vector>
 namespace blender {
+struct float3 { float x,y,z; };
 template<class T> struct Set:std::set<T>{
   void add(T v){this->insert(v);}
   bool contains(T v)const{return this->count(v)!=0;}
