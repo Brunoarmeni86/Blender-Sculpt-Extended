@@ -28,6 +28,26 @@ inline void sample_patch(const float patch[4][4], const float u, const float v, 
   }
 }
 
+/* Initialize an unpublished grid directly from the base patch, preserving
+ * the legacy horizontal-then-vertical interpolation order. Disjoint row
+ * ranges may be initialized in parallel. Validate ranges before any store. */
+inline bool fill_patch_rows(const float patch[4][4],
+                            const int side,
+                            const int y_begin,
+                            const int y_end,
+                            float (*colors)[4])
+{
+  if (!patch || !colors || !valid_side(side) || y_begin<0 ||
+      y_end<y_begin || y_end>side) return false;
+  for (int y=y_begin;y<y_end;++y) {
+    const float v=float(y)/float(side-1);
+    for (int x=0;x<side;++x) {
+      sample_patch(patch,float(x)/float(side-1),v,colors[y*side+x]);
+    }
+  }
+  return true;
+}
+
 inline bool sample_grid(const float (*colors)[4],
                         const int side,
                         const float u,

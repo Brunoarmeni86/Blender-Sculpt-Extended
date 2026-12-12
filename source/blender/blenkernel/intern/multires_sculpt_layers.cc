@@ -1864,20 +1864,29 @@ float (*polypaint_grid_ensure_from_base(MultiresModifierData &mmd,
   {
     return nullptr;
   }
-  const int side = subdiv::grid_size_from_level(mmd.sculpt_color_level);
-  float (*master)[4] = polypaint_grid_ensure_master(mmd, corner);
-  if (!master) {
+  if (!mmd.sculpt_color_grids ||
+      MEM_allocN_len(mmd.sculpt_color_grids)<
+          size_t(base_mesh.corners_num)*sizeof(MultiresColorGrid)) {
     return nullptr;
   }
-  /* polypaint_grid_ensure_master() is a no-op for a populated grid. Only the
-   * newly allocated case reaches here, because it was tested above. */
-  for (int y = 0; y < side; y++) {
-    for (int x = 0; x < side; x++) {
-      multires_polypaint_cpu::sample_patch(
-          patch, float(x) / float(side - 1), float(y) / float(side - 1),
-          master[y * side + x]);
-    }
+  MultiresColorGrid &grid=mmd.sculpt_color_grids[corner];
+  if (grid.colors) return polypaint_grid_ensure_master(mmd,corner);
+  const int side=subdiv::grid_size_from_level(master_level), area=side*side;
+  if (!multires_domain::color_descriptor_valid(master_level,grid.level,grid.totcolor,false))
+    return nullptr;
+  /* Unlike the white-initializing public accessor, this private allocation
+   * is completely overwritten by the base patch before it becomes visible.
+   * Keep the original arithmetic order; fill_grid_from_base uses a different
+   * interpolation order and is not substituted here. */
+  float (*master)[4]=MEM_new_array_uninitialized<float[4]>(area,"multires base color page");
+  if (!master) return nullptr;
+  if (!multires_polypaint_cpu::fill_patch_rows(patch,side,0,side,master)) {
+    MEM_delete(master);
+    return nullptr;
   }
+  grid.level=master_level;
+  grid.totcolor=area;
+  grid.colors=master;
   return master;
 }
 
