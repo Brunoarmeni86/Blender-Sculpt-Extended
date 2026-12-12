@@ -2679,6 +2679,246 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   return nullptr;
 }
 
+bool bke::multires_layers::separate_corrected_carry_probe(
+    const Mesh &source_mesh,
+    const MultiresModifierData &source,
+    const Mesh &child_mesh,
+    MultiresModifierData &child,
+    const std::vector<multires_layer_residual::SeparateLayerPlan> &plans,
+    const bool first)
+try
+{
+  namespace storage = multires_layer_residual;
+  namespace response = multires_corrections::symmetry;
+  using namespace bke::subdiv;
+  const int level = source.totlvl;
+  const int count = source.sculpt_layers.count();
+  if (level < 2 || level > 9 || child.totlvl != level || count < 1 || count > 4 ||
+      child.sculpt_layers.count() != count || plans.empty() ||
+      source.sculpt_displacement_enabled || child.sculpt_displacement_enabled ||
+      source.sculpt_shrinkwrap_enabled || child.sculpt_shrinkwrap_enabled ||
+      correction_stage_present(child) || !compatible(child, child_mesh))
+    return false;
+  const int side = grid_size_from_level(level), area = side * side;
+  if (int64_t(source_mesh.corners_num) * area > 131072 ||
+      child_mesh.corners_num <= 0 ||
+      int64_t(child_mesh.corners_num) * area > 131072)
+    return false;
+  const auto si = inspect_storage(source, source_mesh, true);
+  const auto ci = inspect_storage(child, child_mesh, true);
+  if (si.rejected || ci.rejected || si.binding != multires_owner::Binding::Matched ||
+      ci.binding != multires_owner::Binding::Matched)
+    return false;
+  std::unordered_map<int, int> old_grids, child_grids;
+  for (int g = 0; g < source_mesh.corners_num; g++)
+    if (!old_grids.emplace(source.sculpt_corner_ids[g], g).second) return false;
+  std::vector<int> mapping;
+  for (int g = 0; g < child_mesh.corners_num; g++) {
+    const int id = child.sculpt_corner_ids[g];
+    if (!old_grids.count(id) || !child_grids.emplace(id, g).second) return false;
+    mapping.push_back(old_grids.at(id));
+  }
+  std::vector<const MultiresSculptLayer *> originals;
+  std::vector<MultiresSculptLayer *> children;
+  for (const auto &l : source.sculpt_layers) originals.push_back(&l);
+  for (auto &l : child.sculpt_layers) children.push_back(&l);
+  size_t used_plans = 0;
+  for (int k = 0; k < count; k++) {
+    const auto &old = *originals[k];
+    auto &next = *children[k];
+    if (old.sculpt_uid <= 0 || old.sculpt_uid != next.sculpt_uid ||
+        old.flag != next.flag || old.strength != next.strength ||
+        !std::isfinite(old.strength) || old.base_deltas || old.base_verts_num ||
+        next.base_deltas || next.base_verts_num || !old.disps || !next.disps ||
+        !axis_stage_valid(old) || !residual_stage_valid(old))
+      return false;
+    const auto plan = std::find_if(plans.begin(), plans.end(), [&](const auto &p) {
+      return p.uid == old.sculpt_uid;
+    });
+    if (!correction_stage_present(old)) {
+      if (plan != plans.end()) return false;
+      continue;
+    }
+    if (plan == plans.end()) return false;
+    used_plans++;
+    const auto &prior = first ? plan->split.first : plan->split.second;
+    Vector<MultiresLayerAxisStage> axis;
+    Vector<MultiresLayerResidualStage> low;
+    const auto high_matches = [&](int id, int sample, const float high[3]) {
+      if (!old_grids.count(id) || !child_grids.count(id) || sample < 0 || sample >= area)
+        return false;
+      const auto &a = old.disps[old_grids.at(id)];
+      const auto &b = next.disps[child_grids.at(id)];
+      return a.disps && b.disps && a.disps != b.disps &&
+             a.level == level && b.level == level && a.totdisp == area && b.totdisp == area &&
+             MEM_allocN_len(a.disps) >= size_t(area) * sizeof(float[3]) &&
+             MEM_allocN_len(b.disps) >= size_t(area) * sizeof(float[3]) &&
+             std::memcmp(a.disps[sample], high, sizeof(float[3])) == 0 &&
+             std::memcmp(b.disps[sample], high, sizeof(float[3])) == 0;
+    };
+    for (int i = 0; i < old.axis_stage_num; i++) {
+      const auto &r = old.axis_stage[i];
+      if (!child_grids.count(r.corner_id)) continue;
+      storage::AxisRecord expected{old.sculpt_uid, r.corner_id, level, uint32_t(r.sample)};
+      std::memcpy(expected.expected_high.data(), r.high, sizeof(r.high));
+      std::memcpy(&expected.tangent_z, &r.tangent_z, sizeof(r.tangent_z));
+      if (axis.size() >= int64_t(prior.axis.size()) ||
+          !storage::same_axis_record(expected, prior.axis[axis.size()]) ||
+          !high_matches(r.corner_id, r.sample, r.high))
+        return false;
+      axis.append(r);
+    }
+    for (int i = 0; i < old.residual_stage_num; i++) {
+      const auto &r = old.residual_stage[i];
+      if (!child_grids.count(r.corner_id)) continue;
+      storage::Record expected{old.sculpt_uid, r.corner_id, level, uint32_t(r.sample)};
+      std::memcpy(expected.expected_high.data(), r.high, sizeof(r.high));
+      std::memcpy(expected.low.data(), r.low, sizeof(r.low));
+      if (low.size() >= int64_t(prior.low.size()) ||
+          !storage::same_record(expected, prior.low[low.size()]) ||
+          !high_matches(r.corner_id, r.sample, r.high))
+        return false;
+      low.append(r);
+    }
+    if (axis.size() != int64_t(prior.axis.size()) || low.size() != int64_t(prior.low.size()))
+      return false;
+    /* Copy the two lanes independently. No evaluator is alive here.
+     * An error later discards the entire detached child, not these terms
+     * from the original owner. Changed High requires a different solver. */
+    if (!axis.is_empty()) {
+      next.axis_stage = MEM_new_array<MultiresLayerAxisStage>(axis.size(), "Separate private Axis");
+      std::copy(axis.begin(), axis.end(), next.axis_stage);
+      next.axis_stage_num = int(axis.size());
+    }
+    if (!low.is_empty()) {
+      next.residual_stage = MEM_new_array<MultiresLayerResidualStage>(low.size(), "Separate private Low");
+      std::copy(low.begin(), low.end(), next.residual_stage);
+      next.residual_stage_num = int(low.size());
+    }
+    if (!axis_stage_valid(next) || !residual_stage_valid(next)) return false;
+  }
+  if (used_plans != plans.size()) return false;
+
+  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto evaluator = [](const Mesh &mesh, const MultiresModifierData &mmd) {
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &mmd);
+    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (eval) {
+      displacement_attach_from_multires(eval.get(), &mesh, &mmd);
+      if (!eval->displacement_evaluator ||
+          (correction_stage_present(mmd) &&
+           !displacement_bind_staged_corrections(*eval, mesh, mmd)) ||
+          !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+        eval.reset();
+    }
+    return eval;
+  };
+  const auto old_faces = source_mesh.faces(), new_faces = child_mesh.faces();
+  const Span<int> of = source_mesh.corner_to_face_map(), nf = child_mesh.corner_to_face_map();
+  const auto coord = [&](Subdiv &subdiv, const OffsetIndices<int> faces,
+                         const Span<int> grid_faces, int g, int i,
+                         int &p, float &u, float &v) {
+    if (!grid_faces.index_range().contains(g)) return false;
+    const int f = grid_faces[g];
+    const Span<int> offsets = face_ptex_offset_get(&subdiv);
+    if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
+        !faces[f].contains(g) || offsets.size() != faces.size() + 1 ||
+        offsets[f+1] - offsets[f] != 1) return false;
+    p = offsets[f];
+    const float inv = 1.0f / float(side - 1);
+    rotate_grid_to_quad(g - faces[f].start(), (i % side)*inv, (i / side)*inv, &u, &v);
+    return true;
+  };
+  const auto f3 = [](const float3 &v) { return response::F3{v.x, v.y, v.z}; };
+  const auto exact_low = [](const response::D3 &a, const response::D3 &b) {
+    return response::finite_vector(a) && response::finite_vector(b) &&
+           std::memcmp(a.data(), b.data(), sizeof(double)*3) == 0;
+  };
+
+  /* Borrow payloads through private descriptor lists. Do not copy or
+   * change live layer controls. Verify the current stack, all muted,
+   * each layer omitted, and each isolated at +1 and -1. In every state
+   * also compare with corrections disabled to expose the High-only lane.
+   * This is a conservative finite witness, not arbitrary animation proof. */
+  const auto verify = [&](int isolated, int omitted, float strength, bool plain) {
+    MultiresModifierData old_view = dna::shallow_copy(source);
+    MultiresModifierData new_view = dna::shallow_copy(child);
+    old_view.sculpt_layers = {};
+    new_view.sculpt_layers = {};
+    std::vector<MultiresSculptLayer> ol(count), nl(count);
+    for (int k = 0; k < count; k++) {
+      ol[k] = *originals[k];
+      nl[k] = *children[k];
+      for (auto *l : {&ol[k], &nl[k]}) {
+        l->next = l->prev = nullptr;
+        if (isolated >= 0) {
+          l->flag = k == isolated ? l->flag | MULTIRES_SCULPT_LAYER_VISIBLE :
+                                   l->flag & ~MULTIRES_SCULPT_LAYER_VISIBLE;
+          if (k == isolated) l->strength = strength;
+        }
+        if (omitted == k || omitted == count) l->flag &= ~MULTIRES_SCULPT_LAYER_VISIBLE;
+        if (plain) {
+          l->axis_stage = nullptr;
+          l->axis_stage_num = 0;
+          l->residual_stage = nullptr;
+          l->residual_stage_num = 0;
+        }
+      }
+      BLI_addtail(&old_view.sculpt_layers, &ol[k]);
+      BLI_addtail(&new_view.sculpt_layers, &nl[k]);
+    }
+    auto before = evaluator(source_mesh, old_view);
+    auto after = evaluator(child_mesh, new_view);
+    if (!before || !after) return false;
+    for (int ng = 0; ng < child_mesh.corners_num; ng++) {
+      const int og = mapping[ng];
+      for (int i = 0; i < area; i++) {
+        int op, np;
+        float ou, ov, nu, nv;
+        if (!coord(*before, old_faces, of, og, i, op, ou, ov) ||
+            !coord(*after, new_faces, nf, ng, i, np, nu, nv)) return false;
+        float3 a, b, adu, adv, bdu, bdv, da, db;
+        eval_limit_point_and_derivatives(before.get(), op, ou, ov, a, adu, adv);
+        eval_limit_point_and_derivatives(after.get(), np, nu, nv, b, bdu, bdv);
+        eval_displacement(before.get(), op, ou, ov, adu, adv, da);
+        eval_displacement(after.get(), np, nu, nv, bdu, bdv, db);
+        response::D3 al{}, bl{};
+        if (!response::exact(f3(a), f3(b)) || !response::exact(f3(da), f3(db)) ||
+            !eval_bound_multires_residual_rc2(before.get(), op, ou, ov, al) ||
+            !eval_bound_multires_residual_rc2(after.get(), np, nu, nv, bl) ||
+            !exact_low(al, bl) ||
+            !response::exact(f3(eval_final_point(before.get(), op, ou, ov)),
+                             f3(eval_final_point(after.get(), np, nu, nv))))
+          return false;
+      }
+    }
+    const SubdivToCCGSettings settings{2*side-1, true, false};
+    auto oc = BKE_subdiv_to_ccg(*before.release(), settings, source_mesh, nullptr, false);
+    auto nc = BKE_subdiv_to_ccg(*after.release(), settings, child_mesh, nullptr, false);
+    if (!oc || !nc || oc->positions.size() != int64_t(source_mesh.corners_num)*area ||
+        nc->positions.size() != int64_t(child_mesh.corners_num)*area) return false;
+    for (int ng = 0; ng < child_mesh.corners_num; ng++)
+      for (int i = 0; i < area; i++)
+        if (!response::exact(f3(oc->positions[int64_t(mapping[ng])*area+i]),
+                             f3(nc->positions[int64_t(ng)*area+i]))) return false;
+    return true;
+  };
+  for (bool plain : {false, true}) {
+    if (!verify(-1, -1, 0, plain) || !verify(-1, count, 0, plain)) return false;
+    for (int k = 0; k < count; k++) {
+      if (!verify(-1, k, 0, plain) ||
+          !verify(k, -1, 1.0f, plain) ||
+          !verify(k, -1, -1.0f, plain))
+        return false;
+    }
+  }
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 bool bke::multires_layers::separate_corrected_low_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
