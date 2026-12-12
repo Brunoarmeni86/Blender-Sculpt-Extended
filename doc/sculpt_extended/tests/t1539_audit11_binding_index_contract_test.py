@@ -1107,6 +1107,26 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/full_bse_bake_multipass_ab.py")
         compile(kit.read_text(), str(kit), "exec")
 
+    def test_cycles_bake_profile_separate_and_opt_in(self):
+        import runpy
+        src=Path("intern/cycles/blender/session.cpp").read_text()
+        profile=src.split("class CyclesBakeProfile {",1)[1].split("void BlenderSession::bake(",1)[0]
+        self.assertIn('std::getenv("BLENDER_CYCLES_BAKE_PROFILE_V01")',profile)
+        self.assertIn("bool enabled_ = false",profile)
+        bake=src.split("void BlenderSession::bake(",1)[1].split("void BlenderSession::synchronize(",1)[0]
+        markers=('profile.stage("setup")', 'profile.stage("scene_sync")',
+                 'profile.stage("pass_setup")', 'profile.stage("builtin_images", load_images)',
+                 'profile.stage("target_lookup")', 'profile.stage("session_reset", reset_session)',
+                 'profile.stage("session_run", run_bake)', 'profile.stage("restore")')
+        indices=[bake.index(marker) for marker in markers]
+        self.assertEqual(indices,sorted(indices))
+        self.assertLess(bake.index("session->wait();"),bake.index('profile.stage("session_run", run_bake)'))
+        self.assertLess(bake.index("if (profile.enabled())"),bake.index("profile.finish("))
+        self.assertIn("session->stats.mem_used, session->stats.mem_peak",bake)
+        self.assertNotIn("BLENDER_CYCLES_BAKE_PROFILE_V01",Path("source/blender/render/intern/multires_bake.cc").read_text())
+        kit=runpy.run_path("doc/sculpt_extended/tests/cyc01_parse_bake_profile.py")
+        kit["self_test"]()
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
