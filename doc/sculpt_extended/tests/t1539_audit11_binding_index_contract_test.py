@@ -973,4 +973,24 @@ class Contract(unittest.TestCase):
             self.assertIn("MEM_allocN_len(layer.disps)",section)
             self.assertIn("MEM_allocN_len(grid.disps)",section)
             self.assertLess(section.index("MEM_allocN_len(grid.disps)"),section.index("grid.disps[i]"))
+    def test_native_bake_preparation_and_edit_transaction_admission(self):
+        editor=Path("source/blender/editors/object/object_bake.cc").read_text()
+        render=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        header=Path("source/blender/render/RE_multires_bake.h").read_text()
+        preflight=editor.split("static bool multiresbake_flush_selected(",1)[1].split(
+            "static wmOperatorStatus multiresbake_image_exec_locked(",1)[0]
+        self.assertLess(preflight.index("ss->cache || ss->filter_cache || ss->expand_cache"),
+                        preflight.index("multires_flush_sculpt_updates("))
+        self.assertLess(preflight.index("if (busy)"),preflight.index("multires_flush_sculpt_updates("))
+        creator=render.split("static subdiv::Subdiv *create_subdiv(",1)[1].split(
+            "static std::unique_ptr<SubdivCCG> create_subdiv_ccg(",1)[0]
+        self.assertLess(creator.index("if (!subdiv)"),creator.index("displacement_attach_from_multires("))
+        bake=render.split("bool RE_multires_bake_images(",1)[1]
+        self.assertIn("bool RE_multires_bake_images",header)
+        self.assertLess(bake.index("if (!subdiv_ccg)"),bake.index("bake_images(bake,"))
+        self.assertLess(bake.index("if (!bake_level_mesh)"),bake.index("initialize_images(bake)"))
+        self.assertIn("if (!RE_multires_bake_images(bake))",editor)
+        self.assertIn("const bool success = RE_multires_bake_images(bake)",editor)
+        self.assertIn("images may be partially updated",editor)
+
 if __name__ == "__main__": unittest.main()

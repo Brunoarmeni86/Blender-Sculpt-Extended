@@ -246,6 +246,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: FULL BSE native baker extracted raster guards and native probe syntax
+        if: github.ref_name == 'integration/full-bse-convergence'
+        run: |
+          python tests/python/sculpt_extended_multires_bake_raster_guard_test.py
+          python -m py_compile tests/python/sculpt_extended_multires_bake_native_coverage.py tests/python/sculpt_extended_multires_bake_native_normal_tbn.py tests/python/sculpt_extended_multires_bake_native_vector_frame.py doc/sculpt_extended/tests/full_bse_animation_native.py doc/sculpt_extended/tests/eb01_parse_profile.py
       - name: Python comparators and validation
         run: |
           python -m pip install numpy==2.2.6
