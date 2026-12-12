@@ -1303,6 +1303,38 @@ class Contract(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify(ref,bad,1e-4)
 
+    def test_separate_oriented_face_and_memfile_undo_contract(self):
+        root=Path("doc/sculpt_extended/tests")
+        fixture=root/"full_bse_separate_layer_fixture.py"
+        undo=root/"full_bse_separate_undo_native.py"
+        seed=root/"full_bse_separate_seed_native.py"
+        campaign=root/"full_bse_native_sep_campaign.py"
+        for script in (fixture,undo,seed,campaign):
+            compile(script.read_text(),str(script),"exec")
+        f=fixture.read_text()
+        self.assertLess(f.index("layer metadata changed on separation"),
+                        f.index("strict = {}"))
+        self.assertIn("af.union(bf) == source_faces",f)
+        self.assertIn("verify_bijective_surface(reference_l0",f)
+        self.assertIn("reopen oriented face identities changed",f)
+        self.assertIn("vacuous fractional strength",f)
+        self.assertIn("zero strength differs from muted state",f)
+        u=undo.read_text()
+        self.assertLess(u.index('undo_push(message="BSE SEP before")'),
+                        u.index('mesh.separate("EXEC_DEFAULT", False'))
+        self.assertLess(u.index('mesh.separate("EXEC_DEFAULT", False'),
+                        u.index('undo_push(message="BSE SEP after")'))
+        self.assertIn("del obj, m",u)
+        self.assertIn("snapshot() == before",u)
+        self.assertIn("snapshot() == after",u)
+        self.assertIn("for index in range(3)",u)
+        self.assertIn("PASS_EXPLICIT_MEMFILE",u)
+        c=campaign.read_text()
+        self.assertIn('sorted(tuple(c) for c in seeded["face_cycles"])',c)
+        self.assertIn('for mode in ("MATERIAL", "LOOSE"):',c)
+        self.assertIn('undo["cycles"] ==',c)
+        self.assertIn("interactive Edit Mode Undo/Redo",c)
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
