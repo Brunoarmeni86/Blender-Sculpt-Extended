@@ -4983,6 +4983,11 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     payload_bytes += bytes;
   }
 
+  /* Source-only refusal is safe: no candidate owning allocation exists yet. */
+  if (!separate_source_ownership_valid(*mesh, *mmd)) {
+    return "Separate preparation refused aliased source ownership";
+  }
+
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
   using MeshOwner = std::unique_ptr<Mesh, decltype(free_mesh)>;
   using BMeshOwner = std::unique_ptr<BMesh, decltype(&BM_mesh_free)>;
