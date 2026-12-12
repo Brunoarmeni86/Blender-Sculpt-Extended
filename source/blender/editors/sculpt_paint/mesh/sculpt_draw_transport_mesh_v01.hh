@@ -107,6 +107,11 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
       pbvh.type()!=bke::pbvh::Type::Mesh) { return fail(state,"Mesh topology changed during transport"); }
   /* Native writer maintains active L0 deltas, ordinary mesh positions and Undo independently. */
   if (!state.preview_before.empty()) {
+    if (!preview_node_indices_valid(state,pbvh)) {
+      return fail(state,"Invalid mesh preview node binding");
+    }
+    IndexMaskMemory memory;
+    const IndexMask nodes = index_mask(state.preview_nodes,memory);
     const PositionDeformData data(depsgraph,ob);
     Vector<int> vertices;Vector<float3> translations;
     vertices.reserve(state.preview_before.size());translations.reserve(state.preview_before.size());
@@ -117,7 +122,8 @@ inline bool move_mesh(State &state,bContext *C,ViewContext &vc,const wmEvent &ev
       vertices.append(sample.index);translations.append(delta);
     }
     data.deform(translations,vertices);state.preview_before.clear();
-    IndexMaskMemory memory;pbvh.tag_positions_changed(index_mask(state.preview_nodes,memory));
+    pbvh.tag_positions_changed(nodes);
+    state.preview_nodes.clear();
   }
   pbvh.update_bounds(depsgraph,ob);bke::pbvh::update_normals(depsgraph,ob,pbvh);
   state.valid=false;

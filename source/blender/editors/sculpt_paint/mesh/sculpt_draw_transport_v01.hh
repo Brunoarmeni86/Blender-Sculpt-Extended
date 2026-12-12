@@ -27,6 +27,11 @@ struct State {
   BVHTree *surface_tree = nullptr;
   SubdivCCG *ccg = nullptr;
   const Object *source_object = nullptr;
+  unsigned int source_object_uid = 0;
+  const ID *source_data = nullptr;
+  unsigned int source_data_uid = 0;
+  const SculptSession *source_session = nullptr;
+  const StrokeCache *source_cache = nullptr;
   const bke::pbvh::Tree *source_pbvh = nullptr;
   uint64_t source_partition_generation = 0;
   int source_grid_area = 0;
@@ -292,8 +297,18 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
   state.reference_path = reference && reference[0] == '1';
   state.parallel = !(serial && serial[0] == '1');
   state.profile = profiling && profiling[0] == '1';
+  if (!ob.runtime || !ob.runtime->sculpt_session || !ob.data ||
+      !ob.runtime->sculpt_session->cache)
+  {
+    return fail(state,"No live source owner or stroke");
+  }
   SculptSession &ss = *ob.runtime->sculpt_session;
   state.source_object = &ob;
+  state.source_object_uid = ob.id.session_uid;
+  state.source_data = ob.data;
+  state.source_data_uid = ob.data->session_uid;
+  state.source_session = &ss;
+  state.source_cache = ss.cache;
   state.source_pbvh = bke::object::pbvh_get(ob);
   if (!state.source_pbvh) { return fail(state,"No source PBVH"); }
   state.source_partition_generation = state.source_pbvh->partition_generation();
@@ -708,16 +723,41 @@ inline IndexMask index_mask(const std::vector<int> &indices, IndexMaskMemory &me
 {
   return IndexMask::from_indices(Span<int>(indices.data(),indices.size()),memory);
 }
+inline bool preview_node_indices_valid(const State &state, const bke::pbvh::Tree &pbvh)
+{
+  int previous = -1;
+  for (const int node : state.preview_nodes) {
+    if (node <= previous || node >= pbvh.nodes_num()) {
+      return false;
+    }
+    previous = node;
+  }
+  return state.preview_before.empty() || !state.preview_nodes.empty();
+}
 inline int64_t restore_preview(State &state, bke::pbvh::Tree &pbvh)
 {
   const int64_t count=state.preview_before.size();
+  /* Validate the complete sparse backup and prepare the redraw mask before
+   * the first write. This is same-binding preview restoration, not recovery
+   * after the original master or PBVH has been destroyed. */
+  if (!state.ccg || !preview_node_indices_valid(state,pbvh)) {
+    fail(state,"Invalid grid preview node binding");
+    return -1;
+  }
+  for (const SavedPosition &saved:state.preview_before) {
+    if (saved.index < 0 || saved.index >= state.ccg->positions.size() || !finite(saved.position)) {
+      fail(state,"Invalid saved grid preview position");
+      return -1;
+    }
+  }
+  IndexMaskMemory memory;
+  const IndexMask nodes = index_mask(state.preview_nodes,memory);
   /* Exact assignments avoid subtraction drift over repeated moves/SS adjustments. */
   for (const SavedPosition &saved:state.preview_before) {
     state.ccg->positions[saved.index]=saved.position;
   }
-  if (!state.preview_nodes.empty()) {
-    IndexMaskMemory memory;
-    pbvh.tag_positions_changed(index_mask(state.preview_nodes,memory));
+  if (!nodes.is_empty()) {
+    pbvh.tag_positions_changed(nodes);
   }
   state.preview_before.clear();
   state.preview_nodes.clear();
@@ -777,6 +817,7 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
   double phase=BLI_time_now_seconds();
   bke::pbvh::Tree &pbvh=*bke::object::pbvh_get(ob);
   const int64_t restored=restore_preview(state,pbvh);
+  if (restored < 0) { return false; }
   times[0]=(BLI_time_now_seconds()-phase)*1000.0; phase=BLI_time_now_seconds();
   state.valid=false;
   const float2 event_mouse(float(event.mval[0]),float(event.mval[1]));
@@ -1078,8 +1119,13 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
 }
 inline bool binding_valid(State &state, const Object *ob)
 {
-  if (!ob || ob != state.source_object || !ob->runtime->sculpt_session ||
+  if (!ob || ob != state.source_object || ob->id.session_uid != state.source_object_uid ||
+      !ob->data || ob->data != state.source_data ||
+      ob->data->session_uid != state.source_data_uid ||
+      !ob->runtime || !ob->runtime->sculpt_session ||
+      ob->runtime->sculpt_session != state.source_session ||
       !ob->runtime->sculpt_session->cache ||
+      ob->runtime->sculpt_session->cache != state.source_cache ||
       bke::object::pbvh_get(*ob) != state.source_pbvh ||
       !state.source_pbvh ||
       state.source_pbvh->partition_generation() != state.source_partition_generation) {

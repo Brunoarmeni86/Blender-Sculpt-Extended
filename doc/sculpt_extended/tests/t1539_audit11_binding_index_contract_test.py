@@ -1017,4 +1017,24 @@ class Contract(unittest.TestCase):
         self.assertEqual(src.count("return std::move(data.corner_grid_coords);"),2)
         self.assertIn("return std::move(tangent_data[0]);",src)
 
+    def test_draw_transport_sparse_preview_preflight(self):
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        src=(root/"sculpt_draw_transport_v01.hh").read_text()
+        mesh=(root/"sculpt_draw_transport_mesh_v01.hh").read_text()
+        binding=src.split("inline bool binding_valid(State &state",1)[1].split("inline bool move(State &state",1)[0]
+        for guard in ("ob->id.session_uid != state.source_object_uid",
+                      "ob->data->session_uid != state.source_data_uid",
+                      "ob->runtime->sculpt_session != state.source_session",
+                      "ob->runtime->sculpt_session->cache != state.source_cache"):
+            self.assertIn(guard,binding)
+        restore=src.split("inline int64_t restore_preview(",1)[1].split("inline void profile_frame(",1)[0]
+        write=restore.index("state.ccg->positions[saved.index]=saved.position")
+        self.assertLess(restore.index("!preview_node_indices_valid(state,pbvh)"),write)
+        self.assertLess(restore.index("!finite(saved.position)"),write)
+        self.assertLess(restore.index("const IndexMask nodes = index_mask("),write)
+        self.assertIn("if (restored < 0) { return false; }",src)
+        mesh_restore=mesh.split("if (!state.preview_before.empty())",1)[1].split("pbvh.update_bounds",1)[0]
+        self.assertLess(mesh_restore.index("!preview_node_indices_valid"),mesh_restore.index("data.deform("))
+        self.assertLess(mesh_restore.index("const IndexMask nodes"),mesh_restore.index("data.deform("))
+
 if __name__ == "__main__": unittest.main()
