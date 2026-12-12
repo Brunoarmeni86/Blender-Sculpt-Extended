@@ -138,6 +138,30 @@ int main()
   release(&handed_b);
   assert(handed_a==1 && handed_b==1);
 
+  // Pair-wide ownership: retire an old directory, retain the moved page,
+  // roll back a new solver lane, and reject a sibling alias and an orphan.
+  int old_directory=0, new_directory=0, moved_page=0, sibling_page=0, solver_lane=0, orphan=0;
+  {
+    SeparateAllocationLedger ledger;
+    assert(ledger.track_fresh(&old_directory,release,protected_pages));
+    assert(ledger.track_fresh(&moved_page,release,protected_pages));
+    assert(ledger.track_fresh(&sibling_page,release,protected_pages));
+    assert(ledger.track_fresh(&new_directory,release,protected_pages));
+    assert(ledger.dispose(&old_directory) && old_directory==1);
+    assert(ledger.contains(&moved_page) && ledger.contains(&new_directory));
+    assert(!ledger.track_fresh(&moved_page,release,protected_pages));
+    assert(ledger.track_fresh(&solver_lane,release,protected_pages));
+    assert(ledger.dispose(&solver_lane) && solver_lane==1);
+    SeparateOwnedPages graph;
+    assert(graph.add(&moved_page) && graph.add(&new_directory) && graph.add(&sibling_page));
+    assert(!graph.add(&moved_page) && graph.size()==ledger.size());
+    assert(ledger.track_fresh(&orphan,release,protected_pages));
+    assert(graph.size()!=ledger.size()); // unattached allocation on interruption
+    // Descriptor traversal is not a destruction authority.
+  }
+  assert(old_directory==1 && new_directory==1 && moved_page==1 &&
+         sibling_page==1 && solver_lane==1 && orphan==1 && protected_page==0);
+
   // Mirror the exact DNA owning fields; settings and linked owner identity
   // are sentinels. A double exchange restores every field, not just High.
   struct List { void *first; void *last; };
