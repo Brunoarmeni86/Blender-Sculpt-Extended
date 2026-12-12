@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
+#include <memory>
+#include <vector>
 #include <fmt/format.h>
 
 #include "MEM_guardedalloc.h"
@@ -44,10 +47,12 @@
 #include "BKE_layer.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_material.hh"
+#include "BKE_mesh.h"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_types.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
@@ -4721,6 +4726,142 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
   return true;
 }
 
+/* SEP06: opt-in, bounded detached preparation experiment for Selection.
+ * Run before the ordinary operator allocates a Main object or deletes any
+ * live topology. BM_mesh_copy can refresh source index caches, but no
+ * authoritative geometry, selection or layer payload is changed here.
+ * Candidates are discarded even on success: this is not publication. */
+static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm)
+{
+  using namespace bke::multires_layers;
+  const char *flag = std::getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
+  if (!flag || flag[0] != '1' || flag[1] != '\0') {
+    return nullptr;
+  }
+  auto *mmd = reinterpret_cast<MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  if (!mmd || !has_persistent_companions(*mmd) || mmd->totlvl == 0) {
+    return nullptr;
+  }
+  Mesh *mesh = id_cast<Mesh *>(object.data);
+  if (!mesh || mesh->key || mmd->totlvl < 1 || mmd->totlvl > 13 ||
+      correction_stage_present(*mmd) || live_bm.totface != mesh->faces_num ||
+      live_bm.totvert != mesh->verts_num || live_bm.totedge != mesh->edges_num ||
+      live_bm.totloop != mesh->corners_num)
+  {
+    return "Separate preparation requires an unchanged layered cage without shape keys or corrections";
+  }
+  for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    if (layer.base_deltas || layer.base_verts_num) {
+      return "Separate preparation does not yet admit base layer deltas";
+    }
+  }
+  /* Explicitly bound this additional diagnostic copy; not a hard RSS cap. */
+  const int64_t side = (int64_t(1) << (mmd->totlvl - 1)) + 1;
+  if (mesh->corners_num <= 0 ||
+      int64_t(mesh->corners_num) * side * side > 1048576 ||
+      mmd->sculpt_layers.count() > 8)
+  {
+    return "Separate preparation exceeds the diagnostic fixture scope";
+  }
+  const auto inventory = inspect_storage(*mmd, *mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+      !compatible(*mmd, *mesh))
+  {
+    return "Separate preparation requires a valid source payload binding";
+  }
+  uint64_t payload_bytes = 0;
+  for (const uint64_t bytes : inventory.bytes) {
+    if (bytes > 128 * uint64_t(1024 * 1024) - payload_bytes) {
+      return "Separate preparation exceeds the diagnostic payload budget";
+    }
+    payload_bytes += bytes;
+  }
+
+  const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
+  using MeshOwner = std::unique_ptr<Mesh, decltype(free_mesh)>;
+  using BMeshOwner = std::unique_ptr<BMesh, decltype(&BM_mesh_free)>;
+  MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  BMeshOwner remaining(BM_mesh_copy(&live_bm), BM_mesh_free);
+  BMeshCreateParams create_params{};
+  create_params.use_toolflags = true;
+  BMeshOwner separated(BM_mesh_create(&bm_mesh_allocsize_default, &create_params), BM_mesh_free);
+  BM_mesh_elem_toolflags_ensure(remaining.get());
+  BM_mesh_elem_toolflags_ensure(separated.get());
+  BM_mesh_copy_init_customdata(separated.get(), remaining.get(), &bm_mesh_allocsize_default);
+  BM_mesh_elem_hflag_disable_all(
+      remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, false);
+  BM_mesh_elem_hflag_enable_test(
+      remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, true, false, BM_ELEM_SELECT);
+  if (!BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
+                   "duplicate geom=%hvef dest=%p", BM_ELEM_TAG, separated.get()) ||
+      !BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
+                   "delete geom=%hvef context=%i", BM_ELEM_TAG, DEL_FACES))
+  {
+    return "Separate private BMesh preparation failed";
+  }
+
+  MeshOwner first(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  MeshOwner second(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  BMeshToMeshParams params{};
+  BM_mesh_bm_to_me(nullptr, remaining.get(), first.get(), &params);
+  BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params);
+  /* The candidate Meshes now own their copies. Release BMesh scratch before
+   * copying modifier companions, to avoid overlapping both dense phases. */
+  remaining.reset();
+  separated.reset();
+  const auto corner_ids = [](const Mesh &part, std::vector<int> &ids) {
+    const auto reader = part.attributes().lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
+    if (!reader) {
+      return false;
+    }
+    const VArraySpan<int> values(reader.varray);
+    if (values.size() != part.corners_num) {
+      return false;
+    }
+    ids.assign(values.begin(), values.end());
+    return true;
+  };
+  std::vector<int> original_ids, first_ids, second_ids;
+  if (!corner_ids(*source_mesh, original_ids) || !corner_ids(*first, first_ids) ||
+      !corner_ids(*second, second_ids) ||
+      !bke::multires_layer_residual::separate_corner_partition_valid(
+          original_ids, first_ids, second_ids))
+  {
+    return "Separate private candidates do not partition the source corner identities";
+  }
+
+  Object source_before = dna::shallow_copy(object);
+  source_before.data = &source_mesh->id;
+  for (Mesh *part : {first.get(), second.get()}) {
+    /* Independent modifier storage for one child at a time; no borrowed
+     * master High/Mask/Color/Face Set arrays and no live owner exchange. */
+    MultiresModifierData candidate = dna::shallow_copy(*mmd);
+    copy(candidate, *mmd);
+    const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
+    std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> owner(
+        &candidate, clear_candidate);
+    candidate.sculpt_layer_recording = 0;
+    if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
+      return "Separate private companion remap failed";
+    }
+    const auto candidate_inventory = inspect_storage(candidate, *part, true);
+    if (candidate_inventory.rejected ||
+        candidate_inventory.binding != bke::multires_owner::Binding::Matched)
+    {
+      return "Separate private companion binding failed";
+    }
+    Object destination = dna::shallow_copy(object);
+    destination.data = &part->id;
+    if (const char *error = multiresModifier_rebaseAfterSeparate(
+            &source_before, mmd, &destination, &candidate))
+    {
+      return error;
+    }
+  }
+  return nullptr;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
@@ -4736,6 +4877,15 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     for (const Base *base : bases) {
       if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
         return OPERATOR_CANCELLED;
+      }
+      if (type == MESH_SEPARATE_SELECTED) {
+        BMEditMesh *em = BKE_editmesh_from_object(base->object);
+        if (em->bm->totfacesel > 0) {
+          if (const char *error = mesh_separate_prepare_selected_probe(*base->object, *em->bm)) {
+            BKE_report(op->reports, RPT_ERROR, error);
+            return OPERATOR_CANCELLED;
+          }
+        }
       }
     }
     for (const int base_index : bases.index_range()) {
