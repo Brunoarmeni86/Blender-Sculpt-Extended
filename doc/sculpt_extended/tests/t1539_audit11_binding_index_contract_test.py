@@ -460,6 +460,24 @@ class Contract(unittest.TestCase):
         self.assertIn("subdiv = nullptr",bake)
         self.assertIn("multires_reshape_context_free(&context)",bake)
 
+    def test_texture_mask_commit_r12_uses_native_binding(self):
+        src=read("intern/subdiv_displacement_multires.cc")
+        helper=src.split("static bool texture_mask_influence_r12(",1)[1].split("static void eval_displacement(",1)[0]
+        self.assertIn("MEM_allocN_len(data.masks)",helper)
+        self.assertLess(helper.index("mask_grid.level < 1"),helper.index("grid_size_from_level(mask_grid.level)"))
+        self.assertLess(helper.index("MEM_allocN_len(mask_grid.data)"),helper.index("mask_grid.data[my"))
+        self.assertIn("1.0f - std::clamp(value, 0.0f, 1.0f)",helper)
+        probe=src.split("bool displacement_multires_texture_sample_masked_r12(",1)[1].split("const float4x4 *displacement_multires_texture_matrix(",1)[0]
+        self.assertIn("data.masks != CustomData_get_layer",probe)
+        self.assertIn("displacement_get_grid_and_coord",probe)
+        self.assertIn("data.texture, subdiv, ptex_face_index",probe)
+        self.assertIn("raw * influence",probe)
+        native=read("intern/multires.cc")
+        self.assertEqual(native.count("BLENDER_MULTIRES_TEXTURE_MASK_COMMIT_R12"),2)
+        self.assertEqual(native.count("displacement_multires_texture_sample_masked_r12("),2)
+        self.assertIn("texture_mask_trial && (lower_level_commit || ccg.dirty.masks",native)
+        self.assertIn("texture_mask_trial && (ccg->level != mmd->totlvl || ccg->dirty.masks",native)
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()

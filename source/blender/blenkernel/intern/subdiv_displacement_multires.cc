@@ -690,6 +690,44 @@ static void initialize(Displacement *displacement)
   rc2_refresh_reader_census(data);
 }
 
+/* Shared native mask arithmetic, independent of the sculpt-view mask array.
+ * Missing pages represent zero mask; malformed pages never authorize reads. */
+static bool texture_mask_influence_r12(const MultiresDisplacementData &data,
+                                       const int64_t grid_index,
+                                       const float grid_u,
+                                       const float grid_v,
+                                       float &r_influence)
+{
+  r_influence = 1.0f;
+  if (!data.masks) {
+    return true;
+  }
+  if (!data.mesh || grid_index < 0 || grid_index >= data.mesh->corners_num ||
+      MEM_allocN_len(data.masks) < size_t(data.mesh->corners_num) * sizeof(GridPaintMask)) {
+    return false;
+  }
+  const GridPaintMask &mask_grid = data.masks[grid_index];
+  if (!mask_grid.data) {
+    return true;
+  }
+  if (mask_grid.level < 1 || mask_grid.level > 13 ||
+      !std::isfinite(grid_u) || !std::isfinite(grid_v)) {
+    return false;
+  }
+  const int mask_size = grid_size_from_level(mask_grid.level);
+  if (MEM_allocN_len(mask_grid.data) < size_t(mask_size) * mask_size * sizeof(float)) {
+    return false;
+  }
+  const int mx = std::clamp(int(std::round(grid_u * float(mask_size - 1))), 0, mask_size - 1);
+  const int my = std::clamp(int(std::round(grid_v * float(mask_size - 1))), 0, mask_size - 1);
+  const float value = mask_grid.data[my * mask_size + mx];
+  if (!std::isfinite(value)) {
+    return false;
+  }
+  r_influence = 1.0f - std::clamp(value, 0.0f, 1.0f);
+  return true;
+}
+
 static void eval_displacement(Displacement *displacement,
                               const int ptex_face_index,
                               const float u,
@@ -729,22 +767,14 @@ static void eval_displacement(Displacement *displacement,
     float tex_delta = multires_texture_displacement_sample(
         data.texture, *data.subdiv, ptex_face_index, u, v, &data.texture_matrix);
     if (tex_delta != 0.0f && data.masks != nullptr && displacement_grid != nullptr) {
-      const ptrdiff_t grid_index = displacement_grid - data.mdisps;
-      if (grid_index >= 0 && grid_index < data.mesh->corners_num) {
-        const GridPaintMask &mask_grid = data.masks[grid_index];
-        if (mask_grid.data != nullptr) {
-          const int mask_size = grid_size_from_level(mask_grid.level);
-          if (mask_size > 0) {
-            const int mx = std::clamp(int(std::round(grid_u * float(mask_size - 1))),
-                                      0,
-                                      mask_size - 1);
-            const int my = std::clamp(int(std::round(grid_v * float(mask_size - 1))),
-                                      0,
-                                      mask_size - 1);
-            const float mask = std::clamp(mask_grid.data[my * mask_size + mx], 0.0f, 1.0f);
-            tex_delta *= 1.0f - mask;
-          }
-        }
+      float influence;
+      if (!texture_mask_influence_r12(data, displacement_grid - data.mdisps,
+                                      grid_u, grid_v, influence)) {
+        /* Invalid Mask storage cannot be read. Leave geometry/layers intact. */
+        tex_delta = 0.0f;
+      }
+      else {
+        tex_delta *= influence;
       }
     }
     if (tex_delta != 0.0f) {
@@ -2013,6 +2043,63 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
   rc2_refresh_reader_census(data);
   subdiv->displacement_evaluator = displacement;
   return true;
+}
+
+bool displacement_multires_texture_sample_masked_r12(Subdiv &subdiv,
+                                                      const int ptex_face_index,
+                                                      const float u,
+                                                      const float v,
+                                                      float &r_delta)
+{
+  r_delta = 0.0f;
+  const Displacement *binding = subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement != eval_displacement || !binding->user_data) {
+    return false;
+  }
+  const auto &data = *static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (!data.is_initialized || data.subdiv != &subdiv || data.borrowed_native_shadow ||
+      !data.mesh || !data.mdisps || !std::isfinite(u) || !std::isfinite(v) ||
+      u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f ||
+      ptex_face_index < 0 || ptex_face_index >= data.ptex_face_corner.size() ||
+      data.mdisps != CustomData_get_layer(&data.mesh->corner_data, CD_MDISPS) ||
+      data.masks != CustomData_get_layer(&data.mesh->corner_data, CD_GRID_PAINT_MASK) ||
+      MEM_allocN_len(data.mdisps) < size_t(data.mesh->corners_num) * sizeof(MDisps)) {
+    return false;
+  }
+  const OffsetIndices faces = data.mesh->faces();
+  if (data.faces.data().data() != faces.data().data() || data.faces.size() != faces.size()) {
+    return false;
+  }
+  const PolyCornerIndex &owner = data.ptex_face_corner[ptex_face_index];
+  if (owner.face_index < 0 || owner.face_index >= faces.size()) {
+    return false;
+  }
+  const IndexRange face = faces[owner.face_index];
+  if (face.is_empty() || owner.corner < 0 || owner.corner >= face.size() ||
+      (face.size() == 4 && owner.corner != 0) || face.one_after_last() > data.mesh->corners_num) {
+    return false;
+  }
+  if (!data.texture.active) {
+    return true;
+  }
+  const MDisps *grid = nullptr;
+  float grid_u, grid_v;
+  displacement_get_grid_and_coord(*binding, ptex_face_index, u, v, &grid, grid_u, grid_v);
+  const float raw = multires_texture_displacement_sample(
+      data.texture, subdiv, ptex_face_index, u, v, &data.texture_matrix);
+  if (!std::isfinite(raw)) {
+    return false;
+  }
+  if (raw == 0.0f) {
+    r_delta = raw;
+    return true;
+  }
+  float influence;
+  if (!texture_mask_influence_r12(data, grid - data.mdisps, grid_u, grid_v, influence)) {
+    return false;
+  }
+  r_delta = raw * influence;
+  return std::isfinite(r_delta);
 }
 
 const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv)

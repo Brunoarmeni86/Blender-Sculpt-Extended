@@ -492,6 +492,14 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
                                        const MDisps *grids,
                                        int grids_num);
 const float4x4 *displacement_multires_texture_matrix(const Subdiv &subdiv);
+/** Read the actual initialized Multires binding's procedural term, including
+ * native PTEX ownership and Mask attenuation. Caller owns the live evaluator
+ * boundary. No lifetime lease, no authority to write a layer. */
+bool displacement_multires_texture_sample_masked_r12(Subdiv &subdiv,
+                                                      int ptex_face_index,
+                                                      float u,
+                                                      float v,
+                                                      float &r_delta);
 
 /* STABLE01: diagnostic derivative of a raw final point for one exact-level
  * active-layer payload component. Quad-only for coupled reads; no stores,

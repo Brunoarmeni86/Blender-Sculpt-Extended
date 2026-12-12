@@ -3290,6 +3290,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
    * channel is absent. Only hoist invariant sampling configuration. */
   const MultiresTextureEvaluation live_texture = live_displacement_active ?
       multires_texture_evaluation(mesh, mmd) : MultiresTextureEvaluation{};
+  const char *texture_mask_env = BLI_getenv("BLENDER_MULTIRES_TEXTURE_MASK_COMMIT_R12");
+  const bool texture_mask_trial = live_displacement_active && texture_mask_env &&
+      std::strcmp(texture_mask_env, "1") == 0;
+  if (texture_mask_trial && (lower_level_commit || ccg.dirty.masks ||
+                             mmd.sculpt_shrinkwrap_enabled)) {
+    return failure("texture_mask_trial_scope");
+  }
   int commit_cached_hot_grids = 0;
   int commit_dense_sample_hot_grids = 0;
   int64_t commit_dense_sample_extra = 0;
@@ -3535,8 +3542,18 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
 
         if (live_displacement_active) {
           const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&context, &coord);
-          delta.z -= multires_texture_displacement_sample(
-              live_texture, *ccg.subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
+          if (texture_mask_trial) {
+            float procedural;
+            if (!bke::subdiv::displacement_multires_texture_sample_masked_r12(
+                    *ccg.subdiv, ptex.ptex_face_index, ptex.u, ptex.v, procedural)) {
+              return false;
+            }
+            delta.z -= procedural;
+          }
+          else {
+            delta.z -= multires_texture_displacement_sample(
+                live_texture, *ccg.subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
+          }
         }
 
         delta /= layer.strength;
@@ -17699,6 +17716,13 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
     const int live_side = live_context_created ? live_context.top.grid_size : 0;
     const MultiresTextureEvaluation live_texture = live_context_created ?
         multires_texture_evaluation(*mesh, *mmd) : MultiresTextureEvaluation{};
+    const char *texture_mask_env = BLI_getenv("BLENDER_MULTIRES_TEXTURE_MASK_COMMIT_R12");
+    const bool texture_mask_trial = live_context_created && texture_mask_env &&
+        std::strcmp(texture_mask_env, "1") == 0;
+    if (texture_mask_trial && (ccg->level != mmd->totlvl || ccg->dirty.masks ||
+                               mmd->sculpt_shrinkwrap_enabled)) {
+      return fail();
+    }
     const auto live_delta = [&](const int corner, const int i) {
       if (!live_context_created) {
         return 0.0f;
@@ -17707,13 +17731,25 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
                             float(i % live_side) / float(live_side - 1),
                             float(i / live_side) / float(live_side - 1)};
       const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(&live_context, &coord);
+      if (texture_mask_trial) {
+        float procedural;
+        if (!bke::subdiv::displacement_multires_texture_sample_masked_r12(
+                *ccg->subdiv, ptex.ptex_face_index, ptex.u, ptex.v, procedural)) {
+          return std::numeric_limits<float>::quiet_NaN();
+        }
+        return procedural;
+      }
       return multires_texture_displacement_sample(
           live_texture, *ccg->subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
     };
     if (live_context_created) {
       for (int corner = 0; corner < mesh->corners_num; corner++) {
         for (int i = 0; i < scratch_base[corner].totdisp; i++) {
-          scratch_base[corner].disps[i][2] += live_delta(corner, i);
+          const float procedural = live_delta(corner, i);
+          if (!std::isfinite(procedural)) {
+            return fail();
+          }
+          scratch_base[corner].disps[i][2] += procedural;
         }
       }
     }
