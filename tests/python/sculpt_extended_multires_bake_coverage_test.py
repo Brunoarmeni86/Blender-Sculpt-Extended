@@ -192,6 +192,29 @@ int main(int argc,char **){
    for(char mask:f.buffers.mask_buffer)assert(mask==FILTER_MASK_NULL);
    t=tri(0,1,{{{0,0},{8,0},{0,8}}});f.raster(t);
    assert(f.buffers.mask_buffer[0]==FILTER_MASK_USED);}
+  // The regional predicate must never drop a quad with a covered texel.
+  quality_side=4;
+  int culled=0;
+  std::uniform_real_distribution<float> uv(-3.0f,4.0f);
+  for(int i=0;i<2000;++i){
+    float2 q[4]={{uv(rng),uv(rng)},{uv(rng),uv(rng)},{uv(rng),uv(rng)},{uv(rng),uv(rng)}};
+    if(!bake_quad_outside_tile(q))continue;
+    ++culled;
+    Fixture f;
+    RasterizeTriangle t;
+    t.raster_index=0;t.grid_index=1;
+    t.tex_uvs[0]=q[0];t.tex_uvs[1]=q[1];t.tex_uvs[2]=q[2];
+    for(int k=0;k<3;++k)t.grid_uvs[k]=t.tex_uvs[k];
+    f.raster(t);
+    t.raster_index=1;t.tex_uvs[0]=q[2];t.tex_uvs[1]=q[3];t.tex_uvs[2]=q[0];
+    for(int k=0;k<3;++k)t.grid_uvs[k]=t.tex_uvs[k];
+    f.raster(t);
+    for(char mask:f.buffers.mask_buffer)assert(mask==FILTER_MASK_NULL);
+  }
+  assert(culled>0);
+  {float2 q[4]={{-0.0001f,0},{-0.0001f,1},{-0.0001f,1},{-0.0001f,0}};
+   assert(!bake_quad_outside_tile(q));
+   q[0].x=std::numeric_limits<float>::quiet_NaN();assert(!bake_quad_outside_tile(q));}
   quality_side=4;
   std::vector<RasterizeTriangle> triangles;
   for(int i=0;i<48;++i){float d=float(i%7)*.025f;triangles.push_back(tri(uint32_t(i),i+1,{{{d,d},{7.8f,d},{d,7.8f}}}));}
@@ -225,7 +248,7 @@ def main():
     args = parser.parse_args()
     source = args.source.read_text()
     names = ["barycentric_inside_triangle", "flush_pixel", "set_rast_triangle",
-             "raster_clamped_ceil", "raster_finite_triangle", "rasterize_half"]
+             "raster_clamped_ceil", "raster_finite_triangle", "rasterize_half", "bake_quad_outside_tile"]
     if "static void rasterize_triangle_quality_pixels(" in source:
         names.append("rasterize_triangle_quality_pixels")
     names.append("rasterize_triangle")

@@ -53,6 +53,17 @@ int main(){
   assert(a.better(0,123) && b.better(0,123));
   b.initialize(64,false);
   assert(b.better(0,(uint64_t(1)<<32)|uint64_t(UINT32_MAX-1)));
+  auto *ptr=a.compact.v.data();
+  a.initialize(64,true,true);
+  assert(a.compact.v.data()==ptr && a.better(0,edge));
+  for(int p=0;p<64;++p)assert(a.compact[p]==UINT32_MAX);
+  a.initialize(128,true,true);
+  assert(a.bytes()==512 && a.better(127,edge));
+  a.initialize(128,false,true);
+  assert(a.compact.is_empty() && a.bytes()==1024);
+  auto *wide_ptr=a.wide.v.data();
+  a.publish(0,0);a.initialize(128,false,true);
+  assert(a.wide.v.data()==wide_ptr && a.better(0,edge));
   std::puts("PASS: compact/wide owner parity, 1000000 candidates, boundary and sentinel.");
 }
 '''

@@ -364,16 +364,22 @@ struct QualityPixelOwners {
            uint64_t(wide.size()) * sizeof(uint64_t);
   }
 
-  void initialize(const int64_t pixels, const bool use_compact)
+  void initialize(const int64_t pixels, const bool use_compact, const bool reuse = false)
   {
-    compact = {};
-    wide = {};
     if (use_compact) {
-      compact.reinitialize(pixels);
+      wide = {};
+      if (!reuse || int64_t(compact.size()) != pixels) {
+        compact = {};
+        compact.reinitialize(pixels);
+      }
       compact.fill(std::numeric_limits<uint32_t>::max());
     }
     else {
-      wide.reinitialize(pixels);
+      compact = {};
+      if (!reuse || int64_t(wide.size()) != pixels) {
+        wide = {};
+        wide.reinitialize(pixels);
+      }
       wide.fill(std::numeric_limits<uint64_t>::max());
     }
   }
@@ -441,6 +447,7 @@ struct RasterizeTile {
   ExtraBuffers *extra_buffers = nullptr;
   float2 uv_offset; /* UV coordinate of the tile origin. */
   CoverageLockPool *coverage_locks = nullptr;
+  bool cull_disjoint_uv = false;
 };
 
 struct RasterizeTriangle {
@@ -2038,6 +2045,10 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
   tile.ibuf = &ibuf;
   tile.extra_buffers = &extra_buffers;
   tile.uv_offset = get_tile_uv(image, image_tile);
+  /* Only the HQ normal/vector ownership route is qualified for this candidate.
+   * Keep the legacy and scalar scanline paths untouched. */
+  tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -2127,6 +2138,30 @@ static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv
   return std::move(data.corner_grid_coords);
 }
 
+/* Subdivided faces have four direct, tile-local UVs (no face-center
+ * averaging). A strict separating axis with a generous guard band proves
+ * that neither triangle can cover any sample in this tile. Invalid or
+ * extreme inputs stay on the original raster route. */
+static bool bake_quad_outside_tile(const float2 uv[4])
+{
+  float min_x = uv[0].x, max_x = uv[0].x;
+  float min_y = uv[0].y, max_y = uv[0].y;
+  for (int i = 0; i < 4; ++i) {
+    if (!std::isfinite(uv[i].x) || !std::isfinite(uv[i].y) ||
+        std::abs(uv[i].x) > 4096.0f || std::abs(uv[i].y) > 4096.0f)
+    {
+      return false;
+    }
+    min_x = std::min(min_x, uv[i].x);
+    max_x = std::max(max_x, uv[i].x);
+    min_y = std::min(min_y, uv[i].y);
+    max_y = std::max(max_y, uv[i].y);
+  }
+  constexpr float guard = 1.0f / 1024.0f;
+  return max_x < -guard || min_x > 1.0f + guard ||
+         max_y < -guard || min_y > 1.0f + guard;
+}
+
 static void rasterize_subdivided_face(const MultiresBaker &baker,
                                       const RasterizeTile &tile,
                                       const MeshArrays &mesh_arrays,
@@ -2142,6 +2177,14 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
   BLI_assert(face.size() == 4);
 
   RasterizeQuad quad;
+  if (tile.cull_disjoint_uv) {
+    for (int i = 0; i < 4; ++i) {
+      quad.tex_uvs[i] = mesh_arrays.uv_map[face[i]] - tile.uv_offset;
+    }
+    if (bake_quad_outside_tile(quad.tex_uvs)) {
+      return;
+    }
+  }
 
   /* TODO(sergey): Support corner normals. */
 
@@ -2157,7 +2200,9 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
     BLI_assert(corner_grid_coords[corner].grid_index == quad.grid_index);
     quad.grid_uvs[i] = corner_grid_coords[corner].uv;
 
-    quad.tex_uvs[i] = mesh_arrays.uv_map[corner] - tile.uv_offset;
+    if (!tile.cull_disjoint_uv) {
+      quad.tex_uvs[i] = mesh_arrays.uv_map[corner] - tile.uv_offset;
+    }
     quad.positions[i] = mesh_arrays.vert_positions[vert];
     if (!quad.is_flat) {
       quad.normals[i] = mesh_arrays.vert_normals[vert];
@@ -2205,6 +2250,10 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
   tile.ibuf = &ibuf;
   tile.extra_buffers = &extra_buffers;
   tile.uv_offset = get_tile_uv(image, image_tile);
+  /* Only the HQ normal/vector ownership route is qualified for this candidate.
+   * Keep the legacy and scalar scanline paths untouched. */
+  tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -2416,6 +2465,10 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
   tile.ibuf = &ibuf;
   tile.extra_buffers = &extra_buffers;
   tile.uv_offset = get_tile_uv(image, image_tile);
+  /* Only the HQ normal/vector ownership route is qualified for this candidate.
+   * Keep the legacy and scalar scanline paths untouched. */
+  tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -2518,6 +2571,10 @@ static void bake_images(MultiresBakeRender &bake,
     image_faces = build_bake_image_faces(bake, mesh_arrays);
   }
   const Vector<int> empty_faces;
+  /* Only one tile owns this scratch at a time; all its workers have joined
+   * before it is moved back. No retained per-tile ownership or image alias. */
+  const bool reuse_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_OWNER_V01");
+  QualityPixelOwners reusable_owner;
   for (Image *image : bake.images) {
     const Vector<int> *face_indices = indexed ? image_faces.lookup_ptr(image) : nullptr;
     if (indexed && !face_indices) {
@@ -2553,7 +2610,10 @@ static void bake_images(MultiresBakeRender &bake,
                                               bake_level_mesh.faces_num);
           const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
                                QualityPixelOwners::compact_admitted(quad_count);
-          extra_buffers.quality_pixel_owner.initialize(pixel_count, compact);
+          if (reuse_owner) {
+            extra_buffers.quality_pixel_owner = std::move(reusable_owner);
+          }
+          extra_buffers.quality_pixel_owner.initialize(pixel_count, compact, reuse_owner);
         }
         if (bake.type == R_BAKE_DISPLACEMENT && quality_side > 1 && quality_side <= 4) {
           extra_buffers.displacement_coverage_mask.reinitialize(pixel_count);
@@ -2575,6 +2635,9 @@ static void bake_images(MultiresBakeRender &bake,
           bake_single_image(
               bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
               face_indices, *image, image_tile, *ibuf, extra_buffers, result);
+        }
+        if (reuse_owner) {
+          reusable_owner = std::move(extra_buffers.quality_pixel_owner);
         }
         extra_buffers.quality_pixel_owner = {};
         /* All three raster routes join their workers and finalize scalar
