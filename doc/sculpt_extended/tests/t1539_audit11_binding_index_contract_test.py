@@ -1128,8 +1128,8 @@ class Contract(unittest.TestCase):
         source=editor.split("static bool multiresbake_capture_source(",1)[1].split(
             "static wmOperatorStatus multiresbake_image_exec_locked(",1)[0]
         self.assertIn("BKE_modifier_get_evaluated",source)
-        self.assertIn("layer.sculpt_uid != eval_layer->sculpt_uid",source)
-        self.assertIn("layer.strength != eval_layer->strength",source)
+        self.assertIn("layer.sculpt_uid != evaluated_layer.sculpt_uid",source)
+        self.assertIn("layer.strength != evaluated_layer.strength",source)
         self.assertIn("multires_texture_mapping_matrix(mmd_eval, *object_eval)",source)
         sync=editor.split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[1].split(
             "static bool init_multiresbake_job(",1)[0]

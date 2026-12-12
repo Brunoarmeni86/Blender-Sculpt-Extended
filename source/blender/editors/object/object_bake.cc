@@ -345,9 +345,10 @@ static bool multiresbake_capture_source(Depsgraph *depsgraph,
   }
   auto eval_layer = mmd_eval.sculpt_layers.begin();
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if (layer.sculpt_uid != eval_layer->sculpt_uid ||
-        ((layer.flag ^ eval_layer->flag) & MULTIRES_SCULPT_LAYER_VISIBLE) ||
-        !std::isfinite(layer.strength) || layer.strength != eval_layer->strength)
+    const MultiresSculptLayer &evaluated_layer = *eval_layer;
+    if (layer.sculpt_uid != evaluated_layer.sculpt_uid ||
+        ((layer.flag ^ evaluated_layer.flag) & MULTIRES_SCULPT_LAYER_VISIBLE) ||
+        !std::isfinite(layer.strength) || layer.strength != evaluated_layer.strength)
     {
       BKE_report(reports, RPT_ERROR, "Evaluated Sculpt Layer composition differs from the bake source");
       return false;
