@@ -2865,11 +2865,55 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
 }  // namespace
 }  // namespace render
 
-/* Pass-local image buffers, reference mesh and output extrema are never
- * shared. Only the detached CCG and bake-level mesh belong to the batch. */
+namespace render {
+namespace {
+
+/* At most one reference class is retained. Clear between incompatible
+ * consecutive passes; never retain an evaluator or a second mapping. */
+struct BakeReferenceCache {
+  const Mesh *highres_bake_mesh = nullptr;
+  Array<GridCoord> corner_grid_coords;
+  Array<float4> uv_tangents;
+  bool ready = false;
+  bool high_reference = false;
+
+  BakeReferenceCache() = default;
+  BakeReferenceCache(const BakeReferenceCache &) = delete;
+  BakeReferenceCache &operator=(const BakeReferenceCache &) = delete;
+
+  void clear_arrays()
+  {
+    corner_grid_coords = {};
+    uv_tangents = {};
+  }
+
+  void clear()
+  {
+    clear_arrays();
+    if (highres_bake_mesh) {
+      BKE_id_free(nullptr, const_cast<Mesh *>(highres_bake_mesh));
+      highres_bake_mesh = nullptr;
+    }
+    ready = false;
+    high_reference = false;
+  }
+
+  ~BakeReferenceCache()
+  {
+    clear();
+  }
+};
+
+}  // namespace
+}  // namespace render
+
+/* Pass-local image buffers and output extrema are never shared. Reference
+ * geometry can be borrowed only by a consecutive compatible pass. */
 static bool bake_prepared_pass(MultiresBakeRender &bake,
                                std::unique_ptr<SubdivCCG> &subdiv_ccg,
                                Mesh *bake_level_mesh,
+                               render::BakeReferenceCache &reference,
+                               const bool keep_reference,
                                const bool last_pass)
 {
   using namespace blender::render;
@@ -2886,51 +2930,59 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
 
   MultiresBakeResult result;
-  ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
-  const auto free_reference_meshes = [&]() {
-    reference_subdiv.reset();
-    if (result.highres_bake_mesh && result.highres_bake_mesh != bake_level_mesh) {
-      BKE_id_free(nullptr, const_cast<Mesh *>(result.highres_bake_mesh));
-    }
-  };
-  /* Keep the matching reference refiner alive through the grid traversal. */
-  if (bake_uses_highres_reference(bake)) {
-    BakeStageTimer timer("highres_reference");
-    result.highres_bake_mesh = create_highres_mesh(
-        *bake_level_mesh, *bake.multires_modifier, reference_subdiv);
-    if (!result.highres_bake_mesh || !reference_subdiv) {
-      free_reference_meshes();
-      return false;
-    }
+  const bool high_reference = bake_uses_highres_reference(bake);
+  if (reference.ready && reference.high_reference != high_reference) {
+    reference.clear();
   }
+  if (!reference.ready) {
+    ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
+    if (high_reference) {
+      BakeStageTimer timer("highres_reference");
+      const Mesh *mesh = create_highres_mesh(
+          *bake_level_mesh, *bake.multires_modifier, reference_subdiv);
+      /* The high-reference route must own a distinct mesh. */
+      if (!mesh || mesh == bake_level_mesh) {
+        return false;
+      }
+      reference.highres_bake_mesh = mesh;
+      if (!reference_subdiv) {
+        return false;
+      }
+    }
 
+    const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
+                                                              *bake_level_mesh;
+    const bool needs_grid_coords = high_reference || bake.multires_modifier->lvl != 0;
+    Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
+    if (needs_grid_coords) {
+      BakeStageTimer timer("grid_coordinates");
+      if (high_reference) {
+        corner_grid_coords = get_highres_mesh_loop_grid_coords(
+            *subdiv_ccg->subdiv, *reference_subdiv, *bake.multires_modifier,
+            *bake.base_mesh, *bake_level_mesh, raster_mesh);
+      }
+      else {
+        corner_grid_coords = get_subdivided_corner_grid_coords(
+            *subdiv_ccg->subdiv, *bake.base_mesh, bake.multires_modifier->lvl);
+      }
+      if (corner_grid_coords.size() != raster_mesh.corners_num ||
+          !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
+                       [&](const GridCoord &coord) {
+                         return coord.grid_index >= 0 && coord.grid_index < subdiv_ccg->grids_num &&
+                                std::isfinite(coord.uv.x) && std::isfinite(coord.uv.y);
+                       }))
+      {
+        return false;
+      }
+    }
+    reference_subdiv.reset();
+    reference.high_reference = high_reference;
+    reference.ready = true;
+  }
+  result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
-  const bool needs_grid_coords = result.highres_bake_mesh || bake.multires_modifier->lvl != 0;
-  Array<GridCoord> corner_grid_coords;
-  if (needs_grid_coords) {
-    BakeStageTimer timer("grid_coordinates");
-    if (result.highres_bake_mesh) {
-      corner_grid_coords = get_highres_mesh_loop_grid_coords(
-          *subdiv_ccg->subdiv, *reference_subdiv, *bake.multires_modifier,
-          *bake.base_mesh, *bake_level_mesh, raster_mesh);
-    }
-    else {
-      corner_grid_coords = get_subdivided_corner_grid_coords(
-          *subdiv_ccg->subdiv, *bake.base_mesh, bake.multires_modifier->lvl);
-    }
-    if (corner_grid_coords.size() != raster_mesh.corners_num ||
-        !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
-                     [&](const GridCoord &coord) {
-                       return coord.grid_index >= 0 && coord.grid_index < subdiv_ccg->grids_num &&
-                              std::isfinite(coord.uv.x) && std::isfinite(coord.uv.y);
-                     }))
-    {
-      free_reference_meshes();
-      return false;
-    }
-  }
-  reference_subdiv.reset();
+  const Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
    * tangent or grid data across objects, geometry changes or separate jobs. */
@@ -2947,14 +2999,18 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
         mesh_arrays->material_indices.size() != raster_mesh.faces_num ||
         mesh_arrays->sharp_faces.size() != raster_mesh.faces_num)
     {
-      mesh_arrays.reset();
-      free_reference_meshes();
       return false;
     }
-    Array<float4> uv_tangents;
+    Span<float4> uv_tangents;
     if (need_tangent(bake) && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01")) {
-      BakeStageTimer timer("uv_tangents");
-      uv_tangents = calc_uv_tangents(*mesh_arrays);
+      if (reference.uv_tangents.is_empty()) {
+        BakeStageTimer timer("uv_tangents");
+        reference.uv_tangents = calc_uv_tangents(*mesh_arrays);
+      }
+      if (reference.uv_tangents.size() != raster_mesh.corners_num) {
+        return false;
+      }
+      uv_tangents = reference.uv_tangents.as_span();
     }
     {
       BakeStageTimer timer("image_initialize");
@@ -2963,10 +3019,12 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
     {
       BakeStageTimer timer("image_evaluate");
       bake_images(bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
-                  corner_grid_coords.as_span(), uv_tangents.as_span(), result);
+                  corner_grid_coords.as_span(), uv_tangents, result);
     }
   }
-  corner_grid_coords = {};
+  if (!keep_reference) {
+    reference.clear_arrays();
+  }
   if (memory_trace) {
     uint64_t retained_scratch = 0;
     for (const BakedImBuf &item : result.baked_ibufs) {
@@ -2977,7 +3035,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
                  "highres_mesh=%d ccg_release=%d authority=0\n",
                  static_cast<long long>(result.baked_ibufs.size()),
                  static_cast<unsigned long long>(retained_scratch),
-                 int(result.highres_bake_mesh != nullptr), int(early_release));
+                 int(result.highres_bake_mesh != nullptr), int(last_pass && early_release));
   }
   /* Filtering and global scalar normalization consume only the resulting
    * arrays, image buffers and filter mesh, not the high-resolution CCG. */
@@ -2991,7 +3049,9 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
     finish_images(bake, *filter_mesh, result);
   }
 
-  free_reference_meshes();
+  if (!keep_reference) {
+    reference.clear();
+  }
   return true;
 }
 
@@ -3084,8 +3144,15 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };
   std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(
       bake_level_mesh == first.base_mesh ? nullptr : bake_level_mesh, free_mesh);
+  BakeReferenceCache reference;
+  const bool reuse_reference = passes.size() > 1 &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
   for (const int64_t i : passes.index_range()) {
-    if (!bake_prepared_pass(passes[i], subdiv_ccg, bake_level_mesh, i + 1 == passes.size())) {
+    const bool last_pass = i + 1 == passes.size();
+    const bool keep_reference = reuse_reference && !last_pass &&
+        bake_uses_highres_reference(passes[i]) == bake_uses_highres_reference(passes[i + 1]);
+    if (!bake_prepared_pass(passes[i], subdiv_ccg, bake_level_mesh, reference,
+                            keep_reference, last_pass)) {
       return false;
     }
     if (multiresbake_test_break(passes[i])) {

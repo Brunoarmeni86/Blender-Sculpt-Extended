@@ -47,11 +47,11 @@ template<class T,class... A>bool ELEM(T a,A... b){return ((a==b)||...);}
 struct MultiresBakeRender {
   Mesh*base_mesh=nullptr;MultiresModifierData*multires_modifier=nullptr;
   Type type=R_BAKE_NORMALS;std::vector<Image*> ob_image;
-  bool stop=false,fail=false,stop_after=false;
+  bool stop=false,fail=false,stop_after=false,high_reference=false;
 };
 namespace render {
 int ccg_create=0,level_create=0,ccg_destroy=0,mesh_destroy=0;
-int completed=0,normal_calls=0;bool release_high_normals=true;
+int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
 struct SubdivCCG{
   std::vector<float> positions{1,2,3},normals{1,2,3};
@@ -59,14 +59,23 @@ struct SubdivCCG{
 };
 struct BakeStageTimer{explicit BakeStageTimer(const char*){}};
 bool multiresbake_test_break(const MultiresBakeRender &p){return p.stop;}
-bool bake_vse_flag(const char *n){return std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals;}
+bool bake_vse_flag(const char *n){
+  return (std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals)||
+         (std::string(n)=="BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"&&reuse_reference);
+}
+bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
+struct BakeReferenceCache{bool ready=false;bool high=false;};
 std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &,const MultiresModifierData &){++ccg_create;return std::make_unique<SubdivCCG>();}
 Mesh*create_bake_level_mesh(const Mesh &,const MultiresModifierData &){++level_create;return new Mesh{99};}
 void BKE_id_free(void*,Mesh *m){++mesh_destroy;delete m;}
 }
 using namespace render;
-bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,Mesh *mesh,bool last){
+bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,Mesh *mesh,
+                        BakeReferenceCache &reference,bool keep,bool last){
   assert(ccg&&mesh);
+  if(reference.ready)assert(reference.high==p.high_reference);
+  else {++reference_builds;reference.ready=true;reference.high=p.high_reference;}
+  if(!keep)reference.ready=false;
   if(!shared_mesh){shared_mesh=mesh;shared_ccg=ccg.get();}
   assert(shared_mesh==mesh&&shared_ccg==ccg.get());
   if(p.type==R_BAKE_NORMALS){assert(!ccg->normals.empty());++normal_calls;}
@@ -77,8 +86,8 @@ bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,Me
   return true;
 }
 void reset(){
-  ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=0;
-  shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;
+  ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=reference_builds=0;
+  shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;reuse_reference=true;
 }
 '''
 tests=r'''
@@ -116,6 +125,10 @@ int main(){
   assert(completed==1&&ccg_destroy==1&&mesh_destroy==1);
   reset();p={normal,scalar,vector};p[1].stop_after=true;assert(!run(p));
   assert(completed==2&&ccg_destroy==1&&mesh_destroy==1);
+  reset();scalar.high_reference=vector.high_reference=true;
+  p={normal,scalar,vector};assert(run(p));assert(reference_builds==2);
+  reset();p={scalar,normal,vector};assert(run(p));assert(reference_builds==3);
+  reset();reuse_reference=false;p={normal,scalar,vector};assert(run(p));assert(reference_builds==3);
   reset();m.lvl=0;assert(RE_multires_bake_images(normal));
   assert(ccg_create==1&&level_create==0&&mesh_destroy==0&&ccg_destroy==1);
   reset();m.lvl=5;assert(!RE_multires_bake_images(normal));assert(ccg_create==0);

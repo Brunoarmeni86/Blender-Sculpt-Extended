@@ -1011,8 +1011,8 @@ class Contract(unittest.TestCase):
         self.assertLess(entry.index("create_highres_mesh("),entry.index("get_highres_mesh_loop_grid_coords("))
         self.assertLess(entry.index("get_highres_mesh_loop_grid_coords("),entry.index("reference_subdiv.reset();",entry.index("get_highres_mesh_loop_grid_coords(")))
         self.assertLess(entry.index("coord.grid_index < subdiv_ccg->grids_num"),entry.index("initialize_images(bake)"))
-        self.assertLess(entry.index("bake_images(bake,"),entry.index("corner_grid_coords = {};"))
-        self.assertLess(entry.index("corner_grid_coords = {};"),entry.index("finish_images(bake,"))
+        self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.clear_arrays();"))
+        self.assertLess(entry.index("reference.clear_arrays();"),entry.index("finish_images(bake,"))
         raster=src.split("static void bake_single_image_displacement(",1)[1].split(
             "static bool bake_uses_highres_reference(",1)[0]
         self.assertNotIn("get_highres_mesh_loop_grid_coords(",raster)
@@ -1051,7 +1051,7 @@ class Contract(unittest.TestCase):
         self.assertNotIn("MeshArrays mesh_arrays(",src)
         self.assertLess(entry.index("mesh_arrays->uv_map.size() != raster_mesh.corners_num"),
                         entry.index("bake_images(bake,"))
-        self.assertLess(entry.index("bake_images(bake,"),entry.index("corner_grid_coords = {};"))
+        self.assertLess(entry.index("bake_images(bake,"),entry.index("reference.clear_arrays();"))
         self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
         self.assertIn("bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
 
@@ -1085,10 +1085,28 @@ class Contract(unittest.TestCase):
         self.assertIn("displacement_only &= pass.type != R_BAKE_NORMALS",batch)
         self.assertIn("owned_level_mesh",batch)
         self.assertIn("i + 1 == passes.size()",batch)
+        self.assertIn("BakeReferenceCache reference;",batch)
+        self.assertIn("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01",batch)
+        self.assertIn("bake_uses_highres_reference(passes[i]) == bake_uses_highres_reference(passes[i + 1])",batch)
         per_pass=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
         self.assertIn("MultiresBakeResult result;",per_pass)
         self.assertIn("if (last_pass && early_release)",per_pass)
         self.assertNotIn("create_subdiv_ccg(",per_pass)
         self.assertIn("return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));",src)
+
+    def test_bake_reference_cache_is_single_class_and_batch_local(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        cache=src.split("struct BakeReferenceCache {",1)[1].split("static bool bake_prepared_pass(",1)[0]
+        self.assertIn("BakeReferenceCache(const BakeReferenceCache &) = delete",cache)
+        self.assertIn("~BakeReferenceCache()",cache)
+        self.assertIn("clear_arrays();",cache)
+        self.assertIn("BKE_id_free(nullptr, const_cast<Mesh *>(highres_bake_mesh))",cache)
+        entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertLess(entry.index("reference.high_reference != high_reference"),entry.index("if (!reference.ready)"))
+        self.assertLess(entry.index("mesh == bake_level_mesh"),entry.index("reference.highres_bake_mesh = mesh"))
+        self.assertLess(entry.index("reference_subdiv.reset();"),entry.index("reference.ready = true"))
+        self.assertIn("if (reference.uv_tangents.is_empty())",entry)
+        self.assertIn("reference.uv_tangents.size() != raster_mesh.corners_num",entry)
+        self.assertLess(entry.index("finish_images(bake,"),entry.rindex("reference.clear();"))
 
 if __name__ == "__main__": unittest.main()
