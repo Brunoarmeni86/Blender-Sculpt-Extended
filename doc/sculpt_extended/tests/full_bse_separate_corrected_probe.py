@@ -13,6 +13,10 @@ effective Low-only layer with records on quad faces. Exercise interior and
 same-face boundary readers separately; connected cuts may legitimately refuse
 when exact stitched parity cannot be reached. HR companion payload and
 independent page checks are required in numeric mode.
+With --carry and BLENDER_MULTIRES_SEPARATE_CARRY_V01=1, require exact
+High/Axis/Low carry and full, muted, omitted and isolated +/-1 native
+witnesses for up to four layers on bounded quad fixtures. Use disconnected
+islands first, then exercise expected refusal for changed frames separately.
 A numerical refusal is not PASS.
 """
 import argparse
@@ -52,7 +56,9 @@ def main():
     parser.add_argument("--object", required=True)
     parser.add_argument("--faces", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--numeric", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--numeric", action="store_true")
+    mode.add_argument("--carry", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
             and not args.output.exists(), "saved input and new receipt path required")
@@ -78,7 +84,9 @@ def main():
     bm.select_flush_mode()
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate Low solve probe validated both children; publication is not yet available"
+    expected = ("Separate carry probe validated both children; publication is not yet available"
+                if args.carry else
+                "Separate Low solve probe validated both children; publication is not yet available"
                 if args.numeric else
                 "Separate corrected partition validated; numeric rebase is not yet available")
     try:
@@ -88,8 +96,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    args.output.write_text(json.dumps(dict(result="both native Low candidates validated, publication refused" if args.numeric
-                                          else "partition validated, publication refused",
+    args.output.write_text(json.dumps(dict(result=expected,
+                                          mode="carry" if args.carry else "numeric" if args.numeric else "partition",
                                           object=obj.name, faces=sorted(selected),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
