@@ -1070,7 +1070,7 @@ class Contract(unittest.TestCase):
         self.assertIn("publish(range_result, range_count)",raster)
         self.assertIn("if (multiresbake_test_break(bake)) {\n        break;",raster)
         self.assertEqual(src.count("  rasterize_image_faces("),3)
-        images=src.split("static void bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
+        images=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
         self.assertLess(images.index("build_bake_image_faces"),images.index("for (Image *image : bake.images)"))
         self.assertIn("face_indices = &empty_faces",images)
         self.assertIn("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01",images)
@@ -1133,7 +1133,7 @@ class Contract(unittest.TestCase):
         self.assertIn("multires_texture_mapping_matrix(mmd_eval, *object_eval)",source)
         sync=editor.split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[1].split(
             "static bool init_multiresbake_job(",1)[0]
-        self.assertLess(sync.index("multiresbake_capture_source("),sync.index("clear_images_poly("))
+        self.assertLess(sync.index("multiresbake_capture_source("),sync.index("bake.cleared_images ="))
         self.assertIn("bake.texture_mapping_matrix = data.texture_mapping_matrix",editor)
         batch=render.split("bool RE_multires_bake_passes(",1)[1]
         self.assertLess(batch.index("value != first.texture_mapping_matrix[col][row]"),
@@ -1157,7 +1157,7 @@ class Contract(unittest.TestCase):
         sync=src.split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[1].split(
             "static bool init_multiresbake_job(",1)[0]
         self.assertLess(sync.index("multiresbake_capture_cage("),sync.index("multiresbake_capture_source("))
-        self.assertLess(sync.index("owned_cages.append"),sync.index("clear_images_poly("))
+        self.assertLess(sync.index("owned_cages.append"),sync.index("bake.cleared_images ="))
 
     def test_bake_shrinkwrap_synchronous_projection_contract(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
@@ -1173,5 +1173,21 @@ class Contract(unittest.TestCase):
         self.assertIn("Live Multires Shrinkwrap currently requires synchronous Bake",editor)
         self.assertIn("nullptr, reports))",editor)
         self.assertIn("&bake, op->reports))",editor)
+
+    def test_bake_clear_deferred_and_shared_image_ledger(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        editor=Path("source/blender/editors/object/object_bake.cc").read_text()
+        raster=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
+        self.assertIn("!bake.cleared_images->contains(image)",raster)
+        self.assertLess(raster.index("if (multiresbake_test_break(bake))"),raster.index("BKE_image_acquire_ibuf("))
+        self.assertLess(raster.index("extra_buffers.mask_buffer.reinitialize"),raster.index("clear_bake_tile("))
+        self.assertLess(raster.index("clear_bake_tile("),raster.index("bake_single_image("))
+        self.assertLess(raster.index("bake_single_image("),raster.index("bake.cleared_images->add(image)"))
+        self.assertIn("raster_ok = bake_images(",src)
+        self.assertLess(src.index("raster_ok = bake_images("),src.index("finish_images(bake, *filter_mesh"))
+        self.assertIn("return raster_ok;",src)
+        self.assertEqual(editor.count("Set<Image *> cleared_images;"),2)
+        self.assertNotIn("clear_images_poly(",editor)
+        self.assertNotIn("ID_TAG_DOIT",editor)
 
 if __name__ == "__main__": unittest.main()

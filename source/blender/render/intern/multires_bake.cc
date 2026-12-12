@@ -2553,7 +2553,22 @@ class BakeStageTimer {
   }
 };
 
-static void bake_images(MultiresBakeRender &bake,
+/* Clear only the tile that is about to be rasterized, after geometry and
+ * tile scratch are ready. Keep historical neutral values and alpha behavior. */
+static void clear_bake_tile(ImBuf &ibuf, const eBakeType type)
+{
+  float color[4] = {0.0f, 0.0f, 0.0f, ibuf.can_contain_alpha() ? 0.0f : 1.0f};
+  if (type == R_BAKE_NORMALS) {
+    color[0] = color[1] = 0.5f;
+    color[2] = 1.0f;
+  }
+  else if (type == R_BAKE_DISPLACEMENT) {
+    color[0] = color[1] = color[2] = 0.5f;
+  }
+  IMB_rectfill(&ibuf, color);
+}
+
+static bool bake_images(MultiresBakeRender &bake,
                         const Mesh &bake_level_mesh,
                         const MeshArrays &mesh_arrays,
                         const SubdivCCG &subdiv_ccg,
@@ -2577,17 +2592,24 @@ static void bake_images(MultiresBakeRender &bake,
   const bool reuse_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_OWNER_V01");
   QualityPixelOwners reusable_owner;
   for (Image *image : bake.images) {
+    const bool clear = bake.cleared_images && !bake.cleared_images->contains(image);
     const Vector<int> *face_indices = indexed ? image_faces.lookup_ptr(image) : nullptr;
     if (indexed && !face_indices) {
       face_indices = &empty_faces;
     }
     for (ImageTile &image_tile : image->tiles) {
+      if (multiresbake_test_break(bake)) {
+        return false;
+      }
       ImageUser iuser;
       BKE_imageuser_default(&iuser);
       iuser.tile = image_tile.tile_number;
 
       ImBuf *ibuf = BKE_image_acquire_ibuf(image, &iuser, nullptr);
-      if (ibuf && ibuf->x > 0 && ibuf->y > 0) {
+      if (ibuf && ibuf->x > 0 && ibuf->y > 0 &&
+          (ibuf->byte_data() || ibuf->float_data()) &&
+          (!ibuf->float_data() || ELEM(ibuf->channels, 0, 4)))
+      {
         result.baked_ibufs.append({});
 
         BakedImBuf &baked_ibuf = result.baked_ibufs.last();
@@ -2631,6 +2653,9 @@ static void bake_images(MultiresBakeRender &bake,
           extra_buffers.displacement_center_valid = {};
         }
 
+        if (clear) {
+          clear_bake_tile(*ibuf, bake.type);
+        }
         {
           BakeStageTimer timer("tile_evaluate");
           bake_single_image(
@@ -2664,9 +2689,17 @@ static void bake_images(MultiresBakeRender &bake,
         /* No result owns this acquired tile. Balance the acquire even when
          * its buffer is empty or unavailable. */
         BKE_image_release_ibuf(image, ibuf, nullptr);
+        return false;
+      }
+      if (multiresbake_test_break(bake)) {
+        return false;
       }
     }
+    if (clear) {
+      bake.cleared_images->add(image);
+    }
   }
+  return true;
 }
 
 /** \} */
@@ -3012,6 +3045,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
   const Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
+  bool raster_ok = false;
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
    * tangent or grid data across objects, geometry changes or separate jobs. */
@@ -3047,8 +3081,8 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
     }
     {
       BakeStageTimer timer("image_evaluate");
-      bake_images(bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
-                  corner_grid_coords.as_span(), uv_tangents, result);
+      raster_ok = bake_images(bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg,
+                              corner_grid_coords.as_span(), uv_tangents, result);
     }
   }
   if (!keep_reference) {
@@ -3081,7 +3115,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   if (!keep_reference) {
     reference.clear();
   }
-  return true;
+  return raster_ok;
 }
 
 /* Internal synchronous batch boundary. Callers must hold the same immutable

@@ -56,6 +56,10 @@ struct MultiresBakeRender {
 
   Set<Image *> images;
 
+  /* Optional invocation-owned clear ledger. Null preserves existing pixels.
+   * Shared by sequential object passes so a common image is cleared once. */
+  Set<Image *> *cleared_images = nullptr;
+
   int num_total_objects = 0;
   int num_baked_objects = 0;
 
@@ -70,7 +74,8 @@ bool RE_multires_bake_images(MultiresBakeRender &bake);
 /** Synchronous, invocation-local multipass backend (maximum eight passes).
  * All passes must use the same immutable source mesh and modifier, with
  * disjoint output images across passes. Caller owns source/output lifetime
- * and exclusion of concurrent edits. Does not clear or roll back images;
+ * and exclusion of concurrent edits. Clears only when a clear ledger is supplied;
+ * does not roll back images;
  * false may mean earlier passes completed. No cross-call cache. */
 bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes);
 

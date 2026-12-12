@@ -233,70 +233,6 @@ static bool multiresbake_check(bContext *C, wmOperator *op)
   return ok;
 }
 
-enum ClearFlag {
-  CLEAR_TANGENT_NORMAL = 1,
-  CLEAR_DISPLACEMENT = 2,
-};
-
-static void clear_single_image(Image *image, ClearFlag flag)
-{
-  const float vec_alpha[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  const float vec_solid[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-  const float nor_alpha[4] = {0.5f, 0.5f, 1.0f, 0.0f};
-  const float nor_solid[4] = {0.5f, 0.5f, 1.0f, 1.0f};
-  const float disp_alpha[4] = {0.5f, 0.5f, 0.5f, 0.0f};
-  const float disp_solid[4] = {0.5f, 0.5f, 0.5f, 1.0f};
-
-  if ((image->id.tag & ID_TAG_DOIT) == 0) {
-    for (ImageTile &tile : image->tiles) {
-      ImageUser iuser;
-      BKE_imageuser_default(&iuser);
-      iuser.tile = tile.tile_number;
-
-      ImBuf *ibuf = BKE_image_acquire_ibuf(image, &iuser, nullptr);
-      if (!ibuf || ibuf->x <= 0 || ibuf->y <= 0) {
-        BKE_image_release_ibuf(image, ibuf, nullptr);
-        continue;
-      }
-
-      if (flag == CLEAR_TANGENT_NORMAL) {
-        IMB_rectfill(ibuf, ibuf->can_contain_alpha() ? nor_alpha : nor_solid);
-      }
-      else if (flag == CLEAR_DISPLACEMENT) {
-        IMB_rectfill(ibuf, ibuf->can_contain_alpha() ? disp_alpha : disp_solid);
-      }
-      else {
-        IMB_rectfill(ibuf, ibuf->can_contain_alpha() ? vec_alpha : vec_solid);
-      }
-
-      image->id.tag |= ID_TAG_DOIT;
-
-      BKE_image_release_ibuf(image, ibuf, nullptr);
-    }
-  }
-}
-
-static void clear_images_poly(const Span<Image *> ob_image_array, const ClearFlag flag)
-{
-  for (Image *image : ob_image_array) {
-    if (image) {
-      image->id.tag &= ~ID_TAG_DOIT;
-    }
-  }
-
-  for (Image *image : ob_image_array) {
-    if (image) {
-      clear_single_image(image, flag);
-    }
-  }
-
-  for (Image *image : ob_image_array) {
-    if (image) {
-      image->id.tag &= ~ID_TAG_DOIT;
-    }
-  }
-}
-
 /* Preflight every selected mesh before clearing images or allocating job
  * state. Partial publication of other objects is allowed; baking is not. */
 static bool multiresbake_flush_selected(bContext *C, wmOperator *op)
@@ -569,19 +505,9 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
   if (failed) {
     return OPERATOR_CANCELLED;
   }
-  if (scene->r.bake.flag & R_BAKE_CLEAR) {
-    for (MultiresBakeRender &bake : prepared) {
-      ClearFlag clear_flag = ClearFlag(0);
-      if (bake.type == R_BAKE_NORMALS) {
-        clear_flag = CLEAR_TANGENT_NORMAL;
-      }
-      else if (bake.type == R_BAKE_DISPLACEMENT) {
-        clear_flag = CLEAR_DISPLACEMENT;
-      }
-      clear_images_poly(bake.ob_image, clear_flag);
-    }
-  }
+  Set<Image *> cleared_images;
   for (MultiresBakeRender &bake : prepared) {
+    bake.cleared_images = (scene->r.bake.flag & R_BAKE_CLEAR) ? &cleared_images : nullptr;
     if (!RE_multires_bake_images(bake)) {
       failed = true;
       break;
@@ -657,23 +583,14 @@ static void multiresbake_startjob(void *bkv, wmJobWorkerStatus *worker_status)
 
   tot_obj = bkj->data.count();
 
-  if (bkj->bake_clear) { /* clear images */
-    for (MultiresBakerJobData &data : bkj->data) {
-      ClearFlag clear_flag = ClearFlag(0);
-
-      if (bkj->type == R_BAKE_NORMALS) {
-        clear_flag = CLEAR_TANGENT_NORMAL;
-      }
-      else if (bkj->type == R_BAKE_DISPLACEMENT) {
-        clear_flag = CLEAR_DISPLACEMENT;
-      }
-
-      clear_images_poly(data.ob_image, clear_flag);
-    }
-  }
+  Set<Image *> cleared_images;
 
   for (MultiresBakerJobData &data : bkj->data) {
+    if (worker_status->stop || G.is_break) {
+      break;
+    }
     MultiresBakeRender bake;
+    bake.cleared_images = bkj->bake_clear ? &cleared_images : nullptr;
 
     /* copy data stored in job descriptor */
     bake.bake_margin = bkj->bake_margin;
