@@ -20,7 +20,7 @@
 #include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_separate_correction_plan.hh"
-#include "BKE_multires_symmetry_response.hh"
+#include "BKE_multires_separate_low_response.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_object.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -2687,6 +2687,7 @@ bool bke::multires_layers::separate_corrected_low_probe(
 {
   namespace storage = multires_layer_residual;
   namespace response = multires_corrections::symmetry;
+  namespace solve = multires_corrections::separate;
   using namespace bke::subdiv;
   const int level = source.totlvl;
   if (level < 2 || level > 9 || child.totlvl != level ||
@@ -2814,6 +2815,13 @@ bool bke::multires_layers::separate_corrected_low_probe(
   };
   const auto f3 = [](const float3 &v) { return response::F3{v.x, v.y, v.z}; };
   Vector<MultiresLayerResidualStage> solved;
+  struct RawWitness {
+    int ptex;
+    float u, v;
+    response::F3 target;
+    response::D3 expected_low;
+  };
+  Vector<RawWitness> raw_witnesses;
   for (const auto &record : prior.low) {
     const int i = int(record.sample);
     if (i < 0 || i >= area || i % side == 0 || i % side == side - 1 ||
@@ -2832,12 +2840,23 @@ bool bke::multires_layers::separate_corrected_low_probe(
     {
       return false;
     }
-    const response::F3 target = f3(eval_final_point(before.get(), op, ou, ov));
     float3 limit, du, dv, displacement;
+    eval_limit_point_and_derivatives(before.get(), op, ou, ov, limit, du, dv);
+    eval_displacement(before.get(), op, ou, ov, du, dv, displacement);
+    response::RawPoint original_raw{f3(limit), f3(displacement),
+                                    f3(eval_final_point(before.get(), op, ou, ov)), {}};
+    if (!eval_bound_multires_residual_rc2(before.get(), op, ou, ov, original_raw.low)) {
+      return false;
+    }
     eval_limit_point_and_derivatives(after.get(), np, nu, nv, limit, du, dv);
     eval_displacement(after.get(), np, nu, nv, du, dv, displacement);
     response::RawPoint baseline{f3(limit), f3(displacement),
                                f3(eval_final_point(after.get(), np, nu, nv)), {}};
+    response::D3 rhs{};
+    if (!solve::response_rhs(original_raw, baseline, rhs)) {
+      return false;
+    }
+    raw_witnesses.append({np, nu, nv, original_raw.final, rhs});
     std::array<response::F3, 3> columns{};
     for (int a = 0; a < 3; a++) {
       float3 column;
@@ -2849,7 +2868,7 @@ bool bke::multires_layers::separate_corrected_low_probe(
       columns[a] = f3(column);
     }
     response::F3 low{};
-    if (!response::propose_interior_low(baseline, target, columns, low)) {
+    if (!solve::propose_low(rhs, columns, low)) {
       return false;
     }
     if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) {
@@ -2872,6 +2891,22 @@ bool bke::multires_layers::separate_corrected_low_probe(
     layer.residual_stage_num = int(solved.size());
     if (!residual_stage_valid(layer)) {
       return false;
+    }
+  }
+
+  {
+    auto replay = evaluator(child_mesh, child);
+    if (!replay) {
+      return false;
+    }
+    for (const RawWitness &w : raw_witnesses) {
+      response::D3 actual{};
+      if (!eval_bound_multires_residual_rc2(replay.get(), w.ptex, w.u, w.v, actual) ||
+          !solve::response_matches(w.expected_low, actual) ||
+          !response::exact(w.target, f3(eval_final_point(replay.get(), w.ptex, w.u, w.v))))
+      {
+        return false;
+      }
     }
   }
 
