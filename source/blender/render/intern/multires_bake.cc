@@ -83,6 +83,7 @@
 
 #include "BLI_array.hh"
 #include "BLI_listbase.h"
+#include "BLI_map.hh"
 #include "BLI_math_base.hh"
 #include "BLI_math_geom.h"
 #include "BLI_math_matrix.hh"
@@ -1922,10 +1923,100 @@ static void rasterize_base_face(const MultiresBaker &baker,
   }
 }
 
+/* A single invocation owns the image partition. Original face indices and
+ * ascending order are preserved, including multiple slots targeting one image.
+ * The bounded candidate never duplicates the mesh or persists between jobs. */
+using BakeImageFaces = Map<const Image *, Vector<int>>;
+
+static const Image *bake_face_image(const MultiresBakeRender &bake,
+                                   const MeshArrays &mesh_arrays,
+                                   const int64_t face_index)
+{
+  const int mat_nr = mesh_arrays.material_indices[face_index];
+  return mat_nr >= 0 && mat_nr < bake.ob_image.size() ? bake.ob_image[mat_nr] : nullptr;
+}
+
+static BakeImageFaces build_bake_image_faces(const MultiresBakeRender &bake,
+                                             const MeshArrays &mesh_arrays)
+{
+  BakeImageFaces groups;
+  for (const int face : mesh_arrays.faces.index_range()) {
+    if (const Image *image = bake_face_image(bake, mesh_arrays, face)) {
+      groups.lookup_or_add_default(image).append(face);
+    }
+  }
+  return groups;
+}
+
+/* Per-face reference mode remains available. The optional batched route
+ * aggregates extrema locally, never changes pixel locks or sample ownership,
+ * and publishes completed work even when a cancellation interrupts a range. */
+template<typename RasterizeFace>
+static void rasterize_image_faces(MultiresBakeRender &bake,
+                                  const MeshArrays &mesh_arrays,
+                                  const Image &image,
+                                  const Vector<int> *face_indices,
+                                  MultiresBakeResult &result,
+                                  const RasterizeFace &rasterize_face)
+{
+  const bool batch = bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01");
+  const int64_t face_count = face_indices ? face_indices->size() : mesh_arrays.faces.size();
+  SpinLock spin_lock;
+  BLI_spin_init(&spin_lock);
+  int64_t num_baked_faces = 0;
+  const auto publish = [&](const RasterizeResult &local, const int64_t count) {
+    if (count == 0) {
+      return;
+    }
+    BLI_spin_lock(&spin_lock);
+    num_baked_faces += count;
+    result.height_min = std::min(result.height_min, local.height_min);
+    result.height_max = std::max(result.height_max, local.height_max);
+    if (bake.do_update) {
+      *bake.do_update = true;
+    }
+    if (bake.progress && bake.num_total_objects > 0 && !mesh_arrays.faces.is_empty()) {
+      *bake.progress = (float(bake.num_baked_objects) +
+                        float(num_baked_faces) / mesh_arrays.faces.size()) /
+                       bake.num_total_objects;
+    }
+    BLI_spin_unlock(&spin_lock);
+  };
+
+  threading::parallel_for(IndexRange(face_count), batch ? 32 : 1, [&](const IndexRange range) {
+    RasterizeResult range_result;
+    int64_t range_count = 0;
+    for (const int64_t i : range) {
+      if (multiresbake_test_break(bake)) {
+        break;
+      }
+      const int64_t face_index = face_indices ? (*face_indices)[i] : i;
+      if (!face_indices && bake_face_image(bake, mesh_arrays, face_index) != &image) {
+        continue;
+      }
+      RasterizeResult face_result;
+      rasterize_face(face_index, face_result);
+      if (batch) {
+        range_result.height_min = std::min(range_result.height_min, face_result.height_min);
+        range_result.height_max = std::max(range_result.height_max, face_result.height_max);
+        ++range_count;
+      }
+      else {
+        publish(face_result, 1);
+      }
+    }
+    if (batch) {
+      publish(range_result, range_count);
+    }
+  });
+  BLI_spin_end(&spin_lock);
+}
+
 static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
                                            const MeshArrays &mesh_arrays,
                                            const SubdivCCG &subdiv_ccg,
                                            Span<float4> uv_tangents,
+                                           const Vector<int> *face_indices,
                                            Image &image,
                                            ImageTile &image_tile,
                                            ImBuf &ibuf,
@@ -1951,43 +2042,12 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
 
-  SpinLock spin_lock;
-  BLI_spin_init(&spin_lock);
-  std::atomic<int> num_baked_faces = 0;
-  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {
-    for (const int64_t face_index : range) {
-      if (multiresbake_test_break(bake)) {
-        return;
-      }
-
-      /* Check whether the face is to be baked into the current image. */
-      const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
-                                    bake.ob_image[mat_nr] : nullptr;
-      if (face_image != &image) {
-        continue;
-      }
-
-      RasterizeResult rasterize_result;
-      rasterize_base_face(*baker, tile, mesh_arrays, uv_tangents, face_index, rasterize_result);
-
-      ++num_baked_faces;
-      BLI_spin_lock(&spin_lock);
-      result.height_min = std::min(result.height_min, rasterize_result.height_min);
-      result.height_max = std::max(result.height_max, rasterize_result.height_max);
-      if (bake.do_update) {
-        *bake.do_update = true;
-      }
-      if (bake.progress) {
-        *bake.progress = (float(bake.num_baked_objects) +
-                          float(num_baked_faces) / mesh_arrays.faces.size()) /
-                         bake.num_total_objects;
-      }
-      BLI_spin_unlock(&spin_lock);
-    }
-  });
+  rasterize_image_faces(
+      bake, mesh_arrays, image, face_indices, result,
+      [&](const int64_t face_index, RasterizeResult &face_result) {
+        rasterize_base_face(*baker, tile, mesh_arrays, uv_tangents, face_index, face_result);
+      });
   finalize_displacement_coverage(*baker, tile);
-  BLI_spin_end(&spin_lock);
 }
 
 /** \} */
@@ -2123,6 +2183,7 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
                                                  const SubdivCCG &subdiv_ccg,
                                                  Span<GridCoord> corner_grid_coords,
                                                  Span<float4> uv_tangents,
+                                                 const Vector<int> *face_indices,
                                                  Image &image,
                                                  ImageTile &image_tile,
                                                  ImBuf &ibuf,
@@ -2148,49 +2209,13 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
 
-  SpinLock spin_lock;
-  BLI_spin_init(&spin_lock);
-  std::atomic<int> num_baked_faces = 0;
-  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {
-    for (const int64_t face_index : range) {
-      if (multiresbake_test_break(bake)) {
-        return;
-      }
-
-      /* Check whether the face is to be baked into the current image. */
-      const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
-                                    bake.ob_image[mat_nr] : nullptr;
-      if (face_image != &image) {
-        continue;
-      }
-
-      RasterizeResult rasterize_result;
-      rasterize_subdivided_face(*baker,
-                                tile,
-                                mesh_arrays,
-                                corner_grid_coords,
-                                uv_tangents,
-                                face_index,
-                                rasterize_result);
-
-      ++num_baked_faces;
-      BLI_spin_lock(&spin_lock);
-      result.height_min = std::min(result.height_min, rasterize_result.height_min);
-      result.height_max = std::max(result.height_max, rasterize_result.height_max);
-      if (bake.do_update) {
-        *bake.do_update = true;
-      }
-      if (bake.progress) {
-        *bake.progress = (float(bake.num_baked_objects) +
-                          float(num_baked_faces) / mesh_arrays.faces.size()) /
-                         bake.num_total_objects;
-      }
-      BLI_spin_unlock(&spin_lock);
-    }
-  });
+  rasterize_image_faces(
+      bake, mesh_arrays, image, face_indices, result,
+      [&](const int64_t face_index, RasterizeResult &face_result) {
+        rasterize_subdivided_face(*baker, tile, mesh_arrays, corner_grid_coords,
+                                 uv_tangents, face_index, face_result);
+      });
   finalize_displacement_coverage(*baker, tile);
-  BLI_spin_end(&spin_lock);
 }
 
 /** \} */
@@ -2369,6 +2394,7 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
                                            const SubdivCCG &subdiv_ccg,
                                            Span<GridCoord> corner_grid_coords,
                                            Span<float4> uv_tangents,
+                                           const Vector<int> *face_indices,
                                            Image &image,
                                            ImageTile &image_tile,
                                            ImBuf &ibuf,
@@ -2394,49 +2420,13 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
 
-  SpinLock spin_lock;
-  BLI_spin_init(&spin_lock);
-  std::atomic<int> num_baked_faces = 0;
-  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {
-    for (const int64_t face_index : range) {
-      if (multiresbake_test_break(bake)) {
-        return;
-      }
-
-      /* Check whether the face is to be baked into the current image. */
-      const int mat_nr = mesh_arrays.material_indices[face_index];
-      const Image *face_image = mat_nr >= 0 && mat_nr < bake.ob_image.size() ?
-                                    bake.ob_image[mat_nr] : nullptr;
-      if (face_image != &image) {
-        continue;
-      }
-
-      RasterizeResult rasterize_result;
-      rasterize_subdivided_face(*baker,
-                                tile,
-                                mesh_arrays,
-                                corner_grid_coords,
-                                uv_tangents,
-                                face_index,
-                                rasterize_result);
-
-      ++num_baked_faces;
-      BLI_spin_lock(&spin_lock);
-      result.height_min = std::min(result.height_min, rasterize_result.height_min);
-      result.height_max = std::max(result.height_max, rasterize_result.height_max);
-      if (bake.do_update) {
-        *bake.do_update = true;
-      }
-      if (bake.progress) {
-        *bake.progress = (float(bake.num_baked_objects) +
-                          float(num_baked_faces) / mesh_arrays.faces.size()) /
-                         bake.num_total_objects;
-      }
-      BLI_spin_unlock(&spin_lock);
-    }
-  });
+  rasterize_image_faces(
+      bake, mesh_arrays, image, face_indices, result,
+      [&](const int64_t face_index, RasterizeResult &face_result) {
+        rasterize_subdivided_face(*baker, tile, mesh_arrays, corner_grid_coords,
+                                 uv_tangents, face_index, face_result);
+      });
   finalize_displacement_coverage(*baker, tile);
-  BLI_spin_end(&spin_lock);
 }
 
 /** \} */
@@ -2457,6 +2447,7 @@ static void bake_single_image(MultiresBakeRender &bake,
                               const SubdivCCG &subdiv_ccg,
                               Span<GridCoord> corner_grid_coords,
                               Span<float4> uv_tangents,
+                              const Vector<int> *face_indices,
                               Image &image,
                               ImageTile &image_tile,
                               ImBuf &ibuf,
@@ -2467,19 +2458,20 @@ static void bake_single_image(MultiresBakeRender &bake,
   {
     bake_single_image_displacement(
         bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
-        image, image_tile, ibuf, extra_buffers, result);
+        face_indices, image, image_tile, ibuf, extra_buffers, result);
     return;
   }
 
   if (bake.multires_modifier->lvl == 0) {
     bake_single_image_to_base_mesh(
-        bake, mesh_arrays, subdiv_ccg, uv_tangents, image, image_tile, ibuf, extra_buffers, result);
+        bake, mesh_arrays, subdiv_ccg, uv_tangents, face_indices,
+        image, image_tile, ibuf, extra_buffers, result);
     return;
   }
 
   bake_single_image_to_subdivided_mesh(
       bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
-      image, image_tile, ibuf, extra_buffers, result);
+      face_indices, image, image_tile, ibuf, extra_buffers, result);
 }
 
 /* EB01: coarse opt-in timings, outside all per-sample loops. The existing
@@ -2515,7 +2507,22 @@ static void bake_images(MultiresBakeRender &bake,
                         const Span<float4> uv_tangents,
                         MultiresBakeResult &result)
 {
+  /* Cap indexed face payload at 32 MiB (container capacity/metadata extra).
+   * For a single image the extra partition has little value. */
+  const bool indexed = bake_vse_flag("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01") &&
+                       bake.images.size() > 1 &&
+                       int64_t(mesh_arrays.faces.size()) <= (int64_t(32) * 1024 * 1024) / sizeof(int);
+  BakeImageFaces image_faces;
+  if (indexed) {
+    BakeStageTimer timer("image_face_index");
+    image_faces = build_bake_image_faces(bake, mesh_arrays);
+  }
+  const Vector<int> empty_faces;
   for (Image *image : bake.images) {
+    const Vector<int> *face_indices = indexed ? image_faces.lookup_ptr(image) : nullptr;
+    if (indexed && !face_indices) {
+      face_indices = &empty_faces;
+    }
     for (ImageTile &image_tile : image->tiles) {
       ImageUser iuser;
       BKE_imageuser_default(&iuser);
@@ -2567,7 +2574,7 @@ static void bake_images(MultiresBakeRender &bake,
           BakeStageTimer timer("tile_evaluate");
           bake_single_image(
               bake, mesh_arrays, subdiv_ccg, corner_grid_coords, uv_tangents,
-              *image, image_tile, *ibuf, extra_buffers, result);
+              face_indices, *image, image_tile, *ibuf, extra_buffers, result);
         }
         extra_buffers.quality_pixel_owner = {};
         /* All three raster routes join their workers and finalize scalar

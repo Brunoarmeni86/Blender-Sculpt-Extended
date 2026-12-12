@@ -1055,4 +1055,24 @@ class Contract(unittest.TestCase):
         self.assertIn("calc_uv_tangents(*mesh_arrays)",entry)
         self.assertIn("bake, *bake_level_mesh, *mesh_arrays, *subdiv_ccg",entry)
 
+    def test_bake_partition_and_batched_reduce(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
+            "template<typename RasterizeFace>",1)[0]
+        self.assertIn("bake_face_image(bake, mesh_arrays, face)",grouping)
+        self.assertIn("groups.lookup_or_add_default(image).append(face)",grouping)
+        raster=src.split("static void rasterize_image_faces(",1)[1].split(
+            "static void bake_single_image_to_base_mesh(",1)[0]
+        self.assertIn("face_indices ? (*face_indices)[i] : i",raster)
+        self.assertIn("!face_indices && bake_face_image",raster)
+        self.assertIn("batch ? 32 : 1",raster)
+        self.assertIn("publish(face_result, 1)",raster)
+        self.assertIn("publish(range_result, range_count)",raster)
+        self.assertIn("if (multiresbake_test_break(bake)) {\n        break;",raster)
+        self.assertEqual(src.count("  rasterize_image_faces("),3)
+        images=src.split("static void bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
+        self.assertLess(images.index("build_bake_image_faces"),images.index("for (Image *image : bake.images)"))
+        self.assertIn("face_indices = &empty_faces",images)
+        self.assertIn("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01",images)
+
 if __name__ == "__main__": unittest.main()
