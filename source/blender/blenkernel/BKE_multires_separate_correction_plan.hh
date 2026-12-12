@@ -121,10 +121,17 @@ bool separate_correction_storage_plan(
     const std::vector<int> &second,
     std::vector<multires_layer_residual::SeparateLayerPlan> &out);
 
-/* Diagnostic single effective Low-only layer, interior records, already
+/* Diagnostic single effective Low-only layer, same-quad coupled records, already
  * rebased detached child. Installs proposed Low only on that private child;
  * a false result requires discarding the child, never publishing it.
  * Verify full and muted native reconstruction against source corner IDs. */
+/* Verify independent HR non-geometric storage by stable corner identity.
+ * No comparison of padding in descriptors and no live owner mutation. */
+bool separate_channel_subset_matches(const Mesh &source_mesh,
+                                     const MultiresModifierData &source,
+                                     const Mesh &child_mesh,
+                                     const MultiresModifierData &child);
+
 bool separate_corrected_low_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
