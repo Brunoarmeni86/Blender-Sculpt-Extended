@@ -5337,7 +5337,7 @@ try
   const bool direct_subset = direct_flag && direct_flag[0] == '1' && direct_flag[1] == '\0';
   MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
   BMeshCreateParams create_params{};
-  create_params.use_toolflags = true;
+  create_params.use_toolflags = !direct_subset;
   BMeshOwner remaining(direct_subset ? BM_mesh_create(&bm_mesh_allocsize_default, &create_params) :
                                       BM_mesh_copy(&live_bm), BM_mesh_free);
   BMeshOwner separated(BM_mesh_create(&bm_mesh_allocsize_default, &create_params), BM_mesh_free);
@@ -5353,17 +5353,17 @@ try
   else {
     BM_mesh_elem_toolflags_ensure(remaining.get());
     BM_mesh_elem_toolflags_ensure(separated.get());
-  BM_mesh_copy_init_customdata(separated.get(), remaining.get(), &bm_mesh_allocsize_default);
-  BM_mesh_elem_hflag_disable_all(
-      remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, false);
-  BM_mesh_elem_hflag_enable_test(
-      remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, true, false, BM_ELEM_SELECT);
-  if (!BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
-                   "duplicate geom=%hvef dest=%p", BM_ELEM_TAG, separated.get()) ||
-      !BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
-                   "delete geom=%hvef context=%i", BM_ELEM_TAG, DEL_FACES))
-  {
-    return "Separate private BMesh preparation failed";
+    BM_mesh_copy_init_customdata(separated.get(), remaining.get(), &bm_mesh_allocsize_default);
+    BM_mesh_elem_hflag_disable_all(
+        remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, false);
+    BM_mesh_elem_hflag_enable_test(
+        remaining.get(), BM_FACE | BM_EDGE | BM_VERT, BM_ELEM_TAG, true, false, BM_ELEM_SELECT);
+    if (!BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
+                     "duplicate geom=%hvef dest=%p", BM_ELEM_TAG, separated.get()) ||
+        !BMO_op_callf(remaining.get(), BMO_FLAG_DEFAULTS & ~BMO_FLAG_RESPECT_HIDE,
+                     "delete geom=%hvef context=%i", BM_ELEM_TAG, DEL_FACES))
+    {
+      return "Separate private BMesh preparation failed";
     }
   }
 
