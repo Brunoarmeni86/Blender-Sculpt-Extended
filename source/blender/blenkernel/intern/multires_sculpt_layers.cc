@@ -5485,33 +5485,38 @@ template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes)
 static void copy_layer(MultiresSculptLayer &dst,
                        const MultiresSculptLayer &src,
                        uint64_t *payload_bytes = nullptr,
-                       const bool omit_high = false)
+                       const bool omit_high = false,
+                       const bool omit_corrections = false)
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
   dst.flag = src.flag;
   dst.sculpt_uid = src.sculpt_uid;
   dst.residual_stage = nullptr;
-  dst.residual_stage_num = src.residual_stage_num;
-  if (src.residual_stage && src.residual_stage_num > 0 &&
-      src.residual_stage_num <= residual_stage_limit &&
-      MEM_allocN_len(src.residual_stage) >=
-          size_t(src.residual_stage_num) * sizeof(MultiresLayerResidualStage)) {
-    dst.residual_stage = copy_measured_payload(src.residual_stage, payload_bytes);
-  }
-  else if (residual_stage_present(src)) {
-    dst.residual_stage_num = -1; /* preserve invalid state, never silently empty */
-  }
+  dst.residual_stage_num = 0;
   dst.axis_stage = nullptr;
-  dst.axis_stage_num = src.axis_stage_num;
-  if (src.axis_stage && src.axis_stage_num > 0 &&
-      src.axis_stage_num <= residual_stage_limit &&
-      MEM_allocN_len(src.axis_stage) >=
-          size_t(src.axis_stage_num) * sizeof(MultiresLayerAxisStage)) {
-    dst.axis_stage = copy_measured_payload(src.axis_stage, payload_bytes);
-  }
-  else if (axis_stage_present(src)) {
-    dst.axis_stage_num = -1;
+  dst.axis_stage_num = 0;
+  if (!omit_corrections) {
+    dst.residual_stage_num = src.residual_stage_num;
+    if (src.residual_stage && src.residual_stage_num > 0 &&
+        src.residual_stage_num <= residual_stage_limit &&
+        MEM_allocN_len(src.residual_stage) >=
+            size_t(src.residual_stage_num) * sizeof(MultiresLayerResidualStage)) {
+      dst.residual_stage = copy_measured_payload(src.residual_stage, payload_bytes);
+    }
+    else if (residual_stage_present(src)) {
+      dst.residual_stage_num = -1; /* preserve invalid state, never silently empty */
+    }
+    dst.axis_stage_num = src.axis_stage_num;
+    if (src.axis_stage && src.axis_stage_num > 0 &&
+        src.axis_stage_num <= residual_stage_limit &&
+        MEM_allocN_len(src.axis_stage) >=
+            size_t(src.axis_stage_num) * sizeof(MultiresLayerAxisStage)) {
+      dst.axis_stage = copy_measured_payload(src.axis_stage, payload_bytes);
+    }
+    else if (axis_stage_present(src)) {
+      dst.axis_stage_num = -1;
+    }
   }
   dst.group_id = src.group_id;
   dst.group_flag = src.group_flag;
@@ -5581,7 +5586,8 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
 }
 
 static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src,
-                      const bool omit_high, const bool omit_color_faceset = false)
+                      const bool omit_high, const bool omit_color_faceset = false,
+                      const bool omit_corrections = false)
 {
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -5632,7 +5638,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -5681,6 +5687,14 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
 void copy(MultiresModifierData &dst, const MultiresModifierData &src)
 {
   copy_impl(dst,src,false);
+}
+
+void copy_separate_private_without_corrections(MultiresModifierData &dst,
+                                               const MultiresModifierData &src)
+{
+  /* The caller has validated the original record partition and will solve
+   * against it. Do not duplicate records that would immediately be deleted. */
+  copy_impl(dst, src, false, false, true);
 }
 
 void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src,
