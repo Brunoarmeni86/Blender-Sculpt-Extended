@@ -1109,4 +1109,17 @@ class Contract(unittest.TestCase):
         self.assertIn("reference.uv_tangents.size() != raster_mesh.corners_num",entry)
         self.assertLess(entry.index("finish_images(bake,"),entry.rindex("reference.clear();"))
 
+    def test_bake_composed_l0_cage_is_shared_without_original_write(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        batch=src.split("bool RE_multires_bake_passes(",1)[1].split("bool RE_multires_bake_images(",1)[0]
+        self.assertIn("bke::multires_layers::is_effective(layer)",batch)
+        self.assertLess(batch.index("BKE_mesh_copy_for_eval(*first.base_mesh)"),batch.index("base_deltas_apply("))
+        self.assertLess(batch.index("base_deltas_apply("),batch.index("create_subdiv_ccg(*source_cage,"))
+        self.assertIn("owned_cage->vert_positions_for_write()",batch)
+        self.assertNotIn("first.base_mesh->vert_positions_for_write()",batch)
+        self.assertIn("create_bake_level_mesh(*source_cage,",batch)
+        self.assertIn("bake_level_mesh == source_cage ? nullptr : bake_level_mesh",batch)
+        self.assertLess(batch.index("owned_cage(nullptr, free_mesh)"),batch.index("std::unique_ptr<SubdivCCG> subdiv_ccg"))
+        self.assertIn("bake_prepared_pass(passes[i], subdiv_ccg, *source_cage",batch)
+
 if __name__ == "__main__": unittest.main()

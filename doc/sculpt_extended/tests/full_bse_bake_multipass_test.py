@@ -39,8 +39,24 @@ template<class T>struct MutableSpan {
   T *begin()const{return p;}T *end()const{return p+n;}
   IndexRange index_range()const{return {n};}
 };
-struct Mesh {int id;};
-struct MultiresModifierData{int lvl=1,totlvl=4;};
+struct Mesh {
+  int id;
+  float position=0;
+  float &vert_positions_for_write(){return position;}
+  void tag_positions_changed(){}
+};
+struct MultiresSculptLayer{bool base_deltas=false;int base_verts_num=0;bool effective=false;float weight=0;};
+struct MultiresModifierData{int lvl=1,totlvl=4;std::vector<MultiresSculptLayer> sculpt_layers;};
+namespace bke::multires_layers {
+bool is_effective(const MultiresSculptLayer &layer){return layer.effective;}
+bool base_deltas_apply(const MultiresModifierData &mmd,float &position){
+  for(const auto &layer:mmd.sculpt_layers)if(layer.effective){
+    if(!layer.base_deltas)return false;
+    position+=layer.weight;
+  }
+  return true;
+}
+}
 struct Image {int id;};
 enum Type{R_BAKE_NORMALS,R_BAKE_DISPLACEMENT,R_BAKE_VECTOR_DISPLACEMENT,R_BAKE_AO};
 template<class T,class... A>bool ELEM(T a,A... b){return ((a==b)||...);}
@@ -51,6 +67,8 @@ struct MultiresBakeRender {
 };
 namespace render {
 int ccg_create=0,level_create=0,ccg_destroy=0,mesh_destroy=0;
+int cage_copies=0;
+float ccg_source_position=0,level_source_position=0;
 int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
 struct SubdivCCG{
@@ -65,14 +83,15 @@ bool bake_vse_flag(const char *n){
 }
 bool bake_uses_highres_reference(const MultiresBakeRender &p){return p.high_reference;}
 struct BakeReferenceCache{bool ready=false;bool high=false;};
-std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &,const MultiresModifierData &){++ccg_create;return std::make_unique<SubdivCCG>();}
-Mesh*create_bake_level_mesh(const Mesh &,const MultiresModifierData &){++level_create;return new Mesh{99};}
+Mesh*BKE_mesh_copy_for_eval(const Mesh &mesh){++cage_copies;return new Mesh(mesh);}
+std::unique_ptr<SubdivCCG>create_subdiv_ccg(const Mesh &mesh,const MultiresModifierData &){++ccg_create;ccg_source_position=mesh.position;return std::make_unique<SubdivCCG>();}
+Mesh*create_bake_level_mesh(const Mesh &mesh,const MultiresModifierData &){++level_create;level_source_position=mesh.position;return new Mesh{99,mesh.position};}
 void BKE_id_free(void*,Mesh *m){++mesh_destroy;delete m;}
 }
 using namespace render;
-bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,Mesh *mesh,
+bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,const Mesh &source,Mesh *mesh,
                         BakeReferenceCache &reference,bool keep,bool last){
-  assert(ccg&&mesh);
+  assert(ccg&&mesh&&source.position==ccg_source_position);
   if(reference.ready)assert(reference.high==p.high_reference);
   else {++reference_builds;reference.ready=true;reference.high=p.high_reference;}
   if(!keep)reference.ready=false;
@@ -86,7 +105,8 @@ bool bake_prepared_pass(MultiresBakeRender &p,std::unique_ptr<SubdivCCG>& ccg,Me
   return true;
 }
 void reset(){
-  ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=reference_builds=0;
+  ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=reference_builds=cage_copies=0;
+  ccg_source_position=level_source_position=0;
   shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;reuse_reference=true;
 }
 '''
@@ -132,6 +152,14 @@ int main(){
   reset();m.lvl=0;assert(RE_multires_bake_images(normal));
   assert(ccg_create==1&&level_create==0&&mesh_destroy==0&&ccg_destroy==1);
   reset();m.lvl=5;assert(!RE_multires_bake_images(normal));assert(ccg_create==0);
+  reset();m.lvl=1;m.sculpt_layers={{true,1,true,2},{true,1,false,10},{true,1,true,-.5f}};
+  p={normal,scalar,vector};assert(run(p));
+  assert(cage_copies==1&&ccg_source_position==1.5f&&level_source_position==1.5f);
+  assert(base.position==0&&mesh_destroy==2);
+  reset();m.lvl=0;assert(RE_multires_bake_images(normal));
+  assert(cage_copies==1&&ccg_source_position==1.5f&&mesh_destroy==1&&base.position==0);
+  reset();m.sculpt_layers={{false,1,true,1}};assert(!RE_multires_bake_images(normal));
+  assert(cage_copies==1&&ccg_create==0&&mesh_destroy==1&&base.position==0);
   std::puts("PASS: multipass preflight, shared surface, normal lifetime, failure/cancel cleanup and single-pass.");
 }
 '''

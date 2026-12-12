@@ -101,6 +101,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_tangent.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_sculpt_layers.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_subdiv_eval.hh"
@@ -2911,6 +2912,7 @@ struct BakeReferenceCache {
  * geometry can be borrowed only by a consecutive compatible pass. */
 static bool bake_prepared_pass(MultiresBakeRender &bake,
                                std::unique_ptr<SubdivCCG> &subdiv_ccg,
+                               const Mesh &source_cage,
                                Mesh *bake_level_mesh,
                                render::BakeReferenceCache &reference,
                                const bool keep_reference,
@@ -2959,11 +2961,11 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
       if (high_reference) {
         corner_grid_coords = get_highres_mesh_loop_grid_coords(
             *subdiv_ccg->subdiv, *reference_subdiv, *bake.multires_modifier,
-            *bake.base_mesh, *bake_level_mesh, raster_mesh);
+            source_cage, *bake_level_mesh, raster_mesh);
       }
       else {
         corner_grid_coords = get_subdivided_corner_grid_coords(
-            *subdiv_ccg->subdiv, *bake.base_mesh, bake.multires_modifier->lvl);
+            *subdiv_ccg->subdiv, source_cage, bake.multires_modifier->lvl);
       }
       if (corner_grid_coords.size() != raster_mesh.corners_num ||
           !std::all_of(corner_grid_coords.begin(), corner_grid_coords.end(),
@@ -3104,10 +3106,34 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
   }
 
   BakeStageTimer total_timer("multires_total");
+  /* Match the modifier's L0 composition, but never write into the original
+   * cage or merge a visible layer into native MDisps. Both CCG and the
+   * bake-level reference must use the same composed cage. */
+  const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };
+  std::unique_ptr<Mesh, decltype(free_mesh)> owned_cage(nullptr, free_mesh);
+  Mesh *source_cage = first.base_mesh;
+  for (const MultiresSculptLayer &layer : first.multires_modifier->sculpt_layers) {
+    if ((layer.base_deltas || layer.base_verts_num != 0) &&
+        bke::multires_layers::is_effective(layer))
+    {
+      BakeStageTimer timer("compose_l0_cage");
+      owned_cage.reset(BKE_mesh_copy_for_eval(*first.base_mesh));
+      if (!owned_cage ||
+          !bke::multires_layers::base_deltas_apply(
+              *first.multires_modifier, owned_cage->vert_positions_for_write()))
+      {
+        return false;
+      }
+      owned_cage->tag_positions_changed();
+      source_cage = owned_cage.get();
+      break;
+    }
+  }
+
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   {
     BakeStageTimer timer("ccg_create");
-    subdiv_ccg = create_subdiv_ccg(*first.base_mesh, *first.multires_modifier);
+    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier);
   }
   if (!subdiv_ccg) {
     return false;
@@ -3132,18 +3158,17 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
                  static_cast<unsigned long long>(built_normal_bytes), int(release_normals));
   }
 
-  Mesh *bake_level_mesh = first.base_mesh;
+  Mesh *bake_level_mesh = source_cage;
   if (first.multires_modifier->lvl != 0) {
     BakeStageTimer timer("bake_level_mesh");
-    bake_level_mesh = create_bake_level_mesh(*first.base_mesh, *first.multires_modifier);
+    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier);
     if (!bake_level_mesh) {
       return false;
     }
   }
   /* Destroy the shared temporary mesh even when a later pass refuses. */
-  const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };
   std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(
-      bake_level_mesh == first.base_mesh ? nullptr : bake_level_mesh, free_mesh);
+      bake_level_mesh == source_cage ? nullptr : bake_level_mesh, free_mesh);
   BakeReferenceCache reference;
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
@@ -3151,7 +3176,7 @@ bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
     const bool last_pass = i + 1 == passes.size();
     const bool keep_reference = reuse_reference && !last_pass &&
         bake_uses_highres_reference(passes[i]) == bake_uses_highres_reference(passes[i + 1]);
-    if (!bake_prepared_pass(passes[i], subdiv_ccg, bake_level_mesh, reference,
+    if (!bake_prepared_pass(passes[i], subdiv_ccg, *source_cage, bake_level_mesh, reference,
                             keep_reference, last_pass)) {
       return false;
     }
