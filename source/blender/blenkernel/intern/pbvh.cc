@@ -1460,7 +1460,7 @@ static bool sculpt_mesh_v3deep_enabled()
   return enabled;
 }
 
-static void update_normals_mesh(Object &object_orig,
+static bool update_normals_mesh(Object &object_orig,
                                 Object &object_eval,
                                 const Span<MeshNode> nodes,
                                 const IndexMask &nodes_to_update)
@@ -1483,7 +1483,7 @@ static void update_normals_mesh(Object &object_orig,
       !vert_normals_cache_eval(object_orig, object_eval).is_dirty() &&
       !face_normals_cache_eval(object_orig, object_eval).is_dirty())
   {
-    return;
+    return false;
   }
 
   const bool v3deep = sculpt_mesh_v3deep_enabled();
@@ -1569,6 +1569,7 @@ static void update_normals_mesh(Object &object_orig,
                    (end - v3deep_verts_start) * 1000.0);
     }
   }
+  return true;
 }
 
 bool multires_seam_producer_supported(const Object &object, const Tree &pbvh)
@@ -1765,7 +1766,11 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
 
   switch (this->type()) {
     case Type::Mesh: {
-      update_normals_mesh(object_orig, object_eval, this->nodes<MeshNode>(), nodes_to_update);
+      if (update_normals_mesh(object_orig, object_eval, this->nodes<MeshNode>(), nodes_to_update) &&
+          this->draw_data)
+      {
+        this->draw_data->tag_compact_mesh_normals_refreshed();
+      }
       break;
     }
     case Type::Grids: {

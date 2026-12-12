@@ -7,6 +7,7 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
 #include "DNA_modifier_types.h"
 #include "DEG_depsgraph_query.hh"
 #include "multires_overlay_neutral_v01.hh"
@@ -140,17 +141,22 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
 
   /* Sculpt Mesh V3 Draw memory probe.
    * Diagnostic only: identify large-mesh viewport stalls after the brush calculation. */
-  const Mesh *sculpt_mesh_v3_draw_mesh = BKE_object_get_original_mesh(ob);
+  static const bool v3_probe = []() {
+    const char *value = std::getenv("BLENDER_SCULPT_V3_DEEP_PROBE");
+    return value && value[0] == '1' && value[1] == '\0';
+  }();
+  const Mesh *sculpt_mesh_v3_draw_mesh = v3_probe ? BKE_object_get_original_mesh(ob) : nullptr;
   const bool sculpt_mesh_v3_draw_enabled =
       pbvh->type() == bke::pbvh::Type::Mesh && sculpt_mesh_v3_draw_mesh &&
       sculpt_mesh_v3_draw_mesh->verts_num >= 1'000'000;
   const bool multires_draw_probe = pbvh->type() == bke::pbvh::Type::Grids &&
       multires_draw_profile_v01::path();
-  const double sculpt_mesh_v3_draw_total_start = BLI_time_now_seconds();
-  const double sculpt_mesh_v3_draw_normals_start = sculpt_mesh_v3_draw_total_start;  bke::pbvh::update_normals_from_eval(*const_cast<Object *>(ob), *pbvh);
-  const double sculpt_mesh_v3_draw_normals_ms =
-      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_normals_start) * 1000.0;
-  const double sculpt_mesh_v3_draw_search_start = BLI_time_now_seconds();
+  const bool draw_probe = sculpt_mesh_v3_draw_enabled || multires_draw_probe;
+  const double sculpt_mesh_v3_draw_total_start = draw_probe ? BLI_time_now_seconds() : 0.0;
+  bke::pbvh::update_normals_from_eval(*const_cast<Object *>(ob), *pbvh);
+  const double sculpt_mesh_v3_draw_normals_ms = draw_probe ?
+      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_total_start) * 1000.0 : 0.0;
+  const double sculpt_mesh_v3_draw_search_start = draw_probe ? BLI_time_now_seconds() : 0.0;
 
   pbvh::DrawCache &draw_data = pbvh::ensure_draw_data(pbvh->draw_data);
 
@@ -160,8 +166,8 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
         return !BKE_pbvh_node_fully_hidden_get(node) &&
                bke::pbvh::node_frustum_contain_aabb(node, draw_frustum_planes);
       });
-  const double sculpt_mesh_v3_draw_search_ms =
-      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_search_start) * 1000.0;
+  const double sculpt_mesh_v3_draw_search_ms = draw_probe ?
+      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_search_start) * 1000.0 : 0.0;
 
   const bool filter_overlay = bool(overlay_features & SCULPT_BATCH_SKIP_NEUTRAL_OVERLAY) &&
                               pbvh->type() == bke::pbvh::Type::Grids;
@@ -209,7 +215,7 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
           visible_nodes :
           bke::pbvh::all_leaf_nodes(*pbvh, memory);
 
-  const double sculpt_mesh_v3_draw_batches_start = BLI_time_now_seconds();
+  const double sculpt_mesh_v3_draw_batches_start = draw_probe ? BLI_time_now_seconds() : 0.0;
   Span<gpu::Batch *> batches;
   if (use_wire) {
     batches = draw_data.ensure_lines_batches(*ob, {{}, fast_mode}, nodes_to_update);
@@ -218,10 +224,10 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
     batches = draw_data.ensure_tris_batches(*ob, {attrs, fast_mode}, nodes_to_update);
   }
 
-  const double sculpt_mesh_v3_draw_batches_ms =
-      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_batches_start) * 1000.0;
-  const double sculpt_mesh_v3_draw_total_ms =
-      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_total_start) * 1000.0;
+  const double sculpt_mesh_v3_draw_batches_ms = draw_probe ?
+      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_batches_start) * 1000.0 : 0.0;
+  const double sculpt_mesh_v3_draw_total_ms = draw_probe ?
+      (BLI_time_now_seconds() - sculpt_mesh_v3_draw_total_start) * 1000.0 : 0.0;
 
   if (sculpt_mesh_v3_draw_enabled && sculpt_mesh_v3_draw_total_ms >= 0.50) {
     std::fprintf(stderr,

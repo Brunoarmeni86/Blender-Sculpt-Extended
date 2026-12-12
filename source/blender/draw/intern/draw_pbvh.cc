@@ -202,6 +202,7 @@ class DrawCacheImpl : public DrawCache {
     bool layout_dirty = false;
     bool positions_dirty = true;
     bool normals_dirty = true;
+    uint64_t normal_generation = 0;
     bool indices_dirty = true;
     ~CompactMeshNodeData()
     {
@@ -210,6 +211,7 @@ class DrawCacheImpl : public DrawCache {
     }
   };
   Vector<std::unique_ptr<CompactMeshNodeData>> compact_mesh_nodes_;
+  uint64_t compact_mesh_normal_generation_ = 1;
   /* Borrowed batch pointers; the compact entries and legacy tris_batches_ own the batches. */
   Vector<gpu::Batch *> compact_mesh_draw_batches_;
 
@@ -262,6 +264,7 @@ class DrawCacheImpl : public DrawCache {
   ~DrawCacheImpl() override;
 
   void tag_positions_changed(const IndexMask &node_mask) override;
+  void tag_compact_mesh_normals_refreshed() override;
   void tag_visibility_changed(const IndexMask &node_mask) override;
   void tag_topology_changed(const IndexMask &node_mask) override;
   void tag_face_sets_changed(const IndexMask &node_mask) override;
@@ -3111,6 +3114,24 @@ static bool sculpt_mesh_v4_compact_request_supported(const ViewportRequest &requ
   return position && normal;
 }
 
+void DrawCacheImpl::tag_compact_mesh_normals_refreshed()
+{
+  if (compact_mesh_nodes_.is_empty()) {
+    return;
+  }
+  /* A Mesh normal refresh may affect vertices outside the position-tagged nodes.
+   * Keep the conservative epoch until an exact vertex-to-node closure is available.
+   * Off-screen entries remain stale until requested; never dirty positions here. */
+  if (++compact_mesh_normal_generation_ == 0) {
+    compact_mesh_normal_generation_ = 1;
+    for (const auto &entry : compact_mesh_nodes_) {
+      if (entry) {
+        entry->normal_generation = 0;
+      }
+    }
+  }
+}
+
 void DrawCacheImpl::tag_compact_mesh_positions(const IndexMask &node_mask)
 {
   if (compact_mesh_nodes_.is_empty()) {
@@ -3248,7 +3269,10 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
   const IndexMask position_mask = IndexMask::from_predicate(
       compact_mask, memory, [&](const int i) { return compact_mesh_nodes_[i]->positions_dirty; });
   const IndexMask normal_mask = IndexMask::from_predicate(
-      compact_mask, memory, [&](const int i) { return compact_mesh_nodes_[i]->normals_dirty; });
+      compact_mask, memory, [&](const int i) {
+        const CompactMeshNodeData &entry = *compact_mesh_nodes_[i];
+        return entry.normals_dirty || entry.normal_generation != compact_mesh_normal_generation_;
+      });
   const IndexMask index_mask = IndexMask::from_predicate(
       compact_mask, memory, [&](const int i) { return compact_mesh_nodes_[i]->indices_dirty; });
   const double select_end = BLI_time_now_seconds();
@@ -3311,6 +3335,7 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
     CompactMeshNodeData &entry = *compact_mesh_nodes_[i];
     GPU_vertbuf_use(entry.normals.get());
     entry.normals_dirty = false;
+    entry.normal_generation = compact_mesh_normal_generation_;
   });
   const double upload_end = BLI_time_now_seconds();
   compact_mask.foreach_index(

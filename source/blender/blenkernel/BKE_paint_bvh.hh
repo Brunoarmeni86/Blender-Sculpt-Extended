@@ -214,6 +214,8 @@ class DrawCache {
  public:
   virtual ~DrawCache() = default;
   virtual void tag_positions_changed(const IndexMask &node_mask) = 0;
+  /** Mesh normal cache was refreshed, possibly beyond the position-tagged nodes. */
+  virtual void tag_compact_mesh_normals_refreshed() {}
   virtual void tag_visibility_changed(const IndexMask &node_mask) = 0;
   virtual void tag_topology_changed(const IndexMask &node_mask) = 0;
   virtual void tag_face_sets_changed(const IndexMask &node_mask) = 0;
