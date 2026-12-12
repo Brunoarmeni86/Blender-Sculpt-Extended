@@ -985,10 +985,10 @@ class Contract(unittest.TestCase):
         creator=render.split("static subdiv::Subdiv *create_subdiv(",1)[1].split(
             "static std::unique_ptr<SubdivCCG> create_subdiv_ccg(",1)[0]
         self.assertLess(creator.index("if (!subdiv)"),creator.index("displacement_attach_from_multires("))
-        bake=render.split("bool RE_multires_bake_images(",1)[1]
+        bake=render.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
         self.assertIn("bool RE_multires_bake_images",header)
-        self.assertLess(bake.index("if (!subdiv_ccg)"),bake.index("bake_images(bake,"))
-        self.assertLess(bake.index("if (!bake_level_mesh)"),bake.index("initialize_images(bake)"))
+        self.assertLess(bake.index("if (!subdiv_ccg || !bake_level_mesh"),bake.index("bake_images(bake,"))
+        self.assertLess(bake.index("!bake_level_mesh"),bake.index("initialize_images(bake)"))
         self.assertIn("if (!RE_multires_bake_images(bake))",editor)
         self.assertIn("const bool success = RE_multires_bake_images(bake)",editor)
         self.assertIn("images may be partially updated",editor)
@@ -1007,7 +1007,7 @@ class Contract(unittest.TestCase):
         self.assertIn("data.bake_level_faces.index_range()",high)
         self.assertIn("data.bake_level_faces[face_index]",high)
         self.assertNotIn("MeshArrays(bake_level_mesh)",high)
-        entry=src.split("bool RE_multires_bake_images(",1)[1]
+        entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
         self.assertLess(entry.index("create_highres_mesh("),entry.index("get_highres_mesh_loop_grid_coords("))
         self.assertLess(entry.index("get_highres_mesh_loop_grid_coords("),entry.index("reference_subdiv.reset();",entry.index("get_highres_mesh_loop_grid_coords(")))
         self.assertLess(entry.index("coord.grid_index < subdiv_ccg->grids_num"),entry.index("initialize_images(bake)"))
@@ -1046,7 +1046,7 @@ class Contract(unittest.TestCase):
         for token in ("corner_tris = mesh.corner_tris()", "corner_normals = mesh.corner_normals()",
                       "tri_faces = mesh.corner_tri_faces()"):
             self.assertLess(arrays.index("if (need_tangent_data)"),arrays.index(token))
-        entry=src.split("bool RE_multires_bake_images(",1)[1]
+        entry=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
         self.assertEqual(src.count("std::make_unique<MeshArrays>"),1)
         self.assertNotIn("MeshArrays mesh_arrays(",src)
         self.assertLess(entry.index("mesh_arrays->uv_map.size() != raster_mesh.corners_num"),
@@ -1074,5 +1074,21 @@ class Contract(unittest.TestCase):
         self.assertLess(images.index("build_bake_image_faces"),images.index("for (Image *image : bake.images)"))
         self.assertIn("face_indices = &empty_faces",images)
         self.assertIn("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01",images)
+
+    def test_bake_multipass_shared_surface_and_output_isolation(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        batch=src.split("bool RE_multires_bake_passes(",1)[1].split("bool RE_multires_bake_images(",1)[0]
+        self.assertLess(batch.index("pass.base_mesh != first.base_mesh"),batch.index("create_subdiv_ccg("))
+        self.assertLess(batch.index("batch_images.contains(image)"),batch.index("create_subdiv_ccg("))
+        self.assertEqual(batch.count("create_subdiv_ccg("),1)
+        self.assertEqual(batch.count("create_bake_level_mesh("),1)
+        self.assertIn("displacement_only &= pass.type != R_BAKE_NORMALS",batch)
+        self.assertIn("owned_level_mesh",batch)
+        self.assertIn("i + 1 == passes.size()",batch)
+        per_pass=src.split("static bool bake_prepared_pass(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertIn("MultiresBakeResult result;",per_pass)
+        self.assertIn("if (last_pass && early_release)",per_pass)
+        self.assertNotIn("create_subdiv_ccg(",per_pass)
+        self.assertIn("return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));",src)
 
 if __name__ == "__main__": unittest.main()

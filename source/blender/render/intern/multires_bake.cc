@@ -2865,72 +2865,25 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
 }  // namespace
 }  // namespace render
 
-bool RE_multires_bake_images(MultiresBakeRender &bake)
+/* Pass-local image buffers, reference mesh and output extrema are never
+ * shared. Only the detached CCG and bake-level mesh belong to the batch. */
+static bool bake_prepared_pass(MultiresBakeRender &bake,
+                               std::unique_ptr<SubdivCCG> &subdiv_ccg,
+                               Mesh *bake_level_mesh,
+                               const bool last_pass)
 {
   using namespace blender::render;
-  if (!bake.base_mesh || !bake.multires_modifier ||
-      bake.multires_modifier->lvl < 0 ||
-      bake.multires_modifier->totlvl < bake.multires_modifier->lvl ||
-      bake.multires_modifier->totlvl > 13 ||
-      !ELEM(bake.type, R_BAKE_NORMALS, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT))
-  {
+  if (!subdiv_ccg || !bake_level_mesh || multiresbake_test_break(bake)) {
     return false;
   }
-
   if (multires_bake_quality_trace_enabled()) {
     const int side = multires_bake_quality_sample_side();
     std::fprintf(stderr,
                  "[MULTIRES_BAKE_QUALITY] type=%d supersample=%dx%d samples=%d\n",
-                 int(bake.type),
-                 side,
-                 side,
-                 side * side);
+                 int(bake.type), side, side, side * side);
   }
-
-  /* IMPORTANT: recalc_normals also performs intra-face and cross-face
-   * position stitching. Build the full native CCG first. Displacement
-   * bakers subsequently read positions and bake-level mesh normals only.
-   * Drop the detached CCG's unused normal storage before other meshes
-   * are allocated; do not skip native geometric stitching. */
-  const bool displacement_only = ELEM(bake.type, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT);
-  const bool release_normals = displacement_only &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03");
   const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
-  BakeStageTimer total_timer("multires_total");
-  std::unique_ptr<SubdivCCG> subdiv_ccg;
-  {
-    BakeStageTimer timer("ccg_create");
-    subdiv_ccg = create_subdiv_ccg(*bake.base_mesh, *bake.multires_modifier);
-  }
-  if (!subdiv_ccg) {
-    return false;
-  }
-  const uint64_t built_normal_bytes = subdiv_ccg ?
-      uint64_t(subdiv_ccg->normals.size()) * sizeof(float3) : 0;
-  if (release_normals && subdiv_ccg) {
-    subdiv_ccg->normals = {};
-  }
-  if (memory_trace && subdiv_ccg) {
-    std::fprintf(stderr,
-                 "[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu "
-                 "normals_bytes=%llu built_normal_bytes=%llu release_normals=%d authority=0\n",
-                 static_cast<long long>(subdiv_ccg->positions.size()),
-                 static_cast<long long>(subdiv_ccg->normals.size()),
-                 static_cast<unsigned long long>(subdiv_ccg->positions.size()) * sizeof(float3),
-                 static_cast<unsigned long long>(subdiv_ccg->normals.size()) * sizeof(float3),
-                 static_cast<unsigned long long>(built_normal_bytes),
-                 int(release_normals));
-  }
-
-  Mesh *bake_level_mesh = bake.base_mesh;
-  if (bake.multires_modifier->lvl != 0) {
-    BakeStageTimer timer("bake_level_mesh");
-    bake_level_mesh = create_bake_level_mesh(*bake.base_mesh, *bake.multires_modifier);
-    if (!bake_level_mesh) {
-      return false;
-    }
-  }
 
   MultiresBakeResult result;
   ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
@@ -2938,9 +2891,6 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
     reference_subdiv.reset();
     if (result.highres_bake_mesh && result.highres_bake_mesh != bake_level_mesh) {
       BKE_id_free(nullptr, const_cast<Mesh *>(result.highres_bake_mesh));
-    }
-    if (bake_level_mesh != bake.base_mesh) {
-      BKE_id_free(nullptr, bake_level_mesh);
     }
   };
   /* Keep the matching reference refiner alive through the grid traversal. */
@@ -3031,7 +2981,7 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
   }
   /* Filtering and global scalar normalization consume only the resulting
    * arrays, image buffers and filter mesh, not the high-resolution CCG. */
-  if (early_release) {
+  if (last_pass && early_release) {
     subdiv_ccg.reset();
   }
 
@@ -3043,6 +2993,111 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
 
   free_reference_meshes();
   return true;
+}
+
+/* Internal synchronous batch boundary. Callers must hold the same immutable
+ * source mesh/modifier snapshot and exclusive output images for the entire
+ * call. Pointer equality here is admission, not a persistent cache key. */
+bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
+{
+  using namespace blender::render;
+  if (passes.is_empty() || passes.size() > 8) {
+    return false;
+  }
+  MultiresBakeRender &first = passes[0];
+  if (!first.base_mesh || !first.multires_modifier ||
+      first.multires_modifier->lvl < 0 ||
+      first.multires_modifier->totlvl < first.multires_modifier->lvl ||
+      first.multires_modifier->totlvl > 13)
+  {
+    return false;
+  }
+
+  Set<Image *> batch_images;
+  bool displacement_only = true;
+  for (const MultiresBakeRender &pass : passes) {
+    if (pass.base_mesh != first.base_mesh ||
+        pass.multires_modifier != first.multires_modifier ||
+        !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) ||
+        multiresbake_test_break(pass))
+    {
+      return false;
+    }
+    displacement_only &= pass.type != R_BAKE_NORMALS;
+    /* Multiple material slots may target one image within a pass, but two
+     * passes must not overwrite the same output in this batch. */
+    Set<Image *> pass_images;
+    for (Image *image : pass.ob_image) {
+      if (image) {
+        pass_images.add(image);
+      }
+    }
+    if (passes.size() > 1 && pass_images.is_empty()) {
+      return false;
+    }
+    for (Image *image : pass_images) {
+      if (batch_images.contains(image)) {
+        return false;
+      }
+      batch_images.add(image);
+    }
+  }
+
+  BakeStageTimer total_timer("multires_total");
+  std::unique_ptr<SubdivCCG> subdiv_ccg;
+  {
+    BakeStageTimer timer("ccg_create");
+    subdiv_ccg = create_subdiv_ccg(*first.base_mesh, *first.multires_modifier);
+  }
+  if (!subdiv_ccg) {
+    return false;
+  }
+  /* Native CCG construction stitches positions as part of normal
+   * calculation. Only retire normals after construction, and only if
+   * no pass in the batch needs them. */
+  const bool release_normals = displacement_only &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03");
+  const uint64_t built_normal_bytes = uint64_t(subdiv_ccg->normals.size()) * sizeof(float3);
+  if (release_normals) {
+    subdiv_ccg->normals = {};
+  }
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
+    std::fprintf(stderr,
+                 "[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu "
+                 "normals_bytes=%llu built_normal_bytes=%llu release_normals=%d authority=0\n",
+                 static_cast<long long>(subdiv_ccg->positions.size()),
+                 static_cast<long long>(subdiv_ccg->normals.size()),
+                 static_cast<unsigned long long>(subdiv_ccg->positions.size()) * sizeof(float3),
+                 static_cast<unsigned long long>(subdiv_ccg->normals.size()) * sizeof(float3),
+                 static_cast<unsigned long long>(built_normal_bytes), int(release_normals));
+  }
+
+  Mesh *bake_level_mesh = first.base_mesh;
+  if (first.multires_modifier->lvl != 0) {
+    BakeStageTimer timer("bake_level_mesh");
+    bake_level_mesh = create_bake_level_mesh(*first.base_mesh, *first.multires_modifier);
+    if (!bake_level_mesh) {
+      return false;
+    }
+  }
+  /* Destroy the shared temporary mesh even when a later pass refuses. */
+  const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };
+  std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(
+      bake_level_mesh == first.base_mesh ? nullptr : bake_level_mesh, free_mesh);
+  for (const int64_t i : passes.index_range()) {
+    if (!bake_prepared_pass(passes[i], subdiv_ccg, bake_level_mesh, i + 1 == passes.size())) {
+      return false;
+    }
+    if (multiresbake_test_break(passes[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool RE_multires_bake_images(MultiresBakeRender &bake)
+{
+  return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));
 }
 
 }  // namespace blender

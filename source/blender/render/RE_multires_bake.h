@@ -11,6 +11,7 @@
 #include "DNA_scene_types.h"
 
 #include "BLI_set.hh"
+#include "BLI_span.hh"
 #include "BLI_vector.hh"
 
 #include "RE_pipeline.h"
@@ -56,5 +57,12 @@ struct MultiresBakeRender {
 
 /** False if the native bake surface could not be prepared. */
 bool RE_multires_bake_images(MultiresBakeRender &bake);
+
+/** Synchronous, invocation-local multipass backend (maximum eight passes).
+ * All passes must use the same immutable source mesh and modifier, with
+ * disjoint output images across passes. Caller owns source/output lifetime
+ * and exclusion of concurrent edits. Does not clear or roll back images;
+ * false may mean earlier passes completed. No cross-call cache. */
+bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes);
 
 }  // namespace blender
