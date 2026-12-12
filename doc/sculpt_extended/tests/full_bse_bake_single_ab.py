@@ -36,7 +36,7 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-def native(output):
+def native(output, size):
     import bpy
     require(bpy.app.background, "Run in background")
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -69,6 +69,14 @@ def native(output):
     for _ in range(3):
         require(bpy.ops.object.multires_subdivide(modifier=m.name)=={"FINISHED"}, "subdivide")
     m.render_levels=3
+    # A non-flat procedural field exercises actual high/low displacement;
+    # persistent sculpted HR payloads are covered by separate Q5 fixtures.
+    tex=bpy.data.textures.new("BakeAB_Clouds",type="CLOUDS")
+    tex.noise_scale=0.37
+    m.sculpt_displacement_texture=tex
+    m.sculpt_displacement_strength=0.19
+    m.sculpt_displacement_midlevel=0.5
+    m.use_sculpt_displacement=True
     settings=bpy.context.scene.render.bake
     settings.use_multires=True
     settings.use_clear=True
@@ -85,11 +93,20 @@ def native(output):
             settings.use_lores_mesh=lores
             images=[]
             for i,node in enumerate(nodes):
-                im=bpy.data.images.new(f"AB_{level}_{kind}_{i}",width=64,height=64,
+                im=bpy.data.images.new(f"AB_{level}_{kind}_{i}",width=size,height=size,
                                        alpha=True,float_buffer=True,tiled=True)
                 im.alpha_mode="STRAIGHT"
                 im.colorspace_settings.name="Non-Color"
-                im.tiles.new(1002)
+                # Collection.new creates only a descriptor. Fill explicitly
+                # using the native operator and verify both resident extents.
+                require(len(im.pixels)==size*size*4,"first tile extent")
+                with bpy.context.temp_override(edit_image=im):
+                    require(bpy.ops.image.tile_add(number=1002, count=1, fill=True,
+                            width=size, height=size, color=(0,0,0,0))=={"FINISHED"},
+                            "fill second tile")
+                require([tile.number for tile in im.tiles]==[1001,1002],"tile inventory")
+                require(all(tuple(tile.size)==(size,size) and tile.channels==4
+                            for tile in im.tiles),"tile layout")
                 node.image=im
                 images.append(im)
             bpy.context.view_layer.update()
@@ -98,33 +115,44 @@ def native(output):
             elapsed=time.perf_counter()-start
             tiles=[]
             for i,im in enumerate(images):
-                for tile_index,tile in enumerate(im.tiles):
-                    im.tiles.active_index=tile_index
+                # RNA Image.pixels passes a null ImageUser, so it always
+                # reads the first tile, regardless of active_index. This
+                # disposable fixture removes the first tile AFTER hashing it,
+                # leaving the second cached tile as first; no EXR conversion.
+                for tile_number in (1001,1002):
+                    tile=im.tiles[0]
+                    require(tile.number==tile_number,"readback tile identity")
                     pixels=array.array("f",[0])*len(im.pixels)
                     im.pixels.foreach_get(pixels)
-                    require(len(pixels)==64*64*4,f"tile buffer extent {tile.tile_number}")
+                    require(len(pixels)==size*size*4,f"tile buffer extent {tile_number}")
                     require(all(math.isfinite(x) for x in pixels),"non-finite output")
                     covered=sum(x>0.5 for x in pixels[3::4])
                     # The occupied tile must be nonempty; an unoccupied tile must remain clear.
-                    expected=(tile.tile_number==1001+i)
+                    expected=(tile_number==1001+i)
                     # Alpha conventions for scalar images require native inspection; record coverage,
                     # and require nonvacuous alpha for HQ normal/vector routes only.
-                    if kind!="DISPLACEMENT" and expected:
-                        require(covered>0,"empty expected island")
-                    tiles.append(dict(material=i,tile=tile.tile_number,covered=covered,
-                                      sha256=hashlib.sha256(pixels.tobytes()).hexdigest()))
+                    if kind!="DISPLACEMENT":
+                        require((covered>0)==expected,"unexpected island coverage")
+                    tiles.append(dict(material=i,tile=tile_number,covered=covered,
+                                      sha256=hashlib.sha256(memoryview(pixels).cast("B")).hexdigest()))
+                    del pixels
+                    if tile_number==1001:
+                        im.tiles.remove(tile)
+                        require(len(im.tiles)==1 and im.tiles[0].number==1002,
+                                "second tile retained")
                 bpy.data.images.remove(im)
             results.append(dict(level=level,kind=kind,space=space,lores=lores,tiles=tiles,seconds=elapsed))
-    output.write_text(json.dumps(dict(version=bpy.app.version_string,results=results),indent=2))
+    output.write_text(json.dumps(dict(version=bpy.app.version_string,size=size,results=results),indent=2))
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--blender")
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--native",action="store_true")
+    parser.add_argument("--size",type=int,default=64,choices=(64,512,1024,2048,4096,8192))
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else sys.argv[1:])
     if args.native:
-        native(args.output)
+        native(args.output,args.size)
         return
     require(args.blender,"--blender required")
     args.output.mkdir(parents=True,exist_ok=True)
@@ -139,14 +167,18 @@ def main():
             env[flag]="1"
         env["BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"]="0"
         env["BLENDER_EXTENDED_BAKE_PROFILE"]="1"
+        # Four float RGBA tiles in one pass. Budget only staged pixels,
+        # not total memory; large cases require explicit host headroom.
+        env["BLENDER_MULTIRES_BAKE_STAGE_MIB"]=str(max(128,4*16*args.size**2//(1024**2)))
         path=args.output/(name+".json")
         if path.exists():
             path.unlink()
         with (args.output/(name+".log")).open("w") as log:
             subprocess.run([args.blender,"--background","--factory-startup","--python-exit-code","1",
-                            "--python",str(Path(__file__).resolve()),"--","--native","--output",str(path)],
+                            "--python",str(Path(__file__).resolve()),"--","--native","--output",str(path),"--size",str(args.size)],
                            env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
         reports[name]=json.loads(path.read_text())
+    require(all(report["size"]==args.size for report in reports.values()),"size mismatch")
     reference=reports["reference"]["results"]
     differences=[]
     for name,report in reports.items():
@@ -157,7 +189,7 @@ def main():
     (args.output/"summary.json").write_text(json.dumps(dict(differences=differences,
         seconds={k:sum(r["seconds"] for r in v["results"]) for k,v in reports.items()}),indent=2))
     require(not differences,f"Native exact output differences: {differences}")
-    print("PASS: native single-map candidate byte parity; inspect timings and memory separately.")
+    print("PASS: native single-map raw tile hash parity; inspect timings and memory separately.")
 
 if __name__=="__main__":
     main()
