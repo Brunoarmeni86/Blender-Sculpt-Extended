@@ -3211,7 +3211,13 @@ static gpu::IndexBufPtr create_tri_index_compact_mesh(const OffsetIndices<int> f
 Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
     const Object &object, const ViewportRequest &request, const IndexMask &nodes_to_update)
 {
-  const double start = BLI_time_now_seconds();
+  /* Compact rendering and its diagnostics have independent opt-in controls.
+   * Keep the measurement path out of trace-off performance comparisons. */
+  static const bool trace = []() {
+    const char *value = std::getenv("BLENDER_SCULPT_V4_COMPACT_TRACE");
+    return value && value[0] == '1' && value[1] == '\0';
+  }();
+  const double start = trace ? BLI_time_now_seconds() : 0.0;
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   BLI_assert(pbvh.type() == bke::pbvh::Type::Mesh);
   const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
@@ -3275,7 +3281,7 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
       });
   const IndexMask index_mask = IndexMask::from_predicate(
       compact_mask, memory, [&](const int i) { return compact_mesh_nodes_[i]->indices_dirty; });
-  const double select_end = BLI_time_now_seconds();
+  const double select_end = trace ? BLI_time_now_seconds() : 0.0;
 
   if (!index_mask.is_empty()) {
     const Span<int3> corner_tris = mesh.corner_tris();
@@ -3289,7 +3295,7 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
         },
         exec_mode::grain_size(1));
   }
-  const double indices_end = BLI_time_now_seconds();
+  const double indices_end = trace ? BLI_time_now_seconds() : 0.0;
   if (!position_mask.is_empty()) {
     const Span<float3> positions = bke::pbvh::vert_positions_eval_from_eval(object);
     position_mask.foreach_index(
@@ -3324,7 +3330,7 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
         },
         exec_mode::grain_size(1));
   }
-  const double fill_end = BLI_time_now_seconds();
+  const double fill_end = trace ? BLI_time_now_seconds() : 0.0;
   /* GPU calls stay on the draw thread, as in flush_vbo_data(). */
   position_mask.foreach_index([&](const int i) {
     CompactMeshNodeData &entry = *compact_mesh_nodes_[i];
@@ -3337,7 +3343,7 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
     entry.normals_dirty = false;
     entry.normal_generation = compact_mesh_normal_generation_;
   });
-  const double upload_end = BLI_time_now_seconds();
+  const double upload_end = trace ? BLI_time_now_seconds() : 0.0;
   compact_mask.foreach_index(
       [&](const int i) {
         CompactMeshNodeData &entry = *compact_mesh_nodes_[i];
@@ -3354,9 +3360,9 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
         object, request, fallback_mask);
     fallback_mask.foreach_index([&](const int i) { compact_mesh_draw_batches_[i] = legacy[i]; });
   }
-  const double end = BLI_time_now_seconds();
+  const double end = trace ? BLI_time_now_seconds() : 0.0;
   /* Report compact uploads separately; estimates exclude IBOs and legacy fallback nodes. */
-  if (!position_mask.is_empty() || !normal_mask.is_empty() || !index_mask.is_empty()) {
+  if (trace && (!position_mask.is_empty() || !normal_mask.is_empty() || !index_mask.is_empty())) {
     int64_t position_elements = 0, normal_elements = 0, legacy_elements = 0;
     position_mask.foreach_index([&](const int i) {
       position_elements += nodes[i].all_verts().size();
