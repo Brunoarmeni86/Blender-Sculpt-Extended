@@ -67,6 +67,20 @@ def corner_ids(obj):
     return set(ids)
 
 
+def face_identity(obj):
+    """Stable oriented cycles, independent of face ordering and cyclic start."""
+    corner_ids(obj)
+    ids = obj.data.attributes[".sculpt_layer_corner_id_v2"].data
+    result = set()
+    for poly in obj.data.polygons:
+        cycle = tuple(ids[i].value for i in poly.loop_indices)
+        require(len(cycle) >= 3, "degenerate source polygon")
+        start = cycle.index(min(cycle))
+        result.add(cycle[start:] + cycle[:start])
+    require(len(result) == len(obj.data.polygons), "duplicate face identity")
+    return result
+
+
 def make_tree(values):
     require(len(values) > 0 and len(values) % 3 == 0, "invalid reference surface")
     tree = KDTree(len(values)//3)
@@ -145,6 +159,11 @@ def main():
     tree = make_tree(before)
     states = {}
     if args.disconnected:
+        source_faces = face_identity(obj)
+        m.levels = 0
+        reference_l0 = coords(obj)
+        m.levels = top_level
+        require(digest(coords(obj)) == digest(before), "source level restore failed")
         # Retain independent source oracles before any topology mutation.
         for label, strength, visible in (("muted", original_strength, False),
                                          ("negative", -1.0, True),
@@ -159,6 +178,11 @@ def main():
         require(digest(states["muted"][2]) != digest(before), "vacuous source layer")
         require(digest(states["negative"][2]) != digest(states["muted"][2]),
                 "vacuous negative strength")
+        require(digest(states["fractional"][2]) != digest(states["muted"][2]) and
+                digest(states["fractional"][2]) != digest(before),
+                "vacuous fractional strength")
+        require(digest(states["zero"][2]) == digest(states["muted"][2]),
+                "zero strength differs from muted state")
         original_ids = corner_ids(obj)
 
     original_faces = len(obj.data.polygons)
@@ -188,12 +212,28 @@ def main():
     outputs = [bpy.data.objects[name] for name in names]
     require(outputs[0].data != outputs[1].data, "shared mesh ownership")
     require(sum(len(o.data.polygons) for o in outputs) == original_faces, "face inventory changed")
+    # Inspect original metadata BEFORE changing any controls. Otherwise a
+    # bad separation could be hidden by the test's own strength restoration.
+    for o in outputs:
+        require(layers(o) == metadata, "layer metadata changed on separation")
+        require(modifier(o).total_levels == top_level and modifier(o).levels == top_level,
+                "level metadata changed on separation")
     strict = {}
     if args.disconnected:
         a, b = [corner_ids(o) for o in outputs]
         require(not a.intersection(b) and a.union(b) == original_ids,
                 "corner identities do not form an exact partition")
+        af, bf = [face_identity(o) for o in outputs]
+        require(not af.intersection(bf) and af.union(bf) == source_faces,
+                "oriented face identity partition changed")
         strict["corner_partition"] = True
+        strict["oriented_face_partition"] = True
+        for o in outputs:
+            modifier(o).levels = 0
+        strict["l0"] = verify_bijective_surface(reference_l0, [coords(o) for o in outputs],
+                                                args.tolerance)
+        for o in outputs:
+            modifier(o).levels = top_level
         strict["full"] = verify_bijective_surface(before, [coords(o) for o in outputs],
                                                   args.tolerance)
         for label, (strength, visible, reference) in states.items():
@@ -216,7 +256,8 @@ def main():
         max_error = max(tree.find(surface[i:i+3])[2] for i in range(0,len(surface),3))
         require(max_error <= args.tolerance, f"separated surface drift {o.name}: {max_error}")
         result.append(dict(name=o.name, hr_hash=digest(surface), max_source_vertex_distance=max_error,
-                           strict_disconnected=dict(strict), corner_ids=sorted(corner_ids(o)) if args.disconnected else []))
+                           strict_disconnected=dict(strict), corner_ids=sorted(corner_ids(o)) if args.disconnected else [],
+                           face_cycles=sorted(face_identity(o)) if args.disconnected else []))
 
     # Toggle the chosen layer independently on both outputs. Verify nonvacuous
     # deformation and that the sibling remains bitwise unchanged.
@@ -243,6 +284,8 @@ def main():
         require(layers(o) == metadata, "reopen metadata changed")
         if args.disconnected:
             require(sorted(corner_ids(o)) == item["corner_ids"], "reopen corner identity changed")
+            require(sorted(face_identity(o)) == [tuple(f) for f in item["face_cycles"]],
+                    "reopen oriented face identities changed")
         require(digest(coords(o)) == item["hr_hash"], "reopen changed HR")
         modifier(o).levels = 0
         require(digest(coords(o)) == item["l0_hash"], "reopen changed L0")
