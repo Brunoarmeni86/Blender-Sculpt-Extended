@@ -6,7 +6,9 @@
  * \ingroup edobj
  */
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -30,6 +32,9 @@
 #include "BKE_global.hh"
 #include "BKE_image.hh"
 #include "BKE_modifier.hh"
+#include "BKE_lib_id.hh"
+#include "BKE_mesh.hh"
+#include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -75,6 +80,16 @@ static Vector<Image *> bake_object_image_get_array(Object &object)
 
 /* holder of per-object data needed for bake job
  * needed to make job totally thread-safe */
+struct BakeCageDeleter {
+  void operator()(Mesh *mesh) const
+  {
+    if (mesh) {
+      BKE_id_free(nullptr, mesh);
+    }
+  }
+};
+using OwnedBakeCage = std::unique_ptr<Mesh, BakeCageDeleter>;
+
 struct MultiresBakerJobData {
   MultiresBakerJobData *next = nullptr, *prev = nullptr;
 
@@ -83,6 +98,7 @@ struct MultiresBakerJobData {
 
   /* Base mesh at the input of the multiresolution modifier. */
   Mesh *base_mesh = nullptr;
+  OwnedBakeCage owned_cage;
 
   /* Multi-resolution modifier which is being baked. */
   MultiresModifierData *multires_modifier = nullptr;
@@ -313,6 +329,86 @@ static bool multiresbake_flush_selected(bContext *C, wmOperator *op)
   return ok;
 }
 
+/* The native leading-deform mesh contains Shape Keys and enabled deform-only
+ * modifiers before the first constructive modifier. It is a borrowed graph
+ * result: retain original topology/UV/MDisps, and snapshot only coordinates
+ * into a detached cage when a deformation actually exists. */
+static bool multiresbake_capture_cage(Depsgraph *depsgraph,
+                                      Scene *scene,
+                                      Object &object,
+                                      Mesh *&r_mesh,
+                                      OwnedBakeCage &r_owned,
+                                      ReportList *reports)
+{
+  r_mesh = id_cast<Mesh *>(object.data);
+  MultiresModifierData *mmd = get_multires_modifier(scene, &object, false);
+  if (!depsgraph || !r_mesh || !mmd) {
+    return false;
+  }
+  Object *object_eval = DEG_get_evaluated(depsgraph, &object);
+  ModifierData *evaluated = BKE_modifier_get_evaluated(depsgraph, &object, &mmd->modifier);
+  const Scene *scene_eval = DEG_get_evaluated_scene(depsgraph);
+  if (!object_eval || !evaluated || !scene_eval) {
+    return false;
+  }
+  bool needs_deform = r_mesh->key != nullptr ||
+                      (object_eval->parent && object_eval->partype == PARSKEL);
+  bool found = false;
+  for (ModifierData &md : object_eval->modifiers) {
+    if (&md == evaluated) {
+      found = true;
+      break;
+    }
+    if (!BKE_modifier_is_enabled(scene_eval, &md, eModifierMode_Realtime)) {
+      continue;
+    }
+    if (BKE_modifier_get_info(md.type)->type != ModifierTypeType::OnlyDeform) {
+      BKE_report(reports, RPT_ERROR, "Multires bake requires topology-preserving input modifiers");
+      return false;
+    }
+    needs_deform = true;
+  }
+  if (!found) {
+    return false;
+  }
+  if (!needs_deform) {
+    return true;
+  }
+  if (object_eval == &object || object.mode != OB_MODE_OBJECT) {
+    BKE_report(reports, RPT_ERROR, "Switch to Object Mode to bake evaluated Multires deformation");
+    return false;
+  }
+  const Mesh *deformed = bke::mesh_get_eval_deform(
+      depsgraph, scene_eval, object_eval, &CD_MASK_BAREMESH);
+  if (!deformed || deformed->verts_num != r_mesh->verts_num ||
+      deformed->edges_num != r_mesh->edges_num ||
+      deformed->faces_num != r_mesh->faces_num ||
+      deformed->corners_num != r_mesh->corners_num ||
+      !std::equal(deformed->corner_verts().begin(), deformed->corner_verts().end(),
+                  r_mesh->corner_verts().begin()) ||
+      !std::equal(deformed->face_offsets().begin(), deformed->face_offsets().end(),
+                  r_mesh->face_offsets().begin()))
+  {
+    BKE_report(reports, RPT_ERROR, "Evaluated Multires input topology differs from the original cage");
+    return false;
+  }
+  const Span<float3> positions = deformed->vert_positions();
+  for (const float3 &position : positions) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+      BKE_report(reports, RPT_ERROR, "Non-finite evaluated Multires input positions");
+      return false;
+    }
+  }
+  r_owned.reset(BKE_mesh_copy_for_eval(*r_mesh));
+  if (!r_owned) {
+    return false;
+  }
+  r_owned->vert_positions_for_write().copy_from(positions);
+  r_owned->tag_positions_changed();
+  r_mesh = r_owned.get();
+  return true;
+}
+
 /* Payload authority stays with the original modifier after Sculpt flush.
  * Do not substitute evaluated CoW payloads or pass their pointers to a job.
  * Until a scalar snapshot is qualified, refuse a divergent composition
@@ -388,6 +484,7 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
   }
 
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  Vector<OwnedBakeCage> owned_cages;
   Vector<MultiresBakeRender> prepared;
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     Object &object = *base->object;
@@ -409,13 +506,16 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
 
     bake.ob_image = bake_object_image_get_array(object);
 
-    bake.base_mesh = id_cast<Mesh *>(object.data);
-    if (!multiresbake_capture_source(depsgraph, scene, object, bake.multires_modifier,
+    OwnedBakeCage owned_cage;
+    if (!multiresbake_capture_cage(depsgraph, scene, object, bake.base_mesh,
+                                  owned_cage, op->reports) ||
+        !multiresbake_capture_source(depsgraph, scene, object, bake.multires_modifier,
                                      bake.texture_mapping_matrix, op->reports))
     {
       failed = true;
       break;
     }
+    owned_cages.append(std::move(owned_cage));
     prepared.append(std::move(bake));
   }
   CTX_DATA_END;
@@ -486,8 +586,9 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
 
     data->ob_image = bake_object_image_get_array(object);
 
-    data->base_mesh = id_cast<Mesh *>(object.data);
-    if (!multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
+    if (!multiresbake_capture_cage(depsgraph, scene, object, data->base_mesh,
+                                  data->owned_cage, reports) ||
+        !multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
                                      data->texture_mapping_matrix, reports))
     {
       MEM_delete(data);

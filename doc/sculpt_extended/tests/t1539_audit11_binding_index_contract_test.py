@@ -1141,4 +1141,22 @@ class Contract(unittest.TestCase):
         self.assertIn("create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
         self.assertIn("create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix)",batch)
 
+    def test_bake_leading_deform_cage_snapshot_lifetime(self):
+        src=Path("source/blender/editors/object/object_bake.cc").read_text()
+        capture=src.split("static bool multiresbake_capture_cage(",1)[1].split(
+            "static bool multiresbake_capture_source(",1)[0]
+        self.assertIn("ModifierTypeType::OnlyDeform",capture)
+        self.assertIn("r_mesh->key != nullptr",capture)
+        self.assertLess(capture.index("if (!needs_deform)"),capture.index("bke::mesh_get_eval_deform("))
+        self.assertLess(capture.index("deformed->corner_verts()"),capture.index("BKE_mesh_copy_for_eval("))
+        self.assertLess(capture.index("!std::isfinite(position.x)"),capture.index("BKE_mesh_copy_for_eval("))
+        self.assertIn("r_owned->vert_positions_for_write().copy_from(positions)",capture)
+        self.assertIn("OwnedBakeCage owned_cage;",src)
+        self.assertIn("Vector<OwnedBakeCage> owned_cages;",src)
+        self.assertIn("data->owned_cage, reports",src)
+        sync=src.split("static wmOperatorStatus multiresbake_image_exec_locked(",1)[1].split(
+            "static bool init_multiresbake_job(",1)[0]
+        self.assertLess(sync.index("multiresbake_capture_cage("),sync.index("multiresbake_capture_source("))
+        self.assertLess(sync.index("owned_cages.append"),sync.index("clear_images_poly("))
+
 if __name__ == "__main__": unittest.main()
