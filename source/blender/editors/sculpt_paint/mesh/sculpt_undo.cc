@@ -630,6 +630,35 @@ void filter_decompress(const Span<std::byte> src, Vector<std::byte> &buffer, Vec
                            sizeof(T));
 }
 
+/* Position Undo captures element counts before compression. The frame
+ * header is not authority for the size of an allocation. */
+template<typename T>
+static bool filter_decompress_exact(const Span<std::byte> src,
+                                    const int64_t expected_count,
+                                    Vector<std::byte> &buffer,
+                                    Vector<T> &dst)
+{
+  dst.clear();
+  if (expected_count < 0 ||
+      uint64_t(expected_count) > uint64_t(std::numeric_limits<int64_t>::max()) / sizeof(T) ||
+      uint64_t(expected_count) > std::numeric_limits<size_t>::max() / sizeof(T)) {
+    return false;
+  }
+  const size_t expected_bytes = size_t(expected_count) * sizeof(T);
+  const size_t prefix = sizeof(raw_undo_magic);
+  if (src.size() >= prefix && std::memcmp(src.data(), raw_undo_magic, prefix) == 0) {
+    if (size_t(src.size()) - prefix != expected_bytes) {
+      return false;
+    }
+  }
+  else if (expected_count == 0 || src.is_empty() ||
+           ZSTD_getFrameContentSize(src.data(), src.size()) != expected_bytes) {
+    return false;
+  }
+  filter_decompress<T>(src, buffer, dst);
+  return dst.size() == expected_count;
+}
+
 template void filter_compress<float3>(Span<float3>, Vector<std::byte> &, Vector<std::byte> &);
 template void filter_compress<int>(Span<int>, Vector<std::byte> &, Vector<std::byte> &);
 
@@ -668,6 +697,12 @@ struct PositionUndoStorage : NonMovable {
   int sculpt_layer_grid_area = 0;
 
   Array<int> unique_verts_nums;
+  struct NodeExtent {
+    int64_t indices;
+    int64_t positions;
+  };
+  /* Immutable across Undo/Redo, including failed compression nodes. */
+  Array<NodeExtent> node_extents;
 
   TaskPool *compression_task_pool = nullptr;
   std::atomic<bool> compression_ready = false;
@@ -706,25 +741,56 @@ struct PositionUndoStorage : NonMovable {
     }
   }
 
-  void read_indices(const int i, Vector<std::byte> &scratch, Vector<int> &dst) const
+  bool read_indices(const int i,
+                    const int64_t live_limit,
+                    Vector<std::byte> &scratch,
+                    Vector<int> &dst) const
   {
+    dst.clear();
+    if (i < 0 || i >= node_extents.size() || i >= nodes_to_compress.size() ||
+        i >= compressed_indices.size()) {
+      return false;
+    }
+    const int64_t count = node_extents[i].indices;
+    if (count < 0 || count > live_limit) {
+      return false;
+    }
     if (const Node *node = raw_node(i)) {
-      copy_raw<int>(multires_undo ? node->grids.as_span() : node->vert_indices.as_span(), dst);
+      const Span<int> values = multires_undo ? node->grids.as_span() : node->vert_indices.as_span();
+      if (values.size() != count) {
+        return false;
+      }
+      copy_raw<int>(values, dst);
+      return true;
     }
-    else {
-      compression::filter_decompress<int>(compressed_indices[i], scratch, dst);
-    }
+    return compression::filter_decompress_exact<int>(compressed_indices[i], count, scratch, dst);
   }
 
-  void read_positions(const int i, Vector<std::byte> &scratch, Vector<float3> &dst) const
+  bool read_positions(const int i,
+                      const int64_t live_limit,
+                      Vector<std::byte> &scratch,
+                      Vector<float3> &dst) const
   {
+    dst.clear();
+    if (i < 0 || i >= node_extents.size() || i >= nodes_to_compress.size() ||
+        i >= compressed_positions.size()) {
+      return false;
+    }
+    const int64_t count = node_extents[i].positions;
+    if (count < 0 || count > live_limit) {
+      return false;
+    }
     if (const Node *node = raw_node(i)) {
-      copy_raw<float3>(node->orig_position.is_empty() ? node->position.as_span() :
-                                                     node->orig_position.as_span(), dst);
+      const Span<float3> values = node->orig_position.is_empty() ? node->position.as_span() :
+                                                                 node->orig_position.as_span();
+      if (values.size() != count) {
+        return false;
+      }
+      copy_raw<float3>(values, dst);
+      return true;
     }
-    else {
-      compression::filter_decompress<float3>(compressed_positions[i], scratch, dst);
-    }
+    return compression::filter_decompress_exact<float3>(
+        compressed_positions[i], count, scratch, dst);
   }
 
   bool read_layer(const int i,
@@ -732,33 +798,22 @@ struct PositionUndoStorage : NonMovable {
                   Vector<std::byte> &scratch,
                   Vector<float3> &dst) const
   {
-    if (expected_count < 0 ||
+    dst.clear();
+    if (i < 0 || i >= nodes_to_compress.size() || i >= compressed_layer_disps.size() ||
+        expected_count < 0 ||
+        uint64_t(expected_count) > uint64_t(std::numeric_limits<int64_t>::max()) / sizeof(float3) ||
         uint64_t(expected_count) > std::numeric_limits<size_t>::max() / sizeof(float3)) {
       return false;
     }
-    const size_t expected_bytes = size_t(expected_count) * sizeof(float3);
     if (const Node *node = raw_node(i)) {
-      if (node->sculpt_layer_disps.size() != expected_count) { return false; }
+      if (node->sculpt_layer_disps.size() != expected_count) {
+        return false;
+      }
       copy_raw<float3>(node->sculpt_layer_disps.as_span(), dst);
       return true;
     }
-    const Span<std::byte> encoded = compressed_layer_disps[i];
-    /* Empty packed nodes are valid, but malformed frames also decode to an
-     * empty vector. Admit only the exact empty raw marker in that case.
-     * Bound frame size before allocating decoder scratch for any node. */
-    const size_t prefix = sizeof(compression::raw_undo_magic);
-    if (encoded.size() >= prefix &&
-        std::memcmp(encoded.data(), compression::raw_undo_magic, prefix) == 0) {
-      if (size_t(encoded.size()) - prefix != expected_bytes) { return false; }
-    }
-    else {
-      if (expected_count == 0 || encoded.is_empty() ||
-          ZSTD_getFrameContentSize(encoded.data(), encoded.size()) != expected_bytes) {
-        return false;
-      }
-    }
-    compression::filter_decompress<float3>(encoded, scratch, dst);
-    return dst.size() == expected_count;
+    return compression::filter_decompress_exact<float3>(
+        compressed_layer_disps[i], expected_count, scratch, dst);
   }
 
   void replace_positions(const int i,
@@ -829,6 +884,13 @@ struct PositionUndoStorage : NonMovable {
 
     /* Allocate the output directories before transferring the original nodes.
      * Workers never need to allocate a directory to represent a failed node. */
+    node_extents.reinitialize(step_data.nodes.size());
+    for (const int i : step_data.nodes.index_range()) {
+      const Node &node = *step_data.nodes[i];
+      node_extents[i] = {multires_undo ? node.grids.size() : node.vert_indices.size(),
+                         node.orig_position.is_empty() ? node.position.size() :
+                                                         node.orig_position.size()};
+    }
     compressed_indices.reinitialize(step_data.nodes.size());
     compressed_positions.reinitialize(step_data.nodes.size());
     compressed_layer_disps.reinitialize(sculpt_layer_undo ? step_data.nodes.size() : 0);
@@ -837,6 +899,8 @@ struct PositionUndoStorage : NonMovable {
         persistent_memory_size, size_t(step_data.nodes.size()) * sizeof(std::unique_ptr<Node>));
     persistent_memory_size = undo_memory_add(
         persistent_memory_size, unique_verts_nums.as_span().size_in_bytes());
+    persistent_memory_size = undo_memory_add(
+        persistent_memory_size, node_extents.as_span().size_in_bytes());
     persistent_memory_size = undo_memory_add(
         persistent_memory_size,
         size_t(step_data.nodes.size()) * sizeof(Array<std::byte>) *
@@ -1260,7 +1324,7 @@ try
     Vector<std::byte> scratch;
     Vector<int> indices;
     for (const int i : staged.index_range()) {
-      undo_data.read_indices(i, scratch, indices);
+      if (!undo_data.read_indices(i, active.size(), scratch, indices)) { return false; }
       const int count = undo_data.unique_verts_nums[i];
       if (count < 0 || count > indices.size()) { return false; }
       staged[i].verts = indices.as_span().take_front(count);
@@ -1278,7 +1342,7 @@ try
                                 Vector<std::byte> &filter,
                                 Vector<float3> &incoming,
                                 Vector<float3> &outgoing) -> bool {
-    undo_data.read_positions(i, scratch, incoming);
+    if (!undo_data.read_positions(i, active.size(), scratch, incoming)) { return false; }
     StagedNode &stage = staged[i];
     const int count = stage.verts.size();
     if (incoming.size() < count || incoming.size() > active.size()) { return false; }
@@ -1400,7 +1464,7 @@ struct GridPositionExchange {
       Vector<std::byte> scratch;
       Vector<int> grids;
       for (const int i : staged.index_range()) {
-        undo_data.read_indices(i, scratch, grids);
+        if (!undo_data.read_indices(i, grid_count, scratch, grids)) { return false; }
         if (grids.is_empty()) { return false; }
         for (const int g : grids) {
           if (g < 0 || g >= grid_count || seen[g].test()) { return false; }
@@ -1440,7 +1504,9 @@ struct GridPositionExchange {
                                                 raw->orig_position.as_span();
       }
       else {
-        undo_data.read_positions(i, scratch, incoming);
+        if (!undo_data.read_positions(i, int64_t(grids.size()) * area, scratch, incoming)) {
+          return false;
+        }
         values = incoming.as_span();
       }
       if (values.size() != int64_t(grids.size()) * area) { return false; }
@@ -2704,7 +2770,7 @@ try
     Vector<std::byte> scratch;
     Vector<int> grids;
     for (const int node_i : staged.index_range()) {
-      undo_data.read_indices(node_i, scratch, grids);
+      if (!undo_data.read_indices(node_i, layer.grids_num, scratch, grids)) { return false; }
       if (grids.is_empty()) { return false; }
       for (const int g : grids) {
         if (g < 0 || g >= layer.grids_num || seen[g].test()) { return false; }

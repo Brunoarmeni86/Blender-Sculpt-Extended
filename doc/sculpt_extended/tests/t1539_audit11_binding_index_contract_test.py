@@ -400,6 +400,22 @@ class Contract(unittest.TestCase):
         self.assertIn("i += data->compression_lanes",body)
         self.assertNotIn("EnumerableThreadSpecific<CompressLocalData>",body)
 
+    def test_undo_position_decode_uses_independent_extents(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        exact=src.split("static bool filter_decompress_exact(",1)[1].split("template void filter_compress",1)[0]
+        self.assertIn("size_t(src.size()) - prefix != expected_bytes",exact)
+        self.assertIn("expected_count == 0 || src.is_empty()",exact)
+        self.assertLess(exact.index("ZSTD_getFrameContentSize"),exact.index("filter_decompress<T>("))
+        self.assertIn("return dst.size() == expected_count",exact)
+        storage=src.split("struct PositionUndoStorage : NonMovable",1)[1].split("struct SculptUndoStep",1)[0]
+        self.assertIn("node_extents[i] = {",storage)
+        self.assertLess(storage.index("node_extents[i] = {"),storage.index("nodes_to_compress = std::move"))
+        self.assertIn("node_extents.as_span().size_in_bytes()",storage)
+        self.assertEqual(storage.count("count > live_limit"),2)
+        self.assertEqual(storage.count("values.size() != count"),2)
+        self.assertEqual(src.count("if (!undo_data.read_indices("),3)
+        self.assertEqual(src.count("if (!undo_data.read_positions("),2)
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
