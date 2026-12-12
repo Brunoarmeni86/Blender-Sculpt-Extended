@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -39,6 +38,7 @@
 #include "BLI_memory_utils.hh"
 #include "BLI_rand.h"
 #include "BLI_sort_utils.h"
+#include "BLI_system.h"
 
 #include "BKE_attribute.h"
 #include "BKE_context.hh"
@@ -4736,7 +4736,7 @@ static bool mesh_separate_correction_preflight(const Object &object, ReportList 
 static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm)
 {
   using namespace bke::multires_layers;
-  const char *flag = std::getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
+  const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
   if (!flag || flag[0] != '1' || flag[1] != '\0') {
     return nullptr;
   }
