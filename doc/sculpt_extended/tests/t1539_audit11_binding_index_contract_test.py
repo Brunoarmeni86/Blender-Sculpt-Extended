@@ -1239,7 +1239,15 @@ class Contract(unittest.TestCase):
         self.assertIn("raster_ok = bake_images(",src)
         self.assertLess(src.index("raster_ok = bake_images("),src.index("finish_images(bake, *filter_mesh"))
         self.assertIn("return raster_ok;",src)
-        self.assertEqual(editor.count("Set<Image *> cleared_images;"),2)
+        # Each independent entry owns exactly one ledger, including the new batch.
+        for start,end,assignment in (
+                ("static wmOperatorStatus multiresbake_image_exec_locked(", "static bool multiresbake_prepared_job_enabled(", "bake.cleared_images ="),
+                ("static void multiresbake_startjob(", "static void multiresbake_freejob(", "bake.cleared_images ="),
+                ("static wmOperatorStatus multiresbake_multipass_exec(", "static wmOperatorStatus multiresbake_multipass_invoke(", "pass.cleared_images =")):
+            entry=editor.split(start,1)[1].split(end,1)[0]
+            self.assertEqual(entry.count("Set<Image *> cleared_images;"),1)
+            self.assertLess(entry.index("Set<Image *> cleared_images;"),entry.index(assignment))
+            self.assertIn("&cleared_images",entry)
         self.assertNotIn("clear_images_poly(",editor)
         self.assertNotIn("ID_TAG_DOIT",editor)
 
