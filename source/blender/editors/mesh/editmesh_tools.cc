@@ -6,6 +6,7 @@
  * \ingroup edmesh
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <fmt/format.h>
 
@@ -468,6 +469,9 @@ static void mesh_separate_remap_multires(Object &source, Object &destination)
           &destination, &destination_md, "Sculpt layer separation remap failed; REC disabled");
       continue;
     }
+    if (destination_mmd.totlvl == 0) {
+      continue;
+    }
     if (const char *error = multiresModifier_rebaseAfterSeparate(
             &source, &source_mmd, &destination, &destination_mmd))
     {
@@ -495,7 +499,8 @@ static Mesh *mesh_separate_snapshot_source(Object &source)
 
 static void mesh_separate_rebase_remaining(Main *bmain,
                                            Object &source,
-                                           Mesh *source_mesh_before)
+                                           Mesh *source_mesh_before,
+                                           BMesh *bm)
 {
   if (!source_mesh_before) {
     return;
@@ -506,7 +511,15 @@ static void mesh_separate_rebase_remaining(Main *bmain,
   /* Publish the remaining BMesh now, while the pre-separation cage is still
    * available for tangent-frame conversion. Keeping free_data false also
    * updates the live BMesh identities for the eventual Edit Mode exit. */
-  EDBM_mesh_load_ex(bmain, &source, false);
+  const bool in_edit_mode = source.mode & OB_MODE_EDIT;
+  if (in_edit_mode) {
+    EDBM_mesh_load_ex(bmain, &source, false);
+  }
+  else {
+    BMeshToMeshParams params{};
+    params.calc_object_remap = true;
+    BM_mesh_bm_to_me(bmain, bm, id_cast<Mesh *>(source.data), &params);
+  }
   for (ModifierData &md : source.modifiers) {
     if (md.type != eModifierType_Multires) {
       continue;
@@ -514,11 +527,14 @@ static void mesh_separate_rebase_remaining(Main *bmain,
     auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(md);
     Mesh *remaining_mesh = id_cast<Mesh *>(source.data);
     if (!remaining_mesh ||
-        (bke::multires_layers::has_persistent_companions(destination_mmd) &&
+        (!in_edit_mode && bke::multires_layers::has_persistent_companions(destination_mmd) &&
          !bke::multires_layers::remap_after_topology_edit(destination_mmd, *remaining_mesh)))
     {
       destination_mmd.sculpt_layer_recording = 0;
       BKE_modifier_set_error(&source, &md, "Remaining Sculpt layer separation remap failed; REC disabled");
+      continue;
+    }
+    if (destination_mmd.totlvl == 0) {
       continue;
     }
     if (const char *error = multiresModifier_rebaseAfterSeparate(
@@ -526,6 +542,30 @@ static void mesh_separate_rebase_remaining(Main *bmain,
     {
       destination_mmd.sculpt_layer_recording = 0;
       BKE_modifier_set_error(&source, &md, "%s", error);
+      continue;
+    }
+    /* The live BMesh is the next flush's authority. Copy the rebased native
+     * displacement values back, otherwise exit/save restores old frames. */
+    const MDisps *base = static_cast<const MDisps *>(
+        CustomData_get_layer(&remaining_mesh->corner_data, CD_MDISPS));
+    if (base) {
+      BMIter iter;
+      BMFace *face;
+      BM_ITER_MESH (face, &iter, bm, BM_FACES_OF_MESH) {
+        BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+        BMLoop *first = loop;
+        do {
+          const int corner = BM_elem_index_get(loop);
+          MDisps *grid = static_cast<MDisps *>(
+              CustomData_bmesh_get(&bm->ldata, loop->head.data, CD_MDISPS));
+          if (corner >= 0 && corner < remaining_mesh->corners_num && grid &&
+              grid->disps && base[corner].disps && grid->totdisp == base[corner].totdisp &&
+              grid->level == base[corner].level)
+          {
+            std::copy_n(base[corner].disps[0], size_t(grid->totdisp) * 3, grid->disps[0]);
+          }
+        } while ((loop = loop->next) != first);
+      }
     }
   }
   BKE_id_free(nullptr, source_mesh_before);
@@ -4360,7 +4400,7 @@ static Base *mesh_separate_tagged(
   BM_mesh_bm_to_me(bmain, bm_new, id_cast<Mesh *>(base_new->object->data), &to_mesh_params);
 
   mesh_separate_remap_multires(*obedit, *base_new->object);
-  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before);
+  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before, bm_old);
 
   BM_mesh_free(bm_new);
   (id_cast<Mesh *>(base_new->object->data))->runtime->edit_mesh = nullptr;
@@ -4431,7 +4471,7 @@ static Base *mesh_separate_arrays(Main *bmain,
   BM_mesh_bm_to_me(bmain, bm_new, id_cast<Mesh *>(base_new->object->data), &to_mesh_params);
 
   mesh_separate_remap_multires(*obedit, *base_new->object);
-  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before);
+  mesh_separate_rebase_remaining(bmain, *obedit, source_mesh_before, bm_old);
 
   BM_mesh_free(bm_new);
   (id_cast<Mesh *>(base_new->object->data))->runtime->edit_mesh = nullptr;
@@ -4575,7 +4615,14 @@ static bool mesh_separate_loose(
   /* Without this, we duplicate the object mode mesh for each loose part.
    * This can get very slow especially for large meshes with many parts
    * which would duplicate the mesh on entering edit-mode. */
-  const bool clear_object_data = true;
+  bool clear_object_data = true;
+  for (const ModifierData &md : base_old->object->modifiers) {
+    if (md.type == eModifierType_Multires) {
+      /* The old cage and stable IDs are needed for every subset rebase. */
+      clear_object_data = false;
+      break;
+    }
+  }
 
   bool result = false;
 
@@ -4631,6 +4678,21 @@ static bool mesh_separate_loose(
   return result;
 }
 
+static bool mesh_separate_correction_preflight(const Object &object, ReportList *reports)
+{
+  for (const ModifierData &md : object.modifiers) {
+    if (md.type == eModifierType_Multires &&
+        bke::multires_layers::correction_stage_present(
+            reinterpret_cast<const MultiresModifierData &>(md)))
+    {
+      BKE_report(reports, RPT_ERROR,
+                 "Separate cannot yet partition compensated Multires layer corrections");
+      return false;
+    }
+  }
+  return true;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
@@ -4643,6 +4705,11 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     uint empty_selection_len = 0;
     Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
         *bmain, scene, view_layer, CTX_wm_view3d(C));
+    for (const Base *base : bases) {
+      if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
+        return OPERATOR_CANCELLED;
+      }
+    }
     for (const int base_index : bases.index_range()) {
       Base *base = bases[base_index];
       BMEditMesh *em = BKE_editmesh_from_object(base->object);
@@ -4687,6 +4754,21 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   else {
     if (type == MESH_SEPARATE_SELECTED) {
       BKE_report(op->reports, RPT_ERROR, "Selection not supported in object mode");
+      return OPERATOR_CANCELLED;
+    }
+
+    /* Preflight all selected objects before separating any of them. */
+    bool admitted = true;
+    CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
+      if (base->object->type == OB_MESH &&
+          !mesh_separate_correction_preflight(*base->object, op->reports))
+      {
+        admitted = false;
+        break;
+      }
+    }
+    CTX_DATA_END;
+    if (!admitted) {
       return OPERATOR_CANCELLED;
     }
 
