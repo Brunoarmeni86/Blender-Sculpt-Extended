@@ -575,6 +575,52 @@ static bool bake_vse_flag(const char *name)
   return value && value[0] == '1' && value[1] == '\0';
 }
 
+/* Diagnostic staging budget, in MiB. This is not a total-process memory
+ * limit. Invalid overrides refuse the staged route rather than silently
+ * allowing unbounded allocation or destructive direct writes. */
+static uint64_t stage_output_budget(const char *text)
+{
+  constexpr uint64_t mib = 1024ULL * 1024;
+  if (!text) {
+    return 128 * mib;
+  }
+  uint64_t value = 0;
+  if (!*text) {
+    return 0;
+  }
+  for (; *text; ++text) {
+    if (*text < '0' || *text > '9') {
+      return 0;
+    }
+    value = value * 10 + uint64_t(*text - '0');
+    if (value > 4096) {
+      return 0;
+    }
+  }
+  return value * mib;
+}
+
+static bool stage_output_bytes(const int width,
+                               const int height,
+                               const bool has_byte,
+                               const bool has_float,
+                               const uint64_t used,
+                               const uint64_t budget,
+                               uint64_t &r_bytes)
+{
+  r_bytes = 0;
+  if (width <= 0 || height <= 0 || used > budget) {
+    return false;
+  }
+  const uint64_t stride = (has_byte ? 4ULL : 0ULL) + (has_float ? 16ULL : 0ULL);
+  const uint64_t pixels = uint64_t(width) * uint64_t(height);
+  if (!stride || pixels > (budget - used) / stride) {
+    return false;
+  }
+  r_bytes = pixels * stride;
+  return true;
+}
+
 static uint64_t extra_buffer_bytes(const ExtraBuffers &b)
 {
   return uint64_t(b.displacement_buffer.size()) * sizeof(float) +
@@ -595,6 +641,9 @@ struct BakedImBuf {
   ImBuf *ibuf = nullptr;
   /* Non-null only when ibuf is a private staged duplicate. */
   ImBuf *destination = nullptr;
+  const uint8_t *destination_byte = nullptr;
+  const float *destination_float = nullptr;
+  bool filtered = false;
   ExtraBuffers extra_buffers;
   float2 uv_offset;
 };
@@ -603,6 +652,8 @@ struct MultiresBakeResult {
   Vector<BakedImBuf> baked_ibufs;
   bool staged = false;
   uint64_t staged_bytes = 0;
+  uint64_t staged_budget = 0;
+  Set<ImBuf *> staged_destinations;
   Set<Image *> staged_clear;
 
   ~MultiresBakeResult()
@@ -2651,6 +2702,32 @@ static void clear_bake_tile(ImBuf &ibuf, const eBakeType type)
   IMB_rectfill(&ibuf, color);
 }
 
+static void bake_ibuf_filter(ImBuf &ibuf,
+                             MutableSpan<char> mask,
+                             const Mesh &bake_level_mesh,
+                             int margin,
+                             eBakeMarginType margin_type,
+                             float2 uv_offset);
+
+/* Preserve the duplicate's metadata and color-space descriptors, but do
+ * not read/copy the old pixels if the admitted tile will be fully cleared. */
+static bool allocate_cleared_stage(ImBuf &stage, const ImBuf &source)
+{
+  if (source.byte_data()) {
+    if (!IMB_alloc_byte_pixels(&stage, false)) {
+      return false;
+    }
+    stage.byte_buffer.colorspace = source.byte_buffer.colorspace;
+  }
+  if (source.float_data()) {
+    if (!IMB_alloc_float_pixels(&stage, source.channels, false)) {
+      return false;
+    }
+    stage.float_buffer.colorspace = source.float_buffer.colorspace;
+  }
+  return true;
+}
+
 static bool bake_images(MultiresBakeRender &bake,
                         const BakeGeometrySettings &geometry,
                         const Mesh &bake_level_mesh,
@@ -2703,30 +2780,43 @@ static bool bake_images(MultiresBakeRender &bake,
         if (result.staged) {
           /* Bound additional pixel storage, not total bake scratch. A
            * large pass must refuse before publishing any destination. */
-          constexpr uint64_t budget = 128ULL * 1024 * 1024;
-          const uint64_t pixels = uint64_t(ibuf->x) * ibuf->y;
-          const uint64_t bytes_per_pixel = (ibuf->byte_data() ? 4ULL : 0ULL) +
-                                           (ibuf->float_data() ? 16ULL : 0ULL);
-          if (!bytes_per_pixel || pixels > (budget - result.staged_bytes) / bytes_per_pixel ||
-              (ibuf->float_data() && ibuf->channels != 4) || ibuf->exrhandle)
+          uint64_t tile_bytes = 0;
+          if (!stage_output_bytes(ibuf->x, ibuf->y, bool(ibuf->byte_data()),
+                                  bool(ibuf->float_data()), result.staged_bytes,
+                                  result.staged_budget, tile_bytes) ||
+              (ibuf->float_data() && ibuf->channels != 4) || ibuf->exrhandle ||
+              (ibuf->userflags & IB_HOST_BUFFER_INVALID) ||
+              result.staged_destinations.contains(ibuf))
           {
             return false;
           }
+          result.staged_destinations.add(ibuf);
           ImBuf *stage = IMB_dupImBuf(ibuf);
           if (!stage) {
             return false;
           }
           baked_ibuf.destination = ibuf;
           baked_ibuf.ibuf = stage;
-          /* Force private storage before any clear, raster or filter. */
-          if ((ibuf->byte_data() && (!stage->byte_data_for_write() ||
-                                     stage->byte_data() == ibuf->byte_data())) ||
-              (ibuf->float_data() && (!stage->float_data_for_write() ||
-                                      stage->float_data() == ibuf->float_data())))
+          baked_ibuf.destination_byte = ibuf->byte_data();
+          baked_ibuf.destination_float = ibuf->float_data();
+          /* Clear replaces every RGBA pixel. Allocate fresh storage without
+           * copying old contents. Otherwise force COW before writes. */
+          if (clear) {
+            if (!allocate_cleared_stage(*stage, *ibuf)) {
+              return false;
+            }
+          }
+          else if ((ibuf->byte_data() && !stage->byte_data_for_write()) ||
+                   (ibuf->float_data() && !stage->float_data_for_write()))
           {
             return false;
           }
-          result.staged_bytes += pixels * bytes_per_pixel;
+          if ((ibuf->byte_data() && stage->byte_data() == ibuf->byte_data()) ||
+              (ibuf->float_data() && stage->float_data() == ibuf->float_data()))
+          {
+            return false;
+          }
+          result.staged_bytes += tile_bytes;
           ibuf = stage;
         }
 
@@ -2787,6 +2877,20 @@ static bool bake_images(MultiresBakeRender &bake,
           extra_buffers.displacement_coverage_mask = {};
           extra_buffers.displacement_center_buffer = {};
           extra_buffers.displacement_center_valid = {};
+        }
+        /* Normal and vector maps need no cross-tile extrema. Finish the
+         * private tile now and release its mask/scratch before the next
+         * tile. Scalar displacement retains the global normalization. */
+        if (result.staged && bake.type != R_BAKE_DISPLACEMENT) {
+          if (multiresbake_test_break(bake)) {
+            return false;
+          }
+          const Mesh &filter_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
+                                                              bake_level_mesh;
+          bake_ibuf_filter(*ibuf, extra_buffers.mask_buffer, filter_mesh,
+                           bake.bake_margin, bake.bake_margin_type, baked_ibuf.uv_offset);
+          baked_ibuf.filtered = true;
+          extra_buffers = {};
         }
         if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
           std::fprintf(stderr,
@@ -2930,14 +3034,17 @@ static bool finish_images(MultiresBakeRender &bake,
                                        result.height_max);
     }
 
-    bake_ibuf_filter(*ibuf,
-                     baked_ibuf.extra_buffers.mask_buffer,
-                     bake_level_mesh,
-                     bake.bake_margin,
-                     bake.bake_margin_type,
-                     baked_ibuf.uv_offset);
+    if (!baked_ibuf.filtered) {
+      bake_ibuf_filter(*ibuf,
+                       baked_ibuf.extra_buffers.mask_buffer,
+                       bake_level_mesh,
+                       bake.bake_margin,
+                       bake.bake_margin_type,
+                       baked_ibuf.uv_offset);
+    }
 
     if (result.staged) {
+      baked_ibuf.extra_buffers = {};
       if (multiresbake_test_break(bake)) {
         return false;
       }
@@ -2968,6 +3075,9 @@ static bool finish_images(MultiresBakeRender &bake,
       if (!item.destination || !item.ibuf ||
           item.destination->x != item.ibuf->x || item.destination->y != item.ibuf->y ||
           item.destination->channels != item.ibuf->channels ||
+          (item.destination->userflags & IB_HOST_BUFFER_INVALID) ||
+          item.destination->byte_data() != item.destination_byte ||
+          item.destination->float_data() != item.destination_float ||
           bool(item.destination->byte_data()) != bool(item.ibuf->byte_data()) ||
           bool(item.destination->float_data()) != bool(item.ibuf->float_data()))
       {
@@ -3243,6 +3353,12 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
   MultiresBakeResult result;
   result.staged = bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01");
+  if (result.staged) {
+    result.staged_budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_STAGE_MIB"));
+    if (!result.staged_budget) {
+      return false;
+    }
+  }
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;

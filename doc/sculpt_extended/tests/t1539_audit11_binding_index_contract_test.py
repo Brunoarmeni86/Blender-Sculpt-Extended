@@ -1321,7 +1321,8 @@ class Contract(unittest.TestCase):
     def test_bake_bounded_private_output_staging(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         raster=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
-        self.assertIn("128ULL * 1024 * 1024",raster)
+        self.assertIn("return 128 * mib;",src)
+        self.assertIn("stage_output_bytes(",raster)
         self.assertLess(raster.index("IMB_dupImBuf(ibuf)"),raster.index("clear_bake_tile(*ibuf"))
         self.assertLess(raster.index("stage->float_data_for_write()"),raster.index("\n          ibuf = stage;"))
         self.assertIn("result.staged_clear.add(image)",raster)
@@ -1334,5 +1335,23 @@ class Contract(unittest.TestCase):
         self.assertLess(entry.index("if (result.staged && !raster_ok)"),entry.index("finish_images(bake,"))
         self.assertIn("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01",entry)
         self.assertIn("~MultiresBakeResult()",src)
+
+    def test_bake_staged_clear_and_early_filter_lifetime(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        alloc=src.split("static bool allocate_cleared_stage(",1)[1].split("static bool bake_images(",1)[0]
+        self.assertIn("IMB_alloc_byte_pixels(&stage, false)",alloc)
+        self.assertIn("IMB_alloc_float_pixels(&stage, source.channels, false)",alloc)
+        self.assertIn("stage.float_buffer.colorspace = source.float_buffer.colorspace",alloc)
+        raster=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
+        self.assertLess(raster.index("result.staged_destinations.contains(ibuf)"),raster.index("IMB_dupImBuf(ibuf)"))
+        self.assertLess(raster.index("allocate_cleared_stage(*stage, *ibuf)"),raster.index("clear_bake_tile(*ibuf"))
+        self.assertLess(raster.index("bake_single_image("),raster.index("if (result.staged && bake.type != R_BAKE_DISPLACEMENT)"))
+        self.assertLess(raster.index("bake_ibuf_filter(*ibuf"),raster.index("baked_ibuf.filtered = true"))
+        self.assertLess(raster.index("baked_ibuf.filtered = true"),raster.index("extra_buffers = {};"))
+        finish=src.split("static bool finish_images(",1)[1].split("static subdiv::Subdiv *create_subdiv(",1)[0]
+        self.assertIn("if (!baked_ibuf.filtered)",finish)
+        self.assertLess(finish.index("item.destination->byte_data() != item.destination_byte"),finish.index("std::swap(dst.byte_buffer"))
+        self.assertLess(finish.index("item.destination->float_data() != item.destination_float"),finish.index("std::swap(dst.float_buffer"))
+        self.assertIn("BLENDER_MULTIRES_BAKE_STAGE_MIB",src)
 
 if __name__ == "__main__": unittest.main()
