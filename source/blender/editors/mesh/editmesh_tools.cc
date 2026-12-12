@@ -4912,6 +4912,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   const Span<int> corner_faces = mesh->corner_to_face_map();
   const auto faces = mesh->faces();
   Array<bool> seen_corners(mesh->corners_num, false);
+  bke::multires_layer_residual::SeparateOwnedPages live_pages;
   BMFace *face;
   BM_ITER_MESH (face, &iter, &live_bm, BM_FACES_OF_MESH) {
     BMLoop *loop = BM_FACE_FIRST_LOOP(face);
@@ -4948,12 +4949,18 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       {
         return "Separate preparation detected invalid or changed native displacement";
       }
+      if (!live_pages.add(live_grid->disps) || !live_pages.add(live_grid->hidden)) {
+        return "Separate preparation refused aliased live BMesh displacement or visibility";
+      }
       if (source_masks) {
         const auto *live_mask = static_cast<const GridPaintMask *>(
             CustomData_bmesh_get(&live_bm.ldata, loop->head.data, CD_GRID_PAINT_MASK));
         const GridPaintMask &stored = source_masks[corner];
         if (!live_mask || bool(live_mask->data) != bool(stored.data)) {
           return "Separate preparation detected changed native mask storage";
+        }
+        if (!live_pages.add(live_mask->data)) {
+          return "Separate preparation refused aliased live BMesh mask";
         }
         if (stored.data) {
           if (stored.level < 1 || stored.level > unsigned(mmd->totlvl) ||
@@ -4984,7 +4991,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   }
 
   /* Source-only refusal is safe: no candidate owning allocation exists yet. */
-  if (!separate_source_ownership_valid(*mesh, *mmd)) {
+  if (!separate_source_ownership_valid(*mesh, *mmd, &live_pages)) {
     return "Separate preparation refused aliased source ownership";
   }
 
@@ -5046,6 +5053,24 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   {
     return "Separate private candidates do not partition the source corner identities";
   }
+
+  /* After remap/rebase, the actual child must still contain exactly its
+   * planned identities, with modifier binding in the actual Mesh order. */
+  const auto child_binding_matches = [&](const Mesh &part,
+                                         const MultiresModifierData &candidate,
+                                         const std::vector<int> &planned) {
+    std::vector<int> actual;
+    if (!corner_ids(part, actual) || !candidate.sculpt_corner_ids ||
+        candidate.sculpt_corner_ids_num != part.corners_num ||
+        actual.size() != planned.size() ||
+        MEM_allocN_len(candidate.sculpt_corner_ids) < actual.size() * sizeof(int) ||
+        !std::equal(actual.begin(), actual.end(), candidate.sculpt_corner_ids))
+    {
+      return false;
+    }
+    std::sort(actual.begin(), actual.end());
+    return actual == planned;
+  };
 
   /* SEP09C: retain both private companion owners until the complete pair
    * finishes validation. Shallow descriptors initially borrow source pages;
@@ -5110,8 +5135,9 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
         return "Separate corrected subset copy refused";
       }
       candidate.sculpt_layer_recording = 0;
-      if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
-        return "Separate Low solve probe failed private High remap";
+      if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part) ||
+          !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
+        return "Separate Low solve probe failed private High remap or identity witness";
       }
       Object destination = dna::shallow_copy(object);
       destination.data = &part->id;
@@ -5133,7 +5159,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
           return "Separate Low solve probe refused native reconstruction";
         }
       }
-      if (!separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
+      if (!child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids) ||
+          !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
         return "Separate Low solve probe refused HR channel ownership or payload mismatch";
       }
       std::fprintf(stderr,
@@ -5156,8 +5183,9 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return "Separate ordinary subset copy refused";
     }
     candidate.sculpt_layer_recording = 0;
-    if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part)) {
-      return "Separate private companion remap failed";
+    if (!remap_after_topology_edit(candidate, *part) || !compatible(candidate, *part) ||
+        !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
+      return "Separate private companion remap or identity witness failed";
     }
     const auto candidate_inventory = inspect_storage(candidate, *part, true);
     if (candidate_inventory.rejected ||
@@ -5172,7 +5200,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     {
       return error;
     }
-    if (!separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
+    if (!child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids) ||
+        !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
       return "Separate private HR channel ownership or payload mismatch";
     }
   }
