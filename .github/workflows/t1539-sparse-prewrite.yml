@@ -54,6 +54,12 @@ jobs:
           /tmp/compact_halo
           g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/draw/intern doc/sculpt_extended/tests/stable01_compact_mesh_normal_halo_test.cc -o /tmp/compact_halo_san
           /tmp/compact_halo_san
+      - name: CONV03 sparse correction symmetry plan
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_correction_plan_test.cc -o /tmp/symmetry_plan
+          /tmp/symmetry_plan
+          g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_correction_plan_test.cc -o /tmp/symmetry_plan_san
+          /tmp/symmetry_plan_san
       - name: CONV03 integrated symmetry and remesh Python syntax
         run: |
           python -m compileall -q scripts/startup/sculpt_extended_integrated
