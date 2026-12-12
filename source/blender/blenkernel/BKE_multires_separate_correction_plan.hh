@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BKE_multires_layer_residual_stable01.hh"
+#include <unordered_set>
 
 namespace blender::bke::multires_layer_residual {
 
@@ -100,6 +101,23 @@ bool plan_separate_corrections(const CorrectionState &prior,
   }
 }
 
+/* A native owning allocation must appear only once across the source
+ * and both prepared children. Null sparse/uniform pages are not owners.
+ * This only records allocation identity, not contents, lifetime or
+ * implicit-sharing metadata; the native adapter must enumerate every
+ * admitted writable owning page after validating its descriptor. */
+class SeparateOwnedPages {
+  std::unordered_set<const void *> addresses_;
+
+ public:
+  bool add(const void *address)
+  {
+    return !address || addresses_.insert(address).second;
+  }
+
+  size_t size() const { return addresses_.size(); }
+};
+
 struct SeparateLayerPlan {
   int uid = 0;
   SeparateCorrectionPlan split;
@@ -155,6 +173,15 @@ bool separate_correction_storage_plan(
  * Verify full and muted native reconstruction against source corner IDs. */
 /* Verify independent HR non-geometric storage by stable corner identity.
  * No comparison of padding in descriptors and no live owner mutation. */
+/* Read-only native ownership census of source and both detached children.
+ * Never grants publication authority or accepts borrowed writable pages. */
+bool separate_pair_ownership_valid(const Mesh &source_mesh,
+                                   const MultiresModifierData &source,
+                                   const Mesh &first_mesh,
+                                   const MultiresModifierData &first,
+                                   const Mesh &second_mesh,
+                                   const MultiresModifierData &second);
+
 bool separate_channel_subset_matches(const Mesh &source_mesh,
                                      const MultiresModifierData &source,
                                      const Mesh &child_mesh,
