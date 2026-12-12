@@ -1,0 +1,89 @@
+"""Native read-only corrected Separate preparation regression.
+
+Run with BLENDER_MULTIRES_SEPARATE_PREPARE_V01=1 set before launching Blender:
+ blender --background INPUT.blend --python-exit-code 1 --python this.py -- \
+   --object Object --faces 0,1 --output receipt.json
+Input must be a saved, bounded corrected HR fixture with canonical vertex IDs,
+one internal single-user Multires modifier, no base deltas/shape keys.
+A successful probe MUST refuse before publishing topology. No file save.
+This checks native partition activation and refusal, not numeric rebase.
+"""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import bmesh
+import bpy
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def snapshot(obj):
+    bm = bmesh.from_edit_mesh(obj.data)
+    vid = bm.verts.layers.int.get(".sculpt_layer_vertex_id")
+    cid = bm.loops.layers.int.get(".sculpt_layer_corner_id_v2")
+    require(vid is not None and cid is not None, "stable BMesh identities required")
+    verts = sorted((v[vid], tuple(v.co), v.select, v.hide) for v in bm.verts)
+    faces = sorted(tuple((loop[cid], loop.vert[vid]) for loop in face.loops)
+                   for face in bm.faces)
+    selection = sorted((tuple(loop[cid] for loop in face.loops), face.select, face.hide)
+                       for face in bm.faces)
+    edges = sorted((tuple(sorted(v[vid] for v in edge.verts)), edge.select, edge.hide)
+                   for edge in bm.edges)
+    layers = [(l.name, l.sculpt_uid, l.strength, l.visible, l.residual_stage_count)
+              for l in obj.modifiers[0].sculpt_layers]
+    return (verts, edges, faces, selection, layers, tuple(sorted(bpy.data.objects.keys())),
+            tuple(sorted(bpy.data.meshes.keys())), obj.mode)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--object", required=True)
+    parser.add_argument("--faces", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
+            and not args.output.exists(), "saved input and new receipt path required")
+    obj = bpy.data.objects[args.object]
+    require(obj.type == "MESH" and obj.mode == "OBJECT" and len(obj.modifiers) == 1
+            and obj.modifiers[0].type == "MULTIRES", "one Multires mesh required")
+    # Low count is visible through RNA; Axis-only fixtures may also be used
+    # because successful native probe receipt is required below.
+    require(len(obj.modifiers[0].sculpt_layers) > 0, "nonempty layers required")
+    selected = {int(i) for i in args.faces.split(",") if i}
+    require(selected and len(selected) < len(obj.data.polygons) and min(selected) >= 0
+            and max(selected) < len(obj.data.polygons), "proper face subset required")
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"}, "enter Edit")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    for i in selected:
+        bm.faces[i].select_set(True)
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(obj.data)
+    before = snapshot(obj)
+    expected = "Separate corrected partition validated; numeric rebase is not yet available"
+    try:
+        bpy.ops.mesh.separate(type="SELECTED")
+    except RuntimeError as error:
+        require(expected in str(error), f"native partition did not reach expected refusal: {error}")
+    else:
+        raise RuntimeError("expected specific native corrected partition refusal")
+    require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
+    args.output.write_text(json.dumps(dict(result="partition validated, publication refused",
+                                          object=obj.name, faces=sorted(selected),
+                                          visible_state_unchanged=True), indent=2), encoding="utf-8")
+    print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
+    # Do not flush Edit Mode, save, or reopen: those are separate gates.
+
+
+if __name__ == "__main__":
+    main()
