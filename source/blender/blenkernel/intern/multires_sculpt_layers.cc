@@ -4036,11 +4036,23 @@ try
   if (new_to_old.is_empty() || !separate_collect_modifier_ledger_graph(mmd, ledger, seen)) {
     return false;
   }
+  size_t fail_after = 0;
+  if (const char *fault = std::getenv("BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER")) {
+    char *end = nullptr;
+    const long count = std::strtol(fault, &end, 10);
+    if (end == fault || *end != '\0' || count < 1 || count > 1000000) return false;
+    fail_after = size_t(count);
+  }
+  size_t staged_count = 0;
   const auto stage = [&](const auto *old, const char *name) {
     using Grid = std::remove_cv_t<std::remove_pointer_t<decltype(old)>>;
     if (!old) return static_cast<Grid *>(nullptr);
     Grid *next = separate_track_new(MEM_new_array<Grid>(new_to_old.size(), name),
                                     ledger, protected_pages);
+    if (++staged_count == fail_after) {
+      std::fprintf(stderr, "[BSE_SEPARATE] remap_fault_after=%zu publish=0\n", staged_count);
+      throw std::bad_alloc();
+    }
     for (const int corner : new_to_old.index_range()) {
       next[corner] = old[new_to_old[corner]];
     }
@@ -4349,7 +4361,6 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                               multires_layer_residual::SeparateAllocationLedger *separate_ledger,
                               const multires_layer_residual::SeparateOwnedPages *protected_pages)
 {
-  if (correction_stage_present(mmd)) return false;
   if (bool(separate_ledger) != bool(protected_pages) || (separate_ledger && !exact_detached_subset)) {
     return false;
   }
@@ -4357,6 +4368,7 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
     multires_layer_residual::SeparateOwnedPages seen;
     if (!separate_collect_modifier_ledger_graph(mmd, *separate_ledger, seen)) return false;
   }
+  if (correction_stage_present(mmd)) return false;
   if (exact_detached_subset && (mmd.totlvl <= 0 || !mmd.sculpt_corner_ids ||
                                 !has_persistent_companions(mmd) || mesh.corners_num <= 0 ||
                                 mesh.corners_num >= mmd.sculpt_corner_ids_num)) {
