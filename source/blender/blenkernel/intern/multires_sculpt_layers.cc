@@ -2330,19 +2330,22 @@ int faceset_sample(const MultiresModifierData &mmd,
 {
   if (!mmd.sculpt_face_set_grids || corner < 0 || corner >= mmd.sculpt_face_set_grids_num ||
       mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13 ||
-      !std::isfinite(grid_u) || !std::isfinite(grid_v))
+      !std::isfinite(grid_u) || !std::isfinite(grid_v) ||
+      MEM_allocN_len(mmd.sculpt_face_set_grids) <
+          size_t(mmd.sculpt_face_set_grids_num) * sizeof(MultiresFaceSetGrid))
   {
     return fallback_id;
   }
   const MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
-  if (grid.storage_version != 0) {
+  if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level) {
     return fallback_id;
   }
   if (!grid.ids) {
-    return grid.uniform_id;
+    return grid.totid == 0 ? grid.uniform_id : fallback_id;
   }
   const int side = subdiv::grid_size_from_level(mmd.sculpt_face_set_level);
-  if (grid.totid != side * side || grid.level != mmd.sculpt_face_set_level) {
+  if (grid.totid != side * side ||
+      MEM_allocN_len(grid.ids) < size_t(side) * side * sizeof(int)) {
     return fallback_id;
   }
   const int x = int(std::round(std::clamp(grid_u,0.0f,1.0f)*float(side-1)));

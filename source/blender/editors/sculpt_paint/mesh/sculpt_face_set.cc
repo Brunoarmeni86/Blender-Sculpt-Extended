@@ -1391,13 +1391,16 @@ static int hr_id_at_sample(const Object &object, const CCGKey &key, const int gr
    * CCG. Direct integer projection avoids repeated UV conversions and
    * owner resolution. Non-nested/unsupported layouts retain the sampler. */
   if (mmd->sculpt_face_set_grids && grid<mmd->sculpt_face_set_grids_num &&
-      mmd->sculpt_face_set_level>=1 && mmd->sculpt_face_set_level<=13) {
+      mmd->sculpt_face_set_level>=1 && mmd->sculpt_face_set_level<=13 &&
+      MEM_allocN_len(mmd->sculpt_face_set_grids) >=
+          size_t(mmd->sculpt_face_set_grids_num) * sizeof(MultiresFaceSetGrid)) {
     const auto &stored=mmd->sculpt_face_set_grids[grid];
     const int side=(1<<(mmd->sculpt_face_set_level-1))+1;
     if (stored.storage_version==0 && stored.level==mmd->sculpt_face_set_level &&
         side>=key.grid_size && (side-1)%(key.grid_size-1)==0) {
       if (!stored.ids && stored.totid==0) return stored.uniform_id;
-      if (stored.ids && stored.totid==side*side) {
+      if (stored.ids && stored.totid==side*side &&
+          MEM_allocN_len(stored.ids) >= size_t(side) * side * sizeof(int)) {
         const int stride=(side-1)/(key.grid_size-1);
         return stored.ids[(i/key.grid_size)*stride*side+(i%key.grid_size)*stride];
       }
@@ -1439,14 +1442,20 @@ static bool hr_id_present(const Object &object, const int id)
   for (const int grid : IndexRange(ccg.grids_num)) {
     /* Uniform master grids need one categorical comparison, not a full scan.
      * Dense exact-level grids retain the original nearest-sample semantics. */
-    if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num) {
+    if (mmd && mmd->sculpt_face_set_grids && grid < mmd->sculpt_face_set_grids_num &&
+        mmd->sculpt_face_set_level >= 1 && mmd->sculpt_face_set_level <= 13 &&
+        MEM_allocN_len(mmd->sculpt_face_set_grids) >=
+            size_t(mmd->sculpt_face_set_grids_num) * sizeof(MultiresFaceSetGrid)) {
       const auto &stored = mmd->sculpt_face_set_grids[grid];
-      if (!stored.ids) {
+      if (stored.storage_version == 0 && stored.level == mmd->sculpt_face_set_level &&
+          !stored.ids && stored.totid == 0) {
         if (stored.uniform_id == id) { return true; }
         continue;
       }
-      if (stored.level == mmd->sculpt_face_set_level &&
-          mmd->sculpt_face_set_level == key.level && stored.totid == key.grid_area) {
+      if (stored.storage_version == 0 && stored.ids &&
+          stored.level == mmd->sculpt_face_set_level &&
+          mmd->sculpt_face_set_level == key.level && stored.totid == key.grid_area &&
+          MEM_allocN_len(stored.ids) >= size_t(key.grid_area) * sizeof(int)) {
         for (const int i : IndexRange(key.grid_area)) {
           if (stored.ids[i] == id) { return true; }
         }
