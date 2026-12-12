@@ -2904,14 +2904,10 @@ try
                              f3(nc->positions[int64_t(ng)*area+i]))) return false;
     return true;
   };
-  for (bool plain : {false, true}) {
-    if (!verify(-1, -1, 0, plain) || !verify(-1, count, 0, plain)) return false;
-    for (int k = 0; k < count; k++) {
-      if (!verify(-1, k, 0, plain) ||
-          !verify(k, -1, 1.0f, plain) ||
-          !verify(k, -1, -1.0f, plain))
-        return false;
-    }
+  std::vector<storage::SeparateCarryWitness> witnesses;
+  if (!storage::separate_carry_witnesses(count, witnesses)) return false;
+  for (const auto &w : witnesses) {
+    if (!verify(w.isolated, w.omitted, w.strength, w.plain)) return false;
   }
   return true;
 }
