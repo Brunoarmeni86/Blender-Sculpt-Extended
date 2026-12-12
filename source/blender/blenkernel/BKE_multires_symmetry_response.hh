@@ -113,6 +113,35 @@ inline bool native_marginal(const RawPoint &full,const RawPoint &muted,
   return true;
 }
 
+/* Propose absolute Low for one interior writer against a native High/Axis
+ * lane with the active Low removed. Other Low is still in the raw sum.
+ * The native binder must independently verify rounding and reachability. */
+inline bool propose_interior_low(const RawPoint &without_active_low,
+                                 const F3 &target,
+                                 const std::array<F3,3> &columns,
+                                 F3 &out)
+{
+  D3 baseline{};
+  if (!raw_sum(without_active_low,baseline) || !finite_vector(target)) return false;
+  std::vector<std::vector<double>> matrix(3,std::vector<double>(3));
+  std::vector<double> rhs(3);
+  for (int c=0;c<3;++c) {
+    if (!finite_vector(columns[c])) return false;
+    for (int a=0;a<3;++a) matrix[a][c]=columns[c][a];
+    rhs[c]=double(target[c])-baseline[c];
+  }
+  if (exact(without_active_low.final,target)) {
+    out={};
+    return true;
+  }
+  std::vector<float> solved;
+  if (!solve_tangent_low(matrix,rhs,solved) || solved.size()!=3) return false;
+  F3 candidate{solved[0],solved[1],solved[2]};
+  if (!finite_vector(candidate)) return false;
+  out=candidate;
+  return true;
+}
+
 struct Witness {
   /* All these samples are from an independently specified reader closure.
    * Positions for other-only reconstruction (active disabled) must remain

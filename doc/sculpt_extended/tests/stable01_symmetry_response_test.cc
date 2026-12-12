@@ -36,6 +36,17 @@ int main()
   assert(!native_marginal(full,wrong_limit,baseline,response));
   assert(response[0]==0x1p-25+0x1p-28);
 
+  const RawPoint no_active_low{{1,2,3},{0,0,0},{1,2,3},{0,0,0}};
+  const std::array<F3,3> columns{{{2,0,0},{0,-4,0},{0,0,1}}};
+  F3 low_candidate{};
+  assert(propose_interior_low(no_active_low,{1.5f,1,3.25f},columns,low_candidate));
+  assert((low_candidate==F3{.25f,.25f,.25f}));
+  const auto saved_low=low_candidate;
+  assert(!propose_interior_low(no_active_low,{2,2,3},{},low_candidate));
+  assert(low_candidate==saved_low);
+  assert(propose_interior_low(no_active_low,{1,2,3},columns,low_candidate));
+  assert((low_candidate==F3{}));
+
   // Three components of one writer, independently reconstruct full and
   // other-only samples. A second reader is protected and unaffected.
   const std::vector<std::vector<double>> matrix{{2,0,0},{0,-4,0},{0,0,1}};

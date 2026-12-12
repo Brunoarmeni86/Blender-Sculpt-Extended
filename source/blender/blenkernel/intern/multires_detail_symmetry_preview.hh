@@ -408,6 +408,8 @@ bool symmetry_correction_preflight(const Object &object,
         float u,v;
         float3 limit,high_axis,final;
         std::array<double,3> low;
+        std::array<std::array<float,3>,3> columns{};
+        bool single_writer=false;
       };
       std::vector<RawWitness> samples;
       samples.reserve(raw_keys.size());
@@ -461,6 +463,7 @@ bool symmetry_correction_preflight(const Object &object,
               count<0 || count>int(readers.size()))
             return fail("Correction symmetry response: raw reader census failed");
           reader_visits+=size_t(count);
+          sample.single_writer=count==1 && readers[0]==uint64_t(g)*area+key.second;
           for (int j=0;j<count;++j) {
             if (readers[j]>=uint64_t(mesh.corners_num)*area ||
                 std::find(readers.begin(),readers.begin()+j,readers[j])!=readers.begin()+j)
@@ -471,6 +474,7 @@ bool symmetry_correction_preflight(const Object &object,
                       *evaluator,selected->disps,sample.ptex,sample.u,sample.v,
                       int(readers[j]/area),int(readers[j]%area),a,response) || !finite(response))
                 return fail("Correction symmetry response: native response unavailable");
+              if (sample.single_writer) sample.columns[a]={response.x,response.y,response.z};
               ++response_columns;
             }
           }
@@ -490,7 +494,9 @@ bool symmetry_correction_preflight(const Object &object,
           std::array<double,3> low;
         };
         const auto capture = [&](bool mute, bool clear_axis, bool clear_low,
-                                 std::vector<LaneSample> &out) {
+                                 std::vector<LaneSample> &out,
+                                 MultiresLayerResidualStage *replacement=nullptr,
+                                 int replacement_count=-1) {
           MultiresModifierData shadow=dna::shallow_copy(mmd);
           Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
           int index=0, matched=0;
@@ -507,6 +513,10 @@ bool symmetry_correction_preflight(const Object &object,
             if (mute || clear_low) {
               dst.residual_stage=nullptr;
               dst.residual_stage_num=0;
+            }
+            else if (replacement_count>=0) {
+              dst.residual_stage=replacement;
+              dst.residual_stage_num=replacement_count;
             }
           }
           if (matched!=1 || index!=stack.size()) return false;
@@ -671,6 +681,98 @@ bool symmetry_correction_preflight(const Object &object,
           }
           if (targets.size()!=samples.size())
             return fail("Correction symmetry target: incomplete candidate");
+          const char *solve_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SOLVE_LOW");
+          if (solve_probe && std::strcmp(solve_probe,"1")==0) {
+            /* Bounded Low-only reachability trial. High and Axis remain
+             * unchanged; a large solution is not a production residual. */
+            if (!changed || changed>128 || !selected->disps ||
+                !residual_stage_valid(*selected))
+              return fail("Correction symmetry Low trial: no nonvacuous bounded target");
+            std::vector<storage::Record> prior,candidate;
+            for (int j=0;j<selected->residual_stage_num;++j) {
+              const auto &r=selected->residual_stage[j];
+              prior.push_back({selected->sculpt_uid,r.corner_id,selected->level,
+                               uint32_t(r.sample),bits(r.high),bits(r.low)});
+            }
+            const auto resolve_high=[&](const storage::Record &row) {
+              const auto it=resolved.find(row.corner_id);
+              if (it==resolved.end() || row.sample>=uint32_t(area)) return false;
+              const auto &grid=selected->disps[it->second];
+              return grid.disps && grid.level==selected->level && grid.totdisp==area &&
+                     MEM_allocN_len(grid.disps)>=size_t(area)*sizeof(float[3]) &&
+                     bits(grid.disps[row.sample])==row.expected_high;
+            };
+            std::vector<storage::ResidualKey> edited;
+            std::vector<storage::ResidualEdit> edits;
+            for (size_t j=0;j<samples.size();++j) {
+              const auto &p=samples[j];
+              if (response::exact(targets[j].target,f3(p.final))) continue;
+              if (targets[j].protected_sample || !p.single_writer)
+                return fail("Correction symmetry Low trial: shared or protected writer");
+              const int g=resolved.at(p.key.first);
+              const auto &grid=selected->disps[g];
+              if (!grid.disps || grid.level!=selected->level || grid.totdisp!=area ||
+                  MEM_allocN_len(grid.disps)<size_t(area)*sizeof(float[3]))
+                return fail("Correction symmetry Low trial: missing High page");
+              const auto &plain=no_low[j];
+              response::F3 low{};
+              if (!response::propose_interior_low(
+                      {f3(plain.limit),f3(plain.displacement),f3(plain.final),plain.low},
+                      targets[j].target,p.columns,low))
+                return fail("Correction symmetry Low trial: solver refused");
+              storage::ResidualEdit edit;
+              const auto previous=std::lower_bound(prior.begin(),prior.end(),p.key,
+                  [](const auto &row,const auto &key){return storage::record_key(row)<key;});
+              if (previous!=prior.end() && storage::record_key(*previous)==p.key)
+                edit.expected=*previous;
+              if (low[0]!=0.0f || low[1]!=0.0f || low[2]!=0.0f) {
+                edit.proposed=storage::Record{selected->sculpt_uid,p.key.first,selected->level,
+                    p.key.second,bits(grid.disps[p.key.second]),bits(low.data())};
+              }
+              if (!edit.expected && !edit.proposed)
+                return fail("Correction symmetry Low trial: no correction proposal");
+              edited.push_back(p.key);
+              edits.push_back(edit);
+            }
+            if (!storage::reconcile_records(prior,edited,edits,selected->sculpt_uid,
+                    selected->level,uint32_t(area),resolve_high,resolve_high,candidate))
+              return fail("Correction symmetry Low trial: stale High or record budget");
+            struct TermOwner {
+              MultiresLayerResidualStage *data=nullptr;
+              ~TermOwner(){MEM_SAFE_DELETE(data);}
+            } terms;
+            if (!candidate.empty()) {
+              terms.data=MEM_new_array<MultiresLayerResidualStage>(candidate.size(),
+                                                                 "symmetry Low trial");
+              if (!terms.data) return fail("Correction symmetry Low trial: allocation failed");
+              for (size_t j=0;j<candidate.size();++j) {
+                const auto &r=candidate[j];
+                auto &dst=terms.data[j];
+                dst.corner_id=r.corner_id;
+                dst.sample=int(r.sample);
+                std::memcpy(dst.high,r.expected_high.data(),sizeof(dst.high));
+                std::memcpy(dst.low,r.low.data(),sizeof(dst.low));
+              }
+            }
+            std::vector<LaneSample> verified,verified_others;
+            if (!capture(false,false,false,verified,terms.data,int(candidate.size())) ||
+                !capture(true,true,true,verified_others,terms.data,int(candidate.size())) ||
+                verified.size()!=targets.size() || verified_others.size()!=targets.size())
+              return fail("Correction symmetry Low trial: independent reconstruction refused");
+            for (size_t j=0;j<targets.size();++j) {
+              if (!response::exact(f3(verified[j].final),targets[j].target) ||
+                  !response::exact(f3(verified_others[j].final),targets[j].other_only))
+                return fail("Correction symmetry Low trial: target or other-only mismatch");
+            }
+            std::printf("[BSE_SYMMETRY_CORRECTION_LOW_TRIAL] result=SPARSE_EXACT "
+                        "samples=%llu edits=%llu prior=%llu candidate=%llu "
+                        "master_stores=0 authority=0\n",
+                        static_cast<unsigned long long>(targets.size()),
+                        static_cast<unsigned long long>(edits.size()),
+                        static_cast<unsigned long long>(prior.size()),
+                        static_cast<unsigned long long>(candidate.size()));
+            std::fflush(stdout);
+          }
           std::printf("[BSE_SYMMETRY_CORRECTION_TARGET] result=PLANNED samples=%llu "
                       "changed=%llu protected=%llu source=%llu master_stores=0 authority=0\n",
                       static_cast<unsigned long long>(targets.size()),
