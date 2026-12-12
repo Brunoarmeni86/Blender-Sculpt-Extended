@@ -115,12 +115,18 @@ def main():
     ids = sorted(row.value for row in attr.data)
     require(len(ids) == len(obj.data.loops) and ids and ids[0] > 0 and
             len(set(ids)) == len(ids), "invalid seed corner IDs")
+    cycles = []
+    for poly in obj.data.polygons:
+        cycle = tuple(attr.data[i].value for i in poly.loop_indices)
+        start = cycle.index(min(cycle))
+        cycles.append(cycle[start:] + cycle[:start])
+    require(len(set(cycles)) == len(obj.data.polygons), "duplicate seed face cycle")
     done(bpy.ops.wm.save_as_mainfile(filepath=str(out)), "save fixture")
     require(out.is_file(), "fixture missing")
     receipt.write_text(json.dumps({
         "result": "PASS", "object": obj.name, "faces": [0,1,2,3],
         "base_faces": len(obj.data.polygons), "level": mod.total_levels,
-        "max_effect_per_island": effect, "corner_ids": ids,
+        "max_effect_per_island": effect, "corner_ids": ids, "face_cycles": sorted(cycles),
         "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
     }, indent=2), encoding="utf-8")
     print("BSE_SEPARATE_SEED PASS")
