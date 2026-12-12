@@ -4965,6 +4965,7 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
  * authoritative geometry, selection or layer payload is changed here.
  * Candidates are discarded even on success: this is not publication. */
 static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm)
+try
 {
   using namespace bke::multires_layers;
   const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
@@ -5299,16 +5300,19 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     return actual == planned;
   };
 
-  /* SEP09C: retain both private companion owners until the complete pair
-   * finishes validation. Shallow descriptors initially borrow source pages;
-   * disarm BOTH before constructing the cleanup guards. copy() then creates
-   * independent pages and remap transfers only those private allocations.
-   * Neither the source owner nor the modifier stack is exchanged here. */
+  /* SEP09G6: one provenance journal owns BOTH private companion graphs,
+   * from first allocation through remap and the final native witnesses.
+   * Destroy descriptors before the journal. Never recursively clear a
+   * candidate graph, even if a failed witness detects a sibling alias. */
   MultiresModifierData first_candidate = dna::shallow_copy(*mmd);
   MultiresModifierData second_candidate = dna::shallow_copy(*mmd);
   bke::multires_layer_residual::forget_borrowed_separate_companions(first_candidate);
   bke::multires_layer_residual::forget_borrowed_separate_companions(second_candidate);
-  const auto clear_candidate = [](MultiresModifierData *value) { clear(*value); };
+  bke::multires_layer_residual::SeparateAllocationLedger candidate_ledger;
+  const auto clear_candidate = [](MultiresModifierData *value) {
+    weight_hot_delta_cache_invalidate();
+    bke::multires_layer_residual::forget_borrowed_separate_companions(*value);
+  };
   std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> first_owner(
       &first_candidate, clear_candidate);
   std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> second_owner(
@@ -5358,11 +5362,11 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       /* The validated original record partition remains in plans; avoid
        * allocating two full copies of Axis/Low just to discard them. */
       if (!copy_separate_private_subset(candidate, *mmd,
-                                        child_index == 0 ? first_ids : second_ids, true, live_pages)) {
+                                        child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)) {
         return "Separate corrected subset copy refused";
       }
       candidate.sculpt_layer_recording = 0;
-      if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true) || !compatible(candidate, *part) ||
+      if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages) || !compatible(candidate, *part) ||
           !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
         return "Separate Low solve probe failed private High remap or identity witness";
       }
@@ -5375,14 +5379,14 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       }
       if (carry) {
         if (!separate_corrected_carry_probe(
-                *source_mesh, *mmd, *part, candidate, plans, child_index == 0))
+                *source_mesh, *mmd, *part, candidate, plans, child_index == 0, candidate_ledger))
         {
           return "Separate carry probe refused exact High or multilayer native response";
         }
       }
       else {
         const auto &prior = child_index == 0 ? plans[0].split.first : plans[0].split.second;
-        if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior)) {
+        if (!separate_corrected_low_probe(*source_mesh, *mmd, *part, candidate, prior, candidate_ledger)) {
           return "Separate Low solve probe refused native reconstruction";
         }
       }
@@ -5394,6 +5398,10 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
                    "[BSE_SEPARATE] %s_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
                    carry ? "carry" : "low_solve", child_index);
     }
+    if (!separate_modifier_pair_provenance_valid(first_candidate, second_candidate, candidate_ledger)) {
+      return "Separate corrected pair companion provenance mismatch";
+    }
+    std::fprintf(stderr, "[BSE_SEPARATE] companion_pair_provenance=1 publish=0\n");
     if (sync_remaining) {
       if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate, live_pages)) {
         return "Separate detached remaining Edit Mesh synchronization failed";
@@ -5412,11 +5420,11 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     Mesh *part = child_index == 0 ? first.get() : second.get();
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
     if (!copy_separate_private_subset(candidate, *mmd,
-                                      child_index == 0 ? first_ids : second_ids, false, live_pages)) {
+                                      child_index == 0 ? first_ids : second_ids, false, live_pages, candidate_ledger)) {
       return "Separate ordinary subset copy refused";
     }
     candidate.sculpt_layer_recording = 0;
-    if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true) || !compatible(candidate, *part) ||
+    if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages) || !compatible(candidate, *part) ||
         !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
       return "Separate private companion remap or identity witness failed";
     }
@@ -5438,6 +5446,10 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return "Separate private HR channel ownership or payload mismatch";
     }
   }
+  if (!separate_modifier_pair_provenance_valid(first_candidate, second_candidate, candidate_ledger)) {
+    return "Separate ordinary pair companion provenance mismatch";
+  }
+  std::fprintf(stderr, "[BSE_SEPARATE] companion_pair_provenance=1 publish=0\n");
   if (sync_remaining) {
     if (!mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate, live_pages)) {
       return "Separate detached remaining Edit Mesh synchronization failed";
@@ -5446,11 +5458,14 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
   /* This is still a diagnostic: the candidate pair is destroyed here.
-   * The cross-owner census is intentionally not called until alias-safe
-   * disposal is implemented, since ordinary clear assumes unique ownership. */
+   * Companion ownership is now journaled. The complete Mesh/BMesh census
+   * remains disabled until native CustomData allocation lifetimes are tracked. */
   std::fprintf(stderr,
                "[BSE_SEPARATE] partition=1 corrected=0 native_rebase=1 channels_exact=1 publish=0\n");
   return nullptr;
+}
+catch (...) {
+  return "Separate detached preparation refused after recoverable failure";
 }
 
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
