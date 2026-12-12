@@ -1267,6 +1267,30 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
         compile(kit.read_text(),str(kit),"exec")
 
+    def test_separate_axis_multilayer_carry_native_witnesses(self):
+        src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
+        probe=src.split("bool bke::multires_layers::separate_corrected_carry_probe(",1)[1].split("bool bke::multires_layers::separate_corrected_low_probe(",1)[0]
+        for marker in ("storage::same_axis_record(expected", "storage::same_record(expected",
+                       "std::memcmp(b.disps[sample], high", "used_plans != plans.size()",
+                       "next.axis_stage = MEM_new_array", "next.residual_stage = MEM_new_array",
+                       "displacement_bind_staged_corrections(*eval, mesh, mmd)",
+                       "std::vector<MultiresSculptLayer> ol(count), nl(count)",
+                       "exact_low(al, bl)", "BKE_subdiv_to_ccg(",
+                       "verify(-1, count, 0, plain)", "verify(-1, k, 0, plain)",
+                       "verify(k, -1, 1.0f, plain)", "verify(k, -1, -1.0f, plain)",
+                       "for (bool plain : {false, true})"):
+            self.assertIn(marker,probe)
+        self.assertLess(probe.index("next.axis_stage = MEM_new_array"),probe.index("auto before = evaluator("))
+        self.assertLess(probe.index("next.residual_stage = MEM_new_array"),probe.index("auto before = evaluator("))
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
+        self.assertIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
+        self.assertIn("separate_corrected_carry_probe(",corrected)
+        self.assertIn('return "Separate carry probe validated both children; publication is not yet available";',corrected)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
+        self.assertIn('mode.add_argument("--carry"',kit.read_text())
+        compile(kit.read_text(),str(kit),"exec")
+
     def test_separate_hr_channels_and_independent_pages(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         verify=src.split("bool separate_channel_subset_matches(",1)[1].split("bool separate_correction_storage_plan(",1)[0]
