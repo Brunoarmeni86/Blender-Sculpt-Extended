@@ -1246,6 +1246,26 @@ class Contract(unittest.TestCase):
         self.assertNotIn("free_layer(",bridge)
         self.assertNotIn("remap_after_topology_edit(",bridge)
 
+    def test_full_bse_frozen_native_campaign_contract(self):
+        root=Path("doc/sculpt_extended/tests")
+        campaign=root/"full_bse_native_sep_campaign.py"
+        seed=root/"full_bse_separate_seed_native.py"
+        for script in (campaign,seed):
+            compile(script.read_text(),str(script),"exec")
+        text=campaign.read_text()
+        self.assertIn('FROZEN_SOURCE = "f2d9c5d69034a80b0d0ae7994f21ebf1c260dbcf"',text)
+        self.assertIn("get_rna_type().identifier",text)
+        self.assertIn("args.source.lower().startswith(actual)",text)
+        self.assertIn("out.mkdir(parents=True, exist_ok=False)",text)
+        self.assertIn('key.startswith("BLENDER_MULTIRES_SEPARATE_")',text)
+        self.assertIn('sha256(source) == seeded["sha256"]',text)
+        for marker in ("Q2SEP_selected", "Q2SEP_material", "Q2SEP_loose",
+                       "partition=1 corrected=0 native_rebase=1 channels_exact=1 publish=0",
+                       "PASS_Q0_ONLY", "PASS_BOUNDED_Q0_Q2SEP"):
+            self.assertIn(marker,text)
+        self.assertIn("min(effect) > 1e-4",seed.read_text())
+        self.assertIn("bpy.ops.sculpt.multires_shrinkwrap_bake",seed.read_text())
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
