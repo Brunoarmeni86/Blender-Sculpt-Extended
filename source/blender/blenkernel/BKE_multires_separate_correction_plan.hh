@@ -100,4 +100,26 @@ bool plan_separate_corrections(const CorrectionState &prior,
   }
 }
 
+struct SeparateLayerPlan {
+  int uid = 0;
+  SeparateCorrectionPlan split;
+};
+
 }  // namespace blender::bke::multires_layer_residual
+
+namespace blender {
+struct Mesh;
+struct MultiresModifierData;
+namespace bke::multires_layers {
+/* Read native source records and verify actual High bits. Every retained
+ * correction is conservatively marked for numeric response validation.
+ * No modifier, Mesh or evaluator publication on success or refusal. */
+bool separate_correction_storage_plan(
+    const MultiresModifierData &source,
+    const Mesh &mesh,
+    const std::vector<int> &first,
+    const std::vector<int> &second,
+    std::vector<multires_layer_residual::SeparateLayerPlan> &out);
+}
+}
+
