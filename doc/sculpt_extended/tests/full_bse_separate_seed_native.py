@@ -104,12 +104,23 @@ def main():
     layer.visible = True
     require(positions(obj) == full, "seed visibility restore mismatch")
     bpy.data.objects.remove(target, do_unlink=True)
+    # Enter Edit once so the native identity initialization path executes.
+    # Require the flush to preserve the seeded geometry, not just exit cleanly.
+    done(bpy.ops.object.mode_set(mode="EDIT"), "seed stable identities")
+    done(bpy.ops.object.mode_set(mode="OBJECT"), "flush stable identities")
+    require(positions(obj) == full, "identity initialization changed seed geometry")
+    attr = obj.data.attributes.get(".sculpt_layer_corner_id_v2")
+    require(attr is not None and attr.domain == "CORNER" and attr.data_type == "INT",
+            "seed stable corner IDs missing")
+    ids = sorted(row.value for row in attr.data)
+    require(len(ids) == len(obj.data.loops) and ids and ids[0] > 0 and
+            len(set(ids)) == len(ids), "invalid seed corner IDs")
     done(bpy.ops.wm.save_as_mainfile(filepath=str(out)), "save fixture")
     require(out.is_file(), "fixture missing")
     receipt.write_text(json.dumps({
         "result": "PASS", "object": obj.name, "faces": [0,1,2,3],
         "base_faces": len(obj.data.polygons), "level": mod.total_levels,
-        "max_effect_per_island": effect,
+        "max_effect_per_island": effect, "corner_ids": ids,
         "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
     }, indent=2), encoding="utf-8")
     print("BSE_SEPARATE_SEED PASS")
