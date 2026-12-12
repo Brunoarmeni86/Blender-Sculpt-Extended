@@ -35,6 +35,11 @@ struct Subdiv;
 struct ToMeshSettings;
 }
 
+namespace bke::multires_layer_residual {
+class SeparateOwnedPages;
+class SeparateAllocationLedger;
+}
+
 namespace bke::multires_layers {
 
 /** Diagnostic only: read persistent descriptors, not evaluated CCG buffers.
@@ -162,7 +167,9 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                                Mesh &mesh,
                                BitVector<> *r_reset_corners = nullptr,
                                Span<int> old_corner_ids = {},
-                               bool exact_detached_subset = false);
+                               bool exact_detached_subset = false,
+                               multires_layer_residual::SeparateAllocationLedger *separate_ledger = nullptr,
+                               const multires_layer_residual::SeparateOwnedPages *protected_pages = nullptr);
 /** Recording requires a visible layer with finite non-zero strength at a valid sculpt level, including L0. */
 bool can_record(const MultiresModifierData &mmd, const Mesh &mesh);
 /** Bake contributions into the native CD_MDISPS base. Reject hidden variants,
