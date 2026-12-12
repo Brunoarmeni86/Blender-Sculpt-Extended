@@ -9192,12 +9192,13 @@ static wmOperatorStatus sculpt_brush_stroke_exec(bContext *C, wmOperator *op)
 
 static void sculpt_brush_stroke_cancel(bContext *C, wmOperator *op)
 {
-  const Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
-  Object &ob = *CTX_data_active_object(C);
-  Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
-  const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
-
   SculptPaintStroke *stroke = static_cast<SculptPaintStroke *>(op->customdata);
+  /* Restore the open stroke's owner, not a potentially changed active object.
+   * PaintStroke::done already uses these captured session references. */
+  const Depsgraph &depsgraph = *stroke->depsgraph;
+  Object &ob = *stroke->object;
+  Sculpt &sd = *stroke->sculpt_;
+  const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
 
   BLI_assert(!dyntopo::stroke_is_dyntopo(ob, brush));
   UNUSED_VARS_NDEBUG(brush);
@@ -9218,6 +9219,15 @@ static wmOperatorStatus brush_stroke_modal(bContext *C, wmOperator *op, const wm
   if (stroke->draw_transport) {
     draw_transport_v01::State &transport = *stroke->draw_transport;
     if (transport.placing) {
+      /* Check the same binding on confirmation and adjustment events as on
+       * motion. Never finish a preview against a changed PBVH partition. */
+      if (!draw_transport_v01::binding_valid(transport, CTX_data_active_object(C))) {
+        BKE_report(op->reports, RPT_ERROR, "Draw Transport surface changed; cancelling placement");
+        sculpt_brush_stroke_cancel(C, op);
+        MEM_delete(stroke);
+        op->customdata = nullptr;
+        return OPERATOR_CANCELLED;
+      }
       if ((ELEM(event->type, EVT_ESCKEY, RIGHTMOUSE) && event->val == KM_PRESS) ||
           (event->type == EVT_MODAL_MAP && event->val == 1)) {
         sculpt_brush_stroke_cancel(C, op);

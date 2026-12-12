@@ -875,7 +875,8 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
   const bool original_pose = state.footprint_scale==1.0f && state.angle==0.0f &&
       math::distance_squared(location,state.center)<=pose_epsilon*pose_epsilon &&
       math::dot(normal,state.normal)>.999999f;
-  const bool reused_region=state.region_cached && same_target && support<=state.region_support;
+  const bool reused_region=state.region_reuse && state.region_cached && same_target &&
+                           support<=state.region_support;
   const int area=state.ccg->grid_area;
   state.retained_seeds=0;state.query_stats={};
   if (!reused_region) {
@@ -1075,10 +1076,10 @@ inline bool move_optimized(State &state,bContext *C,ViewContext &vc,const wmEven
   profile_frame(state,times,restored,reused_region,reused_mapping);
   return true;
 }
-inline bool move(State &state,bContext *C,ViewContext &vc,const wmEvent &event)
+inline bool binding_valid(State &state, const Object *ob)
 {
-  Object *ob = CTX_data_active_object(C);
   if (!ob || ob != state.source_object || !ob->runtime->sculpt_session ||
+      !ob->runtime->sculpt_session->cache ||
       bke::object::pbvh_get(*ob) != state.source_pbvh ||
       !state.source_pbvh ||
       state.source_pbvh->partition_generation() != state.source_partition_generation) {
@@ -1090,6 +1091,19 @@ inline bool move(State &state,bContext *C,ViewContext &vc,const wmEvent &event)
         ccg->positions.size() != state.positions_num || !grid_binding_valid(*ccg)) {
       return fail(state,"Grid layout changed during transport");
     }
+  }
+  else if (ob->data != state.mesh_data ||
+           state.mesh_data->verts_num != state.positions_num ||
+           state.source_pbvh->type() != bke::pbvh::Type::Mesh ||
+           ob->runtime->sculpt_session->subdiv_ccg) {
+    return fail(state,"Mesh layout changed during transport");
+  }
+  return true;
+}
+inline bool move(State &state,bContext *C,ViewContext &vc,const wmEvent &event)
+{
+  if (!binding_valid(state, CTX_data_active_object(C))) {
+    return false;
   }
   if (state.mesh_backend) { return move_mesh(state,C,vc,event); }
   if (state.reference_path) {

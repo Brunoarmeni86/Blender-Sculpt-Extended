@@ -488,6 +488,18 @@ class Contract(unittest.TestCase):
         definition=definition.split('RNA_def_property(srna, "group_id"',1)[0]
         self.assertIn("PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE",definition)
 
+    def test_draw_transport_modal_owner_and_ablation(self):
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        dt=(root/"sculpt_draw_transport_v01.hh").read_text()
+        src=(root/"sculpt.cc").read_text()
+        self.assertIn("const bool reused_region=state.region_reuse &&",dt)
+        self.assertIn("inline bool binding_valid(State &state",dt)
+        cancel=src.split("static void sculpt_brush_stroke_cancel(bContext *C, wmOperator *op)\n{",1)[1].split("static wmOperatorStatus brush_stroke_modal",1)[0]
+        self.assertIn("Object &ob = *stroke->object",cancel)
+        self.assertNotIn("CTX_data_active_object",cancel)
+        modal=src.split("static wmOperatorStatus brush_stroke_modal(bContext *C, wmOperator *op, const wmEvent *event)\n{",1)[1]
+        self.assertLess(modal.index("draw_transport_v01::binding_valid"),modal.index("stroke->finish(C)"))
+
     def test_draw_transport_source_admission(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
