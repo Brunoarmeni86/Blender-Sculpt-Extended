@@ -281,15 +281,26 @@ bool symmetrize_active_detail(Object &object,
   {
     return fail("Select a visible, non-zero-strength Multires detail layer; no shared mesh or shape keys");
   }
+  /* The legacy tangent transfer cannot rebind the Axis/Low corrections.
+   * Refuse the entire stack, including malformed nonempty descriptors, before
+   * reading payloads or constructing evaluators. Never silently drop Low. */
+  if (correction_stage_present(*mmd)) {
+    return fail("Multires symmetry requires an Axis/Low-aware transfer; corrected layers unchanged");
+  }
   if (!std::isfinite(tolerance) || tolerance <= 0 ||
+      (source_sign != 1.0f && source_sign != -1.0f) ||
       !finite(origin) || !finite(normal) ||
       std::abs(math::length(normal) - 1.0f) > 1e-4f)
   {
     return fail("Invalid symmetry plane or correspondence distance");
   }
   const int side = subdiv::grid_size_from_level(layer->level), area = side * side;
+  if (MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps)) {
+    return fail("Truncated active layer directory");
+  }
   for (const MDisps &grid : Span(layer->disps, layer->grids_num)) {
-    if (grid.disps && (grid.level != layer->level || grid.totdisp != area)) {
+    if (grid.disps && (grid.level != layer->level || grid.totdisp != area ||
+                       MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3]))) {
       return fail("Incompatible layer grid metadata");
     }
   }
@@ -348,7 +359,8 @@ bool symmetrize_active_detail(Object &object,
     const VArray<float> point_masks = mesh->attributes().lookup_or_default<float>(
         ".sculpt_mask", AttrDomain::Point, 0.0f).varray;
     for (const int i : positions.index_range()) {
-      if (point_masks[i] > 0) return fail("Commit the current point mask before detail transfer");
+      if (!std::isfinite(point_masks[i]) || point_masks[i] > 0)
+        return fail("Commit a valid current point mask before detail transfer");
     }
   }
   auto mask_at = [&](int grid, float u, float v) {
@@ -629,7 +641,11 @@ bool symmetrize_multires_base(Object &object,
       mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled) {
     return fail("Base preview requires subdivided Multires without shared data, shape keys or live displacement/shrinkwrap");
   }
+  if (correction_stage_present(*mmd)) {
+    return fail("Multires base symmetry requires an Axis/Low-aware rebase; corrected layers unchanged");
+  }
   if (!finite(origin) || !finite(normal) || std::abs(math::length(normal)-1.0f)>1e-4f ||
+      (source_sign != 1.0f && source_sign != -1.0f) ||
       !std::isfinite(tolerance) || tolerance <= 0) return fail("Invalid symmetry plane");
   const int level=mmd->totlvl, side=subdiv::grid_size_from_level(level), area=side*side;
   const MDisps *native=static_cast<const MDisps *>(CustomData_get_layer(&mesh->corner_data,CD_MDISPS));
@@ -639,7 +655,9 @@ bool symmetrize_multires_base(Object &object,
   std::vector<MultiresSculptLayer *> layers;
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
     if (layer.base_deltas) {
-      if (layer.base_verts_num != mesh->verts_num) return fail("Incompatible L0 layer vertex count");
+      if (layer.base_verts_num != mesh->verts_num ||
+          MEM_allocN_len(layer.base_deltas)<size_t(mesh->verts_num)*sizeof(float[3]))
+        return fail("Incompatible L0 layer vertex count");
       for (int i=0;i<layer.base_verts_num;i++) {
         if (float3(layer.base_deltas[i]) != float3(0.0f)) {
           return fail("Base preview: non-zero L0 layer offsets require a separate rebase; no changes applied");
@@ -651,8 +669,11 @@ bool symmetrize_multires_base(Object &object,
     payloads.push_back(layer.disps); layers.push_back(&layer);
   }
   for (const MDisps *payload : payloads) {
+    if (MEM_allocN_len(payload)<size_t(mesh->corners_num)*sizeof(MDisps))
+      return fail("Truncated base/layer directory");
     for (int g=0;g<mesh->corners_num;g++) {
-      if (payload[g].disps && (payload[g].level!=level || payload[g].totdisp!=area)) return fail("Incompatible base/layer grid metadata");
+      if (payload[g].disps && (payload[g].level!=level || payload[g].totdisp!=area ||
+          MEM_allocN_len(payload[g].disps)<size_t(area)*sizeof(float[3]))) return fail("Incompatible base/layer grid metadata");
     }
   }
   const auto reflect = [&](const float3 &p) { return p-2.0f*normal*math::dot(p-origin,normal); };
@@ -677,7 +698,10 @@ bool symmetrize_multires_base(Object &object,
   };
   Array<float> vertex_mask(mesh->verts_num,0.0f);
   if (respect_mask) {
-    for (const int i:positions.index_range()) vertex_mask[i]=std::clamp(point_masks[i],0.0f,1.0f);
+    for (const int i:positions.index_range()) {
+      if (!std::isfinite(point_masks[i])) return fail("Non-finite point mask");
+      vertex_mask[i]=std::clamp(point_masks[i],0.0f,1.0f);
+    }
     for (const int c:verts.index_range()) vertex_mask[verts[c]]=std::max(vertex_mask[verts[c]],mask_at(c,1,1));
   }
   if (respect_mask && !masks) {

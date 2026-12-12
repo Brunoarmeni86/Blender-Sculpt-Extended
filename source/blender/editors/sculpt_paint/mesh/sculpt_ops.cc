@@ -3299,6 +3299,11 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     BKE_report(op->reports, RPT_ERROR, "Preview: use the highest Sculpt level and disable Sculpt Base Mesh");
     return OPERATOR_CANCELLED;
   }
+  if (bke::multires_layers::correction_stage_present(*mmd)) {
+    BKE_report(op->reports, RPT_ERROR,
+               "Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied");
+    return OPERATOR_CANCELLED;
+  }
   /* Reject invalid operator inputs before preparing Undo or publishing a
    * pending layer stroke. The BKE transfer remains the final authority. */
   float3 origin, normal;
@@ -3312,7 +3317,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     }
   }
   const float normal_length = math::length(normal);
-  if (!std::isfinite(normal_length) || normal_length < 1e-8f ||
+  if (!std::isfinite(normal_length) || std::abs(normal_length - 1.0f) > 1e-4f ||
       !std::isfinite(distance) || distance <= 0.0f)
   {
     BKE_report(op->reports, RPT_ERROR, "Invalid Multires symmetry normal or distance");
