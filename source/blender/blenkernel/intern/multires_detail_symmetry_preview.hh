@@ -336,6 +336,7 @@ bool symmetry_correction_preflight(const Object &object,
       return result;
     };
     size_t affected=0, retained=0, owners=0;
+    std::vector<storage::ResidualKey> raw_keys;
     const int side=subdiv::grid_size_from_level(mmd.totlvl), area=side*side;
     for (const auto &layer : mmd.sculpt_layers) {
       if (!correction_stage_present(layer)) continue;
@@ -362,8 +363,125 @@ bool symmetry_correction_preflight(const Object &object,
       if (!storage::plan_symmetry_corrections(prior,layer.sculpt_uid,layer.level,mirror,resolve,plan))
         return fail("Correction symmetry preflight: stale High or mirror binding");
       ++owners;
+      raw_keys.insert(raw_keys.end(),plan.keys.begin(),plan.keys.end());
       if (base_surface || &layer==selected) affected+=plan.keys.size();
       else retained+=prior.axis.size()+prior.low.size();
+    }
+    /* A second opt-in enables the bounded native numeric witness. No CCG
+     * is created, no descriptors are exchanged, and the fresh evaluator
+     * borrows immutable master data only within this synchronous call. */
+    const char *response_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_RESPONSE");
+    if (response_probe && std::strcmp(response_probe,"1")==0) {
+      if (mmd.totlvl<2 || mmd.totlvl>9 ||
+          int64_t(mesh.corners_num)*area>1048576 ||
+          mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
+          CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data),CD_MDISPS))
+        return fail("Correction symmetry response: unsupported native evaluator scope");
+      for (const auto &entry : mmd.sculpt_layers) {
+        if (entry.base_deltas || entry.base_verts_num)
+          return fail("Correction symmetry response: L0 offsets unsupported");
+      }
+      std::sort(raw_keys.begin(),raw_keys.end());
+      raw_keys.erase(std::unique(raw_keys.begin(),raw_keys.end()),raw_keys.end());
+      if (raw_keys.empty() || raw_keys.size()>512)
+        return fail("Correction symmetry response: sample budget exceeded");
+      subdiv::Settings settings;
+      BKE_multires_subdiv_settings_init(&settings,&mmd);
+      std::unique_ptr<subdiv::Subdiv,decltype(&subdiv::free)> evaluator(
+          subdiv::new_from_mesh(&settings,&mesh),subdiv::free);
+      if (!evaluator) return fail("Correction symmetry response: evaluator creation failed");
+      subdiv::displacement_attach_from_multires(evaluator.get(),&mesh,&mmd,float4x4::identity());
+      if (!subdiv::displacement_bind_staged_corrections(*evaluator,mesh,mmd) ||
+          !subdiv::eval_begin_from_mesh(evaluator.get(),&mesh,subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+        return fail("Correction symmetry response: native correction binding failed");
+      const auto faces=mesh.faces();
+      const auto grid_faces=mesh.corner_to_face_map();
+      const auto offsets=subdiv::face_ptex_offset_get(evaluator.get());
+      if (grid_faces.size()!=mesh.corners_num || offsets.size()!=faces.size()+1)
+        return fail("Correction symmetry response: invalid PTEX layout");
+      struct RawWitness {
+        storage::ResidualKey key;
+        int ptex;
+        float u,v;
+        float3 limit,high_axis,final;
+        std::array<double,3> low;
+      };
+      std::vector<RawWitness> samples;
+      samples.reserve(raw_keys.size());
+      size_t low_active=0, reader_visits=0, response_columns=0;
+      const bool read_active=!base_surface && selected && selected->disps && is_effective(*selected);
+      for (const auto &key : raw_keys) {
+        const auto found=resolved.find(key.first);
+        if (found==resolved.end() || key.second>=uint32_t(area))
+          return fail("Correction symmetry response: unresolved sample");
+        const int g=found->second,f=grid_faces[g];
+        if (!faces.index_range().contains(f) || faces[f].size()!=4 ||
+            !faces[f].contains(g) || offsets[f]<0 || offsets[f+1]-offsets[f]!=1)
+          return fail("Correction symmetry response: nonquad or invalid PTEX face");
+        const float inv=1.0f/float(side-1);
+        RawWitness sample{};
+        sample.key=key;
+        sample.ptex=offsets[f];
+        subdiv::rotate_grid_to_quad(g-faces[f].start(),
+                                    float(key.second%side)*inv,
+                                    float(key.second/side)*inv,&sample.u,&sample.v);
+        float3 du,dv;
+        subdiv::eval_limit_point_and_derivatives(evaluator.get(),sample.ptex,sample.u,sample.v,
+                                                 sample.limit,du,dv);
+        subdiv::eval_displacement(evaluator.get(),sample.ptex,sample.u,sample.v,du,dv,
+                                  sample.high_axis);
+        if (!subdiv::eval_bound_multires_residual_rc2(evaluator.get(),sample.ptex,sample.u,
+                                                      sample.v,sample.low))
+          return fail("Correction symmetry response: Low query failed");
+        sample.final=subdiv::eval_final_point(evaluator.get(),sample.ptex,sample.u,sample.v);
+        if (!finite(sample.limit) || !finite(sample.high_axis) || !finite(sample.final))
+          return fail("Correction symmetry response: nonfinite native point");
+        float3 rebuilt=sample.limit+sample.high_axis;
+        bool nonzero=false;
+        for (int a=0;a<3;++a) {
+          if (!std::isfinite(sample.low[a]))
+            return fail("Correction symmetry response: nonfinite Low");
+          if (sample.low[a]!=0.0) {
+            nonzero=true;
+            rebuilt[a]=float((double(sample.limit[a])+double(sample.high_axis[a]))+sample.low[a]);
+          }
+          if (!std::isfinite(rebuilt[a]) ||
+              std::memcmp(&rebuilt[a],&sample.final[a],sizeof(float))!=0)
+            return fail("Correction symmetry response: raw reconstruction mismatch");
+        }
+        low_active+=nonzero;
+        if (read_active) {
+          std::array<uint64_t,4> readers{};
+          int count=0;
+          if (!subdiv::displacement_raw_read_slots_rc2(*evaluator,selected->disps,sample.ptex,
+                                                       sample.u,sample.v,readers,count) ||
+              count<0 || count>int(readers.size()))
+            return fail("Correction symmetry response: raw reader census failed");
+          reader_visits+=size_t(count);
+          for (int j=0;j<count;++j) {
+            if (readers[j]>=uint64_t(mesh.corners_num)*area ||
+                std::find(readers.begin(),readers.begin()+j,readers[j])!=readers.begin()+j)
+              return fail("Correction symmetry response: invalid raw reader");
+            for (int a=0;a<3;++a) {
+              float3 response;
+              if (!subdiv::displacement_raw_layer_response_stable01(
+                      *evaluator,selected->disps,sample.ptex,sample.u,sample.v,
+                      int(readers[j]/area),int(readers[j]%area),a,response) || !finite(response))
+                return fail("Correction symmetry response: native response unavailable");
+              ++response_columns;
+            }
+          }
+        }
+        samples.push_back(sample);
+      }
+      std::printf("[BSE_SYMMETRY_CORRECTION_RESPONSE] result=RAW_EXACT samples=%llu "
+                  "low_active=%llu reader_visits=%llu response_columns=%llu active_census=%d "
+                  "master_stores=0 authority=0\n",
+                  static_cast<unsigned long long>(samples.size()),
+                  static_cast<unsigned long long>(low_active),
+                  static_cast<unsigned long long>(reader_visits),
+                  static_cast<unsigned long long>(response_columns),int(read_active));
+      std::fflush(stdout);
     }
     std::printf("[BSE_SYMMETRY_CORRECTION_PREFLIGHT] result=PLANNED owners=%llu "
                 "axis=%llu low=%llu candidate_keys=%llu retained_records=%llu "
