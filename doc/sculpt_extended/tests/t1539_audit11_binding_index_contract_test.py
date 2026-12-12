@@ -1378,6 +1378,39 @@ class Contract(unittest.TestCase):
         self.assertLess(subset.index("faceset_remap_orientation_unproven(src)"),subset.index("copy_impl(dst,"))
         self.assertIn("layer.base_deltas || layer.base_verts_num",subset)
 
+    def test_separate_detached_editmesh_sync_is_prevalidated_and_opt_in(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        sync=src.split("static bool mesh_separate_sync_detached_remaining(",1)[1].split("/* SEP06:",1)[0]
+        for marker in ("BM_elem_index_get(loop)", "ids[g] != candidate.sculpt_corner_ids[g]",
+                       "previous[g] != ids[p]", "next[g] != ids[n]", "sizes[g] != face->len",
+                       "!protected_pages.contains(address)", "scratch_pages.add(address)",
+                       "private_page(grid->disps)", "private_page(stored.disps)",
+                       "private_page(mask->data)", "std::memcmp(mask->data, stored_mask.data, mask_bytes)",
+                       "std::memcmp(grid->hidden, stored.hidden, hidden_bytes)",
+                       "std::memcmp(grids[g]->disps, base[g].disps, bytes)"):
+            self.assertIn(marker,sync)
+        write=sync.index("BM_ELEM_CD_SET_INT(vertices[v], vertex_offset, points[v])")
+        self.assertLess(sync.index("if (!loops[g] || !grids[g])"),write)
+        self.assertLess(sync.index("private_page(stored.disps)"),write)
+        self.assertLess(write,sync.index("std::memcpy(grids[g]->disps, base[g].disps, bytes)"))
+        self.assertNotIn("MEM_new_array",sync)
+        self.assertNotIn("EDBM_mesh_load_ex(",sync)
+        self.assertNotIn("BKE_libblock_management_main_add(",sync)
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn('BLI_getenv("BLENDER_MULTIRES_SEPARATE_SYNC_V01")',probe)
+        self.assertIn("if (!sync_remaining) {",probe)
+        self.assertEqual(probe.count("mesh_separate_sync_detached_remaining(*remaining, *first, first_candidate, live_pages)"),2)
+        self.assertIn('return "Separate detached Edit Mesh synchronized; publication is not yet available";',probe)
+        self.assertIn("detached_editmesh_sync=1 publish=0",probe)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
+        self.assertIn('--ordinary-sync',kit.read_text())
+        self.assertIn('--sync',kit.read_text())
+        compile(kit.read_text(),str(kit),"exec")
+        header=Path("source/blender/blenkernel/BKE_multires_separate_correction_plan.hh").read_text()
+        self.assertIn("class SeparateAllocationLedger",header)
+        self.assertIn("!protected_pages.contains(address)",header)
+        self.assertIn("entries_.erase(found);",header)
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
