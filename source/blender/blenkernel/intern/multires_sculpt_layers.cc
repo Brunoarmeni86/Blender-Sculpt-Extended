@@ -17,6 +17,7 @@
 
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
+#include "BKE_multires_symmetry_correction_plan.hh"
 #include "BKE_multires_graph_output_probe.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_sculpt_cold_start_profile.hh"

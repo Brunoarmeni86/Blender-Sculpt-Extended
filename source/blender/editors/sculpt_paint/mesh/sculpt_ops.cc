@@ -3299,11 +3299,6 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     BKE_report(op->reports, RPT_ERROR, "Preview: use the highest Sculpt level and disable Sculpt Base Mesh");
     return OPERATOR_CANCELLED;
   }
-  if (bke::multires_layers::correction_stage_present(*mmd)) {
-    BKE_report(op->reports, RPT_ERROR,
-               "Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied");
-    return OPERATOR_CANCELLED;
-  }
   /* Reject invalid operator inputs before preparing Undo or publishing a
    * pending layer stroke. The BKE transfer remains the final authority. */
   float3 origin, normal;
@@ -3321,6 +3316,25 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
       !std::isfinite(distance) || distance <= 0.0f)
   {
     BKE_report(op->reports, RPT_ERROR, "Invalid Multires symmetry normal or distance");
+    return OPERATOR_CANCELLED;
+  }
+  if (bke::multires_layers::correction_stage_present(*mmd)) {
+    /* Optional read-only native witness. Always cancel before Undo, pending
+     * commit or transfer: successful planning is not publication authority. */
+    const char *probe = std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_PREFLIGHT");
+    if (probe && std::strcmp(probe, "1") == 0) {
+      std::string error;
+      const Mesh *mesh = id_cast<const Mesh *>(ob->data);
+      if (!mesh || !bke::multires_layers::symmetry_correction_preflight(
+                       *ob, *mesh, *mmd, origin, normal, distance,
+                       RNA_boolean_get(op->ptr, "base_surface"), error)) {
+        BKE_report(op->reports, RPT_ERROR,
+                   error.empty() ? "Correction symmetry preflight failed" : error.c_str());
+        return OPERATOR_CANCELLED;
+      }
+    }
+    BKE_report(op->reports, RPT_ERROR,
+               "Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied");
     return OPERATOR_CANCELLED;
   }
   if (UndoStack *stack = ED_undo_stack_get()) {

@@ -38,6 +38,16 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
                                           bool strict_extents = false);
 
 
+/** Read-only correction/topological mirror witness. No evaluator or publication authority. */
+bool symmetry_correction_preflight(const Object &object,
+                                   const Mesh &mesh,
+                                   const MultiresModifierData &mmd,
+                                   const float3 &origin,
+                                   const float3 &normal,
+                                   float tolerance,
+                                   bool base_surface,
+                                   std::string &error);
+
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
 bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
 

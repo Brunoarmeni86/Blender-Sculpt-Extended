@@ -250,6 +250,135 @@ static bool build_topological_mirror_map(const Mesh &mesh,
   return true;
 }
 
+bool symmetry_correction_preflight(const Object &object,
+                                   const Mesh &mesh,
+                                   const MultiresModifierData &mmd,
+                                   const float3 &origin,
+                                   const float3 &normal,
+                                   const float tolerance,
+                                   const bool base_surface,
+                                   std::string &error)
+{
+  namespace storage = multires_layer_residual;
+  const auto fail = [&](const char *message) { error = message; return false; };
+  const auto finite = [](const float3 &v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  };
+  if (object.data != &mesh.id || mesh.key || mesh.id.lib || object.id.lib ||
+      mesh.id.us > 1 || mmd.totlvl < 1 || mmd.totlvl > 13 ||
+      mmd.sculpt_layers.count() > 16 || mesh.corners_num <= 0 ||
+      !finite(origin) || !finite(normal) ||
+      std::abs(math::length(normal) - 1.0f) > 1e-4f ||
+      !std::isfinite(tolerance) || tolerance <= 0.0f)
+    return fail("Correction symmetry preflight: incompatible owner or plane");
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.binding != multires_owner::Binding::Matched || inventory.rejected ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num)
+    return fail("Correction symmetry preflight: invalid persistent storage");
+  const auto *selected = active(mmd);
+  if (!base_surface && (!selected || !(selected->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
+                       !std::isfinite(selected->strength) || std::abs(selected->strength)<1e-8f))
+    return fail("Correction symmetry preflight: no eligible active layer");
+  try {
+    std::vector<int> uids;
+    for (const auto &layer : mmd.sculpt_layers) uids.push_back(layer.sculpt_uid);
+    if (!storage::inspect_ids(uids, mmd.sculpt_layer_uid_high_water).valid)
+      return fail("Correction symmetry preflight: invalid layer identity");
+    const auto positions = mesh.vert_positions();
+    for (const auto &p : positions)
+      if (!finite(p)) return fail("Correction symmetry preflight: invalid cage");
+    Array<int> vertex_map(mesh.verts_num, -1), corner_map(mesh.corners_num, -1);
+    if (!build_topological_mirror_map(mesh, origin, normal, tolerance,
+                                      vertex_map, corner_map, error)) return false;
+    /* Resolve only the bounded persistent keys. No dense HR sample array or
+     * second surface, and no new dense corner-ID hash table. */
+    std::vector<int> wanted;
+    size_t axes = 0, lows = 0, axis_owners = 0;
+    for (const auto &layer : mmd.sculpt_layers) {
+      if (!correction_stage_present(layer)) continue;
+      if (!axis_stage_valid(layer) || !residual_stage_valid(layer) ||
+          layer.sculpt_uid <= 0 || layer.level != mmd.totlvl ||
+          !layer.disps || layer.grids_num != mesh.corners_num ||
+          !std::isfinite(layer.strength))
+        return fail("Correction symmetry preflight: invalid layer descriptor");
+      axes += size_t(layer.axis_stage_num);
+      lows += size_t(layer.residual_stage_num);
+      axis_owners += axis_stage_present(layer);
+      if (axis_owners > 1 || lows > 512)
+        return fail("Correction symmetry preflight: correction budget exceeded");
+      for (int j=0; j<layer.axis_stage_num; ++j) wanted.push_back(layer.axis_stage[j].corner_id);
+      for (int j=0; j<layer.residual_stage_num; ++j) wanted.push_back(layer.residual_stage[j].corner_id);
+    }
+    if (wanted.empty()) return fail("Correction symmetry preflight: no correction records");
+    std::sort(wanted.begin(), wanted.end());
+    wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+    std::map<int,int> resolved;
+    for (int g=0; g<mesh.corners_num; ++g) {
+      const int id=mmd.sculpt_corner_ids[g];
+      if (!std::binary_search(wanted.begin(),wanted.end(),id)) continue;
+      const int other=corner_map[g];
+      if (other<0 || other>=mesh.corners_num || corner_map[other]!=g)
+        return fail("Correction symmetry preflight: invalid mirror corner");
+      for (const int index : {g,other}) {
+        const int key=mmd.sculpt_corner_ids[index];
+        const auto inserted=resolved.emplace(key,index);
+        if (!inserted.second && inserted.first->second!=index)
+          return fail("Correction symmetry preflight: ambiguous corner identity");
+      }
+    }
+    const auto mirror = [&](const int key) {
+      const auto it=resolved.find(key);
+      return it==resolved.end() ? 0 : mmd.sculpt_corner_ids[corner_map[it->second]];
+    };
+    const auto bits = [](const float *value) {
+      storage::Bits result{};
+      std::memcpy(result.data(),value,sizeof(float)*3);
+      return result;
+    };
+    size_t affected=0, retained=0, owners=0;
+    const int side=subdiv::grid_size_from_level(mmd.totlvl), area=side*side;
+    for (const auto &layer : mmd.sculpt_layers) {
+      if (!correction_stage_present(layer)) continue;
+      storage::CorrectionState prior;
+      for (int j=0; j<layer.axis_stage_num; ++j) {
+        const auto &row=layer.axis_stage[j];
+        uint32_t z;
+        std::memcpy(&z,&row.tangent_z,sizeof(z));
+        prior.axis.push_back({layer.sculpt_uid,row.corner_id,layer.level,uint32_t(row.sample),bits(row.high),z});
+      }
+      for (int j=0; j<layer.residual_stage_num; ++j) {
+        const auto &row=layer.residual_stage[j];
+        prior.low.push_back({layer.sculpt_uid,row.corner_id,layer.level,uint32_t(row.sample),bits(row.high),bits(row.low)});
+      }
+      const auto resolve = [&](const auto &row) {
+        const auto it=resolved.find(row.corner_id);
+        if (it==resolved.end() || row.sample>=uint32_t(area)) return false;
+        const auto &grid=layer.disps[it->second];
+        return grid.disps && grid.level==layer.level && grid.totdisp==area &&
+               MEM_allocN_len(grid.disps)>=size_t(area)*sizeof(float[3]) &&
+               bits(grid.disps[row.sample])==row.expected_high;
+      };
+      storage::SymmetryCorrectionPlan plan;
+      if (!storage::plan_symmetry_corrections(prior,layer.sculpt_uid,layer.level,mirror,resolve,plan))
+        return fail("Correction symmetry preflight: stale High or mirror binding");
+      ++owners;
+      if (base_surface || &layer==selected) affected+=plan.keys.size();
+      else retained+=prior.axis.size()+prior.low.size();
+    }
+    std::printf("[BSE_SYMMETRY_CORRECTION_PREFLIGHT] result=PLANNED owners=%llu "
+                "axis=%llu low=%llu candidate_keys=%llu retained_records=%llu "
+                "base=%d master_stores=0 authority=0\n",
+                static_cast<unsigned long long>(owners),static_cast<unsigned long long>(axes),
+                static_cast<unsigned long long>(lows),static_cast<unsigned long long>(affected),
+                static_cast<unsigned long long>(retained),int(base_surface));
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) {
+    return fail("Correction symmetry preflight: detached planning failed");
+  }
+}
+
 bool symmetrize_active_detail(Object &object,
                              const float3 &origin,
                              const float3 &normal,
