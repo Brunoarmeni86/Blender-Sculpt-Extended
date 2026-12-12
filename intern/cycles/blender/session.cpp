@@ -684,6 +684,11 @@ class CyclesBakeProfile {
     }
   }
 
+  bool enabled() const
+  {
+    return enabled_;
+  }
+
   void stage(const char *name, const bool executed = true)
   {
     if (!enabled_) {
@@ -695,7 +700,7 @@ class CyclesBakeProfile {
     boundary_ = now;
   }
 
-  void finish(const bool cancelled, const bool found_target,
+  void finish(const string &type, const int filter, const bool cancelled, const bool found_target,
               const int width, const int height,
               const size_t tracked_bytes, const size_t tracked_peak_bytes)
   {
@@ -704,9 +709,10 @@ class CyclesBakeProfile {
     }
     const double now = time_dt();
     std::fprintf(stderr,
-                 "[BSE_CYCLES_BAKE] total_ms=%.6f cancelled=%d target=%d width=%d height=%d "
-                 "tracked_bytes=%zu session_peak_bytes=%zu\n",
-                 (now - start_) * 1000.0, int(cancelled), int(found_target), width, height,
+                 "[BSE_CYCLES_BAKE] total_ms=%.6f type=%s filter=%d cancelled=%d target=%d "
+                 "width=%d height=%d tracked_bytes=%zu session_peak_bytes=%zu\n",
+                 (now - start_) * 1000.0, type.c_str(), filter, int(cancelled), int(found_target),
+                 width, height,
                  tracked_bytes, tracked_peak_bytes);
   }
 };
@@ -823,8 +829,10 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
    * next baking pass can use the original value. */
   integrator->set_use_denoise(was_denoiser_enabled);
   profile.stage("restore");
-  profile.finish(session->progress.get_cancel(), bake_object != nullptr, bake_width, bake_height,
-                 size_t(session->stats.mem_used), size_t(session->stats.mem_peak));
+  if (profile.enabled()) {
+    profile.finish(bake_type, bake_filter, session->progress.get_cancel(), bake_object != nullptr,
+                   bake_width, bake_height, session->stats.mem_used, session->stats.mem_peak);
+  }
 }
 
 void BlenderSession::synchronize(blender::Depsgraph &b_depsgraph_)
