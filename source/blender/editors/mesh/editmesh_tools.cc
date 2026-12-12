@@ -4982,7 +4982,7 @@ static bool mesh_separate_verify_detached_flush(
   {
     return false;
   }
-  const auto same_array = [](const auto a, const auto b) {
+  const auto same_array = [](const auto &a, const auto &b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
   };
   if (!same_array(part.edges(), flushed->edges()) ||
@@ -5436,8 +5436,40 @@ try
   MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
   BMeshCreateParams create_params{};
   create_params.use_toolflags = !direct_subset;
+  /* BM_mesh_copy also writes original vertex/edge/face indices and
+   * clears their dirty bits. The diagnostic has no authority to alter
+   * even these live caches. Restore the exact prior values on all exits. */
+  const auto copy_remaining = [&]() -> BMesh * {
+    struct RestoreIndices {
+      BMesh &bm;
+      const char dirty;
+      std::vector<std::pair<BMHeader *, int>> values;
+      ~RestoreIndices()
+      {
+        for (const auto &[header, index] : values) {
+          header->index = index;
+        }
+        bm.elem_index_dirty = dirty;
+      }
+    } restore{live_bm, live_bm.elem_index_dirty, {}};
+    restore.values.reserve(size_t(live_bm.totvert) + live_bm.totedge + live_bm.totface);
+    BMIter iter;
+    BMVert *vert;
+    BMEdge *edge;
+    BMFace *face;
+    BM_ITER_MESH (vert, &iter, &live_bm, BM_VERTS_OF_MESH) {
+      restore.values.emplace_back(&vert->head, BM_elem_index_get(vert));
+    }
+    BM_ITER_MESH (edge, &iter, &live_bm, BM_EDGES_OF_MESH) {
+      restore.values.emplace_back(&edge->head, BM_elem_index_get(edge));
+    }
+    BM_ITER_MESH (face, &iter, &live_bm, BM_FACES_OF_MESH) {
+      restore.values.emplace_back(&face->head, BM_elem_index_get(face));
+    }
+    return BM_mesh_copy(&live_bm);
+  };
   BMeshOwner remaining(direct_subset ? BM_mesh_create(&bm_mesh_allocsize_default, &create_params) :
-                                      BM_mesh_copy(&live_bm), BM_mesh_free);
+                                      copy_remaining(), BM_mesh_free);
   BMeshOwner separated(BM_mesh_create(&bm_mesh_allocsize_default, &create_params), BM_mesh_free);
   if (!source_mesh || !remaining || !separated) {
     return "Separate private preparation allocation failed";
@@ -5686,12 +5718,12 @@ try
       return "Separate detached remaining Edit Mesh synchronization failed";
     }
     std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
-      if (verify_flush) {
-        if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
-          return "Separate detached Edit Mesh native flush mismatch";
-        }
-        std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+    if (verify_flush) {
+      if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
+        return "Separate detached Edit Mesh native flush mismatch";
       }
+      std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+    }
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
   if (direct_subset) {
