@@ -7,6 +7,11 @@
  */
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
 
 #include "MEM_guardedalloc.h"
 
@@ -17,6 +22,7 @@
 #include "DNA_object_types.h"
 
 #include "BLI_array.hh"
+#include "BLI_bitmap.h"
 #include "BLI_kdtree.hh"
 #include "BLI_listbase.h"
 #include "BLI_math_matrix.h"
@@ -32,6 +38,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_mesh_mapping.hh"
 #include "BKE_report.hh"
 
@@ -366,10 +373,214 @@ void EDBM_mesh_make_from_mesh(Object *ob,
   }
 }
 
+/* SEP10B: predict the exact native conversion order without changing
+ * indices, tags or topology in the live BMesh. This is an identity-only
+ * exception to the corrected-stack remap refusal, never a topology solver.
+ * Selection and unrelated attributes may still be flushed normally. */
+static bool corrected_editmesh_identity_preflight(
+    const Mesh &mesh, const MultiresModifierData &mmd, BMesh &bm)
+try
+{
+  using namespace bke::multires_layers;
+  if (bm.totvert != mesh.verts_num || bm.totedge != mesh.edges_num ||
+      bm.totface != mesh.faces_num || bm.totloop != mesh.corners_num ||
+      mmd.flags & eMultiresModifierFlag_UseCustomNormals ||
+      mesh.attributes().contains("custom_normal") ||
+      CustomData_has_layer_named(&bm.ldata, CD_PROP_INT16_2D, "custom_normal") ||
+      CustomData_has_layer(&bm.ldata, CD_CUSTOMLOOPNORMAL) ||
+      !corrected_identity_storage_valid(mmd, mesh))
+  {
+    return false;
+  }
+  bke::multires_layer_residual::SeparateOwnedPages pages;
+  if (!separate_source_ownership_valid(mesh, mmd, &pages)) return false;
+  const auto attrs = mesh.attributes();
+  const auto point_ids = attrs.lookup<int>(vertex_id_attribute, bke::AttrDomain::Point);
+  const auto ids = attrs.lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
+  const auto previous = attrs.lookup<int>(corner_prev_attribute, bke::AttrDomain::Corner);
+  const auto next = attrs.lookup<int>(corner_next_attribute, bke::AttrDomain::Corner);
+  const auto sizes = attrs.lookup<int>(corner_face_size_attribute, bke::AttrDomain::Corner);
+  const auto valid_reader = [](const auto &reader, const int count) {
+    return reader && reader.varray.size() == count;
+  };
+  if (!valid_reader(point_ids, mesh.verts_num) || !valid_reader(ids, mesh.corners_num) ||
+      !valid_reader(previous, mesh.corners_num) || !valid_reader(next, mesh.corners_num) ||
+      !valid_reader(sizes, mesh.corners_num))
+  {
+    return false;
+  }
+  const auto named_offset = [](const CustomData &data, const eCustomDataType type, const char *name) {
+    const int index = CustomData_get_named_layer_index(&data, type, name);
+    return index >= 0 && !(data.layers[index].flag & CD_FLAG_NOCOPY) ?
+               data.layers[index].offset : -1;
+  };
+  const int vertex_offset = named_offset(bm.vdata, CD_PROP_INT32, vertex_id_attribute);
+  const int corner_offset = named_offset(bm.ldata, CD_PROP_INT32, corner_id_attribute);
+  const int prev_offset = named_offset(bm.ldata, CD_PROP_INT32, corner_prev_attribute);
+  const int next_offset = named_offset(bm.ldata, CD_PROP_INT32, corner_next_attribute);
+  const int size_offset = named_offset(bm.ldata, CD_PROP_INT32, corner_face_size_attribute);
+  if (vertex_offset < 0 || corner_offset < 0 || prev_offset < 0 ||
+      next_offset < 0 || size_offset < 0)
+  {
+    return false;
+  }
+  const auto vcrease = attrs.lookup<float>("crease_vert", bke::AttrDomain::Point);
+  const auto ecrease = attrs.lookup<float>("crease_edge", bke::AttrDomain::Edge);
+  const int vc_offset = named_offset(bm.vdata, CD_PROP_FLOAT, "crease_vert");
+  const int ec_offset = named_offset(bm.edata, CD_PROP_FLOAT, "crease_edge");
+  if (bool(vcrease) != (vc_offset >= 0) || bool(ecrease) != (ec_offset >= 0) ||
+      (vcrease && !valid_reader(vcrease, mesh.verts_num)) ||
+      (ecrease && !valid_reader(ecrease, mesh.edges_num)))
+  {
+    return false;
+  }
+  const auto sharp_edge = attrs.lookup<bool>("sharp_edge", bke::AttrDomain::Edge);
+  const auto sharp_face = attrs.lookup<bool>("sharp_face", bke::AttrDomain::Face);
+  if ((sharp_edge && !valid_reader(sharp_edge, mesh.edges_num)) ||
+      (sharp_face && !valid_reader(sharp_face, mesh.faces_num)))
+  {
+    return false;
+  }
+  const auto same_float = [](float a, float b) {
+    return std::isfinite(a) && std::isfinite(b) && std::memcmp(&a, &b, sizeof(float)) == 0;
+  };
+  std::unordered_map<const BMVert *, int> verts;
+  std::unordered_map<const BMEdge *, int> edges;
+  verts.reserve(mesh.verts_num);
+  edges.reserve(mesh.edges_num);
+  const auto positions = mesh.vert_positions();
+  const auto mesh_edges = mesh.edges();
+  const auto corner_verts = mesh.corner_verts();
+  const auto corner_edges = mesh.corner_edges();
+  const auto faces = mesh.faces();
+  BMIter iter;
+  BMVert *vert;
+  BMEdge *edge;
+  BMFace *face;
+  int i;
+  BM_ITER_MESH_INDEX (vert, &iter, &bm, BM_VERTS_OF_MESH, i) {
+    if (i >= mesh.verts_num || !verts.emplace(vert, i).second ||
+        BM_ELEM_CD_GET_INT(vert, vertex_offset) != point_ids.varray[i] ||
+        point_ids.varray[i] <= 0 ||
+        std::memcmp(vert->co, &positions[i][0], sizeof(float[3])) != 0 ||
+        (vcrease && !same_float(BM_ELEM_CD_GET_FLOAT(vert, vc_offset), vcrease.varray[i])))
+    {
+      return false;
+    }
+  }
+  if (verts.size() != size_t(mesh.verts_num)) return false;
+  BM_ITER_MESH_INDEX (edge, &iter, &bm, BM_EDGES_OF_MESH, i) {
+    const auto v1 = verts.find(edge->v1), v2 = verts.find(edge->v2);
+    if (i >= mesh.edges_num || !edges.emplace(edge, i).second ||
+        v1 == verts.end() || v2 == verts.end() ||
+        mesh_edges[i][0] != v1->second || mesh_edges[i][1] != v2->second ||
+        (ecrease && !same_float(BM_ELEM_CD_GET_FLOAT(edge, ec_offset), ecrease.varray[i])) ||
+        (!BM_elem_flag_test(edge, BM_ELEM_SMOOTH)) != (sharp_edge && sharp_edge.varray[i]))
+    {
+      return false;
+    }
+  }
+  if (edges.size() != size_t(mesh.edges_num)) return false;
+  const auto *base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  const auto *masks = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  const int base_index = CustomData_get_active_layer_index(&bm.ldata, CD_MDISPS);
+  const int mask_index = CustomData_get_active_layer_index(&bm.ldata, CD_GRID_PAINT_MASK);
+  if (base_index < 0 || bm.ldata.layers[base_index].flag & CD_FLAG_NOCOPY ||
+      bool(masks) != (mask_index >= 0) ||
+      (mask_index >= 0 && bm.ldata.layers[mask_index].flag & CD_FLAG_NOCOPY))
+  {
+    return false;
+  }
+  const size_t side = (size_t(1) << (mmd.totlvl - 1)) + 1;
+  const size_t area = side * side;
+  const size_t bytes = area * sizeof(float[3]);
+  const size_t hidden_bytes = ((area + 31) / 32) * sizeof(BLI_bitmap);
+  int g = 0;
+  BM_ITER_MESH_INDEX (face, &iter, &bm, BM_FACES_OF_MESH, i) {
+    if (i >= mesh.faces_num || faces[i].start() != g || faces[i].size() != face->len ||
+        (!BM_elem_flag_test(face, BM_ELEM_SMOOTH)) != (sharp_face && sharp_face.varray[i]))
+    {
+      return false;
+    }
+    const BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+    const BMLoop *first = loop;
+    do {
+      const auto v = verts.find(loop->v);
+      const auto e = edges.find(loop->e);
+      if (g >= mesh.corners_num || v == verts.end() || e == edges.end() ||
+          corner_verts[g] != v->second || corner_edges[g] != e->second ||
+          BM_ELEM_CD_GET_INT(loop, corner_offset) != ids.varray[g] ||
+          BM_ELEM_CD_GET_INT(loop, prev_offset) != previous.varray[g] ||
+          BM_ELEM_CD_GET_INT(loop, next_offset) != next.varray[g] ||
+          BM_ELEM_CD_GET_INT(loop, size_offset) != sizes.varray[g] ||
+          sizes.varray[g] != face->len)
+      {
+        return false;
+      }
+      const int p = g == faces[i].start() ? faces[i].last() : g - 1;
+      const int n = g == faces[i].last() ? faces[i].start() : g + 1;
+      if (previous.varray[g] != ids.varray[p] || next.varray[g] != ids.varray[n]) return false;
+      const auto *grid = static_cast<const MDisps *>(
+          CustomData_bmesh_get(&bm.ldata, loop->head.data, CD_MDISPS));
+      const MDisps &stored = base[g];
+      if (!grid || grid->level != stored.level || grid->totdisp != stored.totdisp ||
+          !grid->disps || !pages.add(grid->disps) || !pages.add(grid->hidden) ||
+          MEM_allocN_len(grid->disps) < bytes ||
+          std::memcmp(grid->disps, stored.disps, bytes) != 0 ||
+          bool(grid->hidden) != bool(stored.hidden) ||
+          (grid->hidden && (MEM_allocN_len(grid->hidden) < hidden_bytes ||
+                            std::memcmp(grid->hidden, stored.hidden, hidden_bytes) != 0)))
+      {
+        return false;
+      }
+      if (masks) {
+        const auto *mask = static_cast<const GridPaintMask *>(
+            CustomData_bmesh_get(&bm.ldata, loop->head.data, CD_GRID_PAINT_MASK));
+        const auto &stored_mask = masks[g];
+        if (!mask || mask->level != stored_mask.level ||
+            bool(mask->data) != bool(stored_mask.data) || !pages.add(mask->data))
+        {
+          return false;
+        }
+        if (mask->data) {
+          const size_t ms = (size_t(1) << (mask->level - 1)) + 1;
+          const size_t mb = ms * ms * sizeof(float);
+          if (MEM_allocN_len(mask->data) < mb ||
+              std::memcmp(mask->data, stored_mask.data, mb) != 0) return false;
+        }
+      }
+      g++;
+    } while ((loop = loop->next) != first);
+    if (g != faces[i].one_after_last()) return false;
+  }
+  return g == mesh.corners_num;
+}
+catch (...) {
+  return false;
+}
+
 void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
 {
   Mesh *mesh = id_cast<Mesh *>(ob->data);
   BMesh *bm = mesh->runtime->edit_mesh->bm;
+
+  /* Opt-in until native save/exit/undo regression qualifies this route.
+   * For rejected preflights keep the existing behavior: the void flush API
+   * cannot safely cancel the calling save/exit operation. */
+  MultiresModifierData *identity_corrected = nullptr;
+  const char *identity_flag = std::getenv("BLENDER_MULTIRES_EDIT_IDENTITY_FLUSH_V01");
+  if (identity_flag && std::strcmp(identity_flag, "1") == 0 &&
+      ob->modifiers.count() == 1 && ob->modifiers.first->type == eModifierType_Multires)
+  {
+    auto *mmd = reinterpret_cast<MultiresModifierData *>(ob->modifiers.first);
+    if (bke::multires_layers::correction_stage_present(*mmd) &&
+        corrected_editmesh_identity_preflight(*mesh, *mmd, *bm))
+    {
+      identity_corrected = mmd;
+    }
+  }
 
   /* Workaround for #42360, 'ob->shapenr' should be 1 in this case.
    * however this isn't synchronized between objects at the moment. */
@@ -397,6 +608,15 @@ void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
     if (md.type == eModifierType_Multires) {
       auto *mmd = reinterpret_cast<MultiresModifierData *>(&md);
       if (bke::multires_layers::has_persistent_companions(*mmd)) {
+        if (mmd == identity_corrected &&
+            bke::multires_layers::corrected_identity_storage_valid(*mmd, *mesh))
+        {
+          /* The pre-conversion witness proved the exact native order and
+           * frame. The binding is still exact after conversion. No owner
+           * fields changed; do not enter the destructive general remapper. */
+          std::fprintf(stderr, "[BSE_SEPARATE] corrected_identity_flush=1 free_data=%d\n", int(free_data));
+          continue;
+        }
         BitVector<> reset_corners;
         if (!bke::multires_layers::remap_after_topology_edit(
                 *mmd, *mesh, &reset_corners, old_corner_ids.as_span())) {
