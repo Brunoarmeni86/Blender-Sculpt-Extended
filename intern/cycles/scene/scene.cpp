@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <cstdlib>
+#include <optional>
 
 #include "bvh/bvh.h"
 
@@ -257,13 +258,16 @@ void Scene::device_update(Device *device_, Progress &progress)
                            std::getenv("BLENDER_CYCLES_BAKE_DETAIL_V01") : nullptr;
   const bool detailed_bake = detail && detail[0] == '1' && detail[1] == '\0';
   bool post_kernel_completed = false;
-  const scoped_callback_timer post_kernel_timer([this, detailed_bake, &post_kernel_completed](double time) {
-    if (detailed_bake && update_stats) {
-      update_stats->scene.times.add_entry({"device_update (post kernel)", time});
-      printf("[BSE_CYCLES_DETAIL] completed=%d\n%s\n",
-             int(post_kernel_completed), update_stats->full_report().c_str());
-    }
-  });
+  std::optional<scoped_callback_timer> post_kernel_timer;
+  if (detailed_bake) {
+    post_kernel_timer.emplace([this, &post_kernel_completed](double time) {
+      if (update_stats) {
+        update_stats->scene.times.add_entry({"device_update (post kernel)", time});
+        printf("[BSE_CYCLES_DETAIL] completed=%d\n%s\n",
+               int(post_kernel_completed), update_stats->full_report().c_str());
+      }
+    });
+  }
 
   /* Upload shaders to GPU and compile OSL kernels, after kernels have been loaded. */
   shader_manager->device_update_post(device, &dscene, this, progress);
@@ -429,7 +433,9 @@ void Scene::device_update(Device *device_, Progress &progress)
     geometry_manager->update_interactive_motion(this);
   }
 
-  post_kernel_completed = !progress.get_cancel() && !device->have_error();
+  if (detailed_bake) {
+    post_kernel_completed = !progress.get_cancel() && !device->have_error();
+  }
 
   if (print_stats) {
     const size_t mem_used = util_guarded_get_mem_used();
