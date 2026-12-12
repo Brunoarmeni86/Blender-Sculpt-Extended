@@ -468,8 +468,12 @@ static void mesh_separate_remap_multires(Object &source, Object &destination)
     }
     auto &source_mmd = reinterpret_cast<MultiresModifierData &>(*current_source_md);
     auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(destination_md);
-    if (bke::multires_layers::has_persistent_companions(destination_mmd) &&
-        !bke::multires_layers::remap_after_topology_edit(destination_mmd, *mesh))
+    /* Ordinary Multires does not necessarily have persistent corner IDs.
+     * Keep its native BMesh separation path instead of forcing a BSE rebase. */
+    if (!bke::multires_layers::has_persistent_companions(destination_mmd)) {
+      continue;
+    }
+    if (!bke::multires_layers::remap_after_topology_edit(destination_mmd, *mesh))
     {
       destination_mmd.sculpt_layer_recording = 0;
       BKE_modifier_set_error(
@@ -494,14 +498,15 @@ static Mesh *mesh_separate_snapshot_source(Object &source)
   if (!mesh) {
     return nullptr;
   }
-  bool has_multires = false;
-  for (ModifierData &md : source.modifiers) {
-    if (md.type == eModifierType_Multires) {
-      has_multires = true;
-      break;
+  for (const ModifierData &md : source.modifiers) {
+    if (md.type == eModifierType_Multires &&
+        bke::multires_layers::has_persistent_companions(
+            reinterpret_cast<const MultiresModifierData &>(md)))
+    {
+      return BKE_mesh_copy_for_eval(*mesh);
     }
   }
-  return has_multires ? BKE_mesh_copy_for_eval(*mesh) : nullptr;
+  return nullptr;
 }
 
 static void mesh_separate_rebase_remaining(Main *bmain,
@@ -532,6 +537,9 @@ static void mesh_separate_rebase_remaining(Main *bmain,
       continue;
     }
     auto &destination_mmd = reinterpret_cast<MultiresModifierData &>(md);
+    if (!bke::multires_layers::has_persistent_companions(destination_mmd)) {
+      continue;
+    }
     Mesh *remaining_mesh = id_cast<Mesh *>(source.data);
     if (!remaining_mesh ||
         (!in_edit_mode && bke::multires_layers::has_persistent_companions(destination_mmd) &&
@@ -4633,8 +4641,11 @@ static bool mesh_separate_loose(
    * which would duplicate the mesh on entering edit-mode. */
   bool clear_object_data = true;
   for (const ModifierData &md : base_old->object->modifiers) {
-    if (md.type == eModifierType_Multires) {
-      /* The old cage and stable IDs are needed for every subset rebase. */
+    if (md.type == eModifierType_Multires &&
+        bke::multires_layers::has_persistent_companions(
+            reinterpret_cast<const MultiresModifierData &>(md)))
+    {
+      /* The old cage and stable IDs are needed for every BSE subset rebase. */
       clear_object_data = false;
       break;
     }
