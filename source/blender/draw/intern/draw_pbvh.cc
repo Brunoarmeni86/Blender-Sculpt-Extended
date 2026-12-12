@@ -214,6 +214,7 @@ class DrawCacheImpl : public DrawCache {
   };
   Vector<std::unique_ptr<CompactMeshNodeData>> compact_mesh_nodes_;
   uint64_t compact_mesh_normal_generation_ = 1;
+  uint64_t compact_mesh_partition_ = 0;
   compact_normal_halo::Index compact_halo_;
   uint64_t compact_halo_partition_ = 0;
   /* Borrowed batch pointers; the compact entries and legacy tris_batches_ own the batches. */
@@ -3339,6 +3340,17 @@ Span<gpu::Batch *> DrawCacheImpl::ensure_compact_mesh_tris_batches(
   const bke::AttributeAccessor orig_attributes = orig_mesh.attributes();
   const VArray<bool> hide_poly = *orig_attributes.lookup<bool>(".hide_poly", bke::AttrDomain::Face);
 
+  /* Pointer/size identity alone cannot detect an in-place partition replacement.
+   * Retire all compact entries on the draw thread before reading a new partition,
+   * including nodes not requested by the current viewport. Borrowed batch pointers
+   * are cleared before their owners; legacy cache ownership is independent. */
+  if (compact_mesh_partition_ != pbvh.partition_generation()) {
+    compact_mesh_draw_batches_.clear();
+    compact_mesh_nodes_.clear();
+    compact_halo_.clear();
+    compact_halo_partition_ = 0;
+    compact_mesh_partition_ = pbvh.partition_generation();
+  }
   this->prepare_compact_mesh_normal_halo(pbvh, orig_mesh);
   compact_mesh_nodes_.resize(nodes.size());
   compact_mesh_draw_batches_.resize(nodes.size(), nullptr);

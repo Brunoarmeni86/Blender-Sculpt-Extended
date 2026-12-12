@@ -5,12 +5,19 @@ from mathutils.bvhtree import BVHTree
 from bpy.props import BoolProperty, FloatProperty
 
 def _core(bm,voxel,iterations=24,coarsening=3.0,falloff=1.0):
+    if not math.isfinite(voxel) or voxel<=0:
+        raise ValueError('Invalid voxel size')
+    if not math.isfinite(coarsening) or not math.isfinite(falloff):
+        raise ValueError('Invalid mask transition settings')
+    mask=bm.verts.layers.float.get('.sculpt_mask')
+    if mask is None:raise ValueError('No point-domain float mask')
+    if any(not math.isfinite(v[mask]) or not all(math.isfinite(c) for c in v.co)
+           for v in bm.verts):
+        raise ValueError('Non-finite mask or vertex coordinates')
     bm.verts.index_update();bm.faces.index_update();bm.normal_update()
     original_boundary_edges=sum(e.is_boundary for e in bm.edges)
     original_overfull_edges=sum(len(e.link_faces)>2 for e in bm.edges)
     old_tree=BVHTree.FromBMesh(bm);old_pairs={tuple(sorted((a+1,b+1))) for a,b in old_tree.overlap(old_tree) if a<b}
-    mask=bm.verts.layers.float.get('.sculpt_mask')
-    if not mask:raise ValueError('No mask')
     # A partly masked face is a transition face, not fully frozen.
     # Only a face with every vertex fully masked may be frozen bit-for-bit.
     full_mask=1.0-1e-6
@@ -130,8 +137,10 @@ def _core(bm,voxel,iterations=24,coarsening=3.0,falloff=1.0):
         if not selected and not long:break
     bm.normal_update();bm.verts.index_update();bm.faces.index_update()
     vertex_id=bm.verts.layers.int['.local_vertex_id'];face_id=bm.faces.layers.int['.local_face_id'];protect=bm.faces.layers.int['.local_protected']
-    assert {v[vertex_id]:tuple(v.co) for v in bm.verts if v[vertex_id]}==saved,'Frozen vertices changed'
-    assert {f[face_id]:tuple(v[vertex_id] for v in f.verts) for f in bm.faces if f[protect]}==saved_faces,'Protected faces changed'
+    if {v[vertex_id]:tuple(v.co) for v in bm.verts if v[vertex_id]}!=saved:
+        raise RuntimeError('Frozen vertices changed')
+    if {f[face_id]:tuple(v[vertex_id] for v in f.verts) for f in bm.faces if f[protect]}!=saved_faces:
+        raise RuntimeError('Protected faces changed')
     final_tree=BVHTree.FromBMesh(bm);labels=[f[face_id] if f[face_id] else -f.index-1 for f in bm.faces]
     pairs={tuple(sorted((labels[a],labels[b]))) for a,b in final_tree.overlap(final_tree) if a<b}
     final_boundary_edges=sum(e.is_boundary for e in bm.edges)
@@ -170,14 +179,16 @@ class OBJECT_OT_voxel_remesh_protected_preview(bpy.types.Operator):
         ob=c.object;source=ob.data
         if source.users!=1 or source.library or source.shape_keys or any(m.type=='MULTIRES' for m in ob.modifiers) or (ob.mode=='SCULPT' and ob.use_dynamic_topology_sculpting):
             self.report({'ERROR'},'Use a single-user mesh without shape keys, Multires or Dyntopo');return {'CANCELLED'}
-        if source.remesh_voxel_size<=0:
+        if not math.isfinite(source.remesh_voxel_size) or source.remesh_voxel_size<=0:
             self.report({'ERROR'},'Invalid voxel size');return {'CANCELLED'}
         mask=source.attributes.get('.sculpt_mask')
         if mask is None:
             self.report({'INFO'},'No mask to protect');return {'CANCELLED'}
+        if mask.domain!='POINT' or mask.data_type!='FLOAT':
+            self.report({'ERROR'},'Expected a point-domain float mask');return {'CANCELLED'}
         if all(all(mask.data[i].value>=1.0-1e-6 for i in face.vertices) for face in source.polygons):
             self.report({'INFO'},'The mask protects the entire surface; no changes were made');return {'CANCELLED'}
-        sculpt=ob.mode=='SCULPT';bm=None;stage=None;backup=None;committed=False
+        sculpt=ob.mode=='SCULPT';bm=None;stage=None;backup=None;publication_started=False
         try:
             if sculpt:bpy.ops.object.mode_set(mode='OBJECT')
             bm,info=local_remesh(source,source.remesh_voxel_size,
@@ -194,19 +205,25 @@ class OBJECT_OT_voxel_remesh_protected_preview(bpy.types.Operator):
                     if not attribute.is_required and attribute.name!='.sculpt_mask':stage.attributes.remove(attribute)
             stage.update();backup=source.copy()
             publication=bmesh.new()
-            try:publication.from_mesh(stage);publication.to_mesh(source)
+            try:
+                publication.from_mesh(stage)
+                # A failure during to_mesh itself can leave a partially changed source.
+                publication_started=True
+                publication.to_mesh(source)
             finally:publication.free()
-            committed=True;source.update();ob.update_tag(refresh={'DATA'})
+            source.update();ob.update_tag(refresh={'DATA'})
             if sculpt:bpy.ops.object.mode_set(mode='SCULPT')
             self.report({'INFO'},f"Local remesh: {info['protected_vertices']} protected or quarantined vertices, editable region updated")
             return {'FINISHED'}
-        except (ValueError,RuntimeError,AssertionError) as ex:
-            if committed and backup:
+        except Exception as ex:
+            if publication_started and backup is not None:
                 if ob.mode=='SCULPT':bpy.ops.object.mode_set(mode='OBJECT')
                 rollback=bmesh.new()
-                try:rollback.from_mesh(backup);rollback.to_mesh(source);source.update()
+                try:
+                    rollback.from_mesh(backup);rollback.to_mesh(source)
+                    source.update();ob.update_tag(refresh={'DATA'})
                 finally:rollback.free()
-                committed=False
+                publication_started=False
             self.report({'ERROR'},str(ex));return {'CANCELLED'}
         finally:
             if bm:bm.free()

@@ -255,7 +255,40 @@ def test_symmetry_mode_transition_state():
         bpy.data.meshes.remove(mesh)
 
 
+def test_mask_rejects_nonfinite_inputs():
+    mod = load("masked_remesh")
+    mesh = bpy.data.meshes.new("__invalid_mask_remesh")
+    mesh.from_pydata([(0.,0.,0.),(1.,0.,0.),(0.,1.,0.)], [], [(0,1,2)])
+    mesh.attributes.new(".sculpt_mask", "FLOAT", "POINT")
+    try:
+        for voxel, coarsening, falloff, mask_value in (
+                (float("nan"),3.,1.,0.), (float("inf"),3.,1.,0.),
+                (0.,3.,1.,0.), (.5,float("nan"),1.,0.),
+                (.5,3.,float("inf"),0.), (.5,3.,1.,float("nan"))):
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                mask = bm.verts.layers.float.get(".sculpt_mask")
+                bm.verts.ensure_lookup_table()
+                bm.verts[0][mask] = mask_value
+                before = [tuple(v.co) for v in bm.verts]
+                try:
+                    mod._core(bm, voxel, coarsening=coarsening, falloff=falloff)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Invalid remesh input accepted")
+                assert [tuple(v.co) for v in bm.verts] == before
+                assert bm.faces.layers.int.get(".local_protected") is None
+            finally:
+                bm.free()
+        print("PASS: non-finite remesh inputs rejected before staging")
+    finally:
+        bpy.data.meshes.remove(mesh)
+
+
 if __name__ == "__main__":
+    test_mask_rejects_nonfinite_inputs()
     test_symmetry_mode_transition_state()
     test_topological_seam_while_posed()
     test_mask_adaptive_protected_faces()
