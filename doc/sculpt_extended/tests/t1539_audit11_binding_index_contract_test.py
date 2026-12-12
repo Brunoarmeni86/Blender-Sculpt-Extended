@@ -1239,6 +1239,31 @@ class Contract(unittest.TestCase):
         self.assertNotIn("free_layer(",bridge)
         self.assertNotIn("remap_after_topology_edit(",bridge)
 
+    def test_separate_native_low_response_probe(self):
+        src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
+        probe=src.split("bool bke::multires_layers::separate_corrected_low_probe(",1)[1].split("const char *multiresModifier_conform_layers(",1)[0]
+        for marker in ("!prior.axis.empty()", "source.sculpt_layers.count() != 1",
+                       "storage::same_record(expected, prior.low[retained++])",
+                       "displacement_raw_read_slots_rc2(", "solve::response_rhs(original_raw, baseline, rhs)",
+                       "solve::propose_low(rhs, columns, low)",
+                       "displacement_raw_layer_response_stable01("):
+            self.assertIn(marker,probe)
+        self.assertLess(probe.index("before.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
+        self.assertLess(probe.index("after.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
+        self.assertLess(probe.index("solve::response_matches(w.expected_low, actual)"),
+                        probe.index("BKE_subdiv_to_ccg("))
+        self.assertIn("for (bool muted : {false, true})",probe)
+        self.assertIn("old_view.sculpt_layers = {};",probe)
+        self.assertIn("new_view.sculpt_layers = {};",probe)
+        self.assertIn("response::exact(f3(original->positions",probe)
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
+        self.assertIn("MEM_SAFE_DELETE(layer.residual_stage);",corrected)
+        self.assertIn("separate_corrected_low_probe(*source_mesh, *mmd",corrected)
+        self.assertIn("return \"Separate Low solve probe validated both children; publication is not yet available\";",corrected)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
+        compile(kit.read_text(),str(kit),"exec")
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
