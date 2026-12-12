@@ -1245,13 +1245,16 @@ class Contract(unittest.TestCase):
         for marker in ("!prior.axis.empty()", "source.sculpt_layers.count() != 1",
                        "storage::same_record(expected, prior.low[retained++])",
                        "displacement_raw_read_slots_rc2(", "solve::response_rhs(original_raw, baseline, rhs)",
-                       "solve::propose_low(rhs, columns, low)",
+                       "solve::propose_coupled_low(matrix, rhs_values, values)",
                        "displacement_raw_layer_response_stable01("):
             self.assertIn(marker,probe)
         self.assertLess(probe.index("before.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
         self.assertLess(probe.index("after.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
         self.assertLess(probe.index("solve::response_matches(w.expected_low, actual)"),
                         probe.index("BKE_subdiv_to_ccg("))
+        self.assertIn("std::adjacent_find(new_sorted.begin()",probe)
+        self.assertIn("std::find(visited.begin(), visited.end(), false)",probe)
+        self.assertLess(probe.index("displacement_raw_read_slots_rc2(*before"),probe.index("solve::propose_coupled_low("))
         self.assertIn("for (bool muted : {false, true})",probe)
         self.assertIn("old_view.sculpt_layers = {};",probe)
         self.assertIn("new_view.sculpt_layers = {};",probe)
@@ -1263,6 +1266,20 @@ class Contract(unittest.TestCase):
         self.assertIn("return \"Separate Low solve probe validated both children; publication is not yet available\";",corrected)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
         compile(kit.read_text(),str(kit),"exec")
+
+    def test_separate_hr_channels_and_independent_pages(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        verify=src.split("bool separate_channel_subset_matches(",1)[1].split("bool separate_correction_storage_plan(",1)[0]
+        for marker in ("Binding::Matched", "source.sculpt_corner_ids == child.sculpt_corner_ids",
+                       "a != b && MEM_allocN_len(a)", "std::memcmp(a, b, bytes) == 0",
+                       "CD_GRID_PAINT_MASK", "hidden_equal", "sculpt_color_attributes.first",
+                       "sculpt_face_set_grids", "a.storage_version != b.storage_version",
+                       "old_layer->sculpt_uid != new_layer->sculpt_uid"):
+            self.assertIn(marker,verify)
+        editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=editor.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertEqual(probe.count("separate_channel_subset_matches(*mesh, *mmd, *part, candidate)"),2)
+        self.assertIn("channels_exact=1 publish=0",probe)
 
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
