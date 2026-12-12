@@ -243,6 +243,12 @@ namespace bke::multires_layers {
 /* Read native source records and verify actual High bits. Every retained
  * correction is conservatively marked for numeric response validation.
  * No modifier, Mesh or evaluator publication on success or refusal. */
+/* Detached corrected Separate only. Preserve High/L0 and all other channels;
+ * leave Axis/Low empty for the independently validated native proposal.
+ * Destination must be a disarmed, empty owner. Never use for normal copies. */
+void copy_separate_private_without_corrections(MultiresModifierData &dst,
+                                               const MultiresModifierData &src);
+
 bool separate_correction_storage_plan(
     const MultiresModifierData &source,
     const Mesh &mesh,
