@@ -2588,64 +2588,65 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
     }
   }
   for (const MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
-    if (layer.grids_num != destination_mesh->corners_num || !layer.disps) {
+    if (layer.grids_num != destination_mesh->corners_num || !layer.disps ||
+        layer.level != destination_mmd->totlvl)
+    {
       return "Separated mesh has invalid Sculpt Layer grids";
     }
-  }
-
-  /* Validate every frame before publishing any displacement change. */
-  for (const int destination_corner : destination_to_source.index_range()) {
-    const int source_corner = destination_to_source[destination_corner];
-    for (int y = 0; y < side; y++) {
-      for (int x = 0; x < side; x++) {
-        const float u = side == 1 ? 0.0f : float(x) / float(side - 1);
-        const float v = side == 1 ? 0.0f : float(y) / float(side - 1);
-        const Frame before = multires_conform_frame(source_context, {source_corner, u, v});
-        const Frame after = multires_conform_frame(
-            destination_context, {destination_corner, u, v});
-        Mapping mapping;
-        if (!make_mapping(before, after, mapping)) {
-          return "Degenerate tangent frame at separated Multires boundary";
-        }
+    for (const int corner : destination_to_source.index_range()) {
+      const MDisps &grid = layer.disps[corner];
+      if (grid.disps && (grid.level != destination_mmd->totlvl || grid.totdisp != area)) {
+        return "Separated mesh has invalid Sculpt Layer sample extent";
       }
     }
   }
 
-  for (const int destination_corner : destination_to_source.index_range()) {
-    const int source_corner = destination_to_source[destination_corner];
-    for (int y = 0; y < side; y++) {
-      for (int x = 0; x < side; x++) {
-        const int sample = y * side + x;
-        const float u = side == 1 ? 0.0f : float(x) / float(side - 1);
-        const float v = side == 1 ? 0.0f : float(y) / float(side - 1);
-        const Frame before = multires_conform_frame(source_context, {source_corner, u, v});
-        const Frame after = multires_conform_frame(
-            destination_context, {destination_corner, u, v});
-        Mapping mapping;
-        make_mapping(before, after, mapping);
-        float rebased[3];
-        if (!rebase(mapping, destination_base[destination_corner].disps[sample], true, rebased) ||
-            !preserves(before,
-                       after,
-                       destination_base[destination_corner].disps[sample],
-                       rebased,
-                       true))
-        {
-          return "Native Multires preservation failed after separation";
-        }
-        std::copy_n(rebased, 3, destination_base[destination_corner].disps[sample]);
-
-        for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
-          MDisps &grid = layer.disps[destination_corner];
-          if (!grid.disps) {
-            continue;
+  /* Both contexts evaluate the undisplaced base limit surface. Validate
+   * the numerical transformation of every sample before writing any of
+   * them. Re-evaluate the same immutable frames in the publication pass;
+   * this avoids a second dense copy of the complete layer stack.
+   * This is a local payload dry-run, not a topology rollback. */
+  for (const bool publish : {false, true}) {
+    for (const int destination_corner : destination_to_source.index_range()) {
+      const int source_corner = destination_to_source[destination_corner];
+      for (int y = 0; y < side; y++) {
+        for (int x = 0; x < side; x++) {
+          const int sample = y * side + x;
+          const float u = side == 1 ? 0.0f : float(x) / float(side - 1);
+          const float v = side == 1 ? 0.0f : float(y) / float(side - 1);
+          const Frame before = multires_conform_frame(source_context, {source_corner, u, v});
+          const Frame after = multires_conform_frame(
+              destination_context, {destination_corner, u, v});
+          Mapping mapping;
+          if (!make_mapping(before, after, mapping)) {
+            return "Degenerate tangent frame at separated Multires boundary";
           }
-          if (!rebase(mapping, grid.disps[sample], false, rebased) ||
-              !preserves(before, after, grid.disps[sample], rebased, false))
+          float rebased[3];
+          float *native_sample = destination_base[destination_corner].disps[sample];
+          if (!rebase(mapping, native_sample, true, rebased) ||
+              !preserves(before, after, native_sample, rebased, true))
           {
-            return "Sculpt Layer preservation failed after separation";
+            return "Native Multires preservation failed after separation";
           }
-          std::copy_n(rebased, 3, grid.disps[sample]);
+          if (publish) {
+            std::copy_n(rebased, 3, native_sample);
+          }
+
+          for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
+            MDisps &grid = layer.disps[destination_corner];
+            if (!grid.disps) {
+              continue;
+            }
+            float *layer_sample = grid.disps[sample];
+            if (!rebase(mapping, layer_sample, false, rebased) ||
+                !preserves(before, after, layer_sample, rebased, false))
+            {
+              return "Sculpt Layer preservation failed after separation";
+            }
+            if (publish) {
+              std::copy_n(rebased, 3, layer_sample);
+            }
+          }
         }
       }
     }
