@@ -6,6 +6,7 @@
  * \ingroup edobj
  */
 
+#include <cstdio>
 #include <cstring>
 
 #include "MEM_guardedalloc.h"
@@ -28,6 +29,8 @@
 #include "BKE_image.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
+#include "BKE_object_types.hh"
+#include "BKE_paint.hh"
 #include "BKE_report.hh"
 #include "BKE_scene.hh"
 
@@ -180,7 +183,8 @@ static bool multiresbake_check(bContext *C, wmOperator *op)
               ok = false;
             }
             else {
-              if (ibuf->byte_data() == nullptr && ibuf->float_data() == nullptr) {
+              if (ibuf->x <= 0 || ibuf->y <= 0 ||
+                  (ibuf->byte_data() == nullptr && ibuf->float_data() == nullptr)) {
                 ok = false;
               }
 
@@ -229,6 +233,10 @@ static void clear_single_image(Image *image, ClearFlag flag)
       iuser.tile = tile.tile_number;
 
       ImBuf *ibuf = BKE_image_acquire_ibuf(image, &iuser, nullptr);
+      if (!ibuf || ibuf->x <= 0 || ibuf->y <= 0) {
+        BKE_image_release_ibuf(image, ibuf, nullptr);
+        continue;
+      }
 
       if (flag == CLEAR_TANGENT_NORMAL) {
         IMB_rectfill(ibuf, ibuf->can_contain_alpha() ? nor_alpha : nor_solid);
@@ -272,6 +280,20 @@ static void clear_images_poly(const Span<Image *> ob_image_array, const ClearFla
  * state. Partial publication of other objects is allowed; baking is not. */
 static bool multiresbake_flush_selected(bContext *C, wmOperator *op)
 {
+  /* Reject incompatible open edit transactions on every selected owner
+   * before publishing any one of them. The generic flush boundary is not
+   * an editor-stroke lifetime lock. */
+  bool busy = false;
+  CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
+    const Object *ob = base->object;
+    const SculptSession *ss = ob && ob->runtime ? ob->runtime->sculpt_session : nullptr;
+    busy |= ss && (ss->cache || ss->filter_cache || ss->expand_cache);
+  }
+  CTX_DATA_END;
+  if (busy) {
+    BKE_report(op->reports, RPT_ERROR, "Finish the active Sculpt operation before Multires baking");
+    return false;
+  }
   bool ok = true;
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     if (!multires_flush_sculpt_updates(base->object)) {
@@ -290,6 +312,7 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
 {
   Scene *scene = CTX_data_scene(C);
   int objects_baked = 0;
+  bool failed = false;
 
   if (!multiresbake_check(C, op) || !multiresbake_flush_selected(C, op)) {
     return OPERATOR_CANCELLED;
@@ -340,14 +363,22 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
     bake.base_mesh = id_cast<Mesh *>(object.data);
     bake.multires_modifier = get_multires_modifier(scene, &object, false);
 
-    RE_multires_bake_images(bake);
+    if (!RE_multires_bake_images(bake)) {
+      failed = true;
+      break;
+    }
 
     objects_baked++;
   }
   CTX_DATA_END;
 
+  if (failed) {
+    BKE_report(op->reports, RPT_ERROR, "Cannot prepare Multires bake surface; images may be partially updated");
+    return OPERATOR_CANCELLED;
+  }
   if (!objects_baked) {
     BKE_report(op->reports, RPT_ERROR, "No objects found to bake from");
+    return OPERATOR_CANCELLED;
   }
 
   return OPERATOR_FINISHED;
@@ -434,9 +465,14 @@ static void multiresbake_startjob(void *bkv, wmJobWorkerStatus *worker_status)
     bake.do_update = &worker_status->do_update;
     bake.progress = &worker_status->progress;
 
-    RE_multires_bake_images(bake);
+    const bool success = RE_multires_bake_images(bake);
 
     data.images = bake.images;
+    if (!success) {
+      std::fprintf(stderr, "[MULTIRES_BAKE] surface preparation failed; images may be partially updated\n");
+      worker_status->stop = true;
+      break;
+    }
 
     baked_objects++;
   }

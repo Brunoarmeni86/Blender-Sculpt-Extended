@@ -54,6 +54,7 @@ struct MultiresBakeRender {
   float *progress = nullptr;
 };
 
-void RE_multires_bake_images(MultiresBakeRender &bake);
+/** False if the native bake surface could not be prepared. */
+bool RE_multires_bake_images(MultiresBakeRender &bake);
 
 }  // namespace blender

@@ -2446,6 +2446,11 @@ static void bake_images(MultiresBakeRender &bake,
                        int(early_release));
         }
       }
+      else {
+        /* No result owns this acquired tile. Balance the acquire even when
+         * its buffer is empty or unavailable. */
+        BKE_image_release_ibuf(image, ibuf, nullptr);
+      }
     }
   }
 }
@@ -2595,6 +2600,9 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
   subdiv::Settings subdiv_settings;
   BKE_multires_subdiv_settings_init(&subdiv_settings, &multires_modifier);
   subdiv::Subdiv *subdiv = subdiv::update_from_mesh(nullptr, &subdiv_settings, &mesh);
+  if (!subdiv) {
+    return nullptr;
+  }
   subdiv::displacement_attach_from_multires(subdiv, &mesh, &multires_modifier);
 
   /* Initialization evaluation of the limit surface and the displacement. */
@@ -2644,9 +2652,17 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
 }  // namespace
 }  // namespace render
 
-void RE_multires_bake_images(MultiresBakeRender &bake)
+bool RE_multires_bake_images(MultiresBakeRender &bake)
 {
   using namespace blender::render;
+  if (!bake.base_mesh || !bake.multires_modifier ||
+      bake.multires_modifier->lvl < 0 ||
+      bake.multires_modifier->totlvl < bake.multires_modifier->lvl ||
+      bake.multires_modifier->totlvl > 13 ||
+      !ELEM(bake.type, R_BAKE_NORMALS, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT))
+  {
+    return false;
+  }
 
   if (multires_bake_quality_trace_enabled()) {
     const int side = multires_bake_quality_sample_side();
@@ -2674,6 +2690,9 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
     BakeStageTimer timer("ccg_create");
     subdiv_ccg = create_subdiv_ccg(*bake.base_mesh, *bake.multires_modifier);
   }
+  if (!subdiv_ccg) {
+    return false;
+  }
   const uint64_t built_normal_bytes = subdiv_ccg ?
       uint64_t(subdiv_ccg->normals.size()) * sizeof(float3) : 0;
   if (release_normals && subdiv_ccg) {
@@ -2695,6 +2714,9 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
   if (bake.multires_modifier->lvl != 0) {
     BakeStageTimer timer("bake_level_mesh");
     bake_level_mesh = create_bake_level_mesh(*bake.base_mesh, *bake.multires_modifier);
+    if (!bake_level_mesh) {
+      return false;
+    }
   }
 
   MultiresBakeResult result;
@@ -2736,6 +2758,7 @@ void RE_multires_bake_images(MultiresBakeRender &bake)
   if (bake_level_mesh != bake.base_mesh) {
     BKE_id_free(nullptr, bake_level_mesh);
   }
+  return true;
 }
 
 }  // namespace blender
