@@ -24,6 +24,10 @@ For fault campaigns use --copy-fail-after or --remap-fail-after on ordinary
 fixtures, or --solver-fail-after with --numeric/--carry. Require the exact
 matching clone_fault_after/remap_fault_after/solver_fault_after log marker
 in addition to the receipt; generic numeric refusal alone is not evidence.
+Use --direct-subset on an ordinary disconnected fixture, with the direct
+subset environment flag set; require the direct_subset=1 native log marker.
+Use --direct-reject for a connected cut or another unsupported direct input.
+Both must refuse publication, preserving the original Edit Mode state.
 """
 import argparse
 import json
@@ -70,12 +74,18 @@ def main():
     mode.add_argument("--carry", action="store_true")
     mode.add_argument("--edit-crease", choices=("VERT", "EDGE"))
     mode.add_argument("--ordinary-sync", action="store_true")
+    mode.add_argument("--direct-subset", action="store_true")
+    mode.add_argument("--direct-reject", action="store_true")
     mode.add_argument("--copy-fail-after", type=int, help="Ordinary fixture: refuse after N journal registrations")
     mode.add_argument("--remap-fail-after", type=int, help="Ordinary fixture: refuse after N tracked directory allocations")
     parser.add_argument("--solver-fail-after", type=int, help="Numeric/carry fixture: refuse after N staged solver lanes")
     parser.add_argument("--sync", action="store_true", help="Require detached Edit Mesh writeback with numeric/carry mode")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    require(not args.sync or args.numeric or args.carry, "--sync requires numeric or carry mode")
+    require(not args.sync or args.numeric or args.carry or args.direct_subset,
+            "--sync requires numeric, carry or direct-subset mode")
+    if args.direct_subset or args.direct_reject:
+        require(os.environ.get("BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01") == "1",
+                "direct subset environment flag required")
     if args.copy_fail_after is not None:
         require(1 <= args.copy_fail_after <= 1000000 and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_COPY_FAIL_AFTER") == str(args.copy_fail_after),
@@ -131,7 +141,9 @@ def main():
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
                 ("Separate carry probe refused exact High or multilayer native response" if args.carry else
                  "Separate Low solve probe refused native reconstruction") if args.solver_fail_after is not None else
-                "Separate detached Edit Mesh synchronized; publication is not yet available" if args.ordinary_sync else
+                "Separate direct subset requires disconnected fully selected face components without loose geometry or custom normals" if args.direct_reject else
+                "Separate direct subset validated; publication is not yet available" if args.direct_subset and not args.sync else
+                "Separate detached Edit Mesh synchronized; publication is not yet available" if args.ordinary_sync or args.direct_subset else
                 crease_refusal if args.edit_crease else
                 "Separate carry probe validated both children; publication is not yet available"
                 if args.carry else
@@ -152,6 +164,8 @@ def main():
                                           mode="copy_fault" if args.copy_fail_after is not None else
                                                "remap_fault" if args.remap_fail_after is not None else
                                                "solver_fault" if args.solver_fail_after is not None else
+                                               "direct_subset" if args.direct_subset else
+                                               "direct_reject" if args.direct_reject else
                                                "ordinary_sync" if args.ordinary_sync else
                                                "edited_crease_" + args.edit_crease.lower() if args.edit_crease else
                                                "carry" if args.carry else "numeric" if args.numeric else "partition",
@@ -160,6 +174,7 @@ def main():
                                           remap_fail_after=args.remap_fail_after,
                                           solver_fail_after=args.solver_fail_after,
                                           required_fault_log=required_fault_log,
+                                          required_direct_log="direct_subset=1" if args.direct_subset else None,
                                           detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: expected operator refusal and visible-state equality. Check required_fault_log and BSE_SEPARATE logs for native fault evidence.")
