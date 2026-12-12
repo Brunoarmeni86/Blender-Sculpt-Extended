@@ -478,6 +478,26 @@ class Contract(unittest.TestCase):
         self.assertIn("texture_mask_trial && (lower_level_commit || ccg.dirty.masks",native)
         self.assertIn("texture_mask_trial && (ccg->level != mmd->totlvl || ccg->dirty.masks",native)
 
+    def test_layer_visibility_animation_scalar_admission(self):
+        src=Path("source/blender/makesrna/intern/rna_modifier.cc").read_text()
+        setter=src.split("static void rna_MultiresSculptLayer_visible_set(",1)[1].split("/* LAYER_SELECT_METADATA",1)[0]
+        self.assertLess(setter.index("BKE_animsys_is_copying_to_original()"),
+                        setter.index("bke::multires_layers::commit(*ob)"))
+        self.assertIn("ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS",setter)
+        definition=src.split("static void rna_def_modifier_multires_sculpt_layer(",1)[1].split('RNA_def_property(srna, "visible", PROP_BOOLEAN, PROP_NONE);',1)[1]
+        definition=definition.split('RNA_def_property(srna, "group_id"',1)[0]
+        self.assertIn("PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE",definition)
+
+    def test_draw_transport_source_admission(self):
+        root=Path("source/blender/editors/sculpt_paint/mesh")
+        src=(root/"sculpt_draw_transport_v01.hh").read_text()
+        mesh=(root/"sculpt_draw_transport_mesh_v01.hh").read_text()
+        self.assertIn("Draw Transport requires an active mesh Sculpt session",src)
+        self.assertIn("Non-finite source grid sample",src)
+        self.assertIn("Duplicate source sample ownership",src)
+        self.assertLess(mesh.index("originals.contains(index)"),mesh.index("positions[index]-sample.position"))
+        self.assertLess(mesh.index("state.triangles.size() >= size_t(INT_MAX)"),mesh.index("mesh_source_triangle(state,tri);"))
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()

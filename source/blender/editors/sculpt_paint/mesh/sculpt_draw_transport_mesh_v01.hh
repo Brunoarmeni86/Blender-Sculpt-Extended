@@ -48,7 +48,13 @@ inline bool capture_mesh(State &state, Object &ob, const Depsgraph &depsgraph)
     state.preview_nodes.push_back(int(&node-nodes.data()));
     for (const int j:verts.index_range()) {
       const int index=verts[j];
+      if (index < 0 || index >= positions.size() || originals.contains(index)) {
+        return fail(state,"Invalid or duplicate source vertex ownership");
+      }
       ReferenceSample sample;sample.index=index;sample.position=original->positions[j];sample.normal=original->normals[j];
+      if (!finite(sample.position) || !finite(sample.normal)) {
+        return fail(state,"Nonfinite source mesh sample");
+      }
       originals.add(index,sample);
       const float3 delta=positions[index]-sample.position;
       if (!finite(delta)) { return fail(state,"Nonfinite mesh imprint"); }
@@ -76,10 +82,14 @@ inline bool capture_mesh(State &state, Object &ob, const Depsgraph &depsgraph)
       }
       if (math::length_squared(math::cross(tri.co[1]-tri.co[0],tri.co[2]-tri.co[0]))<1e-24f) { continue; }
       if (changed) { for (const float3 &co:tri.co) { state.support=std::max(state.support,math::distance(co,state.center)); } }
+      if (state.triangles.size() >= size_t(INT_MAX)) {
+        return fail(state,"BVH primitive IDs cannot represent this mesh footprint");
+      }
       mesh_source_triangle(state,tri);
     }
   }
-  if (state.triangles.empty() || state.triangles.size()>size_t(INT_MAX)) { return fail(state,"Invalid mesh imprint triangle count"); }
+  if (state.triangles.empty() || state.triangles.size()>size_t(INT_MAX) ||
+      !std::isfinite(state.support)) { return fail(state,"Invalid mesh imprint footprint"); }
   std::sort(state.source_deltas.begin(),state.source_deltas.end(),[](const State::Pending &a,const State::Pending &b){return a.index<b.index;});
   state.tree=BLI_bvhtree_new(int(state.triangles.size()),0.0f,4,6);
   if (!state.tree) { return fail(state,"Cannot allocate source mesh BVH"); }

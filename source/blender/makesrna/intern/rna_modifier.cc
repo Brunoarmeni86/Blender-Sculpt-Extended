@@ -2193,6 +2193,17 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
   if (!ob || !layer) { return; }
   const bool old_value = (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0;
   if (old_value == value) { return; }
+  /* Animation evaluation and sync must never commit a sculpt stroke or
+   * retire the original CCG from within graph evaluation. */
+  if (DEG_is_evaluated_id(ptr->owner_id) || BKE_animsys_is_copying_to_original()) {
+    bke::multires_layers::set_visible(*layer, value);
+    return;
+  }
+  if ((ob->mode & OB_MODE_SCULPT) == 0) {
+    bke::multires_layers::set_visible(*layer, value);
+    DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
+    return;
+  }
   /* Flush using the old composition, then publish exactly the changed weight.
    * A repeated Show/Hide assignment must neither alter the surface nor REC. */
   if (!bke::multires_layers::commit(*ob)) {
@@ -4091,7 +4102,7 @@ static void rna_def_modifier_multires_sculpt_layer(BlenderRNA *brna)
   prop = RNA_def_property(srna, "visible", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", MULTIRES_SCULPT_LAYER_VISIBLE);
   RNA_def_property_boolean_funcs(prop, nullptr, "rna_MultiresSculptLayer_visible_set");
-  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
+  RNA_def_property_flag(prop, PROP_ANIMATABLE | PROP_FORCE_GEOMETRY_EVAL | PROP_NO_DEG_UPDATE);
   RNA_def_property_ui_text(prop, "Visible", "Include this layer in the evaluated surface");
   RNA_def_property_update(prop, 0, "rna_MultiresSculptLayer_visible_update");
 

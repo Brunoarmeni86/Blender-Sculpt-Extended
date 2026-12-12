@@ -209,11 +209,17 @@ inline bool enabled(const Brush &brush)
 }
 inline const char *preflight(bContext *C, const Brush &brush, const wmOperator &op)
 {
-  const SculptSession *ss = CTX_data_active_object(C)->runtime->sculpt_session;
-  const MultiresModifierData *mmd = ss ? ss->multires_modifier : nullptr;
-  const Object &ob = *CTX_data_active_object(C);
+  const Object *active = CTX_data_active_object(C);
+  const ToolSettings *settings = CTX_data_tool_settings(C);
+  if (!active || active->type != OB_MESH || !active->runtime ||
+      !active->runtime->sculpt_session || !active->data || !settings || !settings->sculpt) {
+    return "Draw Transport requires an active mesh Sculpt session";
+  }
+  const SculptSession *ss = active->runtime->sculpt_session;
+  const MultiresModifierData *mmd = ss->multires_modifier;
+  const Object &ob = *active;
   const Mesh &mesh = *id_cast<Mesh *>(ob.data);
-  const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
+  const Sculpt &sd = *settings->sculpt;
   if (brush.sculpt_brush_type != SCULPT_BRUSH_TYPE_DRAW || brush.stroke_method != BRUSH_STROKE_ANCHORED ||
       brush.falloff_shape != PAINT_FALLOFF_SHAPE_SPHERE || (brush.flag & BRUSH_EDGE_TO_EDGE) ||
       RNA_enum_get(op.ptr, "brush_toggle") != int(BrushSwitchMode::None))
@@ -319,11 +325,16 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
     if (original->positions.size() != node.grids().size()*area ||
         original->normals.size() != original->positions.size()) { return fail(state,"Undo/source grid layout differs"); }
     if (!state.reference_path) { state.preview_nodes.push_back(int(&node-nodes.data())); }
-    int base = 0;
+    int64_t base = 0;
     for (const int grid : node.grids()) {
       if (grid < 0 || grid >= state.ccg->grids_num) { return fail(state,"Invalid source grid index"); }
       for (int j=0; j<area; j++) {
-        const float3 delta = state.ccg->positions[grid*area+j]-original->positions[base+j];
+        const float3 before = original->positions[base+j];
+        const float3 current = state.ccg->positions[grid*area+j];
+        const float3 delta = current - before;
+        if (!finite(before) || !finite(current) || !finite(delta)) {
+          return fail(state,"Non-finite source grid sample");
+        }
         if (math::length_squared(delta)>0.0f) { state.source_deltas.push_back({grid*area+j,delta}); }
       }
       if (!state.reference_path) {
@@ -378,9 +389,17 @@ inline bool capture(State &state, Object &ob, const Depsgraph &depsgraph)
       base += area;
     }
   }
-  if (!any_delta) { return fail(state,"No nonzero displacement in the Anchored imprint"); }
+  if (!any_delta || !std::isfinite(state.support)) {
+    return fail(state,"No finite nonzero displacement in the Anchored imprint");
+  }
   std::sort(state.source_deltas.begin(), state.source_deltas.end(),
             [](const State::Pending &a, const State::Pending &b) { return a.index<b.index; });
+  if (std::adjacent_find(state.source_deltas.begin(), state.source_deltas.end(),
+                         [](const State::Pending &a, const State::Pending &b) {
+                           return a.index == b.index;
+                         }) != state.source_deltas.end()) {
+    return fail(state,"Duplicate source sample ownership");
+  }
   state.tree = BLI_bvhtree_new(int(state.triangles.size()), 0.0f, 4, 6);
   if (!state.tree) { return fail(state,"Cannot allocate the source BVH"); }
   for (int i = 0; i < int(state.triangles.size()); i++) {
