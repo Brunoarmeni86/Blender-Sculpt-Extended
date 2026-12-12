@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "DNA_image_types.h"
 #include "DNA_layer_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_object_types.h"
@@ -89,6 +91,13 @@ struct BakeCageDeleter {
   }
 };
 using OwnedBakeCage = std::unique_ptr<Mesh, BakeCageDeleter>;
+struct PreparedBakeDeleter {
+  void operator()(MultiresBakePrepared *prepared) const
+  {
+    RE_multires_bake_prepared_free(prepared);
+  }
+};
+using OwnedPreparedBake = std::unique_ptr<MultiresBakePrepared, PreparedBakeDeleter>;
 
 struct MultiresBakerJobData {
   MultiresBakerJobData *next = nullptr, *prev = nullptr;
@@ -99,6 +108,8 @@ struct MultiresBakerJobData {
   /* Base mesh at the input of the multiresolution modifier. */
   Mesh *base_mesh = nullptr;
   OwnedBakeCage owned_cage;
+  OwnedPreparedBake prepared;
+  Set<Image *> retained_images;
 
   /* Multi-resolution modifier which is being baked. */
   MultiresModifierData *multires_modifier = nullptr;
@@ -111,6 +122,7 @@ struct MultiresBakerJobData {
 struct MultiresBakeJob {
   Scene *scene;
   ListBaseT<MultiresBakerJobData> data;
+  wmWindowManager *locked_wm = nullptr;
   /** Clear the images before baking */
   bool bake_clear;
   /** Margin size in pixels. */
@@ -530,6 +542,12 @@ static wmOperatorStatus multiresbake_image_exec_locked(bContext *C, wmOperator *
 /**
  * Multi-resolution-bake adopted for job-system executing.
  */
+static bool multiresbake_prepared_job_enabled()
+{
+  const char *value = std::getenv("BLENDER_MULTIRES_BAKE_PREPARED_JOB_V01");
+  return value && value[0] == '1' && value[1] == '\0';
+}
+
 static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList *reports)
 {
   Scene *scene = CTX_data_scene(C);
@@ -550,6 +568,15 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
   bkj->use_low_resolution_mesh = scene->r.bake.flag & R_BAKE_LORES_MESH;
   bkj->bake_clear = scene->r.bake.flag & R_BAKE_CLEAR;
 
+  const bool prepared_enabled = multiresbake_prepared_job_enabled();
+  int selected_count = 0;
+  CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
+    if (base->object) {
+      selected_count++;
+    }
+  }
+  CTX_DATA_END;
+
   CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
     Object &object = *base->object;
     BLI_assert(object.type == OB_MESH);
@@ -561,13 +588,58 @@ static bool init_multiresbake_job(bContext *C, MultiresBakeJob *bkj, ReportList 
     if (!multiresbake_capture_cage(depsgraph, scene, object, data->base_mesh,
                                   data->owned_cage, reports) ||
         !multiresbake_capture_source(depsgraph, scene, object, data->multires_modifier,
-                                     data->texture_mapping_matrix, reports) ||
-        !multiresbake_capture_shrinkwrap(depsgraph, object, *data->multires_modifier,
-                                        nullptr, reports))
+                                     data->texture_mapping_matrix, reports))
     {
       MEM_delete(data);
       ok = false;
       break;
+    }
+
+    MultiresBakeRender prepare;
+    prepare.base_mesh = data->base_mesh;
+    prepare.multires_modifier = data->multires_modifier;
+    prepare.texture_mapping_matrix = data->texture_mapping_matrix;
+    prepare.type = bkj->type;
+    prepare.displacement_space = bkj->displacement_space;
+    prepare.use_low_resolution_mesh = bkj->use_low_resolution_mesh;
+    if (!multiresbake_capture_shrinkwrap(depsgraph, object, *data->multires_modifier,
+                                        prepared_enabled ? &prepare : nullptr, reports))
+    {
+      MEM_delete(data);
+      ok = false;
+      break;
+    }
+    if (prepare.shrinkwrap_modifier) {
+      /* Bound the retained HR surface count to one. Do not prepare all
+       * selected objects on the main thread or copy a dense master. */
+      if (selected_count != 1 || G.is_rendering ||
+          WM_jobs_has_running(CTX_wm_manager(C)))
+      {
+        BKE_report(reports, RPT_ERROR,
+                   "Experimental live Shrinkwrap Bake requires one selected object and no active jobs");
+        MEM_delete(data);
+        ok = false;
+        break;
+      }
+      G.is_break = false;
+      data->prepared.reset(RE_multires_bake_prepare(prepare));
+      if (!data->prepared) {
+        BKE_report(reports, RPT_ERROR, "Cannot prepare detached Multires Shrinkwrap surface");
+        MEM_delete(data);
+        ok = false;
+        break;
+      }
+      /* The prepared geometry owns its reference and samples. No source
+       * mesh, modifier or graph pointer may be passed to the raster job. */
+      data->base_mesh = nullptr;
+      data->multires_modifier = nullptr;
+      data->owned_cage.reset();
+      for (Image *image : data->ob_image) {
+        if (image && !data->retained_images.contains(image)) {
+          data->retained_images.add(image);
+          id_us_plus_no_lib(&image->id);
+        }
+      }
     }
 
     BLI_addtail(&bkj->data, data);
@@ -612,11 +684,14 @@ static void multiresbake_startjob(void *bkv, wmJobWorkerStatus *worker_status)
     bake.do_update = &worker_status->do_update;
     bake.progress = &worker_status->progress;
 
-    const bool success = RE_multires_bake_images(bake);
+    const bool success = data.prepared ?
+                             RE_multires_bake_prepared(bake, *data.prepared) :
+                             RE_multires_bake_images(bake);
 
     data.images = bake.images;
     if (!success) {
-      std::fprintf(stderr, "[MULTIRES_BAKE] surface preparation failed; images may be partially updated\n");
+      BKE_report(worker_status->reports, RPT_WARNING,
+                 "Multires bake failed or was canceled; images may be partially updated");
       worker_status->stop = true;
       break;
     }
@@ -639,16 +714,27 @@ static void multiresbake_freejob(void *bkv)
       BKE_image_partial_update_mark_full_update(image);
     }
 
+    for (Image *image : data->retained_images) {
+      id_us_min(&image->id);
+    }
     MEM_delete(data);
     data = next;
   }
 
+  if (bkj->locked_wm) {
+    G.is_rendering = false;
+    WM_locked_interface_set(bkj->locked_wm, false);
+  }
   MEM_delete(bkj);
 }
 
 static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
 {
   Scene *scene = CTX_data_scene(C);
+  if (WM_jobs_test(CTX_wm_manager(C), scene, WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
+    BKE_report(op->reports, RPT_ERROR, "A Multires bake is already running");
+    return OPERATOR_CANCELLED;
+  }
 
   if (!multiresbake_check(C, op) || !multiresbake_flush_selected(C, op)) {
     return OPERATOR_CANCELLED;
@@ -678,6 +764,14 @@ static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
   WM_jobs_callbacks(wm_job, multiresbake_startjob, nullptr, nullptr, nullptr);
 
   G.is_break = false;
+  if (bkr->data.first->prepared) {
+    /* Mirror native render's conservative interface exclusion while the
+     * worker uses retained image IDs. This is not a universal Python/ID
+     * mutation lease; keep the new route experimental. */
+    bkr->locked_wm = CTX_wm_manager(C);
+    G.is_rendering = true;
+    WM_locked_interface_set_with_flags(bkr->locked_wm, REGION_DRAW_LOCK_RENDER);
+  }
 
   WM_jobs_start(CTX_wm_manager(C), wm_job);
   WM_cursor_wait(false);

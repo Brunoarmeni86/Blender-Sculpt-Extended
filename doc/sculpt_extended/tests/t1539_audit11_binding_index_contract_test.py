@@ -990,7 +990,7 @@ class Contract(unittest.TestCase):
         self.assertLess(bake.index("if (!bake_level_mesh || !reference.ready"),bake.index("bake_images(bake,"))
         self.assertLess(bake.index("!bake_level_mesh"),bake.index("initialize_images(bake)"))
         self.assertIn("if (!RE_multires_bake_images(bake))",editor)
-        self.assertIn("const bool success = RE_multires_bake_images(bake)",editor)
+        self.assertIn("RE_multires_bake_images(bake);",editor)
         self.assertIn("images may be partially updated",editor)
 
     def test_bake_reference_refiner_and_invocation_scoped_geometry(self):
@@ -1174,7 +1174,7 @@ class Contract(unittest.TestCase):
         self.assertIn("bke::multires_layers::shrinkwrap_mesh_masks(",mod)
         self.assertIn("shrinkwrap_l0_reference",batch)
         self.assertIn("Live Multires Shrinkwrap currently requires synchronous Bake",editor)
-        self.assertIn("nullptr, reports))",editor)
+        self.assertIn("prepared_enabled ? &prepare : nullptr, reports))",editor)
         self.assertIn("&bake, op->reports))",editor)
 
     def test_bake_clear_deferred_and_shared_image_ledger(self):
@@ -1260,5 +1260,24 @@ class Contract(unittest.TestCase):
         self.assertLess(consume.index("prepared.consumed = true"),consume.index("raster_prepared_pass("))
         self.assertIn("bake.multires_modifier ||",consume)
         self.assertIn("prepared.level_mesh.reset();",consume)
+
+    def test_bake_prepared_live_job_admission_and_cleanup(self):
+        src=Path("source/blender/editors/object/object_bake.cc").read_text()
+        init=src.split("static bool init_multiresbake_job(",1)[1].split("static void multiresbake_startjob(",1)[0]
+        self.assertIn("selected_count != 1",init)
+        self.assertIn("WM_jobs_has_running",init)
+        self.assertLess(init.index("RE_multires_bake_prepare(prepare)"),init.index("data->base_mesh = nullptr"))
+        self.assertLess(init.index("data->multires_modifier = nullptr"),init.index("data->owned_cage.reset()"))
+        self.assertIn("id_us_plus_no_lib(&image->id)",init)
+        worker=src.split("static void multiresbake_startjob(",1)[1].split("static void multiresbake_freejob(",1)[0]
+        self.assertIn("RE_multires_bake_prepared(bake, *data.prepared)",worker)
+        self.assertNotIn("CTX_data_",worker)
+        self.assertNotIn("RE_multires_bake_prepare(prepare)",worker)
+        cleanup=src.split("static void multiresbake_freejob(",1)[1].split("static wmOperatorStatus multiresbake_image_exec(",1)[0]
+        self.assertIn("id_us_min(&image->id)",cleanup)
+        self.assertIn("WM_locked_interface_set(bkj->locked_wm, false)",cleanup)
+        invoke=src.split("static wmOperatorStatus multiresbake_image_exec(",1)[1]
+        self.assertLess(invoke.index("WM_locked_interface_set_with_flags("),invoke.index("WM_jobs_start("))
+        self.assertIn("BLENDER_MULTIRES_BAKE_PREPARED_JOB_V01",src)
 
 if __name__ == "__main__": unittest.main()
