@@ -27,6 +27,7 @@
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
 
+#include <array>
 #include <vector>
 #include <string>
 #include <new>
@@ -2686,14 +2687,17 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
  * the rest of the modifier graph. Evaluators are scoped inside this guard. */
 class SeparateSolverStageGuard {
   bke::multires_layer_residual::SeparateOwnedPages protected_pages_;
-  bke::multires_layer_residual::SeparateAllocationLedger ledger_;
+  bke::multires_layer_residual::SeparateAllocationLedger &ledger_;
   MultiresModifierData &child_;
+  std::array<void *, 8> lanes_{};
   bool committed_ = false;
   size_t installed_ = 0;
   size_t fail_after_ = 0;
 
  public:
-  explicit SeparateSolverStageGuard(MultiresModifierData &child) : child_(child)
+  SeparateSolverStageGuard(MultiresModifierData &child,
+                           bke::multires_layer_residual::SeparateAllocationLedger &ledger)
+      : ledger_(ledger), child_(child)
   {
     const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SOLVER_FAIL_AFTER");
     if (flag && flag[0]) {
@@ -2719,7 +2723,8 @@ class SeparateSolverStageGuard {
   template<typename T>
   bool install(T *&slot, int &count, const Span<T> values, const char *name)
   {
-    if (slot || count || values.is_empty() || values.size() > std::numeric_limits<int>::max()) {
+    if (slot || count || values.is_empty() || values.size() > std::numeric_limits<int>::max() ||
+        installed_ >= lanes_.size()) {
       return false;
     }
     T *allocation = MEM_new_array<T>(values.size(), name);
@@ -2734,7 +2739,8 @@ class SeparateSolverStageGuard {
       return false;
     }
     /* Deliberate failure after registration and before descriptor attachment. */
-    if (++installed_ == fail_after_) {
+    lanes_[installed_++] = allocation;
+    if (installed_ == fail_after_) {
       std::fprintf(stderr, "[BSE_SEPARATE] solver_fault_after=%zu publish=0\n", installed_);
       return false;
     }
@@ -2746,22 +2752,28 @@ class SeparateSolverStageGuard {
 
   void commit() noexcept
   {
-    ledger_.release_all_to_owner();
-    committed_ = true;
+    committed_ = true; /* The pair-wide ledger retains these lanes. */
   }
 
   ~SeparateSolverStageGuard()
   {
-    if (committed_) return;
+    if (committed_ || installed_ == 0) return;
+    const auto owns = [&](const void *p) {
+      return p && std::find(lanes_.begin(), lanes_.begin() + installed_, p) !=
+                      lanes_.begin() + installed_;
+    };
     for (MultiresSculptLayer &layer : child_.sculpt_layers) {
-      if (ledger_.contains(layer.axis_stage)) {
+      if (owns(layer.axis_stage)) {
         layer.axis_stage = nullptr;
         layer.axis_stage_num = 0;
       }
-      if (ledger_.contains(layer.residual_stage)) {
+      if (owns(layer.residual_stage)) {
         layer.residual_stage = nullptr;
         layer.residual_stage_num = 0;
       }
+    }
+    for (size_t i = 0; i < installed_; i++) {
+      ledger_.dispose(lanes_[i]);
     }
   }
 };
@@ -2772,7 +2784,8 @@ bool bke::multires_layers::separate_corrected_carry_probe(
     const Mesh &child_mesh,
     MultiresModifierData &child,
     const std::vector<multires_layer_residual::SeparateLayerPlan> &plans,
-    const bool first)
+    const bool first,
+    multires_layer_residual::SeparateAllocationLedger &ledger)
 try
 {
   namespace storage = multires_layer_residual;
@@ -2809,7 +2822,7 @@ try
   std::vector<MultiresSculptLayer *> children;
   for (const auto &l : source.sculpt_layers) originals.push_back(&l);
   for (auto &l : child.sculpt_layers) children.push_back(&l);
-  SeparateSolverStageGuard stage_guard(child);
+  SeparateSolverStageGuard stage_guard(child, ledger);
   if (!stage_guard.admit(source_mesh, source, child_mesh)) return false;
   size_t used_plans = 0;
   for (int k = 0; k < count; k++) {
@@ -3010,7 +3023,8 @@ bool bke::multires_layers::separate_corrected_low_probe(
     const MultiresModifierData &source,
     const Mesh &child_mesh,
     MultiresModifierData &child,
-    const multires_layer_residual::CorrectionState &prior)
+    const multires_layer_residual::CorrectionState &prior,
+    multires_layer_residual::SeparateAllocationLedger &ledger)
 try
 {
   namespace storage = multires_layer_residual;
@@ -3086,7 +3100,7 @@ try
   if (retained != prior.low.size()) {
     return false;
   }
-  SeparateSolverStageGuard stage_guard(child);
+  SeparateSolverStageGuard stage_guard(child, ledger);
   if (!stage_guard.admit(source_mesh, source, child_mesh)) return false;
 
   using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
