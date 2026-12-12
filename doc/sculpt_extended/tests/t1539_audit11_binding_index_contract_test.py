@@ -1452,6 +1452,27 @@ class Contract(unittest.TestCase):
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         self.assertEqual(editor.count("remap_after_topology_edit(candidate, *part, nullptr, {}, true)"),2)
 
+    def test_separate_solver_lane_provenance(self):
+        src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
+        guard=src.split("class SeparateSolverStageGuard {",1)[1].split("bool bke::multires_layers::separate_corrected_carry_probe(",1)[0]
+        self.assertIn("separate_source_ownership_valid(source_mesh, source, &protected_pages_)",guard)
+        self.assertIn("separate_source_ownership_valid(child_mesh, child_, &protected_pages_)",guard)
+        self.assertLess(guard.index("ledger_.track_fresh(allocation,"),guard.index("slot = allocation;"))
+        self.assertLess(guard.index("++installed_ == fail_after_"),guard.index("slot = allocation;"))
+        self.assertIn("!protected_pages_.contains(allocation) && !ledger_.contains(allocation)",guard)
+        self.assertIn("ledger_.release_all_to_owner();",guard)
+        self.assertIn("if (ledger_.contains(layer.axis_stage))",guard)
+        self.assertIn("if (ledger_.contains(layer.residual_stage))",guard)
+        self.assertIn("layer.axis_stage = nullptr;",guard)
+        self.assertIn("layer.residual_stage = nullptr;",guard)
+        for marker,end in (("separate_corrected_carry_probe(", "bool bke::multires_layers::separate_corrected_low_probe("),
+                           ("separate_corrected_low_probe(", "const char *multiresModifier_conform_layers(")):
+            probe=src.split("bool bke::multires_layers::"+marker,1)[1].split(end,1)[0]
+            self.assertLess(probe.index("stage_guard.admit("),probe.index("stage_guard.install("))
+            self.assertLess(probe.index("stage_guard.install("),probe.index("stage_guard.commit();"))
+            self.assertIn("catch (...) {",probe)
+        self.assertLess(src.index("stage_guard.commit();",src.index("for (const auto &w : witnesses)")),src.index("bool bke::multires_layers::separate_corrected_low_probe("))
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
@@ -1484,8 +1505,8 @@ class Contract(unittest.TestCase):
                        "solve::propose_coupled_low(matrix, rhs_values, values)",
                        "displacement_raw_layer_response_stable01("):
             self.assertIn(marker,probe)
-        self.assertLess(probe.index("before.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
-        self.assertLess(probe.index("after.reset();"),probe.index("layer.residual_stage = MEM_new_array"))
+        self.assertLess(probe.index("before.reset();"),probe.index("stage_guard.install(layer.residual_stage"))
+        self.assertLess(probe.index("after.reset();"),probe.index("stage_guard.install(layer.residual_stage"))
         self.assertLess(probe.index("solve::response_matches(w.expected_low, actual)"),
                         probe.index("BKE_subdiv_to_ccg("))
         self.assertIn("std::adjacent_find(new_sorted.begin()",probe)
@@ -1521,15 +1542,15 @@ class Contract(unittest.TestCase):
         probe=src.split("bool bke::multires_layers::separate_corrected_carry_probe(",1)[1].split("bool bke::multires_layers::separate_corrected_low_probe(",1)[0]
         for marker in ("storage::same_axis_record(expected", "storage::same_record(expected",
                        "std::memcmp(b.disps[sample], high", "used_plans != plans.size()",
-                       "next.axis_stage = MEM_new_array", "next.residual_stage = MEM_new_array",
+                       "stage_guard.install(next.axis_stage", "stage_guard.install(next.residual_stage",
                        "displacement_bind_staged_corrections(*eval, mesh, mmd)",
                        "std::vector<MultiresSculptLayer> ol(count), nl(count)",
                        "exact_low(al, bl)", "BKE_subdiv_to_ccg(",
                        "storage::separate_carry_witnesses(count, witnesses)",
                        "verify(w.isolated, w.omitted, w.strength, w.plain)"):
             self.assertIn(marker,probe)
-        self.assertLess(probe.index("next.axis_stage = MEM_new_array"),probe.index("auto before = evaluator("))
-        self.assertLess(probe.index("next.residual_stage = MEM_new_array"),probe.index("auto before = evaluator("))
+        self.assertLess(probe.index("stage_guard.install(next.axis_stage"),probe.index("auto before = evaluator("))
+        self.assertLess(probe.index("stage_guard.install(next.residual_stage"),probe.index("auto before = evaluator("))
         editor=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         corrected=editor.split("if (corrected) {",1)[1].split("Object source_before = dna::shallow_copy(object);",2)[1]
         self.assertNotIn("MEM_SAFE_DELETE(layer.axis_stage);",corrected)
