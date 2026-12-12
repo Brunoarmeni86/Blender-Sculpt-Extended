@@ -132,6 +132,18 @@ bool separate_channel_subset_matches(const Mesh &source_mesh,
                                      const Mesh &child_mesh,
                                      const MultiresModifierData &child);
 
+/* Conservative Axis/Low carry on an already rebased detached child.
+ * Both correction kinds retain their own storage and exact High witness.
+ * Verify full, muted, omitted and isolated signed-strength native views.
+ * Failure requires discarding the child. No publication authorization. */
+bool separate_corrected_carry_probe(
+    const Mesh &source_mesh,
+    const MultiresModifierData &source,
+    const Mesh &child_mesh,
+    MultiresModifierData &child,
+    const std::vector<multires_layer_residual::SeparateLayerPlan> &plans,
+    bool first);
+
 bool separate_corrected_low_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
