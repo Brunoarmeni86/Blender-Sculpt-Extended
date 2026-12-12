@@ -18,7 +18,9 @@
 
 #include "DNA_image_types.h"
 #include "DNA_layer_types.h"
+#include "DNA_material_types.h"
 #include "DNA_mesh_types.h"
+#include "DNA_node_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
@@ -35,7 +37,9 @@
 #include "BKE_image.hh"
 #include "BKE_modifier.hh"
 #include "BKE_lib_id.hh"
+#include "BKE_material.hh"
 #include "BKE_mesh.hh"
+#include "BKE_node_legacy_types.hh"
 #include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
 #include "BKE_object_types.hh"
@@ -48,6 +52,9 @@
 
 #include "IMB_imbuf.hh"
 #include "IMB_imbuf_types.hh"
+
+#include "RNA_access.hh"
+#include "RNA_define.hh"
 
 #include "WM_api.hh"
 #include "WM_types.hh"
@@ -136,7 +143,7 @@ struct MultiresBakeJob {
   bool use_low_resolution_mesh;
 };
 
-static bool multiresbake_check(bContext *C, wmOperator *op)
+static bool multiresbake_check(bContext *C, wmOperator *op, const bool check_active_images = true)
 {
   Scene *scene = CTX_data_scene(C);
   Object *ob;
@@ -186,7 +193,7 @@ static bool multiresbake_check(bContext *C, wmOperator *op)
 
       ok = false;
     }
-    else {
+    else if (check_active_images) {
       const bke::AttributeAccessor attributes = mesh->attributes();
       const VArraySpan material_indices = *attributes.lookup<int>("material_index",
                                                                   bke::AttrDomain::Face);
@@ -942,6 +949,210 @@ static wmOperatorStatus bake_image_exec(bContext *C, wmOperator *op)
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
 
   return result;
+}
+
+/* Explicit destinations are top-level Image Texture nodes named by the
+ * caller. The same node name can bind a different image in each material.
+ * No active-node changes, image allocation or source writes here. */
+static Image *multiresbake_named_image(Object &object, const int slot, const char *name)
+{
+  Material *material = BKE_object_material_get(&object, slot + 1);
+  if (!material || !material->nodetree) {
+    return nullptr;
+  }
+  for (bNode &node : material->nodetree->nodes) {
+    if (STREQ(node.name, name)) {
+      return node.type_legacy == SH_NODE_TEX_IMAGE ? id_cast<Image *>(node.id) : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+static bool multiresbake_batch_image_valid(Image &image)
+{
+  if (BLI_listbase_is_empty(&image.tiles)) {
+    return false;
+  }
+  for (ImageTile &tile : image.tiles) {
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile = tile.tile_number;
+    ImBuf *ibuf = BKE_image_acquire_ibuf(&image, &user, nullptr);
+    const bool valid = ibuf && ibuf->x > 0 && ibuf->y > 0 &&
+                       (ibuf->byte_data() || ibuf->float_data()) &&
+                       (!ibuf->float_data() || ELEM(ibuf->channels, 0, 4));
+    BKE_image_release_ibuf(&image, ibuf, nullptr);
+    if (!valid) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Initial native batch UI is deliberately synchronous and single-object:
+ * the same evaluated source snapshot is used for every pass. In particular
+ * this does not widen the detached async job's ownership contract. */
+static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
+{
+  Scene *scene = CTX_data_scene(C);
+  if (!scene || !(scene->r.bake.flag & R_BAKE_MULTIRES) || G.is_rendering ||
+      WM_jobs_has_running(CTX_wm_manager(C)))
+  {
+    BKE_report(op->reports, RPT_ERROR, "Enable Bake from Multires and finish active jobs first");
+    return OPERATOR_CANCELLED;
+  }
+
+  Object *object = nullptr;
+  int selected_count = 0;
+  CTX_DATA_BEGIN (C, Base *, base, selected_editable_bases) {
+    object = base->object;
+    selected_count++;
+  }
+  CTX_DATA_END;
+  if (selected_count != 1 || object != CTX_data_active_object(C) ||
+      object->type != OB_MESH || object->mode != OB_MODE_OBJECT)
+  {
+    BKE_report(op->reports, RPT_ERROR, "Select one active Multires mesh in Object Mode");
+    return OPERATOR_CANCELLED;
+  }
+  if (!multiresbake_check(C, op, false)) {
+    return OPERATOR_CANCELLED;
+  }
+
+  Mesh *mesh = id_cast<Mesh *>(object->data);
+  if (!mesh || mesh->faces_num == 0 || object->totcol <= 0) {
+    BKE_report(op->reports, RPT_ERROR, "Multipass requires faces with material image destinations");
+    return OPERATOR_CANCELLED;
+  }
+  const bke::AttributeAccessor attributes = mesh->attributes();
+  const VArraySpan<int> material_indices = *attributes.lookup_or_default<int>(
+      "material_index", bke::AttrDomain::Face, 0);
+  Set<int> used_slots;
+  for (const int slot : material_indices) {
+    if (slot < 0 || slot >= object->totcol) {
+      BKE_report(op->reports, RPT_ERROR, "Invalid face material slot");
+      return OPERATOR_CANCELLED;
+    }
+    used_slots.add(slot);
+  }
+
+  struct PassInput {
+    const char *node_property;
+    const char *lowres_property;
+    eBakeType type;
+    eBakeSpace space;
+  };
+  const PassInput inputs[] = {
+      {"normal_node", nullptr, R_BAKE_NORMALS, R_BAKE_SPACE_OBJECT},
+      {"vector_tangent_node", "vector_tangent_lowres", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_TANGENT},
+      {"vector_object_node", "vector_object_lowres", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
+      {"displacement_node", "displacement_lowres", R_BAKE_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
+  };
+  Vector<MultiresBakeRender> passes;
+  Set<Image *> all_images;
+  /* Admit all destinations, including every UDIM tile, before any raster
+   * output or pending sculpt publication. Duplicate images across maps
+   * are rejected, but sharing one atlas within the same map is allowed. */
+  for (const PassInput &input : inputs) {
+    char node_name[64];
+    RNA_string_get(op->ptr, input.node_property, node_name);
+    if (!node_name[0]) {
+      continue;
+    }
+    MultiresBakeRender pass;
+    pass.type = input.type;
+    pass.displacement_space = input.space;
+    pass.use_low_resolution_mesh = !input.lowres_property ||
+                                   RNA_boolean_get(op->ptr, input.lowres_property);
+    pass.bake_margin = scene->r.bake.margin;
+    pass.bake_margin_type = input.type == R_BAKE_NORMALS ?
+                                R_BAKE_EXTEND : eBakeMarginType(scene->r.bake.margin_type);
+    Set<Image *> pass_images;
+    for (int slot = 0; slot < object->totcol; slot++) {
+      Image *image = nullptr;
+      if (used_slots.contains(slot)) {
+        image = multiresbake_named_image(*object, slot, node_name);
+        if (!image || all_images.contains(image) ||
+            (!pass_images.contains(image) && !multiresbake_batch_image_valid(*image)))
+        {
+          BKE_reportf(op->reports, RPT_ERROR,
+                      "Invalid or shared destination '%s' in material slot %d",
+                      node_name, slot + 1);
+          return OPERATOR_CANCELLED;
+        }
+        pass_images.add(image);
+      }
+      pass.ob_image.append(image);
+    }
+    for (Image *image : pass_images) {
+      all_images.add(image);
+    }
+    passes.append(std::move(pass));
+  }
+  if (passes.size() < 2) {
+    BKE_report(op->reports, RPT_ERROR, "Specify at least two map destinations");
+    return OPERATOR_CANCELLED;
+  }
+  if (!multiresbake_flush_selected(C, op)) {
+    return OPERATOR_CANCELLED;
+  }
+
+  OwnedBakeCage owned_cage;
+  OwnedBakeLayerFrame owned_frame;
+  MultiresBakeRender source;
+  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  if (!multiresbake_capture_cage(depsgraph, scene, *object, source.base_mesh,
+                                 owned_cage, op->reports) ||
+      !multiresbake_capture_source(depsgraph, scene, *object, source.multires_modifier,
+                                   source.texture_mapping_matrix, owned_frame, op->reports) ||
+      !multiresbake_capture_shrinkwrap(depsgraph, *object, *source.multires_modifier,
+                                      &source, op->reports))
+  {
+    return OPERATOR_CANCELLED;
+  }
+  if (owned_frame) {
+    source.multires_modifier = &owned_frame->modifier;
+  }
+  Set<Image *> cleared_images;
+  for (MultiresBakeRender &pass : passes) {
+    pass.base_mesh = source.base_mesh;
+    pass.multires_modifier = source.multires_modifier;
+    pass.texture_mapping_matrix = source.texture_mapping_matrix;
+    pass.shrinkwrap_depsgraph = source.shrinkwrap_depsgraph;
+    pass.shrinkwrap_object = source.shrinkwrap_object;
+    pass.shrinkwrap_modifier = source.shrinkwrap_modifier;
+    pass.cleared_images = (scene->r.bake.flag & R_BAKE_CLEAR) ? &cleared_images : nullptr;
+  }
+
+  const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
+  WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
+  if (!ok) {
+    BKE_report(op->reports, RPT_ERROR, "Multipass failed; earlier maps may have been updated");
+    return OPERATOR_CANCELLED;
+  }
+  return OPERATOR_FINISHED;
+}
+
+static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *op, const wmEvent *)
+{
+  return WM_operator_props_dialog_popup(C, op, 500);
+}
+
+void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
+{
+  ot->name = "Bake Multires Multipass";
+  ot->description = "Bake multiple Multires maps from the same evaluated geometry to named image nodes";
+  ot->idname = "OBJECT_OT_bake_multires_multipass";
+  ot->exec = multiresbake_multipass_exec;
+  ot->invoke = multiresbake_multipass_invoke;
+  ot->poll = ED_operator_object_active;
+  RNA_def_string(ot->srna, "normal_node", "", 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "vector_tangent_node", "", 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_boolean(ot->srna, "vector_tangent_lowres", false, "Tangent Vector Low Resolution", "Use low-resolution reference for tangent vector displacement");
+  RNA_def_string(ot->srna, "vector_object_node", "", 64, "Object Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_boolean(ot->srna, "vector_object_lowres", true, "Object Vector Low Resolution", "Use low-resolution reference for object vector displacement");
+  RNA_def_string(ot->srna, "displacement_node", "", 64, "Displacement Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_boolean(ot->srna, "displacement_lowres", false, "Displacement Low Resolution", "Use low-resolution reference for scalar displacement");
 }
 
 void OBJECT_OT_bake_image(wmOperatorType *ot)
