@@ -1076,6 +1076,37 @@ class Contract(unittest.TestCase):
         self.assertLess(entry.index("reference.clear_arrays();"),entry.index("release_samples();"))
         self.assertLess(entry.index("finish_images(bake,"),entry.rindex("reference.clear();"))
 
+    def test_bake_multipass_retires_normals_after_last_consumer(self):
+        src=Path("source/blender/render/intern/multires_bake.cc").read_text()
+        batch=src.split("static bool bake_passes_impl(",1)[1].split("bool RE_multires_bake_passes(",1)[0]
+        self.assertIn("last_normal_pass = -1",batch)
+        self.assertIn("if (passes[i].type == R_BAKE_NORMALS)",batch)
+        self.assertLess(batch.index("last_normal_pass = i"),batch.index("if (!bake_prepared_pass("))
+        self.assertLess(batch.index("if (!bake_prepared_pass("),batch.index("if (!last_pass && i == last_normal_pass && subdiv_ccg)"))
+        self.assertIn('BakeStageTimer timer("ccg_retire_last_normal");',batch)
+
+    def test_bake_multipass_editor_preflight_and_native_panel(self):
+        editor=Path("source/blender/editors/object/object_bake.cc").read_text()
+        batch=editor.split("static wmOperatorStatus multiresbake_multipass_exec(",1)[1].split("static wmOperatorStatus multiresbake_multipass_invoke(",1)[0]
+        for marker in ("selected_count != 1", "object->mode != OB_MODE_OBJECT",
+                       "multiresbake_check(C, op, false)", "all_images.contains(image)",
+                       "multiresbake_batch_image_valid(*image)", "passes.size() < 2"):
+            self.assertLess(batch.index(marker),batch.index("multiresbake_flush_selected(C, op)"))
+        self.assertLess(batch.index("multiresbake_capture_source("),batch.index("RE_multires_bake_passes("))
+        self.assertEqual(batch.count("RE_multires_bake_passes("),1)
+        self.assertNotIn("RE_multires_bake_images(",batch)
+        self.assertNotIn("scene->r.bake.type =",batch)
+        named=editor.split("static Image *multiresbake_named_image(",1)[1].split("static bool multiresbake_batch_image_valid(",1)[0]
+        self.assertIn("SH_NODE_TEX_IMAGE",named)
+        self.assertNotIn("node_set_active",named)
+        self.assertIn("WM_operatortype_append(OBJECT_OT_bake_multires_multipass);",
+                      Path("source/blender/editors/object/object_ops.cc").read_text())
+        panel=Path("intern/cycles/blender/addon/ui.py").read_text().split("class CYCLES_RENDER_PT_bake(",1)[1].split("class CYCLES_RENDER_PT_bake_influence(",1)[0]
+        self.assertIn('layout.operator("object.bake_image"',panel)
+        self.assertIn('layout.operator("object.bake_multires_multipass"',panel)
+        kit=Path("doc/sculpt_extended/tests/full_bse_bake_multipass_ab.py")
+        compile(kit.read_text(), str(kit), "exec")
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
