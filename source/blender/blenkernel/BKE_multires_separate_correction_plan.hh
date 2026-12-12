@@ -258,6 +258,10 @@ bool separate_correction_storage_plan(
  * No comparison of padding in descriptors and no live owner mutation. */
 /* Read-only native ownership census of source and both detached children.
  * Never grants publication authority or accepts borrowed writable pages. */
+bool separate_source_ownership_valid(const Mesh &mesh, const MultiresModifierData &mmd);
+
+/* A joint census of all three owners, not an authorization to free a
+ * candidate that fails the check. */
 bool separate_pair_ownership_valid(const Mesh &source_mesh,
                                    const MultiresModifierData &source,
                                    const Mesh &first_mesh,
