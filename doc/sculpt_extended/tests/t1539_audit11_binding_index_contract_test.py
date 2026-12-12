@@ -1323,7 +1323,7 @@ class Contract(unittest.TestCase):
         raster=src.split("static bool bake_images(",1)[1].split("static void bake_ibuf_normalize",1)[0]
         self.assertIn("128ULL * 1024 * 1024",raster)
         self.assertLess(raster.index("IMB_dupImBuf(ibuf)"),raster.index("clear_bake_tile(*ibuf"))
-        self.assertLess(raster.index("stage->float_data_for_write()"),raster.index("ibuf = stage"))
+        self.assertLess(raster.index("stage->float_data_for_write()"),raster.index("\n          ibuf = stage;"))
         self.assertIn("result.staged_clear.add(image)",raster)
         finish=src.split("static bool finish_images(",1)[1].split("static subdiv::Subdiv *create_subdiv(",1)[0]
         self.assertLess(finish.index("bake_ibuf_filter("),finish.index("std::swap(dst.byte_buffer"))
