@@ -50,13 +50,14 @@ def main():
     scripts = Path(__file__).resolve().parent
     seed = scripts / "full_bse_separate_seed_native.py"
     fixture = scripts / "full_bse_separate_layer_fixture.py"
+    undo_fixture = scripts / "full_bse_separate_undo_native.py"
     manifest = {
         "result": "INCOMPLETE", "expected_source": args.source.lower(),
         "binary": str(blender), "binary_sha256": sha256(blender),
         "script_sha256": {}, "cases": {},
-        "scope": "Q0 startup and noncorrected disconnected Q2-SEP only",
+        "scope": "Q0 startup, noncorrected disconnected Q2-SEP and explicit memfile Undo/Redo only",
         "not_run": ["corrected publication", "Axis/Low numerical probes",
-                    "connected cuts", "Undo/Redo", "animated layers", "full qualification"],
+                    "connected cuts", "interactive Edit Mode Undo/Redo", "animated layers", "full qualification"],
     }
     receipt = out / "campaign.json"
 
@@ -116,7 +117,7 @@ def main():
         case.update(status="PASS", native=startup)
         save()
         if not args.q0_only:
-            for script in (Path(__file__).resolve(), seed, fixture):
+            for script in (Path(__file__).resolve(), seed, fixture, undo_fixture):
                 manifest["script_sha256"][script.name] = sha256(script)
             source = out / "source.blend"
             case, log = run("Q2SEP_seed", ["--python", str(seed), "--", "--output", str(source)])
@@ -147,13 +148,16 @@ def main():
                             re.fullmatch(r"[a-f0-9]{64}", row["l0_hash"]) and
                             row["max_source_vertex_distance"] <= 1e-4 and
                             row["strict_disconnected"]["corner_partition"] is True and
+                            row["strict_disconnected"]["oriented_face_partition"] is True and
                             all(0 <= row["strict_disconnected"][state] <= 1e-4
-                                for state in ("full", "muted", "negative", "fractional", "zero"))
+                                for state in ("full", "muted", "negative", "fractional", "zero", "l0"))
                             and len(row["corner_ids"]) == len(set(row["corner_ids"])) > 0
                             for row in rows) and
                         not set(rows[0]["corner_ids"]).intersection(rows[1]["corner_ids"]) and
                         set(rows[0]["corner_ids"]).union(rows[1]["corner_ids"]) ==
-                            set(seeded["corner_ids"]),
+                            set(seeded["corner_ids"]) and
+                        sorted(tuple(c) for row in rows for c in row["face_cycles"]) ==
+                            sorted(tuple(c) for c in seeded["face_cycles"]),
                         f"{name}: missing or invalid parity receipt")
                 output = log.read_text(encoding="utf-8", errors="replace")
                 require("PASS: native fixture subset geometry" in output, f"{name}: missing PASS marker")
@@ -163,8 +167,25 @@ def main():
                 require(sha256(source) == seeded["sha256"], "source fixture changed")
                 case.update(status="PASS", outputs=rows, blend_sha256=sha256(target))
                 save()
+            for mode in ("MATERIAL", "LOOSE"):
+                name = "Q2SEP_memfile_undo_" + mode.lower()
+                target = out / (name + ".json")
+                case, log = run(name, [str(source), "--python", str(undo_fixture), "--",
+                                       "--object", seeded["object"], "--type", mode,
+                                       "--output", str(target)])
+                undo = json.loads(target.read_text(encoding="utf-8"))
+                require(undo["result"] == "PASS_EXPLICIT_MEMFILE" and undo["mode"] == mode and
+                        undo["cycles"] == [{"cycle": i, "undo": "PASS", "redo": "PASS"}
+                                            for i in range(1,4)] and
+                        0 <= undo["surface_error"] <= 1e-4 and
+                        len(undo["before"]["objects"]) == 1 and len(undo["after"]["objects"]) == 2 and
+                        "BSE_SEPARATE_MEMFILE_UNDO PASS" in log.read_text(encoding="utf-8", errors="replace"),
+                        f"{name}: missing or invalid explicit memfile Undo receipt")
+                require(sha256(source) == seeded["sha256"], "source fixture changed")
+                case.update(status="PASS", undo_receipt_sha256=sha256(target), cycles=undo["cycles"])
+                save()
         else:
-            manifest["not_run"].append("Q2-SEP seed and Separate modes")
+            manifest["not_run"].extend(["Q2-SEP seed and Separate modes", "explicit memfile Undo/Redo"])
         require(sha256(blender) == manifest["binary_sha256"], "binary changed during campaign")
         manifest["result"] = "PASS_Q0_ONLY" if args.q0_only else "PASS_BOUNDED_Q0_Q2SEP"
     except Exception as exc:
