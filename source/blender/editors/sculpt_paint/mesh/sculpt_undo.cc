@@ -1312,6 +1312,7 @@ try
 
   struct StagedNode {
     Array<int> verts;
+    int64_t captured_count = 0;
     Array<float3> incoming;
     Array<float3> translations;
     Array<float3> raw_redo;
@@ -1327,6 +1328,7 @@ try
       if (!undo_data.read_indices(i, active.size(), scratch, indices)) { return false; }
       const int count = undo_data.unique_verts_nums[i];
       if (count < 0 || count > indices.size()) { return false; }
+      staged[i].captured_count = indices.size();
       staged[i].verts = indices.as_span().take_front(count);
       for (const int v : staged[i].verts) {
         if (v < 0 || v >= active.size() || seen[v].test()) { return false; }
@@ -1342,17 +1344,46 @@ try
                                 Vector<std::byte> &filter,
                                 Vector<float3> &incoming,
                                 Vector<float3> &outgoing) -> bool {
-    if (!undo_data.read_positions(i, active.size(), scratch, incoming)) { return false; }
     StagedNode &stage = staged[i];
     const int count = stage.verts.size();
-    if (incoming.size() < count || incoming.size() > active.size()) { return false; }
-    stage.incoming = incoming.as_span().take_front(count);
-    PositionUndoStorage::copy_raw<float3>(incoming.as_span(), outgoing);
+    const Node *raw = undo_data.raw_node(i);
+    Span<float3> values;
+    if (raw) {
+      values = raw->orig_position.is_empty() ? raw->position.as_span() :
+                                               raw->orig_position.as_span();
+    }
+    else {
+      if (!undo_data.read_positions(i, stage.captured_count, scratch, incoming)) {
+        return false;
+      }
+      values = incoming.as_span();
+    }
+    /* Mesh capture stores one position for every index, including shared
+     * boundary vertices. Only the unique prefix participates in exchange. */
+    if (values.size() != stage.captured_count || values.size() < count) {
+      return false;
+    }
+    stage.incoming = values.take_front(count);
+    if (raw) {
+      stage.raw_redo.reinitialize(count);
+    }
+    else {
+      outgoing.resize(values.size());
+      const Span<float3> tail = values.drop_front(count);
+      if (!tail.is_empty()) {
+        std::memcpy(outgoing.data() + count, tail.data(), tail.size_in_bytes());
+      }
+    }
     for (const int j : stage.verts.index_range()) {
       const int v = stage.verts[j];
       const float3 p = stage.incoming[j];
       if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { return false; }
-      outgoing[j] = active[v];
+      if (raw) {
+        stage.raw_redo[j] = active[v];
+      }
+      else {
+        outgoing[j] = active[v];
+      }
     }
     if (shape_key_data && !shape_key_data->dependent_keys.is_empty()) {
       stage.translations.reinitialize(count);
@@ -1370,10 +1401,7 @@ try
         }
       }
     }
-    if (undo_data.raw_node(i)) {
-      stage.raw_redo = outgoing.as_span();
-    }
-    else {
+    if (!raw) {
       compression::filter_compress<float3>(outgoing.as_span(), filter, scratch);
       if (scratch.is_empty()) { return false; }
       stage.compressed_redo = scratch.as_span();
@@ -1400,8 +1428,9 @@ try
     modified_verts.fill_indices(stage.verts.as_span(), true);
     if (Node *raw = undo_data.raw_node(i)) {
       auto &target = raw->orig_position.is_empty() ? raw->position : raw->orig_position;
-      BLI_assert(target.size() == stage.raw_redo.size());
-      if (!target.is_empty()) {
+      BLI_assert(target.size() == stage.captured_count);
+      BLI_assert(stage.raw_redo.size() == stage.verts.size());
+      if (!stage.raw_redo.is_empty()) {
         std::memcpy(target.data(), stage.raw_redo.data(), stage.raw_redo.as_span().size_in_bytes());
       }
     }

@@ -416,6 +416,19 @@ class Contract(unittest.TestCase):
         self.assertEqual(src.count("if (!undo_data.read_indices("),3)
         self.assertEqual(src.count("if (!undo_data.read_positions("),2)
 
+    def test_mesh_undo_preserves_shared_tail_and_stages_only_raw_prefix(self):
+        src=Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+        body=src.split("static bool restore_position_mesh(",1)[1].split("struct GridPositionExchange",1)[0]
+        self.assertIn("staged[i].captured_count = indices.size()",body)
+        self.assertIn("values.size() != stage.captured_count",body)
+        self.assertIn("stage.raw_redo.reinitialize(count)",body)
+        self.assertIn("values.drop_front(count)",body)
+        self.assertIn("tail.size_in_bytes()",body)
+        self.assertIn("stage.raw_redo.size() == stage.verts.size()",body)
+        self.assertNotIn("stage.raw_redo = outgoing.as_span()",body)
+        self.assertLess(body.index("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE"),
+                        body.index("std::memcpy(target.data(), stage.raw_redo.data()"))
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()
