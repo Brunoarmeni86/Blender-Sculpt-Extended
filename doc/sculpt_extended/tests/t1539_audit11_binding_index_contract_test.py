@@ -1502,6 +1502,34 @@ class Contract(unittest.TestCase):
         self.assertEqual(probe.count("companion_pair_provenance=1 publish=0"),2)
         self.assertNotIn("separate_pair_ownership_valid(",probe)
 
+    def test_separate_direct_disconnected_subset_no_publication(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        helper=src.split("static bool mesh_separate_copy_disconnected_probe(",1)[1].split("/* SEP06:",1)[0]
+        for marker in ("source.lnor_spacearr", "source.uv_select_sync_valid", "CD_CUSTOMLOOPNORMAL",
+                       "claim(vertex_part, loop->v, side)", "claim(edge_part, loop->e, side)",
+                       "vertex_part.size() != size_t(source.totvert)",
+                       "edge_part.size() != size_t(source.totedge)",
+                       "parts[0].loops + parts[1].loops != source.totloop",
+                       "restore.verts.emplace_back(vert, BM_elem_index_get(vert))",
+                       "restore.edges.emplace_back(edge, BM_elem_index_get(edge))",
+                       "bm.elem_index_dirty = dirty", "BM_elem_index_set(v, index)",
+                       "BM_elem_index_set(e, index)", "BM_mesh_copy_arrays(&source, &dst,"):
+            self.assertIn(marker,helper)
+        self.assertLess(helper.index("restore.edges.emplace_back"),helper.index("BM_mesh_copy_arrays("))
+        self.assertNotIn("BM_mesh_copy(&source)",helper)
+        self.assertNotIn("BMO_op_callf",helper)
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn('BLI_getenv("BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01")',probe)
+        self.assertIn("create_params.use_toolflags = !direct_subset;",probe)
+        self.assertLess(probe.index("separate_source_ownership_valid(*mesh, *mmd, &live_pages)"),
+                        probe.index("mesh_separate_copy_disconnected_probe(live_bm,"))
+        self.assertIn("direct_subset=1 native_corner_copies=%d publish=0",probe)
+        self.assertIn('return "Separate direct subset validated; publication is not yet available";',probe)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py")
+        self.assertIn("--direct-subset",kit.read_text())
+        self.assertIn("--direct-reject",kit.read_text())
+        compile(kit.read_text(),str(kit),"exec")
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
