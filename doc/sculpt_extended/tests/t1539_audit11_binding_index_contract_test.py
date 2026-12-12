@@ -447,6 +447,19 @@ class Contract(unittest.TestCase):
         self.assertLess(ccg.index("INT_MAX / 4"),ccg.index("shrinkwrap_grid_weights("))
         self.assertIn("projection_normals",ccg)
 
+    def test_multires_shrinkwrap_bake_stages_sparse_pages(self):
+        src=read("intern/multires_sculpt_layers.cc")
+        bake=src.split("bool bake_shrinkwrap_to_active(",1)[1].split("bool bake_texture_displacement_to_active(",1)[0]
+        self.assertIn("correction_stage_present(*mmd)",bake)
+        self.assertNotIn("grid_ensure(*layer",bake)
+        self.assertIn("MEM_allocN_len(layer->disps)",bake)
+        self.assertIn("base_deltas_record(staged",bake)
+        self.assertLess(bake.index("!std::isfinite(deltas[i][axis])"),bake.index("staged_pages(layer->grids_num"))
+        self.assertLess(bake.index("staged_pages[g] = MEM_new_array_uninitialized"),bake.index("grid.disps = staged_pages[g]"))
+        self.assertIn("staged_pages[g] = nullptr",bake)
+        self.assertIn("subdiv = nullptr",bake)
+        self.assertIn("multires_reshape_context_free(&context)",bake)
+
     def test_draw_transport_binding_and_destination_guards(self):
         root=Path("source/blender/editors/sculpt_paint/mesh")
         src=(root/"sculpt_draw_transport_v01.hh").read_text()

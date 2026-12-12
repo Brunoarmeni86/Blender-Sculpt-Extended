@@ -5245,6 +5245,7 @@ bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
                               Object &object,
                               const bool respect_mask,
                               bool &r_used_mask)
+try
 {
   weight_hot_delta_cache_invalidate();
   r_used_mask = false;
@@ -5252,7 +5253,9 @@ bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
       BKE_modifiers_findby_type(&object, eModifierType_Multires));
   Mesh *mesh = BKE_mesh_from_object(&object);
   if (!depsgraph || !mmd || !mesh || !mmd->sculpt_shrinkwrap_target ||
-      mmd->sculpt_shrinkwrap_strength <= 0.0f) {
+      !std::isfinite(mmd->sculpt_shrinkwrap_strength) ||
+      mmd->sculpt_shrinkwrap_strength <= 0.0f || mmd->totlvl < 0 || mmd->totlvl > 13 ||
+      correction_stage_present(*mmd)) {
     return false;
   }
   MultiresSculptLayer *layer = active(*mmd);
@@ -5262,49 +5265,81 @@ bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
   }
   MultiresModifierData settings = dna::shallow_copy(*mmd);
   settings.sculpt_shrinkwrap_enabled = 1;
+  for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
+    if (!std::isfinite(entry.strength) ||
+        (entry.base_deltas &&
+         (entry.base_verts_num != mesh->verts_num ||
+          MEM_allocN_len(entry.base_deltas) < size_t(mesh->verts_num) * sizeof(float[3])))) {
+      return false;
+    }
+  }
   Mesh *cage = BKE_mesh_copy_for_eval(*mesh);
+  if (!cage) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, cage); });
   if (!base_deltas_apply(*mmd, cage->vert_positions_for_write())) {
-    BKE_id_free(nullptr, cage);
     return false;
   }
   cage->tag_positions_changed();
   if (mmd->sculptlvl == 0 || mmd->totlvl == 0) {
     const Array<float3> original = cage->vert_positions();
     if (!shrinkwrap_mesh(depsgraph, object, settings, *cage, respect_mask)) {
-      BKE_id_free(nullptr, cage);
       return false;
     }
     const VArray<float> masks = mesh->attributes().lookup_or_default<float>(
         ".sculpt_mask", AttrDomain::Point, 0.0f).varray;
     Array<float3> translations(mesh->verts_num);
     Array<int> indices(mesh->verts_num);
+    bool used_mask = false;
     for (const int i : translations.index_range()) {
       translations[i] = cage->vert_positions()[i] - original[i];
       indices[i] = i;
-      r_used_mask |= respect_mask && masks[i] > 0.0f;
+      used_mask |= respect_mask && masks[i] > 0.0f;
     }
-    BKE_id_free(nullptr, cage);
-    if (!base_deltas_ensure(*layer, mesh->verts_num) ||
-        !base_deltas_record(*layer, indices, translations)) {
+    if (layer->base_verts_num != 0 && layer->base_verts_num != mesh->verts_num) {
       return false;
     }
+    /* The existing record kernel validates all candidates before writing.
+     * Allocate missing L0 data detached so a rejected record cannot leave
+     * an empty newly allocated live layer. */
+    MultiresSculptLayer staged = dna::shallow_copy(*layer);
+    const bool missing_base = layer->base_deltas == nullptr;
+    BLI_SCOPED_DEFER([&]() {
+      if (missing_base && staged.base_deltas) {
+        MEM_delete(staged.base_deltas);
+      }
+    });
+    if (!base_deltas_ensure(staged, mesh->verts_num) ||
+        !base_deltas_record(staged, indices, translations)) {
+      return false;
+    }
+    if (missing_base) {
+      layer->base_deltas = staged.base_deltas;
+      staged.base_deltas = nullptr;
+    }
+    layer->base_verts_num = staged.base_verts_num;
     base_ensure_vertex_ids(*mesh);
+    r_used_mask = used_mask;
     return true;
   }
-  if (!layer->disps || layer->grids_num != mesh->corners_num || layer->level != mmd->totlvl) {
-    BKE_id_free(nullptr, cage);
+  if (!layer->disps || layer->grids_num != mesh->corners_num || layer->grids_num <= 0 ||
+      layer->level != mmd->totlvl || layer->level < 1 ||
+      MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps)) {
     return false;
   }
   const int side = subdiv::grid_size_from_level(layer->level);
-
-  /* Shrinkwrap bake is a global operation: any Multires grid can receive
-   * displacement. Sparse Sculpt Layers keep untouched grid payloads null,
-   * so materialize the active layer before writing the baked result. */
-  for (const int grid : IndexRange(layer->grids_num)) {
-    if (layer->disps[grid].totdisp != side * side ||
-        grid_ensure(*layer, grid) == nullptr)
-    {
-      BKE_id_free(nullptr, cage);
+  const int area = side * side;
+  const int64_t total = int64_t(layer->grids_num) * area;
+  if (total > INT_MAX) {
+    return false;
+  }
+  /* Sparse null pages are valid zero contributions during evaluation.
+   * Do not change their ownership before the full bake is qualified. */
+  for (const int g : IndexRange(layer->grids_num)) {
+    const MDisps &grid = layer->disps[g];
+    if (grid.level != layer->level || grid.totdisp != area ||
+        (grid.disps && MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3]))) {
       return false;
     }
   }
@@ -5312,9 +5347,13 @@ bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
   BKE_multires_subdiv_settings_init(&subdiv_settings, mmd);
   subdiv::Subdiv *subdiv = subdiv::new_from_mesh(&subdiv_settings, cage);
   if (!subdiv) {
-    BKE_id_free(nullptr, cage);
     return false;
   }
+  BLI_SCOPED_DEFER([&]() {
+    if (subdiv) {
+      subdiv::free(subdiv);
+    }
+  });
   subdiv::displacement_attach_from_multires(
       subdiv, cage, mmd, multires_texture_mapping_matrix(*mmd, object));
   SubdivToCCGSettings ccg_settings{};
@@ -5323,65 +5362,108 @@ bool bake_shrinkwrap_to_active(Depsgraph *depsgraph,
   ccg_settings.need_mask = respect_mask &&
       CustomData_has_layer(&mesh->corner_data, CD_GRID_PAINT_MASK);
   if (!subdiv::eval_begin_from_mesh(subdiv, cage, subdiv::SUBDIV_EVALUATOR_TYPE_CPU)) {
-    subdiv::free(subdiv);
-    BKE_id_free(nullptr, cage);
     return false;
   }
   SubdivCCGMaskEvaluator mask_evaluator{};
   const bool has_mask = ccg_settings.need_mask &&
       BKE_subdiv_ccg_mask_init_from_paint(&mask_evaluator, cage);
+  BLI_SCOPED_DEFER([&]() {
+    if (has_mask) {
+      mask_evaluator.free(&mask_evaluator);
+    }
+  });
+  /* BKE_subdiv_to_ccg takes ownership even when grid evaluation fails. */
+  subdiv::Subdiv *owned_subdiv = subdiv;
+  subdiv = nullptr;
   std::unique_ptr<SubdivCCG> ccg_owner = BKE_subdiv_to_ccg(
-      *subdiv, ccg_settings, *cage, has_mask ? &mask_evaluator : nullptr);
-  if (has_mask) {
-    mask_evaluator.free(&mask_evaluator);
-  }
-  /* BKE_subdiv_to_ccg takes ownership of subdiv even when grid evaluation fails. */
+      *owned_subdiv, ccg_settings, *cage, has_mask ? &mask_evaluator : nullptr);
   if (!ccg_owner) {
-    BKE_id_free(nullptr, cage);
     return false;
   }
   SubdivCCG &ccg = *ccg_owner;
-  Array<float3> deltas = ccg.positions;
-  bool success = shrinkwrap_ccg(depsgraph, object, settings, *cage, ccg, respect_mask);
-  MultiresReshapeContext context{};
-  if (success) {
-    success = multires_reshape_context_create_from_ccg(&context, &ccg, mesh, mmd->totlvl);
-  }
-  if (success) {
-    const float inv = 1.0f / float(side - 1);
-    for (const int grid : IndexRange(layer->grids_num)) {
-      for (int y = 0; y < side; y++) {
-        for (int x = 0; x < side; x++) {
-          const int i = grid * side * side + y * side + x;
-          const GridCoord coord{grid, float(x)*inv, float(y)*inv};
-          float3 P;
-          float3x3 tangent;
-          multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
-          const float3 movement = ccg.positions[i] - deltas[i];
-          deltas[i] = std::abs(math::determinant(tangent)) < 1e-12f ? float3(0.0f) :
-              math::invert(tangent) * (movement / layer->strength);
-          for (int axis = 0; axis < 3; axis++) {
-            success &= std::isfinite(layer->disps[grid].disps[y*side+x][axis] + deltas[i][axis]);
-          }
-          r_used_mask |= respect_mask && !ccg.masks.is_empty() && ccg.masks[i] > 0.0f;
-        }
-      }
-    }
-    multires_reshape_context_free(&context);
-  }
-  ccg_owner.reset();
-  BKE_id_free(nullptr, cage);
-  if (!success) {
+  if (ccg.grids_num != layer->grids_num || ccg.grid_area != area ||
+      ccg.positions.size() != total ||
+      (!ccg.masks.is_empty() && ccg.masks.size() != total)) {
     return false;
   }
-  for (const int grid : IndexRange(layer->grids_num)) {
-    for (int i = 0; i < side * side; i++) {
-      for (int axis = 0; axis < 3; axis++) {
-        layer->disps[grid].disps[i][axis] += deltas[grid * side * side + i][axis];
+  Array<float3> deltas = ccg.positions;
+  if (!shrinkwrap_ccg(depsgraph, object, settings, *cage, ccg, respect_mask)) {
+    return false;
+  }
+  MultiresReshapeContext context{};
+  if (!multires_reshape_context_create_from_ccg(&context, &ccg, mesh, mmd->totlvl)) {
+    return false;
+  }
+  BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&context); });
+  const float inv = 1.0f / float(side - 1);
+  bool used_mask = false;
+  for (const int g : IndexRange(layer->grids_num)) {
+    const MDisps &grid = layer->disps[g];
+    for (int y = 0; y < side; y++) {
+      for (int x = 0; x < side; x++) {
+        const int j = y * side + x;
+        const int64_t i = int64_t(g) * area + j;
+        const GridCoord coord{g, float(x)*inv, float(y)*inv};
+        float3 P;
+        float3x3 tangent;
+        multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+        const float3 movement = ccg.positions[i] - deltas[i];
+        const float determinant = math::determinant(tangent);
+        if (!std::isfinite(determinant)) {
+          return false;
+        }
+        const float3 delta = std::abs(determinant) < 1e-12f ? float3(0.0f) :
+            math::invert(tangent) * (movement / layer->strength);
+        for (int axis = 0; axis < 3; axis++) {
+          const float old = grid.disps ? grid.disps[j][axis] : 0.0f;
+          deltas[i][axis] = old + delta[axis];
+          if (!std::isfinite(deltas[i][axis])) {
+            return false;
+          }
+        }
+        used_mask |= respect_mask && !ccg.masks.is_empty() && ccg.masks[i] > 0.0f;
       }
     }
   }
+  /* Reuse the initial position snapshot as the final candidate. Allocate
+   * only missing pages, detached, and publish after all allocations succeed. */
+  Array<float (*)[3]> staged_pages(layer->grids_num, nullptr);
+  BLI_SCOPED_DEFER([&]() {
+    for (auto *page : staged_pages) {
+      if (page) {
+        MEM_delete(page);
+      }
+    }
+  });
+  for (const int g : IndexRange(layer->grids_num)) {
+    if (!layer->disps[g].disps) {
+      staged_pages[g] = MEM_new_array_uninitialized<float[3]>(area, "staged Shrinkwrap bake");
+      if (!staged_pages[g]) {
+        return false;
+      }
+      std::memcpy(staged_pages[g], deltas.data() + int64_t(g) * area, size_t(area) * sizeof(float3));
+    }
+  }
+  for (const int g : IndexRange(layer->grids_num)) {
+    MDisps &grid = layer->disps[g];
+    if (grid.disps) {
+      std::memcpy(grid.disps, deltas.data() + int64_t(g) * area, size_t(area) * sizeof(float3));
+    }
+    else {
+      grid.disps = staged_pages[g];
+      staged_pages[g] = nullptr;
+    }
+  }
+  r_used_mask = used_mask;
   return true;
+}
+catch (const std::bad_alloc &)
+{
+  return false;
+}
+catch (const std::length_error &)
+{
+  return false;
 }
 
 bool bake_texture_displacement_to_active(Depsgraph *depsgraph,
@@ -5399,7 +5481,7 @@ try
       !mmd->sculpt_displacement_texture ||
       !std::isfinite(mmd->sculpt_displacement_strength) ||
       !std::isfinite(mmd->sculpt_displacement_midlevel) ||
-      mmd->sculpt_displacement_strength == 0.0f) {
+      mmd->sculpt_displacement_strength == 0.0f || correction_stage_present(*mmd)) {
     return false;
   }
 
