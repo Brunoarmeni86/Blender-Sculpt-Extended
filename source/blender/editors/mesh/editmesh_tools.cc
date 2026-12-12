@@ -4969,14 +4969,51 @@ static bool mesh_separate_sync_detached_remaining(BMesh &bm,
 static bool mesh_separate_verify_detached_flush(
     BMesh &bm,
     const Mesh &part,
-    const MultiresModifierData &candidate)
+    const MultiresModifierData &candidate,
+    const BMEditMesh &original_editmesh)
 {
   using namespace bke::multires_layers;
+  /* Stage the actual native wrapper, with borrowed BMesh lifetime owned
+   * by the caller. Never call EDBM_mesh_free_data on this wrapper; it would
+   * free the same BMesh. No evaluated mesh holds a reference to it. */
+  auto staged_editmesh = std::make_shared<BMEditMesh>();
+  staged_editmesh->bm = &bm;
+  staged_editmesh->selectmode = original_editmesh.selectmode;
+  staged_editmesh->mat_nr = original_editmesh.mat_nr;
+  staged_editmesh->mirror_cdlayer = -1;
+  staged_editmesh->needs_flush_to_id = 0;
+  if (bm.selectmode != staged_editmesh->selectmode) return false;
+  BKE_editmesh_looptris_and_normals_calc(staged_editmesh.get());
+  if (staged_editmesh->looptris.size() != int64_t(bm.totloop) - 2 * int64_t(bm.totface)) {
+    return false;
+  }
+  std::unordered_map<const BMFace *, int> triangles_per_face;
+  triangles_per_face.reserve(bm.totface);
+  BMIter iter;
+  BMFace *face;
+  BM_ITER_MESH (face, &iter, &bm, BM_FACES_OF_MESH) {
+    if (face->len < 3 || !triangles_per_face.emplace(face, 0).second) return false;
+  }
+  for (const auto &tri : staged_editmesh->looptris) {
+    if (!tri[0] || !tri[1] || !tri[2] || tri[0] == tri[1] ||
+        tri[0] == tri[2] || tri[1] == tri[2] ||
+        tri[0]->f != tri[1]->f || tri[0]->f != tri[2]->f)
+    {
+      return false;
+    }
+    const auto found = triangles_per_face.find(tri[0]->f);
+    if (found == triangles_per_face.end()) return false;
+    found->second++;
+  }
+  for (const auto &[f, count] : triangles_per_face) {
+    if (count != f->len - 2) return false;
+  }
+
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
   std::unique_ptr<Mesh, decltype(free_mesh)> flushed(BKE_mesh_copy_for_eval(part), free_mesh);
   if (!flushed) return false;
   BMeshToMeshParams params{};
-  BM_mesh_bm_to_me(nullptr, &bm, flushed.get(), &params);
+  BM_mesh_bm_to_me(nullptr, staged_editmesh->bm, flushed.get(), &params);
   if (flushed->verts_num != part.verts_num || flushed->edges_num != part.edges_num ||
       flushed->faces_num != part.faces_num || flushed->corners_num != part.corners_num)
   {
@@ -5196,6 +5233,10 @@ try
       CustomData_external_test(&mesh->corner_data, CD_MDISPS))
   {
     return "Separate preparation requires independent internal Multires ownership";
+  }
+  const BMEditMesh *original_editmesh = mesh->runtime->edit_mesh.get();
+  if (!original_editmesh || original_editmesh->bm != &live_bm) {
+    return "Separate preparation requires the original Edit Mesh authority";
   }
   if (mesh->key || mmd->totlvl < 1 || mmd->totlvl > 13 ||
       live_bm.totface != mesh->faces_num ||
@@ -5665,7 +5706,7 @@ try
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
       if (verify_flush) {
-        if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
+        if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate, *original_editmesh)) {
           return "Separate detached Edit Mesh native flush mismatch";
         }
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
@@ -5719,7 +5760,7 @@ try
     }
     std::fprintf(stderr, "[BSE_SEPARATE] detached_editmesh_sync=1 publish=0\n");
     if (verify_flush) {
-      if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate)) {
+      if (!mesh_separate_verify_detached_flush(*remaining, *first, first_candidate, *original_editmesh)) {
         return "Separate detached Edit Mesh native flush mismatch";
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
