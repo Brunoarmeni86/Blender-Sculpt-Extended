@@ -1335,6 +1335,24 @@ class Contract(unittest.TestCase):
         self.assertIn('undo["cycles"] ==',c)
         self.assertIn("interactive Edit Mode Undo/Redo",c)
 
+    def test_separate_retains_both_private_owners_without_live_exchange(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        for name in ("first","second"):
+            self.assertLess(probe.index("forget_borrowed_separate_companions("+name+"_candidate)"),
+                            probe.index("> "+name+"_owner("))
+            self.assertLess(probe.index("> "+name+"_owner("),probe.index("copy(candidate, *mmd);"))
+        self.assertEqual(probe.count("MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;"),2)
+        self.assertEqual(probe.count("copy(candidate, *mmd);"),2)
+        self.assertNotIn("try_exchange_separate_pair(",probe)
+        self.assertNotIn("separate_pair_ownership_valid(",probe)
+        self.assertNotIn("BKE_mesh_nomain_to_mesh(",probe)
+        self.assertIn("publish=0",probe)
+        kernel=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        copy=kernel.split("static void copy_impl(",1)[1].split("void copy(MultiresModifierData",1)[0]
+        self.assertNotIn("destination->grids[i] = source.grids[i];",copy)
+        self.assertIn("destination->grids[i].level = source.grids[i].level",copy)
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
