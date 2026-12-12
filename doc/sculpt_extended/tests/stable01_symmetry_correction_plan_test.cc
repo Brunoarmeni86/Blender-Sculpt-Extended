@@ -90,6 +90,67 @@ int main()
   }
   assert(!separate_carry_witnesses(0,witnesses) && witnesses.size()==28);
   assert(!separate_carry_witnesses(5,witnesses) && witnesses.size()==28);
+  // SEP09: one address census across the source and both children.
+  int source_page=1, first_page=2, second_page=3;
+  SeparateOwnedPages pages;
+  assert(pages.add(nullptr) && pages.add(nullptr) && pages.size()==0);
+  assert(pages.add(&source_page) && pages.add(&first_page) && pages.add(&second_page));
+  assert(pages.size()==3 && !pages.add(&source_page) && !pages.add(&first_page));
+  assert(pages.size()==3);
+
+  // Mirror the exact DNA owning fields; settings and linked owner identity
+  // are sentinels. A double exchange restores every field, not just High.
+  struct List { void *first; void *last; };
+  struct Owner {
+    int modifier, totlvl;
+    void *sculpt_displacement_texture, *sculpt_shrinkwrap_target;
+    List sculpt_layers;
+    int sculpt_layer_active, sculpt_layer_recording, sculpt_layer_uid_high_water;
+    void *sculpt_color_grids;
+    int sculpt_color_grids_num, sculpt_color_level;
+    char sculpt_color_attribute[68];
+    List sculpt_color_attributes;
+    void *sculpt_face_set_grids;
+    int sculpt_face_set_grids_num, sculpt_face_set_level;
+    int *sculpt_corner_ids;
+    int sculpt_corner_ids_num;
+  };
+  Owner a{1,4,&source_page,&first_page,{&source_page,&first_page},1,1,7,
+          &source_page,3,4,"Paint A",{&first_page,&source_page},&first_page,3,4,&source_page,3};
+  Owner b{2,4,&second_page,&source_page,{&second_page,&second_page},0,0,9,
+          &second_page,2,3,"Paint B",{nullptr,nullptr},&second_page,2,3,&second_page,2};
+  const Owner old_a=a, old_b=b;
+  const auto same_payload=[](const Owner &x,const Owner &y) {
+    return x.sculpt_layers.first==y.sculpt_layers.first &&
+           x.sculpt_layers.last==y.sculpt_layers.last &&
+           x.sculpt_layer_active==y.sculpt_layer_active &&
+           x.sculpt_layer_recording==y.sculpt_layer_recording &&
+           x.sculpt_layer_uid_high_water==y.sculpt_layer_uid_high_water &&
+           x.sculpt_color_grids==y.sculpt_color_grids &&
+           x.sculpt_color_grids_num==y.sculpt_color_grids_num &&
+           x.sculpt_color_level==y.sculpt_color_level &&
+           std::equal(x.sculpt_color_attribute,x.sculpt_color_attribute+68,y.sculpt_color_attribute) &&
+           x.sculpt_color_attributes.first==y.sculpt_color_attributes.first &&
+           x.sculpt_color_attributes.last==y.sculpt_color_attributes.last &&
+           x.sculpt_face_set_grids==y.sculpt_face_set_grids &&
+           x.sculpt_face_set_grids_num==y.sculpt_face_set_grids_num &&
+           x.sculpt_face_set_level==y.sculpt_face_set_level &&
+           x.sculpt_corner_ids==y.sculpt_corner_ids &&
+           x.sculpt_corner_ids_num==y.sculpt_corner_ids_num;
+  };
+  const auto same_settings=[](const Owner &x,const Owner &y) {
+    return x.modifier==y.modifier && x.totlvl==y.totlvl &&
+           x.sculpt_displacement_texture==y.sculpt_displacement_texture &&
+           x.sculpt_shrinkwrap_target==y.sculpt_shrinkwrap_target;
+  };
+  static_assert(noexcept(exchange_separate_companion_payload(a,b)));
+  exchange_separate_companion_payload(a,b);
+  assert(same_payload(a,old_b) && same_payload(b,old_a));
+  assert(same_settings(a,old_a) && same_settings(b,old_b));
+  exchange_separate_companion_payload(a,b);
+  assert(same_payload(a,old_a) && same_payload(b,old_b));
+  assert(same_settings(a,old_a) && same_settings(b,old_b));
+  std::cout << "SEPARATE_PAIR_OWNERSHIP_EXCHANGE PASS\n";
   std::cout << "SEPARATE_CARRY_WITNESSES PASS\n";
   std::cout << "SEPARATE_CORRECTION_PLAN PASS\n";
   std::cout << "SYMMETRY_CORRECTION_PLAN PASS\n";
