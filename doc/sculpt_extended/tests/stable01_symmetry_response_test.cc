@@ -116,6 +116,29 @@ int main()
   assert((rhs_separate==D3{0x1p-30,0,0}));
   assert(sep::propose_low(D3{},rotated_signed,term));
   assert((term==F3{}));
+  // Two writers coupled at a seam, plus an independent reader of the first.
+  // Signed response and a tiny third component cannot be rounded away.
+  const std::vector<std::vector<double>> coupled{
+    {1,0,0,1,0,0}, {0,1,0,0,1,0}, {0,0,1,0,0,1},
+    {1,0,0,0,0,0}, {0,1,0,0,0,0}, {0,0,1,0,0,0}};
+  const std::vector<double> seam_rhs{3,-3,0x1p-30,1,-1,0x1p-30};
+  std::vector<float> seam_values;
+  assert(sep::propose_coupled_low(coupled,seam_rhs,seam_values));
+  assert(seam_values.size()==6);
+  assert(sep::response_matches({3,-3,0x1p-30},
+      {double(seam_values[0])+seam_values[3],
+       double(seam_values[1])+seam_values[4],
+       double(seam_values[2])+seam_values[5]}));
+  assert(!sep::response_matches({1,0x1p-30,0},{1,0,0}));
+  const auto saved_seam=seam_values;
+  auto inconsistent=coupled;
+  inconsistent.insert(inconsistent.end(),coupled.begin(),coupled.begin()+3);
+  auto inconsistent_rhs=seam_rhs;
+  inconsistent_rhs.insert(inconsistent_rhs.end(),{4,-3,0x1p-30});
+  assert(!sep::propose_coupled_low(inconsistent,inconsistent_rhs,seam_values));
+  assert(seam_values==saved_seam);
+  assert(sep::propose_coupled_low(coupled,std::vector<double>(6,0),seam_values));
+  assert(seam_values==std::vector<float>(6,0));
   std::cout << "SEPARATE_LOW_RESPONSE PASS\n";
   std::cout << "SYMMETRY_RESPONSE PASS\n";
 }
