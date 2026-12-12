@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 #include <fmt/format.h>
@@ -4770,6 +4771,75 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   {
     return "Separate preparation requires a valid source payload binding";
   }
+  /* Equal element counts alone do not prove that the live cage still
+   * represents the persisted displacement frames. Check positions and
+   * oriented face loops by identity before making any private copies.
+   * Edge/vertex crease and other edited attributes need further coverage. */
+  const auto point_reader = mesh->attributes().lookup<int>(vertex_id_attribute,
+                                                            bke::AttrDomain::Point);
+  const int vertex_offset = CustomData_get_offset_named(
+      &live_bm.vdata, CD_PROP_INT32, vertex_id_attribute);
+  const int corner_offset = CustomData_get_offset_named(
+      &live_bm.ldata, CD_PROP_INT32, corner_id_attribute);
+  if (!point_reader || vertex_offset < 0 || corner_offset < 0) {
+    return "Separate preparation requires stable vertex and corner identities";
+  }
+  const VArraySpan<int> point_ids(point_reader.varray);
+  if (point_ids.size() != mesh->verts_num) {
+    return "Separate preparation has an invalid vertex identity extent";
+  }
+  for (const int index : point_ids.index_range()) {
+    if (point_ids[index] != index + 1) {
+      return "Separate preparation requires the canonical vertex binding";
+    }
+  }
+  const Span<float3> positions = mesh->vert_positions();
+  Array<bool> seen_verts(mesh->verts_num, false);
+  BMIter iter;
+  BMVert *vert;
+  BM_ITER_MESH (vert, &iter, &live_bm, BM_VERTS_OF_MESH) {
+    const int id = BM_ELEM_CD_GET_INT(vert, vertex_offset);
+    if (id <= 0 || id > mesh->verts_num || seen_verts[id - 1] ||
+        std::memcmp(vert->co, &positions[id - 1][0], sizeof(float[3])) != 0)
+    {
+      return "Separate preparation detected a changed or ambiguous cage vertex";
+    }
+    seen_verts[id - 1] = true;
+  }
+  std::vector<std::pair<int, int>> corner_lookup;
+  corner_lookup.reserve(mesh->corners_num);
+  for (int corner = 0; corner < mesh->corners_num; corner++) {
+    corner_lookup.emplace_back(mmd->sculpt_corner_ids[corner], corner);
+  }
+  std::sort(corner_lookup.begin(), corner_lookup.end());
+  const Span<int> corner_verts = mesh->corner_verts();
+  const Span<int> corner_faces = mesh->corner_to_face_map();
+  const auto faces = mesh->faces();
+  Array<bool> seen_corners(mesh->corners_num, false);
+  BMFace *face;
+  BM_ITER_MESH (face, &iter, &live_bm, BM_FACES_OF_MESH) {
+    BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+    const BMLoop *first_loop = loop;
+    do {
+      const int id = BM_ELEM_CD_GET_INT(loop, corner_offset);
+      const auto found = std::lower_bound(corner_lookup.begin(), corner_lookup.end(),
+                                          std::pair<int, int>{id, -1});
+      if (found == corner_lookup.end() || found->first != id || seen_corners[found->second]) {
+        return "Separate preparation detected an ambiguous face corner";
+      }
+      const int corner = found->second;
+      const IndexRange source_face = faces[corner_faces[corner]];
+      const int next_corner = corner == source_face.last() ? source_face.start() : corner + 1;
+      if (face->len != source_face.size() ||
+          BM_ELEM_CD_GET_INT(loop->v, vertex_offset) != corner_verts[corner] + 1 ||
+          BM_ELEM_CD_GET_INT(loop->next, corner_offset) != mmd->sculpt_corner_ids[next_corner])
+      {
+        return "Separate preparation detected changed face topology or orientation";
+      }
+      seen_corners[corner] = true;
+    } while ((loop = loop->next) != first_loop);
+  }
+
   uint64_t payload_bytes = 0;
   for (const uint64_t bytes : inventory.bytes) {
     if (bytes > 128 * uint64_t(1024 * 1024) - payload_bytes) {
