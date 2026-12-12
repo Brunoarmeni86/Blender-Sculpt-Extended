@@ -5358,7 +5358,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       /* The validated original record partition remains in plans; avoid
        * allocating two full copies of Axis/Low just to discard them. */
       if (!copy_separate_private_subset(candidate, *mmd,
-                                        child_index == 0 ? first_ids : second_ids, true)) {
+                                        child_index == 0 ? first_ids : second_ids, true, live_pages)) {
         return "Separate corrected subset copy refused";
       }
       candidate.sculpt_layer_recording = 0;
@@ -5412,7 +5412,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     Mesh *part = child_index == 0 ? first.get() : second.get();
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
     if (!copy_separate_private_subset(candidate, *mmd,
-                                      child_index == 0 ? first_ids : second_ids, false)) {
+                                      child_index == 0 ? first_ids : second_ids, false, live_pages)) {
       return "Separate ordinary subset copy refused";
     }
     candidate.sculpt_layer_recording = 0;
