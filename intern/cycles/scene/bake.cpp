@@ -55,7 +55,10 @@ void BakeManager::device_update(Device * /*device*/,
                                 Scene *scene,
                                 Progress & /* progress */)
 {
-  if (!need_update()) {
+  /* During baking, other managers may change the final object index or
+   * primitive offset even when BakeManager itself was not tagged. Refresh
+   * these small kernel fields whenever a scene device update is underway. */
+  if (!need_update() && !use_baking_) {
     return;
   }
 
