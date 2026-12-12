@@ -346,6 +346,7 @@ void OBJECT_OT_collection_objects_select(wmOperatorType *ot);
 /* `object_bake.cc` */
 
 void OBJECT_OT_bake_image(wmOperatorType *ot);
+void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot);
 void OBJECT_OT_bake(wmOperatorType *ot);
 
 /* object_bake_simulation.cc */
