@@ -48,6 +48,32 @@ inline bool fill_patch_rows(const float patch[4][4],
   return true;
 }
 
+struct ResampleCoordinate {
+  int lower,upper;
+  float fraction;
+};
+
+/* Same float coordinate formula as the existing native resampler.
+ * One reusable table per level transition, independent of page count. */
+inline ResampleCoordinate resample_coordinate(int i,int old_side,int new_side)
+{
+  const float value=float(i)*float(old_side-1)/float(new_side-1);
+  const int lower=int(value);
+  return {lower,std::min(lower+1,old_side-1),value-lower};
+}
+
+inline void resample_pixel(const float (*source)[4],int old_side,
+                           ResampleCoordinate x,ResampleCoordinate y,float out[4])
+{
+  for (int c=0;c<4;++c) {
+    const float a=source[y.lower*old_side+x.lower][c]*(1.0f-x.fraction)+
+                  source[y.lower*old_side+x.upper][c]*x.fraction;
+    const float b=source[y.upper*old_side+x.lower][c]*(1.0f-x.fraction)+
+                  source[y.upper*old_side+x.upper][c]*x.fraction;
+    out[c]=a*(1.0f-y.fraction)+b*y.fraction;
+  }
+}
+
 inline bool sample_grid(const float (*colors)[4],
                         const int side,
                         const float u,

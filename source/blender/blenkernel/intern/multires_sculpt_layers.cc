@@ -1628,6 +1628,9 @@ static void polypaint_resample_prevalidated(MultiresModifierData &mmd, const int
   }
   const int old_side = subdiv::grid_size_from_level(mmd.sculpt_color_level);
   const int new_side = subdiv::grid_size_from_level(new_level);
+  Array<multires_polypaint_cpu::ResampleCoordinate> coordinates(new_side);
+  for (const int i:coordinates.index_range())
+    coordinates[i]=multires_polypaint_cpu::resample_coordinate(i,old_side,new_side);
   for (int corner = 0; corner < mmd.sculpt_color_grids_num; corner++) {
     MultiresColorGrid &grid = mmd.sculpt_color_grids[corner];
     if (!grid.colors) {
@@ -1635,21 +1638,10 @@ static void polypaint_resample_prevalidated(MultiresModifierData &mmd, const int
     }
     float (*colors)[4] = MEM_new_array_uninitialized<float[4]>(new_side * new_side,
                                                                "resampled polypaint");
-    for (int y = 0; y < new_side; y++) {
-      const float v = float(y) * float(old_side - 1) / float(new_side - 1);
-      const int y0 = int(v), y1 = std::min(y0 + 1, old_side - 1);
-      const float fy = v - y0;
-      for (int x = 0; x < new_side; x++) {
-        const float u = float(x) * float(old_side - 1) / float(new_side - 1);
-        const int x0 = int(u), x1 = std::min(x0 + 1, old_side - 1);
-        const float fx = u - x0;
-        for (int c = 0; c < 4; c++) {
-          const float a = grid.colors[y0 * old_side + x0][c] * (1.0f - fx) +
-                          grid.colors[y0 * old_side + x1][c] * fx;
-          const float b = grid.colors[y1 * old_side + x0][c] * (1.0f - fx) +
-                          grid.colors[y1 * old_side + x1][c] * fx;
-          colors[y * new_side + x][c] = a * (1.0f - fy) + b * fy;
-        }
+    for (int y=0;y<new_side;++y) {
+      for (int x=0;x<new_side;++x) {
+        multires_polypaint_cpu::resample_pixel(
+            grid.colors,old_side,coordinates[x],coordinates[y],colors[y*new_side+x]);
       }
     }
     MEM_delete(grid.colors);
@@ -2123,24 +2115,24 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   }
   const int stride = (master_side - 1) / (paint_side - 1);
   bool changed = false;
-  for (int y = 0; y < master_side; y++) {
-    /* Nearest categorical ownership. Half-way samples belong to the higher
-     * coordinate, matching faceset_sample's round convention. No ID blending. */
-    for (int x = 0; x < master_side; x++) {
-      const int owner = bke::facesets_shared::nearest_point_owner(x, y, paint_side, stride);
-      if (!(factors[owner] > threshold)) {
-        continue;
+  /* At equal levels each selected point owns only itself. At lower paint
+   * levels visit exactly the inverse owner rectangles, not the full master.
+   * Each fine site belongs to exactly one rectangle. */
+  for (int py=0;py<paint_side;++py) {
+    const auto yr=bke::facesets_shared::point_owner_range(py,paint_side,stride);
+    for (int px=0;px<paint_side;++px) {
+      if (!(factors[py*paint_side+px]>threshold)) continue;
+      const auto xr=bke::facesets_shared::point_owner_range(px,paint_side,stride);
+      for (int y=yr.begin;y<yr.end;++y) {
+        for (int x=xr.begin;x<xr.end;++x) {
+          const int index=y*master_side+x;
+          const int previous=grid.ids?grid.ids[index]:grid.uniform_id;
+          if (previous==id) continue;
+          if (!grid.ids && !faceset_grid_ensure_dense(mmd,corner)) return changed;
+          grid.ids[index]=id;
+          changed=true;
+        }
       }
-      const int index = y * master_side + x;
-      const int previous = grid.ids ? grid.ids[index] : grid.uniform_id;
-      if (previous == id) {
-        continue;
-      }
-      if (!grid.ids && !faceset_grid_ensure_dense(mmd, corner)) {
-        return changed;
-      }
-      grid.ids[index] = id;
-      changed = true;
     }
   }
   return changed;

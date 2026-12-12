@@ -17,6 +17,22 @@ inline constexpr int nearest_point_owner(int x, int y, int side, int stride)
   return std::min((y + stride / 2) / stride, side - 1) * side +
          std::min((x + stride / 2) / stride, side - 1);
 }
+/* Inverse of nearest_point_owner on one axis. Half-open intervals
+ * partition the fine lattice without gaps or overlaps. Midpoint ties
+ * belong to the higher owner, including at the clamped last sample. */
+struct PointOwnerRange {
+  int begin, end;
+};
+inline constexpr PointOwnerRange point_owner_range(int owner,int live_side,int stride)
+{
+  if (live_side<2 || live_side>4097 || stride<1 || stride>4096 ||
+      owner<0 || owner>=live_side || (live_side-1)*stride>4096)
+    return {0,0};
+  const int fine=(live_side-1)*stride+1;
+  return {owner==0?0:owner*stride-stride/2,
+          owner==live_side-1?fine:(owner+1)*stride-stride/2};
+}
+
 inline constexpr int replace_matching(int fine, int source, int target)
 {
   return fine == source ? target : fine;

@@ -1386,6 +1386,23 @@ static int hr_id_at_sample(const Object &object, const CCGKey &key, const int gr
 {
   const SculptSession &ss = *object.runtime->sculpt_session;
   const MultiresModifierData *mmd=rc2_visibility_enabled()?rc2_source_master(object):ss.multires_modifier;
+  if (!mmd || key.grid_size<2 || grid<0 || i<0 || i>=key.grid_area) return 1;
+  /* The validated point-domain master is dyadically nested with the live
+   * CCG. Direct integer projection avoids repeated UV conversions and
+   * owner resolution. Non-nested/unsupported layouts retain the sampler. */
+  if (mmd->sculpt_face_set_grids && grid<mmd->sculpt_face_set_grids_num &&
+      mmd->sculpt_face_set_level>=1 && mmd->sculpt_face_set_level<=13) {
+    const auto &stored=mmd->sculpt_face_set_grids[grid];
+    const int side=(1<<(mmd->sculpt_face_set_level-1))+1;
+    if (stored.storage_version==0 && stored.level==mmd->sculpt_face_set_level &&
+        side>=key.grid_size && (side-1)%(key.grid_size-1)==0) {
+      if (!stored.ids && stored.totid==0) return stored.uniform_id;
+      if (stored.ids && stored.totid==side*side) {
+        const int stride=(side-1)/(key.grid_size-1);
+        return stored.ids[(i/key.grid_size)*stride*side+(i%key.grid_size)*stride];
+      }
+    }
+  }
   return bke::multires_layers::faceset_sample(*mmd, grid,
       float(i % key.grid_size) / float(key.grid_size - 1),
       float(i / key.grid_size) / float(key.grid_size - 1), 1);

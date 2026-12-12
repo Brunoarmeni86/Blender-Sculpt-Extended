@@ -66,6 +66,12 @@ jobs:
           /tmp/symmetry_response
           g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_symmetry_response_test.cc -o /tmp/symmetry_response_san
           /tmp/symmetry_response_san
+      - name: CONV04 nested categorical regions and cached color coordinates
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -I source/blender/blenkernel -I source/blender/blenkernel/intern doc/sculpt_extended/tests/stable01_hr_channel_regions_test.cc -o /tmp/hr_regions
+          /tmp/hr_regions
+          g++ -std=c++17 -O0 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel -I source/blender/blenkernel/intern doc/sculpt_extended/tests/stable01_hr_channel_regions_test.cc -o /tmp/hr_regions_san
+          /tmp/hr_regions_san
       - name: CONV04 direct Polypaint page initialization
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -I source/blender/blenkernel/intern doc/sculpt_extended/tests/stable01_polypaint_direct_fill_test.cc -o /tmp/polypaint_direct
