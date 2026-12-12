@@ -176,7 +176,7 @@ class SeparateAllocationLedger {
     }
   }
 
-  bool contains(void *address) const { return entries_.find(address) != entries_.end(); }
+  bool contains(const void *address) const { return entries_.find(const_cast<void *>(address)) != entries_.end(); }
 
   /* Handoff only after complete detached construction. The descriptor now
    * owns all registered allocations; never use on a partial copy. */
@@ -319,7 +319,16 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
                                   bool omit_corrections,
-                                  const multires_layer_residual::SeparateOwnedPages &protected_pages);
+                                  const multires_layer_residual::SeparateOwnedPages &protected_pages,
+                                  multires_layer_residual::SeparateAllocationLedger &ledger);
+
+/* Validate both private companion graphs against one construction journal.
+ * No traversal of unregistered nodes/directories; cleanup uses the journal,
+ * never the graph. Native Mesh/BMesh ownership is a separate contract. */
+bool separate_modifier_pair_provenance_valid(
+    const MultiresModifierData &first,
+    const MultiresModifierData &second,
+    const multires_layer_residual::SeparateAllocationLedger &ledger);
 
 bool separate_correction_storage_plan(
     const MultiresModifierData &source,
@@ -364,14 +373,16 @@ bool separate_corrected_carry_probe(
     const Mesh &child_mesh,
     MultiresModifierData &child,
     const std::vector<multires_layer_residual::SeparateLayerPlan> &plans,
-    bool first);
+    bool first,
+    multires_layer_residual::SeparateAllocationLedger &ledger);
 
 bool separate_corrected_low_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
     const Mesh &child_mesh,
     MultiresModifierData &child,
-    const multires_layer_residual::CorrectionState &prior);
+    const multires_layer_residual::CorrectionState &prior,
+    multires_layer_residual::SeparateAllocationLedger &ledger);
 }
 }
 
