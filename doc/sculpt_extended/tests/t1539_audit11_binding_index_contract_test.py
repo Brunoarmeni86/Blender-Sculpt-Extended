@@ -1530,6 +1530,48 @@ class Contract(unittest.TestCase):
         self.assertIn("--direct-reject",kit.read_text())
         compile(kit.read_text(),str(kit),"exec")
 
+    def test_separate_native_editmesh_flush_witness(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        flush=src.split("static bool mesh_separate_verify_detached_flush(",1)[1].split("/* SEP09H1:",1)[0]
+        for marker in ("std::make_shared<BMEditMesh>()",
+                       "staged_editmesh->bm = &bm",
+                       "staged_editmesh->selectmode = original_editmesh.selectmode",
+                       "staged_editmesh->mat_nr = original_editmesh.mat_nr",
+                       "BKE_editmesh_looptris_and_normals_calc(staged_editmesh.get())",
+                       "triangles_per_face", "count != f->len - 2",
+                       "BKE_mesh_copy_for_eval(part)",
+                       "BM_mesh_bm_to_me(nullptr, staged_editmesh->bm, flushed.get(), &params)",
+                       "same_array(part.face_offsets(), flushed->face_offsets())",
+                       "same_array(part.corner_edges(), flushed->corner_edges())",
+                       "same_int_attribute(vertex_id_attribute",
+                       "corner_next_attribute, corner_face_size_attribute",
+                       "inspect_storage(candidate, *flushed, true)",
+                       "new_inventory.binding != bke::multires_owner::Binding::Matched",
+                       "std::memcmp(a.disps, b.disps, area * sizeof(float[3]))",
+                       "std::memcmp(a.hidden, b.hidden, hidden_bytes)",
+                       "std::memcmp(ma.data, mb.data, mask_side * mask_side * sizeof(float))"):
+            self.assertIn(marker,flush)
+        self.assertNotIn("EDBM_mesh_load_ex(",flush)
+        self.assertNotIn("remap_after_topology_edit(",flush)
+        self.assertNotIn("BKE_libblock_management_main_add(",flush)
+        self.assertNotIn("runtime->edit_mesh =",flush)
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn("original_editmesh->bm != &live_bm",probe)
+        self.assertIn('BLI_getenv("BLENDER_MULTIRES_SEPARATE_FLUSH_V01")',probe)
+        self.assertIn("if (verify_flush && !sync_remaining)",probe)
+        self.assertEqual(probe.count("mesh_separate_verify_detached_flush(*remaining, *first, first_candidate, *original_editmesh)"),2)
+        self.assertEqual(probe.count("detached_native_flush=1 publish=0"),2)
+        copy=probe.split("const auto copy_remaining =",1)[1].split("BMeshOwner remaining(",1)[0]
+        self.assertIn("header->index = index",copy)
+        self.assertIn("bm.elem_index_dirty = dirty",copy)
+        for elem in ("vert", "edge", "face"):
+            self.assertLess(copy.index("restore.values.emplace_back(&"+elem+"->head"),copy.index("return BM_mesh_copy(&live_bm)"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        for marker in ("--flush", "detached_native_flush=1", "bm.select_history",
+                       "bm.faces.active", "o.users_collection", "m.users", "elem.index"):
+            self.assertIn(marker,kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
