@@ -2679,6 +2679,93 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   return nullptr;
 }
 
+/* SEP09G5: the native correction solver owns only newly allocated lanes.
+ * The detached High graph remains owned by its caller. Journal at the
+ * allocation site, before attaching a lane. On refusal, remove only the
+ * installed lanes, then release the proven allocations without traversing
+ * the rest of the modifier graph. Evaluators are scoped inside this guard. */
+class SeparateSolverStageGuard {
+  bke::multires_layer_residual::SeparateOwnedPages protected_pages_;
+  bke::multires_layer_residual::SeparateAllocationLedger ledger_;
+  MultiresModifierData &child_;
+  bool committed_ = false;
+  size_t installed_ = 0;
+  size_t fail_after_ = 0;
+
+ public:
+  explicit SeparateSolverStageGuard(MultiresModifierData &child) : child_(child)
+  {
+    const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SOLVER_FAIL_AFTER");
+    if (flag && flag[0]) {
+      char *end = nullptr;
+      const unsigned long count = std::strtoul(flag, &end, 10);
+      if (end != flag && *end == '\0' && count >= 1 && count <= 1000000) {
+        fail_after_ = size_t(count);
+      }
+    }
+  }
+
+  bool admit(const Mesh &source_mesh, const MultiresModifierData &source, const Mesh &child_mesh)
+  {
+    for (const MultiresSculptLayer &layer : child_.sculpt_layers) {
+      if (layer.axis_stage || layer.axis_stage_num || layer.residual_stage || layer.residual_stage_num) {
+        return false;
+      }
+    }
+    return bke::multires_layers::separate_source_ownership_valid(source_mesh, source, &protected_pages_) &&
+           bke::multires_layers::separate_source_ownership_valid(child_mesh, child_, &protected_pages_);
+  }
+
+  template<typename T>
+  bool install(T *&slot, int &count, const Span<T> values, const char *name)
+  {
+    if (slot || count || values.is_empty() || values.size() > std::numeric_limits<int>::max()) {
+      return false;
+    }
+    T *allocation = MEM_new_array<T>(values.size(), name);
+    if (!allocation) return false;
+    if (!ledger_.track_fresh(allocation,
+                             [](void *p) noexcept { MEM_delete(static_cast<T *>(p)); },
+                             protected_pages_))
+    {
+      if (!protected_pages_.contains(allocation) && !ledger_.contains(allocation)) {
+        MEM_delete(allocation);
+      }
+      return false;
+    }
+    /* Deliberate failure after registration and before descriptor attachment. */
+    if (++installed_ == fail_after_) {
+      std::fprintf(stderr, "[BSE_SEPARATE] solver_fault_after=%zu publish=0\n", installed_);
+      return false;
+    }
+    std::copy(values.begin(), values.end(), allocation);
+    slot = allocation;
+    count = int(values.size());
+    return true;
+  }
+
+  void commit() noexcept
+  {
+    ledger_.release_all_to_owner();
+    committed_ = true;
+  }
+
+  ~SeparateSolverStageGuard()
+  {
+    if (committed_) return;
+    for (MultiresSculptLayer &layer : child_.sculpt_layers) {
+      if (ledger_.contains(layer.axis_stage)) {
+        layer.axis_stage = nullptr;
+        layer.axis_stage_num = 0;
+      }
+      if (ledger_.contains(layer.residual_stage)) {
+        layer.residual_stage = nullptr;
+        layer.residual_stage_num = 0;
+      }
+    }
+  }
+};
+
 bool bke::multires_layers::separate_corrected_carry_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
@@ -2722,6 +2809,8 @@ try
   std::vector<MultiresSculptLayer *> children;
   for (const auto &l : source.sculpt_layers) originals.push_back(&l);
   for (auto &l : child.sculpt_layers) children.push_back(&l);
+  SeparateSolverStageGuard stage_guard(child);
+  if (!stage_guard.admit(source_mesh, source, child_mesh)) return false;
   size_t used_plans = 0;
   for (int k = 0; k < count; k++) {
     const auto &old = *originals[k];
@@ -2785,15 +2874,15 @@ try
     /* Copy the two lanes independently. No evaluator is alive here.
      * An error later discards the entire detached child, not these terms
      * from the original owner. Changed High requires a different solver. */
-    if (!axis.is_empty()) {
-      next.axis_stage = MEM_new_array<MultiresLayerAxisStage>(axis.size(), "Separate private Axis");
-      std::copy(axis.begin(), axis.end(), next.axis_stage);
-      next.axis_stage_num = int(axis.size());
+    if (!axis.is_empty() &&
+        !stage_guard.install(next.axis_stage, next.axis_stage_num, axis.as_span(), "Separate private Axis"))
+    {
+      return false;
     }
-    if (!low.is_empty()) {
-      next.residual_stage = MEM_new_array<MultiresLayerResidualStage>(low.size(), "Separate private Low");
-      std::copy(low.begin(), low.end(), next.residual_stage);
-      next.residual_stage_num = int(low.size());
+    if (!low.is_empty() &&
+        !stage_guard.install(next.residual_stage, next.residual_stage_num, low.as_span(), "Separate private Low"))
+    {
+      return false;
     }
     if (!axis_stage_valid(next) || !residual_stage_valid(next)) return false;
   }
@@ -2909,6 +2998,7 @@ try
   for (const auto &w : witnesses) {
     if (!verify(w.isolated, w.omitted, w.strength, w.plain)) return false;
   }
+  stage_guard.commit();
   return true;
 }
 catch (...) {
@@ -2921,6 +3011,7 @@ bool bke::multires_layers::separate_corrected_low_probe(
     const Mesh &child_mesh,
     MultiresModifierData &child,
     const multires_layer_residual::CorrectionState &prior)
+try
 {
   namespace storage = multires_layer_residual;
   namespace response = multires_corrections::symmetry;
@@ -2995,6 +3086,8 @@ bool bke::multires_layers::separate_corrected_low_probe(
   if (retained != prior.low.size()) {
     return false;
   }
+  SeparateSolverStageGuard stage_guard(child);
+  if (!stage_guard.admit(source_mesh, source, child_mesh)) return false;
 
   using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
   const auto evaluator = [](const Mesh &mesh, const MultiresModifierData &mmd) {
@@ -3186,11 +3279,9 @@ bool bke::multires_layers::separate_corrected_low_probe(
   before.reset();
   after.reset();
   if (!solved.is_empty()) {
-    layer.residual_stage = MEM_new_array<MultiresLayerResidualStage>(
-        solved.size(), "Separate private solved Low");
-    std::copy(solved.begin(), solved.end(), layer.residual_stage);
-    layer.residual_stage_num = int(solved.size());
-    if (!residual_stage_valid(layer)) {
+    if (!stage_guard.install(layer.residual_stage, layer.residual_stage_num,
+                             solved.as_span(), "Separate private solved Low") ||
+        !residual_stage_valid(layer)) {
       return false;
     }
   }
@@ -3248,7 +3339,11 @@ bool bke::multires_layers::separate_corrected_low_probe(
       }
     }
   }
+  stage_guard.commit();
   return true;
+}
+catch (...) {
+  return false;
 }
 
 const char *multiresModifier_conform_layers(Object *object,
