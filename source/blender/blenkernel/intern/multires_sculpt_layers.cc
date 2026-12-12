@@ -3214,7 +3214,9 @@ multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
   }
   const auto record_color = [&](const MultiresColorGrid *grids, int count, int level) {
     if (!grids) { if (count != 0) { ++result.rejected; } return; }
-    if (count != corners || level < 1 || level > mmd.totlvl || !extent_ok(grids)) {
+    /* A retained Polypaint master may be finer than geometry. Its
+     * independent level is validated against the storage schema, not totlvl. */
+    if (count != corners || level < 1 || level > 13 || !extent_ok(grids)) {
       ++result.rejected;
       return;
     }
