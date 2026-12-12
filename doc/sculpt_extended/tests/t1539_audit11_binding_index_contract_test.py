@@ -1127,6 +1127,50 @@ class Contract(unittest.TestCase):
         kit=runpy.run_path("doc/sculpt_extended/tests/cyc01_parse_bake_profile.py")
         kit["self_test"]()
 
+    def test_cycles_cumulative_update_lifetime_and_dependencies(self):
+        session=Path("intern/cycles/blender/session.cpp").read_text()
+        bake=session.split("void BlenderSession::bake(",1)[1].split("void BlenderSession::synchronize(",1)[0]
+        self.assertIn("!scene->update_stats",bake)
+        self.assertLess(bake.index("scene->enable_update_stats();"),bake.index("session->start();"))
+        self.assertLess(bake.index("session->wait();"),bake.index("scene->update_stats.reset();"))
+        scene=Path("intern/cycles/scene/scene.cpp").read_text()
+        update=scene.split("void Scene::device_update(",1)[1].split("Scene::MotionType Scene::need_motion(",1)[0]
+        self.assertLess(update.index("if (detailed_bake)"),update.index("post_kernel_timer.emplace("))
+        self.assertLess(update.index("geometry_manager->device_update("),update.index("bake_manager->device_update("))
+        self.assertLess(update.index("bake_manager->device_update("),update.index("post_kernel_completed = !progress.get_cancel()"))
+        sync=Path("intern/cycles/blender/sync.cpp").read_text().split("void BlenderSync::set_bake_target(",1)[1].split("/* Sync */",1)[0]
+        self.assertLess(sync.index("b_bake_target == &b_object"),sync.index("tag_update();"))
+        self.assertIn("scene->bake_manager->tag_update();",sync)
+        manager=Path("intern/cycles/scene/bake.cpp").read_text()
+        self.assertIn("if (!need_update() && !use_baking_)",manager)
+        self.assertIn("kbake->tri_offset = geom->prim_offset;",manager)
+
+    def test_cycles_pointiness_scratch_and_bvh_immutable_progress(self):
+        mesh=Path("intern/cycles/blender/mesh.cpp").read_text()
+        point=mesh.split("static void attr_create_pointiness(",1)[1].split("/* The Random Per Island attribute",1)[0]
+        for name in ("vert_normal","edge_accum"):
+            self.assertLess(point.rindex(name+"["),point.index(name+".free_memory();"))
+            self.assertLess(point.index(name+".free_memory();"),point.index("attributes.add(ATTR_STD_POINTINESS)"))
+        self.assertEqual(point.count("memset(counter.data()"),1)
+        geometry=Path("intern/cycles/scene/geometry.cpp").read_text()
+        bvh=geometry.split("size_t num_bvh = 0;",1)[1].split("bvh_task_pool_.wait_work",1)[0]
+        self.assertEqual(bvh.count("num_bvh++"),1)
+        self.assertLess(bvh.index("num_bvh++"),bvh.index("bvh_task_pool_.push("))
+        self.assertIn("&progress, index, num_bvh]",bvh)
+        self.assertNotIn("&num_bvh",bvh)
+        self.assertLess(bvh.index("const size_t index = i;"),bvh.index("i++;"))
+
+    def test_cycles_resident_image_task_admission_and_native_kit(self):
+        image=Path("intern/cycles/scene/image.cpp").read_text()
+        load=image.split("void ImageManager::device_load_images(",1)[1].split("void ImageManager::device_load_builtin(",1)[0]
+        self.assertLess(load.index("img->users != 0 && !img->need_load"),load.index("pool.push("))
+        self.assertIn("if (img->users == 0)",load)
+        self.assertIn("else if (img->need_load)",load)
+        self.assertLess(load.index("pool.wait_work();"),load.index("device_load_tiled_descriptors(scene);"))
+        self.assertLess(load.index("device_load_tiled_descriptors(scene);"),load.index("device_copy_image_textures(device, scene);"))
+        kit=Path("doc/sculpt_extended/tests/cyc02_native_bake_ab.py")
+        compile(kit.read_text(), str(kit), "exec")
+
     def test_bake_partition_and_batched_reduce(self):
         src=Path("source/blender/render/intern/multires_bake.cc").read_text()
         grouping=src.split("static BakeImageFaces build_bake_image_faces(",1)[1].split(
