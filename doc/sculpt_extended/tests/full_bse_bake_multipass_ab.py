@@ -222,6 +222,20 @@ def main():
                           ("arrays", FLAGS[:2]), ("retire_normals", FLAGS[2:]),
                           ("combined", FLAGS)):
         env = os.environ.copy()
+        # Freeze unrelated single-map candidates across independent processes.
+        for flag in ("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01",
+                     "BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03",
+                     "BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01",
+                     "BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01",
+                     "BLENDER_MULTIRES_BAKE_UV_CULL_V01",
+                     "BLENDER_MULTIRES_BAKE_REUSE_OWNER_V01",
+                     "BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01",
+                     "BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01",
+                     "BLENDER_MULTIRES_BAKE_PARALLEL_NORMALIZE_V01",
+                     "BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01",
+                     "BLENDER_MULTIRES_BAKE_REUSE_CPU_ASSETS_V01"):
+            env[flag] = "0"
+        env["BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01"] = "1"
         for flag in FLAGS:
             env[flag] = "1" if flag in enabled else "0"
         env["BLENDER_MULTIRES_BAKE_SS"] = "4"
