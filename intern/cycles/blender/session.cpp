@@ -815,8 +815,20 @@ void BlenderSession::bake(blender::Depsgraph &b_depsgraph_,
   /* Perform bake. Check cancel to avoid crash with incomplete scene data. */
   const bool run_bake = bake_object && !session->progress.get_cancel();
   if (run_bake) {
+    /* The existing SceneUpdateStats covers manager-level geometry, image,
+     * and BVH timings. Only enable it for this explicit diagnostic run.
+     * Preserve an already enabled owner and wait before retiring ours. */
+    const char *detail = std::getenv("BLENDER_CYCLES_BAKE_DETAIL_V01");
+    const bool own_update_stats = detail && detail[0] == '1' && detail[1] == '\0' &&
+                                  !scene->update_stats;
+    if (own_update_stats) {
+      scene->enable_update_stats();
+    }
     session->start();
     session->wait();
+    if (own_update_stats) {
+      scene->update_stats.reset();
+    }
   }
   profile.stage("session_run", run_bake);
 
