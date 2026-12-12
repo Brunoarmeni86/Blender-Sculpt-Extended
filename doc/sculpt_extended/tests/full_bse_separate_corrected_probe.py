@@ -20,6 +20,10 @@ islands first, then exercise expected refusal for changed frames separately.
 A numerical refusal is not PASS.
 Use --edit-crease VERT or EDGE for a negative source/live cage witness; the
 probe must refuse before any private candidate construction or publication.
+For fault campaigns use --copy-fail-after or --remap-fail-after on ordinary
+fixtures, or --solver-fail-after with --numeric/--carry. Require the exact
+matching clone_fault_after/remap_fault_after/solver_fault_after log marker
+in addition to the receipt; generic numeric refusal alone is not evidence.
 """
 import argparse
 import json
@@ -67,6 +71,8 @@ def main():
     mode.add_argument("--edit-crease", choices=("VERT", "EDGE"))
     mode.add_argument("--ordinary-sync", action="store_true")
     mode.add_argument("--copy-fail-after", type=int, help="Ordinary fixture: refuse after N journal registrations")
+    mode.add_argument("--remap-fail-after", type=int, help="Ordinary fixture: refuse after N tracked directory allocations")
+    parser.add_argument("--solver-fail-after", type=int, help="Numeric/carry fixture: refuse after N staged solver lanes")
     parser.add_argument("--sync", action="store_true", help="Require detached Edit Mesh writeback with numeric/carry mode")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     require(not args.sync or args.numeric or args.carry, "--sync requires numeric or carry mode")
@@ -74,7 +80,15 @@ def main():
         require(1 <= args.copy_fail_after <= 1000000 and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_COPY_FAIL_AFTER") == str(args.copy_fail_after),
                 "matching bounded copy fault flag required")
-    if args.sync or args.ordinary_sync or args.copy_fail_after is not None:
+    if args.remap_fail_after is not None:
+        require(1 <= args.remap_fail_after <= 1000000 and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER") == str(args.remap_fail_after),
+                "matching bounded remap fault flag required")
+    if args.solver_fail_after is not None:
+        require((args.numeric or args.carry) and 1 <= args.solver_fail_after <= 8 and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_SOLVER_FAIL_AFTER") == str(args.solver_fail_after),
+                "numeric/carry mode and matching bounded solver fault flag required")
+    if args.sync or args.ordinary_sync or args.copy_fail_after is not None or args.remap_fail_after is not None:
         require(os.environ.get("BLENDER_MULTIRES_SEPARATE_SYNC_V01") == "1",
                 "detached synchronization environment flag required")
     require(bpy.data.filepath and args.output.resolve() != Path(bpy.data.filepath).resolve()
@@ -114,6 +128,9 @@ def main():
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
     expected = ("Separate ordinary subset copy refused" if args.copy_fail_after is not None else
+                "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
+                ("Separate carry probe refused exact High or multilayer native response" if args.carry else
+                 "Separate Low solve probe refused native reconstruction") if args.solver_fail_after is not None else
                 "Separate detached Edit Mesh synchronized; publication is not yet available" if args.ordinary_sync else
                 crease_refusal if args.edit_crease else
                 "Separate carry probe validated both children; publication is not yet available"
@@ -128,16 +145,24 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
+    required_fault_log = (f"clone_fault_after={args.copy_fail_after}" if args.copy_fail_after is not None else
+                          f"remap_fault_after={args.remap_fail_after}" if args.remap_fail_after is not None else
+                          f"solver_fault_after={args.solver_fail_after}" if args.solver_fail_after is not None else None)
     args.output.write_text(json.dumps(dict(result=expected,
                                           mode="copy_fault" if args.copy_fail_after is not None else
+                                               "remap_fault" if args.remap_fail_after is not None else
+                                               "solver_fault" if args.solver_fail_after is not None else
                                                "ordinary_sync" if args.ordinary_sync else
                                                "edited_crease_" + args.edit_crease.lower() if args.edit_crease else
                                                "carry" if args.carry else "numeric" if args.numeric else "partition",
                                           object=obj.name, faces=sorted(selected),
                                           copy_fail_after=args.copy_fail_after,
+                                          remap_fail_after=args.remap_fail_after,
+                                          solver_fail_after=args.solver_fail_after,
+                                          required_fault_log=required_fault_log,
                                           detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
-    print("PASS: corrected native partition reached explicit refusal. Inspect BSE_SEPARATE log for counts.")
+    print("PASS: expected operator refusal and visible-state equality. Check required_fault_log and BSE_SEPARATE logs for native fault evidence.")
     # Do not flush Edit Mode, save, or reopen: those are separate gates.
 
 
