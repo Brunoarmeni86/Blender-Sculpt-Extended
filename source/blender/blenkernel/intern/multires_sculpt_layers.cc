@@ -5473,7 +5473,34 @@ void clear(MultiresModifierData &mmd)
 
 /* A10.12: measure the bytes already duplicated by the native copy, without
  * an additional scan of the displacement/color/Face Set sample arrays. */
-template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes)
+/* During detached clone construction only, record allocations at the
+ * producing sites. A partial descriptor graph is not a cleanup authority. */
+struct SeparateCopyJournal {
+  multires_layer_residual::SeparateAllocationLedger ledger;
+  const multires_layer_residual::SeparateOwnedPages &protected_pages;
+
+  template<typename T> T *record(T *address)
+  {
+    if (!address || protected_pages.contains(address) || ledger.contains(address)) {
+      throw std::bad_alloc();
+    }
+    const auto release = [](void *p) noexcept { MEM_delete(static_cast<T *>(p)); };
+    if (!ledger.track_fresh(address, release, protected_pages)) {
+      /* Known fresh, not protected or previously tracked. */
+      release(address);
+      throw std::bad_alloc();
+    }
+    return address;
+  }
+};
+
+template<typename T> static T *record_copy_allocation(T *address, SeparateCopyJournal *journal)
+{
+  return journal ? journal->record(address) : address;
+}
+
+template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes,
+                                                     SeparateCopyJournal *journal = nullptr)
 {
   if (!source) {
     return nullptr;
@@ -5481,7 +5508,7 @@ template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes)
   if (bytes) {
     *bytes += MEM_allocN_len(source);
   }
-  return MEM_dupalloc(source);
+  return record_copy_allocation(MEM_dupalloc(source), journal);
 }
 
 static void copy_layer(MultiresSculptLayer &dst,
@@ -5489,7 +5516,8 @@ static void copy_layer(MultiresSculptLayer &dst,
                        uint64_t *payload_bytes = nullptr,
                        const bool omit_high = false,
                        const bool omit_corrections = false,
-                       const Span<bool> retained_corners = {})
+                       const Span<bool> retained_corners = {},
+                       SeparateCopyJournal *journal = nullptr)
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
@@ -5505,7 +5533,7 @@ static void copy_layer(MultiresSculptLayer &dst,
         src.residual_stage_num <= residual_stage_limit &&
         MEM_allocN_len(src.residual_stage) >=
             size_t(src.residual_stage_num) * sizeof(MultiresLayerResidualStage)) {
-      dst.residual_stage = copy_measured_payload(src.residual_stage, payload_bytes);
+      dst.residual_stage = copy_measured_payload(src.residual_stage, payload_bytes, journal);
     }
     else if (residual_stage_present(src)) {
       dst.residual_stage_num = -1; /* preserve invalid state, never silently empty */
@@ -5515,7 +5543,7 @@ static void copy_layer(MultiresSculptLayer &dst,
         src.axis_stage_num <= residual_stage_limit &&
         MEM_allocN_len(src.axis_stage) >=
             size_t(src.axis_stage_num) * sizeof(MultiresLayerAxisStage)) {
-      dst.axis_stage = copy_measured_payload(src.axis_stage, payload_bytes);
+      dst.axis_stage = copy_measured_payload(src.axis_stage, payload_bytes, journal);
     }
     else if (axis_stage_present(src)) {
       dst.axis_stage_num = -1;
@@ -5526,14 +5554,14 @@ static void copy_layer(MultiresSculptLayer &dst,
   BLI_strncpy(dst.group_name, src.group_name, sizeof(dst.group_name));
   dst.level = src.level;
   dst.base_verts_num = src.base_verts_num;
-  dst.base_deltas = src.base_deltas ? copy_measured_payload(src.base_deltas, payload_bytes) : nullptr;
+  dst.base_deltas = src.base_deltas ? copy_measured_payload(src.base_deltas, payload_bytes, journal) : nullptr;
   dst.grids_num = 0;
   dst.disps = nullptr;
   if (src.disps == nullptr || src.grids_num == 0) {
     return;
   }
   dst.grids_num = src.grids_num;
-  dst.disps = MEM_new_array_zeroed<MDisps>(dst.grids_num, "multires sculpt layer copy");
+  dst.disps = record_copy_allocation(MEM_new_array_zeroed<MDisps>(dst.grids_num, "multires sculpt layer copy"), journal);
   for (int i = 0; i < dst.grids_num; i++) {
     dst.disps[i].totdisp = src.disps[i].totdisp;
     dst.disps[i].level = src.disps[i].level;
@@ -5541,10 +5569,10 @@ static void copy_layer(MultiresSculptLayer &dst,
      * native remap, but materialize only pages routed to this child. */
     const bool retained = retained_corners.is_empty() || retained_corners[i];
     if (retained && !omit_high && src.disps[i].disps != nullptr) {
-      dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes);
+      dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes, journal);
     }
     if (retained && src.disps[i].hidden != nullptr) {
-      dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes);
+      dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes, journal);
     }
   }
 }
@@ -5594,7 +5622,8 @@ MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLa
 static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src,
                       const bool omit_high, const bool omit_color_faceset = false,
                       const bool omit_corrections = false,
-                      const Span<bool> retained_corners = {})
+                      const Span<bool> retained_corners = {},
+                      SeparateCopyJournal *journal = nullptr)
 {
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -5611,18 +5640,18 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layers.clear_no_delete();
   dst.sculpt_color_attributes.clear_no_delete();
   /* Generic modifier copies are shallow: do not free the source binding. */
-  dst.sculpt_corner_ids = src.sculpt_corner_ids ? copy_measured_payload(src.sculpt_corner_ids, trace ? &binding_bytes : nullptr) : nullptr;
+  dst.sculpt_corner_ids = src.sculpt_corner_ids ? copy_measured_payload(src.sculpt_corner_ids, trace ? &binding_bytes : nullptr, journal) : nullptr;
   dst.sculpt_corner_ids_num = src.sculpt_corner_ids_num;
   BLI_strncpy(dst.sculpt_color_attribute, src.sculpt_color_attribute,
               sizeof(dst.sculpt_color_attribute));
   if (!omit_color_faceset) for (const MultiresColorAttribute &source : src.sculpt_color_attributes) {
-    auto *destination = MEM_new<MultiresColorAttribute>("Polypaint attribute copy");
+    auto *destination = record_copy_allocation(MEM_new<MultiresColorAttribute>("Polypaint attribute copy"), journal);
     BLI_strncpy(destination->name, source.name, sizeof(destination->name));
     destination->grids_num = source.grids_num;
     destination->level = source.level;
     if (source.grids && source.grids_num > 0) {
-      destination->grids = MEM_new_array_zeroed<MultiresColorGrid>(
-          source.grids_num, "Polypaint attribute directory copy");
+      destination->grids = record_copy_allocation(MEM_new_array_zeroed<MultiresColorGrid>(
+          source.grids_num, "Polypaint attribute directory copy"), journal);
       for (int i = 0; i < source.grids_num; i++) {
         if (!retained_corners.is_empty() && !retained_corners[i]) {
           continue; /* Zero descriptor: discarded by native remap. */
@@ -5632,7 +5661,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
         destination->grids[i].level = source.grids[i].level;
         destination->grids[i].totcolor = source.grids[i].totcolor;
         destination->grids[i].colors = source.grids[i].colors ?
-            copy_measured_payload(source.grids[i].colors, trace ? &color_bytes : nullptr) : nullptr;
+            copy_measured_payload(source.grids[i].colors, trace ? &color_bytes : nullptr, journal) : nullptr;
       }
     }
     BLI_addtail(&dst.sculpt_color_attributes, destination);
@@ -5647,13 +5676,13 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_recording = src.sculpt_layer_recording;
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
-    auto *dst_layer = MEM_new<MultiresSculptLayer>("multires sculpt layer copy");
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners);
+    auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners, journal);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
-    dst.sculpt_color_grids = MEM_new_array_zeroed<MultiresColorGrid>(
-        src.sculpt_color_grids_num, "multires polypaint copy");
+    dst.sculpt_color_grids = record_copy_allocation(MEM_new_array_zeroed<MultiresColorGrid>(
+        src.sculpt_color_grids_num, "multires polypaint copy"), journal);
     dst.sculpt_color_grids_num = src.sculpt_color_grids_num;
     dst.sculpt_color_level = src.sculpt_color_level;
     for (int i = 0; i < src.sculpt_color_grids_num; i++) {
@@ -5663,13 +5692,13 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       dst.sculpt_color_grids[i].totcolor = src.sculpt_color_grids[i].totcolor;
       dst.sculpt_color_grids[i].level = src.sculpt_color_grids[i].level;
       if (src.sculpt_color_grids[i].colors) {
-        dst.sculpt_color_grids[i].colors = copy_measured_payload(src.sculpt_color_grids[i].colors, trace ? &color_bytes : nullptr);
+        dst.sculpt_color_grids[i].colors = copy_measured_payload(src.sculpt_color_grids[i].colors, trace ? &color_bytes : nullptr, journal);
       }
     }
   }
   if (!omit_color_faceset && src.sculpt_face_set_grids && src.sculpt_face_set_grids_num > 0) {
-    dst.sculpt_face_set_grids = MEM_new_array<MultiresFaceSetGrid>(
-        src.sculpt_face_set_grids_num, "multires face set copy");
+    dst.sculpt_face_set_grids = record_copy_allocation(MEM_new_array<MultiresFaceSetGrid>(
+        src.sculpt_face_set_grids_num, "multires face set copy"), journal);
     dst.sculpt_face_set_grids_num = src.sculpt_face_set_grids_num;
     dst.sculpt_face_set_level = src.sculpt_face_set_level;
     for (int i = 0; i < src.sculpt_face_set_grids_num; i++) {
@@ -5687,7 +5716,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       dst.sculpt_face_set_grids[i].uniform_id = src.sculpt_face_set_grids[i].uniform_id;
       dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;
       if (src.sculpt_face_set_grids[i].ids) {
-        dst.sculpt_face_set_grids[i].ids = copy_measured_payload(src.sculpt_face_set_grids[i].ids, trace ? &face_set_bytes : nullptr);
+        dst.sculpt_face_set_grids[i].ids = copy_measured_payload(src.sculpt_face_set_grids[i].ids, trace ? &face_set_bytes : nullptr, journal);
       }
     }
   }
@@ -5714,7 +5743,8 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
 bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
-                                  const bool omit_corrections)
+                                  const bool omit_corrections,
+                                  const multires_layer_residual::SeparateOwnedPages &protected_pages)
 {
   /* Only after source census and exact two-child identity partition. The
    * caller owns a disarmed destination; no writes on admission failure. */
@@ -5762,7 +5792,17 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
       return false;
     }
   }
-  copy_impl(dst, src, false, false, omit_corrections, retained.as_span());
+  SeparateCopyJournal journal{{}, protected_pages};
+  try {
+    copy_impl(dst, src, false, false, omit_corrections, retained.as_span(), &journal);
+  }
+  catch (...) {
+    /* The journal owns raw allocations, including nodes not yet linked.
+     * Remove borrowed/partial descriptors before its destructor runs. */
+    multires_layer_residual::forget_borrowed_separate_companions(dst);
+    return false;
+  }
+  journal.ledger.release_all_to_owner();
   return true;
 }
 
