@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -970,7 +971,7 @@ static Image *multiresbake_named_image(Object &object, const int slot, const cha
 
 static bool multiresbake_batch_image_valid(Image &image)
 {
-  if (BLI_listbase_is_empty(&image.tiles)) {
+  if (!image.tiles.first) {
     return false;
   }
   for (ImageTile &tile : image.tiles) {
@@ -995,8 +996,9 @@ static bool multiresbake_batch_image_valid(Image &image)
 static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
   Scene *scene = CTX_data_scene(C);
+  const wmWindowManager *wm = CTX_wm_manager(C);
   if (!scene || !(scene->r.bake.flag & R_BAKE_MULTIRES) || G.is_rendering ||
-      WM_jobs_has_running(CTX_wm_manager(C)))
+      (wm && WM_jobs_has_running(wm)))
   {
     BKE_report(op->reports, RPT_ERROR, "Enable Bake from Multires and finish active jobs first");
     return OPERATOR_CANCELLED;
@@ -1054,9 +1056,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
    * output or pending sculpt publication. Duplicate images across maps
    * are rejected, but sharing one atlas within the same map is allowed. */
   for (const PassInput &input : inputs) {
-    char node_name[64];
-    RNA_string_get(op->ptr, input.node_property, node_name);
-    if (!node_name[0]) {
+    const std::string node_name = RNA_string_get(op->ptr, input.node_property);
+    if (node_name.empty()) {
       continue;
     }
     MultiresBakeRender pass;
@@ -1071,13 +1072,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     for (int slot = 0; slot < object->totcol; slot++) {
       Image *image = nullptr;
       if (used_slots.contains(slot)) {
-        image = multiresbake_named_image(*object, slot, node_name);
+        image = multiresbake_named_image(*object, slot, node_name.c_str());
         if (!image || all_images.contains(image) ||
             (!pass_images.contains(image) && !multiresbake_batch_image_valid(*image)))
         {
           BKE_reportf(op->reports, RPT_ERROR,
                       "Invalid or shared destination '%s' in material slot %d",
-                      node_name, slot + 1);
+                      node_name.c_str(), slot + 1);
           return OPERATOR_CANCELLED;
         }
         pass_images.add(image);
@@ -1135,7 +1136,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 
 static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *op, const wmEvent *)
 {
-  return WM_operator_props_dialog_popup(C, op, 500);
+  return WM_operator_props_dialog_popup(C, op, 500, "Bake Multires Multipass", "Bake", false,
+                                        "Enter Image Texture node names in each used material. Blank skips a map.");
 }
 
 void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
