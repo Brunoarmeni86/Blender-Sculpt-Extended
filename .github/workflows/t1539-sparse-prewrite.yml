@@ -20,6 +20,7 @@ on:
       - experiment/stable01-regional-domain
       - experiment/stable01-smooth-classic-recovery
       - fix/stable01-clean-staged-equivalence
+      - integration/full-bse-convergence
   workflow_dispatch:
 permissions:
   contents: read
