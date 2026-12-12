@@ -1356,6 +1356,14 @@ class Contract(unittest.TestCase):
         copy=kernel.split("static void copy_impl(",1)[1].split("void copy(MultiresModifierData",1)[0]
         self.assertNotIn("destination->grids[i] = source.grids[i];",copy)
         self.assertIn("destination->grids[i].level = source.grids[i].level",copy)
+        self.assertEqual(copy.count("if (!retained_corners.is_empty() && !retained_corners[i])"),3)
+        self.assertIn("dst.sculpt_face_set_grids[i].uniform_id = 1;",copy)
+        self.assertIn("dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;",copy)
+        subset=kernel.split("bool copy_separate_private_subset(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
+        self.assertLess(subset.index("!dst.sculpt_layers.is_empty()"),subset.index("copy_impl(dst,"))
+        self.assertLess(subset.index("valid_directory(src.sculpt_color_grids"),subset.index("copy_impl(dst,"))
+        self.assertLess(subset.index("faceset_remap_orientation_unproven(src)"),subset.index("copy_impl(dst,"))
+        self.assertIn("layer.base_deltas || layer.base_verts_num",subset)
 
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
