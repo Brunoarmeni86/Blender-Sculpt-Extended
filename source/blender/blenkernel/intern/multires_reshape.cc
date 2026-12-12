@@ -34,6 +34,7 @@
 #include <limits>
 #include <cerrno>
 #include <unordered_map>
+#include <map>
 #include <cstring>
 #include <algorithm>
 #include <cmath>
@@ -2806,13 +2807,6 @@ bool bke::multires_layers::separate_corrected_low_probe(
                         (sample % side) * inv, (sample / side) * inv, &u, &v);
     return true;
   };
-  const auto single_read = [&](Subdiv &eval, const MDisps *directory,
-                               int ptex, float u, float v, int grid, int sample) {
-    std::array<uint64_t, 4> reads{};
-    int count = 0;
-    return displacement_raw_read_slots_rc2(eval, directory, ptex, u, v, reads, count) &&
-           count == 1 && reads[0] == uint64_t(grid) * area + sample;
-  };
   const auto f3 = [](const float3 &v) { return response::F3{v.x, v.y, v.z}; };
   Vector<MultiresLayerResidualStage> solved;
   struct RawWitness {
@@ -2822,65 +2816,136 @@ bool bke::multires_layers::separate_corrected_low_probe(
     response::D3 expected_low;
   };
   Vector<RawWitness> raw_witnesses;
+  /* Native raw reads are confined to the same quad PTex face. Group
+   * retained writers by that face, then enumerate its complete lattice
+   * to discover every reader of the correction, including seams. No
+   * additional writer or cross-face extrapolation is authorized here. */
+  std::map<int, std::vector<uint64_t>> face_writers;
   for (const auto &record : prior.low) {
-    const int i = int(record.sample);
-    if (i < 0 || i >= area || i % side == 0 || i % side == side - 1 ||
-        i / side == 0 || i / side == side - 1 ||
-        !old_grids.count(record.corner_id) || !child_grids.count(record.corner_id))
+    if (record.sample >= uint32_t(area) || !old_grids.count(record.corner_id) ||
+        !child_grids.count(record.corner_id))
     {
       return false;
     }
-    const int og = old_grids.at(record.corner_id), ng = child_grids.at(record.corner_id);
-    int op, np;
-    float ou, ov, nu, nv;
-    if (!coord(*before, old_faces, old_grid_faces, og, i, op, ou, ov) ||
-        !coord(*after, new_faces, new_grid_faces, ng, i, np, nu, nv) ||
-        !single_read(*before, old_layer.disps, op, ou, ov, og, i) ||
-        !single_read(*after, layer.disps, np, nu, nv, ng, i))
+    const int g = child_grids.at(record.corner_id);
+    const int face = new_grid_faces[g];
+    if (!new_faces.index_range().contains(face) || new_faces[face].size() != 4 ||
+        !new_faces[face].contains(g))
     {
       return false;
     }
-    float3 limit, du, dv, displacement;
-    eval_limit_point_and_derivatives(before.get(), op, ou, ov, limit, du, dv);
-    eval_displacement(before.get(), op, ou, ov, du, dv, displacement);
-    response::RawPoint original_raw{f3(limit), f3(displacement),
-                                    f3(eval_final_point(before.get(), op, ou, ov)), {}};
-    if (!eval_bound_multires_residual_rc2(before.get(), op, ou, ov, original_raw.low)) {
-      return false;
-    }
-    eval_limit_point_and_derivatives(after.get(), np, nu, nv, limit, du, dv);
-    eval_displacement(after.get(), np, nu, nv, du, dv, displacement);
-    response::RawPoint baseline{f3(limit), f3(displacement),
-                               f3(eval_final_point(after.get(), np, nu, nv)), {}};
-    response::D3 rhs{};
-    if (!solve::response_rhs(original_raw, baseline, rhs)) {
-      return false;
-    }
-    raw_witnesses.append({np, nu, nv, original_raw.final, rhs});
-    std::array<response::F3, 3> columns{};
-    for (int a = 0; a < 3; a++) {
-      float3 column;
-      if (!displacement_raw_layer_response_stable01(
-              *after, layer.disps, np, nu, nv, ng, i, a, column))
-      {
-        return false;
-      }
-      columns[a] = f3(column);
-    }
-    response::F3 low{};
-    if (!solve::propose_low(rhs, columns, low)) {
-      return false;
-    }
-    if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) {
-      continue; /* Explicit zero proposal, subject to complete reconstruction below. */
-    }
-    MultiresLayerResidualStage term{};
-    term.corner_id = record.corner_id;
-    term.sample = i;
-    std::copy_n(layer.disps[ng].disps[i], 3, term.high);
-    std::copy_n(low.data(), 3, term.low);
-    solved.append(term);
+    face_writers[face].push_back(uint64_t(g) * area + record.sample);
   }
+  for (auto &[face, writers] : face_writers) {
+    std::sort(writers.begin(), writers.end());
+    if (writers.size() > 128 ||
+        std::adjacent_find(writers.begin(), writers.end()) != writers.end())
+    {
+      return false;
+    }
+    std::vector<std::vector<double>> matrix;
+    std::vector<double> rhs_values;
+    std::vector<bool> visited(writers.size(), false);
+    for (const int ng : new_faces[face]) {
+      const int og = old_grids.at(child.sculpt_corner_ids[ng]);
+      for (int i = 0; i < area; i++) {
+        int op, np;
+        float ou, ov, nu, nv;
+        if (!coord(*before, old_faces, old_grid_faces, og, i, op, ou, ov) ||
+            !coord(*after, new_faces, new_grid_faces, ng, i, np, nu, nv))
+        {
+          return false;
+        }
+        std::array<uint64_t, 4> old_reads{}, new_reads{};
+        int old_count = 0, new_count = 0;
+        if (!displacement_raw_read_slots_rc2(*before, old_layer.disps, op, ou, ov,
+                                            old_reads, old_count) ||
+            !displacement_raw_read_slots_rc2(*after, layer.disps, np, nu, nv,
+                                            new_reads, new_count) ||
+            old_count < 0 || old_count > 4 || new_count < 0 || new_count > 4)
+        {
+          return false;
+        }
+        /* Express both reader sets in child slot space. Refuse ambiguous
+         * multiplicity or a changed reader footprint rather than silently
+         * dropping a source correction on the new boundary. */
+        for (int j = 0; j < old_count; j++) {
+          const uint64_t slot = old_reads[j];
+          if (slot >= uint64_t(source_mesh.corners_num) * area) return false;
+          const auto mapped = child_grids.find(source.sculpt_corner_ids[slot / area]);
+          if (mapped == child_grids.end()) return false;
+          old_reads[j] = uint64_t(mapped->second) * area + slot % area;
+        }
+        auto old_sorted = old_reads;
+        auto new_sorted = new_reads;
+        std::sort(old_sorted.begin(), old_sorted.begin() + old_count);
+        std::sort(new_sorted.begin(), new_sorted.begin() + new_count);
+        if (old_count != new_count ||
+            !std::equal(old_sorted.begin(), old_sorted.begin() + old_count,
+                        new_sorted.begin()) ||
+            std::adjacent_find(new_sorted.begin(), new_sorted.begin() + new_count) !=
+                new_sorted.begin() + new_count)
+        {
+          return false;
+        }
+        std::vector<size_t> columns_used;
+        for (int j = 0; j < new_count; j++) {
+          const auto found = std::lower_bound(writers.begin(), writers.end(), new_reads[j]);
+          if (found != writers.end() && *found == new_reads[j]) {
+            const size_t index = size_t(found - writers.begin());
+            visited[index] = true;
+            columns_used.push_back(index);
+          }
+        }
+        if (columns_used.empty()) continue;
+        if (matrix.size() >= 384) return false;
+        float3 limit, du, dv, displacement;
+        eval_limit_point_and_derivatives(before.get(), op, ou, ov, limit, du, dv);
+        eval_displacement(before.get(), op, ou, ov, du, dv, displacement);
+        response::RawPoint original_raw{f3(limit), f3(displacement),
+                                        f3(eval_final_point(before.get(), op, ou, ov)), {}};
+        if (!eval_bound_multires_residual_rc2(before.get(), op, ou, ov, original_raw.low))
+          return false;
+        eval_limit_point_and_derivatives(after.get(), np, nu, nv, limit, du, dv);
+        eval_displacement(after.get(), np, nu, nv, du, dv, displacement);
+        response::RawPoint baseline{f3(limit), f3(displacement),
+                                    f3(eval_final_point(after.get(), np, nu, nv)), {}};
+        response::D3 rhs{};
+        if (!solve::response_rhs(original_raw, baseline, rhs)) return false;
+        raw_witnesses.append({np, nu, nv, original_raw.final, rhs});
+        const size_t row = matrix.size();
+        matrix.resize(row + 3, std::vector<double>(writers.size() * 3, 0.0));
+        rhs_values.insert(rhs_values.end(), rhs.begin(), rhs.end());
+        for (const size_t index : columns_used) {
+          const int wg = int(writers[index] / area), wi = int(writers[index] % area);
+          for (int a = 0; a < 3; a++) {
+            float3 column;
+            if (!displacement_raw_layer_response_stable01(
+                    *after, layer.disps, np, nu, nv, wg, wi, a, column))
+              return false;
+            for (int j = 0; j < 3; j++) matrix[row+j][index*3+a] = double(column[j]);
+          }
+        }
+      }
+    }
+    if (std::find(visited.begin(), visited.end(), false) != visited.end()) return false;
+    std::vector<float> values;
+    if (!solve::propose_coupled_low(matrix, rhs_values, values)) return false;
+    for (size_t j = 0; j < writers.size(); j++) {
+      const float *low = values.data() + j * 3;
+      if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) continue;
+      const int ng = int(writers[j] / area), i = int(writers[j] % area);
+      MultiresLayerResidualStage term{};
+      term.corner_id = child.sculpt_corner_ids[ng];
+      term.sample = i;
+      std::copy_n(layer.disps[ng].disps[i], 3, term.high);
+      std::copy_n(low, 3, term.low);
+      solved.append(term);
+    }
+  }
+  std::sort(solved.begin(), solved.end(), [](const auto &a, const auto &b) {
+    return a.corner_id != b.corner_id ? a.corner_id < b.corner_id : a.sample < b.sample;
+  });
   /* End both borrowed evaluators before modifying the private child. */
   before.reset();
   after.reset();
