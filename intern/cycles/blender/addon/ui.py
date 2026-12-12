@@ -2250,7 +2250,7 @@ class CYCLES_RENDER_PT_bake_output_margin(CyclesButtonsPanel, Panel):
     def poll(cls, context):
         scene = context.scene
         cbk = scene.render.bake
-        return cbk.target == 'IMAGE_TEXTURES'
+        return cbk.use_multires or cbk.target == 'IMAGE_TEXTURES'
 
     def draw(self, context):
         layout = self.layout
@@ -2261,13 +2261,19 @@ class CYCLES_RENDER_PT_bake_output_margin(CyclesButtonsPanel, Panel):
         cscene = scene.cycles
         cbk = scene.render.bake
 
-        if (cscene.bake_type == 'NORMAL' and cbk.normal_space == 'TANGENT') or cscene.bake_type == 'UV':
-            if cbk.use_multires or cbk.target == 'IMAGE_TEXTURES':
-                layout.prop(cbk, "margin", text="Size")
-        else:
-            if cbk.use_multires or cbk.target == 'IMAGE_TEXTURES':
+        if cbk.use_multires:
+            # The native Multires normal baker always uses EXTEND, independently
+            # of the ordinary Cycles bake type or target saved in the scene.
+            if cbk.type != 'NORMALS':
                 layout.prop(cbk, "margin_type", text="Type")
-                layout.prop(cbk, "margin", text="Size")
+            layout.prop(cbk, "margin", text="Size")
+            return
+
+        if cbk.target == 'IMAGE_TEXTURES':
+            if not ((cscene.bake_type == 'NORMAL' and cbk.normal_space == 'TANGENT') or
+                    cscene.bake_type == 'UV'):
+                layout.prop(cbk, "margin_type", text="Type")
+            layout.prop(cbk, "margin", text="Size")
 
 
 class CYCLES_RENDER_PT_debug(CyclesDebugButtonsPanel, Panel):
