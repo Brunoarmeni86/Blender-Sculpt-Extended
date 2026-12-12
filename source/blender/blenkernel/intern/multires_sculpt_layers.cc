@@ -1408,7 +1408,8 @@ bool polypaint_stage_master(const MultiresModifierData &source,
   const int old_level = source.sculpt_color_level;
   if (source.sculpt_color_grids) {
     if (old_level < 1 || old_level > 13 || level <= old_level ||
-        source.sculpt_color_grids_num != corners_num)
+        source.sculpt_color_grids_num != corners_num ||
+        MEM_allocN_len(source.sculpt_color_grids) < size_t(corners_num)*sizeof(MultiresColorGrid))
     {
       return false;
     }
@@ -1418,7 +1419,8 @@ bool polypaint_stage_master(const MultiresModifierData &source,
       if (!grid.colors) {
         continue;
       }
-      if (grid.level != old_level || grid.totcolor != old_side * old_side) {
+      if (grid.level != old_level || grid.totcolor != old_side * old_side ||
+          MEM_allocN_len(grid.colors) < size_t(old_side)*old_side*sizeof(float[4])) {
         return false;
       }
       for (int sample = 0; sample < grid.totcolor; sample++) {
@@ -1485,14 +1487,17 @@ void polypaint_swap_master(MultiresModifierData &a, MultiresModifierData &b)
 float (*polypaint_grid_ensure_master(MultiresModifierData &mmd, const int corner))[4]
 {
   if (!mmd.sculpt_color_grids || corner < 0 || corner >= mmd.sculpt_color_grids_num ||
-      mmd.sculpt_color_level < 1 || mmd.sculpt_color_level > 13)
+      mmd.sculpt_color_level < 1 || mmd.sculpt_color_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_color_grids) <
+          size_t(mmd.sculpt_color_grids_num)*sizeof(MultiresColorGrid))
   {
     return nullptr;
   }
   MultiresColorGrid &grid = mmd.sculpt_color_grids[corner];
   const int side = subdiv::grid_size_from_level(mmd.sculpt_color_level);
   const int area = side * side;
-  if (grid.colors && (grid.level != mmd.sculpt_color_level || grid.totcolor != area)) {
+  if (grid.colors && (grid.level != mmd.sculpt_color_level || grid.totcolor != area ||
+                      MEM_allocN_len(grid.colors)<size_t(area)*sizeof(float[4]))) {
     /* Fail closed: never return malformed storage to brush/undo writers. */
     return nullptr;
   }
@@ -1812,7 +1817,11 @@ float (*polypaint_grid_ensure_from_base(MultiresModifierData &mmd,
     return nullptr;
   }
   /* Preflight topology before any resample: no partial mutation on mismatched meshes. */
-  if (mmd.sculpt_color_grids && mmd.sculpt_color_grids_num != base_mesh.corners_num) {
+  if (mmd.sculpt_color_grids &&
+      (mmd.sculpt_color_grids_num != base_mesh.corners_num ||
+       mmd.sculpt_color_level<1 || mmd.sculpt_color_level>13 ||
+       MEM_allocN_len(mmd.sculpt_color_grids)<
+           size_t(base_mesh.corners_num)*sizeof(MultiresColorGrid))) {
     return nullptr;
   }
   if (polypaint_lazy_master_enabled() && !mmd.sculpt_color_grids) {
@@ -1833,13 +1842,11 @@ float (*polypaint_grid_ensure_from_base(MultiresModifierData &mmd,
     else if (!polypaint_resample(mmd, mmd.totlvl)) {
       return nullptr;
     }
-    if (polypaint_grid(mmd, corner)) {
-      return mmd.sculpt_color_grids[corner].colors;
-    }
   }
-  /* Existing painted data is authoritative, including explicit white. */
-  if (mmd.sculpt_color_grids && polypaint_grid(mmd, corner)) {
-    return mmd.sculpt_color_grids[corner].colors;
+  /* Existing painted data is authoritative, including explicit white.
+   * Never treat an invalid occupied page as missing and overwrite it. */
+  if (mmd.sculpt_color_grids && mmd.sculpt_color_grids[corner].colors) {
+    return polypaint_grid_ensure_master(mmd,corner);
   }
   /* Delete Higher may leave an independent color master above the geometric
    * maximum. Materialize a previously untouched corner at that stored stride,
@@ -2062,7 +2069,9 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
 {
   if (!mmd.sculpt_face_set_grids || corner < 0 ||
       corner >= mmd.sculpt_face_set_grids_num || mmd.sculpt_face_set_level < 1 ||
-      mmd.sculpt_face_set_level > 13 || paint_side < 2 || id <= 0)
+      mmd.sculpt_face_set_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_face_set_grids) <
+          size_t(mmd.sculpt_face_set_grids_num)*sizeof(MultiresFaceSetGrid) || paint_side < 2 || id <= 0)
   {
     return false;
   }
@@ -2074,7 +2083,8 @@ bool faceset_paint_grid(MultiresModifierData &mmd,
   }
   MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
   if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
-      (grid.ids ? grid.totid != master_side * master_side : grid.totid != 0))
+      (grid.ids ? (grid.totid != master_side * master_side ||
+                   MEM_allocN_len(grid.ids)<size_t(master_side * master_side)*sizeof(int)) : grid.totid != 0))
   {
     return false;
   }
@@ -2133,7 +2143,9 @@ bool faceset_grid_swap(MultiresModifierData &mmd,
 {
   if (!mmd.sculpt_face_set_grids || corner < 0 ||
       corner >= mmd.sculpt_face_set_grids_num || mmd.sculpt_face_set_level < 1 ||
-      mmd.sculpt_face_set_level > 13)
+      mmd.sculpt_face_set_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_face_set_grids) <
+          size_t(mmd.sculpt_face_set_grids_num)*sizeof(MultiresFaceSetGrid))
   {
     return false;
   }
@@ -2141,7 +2153,8 @@ bool faceset_grid_swap(MultiresModifierData &mmd,
   MultiresFaceSetGrid &grid = mmd.sculpt_face_set_grids[corner];
   if (grid.storage_version != 0 || undo_values.size() != side * side ||
       grid.level != mmd.sculpt_face_set_level ||
-      (grid.ids ? grid.totid != side * side : grid.totid != 0))
+      (grid.ids ? (grid.totid != side * side ||
+                   MEM_allocN_len(grid.ids)<size_t(side * side)*sizeof(int)) : grid.totid != 0))
   {
     return false;
   }
@@ -2229,7 +2242,9 @@ bool faceset_ensure_from_mesh(MultiresModifierData &mmd, const Mesh &mesh, const
 int *faceset_grid_ensure_dense(MultiresModifierData &mmd, const int corner)
 {
   if (!mmd.sculpt_face_set_grids || corner < 0 || corner >= mmd.sculpt_face_set_grids_num ||
-      mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13)
+      mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13 ||
+      MEM_allocN_len(mmd.sculpt_face_set_grids) <
+          size_t(mmd.sculpt_face_set_grids_num)*sizeof(MultiresFaceSetGrid))
   {
     return nullptr;
   }
@@ -2238,7 +2253,8 @@ int *faceset_grid_ensure_dense(MultiresModifierData &mmd, const int corner)
   const int area = side * side;
   /* FACESET_DENSE_DESCRIPTOR_GUARD_V01: never expose an undersized existing buffer. */
   if (grid.storage_version != 0 || grid.level != mmd.sculpt_face_set_level ||
-      (grid.ids ? grid.totid != area : grid.totid != 0)) {
+      (grid.ids ? (grid.totid != area ||
+                   MEM_allocN_len(grid.ids)<size_t(area)*sizeof(int)) : grid.totid != 0)) {
     return nullptr;
   }
   if (!grid.ids) {
@@ -2312,7 +2328,8 @@ int faceset_sample(const MultiresModifierData &mmd,
                    const int fallback_id)
 {
   if (!mmd.sculpt_face_set_grids || corner < 0 || corner >= mmd.sculpt_face_set_grids_num ||
-      mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13)
+      mmd.sculpt_face_set_level < 1 || mmd.sculpt_face_set_level > 13 ||
+      !std::isfinite(grid_u) || !std::isfinite(grid_v))
   {
     return fallback_id;
   }
@@ -2327,8 +2344,8 @@ int faceset_sample(const MultiresModifierData &mmd,
   if (grid.totid != side * side || grid.level != mmd.sculpt_face_set_level) {
     return fallback_id;
   }
-  const int x = std::clamp(int(std::round(grid_u * float(side - 1))), 0, side - 1);
-  const int y = std::clamp(int(std::round(grid_v * float(side - 1))), 0, side - 1);
+  const int x = int(std::round(std::clamp(grid_u,0.0f,1.0f)*float(side-1)));
+  const int y = int(std::round(std::clamp(grid_v,0.0f,1.0f)*float(side-1)));
   return grid.ids[y * side + x];
 }
 
