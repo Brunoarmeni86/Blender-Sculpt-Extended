@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -4745,12 +4746,22 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     return nullptr;
   }
   Mesh *mesh = id_cast<Mesh *>(object.data);
-  if (!mesh || mesh->key || mmd->totlvl < 1 || mmd->totlvl > 13 ||
-      correction_stage_present(*mmd) || live_bm.totface != mesh->faces_num ||
+  const bool corrected = correction_stage_present(*mmd);
+  int multires_count = 0;
+  for (const ModifierData &md : object.modifiers) {
+    multires_count += md.type == eModifierType_Multires;
+  }
+  if (!mesh || multires_count != 1 || ID_REAL_USERS(&mesh->id) > 1 ||
+      CustomData_external_test(&mesh->corner_data, CD_MDISPS))
+  {
+    return "Separate preparation requires independent internal Multires ownership";
+  }
+  if (mesh->key || mmd->totlvl < 1 || mmd->totlvl > 13 ||
+      live_bm.totface != mesh->faces_num ||
       live_bm.totvert != mesh->verts_num || live_bm.totedge != mesh->edges_num ||
       live_bm.totloop != mesh->corners_num)
   {
-    return "Separate preparation requires an unchanged layered cage without shape keys or corrections";
+    return "Separate preparation requires a layered cage without shape keys and with unchanged element counts";
   }
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
     if (layer.base_deltas || layer.base_verts_num) {
@@ -4767,7 +4778,7 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
   }
   const auto inventory = inspect_storage(*mmd, *mesh, true);
   if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
-      !compatible(*mmd, *mesh))
+      (!corrected && !compatible(*mmd, *mesh)))
   {
     return "Separate preparation requires a valid source payload binding";
   }
@@ -4901,6 +4912,28 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
     return "Separate private candidates do not partition the source corner identities";
   }
 
+  if (corrected) {
+    /* SEP07A: bind actual persisted records to the private topology pair.
+     * All keys need a numeric response witness; generic remap would free
+     * the arrays, so do not enter it and never publish this proposal. */
+    std::vector<bke::multires_layer_residual::SeparateLayerPlan> plans;
+    if (!separate_correction_storage_plan(*mmd, *mesh, first_ids, second_ids, plans) ||
+        plans.empty())
+    {
+      return "Separate corrected storage partition failed validation";
+    }
+    size_t axis = 0, low = 0, rebase = 0;
+    for (const auto &plan : plans) {
+      axis += plan.split.first.axis.size() + plan.split.second.axis.size();
+      low += plan.split.first.low.size() + plan.split.second.low.size();
+      rebase += plan.split.first_rebase.size() + plan.split.second_rebase.size();
+    }
+    std::fprintf(stderr,
+                 "[BSE_SEPARATE] partition=1 corrected=1 layers=%zu axis=%zu low=%zu rebase=%zu publish=0\n",
+                 plans.size(), axis, low, rebase);
+    return "Separate corrected partition validated; numeric rebase is not yet available";
+  }
+
   Object source_before = dna::shallow_copy(object);
   source_before.data = &source_mesh->id;
   for (Mesh *part : {first.get(), second.get()}) {
@@ -4929,6 +4962,8 @@ static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &l
       return error;
     }
   }
+  std::fprintf(stderr,
+               "[BSE_SEPARATE] partition=1 corrected=0 native_rebase=1 publish=0\n");
   return nullptr;
 }
 
@@ -4945,9 +4980,6 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
         *bmain, scene, view_layer, CTX_wm_view3d(C));
     for (const Base *base : bases) {
-      if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
-        return OPERATOR_CANCELLED;
-      }
       if (type == MESH_SEPARATE_SELECTED) {
         BMEditMesh *em = BKE_editmesh_from_object(base->object);
         if (em->bm->totfacesel > 0) {
@@ -4956,6 +4988,9 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
             return OPERATOR_CANCELLED;
           }
         }
+      }
+      if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
+        return OPERATOR_CANCELLED;
       }
     }
     for (const int base_index : bases.index_range()) {
