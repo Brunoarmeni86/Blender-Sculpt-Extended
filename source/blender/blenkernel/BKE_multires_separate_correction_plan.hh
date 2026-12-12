@@ -16,6 +16,34 @@ struct SeparateCorrectionPlan {
   std::vector<ResidualKey> second_rebase;
 };
 
+/* Sort private ID inventories and prove exact two-way coverage. No mesh
+ * or modifier data is touched. A face-less subset is outside this contract. */
+inline bool separate_corner_partition_valid(std::vector<int> &source,
+                                            std::vector<int> &first,
+                                            std::vector<int> &second)
+{
+  if (first.empty() || second.empty() || first.size() > source.size() ||
+      second.size() != source.size() - first.size()) return false;
+  const auto canonical = [](std::vector<int> &ids) {
+    std::sort(ids.begin(), ids.end());
+    return !ids.empty() && ids.front() > 0 &&
+           std::adjacent_find(ids.begin(), ids.end()) == ids.end();
+  };
+  if (!canonical(source) || !canonical(first) || !canonical(second)) return false;
+  /* Check every source corner has exactly one destination, not just
+   * those carrying sparse corrections. Equal counts are insufficient. */
+  size_t a = 0, b = 0;
+  for (const int id : source) {
+    const bool in_a = a < first.size() && first[a] == id;
+    const bool in_b = b < second.size() && second[b] == id;
+    if (in_a == in_b) return false;
+    a += in_a;
+    b += in_b;
+  }
+  if (a != first.size() || b != second.size()) return false;
+  return true;
+}
+
 /* source/first/second may be in arbitrary grid order. resolve_prior must
  * certify source High; unchanged_response must certify exact destination
  * High AND unchanged numerical correction response. A false response
@@ -38,23 +66,7 @@ bool plan_separate_corrections(const CorrectionState &prior,
   const uint32_t side = (uint32_t(1) << (level - 1)) + 1;
   const uint32_t area = side * side;
   try {
-    const auto canonical = [](std::vector<int> &ids) {
-      std::sort(ids.begin(), ids.end());
-      return !ids.empty() && ids.front() > 0 &&
-             std::adjacent_find(ids.begin(), ids.end()) == ids.end();
-    };
-    if (!canonical(source) || !canonical(first) || !canonical(second)) return false;
-    /* Check every source corner has exactly one destination, not just
-     * those carrying sparse corrections. Equal counts are insufficient. */
-    size_t a = 0, b = 0;
-    for (const int id : source) {
-      const bool in_a = a < first.size() && first[a] == id;
-      const bool in_b = b < second.size() && second[b] == id;
-      if (in_a == in_b) return false;
-      a += in_a;
-      b += in_b;
-    }
-    if (a != first.size() || b != second.size()) return false;
+    if (!separate_corner_partition_valid(source, first, second)) return false;
     const auto valid_source = [&](const auto &row) {
       return std::binary_search(source.begin(), source.end(), row.corner_id) &&
              resolve_prior(row);
