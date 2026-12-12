@@ -150,6 +150,46 @@ int main()
   exchange_separate_companion_payload(a,b);
   assert(same_payload(a,old_a) && same_payload(b,old_b));
   assert(same_settings(a,old_a) && same_settings(b,old_b));
+  Owner borrowed = old_a;
+  forget_borrowed_separate_companions(borrowed);
+  assert(same_settings(borrowed,old_a));
+  assert(borrowed.sculpt_layers.first==nullptr && borrowed.sculpt_layers.last==nullptr &&
+         borrowed.sculpt_color_grids==nullptr && borrowed.sculpt_color_attributes.first==nullptr &&
+         borrowed.sculpt_color_attributes.last==nullptr && borrowed.sculpt_face_set_grids==nullptr &&
+         borrowed.sculpt_corner_ids==nullptr && borrowed.sculpt_corner_ids_num==0 &&
+         borrowed.sculpt_layer_uid_high_water==0 && borrowed.sculpt_layer_recording==0 &&
+         borrowed.sculpt_color_grids_num==0 && borrowed.sculpt_color_level==0 &&
+         borrowed.sculpt_face_set_grids_num==0 && borrowed.sculpt_face_set_level==0 &&
+         borrowed.sculpt_layer_active==0);
+  assert(std::all_of(borrowed.sculpt_color_attribute,borrowed.sculpt_color_attribute+68,
+                     [](char c){return c==0;}));
+  assert(same_payload(a,old_a) && same_payload(b,old_b));
+
+  // Two staged owners must remain alive together. A failed final witness
+  // restores both live owners AND both private owners.
+  Owner pa=old_b,pb=old_a;
+  const Owner old_pa=pa, old_pb=pb;
+  int visits=0;
+  assert(!try_exchange_separate_pair(a,b,pa,pb,[&]() noexcept {
+    ++visits;
+    assert(same_payload(a,old_pa) && same_payload(b,old_pb));
+    assert(same_payload(pa,old_a) && same_payload(pb,old_b));
+    return false;
+  }));
+  assert(visits==1 && same_payload(a,old_a) && same_payload(b,old_b));
+  assert(same_payload(pa,old_pa) && same_payload(pb,old_pb));
+  assert(!try_exchange_separate_pair(a,b,a,pb,[&]() noexcept {++visits;return true;}));
+  assert(!try_exchange_separate_pair(a,b,pa,pa,[&]() noexcept {++visits;return true;}));
+  pb.totlvl=3;
+  assert(!try_exchange_separate_pair(a,b,pa,pb,[&]() noexcept {++visits;return true;}));
+  pb.totlvl=4;
+  assert(visits==1 && same_payload(a,old_a) && same_payload(b,old_b));
+  assert(try_exchange_separate_pair(a,b,pa,pb,[&]() noexcept {++visits;return true;}));
+  assert(visits==2 && same_payload(a,old_pa) && same_payload(b,old_pb));
+  assert(same_payload(pa,old_a) && same_payload(pb,old_b));
+  assert(same_settings(a,old_a) && same_settings(b,old_b));
+  assert(same_settings(pa,old_pa) && same_settings(pb,old_pb));
+  std::cout << "SEPARATE_PAIR_ROLLBACK PASS\n";
   std::cout << "SEPARATE_PAIR_OWNERSHIP_EXCHANGE PASS\n";
   std::cout << "SEPARATE_CARRY_WITNESSES PASS\n";
   std::cout << "SEPARATE_CORRECTION_PLAN PASS\n";
