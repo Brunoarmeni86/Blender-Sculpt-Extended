@@ -126,6 +126,11 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block);
 
 /** Validate every grid before modifying any displacement storage. */
 bool compatible(const MultiresModifierData &mmd, const Mesh &mesh);
+/** Exact identity-flush admission for a corrected internal HR master.
+ * Read-only; verifies the existing binding, native base, UID directory and
+ * every Axis/Low record against its High sample. Does not certify a changed
+ * cage, evaluator lifetime, or topology remap. */
+bool corrected_identity_storage_valid(const MultiresModifierData &mmd, const Mesh &mesh);
 /** Resample all layer grids to a higher multires level without changing their values. */
 bool resample_all(MultiresModifierData &mmd, int new_level, int grids_num);
 /** Remap layer grids after a topology edit using an explicit surviving-corner map.
