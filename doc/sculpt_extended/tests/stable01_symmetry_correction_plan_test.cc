@@ -123,6 +123,21 @@ int main()
   }
   assert(owned_b==1 && protected_page==0 && transferred==0 && unknown==0);
 
+  // Construction handoff is allocation-free and does not release raw pages.
+  int handed_a=0, handed_b=0;
+  {
+    SeparateAllocationLedger ledger;
+    assert(ledger.track_fresh(&handed_a,release,protected_pages));
+    assert(ledger.track_fresh(&handed_b,release,protected_pages));
+    assert(ledger.contains(&handed_a) && ledger.contains(&handed_b));
+    ledger.release_all_to_owner();
+    assert(ledger.size()==0 && !ledger.contains(&handed_a));
+  }
+  assert(handed_a==0 && handed_b==0);
+  release(&handed_a);
+  release(&handed_b);
+  assert(handed_a==1 && handed_b==1);
+
   // Mirror the exact DNA owning fields; settings and linked owner identity
   // are sentinels. A double exchange restores every field, not just High.
   struct List { void *first; void *last; };
