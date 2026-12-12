@@ -17,6 +17,7 @@
 
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
+#include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_symmetry_correction_plan.hh"
 #include "BKE_multires_symmetry_response.hh"
 #include "BKE_multires_graph_output_probe.hh"
@@ -3304,6 +3305,132 @@ static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
       return true;
     }
   }
+  return false;
+}
+
+bool separate_correction_storage_plan(
+    const MultiresModifierData &source,
+    const Mesh &mesh,
+    const std::vector<int> &first,
+    const std::vector<int> &second,
+    std::vector<multires_layer_residual::SeparateLayerPlan> &out)
+try
+{
+  namespace storage = multires_layer_residual;
+  const int level = source.totlvl;
+  if (level < 1 || level > 13 || mesh.corners_num <= 0 ||
+      !source.sculpt_corner_ids || source.sculpt_corner_ids_num != mesh.corners_num ||
+      MEM_allocN_len(source.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int))
+  {
+    return false;
+  }
+  const int side = subdiv::grid_size_from_level(level);
+  const int area = side * side;
+  const auto inventory = inspect_storage(source, mesh, true);
+  if (inventory.rejected || inventory.binding != multires_owner::Binding::Matched) {
+    return false;
+  }
+  std::vector<int> original(source.sculpt_corner_ids,
+                            source.sculpt_corner_ids + source.sculpt_corner_ids_num);
+  std::vector<int> sorted_original(original), sorted_first(first), sorted_second(second);
+  if (!storage::separate_corner_partition_valid(sorted_original, sorted_first, sorted_second)) {
+    return false;
+  }
+  std::unordered_map<int, int> corner_grid;
+  corner_grid.reserve(original.size());
+  for (int corner = 0; corner < mesh.corners_num; corner++) {
+    corner_grid.emplace(original[corner], corner);
+  }
+  std::vector<int> uids;
+  for (const MultiresSculptLayer &layer : source.sculpt_layers) {
+    uids.push_back(layer.sculpt_uid);
+    if (layer.base_deltas || layer.base_verts_num || !std::isfinite(layer.strength)) {
+      return false;
+    }
+  }
+  if (!storage::inspect_ids(uids, source.sculpt_layer_uid_high_water).valid) {
+    return false;
+  }
+  const auto *base = static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
+  if (!base || MEM_allocN_len(base) < size_t(mesh.corners_num) * sizeof(MDisps)) {
+    return false;
+  }
+  const Span<int> grid_to_face = mesh.corner_to_face_map();
+  const auto faces = mesh.faces();
+  if (grid_to_face.size() != mesh.corners_num) {
+    return false;
+  }
+  const auto bits = [](const float *value) {
+    storage::Bits result{};
+    std::memcpy(result.data(), value, sizeof(float[3]));
+    return result;
+  };
+  std::vector<storage::SeparateLayerPlan> candidate;
+  int axis_owners = 0, low_count = 0;
+  for (const MultiresSculptLayer &layer : source.sculpt_layers) {
+    if (!correction_stage_present(layer)) {
+      continue;
+    }
+    if (!axis_stage_valid(layer) || !residual_stage_valid(layer) || layer.sculpt_uid <= 0 ||
+        layer.level != level || layer.grids_num != mesh.corners_num || !layer.disps ||
+        MEM_allocN_len(layer.disps) < size_t(mesh.corners_num) * sizeof(MDisps))
+    {
+      return false;
+    }
+    axis_owners += axis_stage_present(layer);
+    low_count += layer.residual_stage_num;
+    if (axis_owners > 1 || low_count > 512) {
+      return false;
+    }
+    storage::CorrectionState prior;
+    for (int i = 0; i < layer.axis_stage_num; i++) {
+      const auto &record = layer.axis_stage[i];
+      uint32_t tangent;
+      std::memcpy(&tangent, &record.tangent_z, sizeof(tangent));
+      prior.axis.push_back({layer.sculpt_uid, record.corner_id, level,
+                            uint32_t(record.sample), bits(record.high), tangent});
+    }
+    for (int i = 0; i < layer.residual_stage_num; i++) {
+      const auto &record = layer.residual_stage[i];
+      prior.low.push_back({layer.sculpt_uid, record.corner_id, level,
+                           uint32_t(record.sample), bits(record.high), bits(record.low)});
+    }
+    const auto resolve = [&](const auto &record) {
+      const auto found = corner_grid.find(record.corner_id);
+      if (found == corner_grid.end() || record.sample >= uint32_t(area)) {
+        return false;
+      }
+      const int corner = found->second;
+      const int face = grid_to_face[corner];
+      if (!faces.index_range().contains(face) || faces[face].size() != 4 ||
+          !faces[face].contains(corner))
+      {
+        return false;
+      }
+      const MDisps &grid = layer.disps[corner];
+      const MDisps &native = base[corner];
+      return grid.level == level && native.level == level &&
+             grid.totdisp == area && native.totdisp == area &&
+             grid.disps && native.disps &&
+             MEM_allocN_len(grid.disps) >= size_t(area) * sizeof(float[3]) &&
+             MEM_allocN_len(native.disps) >= size_t(area) * sizeof(float[3]) &&
+             bits(grid.disps[record.sample]) == record.expected_high;
+    };
+    storage::SeparateLayerPlan entry;
+    entry.uid = layer.sculpt_uid;
+    if (!storage::plan_separate_corrections(
+            prior, entry.uid, level, sorted_original, sorted_first, sorted_second,
+            resolve, [](bool, const auto &) { return false; }, entry.split))
+    {
+      return false;
+    }
+    candidate.push_back(std::move(entry));
+  }
+  out.swap(candidate);
+  return true;
+}
+catch (...) {
   return false;
 }
 
