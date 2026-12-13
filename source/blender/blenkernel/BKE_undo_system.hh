@@ -208,6 +208,7 @@ extern const UndoType *BKE_UNDOSYS_TYPE_MEMFILE;
 extern const UndoType *BKE_UNDOSYS_TYPE_PAINTCURVE;
 extern const UndoType *BKE_UNDOSYS_TYPE_PARTICLE;
 extern const UndoType *BKE_UNDOSYS_TYPE_SCULPT;
+extern const UndoType *BKE_UNDOSYS_TYPE_EDIT_MESH;
 extern const UndoType *BKE_UNDOSYS_TYPE_TEXT;
 
 /** \} */
@@ -267,6 +268,9 @@ eUndoPushReturn BKE_undosys_step_push(UndoStack *ustack, bContext *C, const char
 
 /* SCULPT_LAYER_UNDO_CONTROLS_V36: preserve redo while pairing the last Sculpt state. */
 bool BKE_undosys_sculpt_step_pair_memfile(UndoStack *ustack, bContext *C);
+/* Replace the visible active Edit Mesh step with a paired MemFile snapshot.
+ * This is a pre-mutation checkpoint, not a new user-visible undo action. */
+bool BKE_undosys_editmesh_step_pair_memfile(UndoStack *ustack, bContext *C);
 
 UndoStep *BKE_undosys_step_find_by_name_with_type(UndoStack *ustack,
                                                   const char *name,

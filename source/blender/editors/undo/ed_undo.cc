@@ -146,7 +146,22 @@ bool ED_undo_sculpt_controls_begin(bContext *C)
   return true;
 }
 
-void ED_undo_push(bContext *C, const char *str)
+bool ED_undo_layered_separate_begin(bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (!wm || !wm->runtime || wm->op_undo_depth != 1 || U.undosteps < 2 ||
+      !(U.uiflag & USER_GLOBALUNDO))
+  {
+    return false;
+  }
+  UndoStack *ustack = wm->runtime->undo_stack;
+  if (!BKE_undosys_editmesh_step_pair_memfile(ustack, C)) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0\n");
+  return true;
+}
+
+static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *forced_type,
+                               ReportList *reports)
 {
   /* Trace the cost outside the Commit operator as well: it includes editor
    * flush, Undo encoding and memory limits. Do not change Undo semantics. */
@@ -205,7 +220,7 @@ void ED_undo_push(bContext *C, const char *str)
   };
 
   UndoStack *ustack = wm->runtime->undo_stack;
-  const UndoType *ut = BKE_undosys_step_push_type(ustack, C);
+  const UndoType *ut = forced_type ? forced_type : BKE_undosys_step_push_type(ustack, C);
   if (!ut) {
     return;
   }
@@ -223,6 +238,17 @@ void ED_undo_push(bContext *C, const char *str)
   trace_phase("encode");
 
   const bool encoded = (push_retval & UNDO_PUSH_RET_SUCCESS) != 0;
+  if (forced_type == BKE_UNDOSYS_TYPE_MEMFILE) {
+    if (encoded) {
+      std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=1\n");
+    }
+    else {
+      /* A failed post encode is not a successful Undo transaction. The
+       * operation has already happened; report instead of claiming rollback. */
+      BKE_report(reports, RPT_ERROR, "Separate changed the scene but its global Undo checkpoint failed");
+      std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=0\n");
+    }
+  }
   if (defer_limits && encoded) {
     /* New step is linked and now owns/references its chunks. The existing
      * oldest-first limiter transfers shared-buffer ownership as usual.
@@ -242,6 +268,11 @@ void ED_undo_push(bContext *C, const char *str)
   if (push_retval & UNDO_PUSH_RET_OVERRIDE_CHANGED) {
     WM_main_add_notifier(NC_WM | ND_LIB_OVERRIDE_CHANGED, nullptr);
   }
+}
+
+void ED_undo_push(bContext *C, const char *str)
+{
+  ed_undo_push_typed(C, str, nullptr, nullptr);
 }
 
 /**
@@ -676,6 +707,13 @@ void ED_undo_redo(bContext *C)
 void ED_undo_push_op(bContext *C, wmOperator *op)
 {
   /* in future, get undo string info? */
+  if (op->flag & OP_BSE_SEPARATE_MEMFILE) {
+    op->flag &= ~OP_BSE_SEPARATE_MEMFILE;
+    Main *bmain = CTX_data_main(C);
+    bmain->use_memfile_full_barrier = true;
+    ed_undo_push_typed(C, op->type->name, BKE_UNDOSYS_TYPE_MEMFILE, op->reports);
+    return;
+  }
   ED_undo_push(C, op->type->name);
 }
 

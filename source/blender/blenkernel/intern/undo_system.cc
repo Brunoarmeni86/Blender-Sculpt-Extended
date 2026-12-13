@@ -67,6 +67,7 @@ const UndoType *BKE_UNDOSYS_TYPE_MEMFILE = nullptr;
 const UndoType *BKE_UNDOSYS_TYPE_PAINTCURVE = nullptr;
 const UndoType *BKE_UNDOSYS_TYPE_PARTICLE = nullptr;
 const UndoType *BKE_UNDOSYS_TYPE_SCULPT = nullptr;
+const UndoType *BKE_UNDOSYS_TYPE_EDIT_MESH = nullptr;
 const UndoType *BKE_UNDOSYS_TYPE_TEXT = nullptr;
 
 static ListBaseT<UndoType> g_undo_types = {nullptr, nullptr};
@@ -675,11 +676,13 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
  * Temporarily detach redo so encoding compares against the preceding Memfile,
  * then restore it immediately, also on encode failure. No transaction survives
  * this function. Inserted snapshots require barriers for the old redo chain. */
-bool BKE_undosys_sculpt_step_pair_memfile(UndoStack *ustack, bContext *C)
+static bool undosys_native_step_pair_memfile(UndoStack *ustack, bContext *C,
+                                               const UndoType *native_type)
 {
   UNDO_NESTED_ASSERT(false);
-  if (!ustack || !C || ustack->step_init || ustack->group_level != 0 ||
-      !ustack->step_active || ustack->step_active->type != BKE_UNDOSYS_TYPE_SCULPT ||
+  if (!native_type || !BKE_UNDOSYS_TYPE_MEMFILE || !ustack || !C ||
+      ustack->step_init || ustack->group_level != 0 ||
+      !ustack->step_active || ustack->step_active->type != native_type ||
       ustack->step_active->skip || ustack->step_active->use_memfile_step)
   {
     return false;
@@ -726,6 +729,16 @@ bool BKE_undosys_sculpt_step_pair_memfile(UndoStack *ustack, bContext *C)
   }
   undosys_stack_validate(ustack, true);
   return paired;
+}
+
+bool BKE_undosys_sculpt_step_pair_memfile(UndoStack *ustack, bContext *C)
+{
+  return undosys_native_step_pair_memfile(ustack, C, BKE_UNDOSYS_TYPE_SCULPT);
+}
+
+bool BKE_undosys_editmesh_step_pair_memfile(UndoStack *ustack, bContext *C)
+{
+  return undosys_native_step_pair_memfile(ustack, C, BKE_UNDOSYS_TYPE_EDIT_MESH);
 }
 
 const UndoType *BKE_undosys_step_push_type(UndoStack *ustack, bContext *C)

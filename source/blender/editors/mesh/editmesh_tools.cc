@@ -88,6 +88,7 @@
 #include "ED_screen.hh"
 #include "ED_select_utils.hh"
 #include "ED_transform.hh"
+#include "ED_undo.hh"
 #include "ED_uvedit.hh"
 #include "ED_view3d.hh"
 
@@ -5931,7 +5932,8 @@ static bool mesh_separate_cumulative_transaction_probe(
   };
   if (!old_graph_valid(*original_mod) ||
       original_mod->sculpt_corner_ids == live_payload.sculpt_corner_ids ||
-      original_mod->sculpt_layers.first == live_payload.sculpt_layers.first)
+      (live_payload.sculpt_layers.first &&
+       original_mod->sculpt_layers.first == live_payload.sculpt_layers.first))
   {
     return false;
   }
@@ -7129,6 +7131,8 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   ViewLayer *view_layer = CTX_data_view_layer(C);
   const int type = RNA_enum_get(op->ptr, "type");
   bool changed_multi = false;
+  bool layered_memfile = false;
+  op->flag &= ~OP_BSE_SEPARATE_MEMFILE;
 
   if (ED_operator_editmesh(C)) {
     uint empty_selection_len = 0;
@@ -7146,6 +7150,53 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
       }
       if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
         return OPERATOR_CANCELLED;
+      }
+    }
+    /* SEP10G: test the native global checkpoint route on the existing
+     * ordinary layered Selection Separate. Corrected companions still
+     * refuse in the earlier preflight; diagnostics never reach this block.
+     * Restrict to a top-level single-object partial face partition. */
+    const char *memfile = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01");
+    if (memfile && memfile[0] == '1' && memfile[1] == '\0') {
+      bool has_companions = false;
+      for (const Base *base : bases) {
+        for (const ModifierData &md : base->object->modifiers) {
+          if (md.type == eModifierType_Multires) {
+            has_companions |= bke::multires_layers::has_persistent_companions(
+                reinterpret_cast<const MultiresModifierData &>(md));
+          }
+        }
+      }
+      if (has_companions) {
+        if (type != MESH_SEPARATE_SELECTED || bases.size() != 1) {
+          BKE_report(op->reports, RPT_ERROR, "Separate MemFile experiment requires a single Edit Mesh selection");
+          return OPERATOR_CANCELLED;
+        }
+        Object *const original = bases[0]->object;
+        BMEditMesh *em = BKE_editmesh_from_object(original);
+        if (!em || !em->bm || em->bm->totfacesel <= 0 ||
+            em->bm->totfacesel >= em->bm->totface ||
+            !ED_undo_layered_separate_begin(C))
+        {
+          BKE_report(op->reports, RPT_ERROR, "Separate could not establish the pre-mutation MemFile checkpoint");
+          return OPERATOR_CANCELLED;
+        }
+        /* MemFile encoding can flush the edit cage. Reacquire the bases
+         * and validate the persistent source before using any pointers. */
+        bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
+            *bmain, scene, view_layer, CTX_wm_view3d(C));
+        if (bases.size() != 1 || bases[0]->object != original ||
+            !mesh_separate_correction_preflight(*original, op->reports))
+        {
+          return OPERATOR_CANCELLED;
+        }
+        em = BKE_editmesh_from_object(original);
+        if (!em || !em->bm || em->bm->totfacesel <= 0 ||
+            em->bm->totfacesel >= em->bm->totface)
+        {
+          return OPERATOR_CANCELLED;
+        }
+        layered_memfile = true;
       }
     }
     for (const int base_index : bases.index_range()) {
@@ -7260,6 +7311,12 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   }
 
   if (changed_multi) {
+    if (layered_memfile) {
+      /* Only a finished operation may request a global post-state. The WM
+       * already calls ED_undo_push_op for this top-level undo operator. */
+      op->flag |= OP_BSE_SEPARATE_MEMFILE;
+      bmain->is_memfile_undo_flush_needed = true;
+    }
     /* delay depsgraph recalc until all objects are duplicated */
     DEG_relations_tag_update(bmain);
     WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, nullptr);

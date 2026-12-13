@@ -1857,6 +1857,31 @@ class Contract(unittest.TestCase):
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"]),i))
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault,kit["HANDOFF"]),i))
 
+    def test_layered_separate_global_undo_checkpoint_contract(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate",1)[0]
+        self.assertIn("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01",entry)
+        self.assertLess(entry.index("mesh_separate_correction_preflight("),entry.index("ED_undo_layered_separate_begin(C)"))
+        self.assertLess(entry.index("ED_undo_layered_separate_begin(C)"),entry.index("changed = mesh_separate_selected("))
+        self.assertIn("bases.size() != 1",entry)
+        self.assertIn("op->flag |= OP_BSE_SEPARATE_MEMFILE",entry)
+        self.assertLess(entry.index("if (changed_multi)"),entry.index("op->flag |= OP_BSE_SEPARATE_MEMFILE"))
+        undo=read("intern/undo_system.cc")
+        pair=undo.split("static bool undosys_native_step_pair_memfile(",1)[1].split("const UndoType *BKE_undosys_step_push_type",1)[0]
+        self.assertIn("ustack->step_active->type != native_type",pair)
+        self.assertIn("BKE_UNDOSYS_TYPE_EDIT_MESH",pair)
+        self.assertIn("BKE_UNDOSYS_TYPE_SCULPT",pair)
+        self.assertIn("while (future.first)",pair)
+        self.assertIn("native->skip = true",pair)
+        editor=Path("source/blender/editors/undo/ed_undo.cc").read_text()
+        self.assertIn("wm->op_undo_depth != 1",editor)
+        self.assertIn("BKE_undosys_editmesh_step_pair_memfile(ustack, C)",editor)
+        push=editor.split("void ED_undo_push_op(",1)[1].split("void ED_undo_grouped_push_op",1)[0]
+        self.assertIn("op->flag &= ~OP_BSE_SEPARATE_MEMFILE",push)
+        self.assertIn("bmain->use_memfile_full_barrier = true",push)
+        self.assertIn("ed_undo_push_typed(C, op->type->name, BKE_UNDOSYS_TYPE_MEMFILE, op->reports)",push)
+        self.assertIn("Separate changed the scene but its global Undo checkpoint failed",editor)
+
     def test_separate_main_native_usercount_transition_contract(self):
         src=Path("source/blender/blenkernel/intern/lib_id.cc").read_text()
         add=src.split("void BKE_libblock_management_main_add(",1)[1].split("void BKE_libblock_management_main_remove(",1)[0]
