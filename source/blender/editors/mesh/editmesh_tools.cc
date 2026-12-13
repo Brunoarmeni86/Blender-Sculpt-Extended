@@ -5205,6 +5205,14 @@ static bool mesh_separate_native_transfer_probe(
     const void *offset_sharing;
     const void *base;
     const void *mask;
+    const void *base_sharing;
+    const void *mask_sharing;
+    const void *vertex_data;
+    const void *edge_data;
+    const void *face_data;
+    const void *corner_data;
+    const void *selection;
+    const void *properties;
     const void *system_properties;
     const void *binding;
     const void *layers;
@@ -5212,10 +5220,17 @@ static bool mesh_separate_native_transfer_probe(
     int verts;
   };
   const auto witness = [](const Mesh &part, const MultiresModifierData &mmd) {
+    const auto sharing = [&](const eCustomDataType type) -> const void * {
+      const int i = CustomData_get_active_layer_index(&part.corner_data, type);
+      return i < 0 ? nullptr : part.corner_data.layers[i].sharing_info;
+    };
     return OwnerWitness{part.runtime, part.attribute_storage.runtime, part.face_offset_indices,
                         part.runtime->face_offsets_sharing_info,
                         CustomData_get_layer(&part.corner_data, CD_MDISPS),
                         CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK),
+                        sharing(CD_MDISPS), sharing(CD_GRID_PAINT_MASK),
+                        part.vert_data.layers, part.edge_data.layers, part.face_data.layers,
+                        part.corner_data.layers, part.mselect, part.id.properties,
                         part.id.system_properties, mmd.sculpt_corner_ids, mmd.sculpt_layers.first,
                         part.corners_num, part.verts_num};
   };
@@ -5223,6 +5238,10 @@ static bool mesh_separate_native_transfer_probe(
     const OwnerWitness now = witness(part, mmd);
     return now.runtime == w.runtime && now.attributes == w.attributes && now.offsets == w.offsets &&
            now.offset_sharing == w.offset_sharing && now.base == w.base && now.mask == w.mask &&
+           now.base_sharing == w.base_sharing && now.mask_sharing == w.mask_sharing &&
+           now.vertex_data == w.vertex_data && now.edge_data == w.edge_data &&
+           now.face_data == w.face_data && now.corner_data == w.corner_data &&
+           now.selection == w.selection && now.properties == w.properties &&
            now.system_properties == w.system_properties && now.binding == w.binding &&
            now.layers == w.layers && now.corners == w.corners && now.verts == w.verts;
   };
@@ -5343,6 +5362,7 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
                                                  BMesh &separated)
 {
   if (source.lnor_spacearr || source.uv_select_sync_valid ||
+      CustomData_has_layer_named(&source.ldata, CD_PROP_INT16_2D, "custom_normal") ||
       CustomData_has_layer(&source.ldata, CD_CUSTOMLOOPNORMAL) ||
       remaining.totvert || remaining.totedge || remaining.totface ||
       separated.totvert || separated.totedge || separated.totface)
