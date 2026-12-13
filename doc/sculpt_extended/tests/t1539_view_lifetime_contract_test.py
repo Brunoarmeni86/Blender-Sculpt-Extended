@@ -35,10 +35,37 @@ def check_retire(mesh, obj):
                   "REFUSED_MANDATORY_DISCARD", "object_discard_derived_caches(ob)")
     discard = obj.split("static void object_discard_derived_caches(Object *ob)", 1)[1].split(
         "void BKE_object_free_derived_caches", 1)[0]
-    require_order(discard, "BKE_id_free(nullptr, id_cast<Mesh *>(data_eval))")
+    require_order(discard, "if (ob->runtime->is_data_eval_owned)",
+                  "Mesh *mesh_eval = id_cast<Mesh *>(data_eval)",
+                  'std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01")',
+                  "G.background", "ID_TAG_COPIED_ON_EVAL", "mesh_eval->runtime->subdiv_ccg",
+                  "DEG_get_original(ob)", "BKE_sculpt_separate_retire_idle_ccg(",
+                  "BKE_id_free(nullptr, mesh_eval)")
     flush = obj.split("static bool object_update_from_subsurf_ccg(Object *object)", 1)[1].split("void BKE_object_eval_assign_data", 1)[0]
     require_order(flush, "multires_publication_recovery_required(*object_orig)",
                   "ss->subdiv_ccg != subdiv_ccg", "multires_flush_sculpt_updates(object_orig)")
+
+def check_separate_idle_retirement(paint):
+    body = paint.split("void BKE_sculpt_separate_retire_idle_ccg(", 1)[1].split(
+        "static void separate_session_lifetime_ready(", 1)[0]
+    require_order(body, "if (!separate_session_lifetime_probe(object)) return;",
+                  "ss->subdiv_ccg != &ccg", "ss->multires_ccg_lifetime.generation()",
+                  "ss->multires_ccg_lifetime.same_instance(",
+                  "ss->multires_pbvh_ccg_lifetime.same_instance(",
+                  "!ss->cache && !ss->filter_cache && !ss->expand_cache && !ss->bm",
+                  "!ss->multires_mutation_probe.batch_active()",
+                  "!ss->multires_mutation_probe.exclusive_active()",
+                  "!ccg.dirty.coords && !ccg.dirty.hidden && !ccg.dirty.masks",
+                  "changed_nodes(type, memory).is_empty()",
+                  "changed_color_nodes(memory).is_empty()",
+                  "if (!admitted)", "return;",
+                  "ccg.sculpt_lifetime_witness.observe().lock()",
+                  "BKE_sculptsession_free_pbvh(object)",
+                  "ss->multires_bind_ccg_view(nullptr)",
+                  "witness->alive.load(std::memory_order_acquire)",
+                  "ss->multires_pbvh_ccg_lifetime.generation() == 0",
+                  "ss->multires_ccg_lifetime.generation() == 0")
+
 
 def check_pre_eviction(update):
     body = update.split("void mesh_data_update(Depsgraph &depsgraph,", 1)[1]
@@ -62,6 +89,25 @@ class Contract(unittest.TestCase):
         check_index(self.c)
         check_retire(self.m, self.o)
         check_pre_eviction(self.u)
+        check_separate_idle_retirement(self.p)
+
+    def test_missing_separate_retirement(self):
+        with self.assertRaises(AssertionError):
+            check_retire(self.m, self.o.replace("BKE_sculpt_separate_retire_idle_ccg(", "unrelated_call("))
+
+    def test_missing_separate_idle_guard(self):
+        with self.assertRaises(AssertionError):
+            check_separate_idle_retirement(self.p.replace(
+                "!ccg.dirty.coords && !ccg.dirty.hidden && !ccg.dirty.masks", "true"))
+
+    def test_missing_separate_pending_color_guard(self):
+        with self.assertRaises(AssertionError):
+            check_separate_idle_retirement(self.p.replace(
+                "changed_color_nodes(memory).is_empty()", "nodes_num() == 0"))
+
+    def test_missing_separate_binding_detach(self):
+        with self.assertRaises(AssertionError):
+            check_separate_idle_retirement(self.p.replace("ss->multires_bind_ccg_view(nullptr);", ""))
 
     def test_missing_pre_eviction_probe(self):
         with self.assertRaises(AssertionError):
