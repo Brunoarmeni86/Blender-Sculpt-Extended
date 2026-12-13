@@ -39,7 +39,7 @@ def sha256(path):
 
 
 def validate_case(code, receipt, log, step, direct=False, memory=False, mode="ordinary",
-                  ccg_retirement=False, pbvh_retirement=False):
+                  ccg_retirement=False, pbvh_retirement=False, prepared_handoff=False):
     """Do not trust a generic CANCELLED/refusal or a self-reported PASS."""
     errors = []
     if code != 0:
@@ -171,6 +171,13 @@ def validate_case(code, receipt, log, step, direct=False, memory=False, mode="or
                     not ordered[i+1].startswith("[BSE_SEPARATE_CCG_RETIRE]")
                     for i in range(0, len(ordered) - 1, 2)):
                 errors.append("PBVH must retire before its CCG")
+    if prepared_handoff:
+        marker = ("[BSE_SEPARATE_PREPARED] children=2 corners=16,16 source_exact=1 "
+                  "channels_exact=1 bmesh_exact=1 owner_handoff=1 publish=0")
+        rows = [line.strip() for line in log.splitlines()
+                if line.strip().startswith("[BSE_SEPARATE_PREPARED]")]
+        if rows != ([marker] if step is None else []):
+            errors.append("prepared pair escaped incorrectly or failed post-return validation")
     return errors
 
 
@@ -321,6 +328,8 @@ def main():
     parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo", "edit-undo-retry"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
+    parser.add_argument("--prepared-handoff", action="store_true",
+                        help="move verified private pair across preparation return")
     parser.add_argument("--pbvh-retirement", action="store_true",
                         help="also qualify private Grids PBVH partition and retirement")
     parser.add_argument("--ccg-retirement", action="store_true",
@@ -332,6 +341,8 @@ def main():
     parser.add_argument("--memory-benchmark", action="store_true",
                         help="ordinary isolated success only; use fully guarded allocator")
     args = parser.parse_args()
+    if args.prepared_handoff and (not args.pbvh_retirement or args.mode not in ("numeric", "carry")):
+        parser.error("--prepared-handoff requires corrected PBVH retirement lane")
     if args.pbvh_retirement and not args.ccg_retirement:
         parser.error("--pbvh-retirement requires --ccg-retirement")
     if args.ccg_retirement and args.mode not in ("numeric", "carry"):
@@ -356,6 +367,7 @@ def main():
                     faces=args.faces, direct_copy=args.direct_copy, memory=args.memory,
                     ccg_retirement=args.ccg_retirement,
                     pbvh_retirement=args.pbvh_retirement,
+                    prepared_handoff=args.prepared_handoff,
                     scope="isolated_memory_success_only" if args.memory_benchmark else "full_isolated_campaign",
                     allocator="fully_guarded" if args.memory_benchmark else "default",
                     cases=[])
@@ -367,6 +379,8 @@ def main():
         env_base[PREFIX + "CCG_RETIRE_V01"] = "1"
     if args.pbvh_retirement:
         env_base[PREFIX + "PBVH_RETIRE_V01"] = "1"
+    if args.prepared_handoff:
+        env_base[PREFIX + "PREPARED_V01"] = "1"
     if args.direct_copy:
         env_base[PREFIX + "DIRECT_SUBSET_V01"] = "1"
     if args.memory:
@@ -408,7 +422,8 @@ def main():
             pass
         log = log_path.read_text(encoding="utf-8", errors="replace")
         errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory,
-                               args.mode, args.ccg_retirement, args.pbvh_retirement)
+                               args.mode, args.ccg_retirement, args.pbvh_retirement,
+                               args.prepared_handoff)
         if args.memory_benchmark and not fully_guarded_memory_witness(log):
             errors.append("fully guarded allocator startup witness missing or repeated")
         if launch_error:

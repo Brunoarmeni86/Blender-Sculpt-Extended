@@ -37,10 +37,13 @@ def main():
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--ccg-retirement", action="store_true")
     parser.add_argument("--pbvh-retirement", action="store_true")
+    parser.add_argument("--prepared-handoff", action="store_true")
     parser.add_argument("--expected-binary",
                         help="SHA256 of a newly built E2 binary (required for retirement lane)")
     args = parser.parse_args()
     require(args.timeout > 0, "positive timeout required")
+    require(not args.prepared_handoff or args.pbvh_retirement,
+            "prepared pair requires PBVH retirement")
     require(not args.pbvh_retirement or args.ccg_retirement,
             "PBVH retirement requires CCG retirement")
     require(bool(args.expected_binary) == args.ccg_retirement,
@@ -53,7 +56,8 @@ def main():
     manifest = dict(result="INCOMPLETE", scope="private disconnected L3 transactions only",
                     stages=[], blender_sha256=digest(blender),
                     ccg_retirement=args.ccg_retirement,
-                    pbvh_retirement=args.pbvh_retirement)
+                    pbvh_retirement=args.pbvh_retirement,
+                    prepared_handoff=args.prepared_handoff)
     def write():
         (out / "results.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     env = {k:v for k,v in os.environ.items()
@@ -90,6 +94,8 @@ def main():
                         command.append("--ccg-retirement")
                     if args.pbvh_retirement:
                         command.append("--pbvh-retirement")
+                    if args.prepared_handoff:
+                        command.append("--prepared-handoff")
                     with (out / (name + ".log")).open("wb") as stream:
                         rc = subprocess.run(command, env=env, stdout=stream,
                                             stderr=subprocess.STDOUT, check=False,
@@ -98,6 +104,7 @@ def main():
                     require(campaign.get("blender_sha256") == expected_binary and
                             campaign.get("ccg_retirement") is args.ccg_retirement and
                             campaign.get("pbvh_retirement") is args.pbvh_retirement and
+                            campaign.get("prepared_handoff") is args.prepared_handoff and
                             campaign.get("fixture_sha256") == sha and
                             campaign.get("mode") == mode and
                             campaign.get("direct_copy") is direct and
@@ -116,7 +123,8 @@ def main():
                         receipt = read(receipt_path) if receipt_path.is_file() else None
                         issues = validate_case(case["exit_code"], receipt, log,
                                                None if i == 0 else i, direct, False, mode,
-                                               args.ccg_retirement, args.pbvh_retirement)
+                                               args.ccg_retirement, args.pbvh_retirement,
+                                               args.prepared_handoff)
                         if (issues or case.get("result") != "PASS" or
                                 case.get("input_unchanged") is not True):
                             errors.append(dict(case=case["case"], errors=issues or case.get("errors", [])))
@@ -139,7 +147,8 @@ def main():
     except Exception as exc:
         manifest.update(result="FAIL", error=str(exc))
     write()
-    label = ("SEP13E3 PRIVATE PBVH RETIREMENT" if args.pbvh_retirement else
+    label = ("SEP13E5A PREPARED PAIR HANDOFF" if args.prepared_handoff else
+             "SEP13E3 PRIVATE PBVH RETIREMENT" if args.pbvh_retirement else
              "SEP13E2 PRIVATE CCG RETIREMENT" if args.ccg_retirement else
              "SEP13E1 PRIVATE BOUNDARY TRANSACTIONS")
     print("BSE " + label + ": " + manifest["result"], flush=True)

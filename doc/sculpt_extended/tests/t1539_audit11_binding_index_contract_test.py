@@ -1996,6 +1996,36 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e5a_prepared_pair_handoff(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        owner = src.split("struct SeparatePreparedPair {", 1)[1].split(
+            "static bool mesh_separate_prepared_pair_valid(", 1)[0]
+        self.assertIn("SeparatePreparedPair(const SeparatePreparedPair &) = delete", owner)
+        self.assertIn("clear(second_payload)", owner)
+        self.assertIn("clear(first_payload)", owner)
+        transfer = src.split("static bool mesh_separate_native_transfer_probe(", 1)[1].split(
+            "/* SEP09H1:", 1)[0]
+        for a, b in zip(("std::make_unique<SeparatePreparedPair>()",
+                        "ledger.release_all_to_owner()", "exchange.stage = 0",
+                        "storage::exchange_separate_companion_payload(target_first_mmd, handoff->first_payload)",
+                        "handoff->remaining.reset(remaining_owner.release())"),
+                       ("ledger.release_all_to_owner()", "exchange.stage = 0",
+                        "storage::exchange_separate_companion_payload(target_first_mmd, handoff->first_payload)",
+                        "handoff->remaining.reset(remaining_owner.release())",
+                        "*prepared = std::move(handoff)")):
+            self.assertLess(transfer.index(a), transfer.index(b))
+        entry = src.split("static wmOperatorStatus edbm_separate_exec(", 1)[1]
+        self.assertLess(entry.index("mesh_separate_prepare_selected_probe("),
+                        entry.index("mesh_separate_prepared_pair_valid("))
+        self.assertLess(entry.index("mesh_separate_prepared_pair_valid("),
+                        entry.index("prepared.reset()"))
+        consumer = src.split("static bool mesh_separate_prepared_pair_valid(", 1)[1].split(
+            "/* SEP10C/D:", 1)[0]
+        for marker in ("pair.source_words", "pair.first_words", "pair.second_words",
+                       "separate_channel_subset_matches", "separate_source_ownership_valid",
+                       "mesh_separate_verify_detached_flush"):
+            self.assertIn(marker, consumer)
+
     def test_sep13e2_private_ccg_retirement_contract(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         block = src.split("static bool mesh_separate_private_ccg_retire(", 1)[1].split(

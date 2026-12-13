@@ -6656,6 +6656,100 @@ static bool mesh_separate_cumulative_transaction_probe(
   return true;
 }
 
+/* SEP13E5A: independent, move-only owner of the verified detached pair.
+ * The unique_ptr to this bundle can cross the preparation call boundary.
+ * Only companion fields move from the ledger into these descriptors; no
+ * live modifier list links, runtime pointer or ID references are copied.
+ * Until the real Main transaction exists this remains a refusal rehearsal. */
+struct SeparatePreparedPair {
+  static void free_mesh(Mesh *mesh) { BKE_id_free(nullptr, mesh); }
+  std::unique_ptr<Mesh, decltype(&free_mesh)> first{nullptr, free_mesh};
+  std::unique_ptr<Mesh, decltype(&free_mesh)> second{nullptr, free_mesh};
+  std::unique_ptr<BMesh, decltype(&BM_mesh_free)> remaining{nullptr, BM_mesh_free};
+  MultiresModifierData first_payload{}, second_payload{};
+  const Object *source_object = nullptr;
+  const Mesh *source_mesh = nullptr;
+  const BMEditMesh *source_edit = nullptr;
+  const BMesh *source_bm = nullptr;
+  unsigned object_uid = 0, mesh_uid = 0;
+  int modifier_uid = 0;
+  std::vector<uint32_t> source_words, first_words, second_words;
+  SeparatePreparedPair() = default;
+  SeparatePreparedPair(const SeparatePreparedPair &) = delete;
+  SeparatePreparedPair &operator=(const SeparatePreparedPair &) = delete;
+  ~SeparatePreparedPair()
+  {
+    bke::multires_layers::clear(second_payload);
+    bke::multires_layers::clear(first_payload);
+  }
+  static void copy_settings(MultiresModifierData &dst, const MultiresModifierData &src)
+  {
+    dst.lvl = src.lvl;
+    dst.sculptlvl = src.sculptlvl;
+    dst.renderlvl = src.renderlvl;
+    dst.totlvl = src.totlvl;
+    dst.flags = src.flags;
+    dst.quality = src.quality;
+    dst.uv_smooth = src.uv_smooth;
+    dst.boundary_smooth = src.boundary_smooth;
+    dst.modifier.persistent_uid = src.modifier.persistent_uid;
+  }
+};
+
+/* The consumer runs only after every preparation-local owner and ledger
+ * has been destroyed. Revalidate actual live identity, exact sparse words,
+ * independent channel ownership and the detached synchronized BMesh. */
+static bool mesh_separate_prepared_pair_valid(const Object &object,
+                                               SeparatePreparedPair &pair)
+try
+{
+  using namespace bke::multires_layers;
+  const auto *mesh = id_cast<const Mesh *>(object.data);
+  const auto *mmd = reinterpret_cast<const MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  if (!mesh || !mesh->runtime || !mmd || !pair.first || !pair.second || !pair.remaining ||
+      &object != pair.source_object || mesh != pair.source_mesh ||
+      object.id.session_uid != pair.object_uid || mesh->id.session_uid != pair.mesh_uid ||
+      mmd->modifier.persistent_uid != pair.modifier_uid ||
+      !mesh->runtime->edit_mesh || mesh->runtime->edit_mesh.get() != pair.source_edit ||
+      mesh->runtime->edit_mesh->bm != pair.source_bm ||
+      pair.remaining.get() == pair.source_bm ||
+      pair.remaining->totloop != pair.first->corners_num ||
+      pair.remaining->totface != pair.first->faces_num ||
+      pair.remaining->totvert != pair.first->verts_num ||
+      pair.remaining->totedge != pair.first->edges_num ||
+      !mesh_separate_private_cache_admitted(*pair.first) ||
+      !mesh_separate_private_cache_admitted(*pair.second) ||
+      !(pair.first->id.tag & ID_TAG_NO_MAIN) || !(pair.second->id.tag & ID_TAG_NO_MAIN) ||
+      !(pair.first->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+      !(pair.second->id.tag & ID_TAG_NO_USER_REFCOUNT))
+    return false;
+  std::vector<uint32_t> source, first, second;
+  if (!mesh_separate_correction_words(*mesh, *mmd, source) || source != pair.source_words ||
+      !mesh_separate_correction_words(*pair.first, pair.first_payload, first) ||
+      first != pair.first_words ||
+      !mesh_separate_correction_words(*pair.second, pair.second_payload, second) ||
+      second != pair.second_words ||
+      !separate_channel_subset_matches(*mesh, *mmd, *pair.first, pair.first_payload) ||
+      !separate_channel_subset_matches(*mesh, *mmd, *pair.second, pair.second_payload))
+    return false;
+  bke::multires_layer_residual::SeparateOwnedPages census;
+  if (!separate_source_ownership_valid(*mesh, *mmd, &census) ||
+      !separate_source_ownership_valid(*pair.first, pair.first_payload, &census) ||
+      !separate_source_ownership_valid(*pair.second, pair.second_payload, &census))
+    return false;
+  if (!mesh_separate_verify_detached_flush(
+          *pair.remaining, *pair.first, pair.first_payload, *pair.source_edit))
+    return false;
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_PREPARED] children=2 corners=%d,%d source_exact=1 channels_exact=1 bmesh_exact=1 owner_handoff=1 publish=0\n",
+      pair.first->corners_num, pair.second->corners_num);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 /* SEP10C/D: an actual native owner transfer, but only between NO_MAIN,
  * NO_USER_REFCOUNT Mesh IDs and detached modifier descriptors. The generic
  * ID swap moves Mesh data, runtime, implicit-sharing handles and system
@@ -6673,7 +6767,8 @@ static bool mesh_separate_native_transfer_probe(
     Main &main,
     const Mesh &source,
     const Object &source_object,
-    Mesh &source_snapshot)
+    Mesh &source_snapshot,
+    std::unique_ptr<SeparatePreparedPair> *prepared = nullptr)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
@@ -6930,10 +7025,47 @@ static bool mesh_separate_native_transfer_probe(
       return false;
     }
   }
+  /* Allocate the receiving bundle and record exact correction words while
+   * the ledger and reversible exchange still own the allocations. */
+  std::unique_ptr<SeparatePreparedPair> handoff;
+  if (prepared) {
+    const auto *live_payload = reinterpret_cast<const MultiresModifierData *>(
+        BKE_modifiers_findby_type(&source_object, eModifierType_Multires));
+    if (*prepared || !G.background || !live_payload ||
+        !correction_stage_present(*live_payload) || live_payload->totlvl != 3 ||
+        source.corners_num != 32 || target_first->corners_num != 16 ||
+        target_second->corners_num != 16 || !original_editmesh.bm)
+      return false;
+    handoff = std::make_unique<SeparatePreparedPair>();
+    handoff->source_object = &source_object;
+    handoff->source_mesh = &source;
+    handoff->source_edit = &original_editmesh;
+    handoff->source_bm = original_editmesh.bm;
+    handoff->object_uid = source_object.id.session_uid;
+    handoff->mesh_uid = source.id.session_uid;
+    handoff->modifier_uid = live_payload->modifier.persistent_uid;
+    SeparatePreparedPair::copy_settings(handoff->first_payload, target_first_mmd);
+    SeparatePreparedPair::copy_settings(handoff->second_payload, target_second_mmd);
+    if (!mesh_separate_correction_words(source, *live_payload, handoff->source_words) ||
+        !mesh_separate_correction_words(*target_first, target_first_mmd, handoff->first_words) ||
+        !mesh_separate_correction_words(*target_second, target_second_mmd, handoff->second_words))
+      return false;
+  }
   /* No further fallible admission after this point. Detached shells own
    * their moved native data; the old candidate descriptors are empty. */
   ledger.release_all_to_owner();
   exchange.stage = 0;
+  if (handoff) {
+    storage::exchange_separate_companion_payload(target_first_mmd, handoff->first_payload);
+    storage::exchange_separate_companion_payload(target_second_mmd, handoff->second_payload);
+    handoff->first.reset(target_first.release());
+    handoff->second.reset(target_second.release());
+    wrapper->bm = nullptr; /* The prepared owner, not the borrowed wrapper, owns this BMesh. */
+    handoff->remaining.reset(remaining_owner.release());
+    *prepared = std::move(handoff);
+    std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_handoff=1 editmesh_handoff=1 publish=0\n");
+    return true;
+  }
   /* Transfer the BMesh to the private native wrapper explicitly. Unlike
    * shared_ptr destruction, the native Edit Mesh free API releases bm. */
   wrapper->bm = remaining_owner.release();
@@ -7062,7 +7194,9 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
  * live topology. BM_mesh_copy can refresh source index caches, but no
  * authoritative geometry, selection or layer payload is changed here.
  * Candidates are discarded even on success: this is not publication. */
-static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm, Main &main)
+static const char *mesh_separate_prepare_selected_probe(
+    Object &object, BMesh &live_bm, Main &main,
+    std::unique_ptr<SeparatePreparedPair> *prepared = nullptr)
 try
 {
   using namespace bke::multires_layers;
@@ -7077,6 +7211,9 @@ try
   }
   Mesh *mesh = id_cast<Mesh *>(object.data);
   const bool corrected = correction_stage_present(*mmd);
+  if (prepared && (!G.background || !corrected || *prepared || mmd->totlvl != 3 ||
+                   !mesh || mesh->corners_num != 32 || mesh->faces_num != 8))
+    return "Separate prepared pair requires the corrected disconnected L3 fixture";
   int multires_count = 0;
   for (const ModifierData &md : object.modifiers) {
     multires_count += md.type == eModifierType_Multires;
@@ -7441,6 +7578,8 @@ try
     return "Separate isolated Main rehearsal requires native transfer";
   }
   const bool rehearse_main = main_probe_flag && main_probe_flag[0] == '1' && main_probe_flag[1] == '\0';
+  if (prepared && (!transfer_native || rehearse_main))
+    return "Separate prepared pair requires cumulative native transfer";
   const char *material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
   const bool rehearse_material = material_probe_flag && material_probe_flag[0] == '1' &&
                                   material_probe_flag[1] == '\0';
@@ -7640,10 +7779,11 @@ try
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
         if (transfer_native) {
           if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object, *source_mesh))
+                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object, *source_mesh, prepared))
           {
             return "Separate detached native transfer or rollback witness failed";
           }
+          if (prepared && *prepared) return nullptr;
           return "Separate detached native transfer and rollback validated; publication is not yet available";
         }
       }
@@ -7739,15 +7879,39 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     uint empty_selection_len = 0;
     Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
         *bmain, scene, view_layer, CTX_wm_view3d(C));
+    const char *handoff_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARED_V01");
+    const bool handoff = handoff_flag && handoff_flag[0] == '1' && handoff_flag[1] == '\0';
+    if (handoff && (!G.background || type != MESH_SEPARATE_SELECTED || bases.size() != 1)) {
+      BKE_report(op->reports, RPT_ERROR, "Separate prepared pair requires one background Edit Mesh");
+      return OPERATOR_CANCELLED;
+    }
     for (const Base *base : bases) {
       if (type == MESH_SEPARATE_SELECTED) {
         BMEditMesh *em = BKE_editmesh_from_object(base->object);
         if (em->bm->totfacesel > 0) {
-          if (const char *error = mesh_separate_prepare_selected_probe(*base->object, *em->bm, *bmain)) {
+          std::unique_ptr<SeparatePreparedPair> prepared;
+          if (const char *error = mesh_separate_prepare_selected_probe(
+                  *base->object, *em->bm, *bmain, handoff ? &prepared : nullptr)) {
             BKE_report(op->reports, RPT_ERROR, error);
             return OPERATOR_CANCELLED;
           }
+          if (handoff) {
+            if (!prepared || !mesh_separate_prepared_pair_valid(*base->object, *prepared)) {
+              BKE_report(op->reports, RPT_ERROR, "Separate prepared pair handoff failed");
+              return OPERATOR_CANCELLED;
+            }
+            /* Still no global Main mutation. The next stage consumes this
+             * owner only after checkpoint and publication admission. */
+            prepared.reset();
+            BKE_report(op->reports, RPT_ERROR,
+                       "Separate detached native transfer and rollback validated; publication is not yet available");
+            return OPERATOR_CANCELLED;
+          }
         }
+      }
+      if (handoff) {
+        BKE_report(op->reports, RPT_ERROR, "Separate prepared pair needs a selected face subset");
+        return OPERATOR_CANCELLED;
       }
       if (!mesh_separate_correction_preflight(*base->object, op->reports)) {
         return OPERATOR_CANCELLED;
