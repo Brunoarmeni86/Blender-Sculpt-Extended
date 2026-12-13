@@ -1721,8 +1721,11 @@ try
   {
     return nullptr;
   }
-  for (const IndexRange face : mesh.faces()) {
-    if (face.size() != 4) return nullptr;
+  const OffsetIndices faces = mesh.faces();
+  for (const int face_i : IndexRange(mesh.faces_num)) {
+    if (faces[face_i].size() != 4) {
+      return nullptr;
+    }
   }
   const auto &layer = *static_cast<const MultiresSculptLayer *>(mmd.sculpt_layers.first);
   if (!is_effective(layer) || layer.base_deltas || layer.base_verts_num ||
