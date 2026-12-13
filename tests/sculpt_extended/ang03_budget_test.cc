@@ -20,6 +20,24 @@ int main()
   check(!estimate(std::numeric_limits<long double>::quiet_NaN(),1,12,false,c));
   check(!estimate(24,1e-20L,12,false,c));
   check(!estimate(24,1,UINT64_MAX,false,c));
+  // Exact byte boundaries, even when floating point cannot distinguish adjacent integers.
+  constexpr Bytes M=UINT64_MAX;
+  auto full=estimate(1,1,1,false,{M-1,1,0,0,0});
+  check(full && full->peak==M);
+  check(!estimate(1,1,1,false,{M,1,0,0,0}));
+  check(!estimate(1,1,1,false,{M-1,1,0,0,1}));
+  check(!estimate(2,1,1,false,{0,M,0,0,0}));
+  check(!estimate(1,1,2,false,{0,1,M,0,0}));
+  auto above53=estimate(1,1,1,false,{Bytes(1)<<53,1,0,0,0});
+  check(above53 && above53->peak==(Bytes(1)<<53)+1);
+  for(Bytes i=1;i<=2000;i++){
+    auto exact=estimate(i,1,2,false,{M-i-2,i,1,0,0});
+    // vertices=i, per-vertex=i; use a separate simple boundary fixture below.
+    check(bool(exact)==(i==1));
+    auto edge=estimate(i,1,2,false,{M-i-2,1,1,0,0});
+    check(edge && edge->peak==M);
+    check(!estimate(i,1,2,false,{M-i-1,1,1,0,0}));
+  }
   constexpr Bytes G=Bytes(1)<<30;
   check(ceiling(16*G,8*G,4*G,true)==4*G-(16*G/10+1));
   check(!ceiling(16*G,8*G,{},true));
@@ -49,5 +67,5 @@ int main()
     for(auto &t:threads)t.join();
     check(l.reserved()==0);
   }
-  std::cout<<"PASS 2000 serial budget cases, 1280 concurrent admission attempts, directed estimate and overflow checks\n";
+  std::cout<<"PASS 2000 serial budget cases, 1280 concurrent admission attempts, 2000 exact-byte boundary groups, directed checks\n";
 }
