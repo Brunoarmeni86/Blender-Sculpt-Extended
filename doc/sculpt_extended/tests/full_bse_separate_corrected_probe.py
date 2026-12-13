@@ -36,6 +36,10 @@ Use --transfer with --flush and BLENDER_MULTIRES_SEPARATE_TRANSFER_V01=1
 for the native no-Main owner exchange and rollback/handoff witness.
 Use --transfer-fail-after 1 or 2 with matching environment flag for a
 fault case; require the exact native log marker, not generic refusal.
+Use --isolated-main with --transfer and BLENDER_MULTIRES_SEPARATE_MAIN_V01=1
+for the actual two-Mesh, two-object, collection/user-count rehearsal in a
+non-global Main. Fixtures must have no external ID references.
+Use --main-fail-after 1..6 with matching environment flag for fault cases.
 """
 import argparse
 import json
@@ -105,7 +109,16 @@ def main():
     parser.add_argument("--flush", action="store_true", help="Require detached native flush and tessellation witness")
     parser.add_argument("--transfer", action="store_true")
     parser.add_argument("--transfer-fail-after", type=int, choices=(1, 2))
+    parser.add_argument("--isolated-main", action="store_true")
+    parser.add_argument("--main-fail-after", type=int, choices=range(1, 7))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.isolated_main:
+        require(args.transfer and args.transfer_fail_after is None and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_MAIN_V01") == "1",
+                "isolated Main requires successful private transfer and matching flag")
+    if args.main_fail_after is not None:
+        require(args.isolated_main and os.environ.get("BLENDER_MULTIRES_SEPARATE_MAIN_FAIL_AFTER") ==
+                str(args.main_fail_after), "matching isolated Main fault flag required")
     if args.transfer:
         require(args.flush and os.environ.get("BLENDER_MULTIRES_SEPARATE_TRANSFER_V01") == "1",
                 "transfer requires detached flush and native transfer flag")
@@ -172,7 +185,7 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None else
+    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None else
                 "Separate detached native transfer and rollback validated; publication is not yet available" if args.transfer else
                 "Separate ordinary subset copy refused" if args.copy_fail_after is not None else
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
@@ -194,7 +207,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    required_fault_log = (f"native_exchange_fault_after={args.transfer_fail_after} rollback=1 publish=0" if args.transfer_fail_after is not None else
+    required_fault_log = (f"isolated_main_fault_after={args.main_fail_after} rollback=1 publish=0" if args.main_fail_after is not None else
+                          f"native_exchange_fault_after={args.transfer_fail_after} rollback=1 publish=0" if args.transfer_fail_after is not None else
                           f"clone_fault_after={args.copy_fail_after}" if args.copy_fail_after is not None else
                           f"remap_fault_after={args.remap_fail_after}" if args.remap_fail_after is not None else
                           f"solver_fault_after={args.solver_fail_after}" if args.solver_fail_after is not None else None)
@@ -216,8 +230,11 @@ def main():
                                           required_flush_log="detached_native_flush=1" if args.flush else None,
                                           required_transfer_logs=["native_exchange_rollback=2 publish=0",
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
-                                                                 if args.transfer and args.transfer_fail_after is None else [],
+                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None else [],
                                           transfer_fail_after=args.transfer_fail_after,
+                                          main_fail_after=args.main_fail_after,
+                                          required_main_log="isolated_main_link=2 isolated_main_rollback=1 publish=0"
+                                                            if args.isolated_main and args.main_fail_after is None else None,
                                           detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: expected operator refusal and visible-state equality. Check required_fault_log and BSE_SEPARATE logs for native fault evidence.")
