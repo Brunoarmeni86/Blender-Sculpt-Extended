@@ -38,7 +38,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def validate_case(code, receipt, log, step, direct=False, memory=False):
+def validate_case(code, receipt, log, step, direct=False, memory=False, mode="ordinary"):
     """Do not trust a generic CANCELLED/refusal or a self-reported PASS."""
     errors = []
     if code != 0:
@@ -66,6 +66,17 @@ def validate_case(code, receipt, log, step, direct=False, memory=False):
     def has(marker):
         return "[BSE_SEPARATE] " + marker in lines
     expected_markers = [TRANSFER, FLUSH]
+    if mode in ("numeric", "carry"):
+        if receipt.get("mode") != mode:
+            errors.append("wrong corrected fixture mode")
+        prefix = "low_solve" if mode == "numeric" else "carry"
+        wanted = [f"[BSE_SEPARATE] {prefix}_child={i} full_exact=1 muted_exact=1 channels_exact=1 publish=0"
+                  for i in (0, 1)]
+        actual = [line.strip() for line in log.splitlines()
+                  if line.strip().startswith(("[BSE_SEPARATE] low_solve_child=",
+                                               "[BSE_SEPARATE] carry_child="))]
+        if actual != wanted:
+            errors.append("missing, repeated or out-of-order corrected child witnesses")
     if step is None:
         expected_markers.extend([SUCCESS, OLD, HANDOFF, EDIT_JOURNAL, CACHE])
         if receipt.get("required_cache_log") != CACHE:
@@ -319,7 +330,7 @@ def main():
         except (OSError, ValueError):
             pass
         log = log_path.read_text(encoding="utf-8", errors="replace")
-        errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory)
+        errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory, args.mode)
         if args.memory_benchmark and not fully_guarded_memory_witness(log):
             errors.append("fully guarded allocator startup witness missing or repeated")
         if launch_error:

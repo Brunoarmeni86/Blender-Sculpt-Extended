@@ -1954,6 +1954,25 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13a_corrected_fixture_contract(self):
+        root = Path("doc/sculpt_extended/tests")
+        for name in ("full_bse_separate_corrected_fixture.py",
+                     "run_full_bse_separate_corrected_bootstrap.py"):
+            script = root / name
+            compile(script.read_text(), str(script), "exec")
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        block = src.split("static void separate_fixture_corrections(", 1)[1].split(
+            "static void blend_write(", 1)[0]
+        self.assertIn("!G.background", block)
+        self.assertIn("BSE_SEPARATE_CORRECTED_FIXTURE", block)
+        self.assertIn("residual_stage_set_detached", block)
+        self.assertIn("axis_stage_set_detached", block)
+        self.assertIn("std::memcmp(r.high", block)
+        self.assertIn("std::memcmp(a.high", block)
+        self.assertIn("publish=0", block)
+        self.assertIn("if (!BLO_read_data_is_undo(reader)) {\n    separate_fixture_corrections(*mmd);", src)
+        self.assertIn('if args.corrected_template:', (root / "full_bse_separate_seed_native.py").read_text())
+
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy
         kit=runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
@@ -1966,6 +1985,14 @@ class Contract(unittest.TestCase):
                      required_cache_log=kit["CACHE"])
         markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"],kit["EDIT_JOURNAL"],kit["CACHE"])
         self.assertEqual(validate(0,receipt,log(*markers),None),[])
+        for mode, prefix in (("numeric", "low_solve"), ("carry", "carry")):
+            corrected = dict(receipt, mode=mode)
+            children = tuple(f"{prefix}_child={i} full_exact=1 muted_exact=1 channels_exact=1 publish=0"
+                             for i in (0, 1))
+            self.assertEqual(validate(0, corrected, log(*children,*markers), None, mode=mode), [])
+            self.assertTrue(validate(0, corrected, log(*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(*reversed(children),*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(*children,*children,*markers), None, mode=mode))
         self.assertTrue(validate(0,receipt,log(*markers[:-1]),None))
         self.assertTrue(validate(1,receipt,log(*markers),None))
         self.assertTrue(validate(0,receipt,log(*markers,"publish=1"),None))

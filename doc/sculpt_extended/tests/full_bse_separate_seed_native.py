@@ -43,7 +43,11 @@ def main():
                         help="native Multires level; bounded by Separate diagnostic scope")
     parser.add_argument("--reference-free", action="store_true",
                         help="omit material slots for isolated ownership campaign")
+    parser.add_argument("--corrected-template", action="store_true",
+                        help="name a reference-free L3 fixture for the isolated native correction seed")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    require(not args.corrected_template or (args.reference_free and args.level == 3),
+            "corrected template requires --reference-free --level 3")
     out = args.output.resolve()
     receipt = out.with_suffix(".seed.json")
     require(out.suffix.lower() == ".blend" and not out.exists() and not receipt.exists(),
@@ -127,11 +131,15 @@ def main():
         start = cycle.index(min(cycle))
         cycles.append(cycle[start:] + cycle[:start])
     require(len(set(cycles)) == len(obj.data.polygons), "duplicate seed face cycle")
+    if args.corrected_template:
+        mod.name = "BSE_SEPARATE_CORRECTED_FIXTURE"
+        layer.name = "BSE_SEPARATE_CORRECTED_LAYER"
     done(bpy.ops.wm.save_as_mainfile(filepath=str(out)), "save fixture")
     require(out.is_file(), "fixture missing")
     receipt.write_text(json.dumps({
         "result": "PASS", "object": obj.name, "faces": [0,1,2,3],
         "reference_free": args.reference_free,
+        "corrected_template": args.corrected_template,
         "base_faces": len(obj.data.polygons), "level": mod.total_levels,
         "evaluated_vertices": len(full),
         "nominal_quads": len(obj.data.polygons) * 4 ** mod.total_levels,

@@ -749,6 +749,120 @@ static void residual_io_seed(MultiresModifierData &mmd)
   std::fflush(stdout);
 }
 
+/* SEP13A: disposable two-island test fixture only, read before any live
+ * evaluator exists. Reuse the native detached record validators. No changes
+ * to High, no global corrected evaluation and no live publication authority. */
+static void separate_fixture_corrections(MultiresModifierData &mmd)
+{
+  const char *mode = std::getenv("BLENDER_MULTIRES_SEPARATE_FIXTURE_SEED_V01");
+  if (!G.background || !mode ||
+      std::strcmp(mmd.modifier.name, "BSE_SEPARATE_CORRECTED_FIXTURE") != 0)
+  {
+    return;
+  }
+  const bool seed = std::strcmp(mode, "seed_numeric") == 0 ||
+                    std::strcmp(mode, "seed_carry") == 0;
+  const bool carry = std::strcmp(mode, "seed_carry") == 0 ||
+                     std::strcmp(mode, "verify_carry") == 0;
+  if ((!seed && !carry && std::strcmp(mode, "verify_numeric") != 0) ||
+      mmd.totlvl != 3 || mmd.sculptlvl != 3 || !mmd.sculpt_layers.is_single() ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32 ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < 32 * sizeof(int))
+  {
+    return;
+  }
+  auto &layer = *static_cast<MultiresSculptLayer *>(mmd.sculpt_layers.first);
+  if (std::strcmp(layer.name, "BSE_SEPARATE_CORRECTED_LAYER") != 0 ||
+      layer.level != 3 || layer.sculpt_uid <= 0 ||
+      !bke::multires_layers::is_effective(layer) || layer.base_deltas ||
+      layer.base_verts_num || !layer.disps || layer.grids_num != 32 ||
+      MEM_allocN_len(layer.disps) < 32 * sizeof(MDisps))
+  {
+    return;
+  }
+  std::unordered_set<int> ids;
+  for (int i = 0; i < 32; ++i) {
+    if (mmd.sculpt_corner_ids[i] <= 0 || !ids.insert(mmd.sculpt_corner_ids[i]).second) {
+      return;
+    }
+  }
+  const int side = bke::subdiv::grid_size_from_level(3);
+  const int area = side * side;
+  const bool ascending = mmd.sculpt_corner_ids[0] < mmd.sculpt_corner_ids[16];
+  const int grids[2] = {ascending ? 0 : 16, ascending ? 16 : 0};
+  MultiresLayerResidualStage low[2]{};
+  MultiresLayerAxisStage axis[2]{};
+  for (int i = 0; i < 2; ++i) {
+    const int g = grids[i];
+    const MDisps &page = layer.disps[g];
+    if (page.level != 3 || page.totdisp != area ||
+        (page.disps && MEM_allocN_len(page.disps) < size_t(area) * sizeof(float[3])))
+    {
+      return;
+    }
+    low[i].corner_id = axis[i].corner_id = mmd.sculpt_corner_ids[g];
+    low[i].sample = side + 2;
+    axis[i].sample = side + 1;
+    if (page.disps) {
+      std::memcpy(low[i].high, page.disps[low[i].sample], sizeof(low[i].high));
+      std::memcpy(axis[i].high, page.disps[axis[i].sample], sizeof(axis[i].high));
+    }
+    /* Synthetic, nonzero binary fractions, independent interior samples. */
+    low[i].low[2] = i == 0 ? 0x1p-10f : -0x1p-10f;
+    axis[i].tangent_z = i == 0 ? -0x1p-11f : 0x1p-11f;
+  }
+  using namespace bke::multires_layers;
+  if (seed) {
+    if (correction_stage_present(layer)) return;
+    auto *owner = MEM_new<MultiresSculptLayer>("Separate fixture detached correction records");
+    owner->sculpt_uid = layer.sculpt_uid;
+    owner->level = layer.level;
+    const bool ready = residual_stage_set_detached(*owner, Span<MultiresLayerResidualStage>(low, 2)) &&
+                       (!carry || axis_stage_set_detached(*owner, Span<MultiresLayerAxisStage>(axis, 2)));
+    if (!ready) {
+      destroy_detached(*owner);
+      return;
+    }
+    layer.residual_stage = owner->residual_stage;
+    layer.residual_stage_num = owner->residual_stage_num;
+    owner->residual_stage = nullptr;
+    owner->residual_stage_num = 0;
+    layer.axis_stage = owner->axis_stage;
+    layer.axis_stage_num = owner->axis_stage_num;
+    owner->axis_stage = nullptr;
+    owner->axis_stage_num = 0;
+    destroy_detached(*owner);
+  }
+  /* Reopen uses exactly the same expected records, reconstructed from the
+   * persisted High arrays. Compare fields, never padding or pointers. */
+  if (!residual_stage_valid(layer) || !axis_stage_valid(layer) ||
+      layer.residual_stage_num != 2 || layer.axis_stage_num != (carry ? 2 : 0))
+  {
+    return;
+  }
+  for (int i = 0; i < 2; ++i) {
+    const auto &r = layer.residual_stage[i];
+    if (r.corner_id != low[i].corner_id || r.sample != low[i].sample ||
+        std::memcmp(r.high, low[i].high, sizeof(r.high)) != 0 ||
+        std::memcmp(r.low, low[i].low, sizeof(r.low)) != 0)
+    {
+      return;
+    }
+    if (carry) {
+      const auto &a = layer.axis_stage[i];
+      if (a.corner_id != axis[i].corner_id || a.sample != axis[i].sample ||
+          std::memcmp(a.high, axis[i].high, sizeof(a.high)) != 0 ||
+          std::memcmp(&a.tangent_z, &axis[i].tangent_z, sizeof(a.tangent_z)) != 0)
+      {
+        return;
+      }
+    }
+  }
+  std::printf("[BSE_SEPARATE_FIXTURE] mode=%s low=2 axis=%d high_exact=1 corners=%d,%d level=3 publish=0\n",
+              mode, layer.axis_stage_num, low[0].corner_id, low[1].corner_id);
+  std::fflush(stdout);
+}
+
 static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const ModifierData *md)
 {
   const MultiresModifierData *mmd = reinterpret_cast<const MultiresModifierData *>(md);
@@ -891,6 +1005,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   }
   residual_io_seed(*mmd);
   if (!BLO_read_data_is_undo(reader)) {
+    separate_fixture_corrections(*mmd);
     q09_seed_master(*mmd);
     q09_import_master(*mmd);
   }
