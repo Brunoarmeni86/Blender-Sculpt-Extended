@@ -15,6 +15,8 @@
 #include <string>
 #include <new>
 #include <memory>
+#include <algorithm>
+#include <vector>
 
 #include "MEM_guardedalloc.h"
 
@@ -1698,6 +1700,171 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
   return result;
 }
 
+/* SEP13C: qualify the real Object-mode mesh evaluator before allowing
+ * corrected topology publication. Mesh shared-edge accumulation differs
+ * from the CCG scalar final-point path. Restrict the probe to the existing
+ * small, all-quad fixture and strictly interior correction samples.
+ * No retained evaluator, no SculptSession binding, no writes to the master. */
+static Mesh *separate_corrected_mesh_eval_probe(MultiresModifierData &mmd,
+                                              const ModifierEvalContext &ctx,
+                                              Mesh &mesh)
+try
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_layers;
+  if (ctx.object->mode != OB_MODE_OBJECT ||
+      (ctx.flag & (MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL)) ||
+      mmd.totlvl != 3 || mmd.lvl != 3 || mmd.sculptlvl != 3 ||
+      mesh.faces_num != 8 || mesh.corners_num != 32 || mesh.verts_num != 18 ||
+      !mmd.sculpt_layers.is_single() || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled || (mmd.flags & eMultiresModifierFlag_UseCustomNormals))
+  {
+    return nullptr;
+  }
+  for (const IndexRange face : mesh.faces()) {
+    if (face.size() != 4) return nullptr;
+  }
+  const auto &layer = *static_cast<const MultiresSculptLayer *>(mmd.sculpt_layers.first);
+  if (!is_effective(layer) || layer.base_deltas || layer.base_verts_num ||
+      !axis_stage_valid(layer) || !residual_stage_valid(layer) ||
+      layer.residual_stage_num != 2 || (layer.axis_stage_num != 0 && layer.axis_stage_num != 2))
+  {
+    return nullptr;
+  }
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32)
+  {
+    return nullptr;
+  }
+  constexpr int side = 5, area = side * side;
+  std::vector<int> corrected_slots;
+  const auto collect = [&](const auto &record) {
+    if (record.sample <= 0 || record.sample >= area ||
+        record.sample % side == 0 || record.sample % side == side - 1 ||
+        record.sample / side == 0 || record.sample / side == side - 1)
+    {
+      return false;
+    }
+    for (int g = 0; g < 32; ++g) {
+      if (mmd.sculpt_corner_ids[g] == record.corner_id) {
+        corrected_slots.push_back(g * area + record.sample);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (int i = 0; i < layer.axis_stage_num; ++i) if (!collect(layer.axis_stage[i])) return nullptr;
+  for (int i = 0; i < layer.residual_stage_num; ++i) if (!collect(layer.residual_stage[i])) return nullptr;
+  std::sort(corrected_slots.begin(), corrected_slots.end());
+  if (std::adjacent_find(corrected_slots.begin(), corrected_slots.end()) != corrected_slots.end())
+    return nullptr;
+  Settings settings;
+  BKE_multires_subdiv_settings_init(&settings, &mmd);
+  ToMeshSettings mesh_settings;
+  BKE_multires_subdiv_mesh_settings_init(&mesh_settings, DEG_get_evaluated_scene(ctx.depsgraph),
+                                       ctx.object, &mmd, false,
+                                       bool(ctx.flag & MOD_APPLY_IGNORE_SIMPLIFY), false);
+  if (mesh_settings.resolution != 9) return nullptr;
+  using Descriptor = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto make_descriptor = [&](bool corrected) {
+    Descriptor descriptor(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (descriptor) {
+      displacement_attach_from_multires(descriptor.get(), &mesh, &mmd, float4x4::identity());
+      if (!descriptor->displacement_evaluator ||
+          (corrected && !displacement_bind_staged_corrections(*descriptor, mesh, mmd)))
+        descriptor.reset();
+    }
+    return descriptor;
+  };
+  const auto free_mesh = [](Mesh *value) { if (value) BKE_id_free(nullptr, value); };
+  using MeshOwner = std::unique_ptr<Mesh, decltype(free_mesh)>;
+  const auto make_mesh = [&](bool corrected) {
+    auto descriptor = make_descriptor(corrected);
+    return MeshOwner(descriptor ? subdiv_to_mesh(descriptor.get(), &mesh_settings, &mesh) : nullptr,
+                     free_mesh);
+  };
+  const auto make_ccg = [&](bool corrected) {
+    auto descriptor = make_descriptor(corrected);
+    if (!descriptor || !eval_begin_from_mesh(descriptor.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+      return std::unique_ptr<SubdivCCG>{};
+    SubdivToCCGSettings ccg_settings{};
+    ccg_settings.resolution = 9;
+    return BKE_subdiv_to_ccg(*descriptor.release(), ccg_settings, mesh, nullptr, false);
+  };
+  auto plain = make_mesh(false);
+  auto corrected = make_mesh(true);
+  auto plain_ccg = make_ccg(false);
+  auto corrected_ccg = make_ccg(true);
+  if (!plain || !corrected || !plain_ccg || !corrected_ccg ||
+      plain->verts_num != 578 || corrected->verts_num != plain->verts_num ||
+      plain->faces_num != 512 || corrected->faces_num != plain->faces_num ||
+      plain_ccg->positions.size() != 800 || corrected_ccg->positions.size() != 800)
+    return nullptr;
+  const auto distance_squared = [](const float3 &a, const float3 &b) {
+    double sum = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return std::numeric_limits<double>::infinity();
+      const double d = double(a[i]) - double(b[i]);
+      sum += d*d;
+    }
+    return sum;
+  };
+  const auto equal_bits = [](const float3 &a, const float3 &b) {
+    for (int i = 0; i < 3; ++i) {
+      const float x = a[i], y = b[i];
+      if (std::memcmp(&x, &y, sizeof(float)) != 0) return false;
+    }
+    return true;
+  };
+  double max_squared = 0.0;
+  const auto surface_matches = [&](Span<float3> a, Span<float3> b) {
+    for (const float3 &p : a) {
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const float3 &q : b) nearest = std::min(nearest, distance_squared(p, q));
+      if (!std::isfinite(nearest) || nearest > 1e-10) return false;
+      max_squared = std::max(max_squared, nearest);
+    }
+    return true;
+  };
+  const auto high = plain->vert_positions();
+  const auto full = corrected->vert_positions();
+  if (!surface_matches(high, plain_ccg->positions) ||
+      !surface_matches(plain_ccg->positions, high) ||
+      !surface_matches(full, corrected_ccg->positions) ||
+      !surface_matches(corrected_ccg->positions, full))
+    return nullptr;
+  /* Independent CCG sample identity: require exact float words at every
+   * corrected interior sample and a nonzero response relative to High. */
+  std::vector<int> changed_vertices;
+  for (const int slot : corrected_slots) {
+    const auto &a = plain_ccg->positions[slot];
+    const auto &b = corrected_ccg->positions[slot];
+    if (distance_squared(a, b) <= 1e-12) return nullptr;
+    int match = -1;
+    for (const int i : full.index_range()) {
+      if (equal_bits(high[i], a) && equal_bits(full[i], b)) {
+        if (match >= 0) return nullptr;
+        match = i;
+      }
+    }
+    if (match < 0 || std::find(changed_vertices.begin(), changed_vertices.end(), match) !=
+                         changed_vertices.end()) return nullptr;
+    changed_vertices.push_back(match);
+  }
+  for (const int i : full.index_range()) {
+    const bool expected = std::find(changed_vertices.begin(), changed_vertices.end(), i) != changed_vertices.end();
+    if (equal_bits(high[i], full[i]) == expected) return nullptr;
+  }
+  std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
+              corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
+  std::fflush(stdout);
+  return corrected.release();
+}
+catch (...) {
+  return nullptr;
+}
+
 static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("multires.modify_mesh", ctx->object);
@@ -1723,6 +1890,21 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   return result;
 #endif
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(md);
+  /* Explicit disposable evaluation only. Keep the existing corrected
+   * Separate refusal and all production modifier paths unchanged. */
+  const char *mesh_probe = std::getenv("BLENDER_MULTIRES_SEPARATE_MESH_EVAL_V01");
+  if (G.background && mesh_probe && std::strcmp(mesh_probe, "1") == 0 &&
+      std::strcmp(mmd->modifier.name, "BSE_SEPARATE_CORRECTED_FIXTURE") == 0 &&
+      bke::multires_layers::correction_stage_present(*mmd))
+  {
+    if (Mesh *evaluated = separate_corrected_mesh_eval_probe(*mmd, *ctx, *mesh)) {
+      return evaluated;
+    }
+    BKE_modifier_set_error(ctx->object, md, "Separate corrected Object mesh parity probe refused");
+    std::printf("[BSE_SEPARATE_MESH_EVAL] result=REFUSED publish=0\n");
+    std::fflush(stdout);
+    return result;
+  }
   /* A saved pilot file must not silently display High-only geometry in
    * an unadmitted process. Q08 dormant IO markers remain unchanged. */
   if (q09_fixture_name(*mmd) && bke::multires_layers::correction_stage_present(*mmd) &&

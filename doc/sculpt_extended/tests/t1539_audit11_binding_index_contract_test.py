@@ -1954,6 +1954,23 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13c_corrected_object_mesh_eval_contract(self):
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        block = src.split("static Mesh *separate_corrected_mesh_eval_probe(", 1)[1].split(
+            "static Mesh *modify_mesh(", 1)[0]
+        self.assertIn("ctx.object->mode != OB_MODE_OBJECT", block)
+        self.assertIn("record.sample % side == 0", block)
+        self.assertIn("displacement_bind_staged_corrections", block)
+        self.assertIn("subdiv_to_mesh(descriptor.get()", block)
+        self.assertIn("BKE_subdiv_to_ccg(*descriptor.release()", block)
+        self.assertIn("equal_bits(high[i], a) && equal_bits(full[i], b)", block)
+        self.assertIn("equal_bits(high[i], full[i]) == expected", block)
+        self.assertIn("surface_matches(corrected_ccg->positions, full)", block)
+        self.assertIn("G.background && mesh_probe", src)
+        self.assertIn("result=REFUSED publish=0", src)
+        script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
+        compile(script.read_text(), str(script), "exec")
+
     def test_sep13b_sparse_correction_rollback_contract(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         helper = src.split("static bool mesh_separate_correction_words(", 1)[1].split(
