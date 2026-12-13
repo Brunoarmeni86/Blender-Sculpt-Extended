@@ -45,6 +45,9 @@
 
 #include "BKE_attribute.h"
 #include "BKE_context.hh"
+#include "BKE_collection.hh"
+#include "BKE_lib_query.hh"
+#include "BKE_main.hh"
 #include "BKE_customdata.hh"
 #include "BKE_deform.hh"
 #include "BKE_editmesh.hh"
@@ -5102,6 +5105,135 @@ static bool mesh_separate_verify_detached_flush(
   return true;
 }
 
+/* SEP10D2: exercise real Main insertion and collection linkage on the
+ * actual two detached candidate Mesh IDs, in a non-global Main containing
+ * no scenes. Admit no references outside that Main. This is a rollback
+ * rehearsal, not publication in the user's scene. Candidate modifiers and
+ * the Edit Mesh stay privately owned by the outer transaction. */
+static bool mesh_separate_isolated_main_probe(Mesh &first, Mesh &second)
+{
+  const auto no_external_links = [](Mesh &mesh) {
+    if (!(mesh.id.tag & ID_TAG_NO_MAIN) || !(mesh.id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        mesh.id.lib || mesh.id.override_library || mesh.key || mesh.adt ||
+        mesh.runtime->edit_mesh || mesh.runtime->mesh_eval)
+    {
+      return false;
+    }
+    bool valid = true;
+    BKE_library_foreach_ID_link(nullptr, &mesh.id,
+                                [](LibraryIDLinkCallbackData *data) {
+                                  if (*data->id_pointer) {
+                                    *static_cast<bool *>(data->user_data) = false;
+                                  }
+                                  return IDWALK_RET_NOP;
+                                }, &valid, IDWALK_READONLY);
+    return valid;
+  };
+  if (&first == &second || !no_external_links(first) || !no_external_links(second)) return false;
+  int fault = 0;
+  if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MAIN_FAIL_AFTER")) {
+    if (flag[0] < '1' || flag[0] > '6' || flag[1] != '\0') return false;
+    fault = flag[0] - '0';
+  }
+  std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
+  if (!sandbox) return false;
+  Collection *collection = BKE_collection_add(sandbox.get(), nullptr, "SEP10 private collection");
+  if (!collection) return false;
+  const auto free_object = [](Object *object) { BKE_id_free(nullptr, object); };
+  std::unique_ptr<Object, decltype(free_object)> a(BKE_id_new_nomain<Object>("SEP10 child"), free_object);
+  std::unique_ptr<Object, decltype(free_object)> b(BKE_id_new_nomain<Object>("SEP10 child"), free_object);
+  if (!a || !b) return false;
+  a->type = b->type = OB_MESH;
+  a->data = &first.id;
+  b->data = &second.id;
+  const int first_users = first.id.us, second_users = second.id.us;
+  const int a_users = a->id.us, b_users = b->id.us;
+
+  struct MainRollback {
+    Main &main;
+    Collection &collection;
+    Object &a, &b;
+    Mesh &first, &second;
+    bool clean = true;
+    bool finished = false;
+    void remove_object(Object &object)
+    {
+      if (BKE_collection_has_object(&collection, &object)) {
+        clean &= BKE_collection_object_remove(&main, &collection, &object, false);
+      }
+      if (!(object.id.tag & ID_TAG_NO_MAIN)) {
+        BKE_libblock_management_main_remove(&main, &object);
+      }
+      /* Must happen AFTER removal: native usercounts_clear refuses Main IDs. */
+      BKE_libblock_management_usercounts_clear(&main, &object);
+    }
+    void remove_mesh(Mesh &mesh)
+    {
+      if (!(mesh.id.tag & ID_TAG_NO_MAIN)) {
+        BKE_libblock_management_main_remove(&main, &mesh);
+      }
+      BKE_libblock_management_usercounts_clear(&main, &mesh);
+    }
+    void rollback()
+    {
+      if (finished) return;
+      remove_object(b);
+      remove_object(a);
+      remove_mesh(second);
+      remove_mesh(first);
+      finished = true;
+    }
+    ~MainRollback() { rollback(); }
+  } undo{*sandbox, *collection, *a, *b, first, second};
+
+  const auto restored = [&]() {
+    return undo.clean && sandbox->objects.is_empty() && sandbox->meshes.is_empty() &&
+           !BKE_collection_has_object(collection, a.get()) &&
+           !BKE_collection_has_object(collection, b.get()) &&
+           first.id.us == first_users && second.id.us == second_users &&
+           a->id.us == a_users && b->id.us == b_users &&
+           (first.id.tag & ID_TAG_NO_MAIN) && (first.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           (second.id.tag & ID_TAG_NO_MAIN) && (second.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           (a->id.tag & ID_TAG_NO_MAIN) && (a->id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           (b->id.tag & ID_TAG_NO_MAIN) && (b->id.tag & ID_TAG_NO_USER_REFCOUNT);
+  };
+  const auto fail_at = [&](const int step) {
+    if (fault != step) return false;
+    undo.rollback();
+    if (restored()) {
+      std::fprintf(stderr, "[BSE_SEPARATE] isolated_main_fault_after=%d rollback=1 publish=0\n", step);
+    }
+    return true;
+  };
+  const auto admitted = [](const ID &id) {
+    return !(id.tag & (ID_TAG_NO_MAIN | ID_TAG_NO_USER_REFCOUNT)) && !id.lib;
+  };
+  BKE_libblock_management_main_add(sandbox.get(), &first);
+  if (!admitted(first.id) || fail_at(1)) return false;
+  BKE_libblock_management_main_add(sandbox.get(), &second);
+  if (!admitted(second.id) || fail_at(2)) return false;
+  BKE_libblock_management_main_add(sandbox.get(), a.get());
+  if (!admitted(a->id) || first.id.us != first_users + 1 || fail_at(3)) return false;
+  BKE_libblock_management_main_add(sandbox.get(), b.get());
+  if (!admitted(b->id) || second.id.us != second_users + 1 || fail_at(4)) return false;
+  if (!BKE_collection_object_add_notest(sandbox.get(), collection, a.get()) ||
+      a->id.us != a_users + 1 || fail_at(5)) return false;
+  if (!BKE_collection_object_add_notest(sandbox.get(), collection, b.get()) ||
+      b->id.us != b_users + 1 || fail_at(6)) return false;
+  if (sandbox->objects.count() != 2 || sandbox->meshes.count() != 2 ||
+      std::strcmp(a->id.name, b->id.name) == 0 ||
+      !BKE_collection_has_object(collection, a.get()) ||
+      !BKE_collection_has_object(collection, b.get()) ||
+      a->data != &first.id || b->data != &second.id)
+  {
+    return false;
+  }
+  undo.rollback();
+  if (!restored()) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] isolated_main_link=2 isolated_main_rollback=1 publish=0\n");
+  return true;
+}
+
 /* SEP10C/D: an actual native owner transfer, but only between NO_MAIN,
  * NO_USER_REFCOUNT Mesh IDs and detached modifier descriptors. The generic
  * ID swap moves Mesh data, runtime, implicit-sharing handles and system
@@ -5329,6 +5461,11 @@ static bool mesh_separate_native_transfer_probe(
       inv_a.binding != bke::multires_owner::Binding::Matched ||
       inv_b.binding != bke::multires_owner::Binding::Matched)
   {
+    return false;
+  }
+  const char *main_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MAIN_V01");
+  const bool rehearse_main = main_flag && main_flag[0] == '1' && main_flag[1] == '\0';
+  if (rehearse_main && !mesh_separate_isolated_main_probe(*target_first, *target_second)) {
     return false;
   }
   /* No further fallible admission after this point. Detached shells own
@@ -5808,6 +5945,12 @@ try
   const bool verify_flush = flush_flag && flush_flag[0] == '1' && flush_flag[1] == '\0';
   const char *transfer_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_TRANSFER_V01");
   const bool transfer_native = transfer_flag && transfer_flag[0] == '1' && transfer_flag[1] == '\0';
+  const char *main_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MAIN_V01");
+  if (main_probe_flag && main_probe_flag[0] == '1' && main_probe_flag[1] == '\0' &&
+      !transfer_native)
+  {
+    return "Separate isolated Main rehearsal requires native transfer";
+  }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";
   }
