@@ -1996,6 +1996,26 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e5cd_real_main_rollback(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static bool mesh_separate_main_rehearsal(", 1)[1].split(
+            "static wmOperatorStatus edbm_separate_exec(", 1)[0]
+        self.assertIn("BKE_object_try_free_derived_caches(evaluated)", block)
+        self.assertIn("~Transaction() { rollback(); }", block)
+        self.assertNotIn("BKE_main_new()", block)
+        self.assertNotIn("BKE_object_free_derived_caches(", block)
+        self.assertLess(block.index("BKE_object_try_free_derived_caches(evaluated)"),
+                        block.index("mesh->runtime->edit_mesh.reset();"))
+        self.assertLess(block.index("mesh_separate_exchange_geometry_owners(*mesh, *pair.first)"),
+                        block.index("BKE_libblock_management_main_add(main, pair.second.get())"))
+        self.assertLess(block.index("BKE_libblock_management_main_add(main, child.get())"),
+                        block.index("BKE_collection_object_add_notest(main, collection, child.get())"))
+        for marker in ("old_offsets", "old_attributes", "old_layers", "old_binding",
+                       "equal(*mesh, *mmd, original_bytes)", "return finish(0)"):
+            self.assertIn(marker, block)
+        script = Path("doc/sculpt_extended/tests/run_full_bse_separate_main_rehearsal.py")
+        compile(script.read_text(), str(script), "exec")
+
     def test_sep13e5b_checkpoint_before_preparation(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         block = src.split("static bool mesh_separate_checkpoint_probe(", 1)[1].split(

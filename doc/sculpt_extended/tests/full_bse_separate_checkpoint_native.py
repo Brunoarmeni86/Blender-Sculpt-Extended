@@ -23,6 +23,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--reject", action="store_true")
+    p.add_argument("--live-main", action="store_true")
+    p.add_argument("--fault", type=int, choices=range(1, 7))
     args = p.parse_args(sys.argv[sys.argv.index("--") + 1:])
     fixture = Path(bpy.data.filepath)
     initial = hashlib.sha256(fixture.read_bytes()).hexdigest()
@@ -52,8 +54,10 @@ def main():
     bpy.context.view_layer.update()
     if args.reject:
         prefs.use_global_undo = False
+    require(args.fault is None or args.live_main, "fault requires live Main rehearsal")
     before = semantic(obj)
-    expected = ("Separate corrected checkpoint refused" if args.reject else
+    expected = ("Separate live Main rehearsal rolled back; publication is not yet available"
+                if args.live_main else "Separate corrected checkpoint refused" if args.reject else
                 "Separate detached native transfer and rollback validated; publication is not yet available")
     try:
         bpy.ops.mesh.separate("EXEC_DEFAULT", True, type="SELECTED")
@@ -63,9 +67,15 @@ def main():
         raise RuntimeError("no publication is permitted in E5B")
     obj = bpy.data.objects["SeparateSource"]
     require(semantic(obj) == before, "source semantic snapshot changed")
+    if args.live_main:
+        bpy.context.view_layer.update()
+        require(semantic(obj) == before, "source semantic snapshot changed after graph rebuild")
     require(hashlib.sha256(fixture.read_bytes()).hexdigest() == initial, "fixture changed")
-    args.output.write_text(json.dumps(dict(result="PASS", rejected=args.reject,
-        fixture_sha256=initial, source_semantic_exact=True), indent=2), encoding="utf-8")
+    receipt = dict(result="PASS", rejected=args.reject,
+                   fixture_sha256=initial, source_semantic_exact=True)
+    if args.live_main:
+        receipt.update(live_main=True, fault=args.fault, graph_rebuild_exact=True)
+    args.output.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     print("BSE SEP13E5B NATIVE PASS", flush=True)
 
 

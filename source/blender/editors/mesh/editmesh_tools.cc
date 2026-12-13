@@ -7877,7 +7877,9 @@ static bool mesh_separate_checkpoint_words(const Mesh &mesh,
 try
 {
   using namespace bke::multires_layers;
-  if (mmd.totlvl != 3 || mesh.corners_num != 32 || mesh.faces_num != 8 ||
+  if (mmd.totlvl != 3 ||
+      !((mesh.corners_num == 32 && mesh.faces_num == 8) ||
+        (mesh.corners_num == 16 && mesh.faces_num == 4)) ||
       !mmd.sculpt_layers.is_single() || !correction_stage_present(mmd))
     return false;
   const auto inventory = inspect_storage(mmd, mesh, true);
@@ -8063,6 +8065,234 @@ catch (...) {
   return false;
 }
 
+/* SEP13E5C/D: actual Main, original ID and native collection transaction.
+ * Always reverse the transaction in this bounded rehearsal. No graph
+ * evaluation or WM notification is allowed between first exchange and
+ * rollback. The optional status-bearing cache eviction is not a general
+ * reader lease; admission is restricted to the verified background case.
+ * The old edit wrapper is kept alive even if a COW Mesh still references it. */
+static bool mesh_separate_main_rehearsal(bContext *C, Object &object, SeparatePreparedPair &pair)
+try
+{
+  using namespace bke::multires_layers;
+  namespace storage = bke::multires_layer_residual;
+  Main *main = CTX_data_main(C);
+  Scene *scene = CTX_data_scene(C);
+  Depsgraph *graph = CTX_data_depsgraph_pointer(C);
+  auto *mesh = id_cast<Mesh *>(object.data);
+  auto *mmd = reinterpret_cast<MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  if (!main || !scene || !graph || !mesh || !mmd || !pair.first || !pair.second ||
+      !pair.remaining || !mesh_separate_checkpoint_idle(C, object) ||
+      main->scenes.count() != 1 || main->objects.count() != 1 ||
+      main->meshes.count() != 1 || object.modifiers.count() != 1 ||
+      object.id.lib || object.id.override_library || object.adt || object.parent ||
+      object.totcol || object.mat || object.matbits || !object.constraints.is_empty() ||
+      mesh->id.lib || mesh->id.override_library || mesh->adt || mesh->key ||
+      mesh->totcol || mesh->mat || mesh->texcomesh || ID_REAL_USERS(&mesh->id) != 1 ||
+      !mesh->runtime || !mesh->runtime->edit_mesh ||
+      mesh->runtime->edit_mesh.get() != pair.source_edit ||
+      mesh->runtime->edit_mesh->bm != pair.source_bm ||
+      mesh->runtime->mesh_eval || mesh->runtime->corner_tris_cache.frozen ||
+      mmd->sculpt_displacement_texture || mmd->sculpt_displacement_map_object ||
+      mmd->sculpt_shrinkwrap_target || mmd->sculpt_shrinkwrap_aux_target ||
+      mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled)
+    return false;
+  Collection *collection = nullptr;
+  const auto find_collection = [&](Collection *candidate) {
+    if (!candidate || !BKE_collection_has_object(candidate, &object)) return true;
+    if (collection || candidate->id.lib || candidate->id.override_library) return false;
+    collection = candidate;
+    return true;
+  };
+  if (!find_collection(scene->master_collection)) return false;
+  for (Collection &candidate : main->collections) {
+    if (&candidate != scene->master_collection && !find_collection(&candidate)) return false;
+  }
+  if (!collection) return false;
+  int fault = 0;
+  if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_LIVE_FAIL_AFTER")) {
+    if (flag[0] < '1' || flag[0] > '6' || flag[1] != '\0') return false;
+    fault = flag[0] - '0';
+  }
+  std::vector<unsigned char> original_bytes, first_bytes, second_bytes;
+  if (!mesh_separate_checkpoint_words(*mesh, *mmd, original_bytes) ||
+      !mesh_separate_checkpoint_words(*pair.first, pair.first_payload, first_bytes) ||
+      !mesh_separate_checkpoint_words(*pair.second, pair.second_payload, second_bytes))
+    return false;
+  const auto equal = [&](const Mesh &part, const MultiresModifierData &payload,
+                         const std::vector<unsigned char> &expected) {
+    std::vector<unsigned char> observed;
+    return mesh_separate_checkpoint_words(part, payload, observed) && observed == expected;
+  };
+  const auto old_edit = mesh->runtime->edit_mesh;
+  const auto old_flags = mesh->flag;
+  const auto old_object_uid = object.id.session_uid;
+  const auto old_mesh_uid = mesh->id.session_uid;
+  const int old_mod_uid = mmd->modifier.persistent_uid;
+  const int old_object_users = object.id.us, old_mesh_users = mesh->id.us;
+  const auto *old_runtime = mesh->runtime;
+  const auto *old_offsets = mesh->face_offset_indices;
+  const auto *old_attributes = mesh->attribute_storage.runtime;
+  const auto *old_corner_data = mesh->corner_data.layers;
+  const auto *old_layers = mmd->sculpt_layers.first;
+  const auto *old_binding = mmd->sculpt_corner_ids;
+  const auto identity = [&]() {
+    return object.id.session_uid == old_object_uid && mesh->id.session_uid == old_mesh_uid &&
+           object.id.us == old_object_users && mesh->id.us == old_mesh_users &&
+           object.data == &mesh->id && object.modifiers.first == &mmd->modifier &&
+           mmd->modifier.persistent_uid == old_mod_uid && mesh->runtime == old_runtime &&
+           BKE_collection_has_object(collection, &object);
+  };
+  /* New native ID and wrapper are prepared while old owners are intact. */
+  const auto free_object = [](Object *ob) { BKE_id_free(nullptr, ob); };
+  std::unique_ptr<Object, decltype(free_object)> child(
+      BKE_id_new_nomain<Object>("Separate prepared child"), free_object);
+  if (!child) return false;
+  child->type = OB_MESH;
+  child->data = &pair.second->id;
+  BKE_object_transform_copy(child.get(), &object);
+  ModifierData *md = BKE_modifier_new(eModifierType_Multires);
+  if (!md) return false;
+  BLI_addtail(&child->modifiers, md);
+  auto &child_mod = *reinterpret_cast<MultiresModifierData *>(md);
+  SeparatePreparedPair::copy_settings(child_mod, *mmd);
+  md->mode = mmd->modifier.mode;
+  md->flag = mmd->modifier.flag;
+  md->ui_expand_flag = mmd->modifier.ui_expand_flag;
+  std::memcpy(md->name, mmd->modifier.name, sizeof(md->name));
+  const int child_users = child->id.us, second_users = pair.second->id.us;
+  auto new_edit = std::make_shared<BMEditMesh>();
+  new_edit->bm = pair.remaining.get();
+  new_edit->selectmode = old_edit->selectmode;
+  new_edit->mat_nr = old_edit->mat_nr;
+  new_edit->mirror_cdlayer = -1;
+  new_edit->needs_flush_to_id = 0;
+  BKE_editmesh_looptris_and_normals_calc(new_edit.get());
+  if (new_edit->looptris.size() != pair.remaining->totloop - 2 * pair.remaining->totface)
+    return false;
+  Object *evaluated = DEG_get_evaluated(graph, &object);
+  if (!evaluated || evaluated == &object || DEG_is_evaluating(graph) ||
+      !BKE_object_try_free_derived_caches(evaluated)) return false;
+  /* Eviction can change derived caches even on rollback. Re-tag the actual
+   * original after restoration; never claim identical runtime cache pointers. */
+  struct Transaction {
+    Main &main;
+    Collection &collection;
+    Object &object, &child;
+    Mesh &mesh, &first, &second;
+    MultiresModifierData &mmd, &child_mod, &first_payload, &second_payload;
+    std::shared_ptr<BMEditMesh> old_edit;
+    short old_flags;
+    bool parked = false, geometry = false, payload = false, edit = false, clean = true;
+    bool finished = false;
+    bool rollback()
+    {
+      if (finished) return clean;
+      if (edit) { mesh.runtime->edit_mesh.reset(); edit = false; }
+      if (BKE_collection_has_object(&collection, &child)) {
+        if (!BKE_collection_object_remove(&main, &collection, &child, false)) {
+          clean = false;
+          /* Leave native IDs owned by Main rather than delete a linked ID.
+           * Continue restoring original owners. This is a rollback failure. */
+        }
+      }
+      if (!BKE_collection_has_object(&collection, &child)) {
+        if (!(child.id.tag & ID_TAG_NO_MAIN)) BKE_libblock_management_main_remove(&main, &child);
+        BKE_libblock_management_usercounts_clear(&main, &child);
+        if (!(second.id.tag & ID_TAG_NO_MAIN)) BKE_libblock_management_main_remove(&main, &second);
+        BKE_libblock_management_usercounts_clear(&main, &second);
+        if (payload) storage::exchange_separate_companion_payload(child_mod, second_payload);
+      }
+      if (payload) {
+        storage::exchange_separate_companion_payload(mmd, first_payload);
+        payload = false;
+      }
+      if (geometry) {
+        mesh_separate_exchange_geometry_owners(mesh, first);
+        geometry = false;
+      }
+      if (parked) {
+        BKE_mesh_runtime_clear_cache(&mesh);
+        mesh.flag = old_flags;
+        mesh.runtime->edit_mesh = old_edit;
+        parked = false;
+      }
+      DEG_id_tag_update(&mesh.id, ID_RECALC_GEOMETRY);
+      DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+      DEG_relations_tag_update(&main);
+      finished = true;
+      return clean;
+    }
+    ~Transaction() { rollback(); }
+  } tx{*main, *collection, object, *child, *mesh, *pair.first, *pair.second,
+       *mmd, child_mod, pair.first_payload, pair.second_payload, old_edit, short(old_flags)};
+  /* All expected failures share a real rollback and full byte comparison.
+   * Keep source IDs and native edit wrapper, not just equivalent new IDs. */
+  const auto finish = [&](int step) {
+    const bool restored = tx.rollback();
+    if (!(child->id.tag & ID_TAG_NO_MAIN) || !(pair.second->id.tag & ID_TAG_NO_MAIN)) {
+      if (!(child->id.tag & ID_TAG_NO_MAIN)) child.release();
+      if (!(pair.second->id.tag & ID_TAG_NO_MAIN)) pair.second.release();
+      return false;
+    }
+    if (!restored || !identity() || main->objects.count() != 1 || main->meshes.count() != 1 ||
+        mesh->runtime->edit_mesh != old_edit || old_edit->bm != pair.source_bm ||
+        mesh->face_offset_indices != old_offsets || mesh->attribute_storage.runtime != old_attributes ||
+        mesh->corner_data.layers != old_corner_data || mmd->sculpt_layers.first != old_layers ||
+        mmd->sculpt_corner_ids != old_binding || child->id.us != child_users ||
+        pair.second->id.us != second_users || !(child->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        !(pair.second->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        !equal(*mesh, *mmd, original_bytes) ||
+        !equal(*pair.first, pair.first_payload, first_bytes) ||
+        !equal(*pair.second, pair.second_payload, second_bytes))
+      return false;
+    std::fprintf(stderr,
+        "[BSE_SEPARATE_LIVE_MAIN] step=%d original_exact=1 children_exact=1 ids_exact=1 edit_exact=1 rollback=1 publish=0\n",
+        step);
+    return true;
+  };
+  mesh->runtime->edit_mesh.reset();
+  tx.parked = true;
+  BKE_mesh_runtime_clear_cache(mesh);
+  if (fault == 1) return finish(1);
+  mesh_separate_exchange_geometry_owners(*mesh, *pair.first);
+  tx.geometry = true;
+  if (!identity() || mesh->corners_num != 16) return finish(-2) && false;
+  if (fault == 2) return finish(2);
+  storage::exchange_separate_companion_payload(*mmd, pair.first_payload);
+  storage::exchange_separate_companion_payload(child_mod, pair.second_payload);
+  tx.payload = true;
+  if (!equal(*mesh, *mmd, first_bytes) ||
+      !equal(*pair.first, pair.first_payload, original_bytes) ||
+      !equal(*pair.second, child_mod, second_bytes)) return finish(-3) && false;
+  if (fault == 3) return finish(3);
+  BKE_libblock_management_main_add(main, pair.second.get());
+  if (pair.second->id.tag & ID_TAG_NO_MAIN) return finish(-4) && false;
+  if (fault == 4) return finish(4);
+  BKE_libblock_management_main_add(main, child.get());
+  if ((child->id.tag & ID_TAG_NO_MAIN) || pair.second->id.us != second_users + 1 ||
+      !BKE_collection_object_add_notest(main, collection, child.get()) ||
+      child->id.us != child_users + 1) return finish(-5) && false;
+  if (fault == 5) return finish(5);
+  mesh->runtime->edit_mesh = new_edit;
+  tx.edit = true;
+  if (!identity() || main->objects.count() != 2 || main->meshes.count() != 2 ||
+      child->data != &pair.second->id || !BKE_collection_has_object(collection, child.get()) ||
+      mesh->runtime->edit_mesh->bm != pair.remaining.get() ||
+      !equal(*mesh, *mmd, first_bytes) || !equal(*pair.second, child_mod, second_bytes) ||
+      !separate_channel_subset_matches(*pair.first, pair.first_payload, *mesh, *mmd) ||
+      !separate_channel_subset_matches(*pair.first, pair.first_payload, *pair.second, child_mod))
+    return finish(-6) && false;
+  if (fault == 6) return finish(6);
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_LIVE_MAIN] pending=1 objects=2 meshes=2 payload_exact=1 collection_link=1 publish=0\n");
+  return finish(0);
+}
+catch (...) {
+  return false;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
@@ -8086,6 +8316,12 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     const char *checkpoint_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CHECKPOINT_V01");
     const bool checkpoint = checkpoint_flag && checkpoint_flag[0] == '1' &&
                             checkpoint_flag[1] == '\0';
+    const char *live_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_LIVE_MAIN_V01");
+    const bool live_rehearsal = live_flag && live_flag[0] == '1' && live_flag[1] == '\0';
+    if (live_rehearsal && !checkpoint) {
+      BKE_report(op->reports, RPT_ERROR, "Separate live rehearsal requires corrected checkpoint");
+      return OPERATOR_CANCELLED;
+    }
     if (checkpoint) {
       if (!handoff || !G.background || type != MESH_SEPARATE_SELECTED || bases.size() != 1 ||
           !mesh_separate_checkpoint_probe(C, *bases[0]->object)) {
@@ -8112,8 +8348,17 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
               BKE_report(op->reports, RPT_ERROR, "Separate prepared pair handoff failed");
               return OPERATOR_CANCELLED;
             }
-            /* Still no global Main mutation. The next stage consumes this
-             * owner only after checkpoint and publication admission. */
+            if (live_rehearsal) {
+              if (!mesh_separate_main_rehearsal(C, *base->object, *prepared)) {
+                BKE_report(op->reports, RPT_ERROR, "Separate live Main rehearsal failed");
+                return OPERATOR_CANCELLED;
+              }
+              prepared.reset();
+              BKE_report(op->reports, RPT_ERROR,
+                         "Separate live Main rehearsal rolled back; publication is not yet available");
+              return OPERATOR_CANCELLED;
+            }
+            /* Still no global Main mutation in the E5A/E5B lanes. */
             prepared.reset();
             BKE_report(op->reports, RPT_ERROR,
                        "Separate detached native transfer and rollback validated; publication is not yet available");
