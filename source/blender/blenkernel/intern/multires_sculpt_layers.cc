@@ -6147,6 +6147,33 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
   return true; /* The pair-wide journal remains the only cleanup authority. */
 }
 
+bool copy_separate_private_full(MultiresModifierData &dst,
+                                const MultiresModifierData &src,
+                                const multires_layer_residual::SeparateOwnedPages &protected_pages,
+                                multires_layer_residual::SeparateAllocationLedger &ledger)
+{
+  if (&dst == &src || ledger.size() || !dst.sculpt_layers.is_empty() ||
+      !dst.sculpt_color_attributes.is_empty() || dst.sculpt_color_grids ||
+      dst.sculpt_face_set_grids || dst.sculpt_corner_ids ||
+      dst.sculpt_color_grids_num || dst.sculpt_face_set_grids_num || dst.sculpt_corner_ids_num ||
+      !src.sculpt_corner_ids || src.sculpt_corner_ids_num <= 0 ||
+      dst.totlvl != src.totlvl)
+  {
+    return false;
+  }
+  SeparateCopyJournal journal{ledger, protected_pages, 0};
+  try {
+    copy_impl(dst, src, false, false, false, {}, &journal);
+    MultiresModifierData empty{};
+    if (separate_modifier_pair_provenance_valid(dst, empty, ledger)) return true;
+  }
+  catch (...) {
+    /* The independent journal, not a possibly partial graph, owns cleanup. */
+  }
+  multires_layer_residual::forget_borrowed_separate_companions(dst);
+  return false;
+}
+
 void copy_rc2_private_without_high(MultiresModifierData &dst,const MultiresModifierData &src,
                                   const bool omit_color_faceset)
 {

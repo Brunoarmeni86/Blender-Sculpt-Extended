@@ -326,6 +326,14 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const multires_layer_residual::SeparateOwnedPages &protected_pages,
                                   multires_layer_residual::SeparateAllocationLedger &ledger);
 
+/* Bounded native qualification only: clone the complete old modifier into a
+ * disarmed descriptor under a separate ledger, for replacement/rollback tests.
+ * Caller must certify source ownership and retain the ledger through restoration. */
+bool copy_separate_private_full(MultiresModifierData &dst,
+                                const MultiresModifierData &src,
+                                const multires_layer_residual::SeparateOwnedPages &protected_pages,
+                                multires_layer_residual::SeparateAllocationLedger &ledger);
+
 /* Validate both private companion graphs against one construction journal.
  * No traversal of unregistered nodes/directories; cleanup uses the journal,
  * never the graph. Native Mesh/BMesh ownership is a separate contract. */

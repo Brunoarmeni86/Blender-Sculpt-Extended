@@ -1816,6 +1816,25 @@ class Contract(unittest.TestCase):
         self.assertIn("--cumulative-fail-after",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
+    def test_separate_cumulative_replaces_nonempty_modifier(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block=src.split("static bool mesh_separate_cumulative_transaction_probe(",1)[1].split("/* SEP10C/D:",1)[0]
+        for marker in ("storage::SeparateAllocationLedger old_ledger", "DisarmOld",
+                       "copy_separate_private_full(*original_mod, live_payload, protected_pages, old_ledger)",
+                       "BKE_modifiers_persistent_uid_init(ob, *md)",
+                       "old_inventory.binding != bke::multires_owner::Binding::Matched",
+                       "old_graph_valid(first_payload)", "owners(source_snapshot, *original_mod) == old_before",
+                       "old_graph_valid(*original_mod)", "cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0"):
+            self.assertIn(marker,block)
+        self.assertLess(block.index("DisarmOld"),block.index("struct Transaction"))
+        core=read("intern/multires_sculpt_layers.cc")
+        clone=core.split("bool copy_separate_private_full(",1)[1].split("void copy_rc2_private_without_high(",1)[0]
+        self.assertIn("SeparateCopyJournal journal{ledger, protected_pages, 0}",clone)
+        self.assertIn("copy_impl(dst, src, false, false, false, {}, &journal)",clone)
+        self.assertIn("separate_modifier_pair_provenance_valid(dst, empty, ledger)",clone)
+        self.assertIn("forget_borrowed_separate_companions(dst)",clone)
+        self.assertNotIn("release_all_to_owner()",clone)
+
     def test_separate_main_native_usercount_transition_contract(self):
         src=Path("source/blender/blenkernel/intern/lib_id.cc").read_text()
         add=src.split("void BKE_libblock_management_main_add(",1)[1].split("void BKE_libblock_management_main_remove(",1)[0]

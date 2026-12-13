@@ -5823,7 +5823,9 @@ static bool mesh_separate_cumulative_transaction_probe(
     MultiresModifierData &first_payload,
     MultiresModifierData &second_payload,
     const std::shared_ptr<BMEditMesh> &wrapper,
-    const bke::multires_layer_residual::SeparateAllocationLedger &ledger)
+    const bke::multires_layer_residual::SeparateAllocationLedger &ledger,
+    const MultiresModifierData &live_payload,
+    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
@@ -5858,6 +5860,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   if (&first == &second || &source_snapshot == &first || &source_snapshot == &second ||
       !admitted(first) || !admitted(second) || !admitted(source_snapshot) ||
       !no_modifier_links(first_payload) || !no_modifier_links(second_payload) ||
+      !no_modifier_links(live_payload) || live_payload.totlvl != first_payload.totlvl ||
       !wrapper || !wrapper->bm || wrapper->bm->totloop != first.corners_num ||
       source_snapshot.corners_num != int64_t(first.corners_num) + second.corners_num ||
       first.corners_num <= 0 || second.corners_num <= 0 ||
@@ -5900,11 +5903,38 @@ static bool mesh_separate_cumulative_transaction_probe(
     mmd->quality = settings.quality;
     mmd->uv_smooth = settings.uv_smooth;
     mmd->boundary_smooth = settings.boundary_smooth;
+    md->mode = settings.modifier.mode;
+    md->flag = settings.modifier.flag;
+    md->ui_expand_flag = settings.modifier.ui_expand_flag;
+    BKE_modifiers_persistent_uid_init(ob, *md);
     return mmd;
   };
   MultiresModifierData *original_mod = add_modifier(*original_object, first_payload);
   MultiresModifierData *child_mod = add_modifier(*child, second_payload);
   if (!original_mod || !child_mod) return false;
+
+  /* Qualify replacing a NONEMPTY original modifier. This extra full clone
+   * is bounded by the preparation fixture cap and is diagnostic-only.
+   * Keep old/new graphs under separate journals. Do not copy the live
+   * ModifierData runtime, ID links or system properties. */
+  storage::SeparateAllocationLedger old_ledger;
+  struct DisarmOld {
+    MultiresModifierData &owner;
+    ~DisarmOld() { storage::forget_borrowed_separate_companions(owner); }
+  } disarm_old{*original_mod};
+  if (!copy_separate_private_full(*original_mod, live_payload, protected_pages, old_ledger)) {
+    return false;
+  }
+  MultiresModifierData empty_payload{};
+  const auto old_graph_valid = [&](const MultiresModifierData &owner) {
+    return separate_modifier_pair_provenance_valid(owner, empty_payload, old_ledger);
+  };
+  if (!old_graph_valid(*original_mod) ||
+      original_mod->sculpt_corner_ids == live_payload.sculpt_corner_ids ||
+      original_mod->sculpt_layers.first == live_payload.sculpt_layers.first)
+  {
+    return false;
+  }
 
   struct Owners {
     const void *attributes, *offsets, *sharing, *base, *mask, *binding, *layers, *colors, *facesets;
@@ -5921,6 +5951,8 @@ static bool mesh_separate_cumulative_transaction_probe(
   };
   const Owners first_before = owners(first, first_payload);
   const Owners second_before = owners(second, second_payload);
+  const Owners old_before = owners(source_snapshot, *original_mod);
+  const int original_modifier_uid = original_mod->modifier.persistent_uid;
   const int full_corners = source_snapshot.corners_num;
   const auto *full_attrs = source_snapshot.attribute_storage.runtime;
   const auto *full_offsets = source_snapshot.face_offset_indices;
@@ -5934,6 +5966,7 @@ static bool mesh_separate_cumulative_transaction_probe(
            original->id.us == original_users && original_object->id.us == object_users &&
            original_object->data == &original->id && original->runtime == original_runtime &&
            original_object->modifiers.first == &original_mod->modifier &&
+           original_mod->modifier.persistent_uid == original_modifier_uid &&
            BKE_collection_has_object(collection, original_object);
   };
   /* Every borrowed owner returns to its ledger-backed descriptor before
@@ -5983,7 +6016,7 @@ static bool mesh_separate_cumulative_transaction_probe(
            source_snapshot.face_offset_indices == full_offsets &&
            source_snapshot.runtime->face_offsets_sharing_info == full_sharing &&
            owners(first, first_payload) == first_before && owners(second, second_payload) == second_before &&
-           !original_mod->sculpt_corner_ids && original_mod->sculpt_layers.is_empty() &&
+           owners(source_snapshot, *original_mod) == old_before && old_graph_valid(*original_mod) &&
            !child_mod->sculpt_corner_ids && child_mod->sculpt_layers.is_empty() &&
            second.id.us == second_users && child->id.us == child_users &&
            (second.id.tag & ID_TAG_NO_MAIN) && (second.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
@@ -6001,7 +6034,13 @@ static bool mesh_separate_cumulative_transaction_probe(
   mesh_separate_exchange_geometry_owners(*original, source_snapshot);
   tx.seeded = true;
   original->tag_topology_changed();
-  if (!identity() || original->corners_num != full_corners || fail_at(1)) return false;
+  const auto old_inventory = inspect_storage(*original_mod, *original, true);
+  if (!identity() || original->corners_num != full_corners ||
+      old_inventory.rejected || old_inventory.binding != bke::multires_owner::Binding::Matched ||
+      !(owners(*original, *original_mod) == old_before) || fail_at(1))
+  {
+    return false;
+  }
   mesh_separate_exchange_geometry_owners(*original, first);
   tx.geometry = true;
   original->tag_topology_changed();
@@ -6011,7 +6050,8 @@ static bool mesh_separate_cumulative_transaction_probe(
   tx.modifiers = true;
   if (!(owners(*original, *original_mod) == first_before) ||
       !(owners(second, *child_mod) == second_before) ||
-      !separate_modifier_pair_provenance_valid(*original_mod, *child_mod, ledger) || fail_at(3))
+      !separate_modifier_pair_provenance_valid(*original_mod, *child_mod, ledger) ||
+      !old_graph_valid(first_payload) || fail_at(3))
   {
     return false;
   }
@@ -6039,6 +6079,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   }
   tx.rollback();
   if (!restored()) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0\n");
   return true;
 }
@@ -6305,11 +6346,16 @@ static bool mesh_separate_native_transfer_probe(
     return false;
   }
   const char *cumulative_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01");
-  if (cumulative_flag && cumulative_flag[0] == '1' && cumulative_flag[1] == '\0' &&
-      !mesh_separate_cumulative_transaction_probe(source_snapshot, *target_first, *target_second,
-                                                  target_first_mmd, target_second_mmd, wrapper, ledger))
-  {
-    return false;
+  if (cumulative_flag && cumulative_flag[0] == '1' && cumulative_flag[1] == '\0') {
+    const auto *live_payload = reinterpret_cast<const MultiresModifierData *>(
+        BKE_modifiers_findby_type(&source_object, eModifierType_Multires));
+    if (!live_payload ||
+        !mesh_separate_cumulative_transaction_probe(source_snapshot, *target_first, *target_second,
+                                                    target_first_mmd, target_second_mmd, wrapper, ledger,
+                                                    *live_payload, census))
+    {
+      return false;
+    }
   }
   /* No further fallible admission after this point. Detached shells own
    * their moved native data; the old candidate descriptors are empty. */

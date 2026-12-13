@@ -301,6 +301,8 @@ def main():
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
                                                                  if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault and args.cumulative_fail_after is None else [],
                                           cumulative_fail_after=args.cumulative_fail_after,
+                                          required_old_payload_log="cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0"
+                                                                   if args.cumulative and args.cumulative_fail_after is None else None,
                                           required_cumulative_log="cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
                                                                   if args.cumulative and args.cumulative_fail_after is None else None,
                                           identity_fault=args.identity_fault,
