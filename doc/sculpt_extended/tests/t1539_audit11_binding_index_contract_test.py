@@ -1622,6 +1622,42 @@ class Contract(unittest.TestCase):
             self.assertIn(marker,kit)
         compile(kit,"full_bse_corrected_identity_flush.py","exec")
 
+    def test_separate_native_detached_transfer_and_inverse_exchange(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        for marker in ("ID_TAG_NO_MAIN", "ID_TAG_NO_USER_REFCOUNT", "!part.runtime->edit_mesh",
+                       "!part.runtime->mesh_eval", "layer.sharing_info->is_mutable()",
+                       "separate_source_ownership_valid(first, first_candidate, &census)",
+                       "separate_source_ownership_valid(second, second_candidate, &census)",
+                       "census.add(grid->disps)", "census.add(mask->data)",
+                       "BKE_id_new_nomain<Mesh>", "part.attribute_storage.runtime",
+                       "part.runtime->face_offsets_sharing_info", "part.id.system_properties",
+                       "BKE_lib_id_swap(nullptr, &from_a.id, &to_a.id, false, 0)",
+                       "BKE_lib_id_swap(nullptr, &from_b.id, &to_b.id, false, 0)",
+                       "native_exchange_fault_after=1 rollback=1 publish=0",
+                       "native_exchange_fault_after=2 rollback=1 publish=0",
+                       "native_exchange_rollback=2 publish=0",
+                       "separate_modifier_pair_provenance_valid(target_first_mmd, target_second_mmd, ledger)",
+                       "ledger.release_all_to_owner()", "remaining_owner.release()",
+                       "BKE_editmesh_free_data(wrapper.get())", "wrapper->bm = nullptr",
+                       "native_exchange_handoff=1 editmesh_handoff=1 publish=0"):
+            self.assertIn(marker,transfer)
+        inverse=transfer.split("void rollback()",1)[1].split("~Exchange()",1)[0]
+        self.assertLess(inverse.index("mod_b, to_mod_b"),inverse.index("mod_a, to_mod_a"))
+        self.assertLess(transfer.index("inv_b.binding != bke::multires_owner::Binding::Matched"),
+                        transfer.index("ledger.release_all_to_owner()"))
+        self.assertLess(transfer.index("ledger.release_all_to_owner()"),transfer.index("clear(target_second_mmd)"))
+        self.assertLess(transfer.index("remaining_owner.release()"),transfer.index("BKE_editmesh_free_data(wrapper.get())"))
+        self.assertNotIn("BKE_libblock_management_main_add(",transfer)
+        self.assertNotIn("BKE_libblock_management_main_remove(",transfer)
+        probe=src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1].split("static wmOperatorStatus edbm_separate_exec(",1)[0]
+        self.assertIn("transfer_native && (!sync_remaining || !verify_flush)",probe)
+        self.assertEqual(probe.count("mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,"),2)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--transfer-fail-after",kit)
+        self.assertIn("required_transfer_logs",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
