@@ -32,6 +32,10 @@ Use --flush with --sync or --ordinary-sync and
 BLENDER_MULTIRES_SEPARATE_FLUSH_V01=1 for the independent native detached
 Edit Mesh tessellation and flush witness. Require detached_native_flush=1
 in the native log, not just the operator refusal receipt.
+Use --transfer with --flush and BLENDER_MULTIRES_SEPARATE_TRANSFER_V01=1
+for the native no-Main owner exchange and rollback/handoff witness.
+Use --transfer-fail-after 1 or 2 with matching environment flag for a
+fault case; require the exact native log marker, not generic refusal.
 """
 import argparse
 import json
@@ -99,7 +103,15 @@ def main():
     parser.add_argument("--solver-fail-after", type=int, help="Numeric/carry fixture: refuse after N staged solver lanes")
     parser.add_argument("--sync", action="store_true", help="Require detached Edit Mesh writeback with numeric/carry mode")
     parser.add_argument("--flush", action="store_true", help="Require detached native flush and tessellation witness")
+    parser.add_argument("--transfer", action="store_true")
+    parser.add_argument("--transfer-fail-after", type=int, choices=(1, 2))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.transfer:
+        require(args.flush and os.environ.get("BLENDER_MULTIRES_SEPARATE_TRANSFER_V01") == "1",
+                "transfer requires detached flush and native transfer flag")
+    if args.transfer_fail_after is not None:
+        require(args.transfer and os.environ.get("BLENDER_MULTIRES_SEPARATE_TRANSFER_FAIL_AFTER") ==
+                str(args.transfer_fail_after), "matching native transfer fault flag required")
     if args.flush:
         require((args.sync or args.ordinary_sync) and args.solver_fail_after is None and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_FLUSH_V01") == "1",
@@ -160,7 +172,9 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate ordinary subset copy refused" if args.copy_fail_after is not None else
+    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None else
+                "Separate detached native transfer and rollback validated; publication is not yet available" if args.transfer else
+                "Separate ordinary subset copy refused" if args.copy_fail_after is not None else
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
                 ("Separate carry probe refused exact High or multilayer native response" if args.carry else
                  "Separate Low solve probe refused native reconstruction") if args.solver_fail_after is not None else
@@ -180,7 +194,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    required_fault_log = (f"clone_fault_after={args.copy_fail_after}" if args.copy_fail_after is not None else
+    required_fault_log = (f"native_exchange_fault_after={args.transfer_fail_after} rollback=1 publish=0" if args.transfer_fail_after is not None else
+                          f"clone_fault_after={args.copy_fail_after}" if args.copy_fail_after is not None else
                           f"remap_fault_after={args.remap_fail_after}" if args.remap_fail_after is not None else
                           f"solver_fault_after={args.solver_fail_after}" if args.solver_fail_after is not None else None)
     args.output.write_text(json.dumps(dict(result=expected,
@@ -199,6 +214,10 @@ def main():
                                           required_fault_log=required_fault_log,
                                           required_direct_log="direct_subset=1" if args.direct_subset else None,
                                           required_flush_log="detached_native_flush=1" if args.flush else None,
+                                          required_transfer_logs=["native_exchange_rollback=2 publish=0",
+                                                                  "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
+                                                                 if args.transfer and args.transfer_fail_after is None else [],
+                                          transfer_fail_after=args.transfer_fail_after,
                                           detached_sync=bool(args.sync or args.ordinary_sync),
                                           visible_state_unchanged=True), indent=2), encoding="utf-8")
     print("PASS: expected operator refusal and visible-state equality. Check required_fault_log and BSE_SEPARATE logs for native fault evidence.")
