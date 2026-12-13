@@ -72,6 +72,7 @@
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
+#include "BKE_paint_bvh.hh"
 #include "BKE_report.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -5996,8 +5997,82 @@ try
     }
     return true;
   };
-  if (!capture(ccg->positions) || !capture(ccg->normals) ||
-      (expected && observed != *expected)) {
+  if (!capture(ccg->positions) || !capture(ccg->normals)) return false;
+  const size_t ccg_words = observed.size();
+
+  /* SEP13E3: a native Grids tree on the private stitched surface. The tree
+   * is scoped strictly inside the CCG lifetime. No session, draw cache,
+   * visibility projection, worker or external PBVH borrower is installed. */
+  const char *pbvh_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PBVH_RETIRE_V01");
+  const bool retire_pbvh = pbvh_flag && pbvh_flag[0] == '1' && pbvh_flag[1] == '\0';
+  if (retire_pbvh) {
+    using namespace bke::pbvh;
+    auto tree = std::make_unique<Tree>(Tree::from_grids(mesh, *ccg));
+    const uint64_t generation = tree->partition_generation();
+    if (!generation || tree->type() != Type::Grids || tree->nodes_num() <= 0 ||
+        tree->nodes_num() > 2 * mesh.faces_num - 1) return false;
+    const auto nodes = tree->nodes<GridsNode>();
+    std::vector<unsigned char> covered(mesh.corners_num, 0);
+    int leaves = 0;
+    observed.push_back(uint32_t(nodes.size()));
+    for (const int index : nodes.index_range()) {
+      const auto &node = nodes[index];
+      const bool leaf = bool(node.flag_ & Node::Leaf);
+      const auto parent = node.parent();
+      if ((index == 0 && parent) || (index != 0 && (!parent || *parent < 0 ||
+            *parent >= index))) return false;
+      observed.push_back(uint32_t(parent.value_or(-1)));
+      observed.push_back(uint32_t(leaf));
+      const auto &bounds = node.bounds();
+      const auto &original_bounds = node.bounds_orig();
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(bounds.min[axis]) || !std::isfinite(bounds.max[axis]) ||
+            bounds.min[axis] > bounds.max[axis] ||
+            std::memcmp(&bounds.min[axis], &original_bounds.min[axis], sizeof(float)) != 0 ||
+            std::memcmp(&bounds.max[axis], &original_bounds.max[axis], sizeof(float)) != 0)
+          return false;
+      }
+      const float3 box[2] = {bounds.min, bounds.max};
+      if (!capture(box)) return false;
+      const auto grids = node.grids();
+      observed.push_back(uint32_t(grids.size()));
+      if (!leaf) {
+        if (!grids.is_empty()) return false;
+        continue;
+      }
+      if (grids.is_empty()) return false;
+      ++leaves;
+      for (const int grid : grids) {
+        if (grid < 0 || grid >= mesh.corners_num || covered[grid]++) return false;
+        observed.push_back(uint32_t(grid));
+        /* An independent coverage check of the actual stitched samples.
+         * Do not compare just a digest of a self-reported bounding box. */
+        for (const float3 &point : ccg->positions.as_span().slice(grid * 25, 25)) {
+          for (int axis = 0; axis < 3; ++axis) {
+            if (point[axis] < bounds.min[axis] || point[axis] > bounds.max[axis])
+              return false;
+          }
+        }
+      }
+    }
+    if (leaves <= 0 || std::find(covered.begin(), covered.end(), 0) != covered.end())
+      return false;
+    const int node_count = tree->nodes_num();
+    /* No node span or grid reference may be used after reset. The CCG
+     * witness must still be alive, then E2 retires it through Mesh runtime. */
+    tree.reset();
+    if (!state->alive.load(std::memory_order_acquire)) return false;
+    if (expected && observed != *expected) {
+      std::fprintf(stderr, "[BSE_SEPARATE_PBVH_RETIRE] phase=%s result=REFUSED reason=partition_bounds_or_ccg publish=0\n", phase);
+      return false;
+    }
+    std::fprintf(stderr,
+        "[BSE_SEPARATE_PBVH_RETIRE] phase=%s generation=%llu ccg_generation=%llu nodes=%d leaves=%d grids=%d words=%zu exact=%d retired=1 ccg_alive=1 publish=0\n",
+        phase, static_cast<unsigned long long>(generation),
+        static_cast<unsigned long long>(state->generation), node_count, leaves,
+        mesh.corners_num, observed.size() - ccg_words, int(expected != nullptr));
+  }
+  else if (expected && observed != *expected) {
     std::fprintf(stderr, "[BSE_SEPARATE_CCG_RETIRE] phase=%s result=REFUSED reason=geometry_or_normals publish=0\n", phase);
     return false;
   }
@@ -6013,7 +6088,7 @@ try
   words.swap(observed);
   std::fprintf(stderr,
       "[BSE_SEPARATE_CCG_RETIRE] phase=%s generation=%llu samples=%d words=%zu exact=%d retired=1 publish=0\n",
-      phase, static_cast<unsigned long long>(state->generation), samples, words.size(),
+      phase, static_cast<unsigned long long>(state->generation), samples, ccg_words,
       int(expected != nullptr));
   return true;
 }

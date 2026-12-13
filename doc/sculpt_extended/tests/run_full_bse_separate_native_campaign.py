@@ -39,7 +39,7 @@ def sha256(path):
 
 
 def validate_case(code, receipt, log, step, direct=False, memory=False, mode="ordinary",
-                  ccg_retirement=False):
+                  ccg_retirement=False, pbvh_retirement=False):
     """Do not trust a generic CANCELLED/refusal or a self-reported PASS."""
     errors = []
     if code != 0:
@@ -139,6 +139,38 @@ def validate_case(code, receipt, log, step, direct=False, memory=False, mode="or
             generations.append(int(gen))
         if actual != expected or len(set(generations)) != len(generations):
             errors.append("wrong CCG retirement/rebuild order or repeated generation")
+        if pbvh_retirement:
+            pbvh_pattern = (r"\[BSE_SEPARATE_PBVH_RETIRE\] phase=(\w+) generation=([1-9]\d*) "
+                            r"ccg_generation=([1-9]\d*) nodes=(\d+) leaves=(\d+) grids=(\d+) "
+                            r"words=(\d+) exact=([01]) retired=1 ccg_alive=1 publish=0")
+            pairs = []
+            tree_ids = []
+            for line in log.splitlines():
+                if not line.startswith("[BSE_SEPARATE_PBVH_RETIRE]"):
+                    continue
+                m = re.fullmatch(pbvh_pattern, line)
+                if not m:
+                    errors.append("invalid native PBVH retirement marker")
+                    continue
+                phase, tree, ccg, nodes, leaves, grids, words, exact = m.groups()
+                nodes, leaves, grids, words = map(int, (nodes, leaves, grids, words))
+                if not (0 < leaves <= nodes <= 2 * (grids // 4) - 1 and
+                        words == 1 + 9 * nodes + grids):
+                    errors.append("incomplete PBVH partition/bounds witness")
+                pairs.append((phase, int(ccg), grids * 25, int(exact)))
+                tree_ids.append(int(tree))
+            wanted = [(phase, gen, samples, exact)
+                      for (phase, samples, exact), gen in zip(expected, generations)]
+            if (pairs != wanted or len(set(tree_ids)) != len(tree_ids) or
+                    set(tree_ids) & set(generations)):
+                errors.append("wrong PBVH/CCG generation linkage or retirement order")
+            ordered = [line for line in log.splitlines() if line.startswith(
+                ("[BSE_SEPARATE_PBVH_RETIRE]", "[BSE_SEPARATE_CCG_RETIRE]"))]
+            if len(ordered) != 2 * len(expected) or any(
+                    not ordered[i].startswith("[BSE_SEPARATE_PBVH_RETIRE]") or
+                    not ordered[i+1].startswith("[BSE_SEPARATE_CCG_RETIRE]")
+                    for i in range(0, len(ordered) - 1, 2)):
+                errors.append("PBVH must retire before its CCG")
     return errors
 
 
@@ -289,6 +321,8 @@ def main():
     parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo", "edit-undo-retry"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
+    parser.add_argument("--pbvh-retirement", action="store_true",
+                        help="also qualify private Grids PBVH partition and retirement")
     parser.add_argument("--ccg-retirement", action="store_true",
                         help="corrected L3 private CCG retirement/rebuild qualification")
     parser.add_argument("--direct-copy", action="store_true",
@@ -298,6 +332,8 @@ def main():
     parser.add_argument("--memory-benchmark", action="store_true",
                         help="ordinary isolated success only; use fully guarded allocator")
     args = parser.parse_args()
+    if args.pbvh_retirement and not args.ccg_retirement:
+        parser.error("--pbvh-retirement requires --ccg-retirement")
     if args.ccg_retirement and args.mode not in ("numeric", "carry"):
         parser.error("--ccg-retirement requires corrected mode")
     if args.memory_benchmark and (args.mode != "ordinary" or not args.memory):
@@ -319,6 +355,7 @@ def main():
                     probe_sha256=sha256(probe), mode=args.mode, object=args.object,
                     faces=args.faces, direct_copy=args.direct_copy, memory=args.memory,
                     ccg_retirement=args.ccg_retirement,
+                    pbvh_retirement=args.pbvh_retirement,
                     scope="isolated_memory_success_only" if args.memory_benchmark else "full_isolated_campaign",
                     allocator="fully_guarded" if args.memory_benchmark else "default",
                     cases=[])
@@ -328,6 +365,8 @@ def main():
         env_base[PREFIX + flag] = "1"
     if args.ccg_retirement:
         env_base[PREFIX + "CCG_RETIRE_V01"] = "1"
+    if args.pbvh_retirement:
+        env_base[PREFIX + "PBVH_RETIRE_V01"] = "1"
     if args.direct_copy:
         env_base[PREFIX + "DIRECT_SUBSET_V01"] = "1"
     if args.memory:
@@ -369,7 +408,7 @@ def main():
             pass
         log = log_path.read_text(encoding="utf-8", errors="replace")
         errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory,
-                               args.mode, args.ccg_retirement)
+                               args.mode, args.ccg_retirement, args.pbvh_retirement)
         if args.memory_benchmark and not fully_guarded_memory_witness(log):
             errors.append("fully guarded allocator startup witness missing or repeated")
         if launch_error:
