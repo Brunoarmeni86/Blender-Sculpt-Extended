@@ -601,10 +601,14 @@ void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
       ob->modifiers.count() == 1 && ob->modifiers.first->type == eModifierType_Multires)
   {
     auto *mmd = reinterpret_cast<MultiresModifierData *>(ob->modifiers.first);
-    if (bke::multires_layers::correction_stage_present(*mmd) &&
-        corrected_editmesh_identity_preflight(*mesh, *mmd, *bm))
-    {
-      identity_corrected = mmd;
+    if (bke::multires_layers::correction_stage_present(*mmd)) {
+      if (corrected_editmesh_identity_preflight(*mesh, *mmd, *bm)) {
+        identity_corrected = mmd;
+      }
+      else {
+        std::fprintf(stderr, "[BSE_SEPARATE] corrected_identity_flush_refused=pre free_data=%d\n",
+                     int(free_data));
+      }
     }
   }
 
@@ -642,6 +646,10 @@ void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
            * fields changed; do not enter the destructive general remapper. */
           std::fprintf(stderr, "[BSE_SEPARATE] corrected_identity_flush=1 free_data=%d\n", int(free_data));
           continue;
+        }
+        if (mmd == identity_corrected) {
+          std::fprintf(stderr, "[BSE_SEPARATE] corrected_identity_flush_refused=post free_data=%d\n",
+                       int(free_data));
         }
         BitVector<> reset_corners;
         if (!bke::multires_layers::remap_after_topology_edit(
