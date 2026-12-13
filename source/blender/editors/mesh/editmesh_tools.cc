@@ -5053,6 +5053,12 @@ static bool mesh_separate_verify_detached_flush(
   {
     return false;
   }
+  if (correction_stage_present(candidate) &&
+      (!corrected_identity_storage_valid(candidate, part) ||
+       !corrected_identity_storage_valid(candidate, *flushed)))
+  {
+    return false;
+  }
   const auto *old_base = static_cast<const MDisps *>(
       CustomData_get_layer(&part.corner_data, CD_MDISPS));
   const auto *new_base = static_cast<const MDisps *>(
