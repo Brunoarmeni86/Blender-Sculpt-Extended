@@ -2031,6 +2031,19 @@ class Contract(unittest.TestCase):
             self.assertTrue(validate(0,refusal,log(*valid,kit["HANDOFF"]),i))
             if i >= 2:
                 self.assertTrue(validate(0,refusal,log(*valid[:-1]),i))
+            for mode, prefix in (("numeric", "low_solve"), ("carry", "carry")):
+                corrected = dict(refusal, mode=mode)
+                children = tuple(f"{prefix}_child={j} full_exact=1 muted_exact=1 channels_exact=1 publish=0"
+                                 for j in (0, 1))
+                restored = f"correction_rollback_step={i} source_exact=1 old_exact=1 children_exact=1 publish=0"
+                self.assertEqual(validate(0, corrected, log(*children, restored, *valid), i, mode=mode), [])
+                self.assertTrue(validate(0, corrected, log(*children, *valid), i, mode=mode))
+                self.assertTrue(validate(0, corrected, log(*children, restored, restored, *valid), i, mode=mode))
+                wrong_step = restored.replace(f"step={i} ", "step=0 ")
+                self.assertTrue(validate(0, corrected, log(*children, wrong_step, *valid), i, mode=mode))
+                for field in ("source_exact", "old_exact", "children_exact"):
+                    wrong = restored.replace(field + "=1", field + "=0")
+                    self.assertTrue(validate(0, corrected, log(*children, wrong, *valid), i, mode=mode))
 
     def test_separate_automatic_edit_undo_receipt_gate(self):
         import runpy
