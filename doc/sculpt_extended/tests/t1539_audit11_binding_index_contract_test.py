@@ -1828,7 +1828,7 @@ class Contract(unittest.TestCase):
                         rollback.index("mesh_separate_exchange_geometry_owners(original, source)"))
         self.assertNotIn("BKE_editmesh_free_data(", block)
         self.assertLess(block.index("!old_graph_valid(first_payload) ||\n      fail_at(7)"),
-                        block.index("if (!restored() || !tx.old_edit_restored)"))
+                        block.index("if (!restored() || !tx.old_edit_restored || !tx.old_cache_restored"))
         self.assertLess(block.index("original.runtime->edit_mesh.reset()"),block.index("BKE_libblock_management_main_remove(&main, &child)"))
         self.assertLess(block.index("storage::exchange_separate_companion_payload(child_mod, second_payload)"),
                         block.index("mesh_separate_exchange_geometry_owners(original, first)"))
@@ -1884,6 +1884,32 @@ class Contract(unittest.TestCase):
         material=runtime.split("void Mesh::tag_material_index_changed()",1)[1].split("/*",1)[0]
         self.assertIn("used_material_indices.tag_dirty()",clear)
         self.assertIn("used_material_indices.tag_dirty()",material)
+
+    def test_separate_integrated_campaign_and_memory_receipt(self):
+        import runpy
+        root = Path("doc/sculpt_extended/tests")
+        kit = runpy.run_path(str(root / "run_full_bse_separate_native_campaign.py"))
+        parse = kit["memory_receipt"]
+        line = "[BSE_SEPARATE_MEMORY] baseline=100 peak=150 end=110"
+        self.assertEqual(parse(line)["additional_peak_bytes"], 50)
+        self.assertIsNone(parse(line + "\n" + line))
+        self.assertIsNone(parse(line.replace("peak=150", "peak=99")))
+        self.assertIsNone(parse(""))
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static const char *mesh_separate_prepare_selected_probe(",1)[1]
+        self.assertLess(block.index("BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params)"),
+                        block.index("separated.reset()"))
+        self.assertLess(block.index("separated.reset()"),
+                        block.index("MeshOwner first(BKE_mesh_copy_for_eval(*mesh)"))
+        self.assertIn("MEM_reset_peak_memory()", block)
+        for name in ("run_full_bse_separate_all.py", "full_bse_separate_sculpt_roundtrip.py"):
+            script = root / name
+            compile(script.read_text(), str(script), "exec")
+        suite = (root / "run_full_bse_separate_all.py").read_text()
+        self.assertIn('("ordinary", "numeric", "carry")', suite)
+        self.assertIn('("edit-undo-retry", False)', suite)
+        self.assertIn('("sculpt-roundtrip", False)', suite)
+        self.assertIn('additional_peak_delta_bytes', suite)
 
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy

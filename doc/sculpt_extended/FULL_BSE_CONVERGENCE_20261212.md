@@ -366,3 +366,35 @@ retirement, OpenSubdiv/CCG/PBVH retirement, live publication with a
 recoverable Undo commit and measured memory optimization are not yet
 implemented or qualified. Native compile/run required. FIX02 and port54
 untouched.
+
+
+## SEP10K2 / SEP12D — integrated native campaign, scratch peak reduction
+
+The previous CI 49100431266 failed a stale exact-string source test after
+the restoration condition was strengthened; update its anchor, retaining
+all ordering checks. In private preparation convert the separated BMesh
+first, release it immediately, then allocate/convert the remaining Mesh.
+This removes the separated scratch from the overlap with the remaining
+candidate allocation. It does not remove all full master copies.
+Add explicitly opt-in guarded allocator baseline/peak/end measurements
+and require a real direct-subset receipt when that lane is requested.
+Guarded allocator memory is process-wide, not total RSS or VRAM; no
+numerical performance claim until native evidence exists.
+
+One command runs the complete enumerated campaign:
+```powershell
+python doc/sculpt_extended/tests/run_full_bse_separate_all.py --blender C:\path\blender.exe --config C:\path\sep-fixtures.json --output C:\path\new-sep-evidence
+```
+JSON keys ordinary/numeric/carry/live each specify fixture, object, faces.
+The first three must be reference-free disconnected fixtures; live is a
+real ordinary layered two-island seed, materials allowed. Runs 48 isolated
+processes (three fixture types, legacy/direct, eight cases each), two
+automatic Edit Undo lanes (normal and real late writer retry), and one
+ordinary live Sculpt/Object/Depsgraph mode-roundtrip lane with independent
+layer mute/restore, sibling stability, save/reopen. Reports guarded
+allocator peak differences and rejects incomplete child campaigns.
+No fake native PASS is reported. The new live lane exercises existing
+ordinary Separate and normal mode transitions, not a native reader
+lifetime proof or corrected live publication. Persistent failure scene
+rollback and general live reader retirement are still outstanding.
+FIX02 and port54 untouched; native compile/run pending.

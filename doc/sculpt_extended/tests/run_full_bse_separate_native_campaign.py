@@ -38,7 +38,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def validate_case(code, receipt, log, step):
+def validate_case(code, receipt, log, step, direct=False, memory=False):
     """Do not trust a generic CANCELLED/refusal or a self-reported PASS."""
     errors = []
     if code != 0:
@@ -53,6 +53,16 @@ def validate_case(code, receipt, log, step):
     if receipt.get("result") != expected:
         errors.append("wrong operator outcome")
     lines = set(line.strip() for line in log.splitlines())
+    if direct:
+        import re
+        direct_lines = [line for line in log.splitlines()
+                        if line.strip().startswith("[BSE_SEPARATE] direct_subset=")]
+        if len(direct_lines) != 1 or not re.fullmatch(
+                r"\[BSE_SEPARATE\] direct_subset=1 native_corner_copies=[1-9][0-9]* publish=0",
+                direct_lines[0].strip()):
+            errors.append("missing exact direct-subset native witness")
+    if memory and memory_receipt(log) is None:
+        errors.append("missing/invalid guarded allocator measurement")
     def has(marker):
         return "[BSE_SEPARATE] " + marker in lines
     expected_markers = [TRANSFER, FLUSH]
@@ -88,6 +98,22 @@ def validate_case(code, receipt, log, step):
         if line.startswith("[BSE_SEPARATE] ") and "publish=1" in line:
             errors.append("unexpected publication")
     return errors
+
+
+def memory_receipt(log):
+    import re
+    rows = [line.strip() for line in log.splitlines()
+            if line.strip().startswith("[BSE_SEPARATE_MEMORY]")]
+    if len(rows) != 1:
+        return None
+    match = re.fullmatch(r"\[BSE_SEPARATE_MEMORY\] baseline=(\d+) peak=(\d+) end=(\d+)", rows[0])
+    if not match:
+        return None
+    baseline, peak, end = map(int, match.groups())
+    if baseline <= 0 or peak < max(baseline, end):
+        return None
+    return dict(baseline_bytes=baseline, peak_bytes=peak, end_bytes=end,
+                additional_peak_bytes=peak-baseline)
 
 
 def validate_edit_undo(code, receipt, log, retry=False):
@@ -188,6 +214,10 @@ def main():
     parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo", "edit-undo-retry"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
+    parser.add_argument("--direct-copy", action="store_true",
+                        help="disconnected fixtures only; qualify direct BMesh partition")
+    parser.add_argument("--memory", action="store_true",
+                        help="collect guarded allocator peak; not RSS or VRAM")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     fixture = args.fixture.resolve(strict=True)
@@ -196,17 +226,23 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     if args.mode in ("edit-undo", "edit-undo-retry"):
+        if args.direct_copy or args.memory:
+            parser.error("direct-copy/memory apply only to isolated cumulative cases")
         return run_edit_undo(args, blender, fixture, output)
     probe = Path(__file__).with_name("full_bse_separate_corrected_probe.py").resolve(strict=True)
     fixture_before = sha256(fixture)
     manifest = dict(blender=str(blender), blender_sha256=sha256(blender),
                     fixture=str(fixture), fixture_sha256=fixture_before,
                     probe_sha256=sha256(probe), mode=args.mode, object=args.object,
-                    faces=args.faces, cases=[])
+                    faces=args.faces, direct_copy=args.direct_copy, memory=args.memory, cases=[])
     # Do not let inherited diagnostic or failure flags change a case.
     env_base = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     for flag in ("PREPARE_V01", "SYNC_V01", "FLUSH_V01", "TRANSFER_V01", "CUMULATIVE_V01"):
         env_base[PREFIX + flag] = "1"
+    if args.direct_copy:
+        env_base[PREFIX + "DIRECT_SUBSET_V01"] = "1"
+    if args.memory:
+        env_base[PREFIX + "MEMORY_V01"] = "1"
     mode_args = ["--ordinary-sync"] if args.mode == "ordinary" else ["--" + args.mode, "--sync"]
     if args.mode != "ordinary":
         env_base[PREFIX + ("LOW_SOLVE_V01" if args.mode == "numeric" else "CARRY_V01")] = "1"
@@ -239,7 +275,8 @@ def main():
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
-        errors = validate_case(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"), step)
+        log = log_path.read_text(encoding="utf-8", errors="replace")
+        errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory)
         if launch_error:
             errors.append(launch_error)
         unchanged = sha256(fixture) == fixture_before
@@ -248,6 +285,7 @@ def main():
         manifest["cases"].append(dict(case=label, exit_code=code, seconds=time.monotonic()-start,
                                       log=log_path.name, receipt=receipt_path.name,
                                       input_unchanged=unchanged, errors=errors,
+                                      guarded_memory=memory_receipt(log) if args.memory else None,
                                       result="PASS" if not errors else "FAIL"))
         (output / "campaign.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(label + ": " + manifest["cases"][-1]["result"], flush=True)

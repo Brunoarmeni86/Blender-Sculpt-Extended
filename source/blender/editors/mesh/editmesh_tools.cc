@@ -7015,6 +7015,26 @@ try
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
   using MeshOwner = std::unique_ptr<Mesh, decltype(free_mesh)>;
   using BMeshOwner = std::unique_ptr<BMesh, decltype(&BM_mesh_free)>;
+  /* Disposable process only: guarded allocator peak is process-wide and
+   * is not RSS, VRAM or a hard limit. Reset only for an explicitly
+   * requested measurement, after admission and before scratch allocation. */
+  const char *memory_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MEMORY_V01");
+  struct SeparateMemoryReceipt {
+    bool enabled;
+    size_t before;
+    ~SeparateMemoryReceipt()
+    {
+      if (enabled) {
+        std::fprintf(stderr,
+                     "[BSE_SEPARATE_MEMORY] baseline=%zu peak=%zu end=%zu\n",
+                     before, MEM_get_peak_memory(), MEM_get_memory_in_use());
+      }
+    }
+  } memory_receipt{memory_flag && memory_flag[0] == '1' && memory_flag[1] == '\0', 0};
+  if (memory_receipt.enabled) {
+    memory_receipt.before = MEM_get_memory_in_use();
+    MEM_reset_peak_memory();
+  }
   const char *direct_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01");
   const bool direct_subset = direct_flag && direct_flag[0] == '1' && direct_flag[1] == '\0';
   MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
@@ -7081,14 +7101,22 @@ try
     }
   }
 
-  MeshOwner first(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  /* Finish and retire the separated scratch before allocating the other
+   * candidate Mesh. The remaining BMesh is the only one needed by later
+   * synchronization. Both conversions retain the same native settings and
+   * mask path. No new live mutation or publication authority. */
+  BMeshToMeshParams params{};
   MeshOwner second(BKE_mesh_copy_for_eval(*mesh), free_mesh);
-  if (!first || !second) {
+  if (!second) {
     return "Separate private candidate allocation failed";
   }
-  BMeshToMeshParams params{};
-  BM_mesh_bm_to_me(nullptr, remaining.get(), first.get(), &params);
   BM_mesh_bm_to_me(nullptr, separated.get(), second.get(), &params);
+  separated.reset();
+  MeshOwner first(BKE_mesh_copy_for_eval(*mesh), free_mesh);
+  if (!first) {
+    return "Separate private candidate allocation failed";
+  }
+  BM_mesh_bm_to_me(nullptr, remaining.get(), first.get(), &params);
   /* Release both BMesh scratch copies normally. The optional sync witness
    * retains only the remaining BMesh, increasing transient memory explicitly. */
   const char *sync_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_SYNC_V01");
@@ -7146,7 +7174,6 @@ try
   if (!sync_remaining) {
     remaining.reset();
   }
-  separated.reset();
   const auto corner_ids = [](const Mesh &part, std::vector<int> &ids) {
     const auto reader = part.attributes().lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
     if (!reader) {
