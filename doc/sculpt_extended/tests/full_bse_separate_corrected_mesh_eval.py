@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     require(not args.output.exists(), "new receipt required")
-    require(os.environ.get("BLENDER_MULTIRES_SEPARATE_MESH_EVAL_V01") in ("1", "2"), "probe flag")
+    require(os.environ.get("BLENDER_MULTIRES_SEPARATE_MESH_EVAL_V01") in ("1", "2", "3", "4"), "probe flag")
     obj = bpy.data.objects["SeparateSource"]
     require(obj.mode == "OBJECT" and len(obj.modifiers) == 1, "Object-mode fixture")
     mod = obj.modifiers[0]

@@ -30,6 +30,10 @@ struct ToMeshSettings {
   int resolution = -1;
   /** When true, only edges emitted from coarse ones will be displayed. */
   bool use_optimal_display = false;
+  /** Experimental exact-level quad Multires bound-Low shared vertex evaluation.
+   * Caller must own the initialized binding and independently qualify the result.
+   * Ordinary Mesh conversion remains unchanged. */
+  bool apply_bound_shared_residuals = false;
 };
 
 /** Create real hi-res mesh from subdivision, all geometry is "real". */

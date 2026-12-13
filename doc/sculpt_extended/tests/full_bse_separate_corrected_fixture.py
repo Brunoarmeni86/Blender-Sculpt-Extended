@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--corner-offset", type=int, choices=(0, 1, 2), default=0)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     output = args.output.resolve()
     require(not output.exists(), "new output required")
@@ -39,9 +40,10 @@ def main():
     ids = [row.value for row in attr.data]
     require(len(ids) == 32 and min(ids) > 0 and len(set(ids)) == 32,
             "invalid stable corner IDs")
-    corners = sorted((ids[0], ids[16]))
-    require(ids[0] in {ids[i] for p in list(obj.data.polygons)[:4] for i in p.loop_indices}
-            and ids[16] in {ids[i] for p in list(obj.data.polygons)[4:] for i in p.loop_indices},
+    a, b = args.corner_offset, 16 + args.corner_offset
+    corners = sorted((ids[a], ids[b]))
+    require(ids[a] in {ids[i] for p in list(obj.data.polygons)[:4] for i in p.loop_indices}
+            and ids[b] in {ids[i] for p in list(obj.data.polygons)[4:] for i in p.loop_indices},
             "seed records must span both child partitions")
     if not args.verify:
         require(output.suffix == ".blend", "new blend output required")

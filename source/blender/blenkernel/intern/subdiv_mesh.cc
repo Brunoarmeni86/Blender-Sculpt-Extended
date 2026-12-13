@@ -6,6 +6,11 @@
  * \ingroup bke
  */
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
 #include "DNA_key_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_meshdata_types.h"
@@ -24,6 +29,7 @@
 #include "BKE_deform.hh"
 #include "BKE_key.hh"
 #include "BKE_mesh.hh"
+#include "BKE_lib_id.hh"
 #include "BKE_mesh_mapping.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_deform.hh"
@@ -112,6 +118,16 @@ struct SubdivMeshContext {
   /* Per-subdivided vertex counter of averaged values. */
   int *accumulated_counters;
   bool have_displacement;
+
+  /* The every-corner/edge callbacks and the unique shared-vertex callbacks
+   * run serially before threaded interior traversal. Keep only nonzero Low
+   * sums, bounded by the number of exact-level bound records. */
+  struct SharedResidual {
+    int vertex;
+    std::array<double, 3> sum;
+  };
+  std::vector<SharedResidual> shared_residuals;
+  bool shared_residual_valid = true;
 
   /* Write optimal display edge tags into a boolean array rather than the final bit vector
    * to avoid race conditions when setting bits. */
@@ -798,6 +814,33 @@ static void subdiv_accumulate_vert_displacement(SubdivMeshContext *ctx,
   eval_displacement(subdiv, ptex_face_index, u, v, dPdu, dPdv, D);
   ctx->subdiv_positions[subdiv_vert_index] += D;
 
+  if (ctx->settings->apply_bound_shared_residuals && ctx->shared_residual_valid) {
+    std::array<double, 3> low{};
+    if (!eval_bound_multires_residual_rc2(subdiv, ptex_face_index, u, v, low) ||
+        !std::all_of(low.begin(), low.end(), [](double x) { return std::isfinite(x); })) {
+      ctx->shared_residual_valid = false;
+    }
+    else if (low[0] != 0.0 || low[1] != 0.0 || low[2] != 0.0) {
+      auto &entries = ctx->shared_residuals;
+      auto it = std::lower_bound(entries.begin(), entries.end(), subdiv_vert_index,
+          [](const auto &entry, int vertex) { return entry.vertex < vertex; });
+      if (it == entries.end() || it->vertex != subdiv_vert_index) {
+        if (entries.size() >= size_t(subdiv->rc2_bound_residuals.size())) {
+          ctx->shared_residual_valid = false;
+        }
+        else {
+          entries.insert(it, SubdivMeshContext::SharedResidual{subdiv_vert_index, low});
+        }
+      }
+      else {
+        for (int a = 0; a < 3; ++a) {
+          it->sum[a] += low[a];
+          if (!std::isfinite(it->sum[a])) ctx->shared_residual_valid = false;
+        }
+      }
+    }
+  }
+
   if (ctx->accumulated_counters) {
     ++ctx->accumulated_counters[subdiv_vert_index];
   }
@@ -997,6 +1040,29 @@ static void subdiv_vert_data_interpolate(const SubdivMeshContext *ctx,
   }
 }
 
+/* Apply after the existing High/Axis average, in the same precision order as
+ * the bound final point. The divisor counts ALL incident PTEX contributions,
+ * including those with no Low term. No write when a component has no Low. */
+static void apply_shared_bound_low(SubdivMeshContext const &ctx,
+                                   int vertex,
+                                   const float3 &limit,
+                                   const float D[3],
+                                   float3 &position)
+{
+  if (!ctx.settings->apply_bound_shared_residuals || ctx.shared_residuals.empty()) return;
+  const auto &entries = ctx.shared_residuals;
+  const auto it = std::lower_bound(entries.begin(), entries.end(), vertex,
+      [](const auto &entry, int key) { return entry.vertex < key; });
+  if (it == entries.end() || it->vertex != vertex) return;
+  const int count = ctx.accumulated_counters[vertex];
+  if (count <= 0) return; /* diagnostic admission has already counted every incident face */
+  for (int a = 0; a < 3; ++a) {
+    if (it->sum[a] != 0.0) {
+      position[a] = float(double(limit[a]) + double(D[a]) + it->sum[a] / double(count));
+    }
+  }
+}
+
 static void evaluate_vert_and_apply_displacement_copy(const SubdivMeshContext *ctx,
                                                       const int ptex_face_index,
                                                       const float u,
@@ -1016,8 +1082,10 @@ static void evaluate_vert_and_apply_displacement_copy(const SubdivMeshContext *c
   /* Copy custom data and evaluate position. */
   subdiv_vert_data_copy(ctx, coarse_vert_index, subdiv_vert_index);
   subdiv_position = eval_limit_point(ctx->subdiv, ptex_face_index, u, v);
+  const float3 limit = subdiv_position;
   /* Apply displacement. */
   subdiv_position += D;
+  apply_shared_bound_low(*ctx, subdiv_vert_index, limit, D, subdiv_position);
   /* Evaluate undeformed texture coordinate. */
   subdiv_vert_orco_evaluate(ctx, ptex_face_index, u, v, subdiv_vert_index);
   /* Remove face-dot flag. This can happen if there is more than one subsurf modifier. */
@@ -1044,8 +1112,10 @@ static void evaluate_vert_and_apply_displacement_interpolate(
   /* Interpolate custom data and evaluate position. */
   subdiv_vert_data_interpolate(ctx, subdiv_vert_index, vert_interpolation, u, v);
   subdiv_position = eval_limit_point(ctx->subdiv, ptex_face_index, u, v);
+  const float3 limit = subdiv_position;
   /* Apply displacement. */
   add_v3_v3(subdiv_position, D);
+  apply_shared_bound_low(*ctx, subdiv_vert_index, limit, D, subdiv_position);
   /* Evaluate undeformed texture coordinate. */
   subdiv_vert_orco_evaluate(ctx, ptex_face_index, u, v, subdiv_vert_index);
 }
@@ -1537,6 +1607,24 @@ Mesh *subdiv_to_mesh(Subdiv *subdiv, const ToMeshSettings *settings, const Mesh 
   /* Initialize subdivision mesh creation context. */
   SubdivMeshContext subdiv_context{};
   subdiv_context.settings = settings;
+  if (settings->apply_bound_shared_residuals) {
+    const int64_t side = (int64_t(settings->resolution) + 1) / 2;
+    const auto faces = coarse_mesh->faces();
+    bool admitted = settings->resolution >= 3 && settings->resolution % 2 == 1 &&
+                    side * side == subdiv->rc2_bound_residual_area &&
+                    !subdiv->rc2_bound_residuals.is_empty() &&
+                    subdiv->rc2_bound_residuals.size() <= 512 &&
+                    subdiv->displacement_evaluator && subdiv->rc2_force_scalar;
+    for (const int face : faces.index_range()) {
+      admitted &= faces[face].size() == 4;
+    }
+    if (!admitted) {
+      stats_end(&subdiv->stats, SUBDIV_STATS_SUBDIV_TO_MESH);
+      return nullptr;
+    }
+    /* No allocation in the serial every-corner/edge callbacks. */
+    subdiv_context.shared_residuals.reserve(subdiv->rc2_bound_residuals.size());
+  }
 
   subdiv_context.coarse_mesh = coarse_mesh;
   subdiv_context.coarse_positions = coarse_mesh->vert_positions();
@@ -1607,6 +1695,10 @@ Mesh *subdiv_to_mesh(Subdiv *subdiv, const ToMeshSettings *settings, const Mesh 
 
   stats_end(&subdiv->stats, SUBDIV_STATS_SUBDIV_TO_MESH);
   subdiv_mesh_context_free(&subdiv_context);
+  if (!subdiv_context.shared_residual_valid) {
+    BKE_id_free(nullptr, result);
+    return nullptr;
+  }
   return result;
 }
 
