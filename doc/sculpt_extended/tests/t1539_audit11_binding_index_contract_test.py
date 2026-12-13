@@ -1996,6 +1996,31 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e5b_checkpoint_before_preparation(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static bool mesh_separate_checkpoint_probe(", 1)[1].split(
+            "static wmOperatorStatus edbm_separate_exec(", 1)[0]
+        self.assertLess(block.index("mesh_separate_checkpoint_words(*mesh, *mmd, before)"),
+                        block.index("ED_undo_layered_separate_begin(C)"))
+        self.assertLess(block.index("ED_undo_layered_separate_begin(C)"),
+                        block.index("BKE_view_layer_array_from_bases_in_edit_mode_unique_data("))
+        self.assertIn("before != after", block)
+        self.assertIn("mesh_separate_checkpoint_idle(C, current)", block)
+        idle = src.split("static bool mesh_separate_checkpoint_idle(", 1)[1].split(
+            "static bool mesh_separate_checkpoint_probe(", 1)[0]
+        for marker in ("DEG_is_evaluating(graph)", "DEG_get_evaluated(graph, &object)",
+                       "BKE_object_get_evaluated_mesh_no_subsurf_unchecked(evaluated)",
+                       "evaluated->runtime->editmesh_eval_cage", "!ss->subdiv_ccg",
+                       "!ss->multires_mutation_probe.batch_active()"):
+            self.assertIn(marker, idle)
+        self.assertNotIn("BKE_object_free_derived_caches", idle)
+        entry = src.split("static wmOperatorStatus edbm_separate_exec(", 1)[1]
+        self.assertLess(entry.index("mesh_separate_checkpoint_probe(C,"),
+                        entry.index("mesh_separate_prepare_selected_probe("))
+        for name in ("full_bse_separate_checkpoint_native.py", "run_full_bse_separate_checkpoint.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13e5a_prepared_pair_handoff(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         owner = src.split("struct SeparatePreparedPair {", 1)[1].split(

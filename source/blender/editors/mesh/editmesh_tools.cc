@@ -44,6 +44,7 @@
 #include "BLI_rand.h"
 #include "BLI_sort_utils.h"
 #include "BLI_system.h"
+#include "BLI_threads.h"
 #include "BLI_path_utils.hh"
 
 #include "BKE_attribute.h"
@@ -80,6 +81,7 @@
 
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_build.hh"
+#include "DEG_depsgraph_query.hh"
 
 #include "BLT_translation.hh"
 
@@ -7865,6 +7867,202 @@ catch (...) {
   return "Separate detached preparation refused after recoverable failure";
 }
 
+/* SEP13E5B: the real MemFile pre-state may flush Edit Mesh into its
+ * persistent Mesh. Take an independent, bounded pre/post payload witness.
+ * No pointer values or struct padding are included in the byte stream.
+ * Never use this dense diagnostic snapshot as a production Undo format. */
+static bool mesh_separate_checkpoint_words(const Mesh &mesh,
+                                            const MultiresModifierData &mmd,
+                                            std::vector<unsigned char> &out)
+try
+{
+  using namespace bke::multires_layers;
+  if (mmd.totlvl != 3 || mesh.corners_num != 32 || mesh.faces_num != 8 ||
+      !mmd.sculpt_layers.is_single() || !correction_stage_present(mmd))
+    return false;
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+      !separate_source_ownership_valid(mesh, mmd)) return false;
+  std::vector<unsigned char> bytes;
+  const auto append = [&](const void *ptr, size_t count) {
+    if (count) {
+      const auto *p = static_cast<const unsigned char *>(ptr);
+      bytes.insert(bytes.end(), p, p + count);
+    }
+  };
+  const auto integer = [&](int value) { append(&value, sizeof(value)); };
+  const auto page = [&](const void *ptr, size_t count) {
+    integer(ptr != nullptr);
+    if (!ptr) return true;
+    if (!count || count > 1024 * 1024 || MEM_allocN_len(ptr) < count) return false;
+    append(ptr, count);
+    return true;
+  };
+  const auto displacement = [&](const MDisps *grids, int count) {
+    if (!grids || count != mesh.corners_num ||
+        MEM_allocN_len(grids) < size_t(count) * sizeof(MDisps)) return false;
+    integer(count);
+    for (int i = 0; i < count; ++i) {
+      const auto &g = grids[i];
+      if (g.level != 3 || g.totdisp != 25) return false;
+      integer(g.level);
+      integer(g.totdisp);
+      if (!page(g.disps, 25 * sizeof(float[3])) ||
+          !page(g.hidden, sizeof(BLI_bitmap))) return false;
+    }
+    return true;
+  };
+  std::vector<uint32_t> corrections;
+  if (!mesh_separate_correction_words(mesh, mmd, corrections)) return false;
+  integer(int(corrections.size()));
+  append(corrections.data(), corrections.size() * sizeof(uint32_t));
+  integer(mmd.sculpt_layer_active);
+  integer(mmd.sculpt_layer_recording);
+  integer(mmd.sculpt_layer_uid_high_water);
+  append(mmd.sculpt_corner_ids, size_t(mesh.corners_num) * sizeof(int));
+  if (!displacement(static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data, CD_MDISPS)), mesh.corners_num)) return false;
+  for (const auto &layer : mmd.sculpt_layers) {
+    if (layer.base_deltas || layer.base_verts_num) return false;
+    append(layer.name, sizeof(layer.name));
+    if (!displacement(layer.disps, layer.grids_num)) return false;
+  }
+  const auto *mask = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  integer(mask != nullptr);
+  if (mask) {
+    if (MEM_allocN_len(mask) < size_t(mesh.corners_num) * sizeof(GridPaintMask)) return false;
+    for (int i = 0; i < mesh.corners_num; ++i) {
+      if (mask[i].level > 3 || (mask[i].data && mask[i].level == 0)) return false;
+      const int side = mask[i].level ? (1 << (mask[i].level - 1)) + 1 : 0;
+      integer(mask[i].level);
+      if (!page(mask[i].data, size_t(side) * side * sizeof(float))) return false;
+    }
+  }
+  const auto colors = [&](const MultiresColorGrid *grids, int count, int level) {
+    integer(count);
+    integer(level);
+    integer(grids != nullptr);
+    if (!grids) return count == 0;
+    if (count != mesh.corners_num || MEM_allocN_len(grids) < size_t(count) * sizeof(*grids))
+      return false;
+    for (int i = 0; i < count; ++i) {
+      const auto &g = grids[i];
+      if (g.totcolor < 0 || g.totcolor > 25) return false;
+      integer(g.totcolor);
+      integer(g.level);
+      if (!page(g.colors, size_t(g.totcolor) * sizeof(float[4]))) return false;
+    }
+    return true;
+  };
+  append(mmd.sculpt_color_attribute, sizeof(mmd.sculpt_color_attribute));
+  if (!colors(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num, mmd.sculpt_color_level))
+    return false;
+  integer(mmd.sculpt_color_attributes.count());
+  for (const auto &attr : mmd.sculpt_color_attributes) {
+    append(attr.name, sizeof(attr.name));
+    if (!colors(attr.grids, attr.grids_num, attr.level)) return false;
+  }
+  integer(mmd.sculpt_face_set_grids_num);
+  integer(mmd.sculpt_face_set_level);
+  integer(mmd.sculpt_face_set_grids != nullptr);
+  if (mmd.sculpt_face_set_grids) {
+    if (mmd.sculpt_face_set_grids_num != mesh.corners_num ||
+        MEM_allocN_len(mmd.sculpt_face_set_grids) <
+            size_t(mesh.corners_num) * sizeof(MultiresFaceSetGrid)) return false;
+    for (int i = 0; i < mesh.corners_num; ++i) {
+      const auto &g = mmd.sculpt_face_set_grids[i];
+      if (g.totid < 0 || g.totid > 25) return false;
+      integer(g.totid);
+      integer(g.level);
+      integer(g.uniform_id);
+      integer(g.storage_version);
+      if (!page(g.ids, size_t(g.totid) * sizeof(int))) return false;
+    }
+  }
+  else if (mmd.sculpt_face_set_grids_num != 0) return false;
+  if (bytes.empty() || bytes.size() > 2 * 1024 * 1024) return false;
+  out.swap(bytes);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
+/* Observe the actual active graph and both original/evaluated Mesh owners,
+ * including the edit cage. No cache free, graph update or reader lease is
+ * hidden in admission. This only certifies the bounded background Edit
+ * Mode case; it is not synchronization of arbitrary concurrent readers. */
+static bool mesh_separate_checkpoint_idle(const bContext *C, const Object &object)
+{
+  if (!G.background || !BLI_thread_is_main() || object.mode != OB_MODE_EDIT ||
+      object.type != OB_MESH || !object.runtime) return false;
+  const Depsgraph *graph = CTX_data_depsgraph_pointer(C);
+  if (!graph || !DEG_is_active(graph) || DEG_is_evaluating(graph)) return false;
+  const Object *evaluated = DEG_get_evaluated(graph, &object);
+  if (!evaluated || evaluated == &object || !evaluated->runtime) return false;
+  const auto session_idle = [](const Object &ob) {
+    const auto *ss = ob.runtime->sculpt_session;
+    return !ss || (!ss->pbvh && !ss->subdiv_ccg && !ss->cache && !ss->filter_cache &&
+                   !ss->expand_cache && !ss->bm &&
+                   !ss->multires_mutation_probe.batch_active() &&
+                   !ss->multires_mutation_probe.exclusive_active());
+  };
+  if (!session_idle(object) || !session_idle(*evaluated)) return false;
+  const auto no_hr_reader = [](const Mesh *mesh) {
+    return !mesh || (mesh->runtime && !mesh->runtime->subdiv_ccg &&
+                    !mesh->runtime->batch_cache && !mesh->runtime->subsurf_runtime_data);
+  };
+  return no_hr_reader(id_cast<const Mesh *>(object.data)) &&
+         no_hr_reader(BKE_object_get_evaluated_mesh_no_subsurf_unchecked(evaluated)) &&
+         no_hr_reader(evaluated->runtime->editmesh_eval_cage) &&
+         no_hr_reader(evaluated->runtime->mesh_deform_eval);
+}
+
+static bool mesh_separate_checkpoint_probe(bContext *C, Object &object)
+try
+{
+  auto *mesh = id_cast<Mesh *>(object.data);
+  auto *mmd = reinterpret_cast<MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  if (!mesh || !mesh->runtime || !mmd || !mesh->runtime->edit_mesh ||
+      !mesh->runtime->edit_mesh->bm || !mesh_separate_checkpoint_idle(C, object))
+    return false;
+  const auto object_uid = object.id.session_uid;
+  const auto mesh_uid = mesh->id.session_uid;
+  const int modifier_uid = mmd->modifier.persistent_uid;
+  std::vector<unsigned char> before, after;
+  if (!mesh_separate_checkpoint_words(*mesh, *mmd, before)) return false;
+  if (!ED_undo_layered_separate_begin(C)) {
+    std::fprintf(stderr, "[BSE_SEPARATE_CHECKPOINT] result=REFUSED reason=memfile publish=0\n");
+    return false;
+  }
+  Main *main = CTX_data_main(C);
+  Scene *scene = CTX_data_scene(C);
+  ViewLayer *view_layer = CTX_data_view_layer(C);
+  auto bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
+      *main, scene, view_layer, CTX_wm_view3d(C));
+  if (bases.size() != 1 || bases[0]->object != &object) return false;
+  Object &current = *bases[0]->object;
+  auto *current_mesh = id_cast<Mesh *>(current.data);
+  auto *current_mmd = reinterpret_cast<MultiresModifierData *>(
+      BKE_modifiers_findby_type(&current, eModifierType_Multires));
+  if (!current_mesh || current_mesh != mesh || !current_mesh->runtime || !current_mmd ||
+      current.id.session_uid != object_uid || current_mesh->id.session_uid != mesh_uid ||
+      current_mmd->modifier.persistent_uid != modifier_uid ||
+      !current_mesh->runtime->edit_mesh || !current_mesh->runtime->edit_mesh->bm ||
+      !mesh_separate_checkpoint_idle(C, current) ||
+      !mesh_separate_checkpoint_words(*current_mesh, *current_mmd, after) ||
+      before != after) return false;
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_CHECKPOINT] result=MATCH bytes=%zu source_exact=1 graph_idle=1 reacquired=1 publish=0\n",
+      after.size());
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
@@ -7884,6 +8082,20 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
     if (handoff && (!G.background || type != MESH_SEPARATE_SELECTED || bases.size() != 1)) {
       BKE_report(op->reports, RPT_ERROR, "Separate prepared pair requires one background Edit Mesh");
       return OPERATOR_CANCELLED;
+    }
+    const char *checkpoint_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CHECKPOINT_V01");
+    const bool checkpoint = checkpoint_flag && checkpoint_flag[0] == '1' &&
+                            checkpoint_flag[1] == '\0';
+    if (checkpoint) {
+      if (!handoff || !G.background || type != MESH_SEPARATE_SELECTED || bases.size() != 1 ||
+          !mesh_separate_checkpoint_probe(C, *bases[0]->object)) {
+        BKE_report(op->reports, RPT_ERROR, "Separate corrected checkpoint refused");
+        return OPERATOR_CANCELLED;
+      }
+      /* Do not keep a Base or BMesh pointer from before MemFile encoding. */
+      bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
+          *bmain, scene, view_layer, CTX_wm_view3d(C));
+      if (bases.size() != 1) return OPERATOR_CANCELLED;
     }
     for (const Base *base : bases) {
       if (type == MESH_SEPARATE_SELECTED) {
