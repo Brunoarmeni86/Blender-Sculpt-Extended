@@ -605,7 +605,7 @@ void CustomData_bmesh_init_pool(CustomData *data, int totelem, char htype);
 void CustomData_external_add(
     CustomData *data, ID *id, eCustomDataType type, int totelem, const char *filepath);
 void CustomData_external_remove(CustomData *data, ID *id, eCustomDataType type, int totelem);
-bool CustomData_external_test(CustomData *data, eCustomDataType type);
+bool CustomData_external_test(const CustomData *data, eCustomDataType type);
 
 void CustomData_external_write(
     CustomData *data, StringRefNull basepath, ID *id, eCustomDataMask mask, int totelem, int free);

@@ -47,6 +47,7 @@
 #include "BKE_paint.hh"
 #include "BKE_report.hh"
 #include "BKE_scene.hh"
+#include "BKE_screen.hh"
 
 #include "RE_multires_bake.h"
 #include "RE_pipeline.h"
@@ -866,7 +867,7 @@ static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
   WM_jobs_callbacks(wm_job, multiresbake_startjob, nullptr, nullptr, nullptr);
 
   G.is_break = false;
-  if (bkr->data.first->prepared) {
+  if (static_cast<const MultiresBakerJobData *>(bkr->data.first)->prepared) {
     /* Mirror native render's conservative interface exclusion while the
      * worker uses retained image IDs. This is not a universal Python/ID
      * mutation lease; keep the new route experimental. */

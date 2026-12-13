@@ -6242,7 +6242,13 @@ try
     /* The existing record kernel validates all candidates before writing.
      * Allocate missing L0 data detached so a rejected record cannot leave
      * an empty newly allocated live layer. */
-    MultiresSculptLayer staged = dna::shallow_copy(*layer);
+    /* Borrow only the fields read by base_deltas_ensure/record.
+     * Do not duplicate the layer's list links or HR owner pointers. */
+    MultiresSculptLayer staged{};
+    staged.base_deltas = layer->base_deltas;
+    staged.base_verts_num = layer->base_verts_num;
+    staged.flag = layer->flag;
+    staged.strength = layer->strength;
     const bool missing_base = layer->base_deltas == nullptr;
     BLI_SCOPED_DEFER([&]() {
       if (missing_base && staged.base_deltas) {

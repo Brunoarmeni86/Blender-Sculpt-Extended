@@ -390,7 +390,6 @@ try
       (mmd.flags & eMultiresModifierFlag_UseCustomNormals) ||
       mesh.attributes().contains("custom_normal") ||
       CustomData_has_layer_named(&bm.ldata, CD_PROP_INT16_2D, "custom_normal") ||
-      CustomData_has_layer(&bm.ldata, CD_CUSTOMLOOPNORMAL) ||
       !corrected_identity_storage_valid(mmd, mesh))
   {
     return false;

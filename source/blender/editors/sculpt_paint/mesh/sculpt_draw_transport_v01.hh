@@ -1138,7 +1138,7 @@ inline bool binding_valid(State &state, const Object *ob)
       return fail(state,"Grid layout changed during transport");
     }
   }
-  else if (ob->data != state.mesh_data ||
+  else if (!state.mesh_data || ob->data != &state.mesh_data->id ||
            state.mesh_data->verts_num != state.positions_num ||
            state.source_pbvh->type() != bke::pbvh::Type::Mesh ||
            ob->runtime->sculpt_session->subdiv_ccg) {

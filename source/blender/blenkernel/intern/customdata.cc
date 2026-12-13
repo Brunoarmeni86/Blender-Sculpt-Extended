@@ -4580,14 +4580,14 @@ void CustomData_external_remove(CustomData *data,
   }
 }
 
-bool CustomData_external_test(CustomData *data, const eCustomDataType type)
+bool CustomData_external_test(const CustomData *data, const eCustomDataType type)
 {
-  int layer_index = CustomData_get_active_layer_index(data, type);
+  const int layer_index = CustomData_get_active_layer_index(data, type);
   if (layer_index == -1) {
     return false;
   }
 
-  CustomDataLayer *layer = &data->layers[layer_index];
+  const CustomDataLayer *layer = &data->layers[layer_index];
   return (layer->flag & CD_FLAG_EXTERNAL) != 0;
 }
 

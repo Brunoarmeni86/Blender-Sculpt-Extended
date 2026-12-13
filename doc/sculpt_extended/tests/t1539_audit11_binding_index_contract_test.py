@@ -1515,7 +1515,7 @@ class Contract(unittest.TestCase):
     def test_separate_direct_disconnected_subset_no_publication(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         helper=src.split("static bool mesh_separate_copy_disconnected_probe(",1)[1].split("/* SEP06:",1)[0]
-        for marker in ("source.lnor_spacearr", "source.uv_select_sync_valid", "CD_CUSTOMLOOPNORMAL",
+        for marker in ("source.lnor_spacearr", "source.uv_select_sync_valid", "CD_PROP_INT16_2D",
                        "claim(vertex_part, loop->v, side)", "claim(edge_part, loop->e, side)",
                        "vertex_part.size() != size_t(source.totvert)",
                        "edge_part.size() != size_t(source.totedge)",

@@ -421,3 +421,8 @@ python doc/sculpt_extended/tests/run_full_bse_separate_bootstrap.py --blender C:
 ```
 The full 51-process runner remains available with independently qualified
 corrected fixtures. No actual native pass is claimed by this commit.
+
+
+## SEP12F — Windows native compile corrections
+
+User SEP12E report: OptiX 8.0.0 and CUDA 12.8 configured successfully. MSVC compilation failed across sculpt transport, detached baking, Edit Mesh, kernel layer helpers and PBVH drawing. Resolve ID/Mesh pointer comparison, typed ListBase access and BKE_screen declaration, current named custom_normal storage (legacy CD_CUSTOMLOOPNORMAL is deprecated), BLI_getenv declaration and snapshot flags before subsequent calls, const-correct external CustomData read, L0-only staging fields and current GroupedSpan header. No feature removal or dependency changes. Reuse existing Windows build incrementally; native retest required.

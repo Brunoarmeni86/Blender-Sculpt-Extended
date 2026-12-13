@@ -44,6 +44,7 @@
 #include "BLI_rand.h"
 #include "BLI_sort_utils.h"
 #include "BLI_system.h"
+#include "BLI_path_utils.hh"
 
 #include "BKE_attribute.h"
 #include "BKE_context.hh"
@@ -6601,9 +6602,10 @@ static bool mesh_separate_native_transfer_probe(
     return false;
   }
   const char *identity_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01");
+  const bool rehearse_identity = identity_flag && identity_flag[0] == '1' && identity_flag[1] == '\0';
   const char *nonempty_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01");
   const bool nonempty_identity = nonempty_flag && nonempty_flag[0] == '1' && nonempty_flag[1] == '\0';
-  if (identity_flag && identity_flag[0] == '1' && identity_flag[1] == '\0' &&
+  if (rehearse_identity &&
       !mesh_separate_stable_identity_probe(*target_first, nonempty_identity ? &source_snapshot : nullptr))
   {
     return false;
@@ -6652,7 +6654,6 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
 {
   if (source.lnor_spacearr || source.uv_select_sync_valid ||
       CustomData_has_layer_named(&source.ldata, CD_PROP_INT16_2D, "custom_normal") ||
-      CustomData_has_layer(&source.ldata, CD_CUSTOMLOOPNORMAL) ||
       remaining.totvert || remaining.totedge || remaining.totface ||
       separated.totvert || separated.totedge || separated.totface)
   {
@@ -7133,7 +7134,9 @@ try
   }
   const bool rehearse_main = main_probe_flag && main_probe_flag[0] == '1' && main_probe_flag[1] == '\0';
   const char *material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
-  if (material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0' &&
+  const bool rehearse_material = material_probe_flag && material_probe_flag[0] == '1' &&
+                                  material_probe_flag[1] == '\0';
+  if (rehearse_material &&
       (!transfer_native || rehearse_main))
   {
     return "Separate material reference rehearsal requires native transfer without isolated Main";
@@ -7141,12 +7144,14 @@ try
   const char *object_material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_V01");
   if (object_material_probe_flag && object_material_probe_flag[0] == '1' &&
       object_material_probe_flag[1] == '\0' &&
-      !(material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0'))
+      !rehearse_material)
   {
     return "Separate Object material rehearsal requires Mesh material reference rehearsal";
   }
   const char *identity_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01");
-  if (identity_probe_flag && identity_probe_flag[0] == '1' && identity_probe_flag[1] == '\0' &&
+  const bool rehearse_identity = identity_probe_flag && identity_probe_flag[0] == '1' &&
+                                  identity_probe_flag[1] == '\0';
+  if (rehearse_identity &&
       !transfer_native)
   {
     return "Separate stable identity rehearsal requires native transfer";
@@ -7154,14 +7159,14 @@ try
   const char *nonempty_identity_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01");
   if (nonempty_identity_flag && nonempty_identity_flag[0] == '1' &&
       nonempty_identity_flag[1] == '\0' &&
-      !(identity_probe_flag && identity_probe_flag[0] == '1' && identity_probe_flag[1] == '\0'))
+      !rehearse_identity)
   {
     return "Separate nonempty identity rehearsal requires stable identity rehearsal";
   }
   const char *cumulative_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01");
   if (cumulative_probe_flag && cumulative_probe_flag[0] == '1' && cumulative_probe_flag[1] == '\0' &&
       (!transfer_native || rehearse_main ||
-       (material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0')))
+       rehearse_material))
   {
     return "Separate cumulative rehearsal requires native transfer and reference-free candidates";
   }
