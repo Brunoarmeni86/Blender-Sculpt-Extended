@@ -54,6 +54,7 @@
 #include "BKE_context.hh"
 #include "BKE_crazyspace.hh"
 #include "BKE_deform.hh"
+#include "BKE_global.hh"
 #include "BKE_idtype.hh"
 #include "BKE_image.hh"
 #include "BKE_key.hh"
@@ -2566,6 +2567,80 @@ static void sculpt_update_object(Depsgraph *depsgraph,
   cold_trace.mark("update_normals");
 }
 
+/* SEP13E4: observe the real original SculptSession/Depsgraph boundary.
+ * Only the bounded existing Q09 corrected reader pilot may opt in. This
+ * observes serialized native callbacks, not a reader lease or a new
+ * mechanism for retiring active brushes, filters, draw or worker jobs. */
+static bool separate_session_lifetime_probe(const Object &object)
+{
+  const char *flag = std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01");
+  const char *corrected = std::getenv("BSE_RC2_CORRECTED_EVAL");
+  if (!G.background || !flag || std::strcmp(flag, "1") != 0 ||
+      !corrected || std::strcmp(corrected, "1") != 0 ||
+      !(object.mode & OB_MODE_SCULPT) || object.type != OB_MESH) return false;
+  const auto *mesh = id_cast<const Mesh *>(object.data);
+  if (!mesh || mesh->corners_num != 32 || mesh->faces_num != 8) return false;
+  for (const ModifierData &md : object.modifiers) {
+    if (md.type != eModifierType_Multires) continue;
+    const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+    return std::strcmp(md.name, "RC2_Q09_CORRECTED_FIXTURE") == 0 &&
+           mmd.totlvl == 3 && mmd.sculptlvl == 3 &&
+           bke::multires_layers::correction_stage_present(mmd);
+  }
+  return false;
+}
+
+static void separate_session_lifetime_ready(Object &original, Object &evaluated)
+{
+  if (!separate_session_lifetime_probe(original)) return;
+  const auto *ss = original.runtime->sculpt_session;
+  const auto *mesh = id_cast<const Mesh *>(evaluated.data);
+  const auto *ccg = mesh && mesh->runtime ? mesh->runtime->subdiv_ccg.get() : nullptr;
+  const bool valid = ss && ccg && ss->subdiv_ccg == ccg &&
+      ss->multires_ccg_view_valid() &&
+      ss->multires_pbvh_ccg_lifetime.same_instance(ccg, ccg->sculpt_lifetime_witness) &&
+      ss->pbvh && ss->pbvh->type() == bke::pbvh::Type::Grids &&
+      ss->pbvh->partition_generation() != 0 &&
+      ccg->positions.size() == 800 && ccg->normals.size() == 800 &&
+      !ss->cache && !ss->filter_cache && !ss->expand_cache &&
+      !ss->multires_mutation_probe.batch_active() &&
+      !ss->multires_mutation_probe.exclusive_active();
+  if (!valid) {
+    std::printf("[BSE_SEPARATE_SESSION] phase=REFUSED reason=ready_binding publish=0\n");
+    std::fflush(stdout);
+    return;
+  }
+  /* Serialize the actual finite float words, not just a hash of the view.
+   * Fixed L3 scope: 4800 words, no extra native dense buffer or ownership. */
+  for (const auto *values : {&ccg->positions, &ccg->normals}) {
+    for (const float3 &v : *values) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(v[axis])) {
+          std::printf("[BSE_SEPARATE_SESSION] phase=REFUSED reason=nonfinite publish=0\n");
+          std::fflush(stdout);
+          return;
+        }
+      }
+    }
+  }
+  std::printf("[BSE_SEPARATE_SESSION] phase=READY ccg=%llu pbvh=%llu samples=800 publish=0\n",
+      static_cast<unsigned long long>(ss->multires_ccg_lifetime.generation()),
+      static_cast<unsigned long long>(ss->pbvh->partition_generation()));
+  std::printf("[BSE_SEPARATE_SESSION_WORDS] ");
+  for (const auto *values : {&ccg->positions, &ccg->normals}) {
+    for (const float3 &v : *values) {
+      for (int axis = 0; axis < 3; ++axis) {
+        uint32_t bits;
+        static_assert(sizeof(bits) == sizeof(float));
+        std::memcpy(&bits, &v[axis], sizeof(bits));
+        std::printf("%08x", unsigned(bits));
+      }
+    }
+  }
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
 void BKE_sculpt_update_object_before_eval(Object *ob_eval)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("paint.before_geometry_eval", ob_eval);
@@ -2609,7 +2684,26 @@ void BKE_sculpt_update_object_before_eval(Object *ob_eval)
       std::printf("[AUDIT12_GRAPH_RETIRE] site=SCULPT_BEFORE_EVAL authority=0\n");
       std::fflush(stdout);
     }
+    const bool separate_probe = separate_session_lifetime_probe(*ob_orig) && pbvh &&
+                                pbvh->type() == bke::pbvh::Type::Grids;
+    const uint64_t old_tree = separate_probe ? pbvh->partition_generation() : 0;
+    const uint64_t old_ccg = separate_probe ? ss->multires_ccg_lifetime.generation() : 0;
+    const bool linked = separate_probe && old_ccg &&
+        ss->multires_pbvh_ccg_lifetime.generation() == old_ccg &&
+        ss->multires_ccg_view_valid() &&
+        !ss->multires_mutation_probe.batch_active() &&
+        !ss->multires_mutation_probe.exclusive_active();
     BKE_sculptsession_free_pbvh(*ob_orig);
+    if (separate_probe) {
+      const bool retired = linked && !ss->pbvh &&
+          ss->multires_pbvh_ccg_lifetime.generation() == 0 &&
+          ss->multires_ccg_lifetime.generation() == old_ccg;
+      std::printf("[BSE_SEPARATE_SESSION] phase=%s ccg=%llu pbvh=%llu publish=0\n",
+                  retired ? "PBVH_RETIRED" : "REFUSED",
+                  static_cast<unsigned long long>(old_ccg),
+                  static_cast<unsigned long long>(old_tree));
+      std::fflush(stdout);
+    }
 
     BKE_sculptsession_free_deformMats(ss);
   }
@@ -2628,6 +2722,7 @@ void BKE_sculpt_update_object_after_eval(Depsgraph *depsgraph, Object *ob_eval)
   Object *ob_orig = DEG_get_original(ob_eval);
 
   sculpt_update_object(depsgraph, ob_orig, ob_eval, false);
+  separate_session_lifetime_ready(*ob_orig, *ob_eval);
 }
 
 void BKE_sculpt_color_layer_create_if_needed(Object *object)

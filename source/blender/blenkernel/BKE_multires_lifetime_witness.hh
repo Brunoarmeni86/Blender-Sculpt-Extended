@@ -21,9 +21,11 @@ inline bool native_lifetime_probe_enabled()
     const char *batch = std::getenv("BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539");
     const char *life = std::getenv("BLENDER_MULTIRES_LIFETIME_PROBE_T1539");
     const char *separate = std::getenv("BLENDER_MULTIRES_SEPARATE_CCG_RETIRE_V01");
+    const char *session = std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01");
     return (batch && batch[0] == '1' && batch[1] == '\0' &&
             life && life[0] == '1' && life[1] == '\0') ||
-           (separate && separate[0] == '1' && separate[1] == '\0');
+           (separate && separate[0] == '1' && separate[1] == '\0') ||
+           (session && session[0] == '1' && session[1] == '\0');
   }();
   return enabled;
 }
