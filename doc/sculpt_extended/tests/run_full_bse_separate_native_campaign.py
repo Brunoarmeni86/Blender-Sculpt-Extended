@@ -167,6 +167,9 @@ def run_edit_undo(args, blender, fixture, output):
                     helper_sha256=sha256(helper), object=args.object, faces=args.faces)
     env = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     env[PREFIX + "MEMFILE_V01"] = "1"
+    # Existing native MemFile decoder trace, enabled only for the two
+    # isolated Edit Undo lanes. Does not alter checkpoint semantics.
+    env["BLENDER_LAYER_RESP_TRACE"] = "1"
     if retry:
         env[PREFIX + "POST_RETRY_V01"] = "1"
     config = output / "config_edit_undo"

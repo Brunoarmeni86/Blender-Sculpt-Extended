@@ -84,6 +84,56 @@ def snapshot():
                 material_users={m.name: m.users for m in bpy.data.materials})
 
 
+def differences(expected, observed, path="", limit=64):
+    """Report changed fields without weakening exact comparison."""
+    result = []
+    def visit(a, b, key):
+        if len(result) >= limit or a == b:
+            return
+        if isinstance(a, dict) and isinstance(b, dict):
+            for name in sorted(a.keys() | b.keys()):
+                sub = f"{key}.{name}" if key else name
+                if name not in a or name not in b:
+                    result.append(dict(path=sub, missing_in="expected" if name not in a else "observed"))
+                else:
+                    visit(a[name], b[name], sub)
+                if len(result) >= limit:
+                    break
+        elif isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            # Full sequences are already retained in the receipt. Avoid
+            # expanding every changed vertex or corner into the summary.
+            result.append(dict(path=key, expected_count=len(a), observed_count=len(b)))
+        else:
+            result.append(dict(path=key, expected=a, observed=b))
+    visit(expected, observed, path)
+    return result
+
+
+def compare_restored(report, expected, direction, index):
+    # Capture context and persisted Mesh sizes even if a missing BMesh or
+    # modifier prevents the full snapshot from being constructed.
+    witness = dict(direction=direction, cycle=index + 1,
+                   context_mode=bpy.context.mode,
+                   objects={obj.name: dict(mode=obj.mode, type=obj.type,
+                                           mesh=obj.data.name if obj.type == "MESH" else None,
+                                           base_counts=[len(obj.data.vertices), len(obj.data.edges),
+                                                        len(obj.data.polygons)]
+                                           if obj.type == "MESH" else None)
+                            for obj in bpy.context.scene.objects},
+                   all_objects=sorted(bpy.data.objects.keys()),
+                   all_meshes=sorted(bpy.data.meshes.keys()))
+    report.setdefault("restorations", []).append(witness)
+    observed = snapshot()
+    witness["observed"] = observed
+    witness["differences"] = differences(expected, observed)
+    witness["exact"] = observed == expected
+    if not witness["exact"]:
+        print("[BSE_SEPARATE_UNDO_DIFF] " + json.dumps(
+            dict(direction=direction, cycle=index + 1, context_mode=witness["context_mode"],
+                 differences=witness["differences"])), flush=True)
+    require(witness["exact"], f"{direction} {index + 1}: state mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--object", required=True)
@@ -166,10 +216,10 @@ def main():
         for index in range(3):
             require(bpy.ops.ed.undo.poll(), "native Undo unavailable")
             done(bpy.ops.ed.undo(), "Undo")
-            require(snapshot() == before, f"Undo {index + 1}: source state mismatch")
+            compare_restored(report, before, "Undo", index)
             require(bpy.ops.ed.redo.poll(), "native Redo unavailable")
             done(bpy.ops.ed.redo(), "Redo")
-            require(snapshot() == after, f"Redo {index + 1}: split state mismatch")
+            compare_restored(report, after, "Redo", index)
             report["cycles"].append(dict(cycle=index + 1, undo="PASS", redo="PASS"))
         report["result"] = "PASS_AUTOMATIC_EDIT_MEMFILE"
     except Exception as exc:
