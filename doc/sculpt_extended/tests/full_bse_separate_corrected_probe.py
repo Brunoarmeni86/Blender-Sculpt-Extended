@@ -301,6 +301,10 @@ def main():
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
                                                                  if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault and args.cumulative_fail_after is None else [],
                                           cumulative_fail_after=args.cumulative_fail_after,
+                                          required_cache_log="cumulative_private_cache_rebuild=3 full_cache_restored=1 live_reader_inventory_unchanged=1 publish=0"
+                                                             if args.cumulative and args.cumulative_fail_after is None else None,
+                                          required_cache_rollback_log=f"cumulative_cache_rollback_after={args.cumulative_fail_after} full_cache_rebuilt=1 publish=0"
+                                                                      if args.cumulative_fail_after is not None else None,
                                           required_edit_journal_log="cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0"
                                                                     if args.cumulative and args.cumulative_fail_after is None else None,
                                           required_edit_rollback_log=f"cumulative_edit_rollback_after={args.cumulative_fail_after} old_wrapper_restored=1 publish=0"

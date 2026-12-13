@@ -330,3 +330,39 @@ journal, not permission to attach or replace the live Edit Mesh while
 evaluated readers are active. Persistent failure scene rollback, actual
 live publication and reader retirement remain unimplemented. No native
 compile or run in this block; FIX02 and port54 untouched.
+
+
+## SEP10H2B/J1–K1 — private reader retirement, cache rebuild and memory boundary
+
+SEP10H2A standalone CI 49099887121 PASS. Extend the cumulative native
+isolated transaction, not the live operator. Baseline all three private
+MDATA meshes (full source and both partitions) using native triangulation,
+corner-to-face map, vertex/face normals, bounds, used-material indices and
+triangle BVH. Validate extents, triangle membership, finite values and BVH
+leaf count; compare compact deterministic digest receipts. Retire private
+caches before owner exchange, then rebuild each partition and restore the
+full-source receipt on explicit rollback, including all seven fault stages.
+No borrowed cache span or BVH handle survives the witness call. No additional
+dense HR snapshot is introduced; native base-mesh cache construction is a
+bounded diagnostic cost. The already-existing full companion clone remains.
+The surrogate never reads the borrowed live BMesh.
+
+Fix an independent actual stale cache defect: the used-material-index set
+was not invalidated by topology-wide cache clearing or material-index
+changes, even though the maximum-material-index cache was. Invalidate both.
+Read-only live reader inventory checks the original Mesh runtime eval/CCG/
+draw/subsurf pointers, Object sculpt session, its PBVH and CCG pointers,
+and the Edit Mesh wrapper reference count after the successful rehearsal.
+This is explicitly observational, not a lifetime pin or a concurrent
+reader census. The native cache retirement helper refuses non-MDATA,
+borrowed Edit Mesh, evaluated mesh, CCG, draw/subsurf data, edit-data and
+frozen triangulation; no live cache is cleared here.
+
+The cumulative campaign still has eight processes per fixture and now
+requires a separate native cache restoration receipt for every fault and
+the positive case. The compact digest is a regression witness, not a
+collision-free proof of raw HR payload equality. Full live Depsgraph
+retirement, OpenSubdiv/CCG/PBVH retirement, live publication with a
+recoverable Undo commit and measured memory optimization are not yet
+implemented or qualified. Native compile/run required. FIX02 and port54
+untouched.

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -60,6 +61,8 @@
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_types.hh"
+#include "BKE_mesh_runtime.hh"
+#include "BKE_bvhutils.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_multires_separate_correction_plan.hh"
@@ -5817,6 +5820,117 @@ static bool mesh_separate_isolated_main_probe(Mesh &first, Mesh &second)
  * The original live Object, Mesh, modifier and edit wrapper are never
  * mutated. This is a rollback rehearsal, NOT a live Separate operator,
  * depsgraph synchronization boundary or Blender Undo implementation. */
+/* SEP10J1: native cache witness on privately owned MDATA meshes only.
+ * A compact regression digest is not a proof of reader retirement or an
+ * authority token. The actual live Main and its evaluated views must never
+ * be passed to these helpers. No high-resolution page is copied. */
+struct SeparatePrivateCacheWitness {
+  uint64_t digest = 14695981039346656037ull;
+  int verts = 0, faces = 0, corners = 0, triangles = 0;
+  bool operator==(const SeparatePrivateCacheWitness &) const = default;
+};
+
+static bool mesh_separate_private_cache_admitted(const Mesh &mesh)
+{
+  const auto &rt = *mesh.runtime;
+  return rt.wrapper_type == ME_WRAPPER_TYPE_MDATA && !rt.edit_mesh &&
+         !rt.mesh_eval && !rt.subdiv_ccg && !rt.subsurf_runtime_data &&
+         !rt.batch_cache && !rt.edit_data && !rt.corner_tris_cache.frozen;
+}
+
+static bool mesh_separate_private_cache_witness(const Mesh &mesh, SeparatePrivateCacheWitness &out)
+{
+  if (!mesh.runtime || !mesh_separate_private_cache_admitted(mesh) ||
+      mesh.verts_num <= 0 || mesh.faces_num <= 0 || mesh.corners_num <= 0)
+  {
+    return false;
+  }
+  out = {};
+  out.verts = mesh.verts_num;
+  out.faces = mesh.faces_num;
+  out.corners = mesh.corners_num;
+  const auto mix = [&](const auto &value) {
+    const auto *p = reinterpret_cast<const unsigned char *>(&value);
+    for (size_t i = 0; i < sizeof(value); i++) {
+      out.digest = (out.digest ^ p[i]) * 1099511628211ull;
+    }
+  };
+  const auto mix_vector = [&](const float3 &v) {
+    for (int axis = 0; axis < 3; axis++) {
+      if (!std::isfinite(v[axis])) return false;
+      mix(v[axis]);
+    }
+    return true;
+  };
+  const auto triangles = mesh.corner_tris();
+  const auto tri_faces = mesh.corner_tri_faces();
+  const auto corner_faces = mesh.corner_to_face_map();
+  const auto faces = mesh.faces();
+  if (triangles.size() != int64_t(mesh.corners_num) - 2 * int64_t(mesh.faces_num) ||
+      tri_faces.size() != triangles.size() || corner_faces.size() != mesh.corners_num)
+  {
+    return false;
+  }
+  out.triangles = int(triangles.size());
+  for (const int f : faces.index_range()) {
+    for (const int corner : faces[f]) {
+      if (corner_faces[corner] != f) return false;
+      mix(corner_faces[corner]);
+    }
+  }
+  for (const int64_t i : triangles.index_range()) {
+    const int f = tri_faces[i];
+    if (f < 0 || f >= mesh.faces_num) return false;
+    const int3 tri = triangles[i];
+    const IndexRange face = faces[f];
+    if (!face.contains(tri[0]) || !face.contains(tri[1]) || !face.contains(tri[2]) ||
+        tri[0] == tri[1] || tri[0] == tri[2] || tri[1] == tri[2])
+    {
+      return false;
+    }
+    mix(f);
+    for (int axis = 0; axis < 3; axis++) mix(tri[axis]);
+  }
+  const auto vn = mesh.vert_normals();
+  const auto fn = mesh.face_normals();
+  if (vn.size() != mesh.verts_num || fn.size() != mesh.faces_num) return false;
+  for (const float3 &n : vn) if (!mix_vector(n)) return false;
+  for (const float3 &n : fn) if (!mix_vector(n)) return false;
+  const auto bounds = mesh.bounds_min_max();
+  if (!bounds || !mix_vector(bounds->min) || !mix_vector(bounds->max)) return false;
+  const auto max_material = mesh.material_index_max();
+  if (!max_material) return false;
+  mix(*max_material);
+  for (const int material : mesh.material_indices_used()) mix(material);
+  /* BVH result is scoped to this call. No tree/span escapes into a journal
+   * that could subsequently exchange or invalidate its owning mesh. */
+  const auto bvh = mesh.bvh_corner_tris();
+  if (!bvh.tree || BLI_bvhtree_get_len(bvh.tree) != out.triangles) return false;
+  float lo[3], hi[3];
+  BLI_bvhtree_get_bounding_box(bvh.tree, lo, hi);
+  for (int axis = 0; axis < 3; axis++) {
+    if (!std::isfinite(lo[axis]) || !std::isfinite(hi[axis]) || lo[axis] > hi[axis]) {
+      return false;
+    }
+    mix(lo[axis]);
+    mix(hi[axis]);
+  }
+  return true;
+}
+
+static bool mesh_separate_private_retire_cache(Mesh &mesh)
+{
+  if (!mesh.runtime || !mesh_separate_private_cache_admitted(mesh)) return false;
+  BKE_mesh_runtime_clear_cache(&mesh);
+  const auto &rt = *mesh.runtime;
+  return mesh_separate_private_cache_admitted(mesh) &&
+         !rt.corner_tris_cache.data.is_cached() && !rt.corner_tri_faces_cache.is_cached() &&
+         !rt.corner_to_face_map_cache.is_cached() && !rt.bounds_cache.is_cached() &&
+         !rt.vert_normals_cache.is_cached() && !rt.face_normals_cache.is_cached() &&
+         !rt.bvh_cache_corner_tris.is_cached() && !rt.max_material_index.is_cached() &&
+         !rt.used_material_indices.is_cached();
+}
+
 static bool mesh_separate_cumulative_transaction_probe(
     Mesh &source_snapshot,
     Mesh &first,
@@ -5825,6 +5939,7 @@ static bool mesh_separate_cumulative_transaction_probe(
     MultiresModifierData &second_payload,
     const std::shared_ptr<BMEditMesh> &wrapper,
     const Mesh &live_mesh,
+    const Object &live_object,
     const bke::multires_layer_residual::SeparateAllocationLedger &ledger,
     const MultiresModifierData &live_payload,
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
@@ -5872,10 +5987,29 @@ static bool mesh_separate_cumulative_transaction_probe(
   const bool live_flush = live_wrapper->needs_flush_to_id;
   const int live_selectmode = live_wrapper->selectmode;
   const int live_mat_nr = live_wrapper->mat_nr;
+  /* Read-only source reader inventory, not a synchronization mechanism.
+   * In particular, a nonzero count or a raw CCG/PBVH pointer cannot safely
+   * be resolved by freeing caches on the original. */
+  if (!live_object.runtime || live_object.data != &live_mesh.id) return false;
+  const auto *live_eval = live_mesh.runtime->mesh_eval;
+  const auto *live_ccg = live_mesh.runtime->subdiv_ccg.get();
+  const auto *live_batch = live_mesh.runtime->batch_cache;
+  const auto *live_subsurf = live_mesh.runtime->subsurf_runtime_data;
+  const auto *live_session = live_object.runtime->sculpt_session;
+  const auto *live_pbvh = live_session ? live_session->pbvh.get() : nullptr;
+  const auto *live_session_ccg = live_session ? live_session->subdiv_ccg : nullptr;
+  const long live_wrapper_users = live_wrapper.use_count();
   const auto live_edit_unchanged = [&]() {
     return live_mesh.runtime->edit_mesh == live_wrapper && live_wrapper->bm == live_bmesh &&
            live_wrapper->needs_flush_to_id == live_flush &&
-           live_wrapper->selectmode == live_selectmode && live_wrapper->mat_nr == live_mat_nr;
+           live_wrapper->selectmode == live_selectmode && live_wrapper->mat_nr == live_mat_nr &&
+           live_mesh.runtime->mesh_eval == live_eval &&
+           live_mesh.runtime->subdiv_ccg.get() == live_ccg &&
+           live_mesh.runtime->batch_cache == live_batch &&
+           live_mesh.runtime->subsurf_runtime_data == live_subsurf &&
+           live_object.runtime->sculpt_session == live_session &&
+           (!live_session || (live_session->pbvh.get() == live_pbvh &&
+                              live_session->subdiv_ccg == live_session_ccg));
   };
   if (&first == &second || &source_snapshot == &first || &source_snapshot == &second ||
       !admitted(first) || !admitted(second) || !admitted(source_snapshot) ||
@@ -5894,6 +6028,22 @@ static bool mesh_separate_cumulative_transaction_probe(
   if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER")) {
     if (flag[0] < '1' || flag[0] > '7' || flag[1] != '\0') return false;
     fault = flag[0] - '0';
+  }
+  /* Establish independent compact baseline receipts on all three
+   * privately owned meshes, then retire those caches before lending any
+   * geometry. Preserve each donor's own persistent flags. */
+  SeparatePrivateCacheWitness full_cache, first_cache, second_cache;
+  const auto prepare_cache = [](Mesh &mesh, SeparatePrivateCacheWitness &witness) {
+    const auto flags = mesh.flag;
+    const bool valid = mesh_separate_private_cache_witness(mesh, witness);
+    const bool retired = mesh_separate_private_retire_cache(mesh);
+    mesh.flag = flags; /* Geometry is unchanged on this private donor. */
+    return valid && retired;
+  };
+  if (!prepare_cache(source_snapshot, full_cache) || !prepare_cache(first, first_cache) ||
+      !prepare_cache(second, second_cache))
+  {
+    return false;
   }
   std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
   if (!sandbox) return false;
@@ -6006,7 +6156,8 @@ static bool mesh_separate_cumulative_transaction_probe(
     std::shared_ptr<BMEditMesh> parked_edit;
     const BMEditMesh *old_edit_identity = nullptr;
     bool seeded = false, geometry = false, modifiers = false, edit = false, clean = true;
-    bool old_edit_restored = false;
+    bool old_edit_restored = false, old_cache_restored = false;
+    SeparatePrivateCacheWitness expected_full;
     void park_edit(const std::shared_ptr<BMEditMesh> &old)
     {
       BLI_assert(!original.runtime->edit_mesh && !parked_edit && !old_edit_identity);
@@ -6014,9 +6165,17 @@ static bool mesh_separate_cumulative_transaction_probe(
       old_edit_identity = old.get();
       parked_edit.swap(original.runtime->edit_mesh);
     }
-    void rollback()
+    void rollback(bool verify_cache = false)
     {
       if (edit) { original.runtime->edit_mesh.reset(); edit = false; }
+      /* Retire all private readers before returning their geometry owners.
+       * No live ID is involved. Keep the native retirement before swaps. */
+      if (seeded) clean &= mesh_separate_private_retire_cache(original);
+      if (geometry) {
+        const auto flags = second.flag;
+        clean &= mesh_separate_private_retire_cache(second);
+        second.flag = flags;
+      }
       if (BKE_collection_has_object(&collection, &child)) {
         clean &= BKE_collection_object_remove(&main, &collection, &child, false);
       }
@@ -6033,6 +6192,13 @@ static bool mesh_separate_cumulative_transaction_probe(
         mesh_separate_exchange_geometry_owners(original, first);
         geometry = false;
         original.tag_topology_changed();
+      }
+      if (seeded && verify_cache) {
+        SeparatePrivateCacheWitness restored;
+        old_cache_restored = mesh_separate_private_cache_witness(original, restored) &&
+                             restored == expected_full;
+        clean &= old_cache_restored;
+        clean &= mesh_separate_private_retire_cache(original);
       }
       if (parked_edit) {
         /* Old geometry and modifier graph are back; restore the old wrapper
@@ -6054,6 +6220,7 @@ static bool mesh_separate_cumulative_transaction_probe(
     ~Transaction() { rollback(); }
   } tx{*sandbox, *collection, *original, source_snapshot, first, second, *child,
        *original_mod, *child_mod, first_payload, second_payload};
+  tx.expected_full = full_cache;
   const auto restored = [&]() {
     return tx.clean && identity() && live_edit_unchanged() && !tx.parked_edit &&
            (!tx.old_edit_identity || tx.old_edit_restored) &&
@@ -6074,8 +6241,9 @@ static bool mesh_separate_cumulative_transaction_probe(
   };
   const auto fail_at = [&](int step) {
     if (fault != step) return false;
-    tx.rollback();
-    if (restored()) {
+    tx.rollback(true);
+    if (restored() && tx.old_cache_restored) {
+      std::fprintf(stderr, "[BSE_SEPARATE] cumulative_cache_rollback_after=%d full_cache_rebuilt=1 publish=0\n", step);
       if (step >= 2 && tx.old_edit_restored) {
         std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_rollback_after=%d old_wrapper_restored=1 publish=0\n", step);
       }
@@ -6087,6 +6255,12 @@ static bool mesh_separate_cumulative_transaction_probe(
   tx.seeded = true;
   original->tag_topology_changed();
   const auto old_inventory = inspect_storage(*original_mod, *original, true);
+  SeparatePrivateCacheWitness observed_full;
+  if (!mesh_separate_private_cache_witness(*original, observed_full) ||
+      !(observed_full == full_cache))
+  {
+    return false;
+  }
   if (!identity() || original->corners_num != full_corners ||
       old_inventory.rejected || old_inventory.binding != bke::multires_owner::Binding::Matched ||
       !(owners(*original, *original_mod) == old_before) || fail_at(1))
@@ -6099,6 +6273,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  if (!mesh_separate_private_retire_cache(*original)) return false;
   mesh_separate_exchange_geometry_owners(*original, first);
   tx.geometry = true;
   original->tag_topology_changed();
@@ -6122,6 +6297,23 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  /* Rebuild both partition views before borrowing the new Edit Mesh.
+   * The witness exercises native triangles, maps, normals, bounds, used
+   * materials and BVH, not the evaluated HR CCG or GPU draw cache. */
+  SeparatePrivateCacheWitness observed_first, observed_second;
+  if (!mesh_separate_private_cache_witness(*original, observed_first) ||
+      !mesh_separate_private_cache_witness(second, observed_second) ||
+      !(observed_first == first_cache) || !(observed_second == second_cache))
+  {
+    return false;
+  }
+  const auto second_flags = second.flag;
+  if (!mesh_separate_private_retire_cache(*original) ||
+      !mesh_separate_private_retire_cache(second))
+  {
+    return false;
+  }
+  second.flag = second_flags;
   original->runtime->edit_mesh = wrapper; /* Borrow only; caller retains BMesh owner. */
   tx.edit = true;
   const auto first_inventory = inspect_storage(*original_mod, *original, true);
@@ -6145,8 +6337,10 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
-  tx.rollback();
-  if (!restored() || !tx.old_edit_restored) return false;
+  tx.rollback(true);
+  if (!restored() || !tx.old_edit_restored || !tx.old_cache_restored ||
+      live_wrapper.use_count() != live_wrapper_users) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_private_cache_rebuild=3 full_cache_restored=1 live_reader_inventory_unchanged=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0\n");
@@ -6420,7 +6614,7 @@ static bool mesh_separate_native_transfer_probe(
         BKE_modifiers_findby_type(&source_object, eModifierType_Multires));
     if (!live_payload ||
         !mesh_separate_cumulative_transaction_probe(source_snapshot, *target_first, *target_second,
-                                                    target_first_mmd, target_second_mmd, wrapper, source, ledger,
+                                                    target_first_mmd, target_second_mmd, wrapper, source, source_object, ledger,
                                                     *live_payload, census))
     {
       return false;

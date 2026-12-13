@@ -22,6 +22,7 @@ PREFIX = "BLENDER_MULTIRES_SEPARATE_"
 SUCCESS = "cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
 OLD = "cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0"
 EDIT_JOURNAL = "cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0"
+CACHE = "cumulative_private_cache_rebuild=3 full_cache_restored=1 live_reader_inventory_unchanged=1 publish=0"
 TRANSFER = "native_exchange_rollback=2 publish=0"
 HANDOFF = "native_exchange_handoff=1 editmesh_handoff=1 publish=0"
 FLUSH = "detached_native_flush=1 publish=0"
@@ -56,7 +57,9 @@ def validate_case(code, receipt, log, step):
         return "[BSE_SEPARATE] " + marker in lines
     expected_markers = [TRANSFER, FLUSH]
     if step is None:
-        expected_markers.extend([SUCCESS, OLD, HANDOFF, EDIT_JOURNAL])
+        expected_markers.extend([SUCCESS, OLD, HANDOFF, EDIT_JOURNAL, CACHE])
+        if receipt.get("required_cache_log") != CACHE:
+            errors.append("missing private cache rebuild receipt requirement")
         if receipt.get("required_edit_journal_log") != EDIT_JOURNAL:
             errors.append("missing edit journal receipt requirement")
         if receipt.get("required_cumulative_log") != SUCCESS or receipt.get("required_old_payload_log") != OLD:
@@ -71,7 +74,11 @@ def validate_case(code, receipt, log, step):
             expected_markers.append(edit_rollback)
             if receipt.get("required_edit_rollback_log") != edit_rollback:
                 errors.append("missing old wrapper rollback receipt requirement")
-        for marker in (SUCCESS, OLD, HANDOFF, EDIT_JOURNAL):
+        cache_fault = f"cumulative_cache_rollback_after={step} full_cache_rebuilt=1 publish=0"
+        expected_markers.append(cache_fault)
+        if receipt.get("required_cache_rollback_log") != cache_fault:
+            errors.append("missing private cache rollback receipt requirement")
+        for marker in (SUCCESS, OLD, HANDOFF, EDIT_JOURNAL, CACHE):
             if has(marker):
                 errors.append("fault executed a success-only path: " + marker)
     for marker in expected_markers:

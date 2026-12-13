@@ -321,6 +321,7 @@ void BKE_mesh_runtime_clear_geometry(Mesh *mesh)
   mesh->runtime->corner_tri_faces_cache.tag_dirty();
   mesh->runtime->shrinkwrap_boundary_cache.tag_dirty();
   mesh->runtime->max_material_index.tag_dirty();
+  mesh->runtime->used_material_indices.tag_dirty();
   mesh->runtime->subsurf_face_dot_tags.clear_and_shrink();
   mesh->runtime->subsurf_optimal_display_edges.clear_and_shrink();
   mesh->runtime->spatial_groups.reset();
@@ -424,6 +425,7 @@ void Mesh::tag_visibility_changed()
 void Mesh::tag_material_index_changed()
 {
   this->runtime->max_material_index.tag_dirty();
+  this->runtime->used_material_indices.tag_dirty();
 }
 
 /** \} */

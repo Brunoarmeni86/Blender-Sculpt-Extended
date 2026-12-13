@@ -1821,7 +1821,7 @@ class Contract(unittest.TestCase):
         self.assertIn("tx.old_edit_restored", block)
         self.assertLess(block.index("tx.park_edit(live_wrapper)"),
                         block.index("mesh_separate_exchange_geometry_owners(*original, first)"))
-        rollback = block.split("void rollback()", 1)[1].split("~Transaction()", 1)[0]
+        rollback = block.split("void rollback(bool verify_cache = false)", 1)[1].split("~Transaction()", 1)[0]
         self.assertLess(rollback.index("mesh_separate_exchange_geometry_owners(original, first)"),
                         rollback.index("parked_edit.swap(original.runtime->edit_mesh)"))
         self.assertLess(rollback.index("parked_edit.swap(original.runtime->edit_mesh)"),
@@ -1859,6 +1859,32 @@ class Contract(unittest.TestCase):
         self.assertIn("forget_borrowed_separate_companions(dst)",clone)
         self.assertNotIn("release_all_to_owner()",clone)
 
+    def test_separate_private_cache_retirement_and_material_invalidation(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        helper=src.split("struct SeparatePrivateCacheWitness",1)[1].split("static bool mesh_separate_cumulative_transaction_probe(",1)[0]
+        for marker in ("!rt.mesh_eval", "!rt.subdiv_ccg", "!rt.batch_cache",
+                       "!rt.corner_tris_cache.frozen", "mesh.corner_tris()", "mesh.corner_to_face_map()",
+                       "mesh.vert_normals()", "mesh.face_normals()", "mesh.bounds_min_max()",
+                       "mesh.material_indices_used()", "mesh.bvh_corner_tris()",
+                       "BKE_mesh_runtime_clear_cache(&mesh)", "!rt.used_material_indices.is_cached()"):
+            self.assertIn(marker,helper)
+        block=src.split("static bool mesh_separate_cumulative_transaction_probe(",1)[1].split("/* SEP10C/D:",1)[0]
+        self.assertIn("prepare_cache(source_snapshot, full_cache)",block)
+        self.assertIn("prepare_cache(first, first_cache)",block)
+        self.assertIn("prepare_cache(second, second_cache)",block)
+        self.assertLess(block.index("mesh_separate_private_retire_cache(*original)"),
+                        block.index("mesh_separate_exchange_geometry_owners(*original, first)"))
+        self.assertIn("restored == expected_full",block)
+        self.assertIn("observed_first == first_cache",block)
+        self.assertIn("observed_second == second_cache",block)
+        self.assertIn("live_wrapper.use_count() != live_wrapper_users",block)
+        self.assertNotIn("mesh_separate_private_retire_cache(live_mesh)",block)
+        runtime=read("intern/mesh_runtime.cc")
+        clear=runtime.split("void BKE_mesh_runtime_clear_geometry(",1)[1].split("void Mesh::tag_edges_split()",1)[0]
+        material=runtime.split("void Mesh::tag_material_index_changed()",1)[1].split("/*",1)[0]
+        self.assertIn("used_material_indices.tag_dirty()",clear)
+        self.assertIn("used_material_indices.tag_dirty()",material)
+
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy
         kit=runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
@@ -1867,8 +1893,9 @@ class Contract(unittest.TestCase):
             return "\n".join("[BSE_SEPARATE] "+m for m in markers)
         receipt=dict(visible_state_unchanged=True, cumulative_fail_after=None,
                      result=kit["EXPECTED_SUCCESS"], required_cumulative_log=kit["SUCCESS"],
-                     required_old_payload_log=kit["OLD"], required_edit_journal_log=kit["EDIT_JOURNAL"])
-        markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"],kit["EDIT_JOURNAL"])
+                     required_old_payload_log=kit["OLD"], required_edit_journal_log=kit["EDIT_JOURNAL"],
+                     required_cache_log=kit["CACHE"])
+        markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"],kit["EDIT_JOURNAL"],kit["CACHE"])
         self.assertEqual(validate(0,receipt,log(*markers),None),[])
         self.assertTrue(validate(0,receipt,log(*markers[:-1]),None))
         self.assertTrue(validate(1,receipt,log(*markers),None))
@@ -1878,8 +1905,9 @@ class Contract(unittest.TestCase):
             edit_fault=f"cumulative_edit_rollback_after={i} old_wrapper_restored=1 publish=0"
             refusal=dict(visible_state_unchanged=True,cumulative_fail_after=i,
                          result=kit["REFUSAL"],required_fault_log=fault,
-                         required_edit_rollback_log=edit_fault if i >= 2 else None)
-            valid=[kit["TRANSFER"],kit["FLUSH"],fault]+([edit_fault] if i >= 2 else [])
+                         required_edit_rollback_log=edit_fault if i >= 2 else None,
+                         required_cache_rollback_log=f"cumulative_cache_rollback_after={i} full_cache_rebuilt=1 publish=0")
+            valid=[kit["TRANSFER"],kit["FLUSH"],fault,refusal["required_cache_rollback_log"]]+([edit_fault] if i >= 2 else [])
             self.assertEqual(validate(0,refusal,log(*valid),i),[])
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"]),i))
             self.assertTrue(validate(0,refusal,log(*valid,kit["HANDOFF"]),i))
