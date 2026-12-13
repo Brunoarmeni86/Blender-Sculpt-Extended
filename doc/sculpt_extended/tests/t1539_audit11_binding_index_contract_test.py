@@ -1532,7 +1532,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_native_editmesh_flush_witness(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        flush=src.split("static bool mesh_separate_verify_detached_flush(",1)[1].split("/* SEP10D2:",1)[0]
+        flush=src.split("static bool mesh_separate_verify_detached_flush(",1)[1].split("/* SEP10D3B:",1)[0]
         for marker in ("std::make_shared<BMEditMesh>()",
                        "staged_editmesh->bm = &bm",
                        "staged_editmesh->selectmode = original_editmesh.selectmode",
@@ -1693,6 +1693,27 @@ class Contract(unittest.TestCase):
         self.assertIn("--isolated-main",kit)
         self.assertIn("--main-fail-after",kit)
         self.assertIn("required_main_log",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_material_reference_rehearsal(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=src.split("static bool mesh_separate_material_reference_probe(",1)[1].split("/* SEP10D2:",1)[0]
+        for marker in ("first.mat[i] != material", "main.materials", "ID_TAG_EXTRAUSER",
+                       "ID_TAG_NO_USER_REFCOUNT", "IDWALK_READONLY", "w.part.mat[i]",
+                       "walk.seen == expected", "w.users + factor * w.multiplicity",
+                       "w.material->id.tag != w.tag",
+                       "BKE_libblock_management_usercounts_set(&main, &first)",
+                       "BKE_libblock_management_usercounts_set(&main, &second)",
+                       "material_refs_fault_after=%d rollback=1 publish=0",
+                       "material_refs=2 material_refs_rollback=1 publish=0"):
+            self.assertIn(marker,probe)
+        self.assertNotIn("BKE_libblock_management_main_add(",probe)
+        self.assertLess(probe.index("usercounts_clear(&main, &second)"),probe.index("usercounts_clear(&main, &first)"))
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        self.assertLess(transfer.index("mesh_separate_material_reference_probe(main, source,"),transfer.index("ledger.release_all_to_owner()"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--material-refs",kit)
+        self.assertIn("--material-fail-after",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_main_native_usercount_transition_contract(self):

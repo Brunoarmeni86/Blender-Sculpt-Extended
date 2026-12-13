@@ -5105,6 +5105,141 @@ static bool mesh_separate_verify_detached_flush(
   return true;
 }
 
+/* SEP10D3B: certify real local material references on detached candidate
+ * Mesh IDs. Never insert into the live Main or touch the original Mesh.
+ * Only direct Mesh material slots are admitted; other ID links and
+ * special real-user/linked-ID accounting are deliberately refused. */
+static bool mesh_separate_material_reference_probe(Main &main,
+                                                    const Mesh &source,
+                                                    Mesh &first,
+                                                    Mesh &second)
+{
+  if (source.totcol <= 0 || source.totcol > 64 || !source.mat ||
+      first.totcol != source.totcol || second.totcol != source.totcol ||
+      !first.mat || !second.mat || first.mat == second.mat ||
+      first.mat == source.mat || second.mat == source.mat)
+  {
+    return false;
+  }
+  std::unordered_map<Material *, int> multiplicity;
+  for (int i = 0; i < source.totcol; i++) {
+    Material *material = source.mat[i];
+    if (first.mat[i] != material || second.mat[i] != material) return false;
+    if (!material) continue;
+    bool in_main = false;
+    for (const Material &candidate : main.materials) {
+      if (&candidate == material) {
+        in_main = true;
+        break;
+      }
+    }
+    if (!in_main || material->id.lib || material->id.override_library ||
+        (material->id.tag & (ID_TAG_NO_MAIN | ID_TAG_NO_USER_REFCOUNT |
+                             ID_TAG_EXTRAUSER | ID_TAG_EXTRAUSER_SET)) ||
+        material->id.us < 0 || material->id.us > 1000000000)
+    {
+      return false;
+    }
+    multiplicity[material]++;
+  }
+  if (multiplicity.empty()) return false;
+  const auto only_material_slots = [](Mesh &part) {
+    if (!(part.id.tag & ID_TAG_NO_MAIN) || !(part.id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        part.id.lib || part.id.override_library || part.key || part.adt ||
+        part.runtime->edit_mesh || part.runtime->mesh_eval)
+    {
+      return false;
+    }
+    struct Walk {
+      Mesh &part;
+      int seen = 0;
+      bool valid = true;
+    } walk{part};
+    BKE_library_foreach_ID_link(nullptr, &part.id,
+                                [](LibraryIDLinkCallbackData *data) {
+                                  auto &w = *static_cast<Walk *>(data->user_data);
+                                  if (!*data->id_pointer) return IDWALK_RET_NOP;
+                                  for (int i = 0; i < w.part.totcol; i++) {
+                                    if (static_cast<const void *>(data->id_pointer) ==
+                                        static_cast<const void *>(&w.part.mat[i]) &&
+                                        w.part.mat[i] && *data->id_pointer == &w.part.mat[i]->id)
+                                    {
+                                      w.seen++;
+                                      return IDWALK_RET_NOP;
+                                    }
+                                  }
+                                  w.valid = false;
+                                  return IDWALK_RET_STOP_ITER;
+                                }, &walk, IDWALK_READONLY);
+    int expected = 0;
+    for (int i = 0; i < part.totcol; i++) expected += part.mat[i] != nullptr;
+    return walk.valid && walk.seen == expected;
+  };
+  if (!only_material_slots(first) || !only_material_slots(second)) return false;
+
+  struct MaterialWitness {
+    Material *material;
+    int users;
+    int tag;
+    int multiplicity;
+  };
+  std::vector<MaterialWitness> witnesses;
+  witnesses.reserve(multiplicity.size());
+  for (const auto &[material, count] : multiplicity) {
+    witnesses.push_back({material, material->id.us, material->id.tag, count});
+  }
+  const auto matches = [&](int factor) {
+    for (const MaterialWitness &w : witnesses) {
+      if (w.material->id.us != w.users + factor * w.multiplicity ||
+          w.material->id.tag != w.tag)
+      {
+        return false;
+      }
+    }
+    for (int i = 0; i < source.totcol; i++) {
+      if (first.mat[i] != source.mat[i] || second.mat[i] != source.mat[i]) return false;
+    }
+    return true;
+  };
+  struct Rollback {
+    Main &main;
+    Mesh &first, &second;
+    void undo()
+    {
+      BKE_libblock_management_usercounts_clear(&main, &second);
+      BKE_libblock_management_usercounts_clear(&main, &first);
+    }
+    ~Rollback() { undo(); }
+  } rollback{main, first, second};
+  int fault = 0;
+  if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_FAIL_AFTER")) {
+    if ((flag[0] != '1' && flag[0] != '2') || flag[1] != '\0') return false;
+    fault = flag[0] - '0';
+  }
+  const auto restored = [&]() {
+    return matches(0) && (first.id.tag & ID_TAG_NO_MAIN) &&
+           (second.id.tag & ID_TAG_NO_MAIN) &&
+           (first.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           (second.id.tag & ID_TAG_NO_USER_REFCOUNT);
+  };
+  const auto fail_at = [&](int step) {
+    if (fault != step) return false;
+    rollback.undo();
+    if (restored()) {
+      std::fprintf(stderr, "[BSE_SEPARATE] material_refs_fault_after=%d rollback=1 publish=0\n", step);
+    }
+    return true;
+  };
+  BKE_libblock_management_usercounts_set(&main, &first);
+  if (!matches(1) || (first.id.tag & ID_TAG_NO_USER_REFCOUNT) || fail_at(1)) return false;
+  BKE_libblock_management_usercounts_set(&main, &second);
+  if (!matches(2) || (second.id.tag & ID_TAG_NO_USER_REFCOUNT) || fail_at(2)) return false;
+  rollback.undo();
+  if (!restored()) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] material_refs=2 material_refs_rollback=1 publish=0\n");
+  return true;
+}
+
 /* SEP10D2: exercise real Main insertion and collection linkage on the
  * actual two detached candidate Mesh IDs, in a non-global Main containing
  * no scenes. Admit no references outside that Main. This is a rollback
@@ -5247,7 +5382,9 @@ static bool mesh_separate_native_transfer_probe(
     std::unique_ptr<BMesh, decltype(&BM_mesh_free)> &remaining_owner,
     const BMEditMesh &original_editmesh,
     bke::multires_layer_residual::SeparateAllocationLedger &ledger,
-    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
+    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages,
+    Main &main,
+    const Mesh &source)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
@@ -5468,6 +5605,11 @@ static bool mesh_separate_native_transfer_probe(
   if (rehearse_main && !mesh_separate_isolated_main_probe(*target_first, *target_second)) {
     return false;
   }
+  const char *material_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
+  const bool rehearse_material = material_flag && material_flag[0] == '1' && material_flag[1] == '\0';
+  if (rehearse_material && !mesh_separate_material_reference_probe(main, source, *target_first, *target_second)) {
+    return false;
+  }
   /* No further fallible admission after this point. Detached shells own
    * their moved native data; the old candidate descriptors are empty. */
   ledger.release_all_to_owner();
@@ -5601,7 +5743,7 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
  * live topology. BM_mesh_copy can refresh source index caches, but no
  * authoritative geometry, selection or layer payload is changed here.
  * Candidates are discarded even on success: this is not publication. */
-static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm)
+static const char *mesh_separate_prepare_selected_probe(Object &object, BMesh &live_bm, Main &main)
 try
 {
   using namespace bke::multires_layers;
@@ -5951,6 +6093,13 @@ try
   {
     return "Separate isolated Main rehearsal requires native transfer";
   }
+  const bool rehearse_main = main_probe_flag && main_probe_flag[0] == '1' && main_probe_flag[1] == '\0';
+  const char *material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
+  if (material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0' &&
+      (!transfer_native || rehearse_main))
+  {
+    return "Separate material reference rehearsal requires native transfer without isolated Main";
+  }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";
   }
@@ -6114,7 +6263,7 @@ try
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
         if (transfer_native) {
           if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  remaining, *original_editmesh, candidate_ledger, live_pages))
+                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh))
           {
             return "Separate detached native transfer or rollback witness failed";
           }
@@ -6176,7 +6325,7 @@ try
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
       if (transfer_native) {
         if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                remaining, *original_editmesh, candidate_ledger, live_pages))
+                                                remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh))
         {
           return "Separate detached native transfer or rollback witness failed";
         }
@@ -6215,7 +6364,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
       if (type == MESH_SEPARATE_SELECTED) {
         BMEditMesh *em = BKE_editmesh_from_object(base->object);
         if (em->bm->totfacesel > 0) {
-          if (const char *error = mesh_separate_prepare_selected_probe(*base->object, *em->bm)) {
+          if (const char *error = mesh_separate_prepare_selected_probe(*base->object, *em->bm, *bmain)) {
             BKE_report(op->reports, RPT_ERROR, error);
             return OPERATOR_CANCELLED;
           }

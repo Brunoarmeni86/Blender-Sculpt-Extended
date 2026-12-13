@@ -40,6 +40,10 @@ Use --isolated-main with --transfer and BLENDER_MULTIRES_SEPARATE_MAIN_V01=1
 for the actual two-Mesh, two-object, collection/user-count rehearsal in a
 non-global Main. Fixtures must have no external ID references.
 Use --main-fail-after 1..6 with matching environment flag for fault cases.
+Use --material-refs with --transfer (not --isolated-main) and
+BLENDER_MULTIRES_SEPARATE_MATERIAL_V01=1 on a saved local-material fixture.
+Use --material-fail-after 1 or 2 with the matching environment flag.
+
 """
 import argparse
 import json
@@ -86,8 +90,15 @@ def snapshot(obj):
                         tuple(sorted(c.name for c in o.users_collection)))
                        for o in bpy.data.objects))
     mesh_users = tuple(sorted((m.name, m.users) for m in bpy.data.meshes))
+    materials = tuple(sorted((m.name, m.as_pointer(), m.users) for m in bpy.data.materials))
+    slots = tuple(m.as_pointer() if m else None for m in obj.data.materials)
+    object_slots = tuple((s.link, s.material.as_pointer() if s.material else None)
+                         for s in obj.material_slots)
+    face_materials = sorted((tuple(loop[cid] for loop in face.loops), face.material_index)
+                            for face in bm.faces)
     return (verts, edges, faces, selection, layers, indices, history, active,
-            ids, mesh_users, obj.mode, tuple(sorted(bm.select_mode)))
+            ids, mesh_users, materials, slots, object_slots, face_materials,
+            obj.mode, tuple(sorted(bm.select_mode)))
 
 
 def main():
@@ -111,7 +122,16 @@ def main():
     parser.add_argument("--transfer-fail-after", type=int, choices=(1, 2))
     parser.add_argument("--isolated-main", action="store_true")
     parser.add_argument("--main-fail-after", type=int, choices=range(1, 7))
+    parser.add_argument("--material-refs", action="store_true")
+    parser.add_argument("--material-fail-after", type=int, choices=(1, 2))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.material_refs:
+        require(args.transfer and not args.isolated_main and args.transfer_fail_after is None and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01") == "1",
+                "material refs require native transfer without isolated Main")
+    if args.material_fail_after is not None:
+        require(args.material_refs and os.environ.get("BLENDER_MULTIRES_SEPARATE_MATERIAL_FAIL_AFTER") ==
+                str(args.material_fail_after), "matching material fault flag required")
     if args.isolated_main:
         require(args.transfer and args.transfer_fail_after is None and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_MAIN_V01") == "1",
@@ -157,6 +177,8 @@ def main():
     # Low count is visible through RNA; Axis-only fixtures may also be used
     # because successful native probe receipt is required below.
     require(len(obj.modifiers[0].sculpt_layers) > 0, "nonempty layers required")
+    if args.material_refs:
+        require(any(m is not None for m in obj.data.materials), "saved local material slots required")
     selected = {int(i) for i in args.faces.split(",") if i}
     require(selected and len(selected) < len(obj.data.polygons) and min(selected) >= 0
             and max(selected) < len(obj.data.polygons), "proper face subset required")
@@ -185,7 +207,7 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None else
+    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None or args.material_fail_after is not None else
                 "Separate detached native transfer and rollback validated; publication is not yet available" if args.transfer else
                 "Separate ordinary subset copy refused" if args.copy_fail_after is not None else
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
@@ -207,7 +229,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    required_fault_log = (f"isolated_main_fault_after={args.main_fail_after} rollback=1 publish=0" if args.main_fail_after is not None else
+    required_fault_log = (f"material_refs_fault_after={args.material_fail_after} rollback=1 publish=0" if args.material_fail_after is not None else
+                          f"isolated_main_fault_after={args.main_fail_after} rollback=1 publish=0" if args.main_fail_after is not None else
                           f"native_exchange_fault_after={args.transfer_fail_after} rollback=1 publish=0" if args.transfer_fail_after is not None else
                           f"clone_fault_after={args.copy_fail_after}" if args.copy_fail_after is not None else
                           f"remap_fault_after={args.remap_fail_after}" if args.remap_fail_after is not None else
@@ -230,7 +253,10 @@ def main():
                                           required_flush_log="detached_native_flush=1" if args.flush else None,
                                           required_transfer_logs=["native_exchange_rollback=2 publish=0",
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
-                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None else [],
+                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None else [],
+                                          material_fail_after=args.material_fail_after,
+                                          required_material_log="material_refs=2 material_refs_rollback=1 publish=0"
+                                                                if args.material_refs and args.material_fail_after is None else None,
                                           transfer_fail_after=args.transfer_fail_after,
                                           main_fail_after=args.main_fail_after,
                                           required_main_log="isolated_main_link=2 isolated_main_rollback=1 publish=0"
