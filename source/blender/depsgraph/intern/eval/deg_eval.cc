@@ -146,12 +146,14 @@ void calculate_pending_parents_for_node(const DepsgraphEvalState *state, Operati
   /* Update counters, applies for both visible and invisible IDs. */
   node->num_links_pending = 0;
   node->scheduled = false;
-  /* Invisible IDs requires no pending operations. */
-  if (!check_operation_node_visible(state, node)) {
-    return;
-  }
   /* No need to bother with anything if node is not tagged for update. */
   if ((node->flag & DEPSOP_FLAG_NEEDS_UPDATE) == 0) {
+    return;
+  }
+  /* ANG01A: Check visibility only after the update tag, as in Angelo 2.5
+   * (9fba39a672123dfaf88a2727daa9ff0c36ec8714, GPL-2.0-or-later).
+   * Counter initialization above must remain unconditional. */
+  if (!check_operation_node_visible(state, node)) {
     return;
   }
   for (Relation *rel : node->inlinks) {
