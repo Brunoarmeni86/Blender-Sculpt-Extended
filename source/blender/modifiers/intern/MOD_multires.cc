@@ -1490,6 +1490,144 @@ static void multires_ccg_settings_init(SubdivToCCGSettings *settings,
   settings->need_mask = has_mask;
 }
 
+/* SEP13E4A: the Q09 seed oracle below requires exactly one Axis and one
+ * Low on the same grid. Separate has two independent Low records, with
+ * optional two interior Axis records, and stitched boundary aliases.
+ * Keep the Q09 oracle intact. Independently rebuild a borrowed native
+ * reference for the owned reader, plus High-only and explicit Axis-only
+ * references to prove non-vacuous response at the declared sites. */
+static bool separate_session_ccg_oracle(const MultiresModifierData &mmd,
+                                       const Mesh &mesh,
+                                       const SubdivCCG &ccg,
+                                       const SubdivToCCGSettings &ccg_settings,
+                                       const int region)
+try
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_layers;
+  if (!G.background || !q09_corrected_fixture(mmd) ||
+      region < 1 || region > 4 || mmd.totlvl != 3 || mmd.sculptlvl != 3 ||
+      mesh.verts_num != 18 || mesh.faces_num != 8 || mesh.corners_num != 32 ||
+      !mmd.sculpt_layers.is_single() || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled || ccg_settings.resolution != 9 ||
+      !ccg_settings.need_normal || ccg.positions.size() != 800 ||
+      ccg.normals.size() != 800 || ccg.level != 3)
+    return false;
+  const auto faces = mesh.faces();
+  for (const int f : faces.index_range()) {
+    if (faces[f].size() != 4) return false;
+  }
+  const auto &layer = *static_cast<const MultiresSculptLayer *>(mmd.sculpt_layers.first);
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+      !is_effective(layer) || layer.base_deltas || layer.base_verts_num ||
+      !axis_stage_valid(layer) || !residual_stage_valid(layer) ||
+      layer.residual_stage_num != 2 || (layer.axis_stage_num != 0 && layer.axis_stage_num != 2) ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32)
+    return false;
+
+  constexpr int side = 5, area = 25;
+  std::vector<int> axis_slots, low_slots;
+  std::vector<MultiresAxisCorrection> explicit_axis;
+  const auto slot = [&](const auto &record, const bool axis) {
+    if (record.sample < 0 || record.sample >= area) return -1;
+    const int x = record.sample % side, y = record.sample / side;
+    const bool interior = x > 0 && x < 4 && y > 0 && y < 4;
+    const bool seam = x == 0 && y > 0 && y < 4;
+    const bool edge = x == 4 && y > 0 && y < 4;
+    const bool vertex = x == 4 && y == 4;
+    if (!(axis || region == 1 ? interior : region == 2 ? seam : region == 3 ? edge : vertex))
+      return -1;
+    for (int g = 0; g < 32; ++g)
+      if (mmd.sculpt_corner_ids[g] == record.corner_id) return g * area + record.sample;
+    return -1;
+  };
+  for (int i = 0; i < layer.axis_stage_num; ++i) {
+    const auto &record = layer.axis_stage[i];
+    const int index = slot(record, true);
+    if (index < 0) return false;
+    axis_slots.push_back(index);
+    explicit_axis.push_back({int64_t(index), record.tangent_z});
+  }
+  for (int i = 0; i < layer.residual_stage_num; ++i) {
+    const int index = slot(layer.residual_stage[i], false);
+    if (index < 0) return false;
+    low_slots.push_back(index);
+  }
+  std::sort(axis_slots.begin(), axis_slots.end());
+  std::sort(low_slots.begin(), low_slots.end());
+  if (std::adjacent_find(axis_slots.begin(), axis_slots.end()) != axis_slots.end() ||
+      std::adjacent_find(low_slots.begin(), low_slots.end()) != low_slots.end()) return false;
+  for (const int index : axis_slots)
+    if (std::binary_search(low_slots.begin(), low_slots.end(), index)) return false;
+  std::sort(explicit_axis.begin(), explicit_axis.end(),
+            [](const auto &a, const auto &b) { return a.slot < b.slot; });
+
+  Settings settings{};
+  BKE_multires_subdiv_settings_init(&settings, &mmd);
+  const auto reference = [&](const int kind) -> std::unique_ptr<SubdivCCG> {
+    std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> ref(
+        new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (!ref) return {};
+    displacement_attach_from_multires(ref.get(), &mesh, &mmd, float4x4::identity());
+    if (!ref->displacement_evaluator) return {};
+    if (kind == 2) {
+      if (!displacement_bind_staged_corrections(*ref, mesh, mmd)) return {};
+    }
+    else {
+      if (kind == 1 && !explicit_axis.empty() &&
+          !displacement_set_multires_axis_shadow(
+              *ref, layer, Span<MultiresAxisCorrection>(explicit_axis.data(), explicit_axis.size())))
+        return {};
+      ref->rc2_force_scalar = true;
+    }
+    if (!eval_begin_from_mesh(ref.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU)) return {};
+    auto local = ccg_settings;
+    local.need_mask = false;
+    return BKE_subdiv_to_ccg(*ref.release(), local, mesh, nullptr, false);
+  };
+  const auto equal = [](const float3 &a, const float3 &b) {
+    for (int i = 0; i < 3; ++i) {
+      if (!std::isfinite(a[i]) || !std::isfinite(b[i]) ||
+          std::memcmp(&a[i], &b[i], sizeof(float)) != 0) return false;
+    }
+    return true;
+  };
+  auto full = reference(2);
+  auto high = reference(0);
+  auto axis = explicit_axis.empty() ? std::unique_ptr<SubdivCCG>{} : reference(1);
+  if (!full || !high || (!explicit_axis.empty() && !axis) ||
+      full->positions.size() != 800 || full->normals.size() != 800 ||
+      high->positions.size() != 800 || (axis && axis->positions.size() != 800)) return false;
+  const auto &axis_positions = axis ? axis->positions : high->positions;
+  int mismatch = 0, normal_mismatch = 0, axis_changed = 0, low_changed = 0, axis_outside = 0;
+  bool targets_changed = true;
+  for (int i = 0; i < 800; ++i) {
+    mismatch += !equal(ccg.positions[i], full->positions[i]);
+    normal_mismatch += !equal(ccg.normals[i], full->normals[i]);
+    const bool a = !equal(axis_positions[i], high->positions[i]);
+    const bool l = !equal(full->positions[i], axis_positions[i]);
+    const bool axis_target = std::binary_search(axis_slots.begin(), axis_slots.end(), i);
+    const bool low_target = std::binary_search(low_slots.begin(), low_slots.end(), i);
+    axis_changed += a;
+    low_changed += l;
+    axis_outside += a && !axis_target;
+    targets_changed &= (!axis_target || a) && (!low_target || l);
+  }
+  const int aliases = region == 1 ? 1 : region == 4 ? 4 : 2;
+  const bool valid = mismatch == 0 && normal_mismatch == 0 &&
+                     axis_changed == layer.axis_stage_num && axis_outside == 0 &&
+                     low_changed == 2 * aliases && targets_changed;
+  std::printf("[BSE_SEPARATE_SESSION_ORACLE] result=%s region=%d samples=800 positions_diff=%d normals_diff=%d axis_changed=%d low_changed=%d axis_outside=%d targets=%d publish=0\n",
+              valid ? "MATCH" : "FAIL", region, mismatch, normal_mismatch,
+              axis_changed, low_changed, axis_outside, int(targets_changed));
+  std::fflush(stdout);
+  return valid;
+}
+catch (...) {
+  return false;
+}
+
 static Mesh *multires_as_ccg(MultiresModifierData *mmd,
                              const ModifierEvalContext *ctx,
                              Mesh *mesh,
@@ -1584,6 +1722,18 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
       std::fflush(stdout);
       if (!valid) {
         BKE_id_free(nullptr,result);
+        return nullptr;
+      }
+    }
+    else if (corrected && G.background &&
+             std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01") &&
+             std::strcmp(std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01"), "1") == 0) {
+      const char *region = std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_REGION");
+      if (!region || region[0] < '1' || region[0] > '4' || region[1] != '\0' ||
+          !separate_session_ccg_oracle(*mmd, *mesh, ccg, ccg_settings, region[0] - '0')) {
+        std::printf("[BSE_SEPARATE_SESSION_ORACLE] result=REFUSED publish=0\n");
+        std::fflush(stdout);
+        BKE_id_free(nullptr, result);
         return nullptr;
       }
     }

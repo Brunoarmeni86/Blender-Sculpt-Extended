@@ -21,13 +21,21 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(log):
+def verify(log, region, axis):
     lines = log.splitlines()
     require(not any(l.startswith("[BSE_SEPARATE_SESSION] phase=REFUSED") for l in lines),
             "native session refusal")
     ready = re.compile(r"\[BSE_SEPARATE_SESSION\] phase=READY ccg=([1-9]\d*) pbvh=([1-9]\d*) samples=800 publish=0")
     retired = re.compile(r"\[BSE_SEPARATE_SESSION\] phase=PBVH_RETIRED ccg=([1-9]\d*) pbvh=([1-9]\d*) publish=0")
     words_prefix = "[BSE_SEPARATE_SESSION_WORDS] "
+    oracle_prefix = "[BSE_SEPARATE_SESSION_ORACLE]"
+    aliases = 1 if region == 1 else 4 if region == 4 else 2
+    oracle = (f"{oracle_prefix} result=MATCH region={region} samples=800 "
+              f"positions_diff=0 normals_diff=0 axis_changed={axis} "
+              f"low_changed={2*aliases} axis_outside=0 targets=1 publish=0")
+    oracle_rows = [line for line in lines if line.startswith(oracle_prefix)]
+    require(oracle_rows and all(line == oracle for line in oracle_rows),
+            "independent corrected CCG oracle failed")
     reference = None
     ids = set()
     last = None
@@ -55,6 +63,7 @@ def verify(log):
             builds.append(pair)
             count += 1
         require(builds, "no actual rebuilt session in " + phase)
+        require(block.count(oracle) >= len(builds), "missing reference for rebuilt session " + phase)
         if last is not None:
             marker = f"[BSE_SEPARATE_SESSION] phase=PBVH_RETIRED ccg={last[0]} pbvh={last[1]} publish=0"
             dead = f"[AUDIT12_CCG_LIFETIME] phase=RETIRE generation={last[0]}"
@@ -109,12 +118,14 @@ def main():
                         "--disable-autoexec", str(fixture), "--python-exit-code", "1",
                         "--python", str(probe), "--", "--output", str(receipt)],
                         stdout=stream, stderr=subprocess.STDOUT, timeout=600, check=False,
-                        env=dict(env, BLENDER_USER_CONFIG=str(config))).returncode
+                        env=dict(env, BLENDER_USER_CONFIG=str(config),
+                                 BLENDER_MULTIRES_SEPARATE_SESSION_REGION=str(region))).returncode
                 require(code == 0, "native exit " + str(code))
                 j = json.loads(receipt.read_text(encoding="utf-8"))
                 require(j == dict(result="PASS", cycles=3, fixture_sha256=sha,
                                   source_snapshot_exact=True) and digest(fixture) == sha, "receipt")
-                stage.update(verify(log.read_text(encoding="utf-8", errors="replace")))
+                stage.update(verify(log.read_text(encoding="utf-8", errors="replace"),
+                                    region, 2 if name.endswith("carry") else 0))
                 stage["result"] = "PASS"
             except Exception as exc:
                 stage["error"] = str(exc)
