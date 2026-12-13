@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "MEM_guardedalloc.h"
 
@@ -35,6 +36,7 @@
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_bvh.hh"
 #include "BKE_layer.hh"
+#include "BKE_lib_id.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires_sculpt_layers.hh"
@@ -384,7 +386,8 @@ try
   using namespace bke::multires_layers;
   if (bm.totvert != mesh.verts_num || bm.totedge != mesh.edges_num ||
       bm.totface != mesh.faces_num || bm.totloop != mesh.corners_num ||
-      mmd.flags & eMultiresModifierFlag_UseCustomNormals ||
+      mesh.id.lib || ID_REAL_USERS(&mesh.id) != 1 ||
+      (mmd.flags & eMultiresModifierFlag_UseCustomNormals) ||
       mesh.attributes().contains("custom_normal") ||
       CustomData_has_layer_named(&bm.ldata, CD_PROP_INT16_2D, "custom_normal") ||
       CustomData_has_layer(&bm.ldata, CD_CUSTOMLOOPNORMAL) ||
@@ -395,6 +398,27 @@ try
   bke::multires_layer_residual::SeparateOwnedPages pages;
   if (!separate_source_ownership_valid(mesh, mmd, &pages)) return false;
   const auto attrs = mesh.attributes();
+  const auto exact_metadata = [&](const char *name, const bke::AttrDomain domain,
+                                  const CPPType &type, bool required) {
+    const auto meta = attrs.lookup_meta_data(name);
+    return meta ? meta->domain == domain &&
+                      meta->data_type == bke::cpp_type_to_attribute_type(type) : !required;
+  };
+  if (!exact_metadata(vertex_id_attribute, bke::AttrDomain::Point, CPPType::get<int>(), true)) {
+    return false;
+  }
+  for (const char *name : {corner_id_attribute, corner_prev_attribute,
+                           corner_next_attribute, corner_face_size_attribute})
+  {
+    if (!exact_metadata(name, bke::AttrDomain::Corner, CPPType::get<int>(), true)) return false;
+  }
+  if (!exact_metadata("crease_vert", bke::AttrDomain::Point, CPPType::get<float>(), false) ||
+      !exact_metadata("crease_edge", bke::AttrDomain::Edge, CPPType::get<float>(), false) ||
+      !exact_metadata("sharp_edge", bke::AttrDomain::Edge, CPPType::get<bool>(), false) ||
+      !exact_metadata("sharp_face", bke::AttrDomain::Face, CPPType::get<bool>(), false))
+  {
+    return false;
+  }
   const auto point_ids = attrs.lookup<int>(vertex_id_attribute, bke::AttrDomain::Point);
   const auto ids = attrs.lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
   const auto previous = attrs.lookup<int>(corner_prev_attribute, bke::AttrDomain::Corner);
@@ -448,6 +472,8 @@ try
   std::unordered_map<const BMEdge *, int> edges;
   verts.reserve(mesh.verts_num);
   edges.reserve(mesh.edges_num);
+  std::unordered_set<int> unique_point_ids;
+  unique_point_ids.reserve(mesh.verts_num);
   const auto positions = mesh.vert_positions();
   const auto mesh_edges = mesh.edges();
   const auto corner_verts = mesh.corner_verts();
@@ -461,7 +487,7 @@ try
   BM_ITER_MESH_INDEX (vert, &iter, &bm, BM_VERTS_OF_MESH, i) {
     if (i >= mesh.verts_num || !verts.emplace(vert, i).second ||
         BM_ELEM_CD_GET_INT(vert, vertex_offset) != point_ids.varray[i] ||
-        point_ids.varray[i] <= 0 ||
+        point_ids.varray[i] <= 0 || !unique_point_ids.insert(point_ids.varray[i]).second ||
         std::memcmp(vert->co, &positions[i][0], sizeof(float[3])) != 0 ||
         (vcrease && !same_float(BM_ELEM_CD_GET_FLOAT(vert, vc_offset), vcrease.varray[i])))
     {
@@ -609,10 +635,10 @@ void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
       auto *mmd = reinterpret_cast<MultiresModifierData *>(&md);
       if (bke::multires_layers::has_persistent_companions(*mmd)) {
         if (mmd == identity_corrected &&
-            bke::multires_layers::corrected_identity_storage_valid(*mmd, *mesh))
+            corrected_editmesh_identity_preflight(*mesh, *mmd, *bm))
         {
           /* The pre-conversion witness proved the exact native order and
-           * frame. The binding is still exact after conversion. No owner
+           * frame. Repeat the full page/cage witness after conversion. No owner
            * fields changed; do not enter the destructive general remapper. */
           std::fprintf(stderr, "[BSE_SEPARATE] corrected_identity_flush=1 free_data=%d\n", int(free_data));
           continue;
