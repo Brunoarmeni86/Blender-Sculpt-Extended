@@ -1660,7 +1660,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_isolated_main_publication_rehearsal(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        main=src.split("static bool mesh_separate_isolated_main_probe(",1)[1].split("/* SEP10C/D:",1)[0]
+        main=src.split("static bool mesh_separate_isolated_main_probe(",1)[1].split("/* SEP10D4C",1)[0]
         for marker in ("ID_TAG_NO_MAIN", "ID_TAG_NO_USER_REFCOUNT", "mesh.id.override_library",
                        "BKE_library_foreach_ID_link(nullptr, &mesh.id", "IDWALK_READONLY",
                        "if (*data->id_pointer)", "BKE_main_new()", "BKE_collection_add(sandbox.get(), nullptr",
@@ -1786,6 +1786,34 @@ class Contract(unittest.TestCase):
         self.assertIn("nonempty_identity ? &source_snapshot : nullptr",src)
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
         self.assertIn("--nonempty-identity",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_cumulative_native_transaction_contract(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block=src.split("static bool mesh_separate_cumulative_transaction_probe(",1)[1].split("/* SEP10C/D:",1)[0]
+        for marker in ("BKE_main_new()", "BKE_modifier_new(eModifierType_Multires)",
+                       "BLI_addtail(&ob.modifiers, md)", "mesh_separate_exchange_geometry_owners(*original, source_snapshot)",
+                       "mesh_separate_exchange_geometry_owners(*original, first)",
+                       "storage::exchange_separate_companion_payload(first_payload, *original_mod)",
+                       "storage::exchange_separate_companion_payload(second_payload, *child_mod)",
+                       "BKE_libblock_management_main_add(sandbox.get(), &second)",
+                       "BKE_libblock_management_main_add(sandbox.get(), child.get())",
+                       "original->runtime->edit_mesh = wrapper", "inspect_storage(*original_mod, *original, true)",
+                       "inspect_storage(*child_mod, second, true)", "owners(first, first_payload) == first_before",
+                       "owners(second, second_payload) == second_before", "cumulative_fault_after=%d rollback=1 publish=0",
+                       "cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"):
+            self.assertIn(marker,block)
+        for i in range(1,7):
+            self.assertIn("fail_at("+str(i)+")",block)
+        self.assertLess(block.index("original.runtime->edit_mesh.reset()"),block.index("BKE_libblock_management_main_remove(&main, &child)"))
+        self.assertLess(block.index("storage::exchange_separate_companion_payload(child_mod, second_payload)"),
+                        block.index("mesh_separate_exchange_geometry_owners(original, first)"))
+        self.assertNotIn("ledger.release_all_to_owner()",block)
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        self.assertLess(transfer.index("mesh_separate_cumulative_transaction_probe(source_snapshot,"),transfer.index("ledger.release_all_to_owner()"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--cumulative",kit)
+        self.assertIn("--cumulative-fail-after",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_main_native_usercount_transition_contract(self):

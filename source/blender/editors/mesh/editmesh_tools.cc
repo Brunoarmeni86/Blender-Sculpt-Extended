@@ -5810,6 +5810,239 @@ static bool mesh_separate_isolated_main_probe(Mesh &first, Mesh &second)
   return true;
 }
 
+/* SEP10D4C–E: single reversible transaction in a scene-free Main.
+ * The actual candidate Mesh and modifier allocations are used, not a
+ * second dense clone. The source snapshot seeds the stable original.
+ * The original live Object, Mesh, modifier and edit wrapper are never
+ * mutated. This is a rollback rehearsal, NOT a live Separate operator,
+ * depsgraph synchronization boundary or Blender Undo implementation. */
+static bool mesh_separate_cumulative_transaction_probe(
+    Mesh &source_snapshot,
+    Mesh &first,
+    Mesh &second,
+    MultiresModifierData &first_payload,
+    MultiresModifierData &second_payload,
+    const std::shared_ptr<BMEditMesh> &wrapper,
+    const bke::multires_layer_residual::SeparateAllocationLedger &ledger)
+{
+  using namespace bke::multires_layers;
+  namespace storage = bke::multires_layer_residual;
+  const auto admitted = [](Mesh &mesh) {
+    if (!(mesh.id.tag & ID_TAG_NO_MAIN) || !(mesh.id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        mesh.id.lib || mesh.id.override_library || mesh.key || mesh.adt ||
+        mesh.totcol || mesh.mat || mesh.texcomesh || !mesh.runtime ||
+        mesh.runtime->edit_mesh || mesh.runtime->mesh_eval || mesh.runtime->subdiv_ccg ||
+        mesh.runtime->batch_cache || mesh.attribute_storage.dna_attributes ||
+        mesh.attribute_storage.dna_attributes_num || mesh.fdata_legacy.layers ||
+        mesh.totface_legacy || mesh.vert_data.external || mesh.edge_data.external ||
+        mesh.face_data.external || mesh.corner_data.external ||
+        mesh.vert_data.pool || mesh.edge_data.pool || mesh.face_data.pool || mesh.corner_data.pool)
+    {
+      return false;
+    }
+    bool valid = true;
+    BKE_library_foreach_ID_link(nullptr, &mesh.id,
+                                [](LibraryIDLinkCallbackData *data) {
+                                  if (*data->id_pointer) {
+                                    *static_cast<bool *>(data->user_data) = false;
+                                  }
+                                  return IDWALK_RET_NOP;
+                                }, &valid, IDWALK_READONLY);
+    return valid;
+  };
+  const auto no_modifier_links = [](const MultiresModifierData &mmd) {
+    return !mmd.sculpt_displacement_texture && !mmd.sculpt_displacement_map_object &&
+           !mmd.sculpt_shrinkwrap_target && !mmd.sculpt_shrinkwrap_aux_target &&
+           !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled;
+  };
+  if (&first == &second || &source_snapshot == &first || &source_snapshot == &second ||
+      !admitted(first) || !admitted(second) || !admitted(source_snapshot) ||
+      !no_modifier_links(first_payload) || !no_modifier_links(second_payload) ||
+      !wrapper || !wrapper->bm || wrapper->bm->totloop != first.corners_num ||
+      source_snapshot.corners_num != int64_t(first.corners_num) + second.corners_num ||
+      first.corners_num <= 0 || second.corners_num <= 0 ||
+      !separate_modifier_pair_provenance_valid(first_payload, second_payload, ledger))
+  {
+    return false;
+  }
+  int fault = 0;
+  if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER")) {
+    if (flag[0] < '1' || flag[0] > '6' || flag[1] != '\0') return false;
+    fault = flag[0] - '0';
+  }
+  std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
+  if (!sandbox) return false;
+  Mesh *original = BKE_id_new<Mesh>(sandbox.get(), "SEP cumulative original");
+  Object *original_object = BKE_id_new<Object>(sandbox.get(), "SEP cumulative original");
+  Collection *collection = BKE_collection_add(sandbox.get(), nullptr, "SEP cumulative collection");
+  const auto free_object = [](Object *object) { BKE_id_free(nullptr, object); };
+  std::unique_ptr<Object, decltype(free_object)> child(
+      BKE_id_new_nomain<Object>("SEP cumulative child"), free_object);
+  if (!original || !original_object || !collection || !child) return false;
+  original_object->type = child->type = OB_MESH;
+  original_object->data = &original->id;
+  id_us_plus(&original->id);
+  child->data = &second.id;
+  if (!BKE_collection_object_add_notest(sandbox.get(), collection, original_object)) return false;
+  /* Actual heap allocated native modifiers, owned by their Objects.
+   * Their companion fields start empty. Copy only scalar configuration;
+   * never copy ModifierData list links, runtime or owning ID pointers. */
+  const auto add_modifier = [](Object &ob, const MultiresModifierData &settings) {
+    ModifierData *md = BKE_modifier_new(eModifierType_Multires);
+    if (!md) return static_cast<MultiresModifierData *>(nullptr);
+    BLI_addtail(&ob.modifiers, md);
+    auto *mmd = reinterpret_cast<MultiresModifierData *>(md);
+    mmd->lvl = settings.lvl;
+    mmd->sculptlvl = settings.sculptlvl;
+    mmd->renderlvl = settings.renderlvl;
+    mmd->totlvl = settings.totlvl;
+    mmd->flags = settings.flags;
+    mmd->quality = settings.quality;
+    mmd->uv_smooth = settings.uv_smooth;
+    mmd->boundary_smooth = settings.boundary_smooth;
+    return mmd;
+  };
+  MultiresModifierData *original_mod = add_modifier(*original_object, first_payload);
+  MultiresModifierData *child_mod = add_modifier(*child, second_payload);
+  if (!original_mod || !child_mod) return false;
+
+  struct Owners {
+    const void *attributes, *offsets, *sharing, *base, *mask, *binding, *layers, *colors, *facesets;
+    int corners;
+    bool operator==(const Owners &) const = default;
+  };
+  const auto owners = [](const Mesh &mesh, const MultiresModifierData &mmd) {
+    return Owners{mesh.attribute_storage.runtime, mesh.face_offset_indices,
+                  mesh.runtime->face_offsets_sharing_info,
+                  CustomData_get_layer(&mesh.corner_data, CD_MDISPS),
+                  CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK),
+                  mmd.sculpt_corner_ids, mmd.sculpt_layers.first, mmd.sculpt_color_grids,
+                  mmd.sculpt_face_set_grids, mesh.corners_num};
+  };
+  const Owners first_before = owners(first, first_payload);
+  const Owners second_before = owners(second, second_payload);
+  const int full_corners = source_snapshot.corners_num;
+  const auto *full_attrs = source_snapshot.attribute_storage.runtime;
+  const auto *full_offsets = source_snapshot.face_offset_indices;
+  const auto *full_sharing = source_snapshot.runtime->face_offsets_sharing_info;
+  const auto *original_runtime = original->runtime;
+  const int original_users = original->id.us, object_users = original_object->id.us;
+  const unsigned original_uid = original->id.session_uid, object_uid = original_object->id.session_uid;
+  const int second_users = second.id.us, child_users = child->id.us;
+  const auto identity = [&]() {
+    return original->id.session_uid == original_uid && original_object->id.session_uid == object_uid &&
+           original->id.us == original_users && original_object->id.us == object_users &&
+           original_object->data == &original->id && original->runtime == original_runtime &&
+           original_object->modifiers.first == &original_mod->modifier &&
+           BKE_collection_has_object(collection, original_object);
+  };
+  /* Every borrowed owner returns to its ledger-backed descriptor before
+   * either native Object destructor is allowed to see the modifier. */
+  struct Transaction {
+    Main &main;
+    Collection &collection;
+    Mesh &original, &source, &first, &second;
+    Object &child;
+    MultiresModifierData &original_mod, &child_mod, &first_payload, &second_payload;
+    bool seeded = false, geometry = false, modifiers = false, edit = false, clean = true;
+    void rollback()
+    {
+      if (edit) { original.runtime->edit_mesh.reset(); edit = false; }
+      if (BKE_collection_has_object(&collection, &child)) {
+        clean &= BKE_collection_object_remove(&main, &collection, &child, false);
+      }
+      if (!(child.id.tag & ID_TAG_NO_MAIN)) BKE_libblock_management_main_remove(&main, &child);
+      BKE_libblock_management_usercounts_clear(&main, &child);
+      if (!(second.id.tag & ID_TAG_NO_MAIN)) BKE_libblock_management_main_remove(&main, &second);
+      BKE_libblock_management_usercounts_clear(&main, &second);
+      if (modifiers) {
+        storage::exchange_separate_companion_payload(child_mod, second_payload);
+        storage::exchange_separate_companion_payload(original_mod, first_payload);
+        modifiers = false;
+      }
+      if (geometry) {
+        mesh_separate_exchange_geometry_owners(original, first);
+        geometry = false;
+        original.tag_topology_changed();
+      }
+      if (seeded) {
+        mesh_separate_exchange_geometry_owners(original, source);
+        seeded = false;
+        original.tag_topology_changed();
+      }
+    }
+    ~Transaction() { rollback(); }
+  } tx{*sandbox, *collection, *original, source_snapshot, first, second, *child,
+       *original_mod, *child_mod, first_payload, second_payload};
+  const auto restored = [&]() {
+    return tx.clean && identity() && sandbox->objects.count() == 1 && sandbox->meshes.count() == 1 &&
+           !BKE_collection_has_object(collection, child.get()) &&
+           !original->runtime->edit_mesh && original->corners_num == 0 &&
+           source_snapshot.corners_num == full_corners &&
+           source_snapshot.attribute_storage.runtime == full_attrs &&
+           source_snapshot.face_offset_indices == full_offsets &&
+           source_snapshot.runtime->face_offsets_sharing_info == full_sharing &&
+           owners(first, first_payload) == first_before && owners(second, second_payload) == second_before &&
+           !original_mod->sculpt_corner_ids && original_mod->sculpt_layers.is_empty() &&
+           !child_mod->sculpt_corner_ids && child_mod->sculpt_layers.is_empty() &&
+           second.id.us == second_users && child->id.us == child_users &&
+           (second.id.tag & ID_TAG_NO_MAIN) && (second.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           (child->id.tag & ID_TAG_NO_MAIN) && (child->id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           separate_modifier_pair_provenance_valid(first_payload, second_payload, ledger);
+  };
+  const auto fail_at = [&](int step) {
+    if (fault != step) return false;
+    tx.rollback();
+    if (restored()) {
+      std::fprintf(stderr, "[BSE_SEPARATE] cumulative_fault_after=%d rollback=1 publish=0\n", step);
+    }
+    return true;
+  };
+  mesh_separate_exchange_geometry_owners(*original, source_snapshot);
+  tx.seeded = true;
+  original->tag_topology_changed();
+  if (!identity() || original->corners_num != full_corners || fail_at(1)) return false;
+  mesh_separate_exchange_geometry_owners(*original, first);
+  tx.geometry = true;
+  original->tag_topology_changed();
+  if (!identity() || original->corners_num != first_before.corners || fail_at(2)) return false;
+  storage::exchange_separate_companion_payload(first_payload, *original_mod);
+  storage::exchange_separate_companion_payload(second_payload, *child_mod);
+  tx.modifiers = true;
+  if (!(owners(*original, *original_mod) == first_before) ||
+      !(owners(second, *child_mod) == second_before) ||
+      !separate_modifier_pair_provenance_valid(*original_mod, *child_mod, ledger) || fail_at(3))
+  {
+    return false;
+  }
+  BKE_libblock_management_main_add(sandbox.get(), &second);
+  if ((second.id.tag & ID_TAG_NO_MAIN) || fail_at(4)) return false;
+  BKE_libblock_management_main_add(sandbox.get(), child.get());
+  if ((child->id.tag & ID_TAG_NO_MAIN) || second.id.us != second_users + 1 ||
+      !BKE_collection_object_add_notest(sandbox.get(), collection, child.get()) ||
+      child->id.us != child_users + 1 || fail_at(5))
+  {
+    return false;
+  }
+  original->runtime->edit_mesh = wrapper; /* Borrow only; caller retains BMesh owner. */
+  tx.edit = true;
+  const auto first_inventory = inspect_storage(*original_mod, *original, true);
+  const auto second_inventory = inspect_storage(*child_mod, second, true);
+  if (!identity() || sandbox->meshes.count() != 2 || sandbox->objects.count() != 2 ||
+      child->data != &second.id || child->modifiers.first != &child_mod->modifier ||
+      original->runtime->edit_mesh.get() != wrapper.get() || second.runtime->edit_mesh ||
+      first_inventory.rejected || second_inventory.rejected ||
+      first_inventory.binding != bke::multires_owner::Binding::Matched ||
+      second_inventory.binding != bke::multires_owner::Binding::Matched || fail_at(6))
+  {
+    return false;
+  }
+  tx.rollback();
+  if (!restored()) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0\n");
+  return true;
+}
+
 /* SEP10C/D: an actual native owner transfer, but only between NO_MAIN,
  * NO_USER_REFCOUNT Mesh IDs and detached modifier descriptors. The generic
  * ID swap moves Mesh data, runtime, implicit-sharing handles and system
@@ -6068,6 +6301,13 @@ static bool mesh_separate_native_transfer_probe(
   const bool nonempty_identity = nonempty_flag && nonempty_flag[0] == '1' && nonempty_flag[1] == '\0';
   if (identity_flag && identity_flag[0] == '1' && identity_flag[1] == '\0' &&
       !mesh_separate_stable_identity_probe(*target_first, nonempty_identity ? &source_snapshot : nullptr))
+  {
+    return false;
+  }
+  const char *cumulative_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01");
+  if (cumulative_flag && cumulative_flag[0] == '1' && cumulative_flag[1] == '\0' &&
+      !mesh_separate_cumulative_transaction_probe(source_snapshot, *target_first, *target_second,
+                                                  target_first_mmd, target_second_mmd, wrapper, ledger))
   {
     return false;
   }
@@ -6580,6 +6820,13 @@ try
       !(identity_probe_flag && identity_probe_flag[0] == '1' && identity_probe_flag[1] == '\0'))
   {
     return "Separate nonempty identity rehearsal requires stable identity rehearsal";
+  }
+  const char *cumulative_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01");
+  if (cumulative_probe_flag && cumulative_probe_flag[0] == '1' && cumulative_probe_flag[1] == '\0' &&
+      (!transfer_native || rehearse_main ||
+       (material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0')))
+  {
+    return "Separate cumulative rehearsal requires native transfer and reference-free candidates";
   }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";

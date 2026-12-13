@@ -134,7 +134,17 @@ def main():
     parser.add_argument("--stable-identity", action="store_true")
     parser.add_argument("--identity-fault", action="store_true")
     parser.add_argument("--nonempty-identity", action="store_true")
+    parser.add_argument("--cumulative", action="store_true")
+    parser.add_argument("--cumulative-fail-after", type=int, choices=range(1, 7))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.cumulative:
+        require(args.transfer and not args.isolated_main and not args.material_refs and
+                args.transfer_fail_after is None and not args.identity_fault and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01") == "1",
+                "cumulative requires native transfer and reference-free candidates")
+    if args.cumulative_fail_after is not None:
+        require(args.cumulative and os.environ.get("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER") ==
+                str(args.cumulative_fail_after), "matching cumulative fault flag required")
     if args.stable_identity:
         require(args.transfer and args.transfer_fail_after is None and
                 args.main_fail_after is None and args.material_fail_after is None and
@@ -240,7 +250,7 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None or args.material_fail_after is not None or args.object_material_fault or args.identity_fault else
+    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None or args.material_fail_after is not None or args.object_material_fault or args.identity_fault or args.cumulative_fail_after is not None else
                 "Separate detached native transfer and rollback validated; publication is not yet available" if args.transfer else
                 "Separate ordinary subset copy refused" if args.copy_fail_after is not None else
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
@@ -262,7 +272,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    required_fault_log = ("stable_identity_fault=1 rollback=1 publish=0" if args.identity_fault else
+    required_fault_log = (f"cumulative_fault_after={args.cumulative_fail_after} rollback=1 publish=0" if args.cumulative_fail_after is not None else
+                          "stable_identity_fault=1 rollback=1 publish=0" if args.identity_fault else
                           "object_material_fault=1 rollback=1 publish=0" if args.object_material_fault else
                           f"material_refs_fault_after={args.material_fail_after} rollback=1 publish=0" if args.material_fail_after is not None else
                           f"isolated_main_fault_after={args.main_fail_after} rollback=1 publish=0" if args.main_fail_after is not None else
@@ -288,7 +299,10 @@ def main():
                                           required_flush_log="detached_native_flush=1" if args.flush else None,
                                           required_transfer_logs=["native_exchange_rollback=2 publish=0",
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
-                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault else [],
+                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault and args.cumulative_fail_after is None else [],
+                                          cumulative_fail_after=args.cumulative_fail_after,
+                                          required_cumulative_log="cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
+                                                                  if args.cumulative and args.cumulative_fail_after is None else None,
                                           identity_fault=args.identity_fault,
                                           required_nonempty_identity_log="nonempty_identity_exchange=1 isolated_triangulation_rebuild=3 rollback=1 publish=0"
                                                                          if args.nonempty_identity else None,
