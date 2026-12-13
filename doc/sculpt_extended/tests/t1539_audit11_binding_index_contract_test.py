@@ -2001,7 +2001,10 @@ class Contract(unittest.TestCase):
         block = src.split("static bool mesh_separate_main_rehearsal(", 1)[1].split(
             "static wmOperatorStatus edbm_separate_exec(", 1)[0]
         self.assertIn("BKE_object_try_free_derived_caches(evaluated)", block)
-        self.assertIn("~Transaction() { rollback(); }", block)
+        self.assertIn("~Transaction()", block)
+        self.assertIn("eMesh_Flag old_flags", block)
+        self.assertIn("child_owner.release()", block)
+        self.assertIn("second_owner.release()", block)
         self.assertNotIn("BKE_main_new()", block)
         self.assertNotIn("BKE_object_free_derived_caches(", block)
         self.assertLess(block.index("BKE_object_try_free_derived_caches(evaluated)"),

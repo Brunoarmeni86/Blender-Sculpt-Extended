@@ -8183,7 +8183,9 @@ try
     Mesh &mesh, &first, &second;
     MultiresModifierData &mmd, &child_mod, &first_payload, &second_payload;
     std::shared_ptr<BMEditMesh> old_edit;
-    short old_flags;
+    eMesh_Flag old_flags;
+    std::unique_ptr<Object, decltype(free_object)> &child_owner;
+    decltype(pair.second) &second_owner;
     bool parked = false, geometry = false, payload = false, edit = false, clean = true;
     bool finished = false;
     bool rollback()
@@ -8224,9 +8226,16 @@ try
       finished = true;
       return clean;
     }
-    ~Transaction() { rollback(); }
+    ~Transaction()
+    {
+      rollback();
+      /* On unexpected native unlink failure do not free an ID still
+       * owned by the real Main, even during exception unwinding. */
+      if (child_owner && !(child.id.tag & ID_TAG_NO_MAIN)) child_owner.release();
+      if (second_owner && !(second.id.tag & ID_TAG_NO_MAIN)) second_owner.release();
+    }
   } tx{*main, *collection, object, *child, *mesh, *pair.first, *pair.second,
-       *mmd, child_mod, pair.first_payload, pair.second_payload, old_edit, short(old_flags)};
+       *mmd, child_mod, pair.first_payload, pair.second_payload, old_edit, old_flags, child, pair.second};
   /* All expected failures share a real rollback and full byte comparison.
    * Keep source IDs and native edit wrapper, not just equivalent new IDs. */
   const auto finish = [&](int step) {
