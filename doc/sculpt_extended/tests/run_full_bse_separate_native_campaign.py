@@ -38,7 +38,8 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def validate_case(code, receipt, log, step, direct=False, memory=False, mode="ordinary"):
+def validate_case(code, receipt, log, step, direct=False, memory=False, mode="ordinary",
+                  ccg_retirement=False):
     """Do not trust a generic CANCELLED/refusal or a self-reported PASS."""
     errors = []
     if code != 0:
@@ -115,6 +116,29 @@ def validate_case(code, receipt, log, step, direct=False, memory=False, mode="or
     for line in lines:
         if line.startswith("[BSE_SEPARATE] ") and "publish=1" in line:
             errors.append("unexpected publication")
+    if ccg_retirement:
+        import re
+        pattern = (r"\[BSE_SEPARATE_CCG_RETIRE\] phase=(\w+) generation=([1-9]\d*) "
+                   r"samples=(\d+) words=(\d+) exact=([01]) retired=1 publish=0")
+        rows = [line.strip() for line in log.splitlines()
+                if line.strip().startswith("[BSE_SEPARATE_CCG_RETIRE]")]
+        expected = [("baseline_first", 400, 0), ("baseline_second", 400, 0), ("old", 800, 0)]
+        if step is None or step >= 6:
+            expected += [("first", 400, 1), ("second", 400, 1)]
+        expected.append(("restored", 800, 1))
+        actual, generations = [], []
+        for line in rows:
+            match = re.fullmatch(pattern, line)
+            if not match:
+                errors.append("invalid native CCG retirement marker")
+                continue
+            phase, gen, samples, words, exact = match.groups()
+            if int(words) != 6 * int(samples):
+                errors.append("incomplete position/normal words")
+            actual.append((phase, int(samples), int(exact)))
+            generations.append(int(gen))
+        if actual != expected or len(set(generations)) != len(generations):
+            errors.append("wrong CCG retirement/rebuild order or repeated generation")
     return errors
 
 
@@ -265,6 +289,8 @@ def main():
     parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo", "edit-undo-retry"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
+    parser.add_argument("--ccg-retirement", action="store_true",
+                        help="corrected L3 private CCG retirement/rebuild qualification")
     parser.add_argument("--direct-copy", action="store_true",
                         help="disconnected fixtures only; qualify direct BMesh partition")
     parser.add_argument("--memory", action="store_true",
@@ -272,6 +298,8 @@ def main():
     parser.add_argument("--memory-benchmark", action="store_true",
                         help="ordinary isolated success only; use fully guarded allocator")
     args = parser.parse_args()
+    if args.ccg_retirement and args.mode not in ("numeric", "carry"):
+        parser.error("--ccg-retirement requires corrected mode")
     if args.memory_benchmark and (args.mode != "ordinary" or not args.memory):
         parser.error("--memory-benchmark requires --mode ordinary --memory")
     blender = args.blender.resolve(strict=True)
@@ -290,6 +318,7 @@ def main():
                     fixture=str(fixture), fixture_sha256=fixture_before,
                     probe_sha256=sha256(probe), mode=args.mode, object=args.object,
                     faces=args.faces, direct_copy=args.direct_copy, memory=args.memory,
+                    ccg_retirement=args.ccg_retirement,
                     scope="isolated_memory_success_only" if args.memory_benchmark else "full_isolated_campaign",
                     allocator="fully_guarded" if args.memory_benchmark else "default",
                     cases=[])
@@ -297,6 +326,8 @@ def main():
     env_base = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     for flag in ("PREPARE_V01", "SYNC_V01", "FLUSH_V01", "TRANSFER_V01", "CUMULATIVE_V01"):
         env_base[PREFIX + flag] = "1"
+    if args.ccg_retirement:
+        env_base[PREFIX + "CCG_RETIRE_V01"] = "1"
     if args.direct_copy:
         env_base[PREFIX + "DIRECT_SUBSET_V01"] = "1"
     if args.memory:
@@ -337,7 +368,8 @@ def main():
         except (OSError, ValueError):
             pass
         log = log_path.read_text(encoding="utf-8", errors="replace")
-        errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory, args.mode)
+        errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory,
+                               args.mode, args.ccg_retirement)
         if args.memory_benchmark and not fully_guarded_memory_witness(log):
             errors.append("fully guarded allocator startup witness missing or repeated")
         if launch_error:

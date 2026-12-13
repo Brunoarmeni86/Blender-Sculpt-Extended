@@ -1996,6 +1996,24 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e2_private_ccg_retirement_contract(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static bool mesh_separate_private_ccg_retire(", 1)[1].split(
+            "static bool mesh_separate_correction_words(", 1)[0]
+        self.assertIn("ccg_settings.need_normal = true", block)
+        self.assertIn("displacement_bind_staged_corrections", block)
+        self.assertIn("observed != *expected", block)
+        self.assertIn("mesh.runtime->subdiv_ccg = std::move(ccg)", block)
+        self.assertIn("BKE_mesh_runtime_clear_cache(&mesh)", block)
+        self.assertIn("state->alive.load", block)
+        self.assertIn('"restored", observed, &old_ccg_words', src)
+        self.assertIn('"first", observed_first_ccg, &first_ccg_words', src)
+        self.assertIn('"second", observed_second_ccg, &second_ccg_words', src)
+        for name in ("run_full_bse_separate_native_campaign.py",
+                     "run_full_bse_separate_boundary_transactions.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13b_sparse_correction_rollback_contract(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         helper = src.split("static bool mesh_separate_correction_words(", 1)[1].split(

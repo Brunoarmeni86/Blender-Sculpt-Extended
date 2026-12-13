@@ -35,20 +35,27 @@ def main():
     for name in ("blender", "interior-fixtures", "boundary-fixtures", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--ccg-retirement", action="store_true")
+    parser.add_argument("--expected-binary",
+                        help="SHA256 of a newly built E2 binary (required for retirement lane)")
     args = parser.parse_args()
     require(args.timeout > 0, "positive timeout required")
+    require(bool(args.expected_binary) == args.ccg_retirement,
+            "new binary SHA required only for CCG retirement lane")
+    expected_binary = args.expected_binary.lower() if args.ccg_retirement else BINARIES["d5"]
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     blender = args.blender.resolve(strict=True)
     here = Path(__file__).resolve().parent
     manifest = dict(result="INCOMPLETE", scope="private disconnected L3 transactions only",
-                    stages=[], blender_sha256=digest(blender))
+                    stages=[], blender_sha256=digest(blender),
+                    ccg_retirement=args.ccg_retirement)
     def write():
         (out / "results.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     env = {k:v for k,v in os.environ.items()
            if not k.upper().startswith(("BLENDER_MULTIRES_SEPARATE_", "BSE_RC2_"))}
     try:
-        require(manifest["blender_sha256"] == BINARIES["d5"], "pinned D5 executable")
+        require(manifest["blender_sha256"] == expected_binary, "pinned executable")
         jobs = []
         for (origin, name), (sha, geometry, region) in FIXTURES.items():
             if origin not in ("interior", "d5"):
@@ -75,12 +82,15 @@ def main():
                                "--timeout", str(args.timeout)]
                     if direct:
                         command.append("--direct-copy")
+                    if args.ccg_retirement:
+                        command.append("--ccg-retirement")
                     with (out / (name + ".log")).open("wb") as stream:
                         rc = subprocess.run(command, env=env, stdout=stream,
                                             stderr=subprocess.STDOUT, check=False,
                                             timeout=8 * (args.timeout + 30) + 60).returncode
                     campaign = read(dest / "campaign.json")
-                    require(campaign.get("blender_sha256") == BINARIES["d5"] and
+                    require(campaign.get("blender_sha256") == expected_binary and
+                            campaign.get("ccg_retirement") is args.ccg_retirement and
                             campaign.get("fixture_sha256") == sha and
                             campaign.get("mode") == mode and
                             campaign.get("direct_copy") is direct and
@@ -98,7 +108,8 @@ def main():
                         receipt_path = dest / (case["case"] + ".json")
                         receipt = read(receipt_path) if receipt_path.is_file() else None
                         issues = validate_case(case["exit_code"], receipt, log,
-                                               None if i == 0 else i, direct, False, mode)
+                                               None if i == 0 else i, direct, False, mode,
+                                               args.ccg_retirement)
                         if (issues or case.get("result") != "PASS" or
                                 case.get("input_unchanged") is not True):
                             errors.append(dict(case=case["case"], errors=issues or case.get("errors", [])))
@@ -121,7 +132,8 @@ def main():
     except Exception as exc:
         manifest.update(result="FAIL", error=str(exc))
     write()
-    print("BSE SEP13E1 PRIVATE BOUNDARY TRANSACTIONS: " + manifest["result"], flush=True)
+    label = "SEP13E2 PRIVATE CCG RETIREMENT" if args.ccg_retirement else "SEP13E1 PRIVATE BOUNDARY TRANSACTIONS"
+    print("BSE " + label + ": " + manifest["result"], flush=True)
     return 0 if manifest["result"] == "PASS" else 1
 
 

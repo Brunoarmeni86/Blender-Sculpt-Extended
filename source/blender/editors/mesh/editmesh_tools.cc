@@ -54,6 +54,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_deform.hh"
 #include "BKE_editmesh.hh"
+#include "BKE_global.hh"
 #include "BKE_key.hh"
 #include "BKE_layer.hh"
 #include "BKE_lib_id.hh"
@@ -72,6 +73,9 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_report.hh"
+#include "BKE_subdiv.hh"
+#include "BKE_subdiv_ccg.hh"
+#include "BKE_subdiv_eval.hh"
 
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_build.hh"
@@ -5932,6 +5936,91 @@ static bool mesh_separate_private_retire_cache(Mesh &mesh)
          !rt.used_material_indices.is_cached();
 }
 
+/* SEP13E2: construct a real, stitched CCG on a private candidate, then
+ * retire it through the native Mesh runtime cache path BEFORE moving any
+ * geometry or modifier owners. The strong State reference owns observation
+ * metadata only, never the CCG. No live reader is invalidated here. */
+static bool mesh_separate_private_ccg_retire(
+    Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const char *phase,
+    std::vector<uint32_t> &words,
+    const std::vector<uint32_t> *expected = nullptr)
+try
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_layers;
+  if (!G.background || !mesh.runtime || !mesh_separate_private_cache_admitted(mesh) ||
+      !correction_stage_present(mmd) || mmd.totlvl != 3 || mesh.corners_num <= 0 ||
+      mesh.corners_num > 32 || mmd.sculpt_displacement_enabled ||
+      mmd.sculpt_shrinkwrap_enabled ||
+      !bke::multires_journal::native_lifetime_probe_enabled()) return false;
+  const auto faces = mesh.faces();
+  for (const int face : faces.index_range()) {
+    if (faces[face].size() != 4) return false;
+  }
+  const auto inventory = inspect_storage(mmd, mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched)
+    return false;
+  Settings settings{};
+  BKE_multires_subdiv_settings_init(&settings, &mmd);
+  std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> subdiv(
+      new_from_mesh(&settings, &mesh), bke::subdiv::free);
+  if (!subdiv) return false;
+  displacement_attach_from_multires(subdiv.get(), &mesh, &mmd);
+  if (!subdiv->displacement_evaluator ||
+      !displacement_bind_staged_corrections(*subdiv, mesh, mmd) ||
+      !eval_begin_from_mesh(subdiv.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+    return false;
+  SubdivToCCGSettings ccg_settings{};
+  ccg_settings.resolution = 9;
+  ccg_settings.need_normal = true;
+  auto ccg = BKE_subdiv_to_ccg(*subdiv.release(), ccg_settings, mesh, nullptr, false);
+  const int samples = mesh.corners_num * 25;
+  if (!ccg || ccg->positions.size() != samples || ccg->normals.size() != samples)
+    return false;
+  const auto state = ccg->sculpt_lifetime_witness.observe().lock();
+  if (!state || !state->generation || !state->alive.load(std::memory_order_acquire))
+    return false;
+  std::vector<uint32_t> observed;
+  observed.reserve(size_t(samples) * 6);
+  const auto capture = [&](const auto &values) {
+    for (const float3 &v : values) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(v[axis])) return false;
+        uint32_t bits;
+        static_assert(sizeof(bits) == sizeof(float));
+        std::memcpy(&bits, &v[axis], sizeof(bits));
+        observed.push_back(bits);
+      }
+    }
+    return true;
+  };
+  if (!capture(ccg->positions) || !capture(ccg->normals) ||
+      (expected && observed != *expected)) {
+    std::fprintf(stderr, "[BSE_SEPARATE_CCG_RETIRE] phase=%s result=REFUSED reason=geometry_or_normals publish=0\n", phase);
+    return false;
+  }
+  /* Attach only after all fallible vector work. This is a private Mesh
+   * whose runtime owns no other evaluated reader. Native clear destroys
+   * the CCG and its borrowed displacement descriptor in this scope. */
+  const auto flags = mesh.flag;
+  mesh.runtime->subdiv_ccg = std::move(ccg);
+  BKE_mesh_runtime_clear_cache(&mesh);
+  mesh.flag = flags;
+  if (mesh.runtime->subdiv_ccg || state->alive.load(std::memory_order_acquire) ||
+      !mesh_separate_private_cache_admitted(mesh)) return false;
+  words.swap(observed);
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_CCG_RETIRE] phase=%s generation=%llu samples=%d words=%zu exact=%d retired=1 publish=0\n",
+      phase, static_cast<unsigned long long>(state->generation), samples, words.size(),
+      int(expected != nullptr));
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 /* SEP13B: exact sparse correction witness, not a dense surface copy.
  * Invoke only after native owner/provenance admission. Store field words,
  * including signed zeros and the referenced materialized High samples;
@@ -6111,6 +6200,10 @@ static bool mesh_separate_cumulative_transaction_probe(
     return false;
   }
   const bool corrected = correction_stage_present(live_payload);
+  const char *ccg_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CCG_RETIRE_V01");
+  const bool retire_ccg = ccg_flag && ccg_flag[0] == '1' && ccg_flag[1] == '\0';
+  if (retire_ccg && (!corrected || !G.background || live_payload.totlvl != 3))
+    return false;
   std::vector<uint32_t> source_words, first_words, second_words;
   if (corrected &&
       (!mesh_separate_correction_words(live_mesh, live_payload, source_words) ||
@@ -6147,6 +6240,11 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  std::vector<uint32_t> first_ccg_words, second_ccg_words;
+  if (retire_ccg &&
+      (!mesh_separate_private_ccg_retire(first, first_payload, "baseline_first", first_ccg_words) ||
+       !mesh_separate_private_ccg_retire(second, second_payload, "baseline_second", second_ccg_words)))
+    return false;
   std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
   if (!sandbox) return false;
   Mesh *original = BKE_id_new<Mesh>(sandbox.get(), "SEP cumulative original");
@@ -6261,6 +6359,8 @@ static bool mesh_separate_cumulative_transaction_probe(
     bool seeded = false, geometry = false, modifiers = false, edit = false, clean = true;
     bool old_edit_restored = false, old_cache_restored = false;
     SeparatePrivateCacheWitness expected_full;
+    bool retire_ccg = false;
+    std::vector<uint32_t> old_ccg_words;
     void park_edit(const std::shared_ptr<BMEditMesh> &old)
     {
       BLI_assert(!original.runtime->edit_mesh && !parked_edit && !old_edit_identity);
@@ -6297,6 +6397,11 @@ static bool mesh_separate_cumulative_transaction_probe(
         original.tag_topology_changed();
       }
       if (seeded && verify_cache) {
+        if (retire_ccg) {
+          std::vector<uint32_t> observed;
+          clean &= mesh_separate_private_ccg_retire(
+              original, original_mod, "restored", observed, &old_ccg_words);
+        }
         SeparatePrivateCacheWitness restored;
         old_cache_restored = mesh_separate_private_cache_witness(original, restored) &&
                              restored == expected_full;
@@ -6324,6 +6429,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   } tx{*sandbox, *collection, *original, source_snapshot, first, second, *child,
        *original_mod, *child_mod, first_payload, second_payload};
   tx.expected_full = full_cache;
+  tx.retire_ccg = retire_ccg;
   const auto restored = [&]() {
     return tx.clean && identity() && live_edit_unchanged() && !tx.parked_edit &&
            (!tx.old_edit_identity || tx.old_edit_restored) &&
@@ -6372,6 +6478,9 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  if (retire_ccg &&
+      !mesh_separate_private_ccg_retire(*original, *original_mod, "old", tx.old_ccg_words))
+    return false;
   if (!identity() || original->corners_num != full_corners ||
       old_inventory.rejected || old_inventory.binding != bke::multires_owner::Binding::Matched ||
       !(owners(*original, *original_mod) == old_before) || fail_at(1))
@@ -6428,6 +6537,14 @@ static bool mesh_separate_cumulative_transaction_probe(
     return false;
   }
   second.flag = second_flags;
+  if (retire_ccg) {
+    std::vector<uint32_t> observed_first_ccg, observed_second_ccg;
+    if (!mesh_separate_private_ccg_retire(
+            *original, *original_mod, "first", observed_first_ccg, &first_ccg_words) ||
+        !mesh_separate_private_ccg_retire(
+            second, *child_mod, "second", observed_second_ccg, &second_ccg_words))
+      return false;
+  }
   original->runtime->edit_mesh = wrapper; /* Borrow only; caller retains BMesh owner. */
   tx.edit = true;
   const auto first_inventory = inspect_storage(*original_mod, *original, true);
