@@ -110,5 +110,16 @@ int main(){
   check(predict(sweeps,c,100,50,30,20,0,2,3).empty());
   check(predict({{{0,0,0},{0,0,0},1}},c,100,50,30,20,0,2,4)==std::vector<U>({4}));
   for(U i=0;i<2000;i++){auto r=predict(sweeps,c,100,i%101,i%41,20,i%21,3,4);if(!r.empty())check(i%101+i%41+4*r.size()<=100&&i%21+4*r.size()<=20);}
-  std::cout<<"PASS 100000 slots, 2000 delta replacements with rollback, 2000 prediction budget cases\n";
+  // Idle eviction is explicitly caller-selected; pinned or in-flight pages refuse.
+  for(U i=0;i<1000;i++){
+    Ledger e(100);Key k{1,2,3,4,5,6,i};auto a=e.reserve(k,20,5);check(bool(a));
+    check(!e.evict_idle(*a)&&e.used()==25);
+    check(e.submit(*a,1)&&!e.evict_idle(*a));
+    check(e.advance(1)&&e.publish(*a,k)&&e.used()==20);
+    auto pin=e.pin(*a,k);check(bool(pin));check(!e.evict_idle(*a));
+    check(e.unpin(*pin,3)&&!e.evict_idle(*a));
+    check(e.advance(2)&&!e.evict_idle(*a));
+    check(e.advance(3)&&e.evict_idle(*a)&&!e.evict_idle(*a)&&e.used()==0);
+  }
+  std::cout<<"PASS 100000 slots, 2000 delta replacements, 2000 prediction budget cases, 1000 idle eviction cases\n";
 }
