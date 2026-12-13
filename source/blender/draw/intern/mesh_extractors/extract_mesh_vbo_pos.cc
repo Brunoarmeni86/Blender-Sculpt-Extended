@@ -12,6 +12,7 @@
 #include "extract_mesh.hh"
 
 #include "draw_subdivision.hh"
+#include "extract_mesh_vbo_update.hh"
 
 namespace blender::draw {
 
@@ -91,6 +92,33 @@ static void extract_loose_positions_subdiv(const DRWSubdivCache &subdiv_cache,
   const IndexMask &loose_verts = mr.loose_verts;
   const int loose_edges_num = mr.loose_edges.size();
   if (loose_verts.is_empty() && loose_edges_num == 0) {
+    return;
+  }
+
+  /* ANG02: stage one contiguous range, preserving duplicated segment endpoints.
+   * Check all narrowing before using the bounded upload path. */
+  const int batch_resolution = subdiv_cache.resolution;
+  const int batch_verts_per_edge = subdiv_verts_per_coarse_edge(subdiv_cache);
+  const int64_t batch_edge_verts = int64_t(loose_edges_num) * batch_verts_per_edge;
+  const int64_t batch_count = batch_edge_verts + loose_verts.size();
+  if (batch_verts_per_edge >= 0 && batch_resolution > 0 &&
+      int64_t(batch_verts_per_edge) == 2 * (int64_t(batch_resolution) - 1) &&
+      batch_count >= 0 && batch_count <= std::numeric_limits<int>::max() &&
+      extract_mesh_vbo_update<float3>(
+          vbo, subdiv_cache.num_subdiv_loops, int(batch_count),
+          [&](const IndexRange range, MutableSpan<float3> data) {
+            for (const int dst : data.index_range()) {
+              const int64_t i = range.start() + dst;
+              if (i < batch_edge_verts) {
+                const int64_t edge = i / batch_verts_per_edge;
+                const int64_t point = (i % batch_verts_per_edge + 1) / 2;
+                data[dst] = subdiv_cache.loose_edge_positions[edge * batch_resolution + point];
+              }
+              else {
+                data[dst] = mr.vert_positions[loose_verts[i - batch_edge_verts]];
+              }
+            }
+          })) {
     return;
   }
 
