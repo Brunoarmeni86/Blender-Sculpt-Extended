@@ -5112,13 +5112,21 @@ static bool mesh_separate_native_transfer_probe(
     Mesh &second,
     MultiresModifierData &first_candidate,
     MultiresModifierData &second_candidate,
-    BMesh &remaining,
+    std::unique_ptr<BMesh, decltype(&BM_mesh_free)> &remaining_owner,
     const BMEditMesh &original_editmesh,
     bke::multires_layer_residual::SeparateAllocationLedger &ledger,
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
+  if (!remaining_owner) return false;
+  BMesh &remaining = *remaining_owner;
+  int fault = 0;
+  if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_TRANSFER_FAIL_AFTER")) {
+    if (flag[0] == '1' && flag[1] == '\0') fault = 1;
+    else if (flag[0] == '2' && flag[1] == '\0') fault = 2;
+    else return false;
+  }
   const auto private_mesh = [](const Mesh &part) {
     return (part.id.tag & ID_TAG_NO_MAIN) && (part.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
            !part.id.lib && !part.key && !part.adt && part.texcomesh != &part &&
@@ -5265,6 +5273,10 @@ static bool mesh_separate_native_transfer_probe(
   if (!matches(*target_first, target_first_mmd, a)) return false;
   exchange.rollback();
   if (!restored()) return false;
+  if (fault == 1) {
+    std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_fault_after=1 rollback=1 publish=0\n");
+    return false;
+  }
 
   exchange.first();
   exchange.second();
@@ -5276,6 +5288,10 @@ static bool mesh_separate_native_transfer_probe(
   target_first->runtime->edit_mesh.reset();
   exchange.rollback();
   if (!wrapper_matches || !restored()) return false;
+  if (fault == 2) {
+    std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_fault_after=2 rollback=1 publish=0\n");
+    return false;
+  }
   std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_rollback=2 publish=0\n");
 
   /* Successful detached handoff. The ordinary native modifier destructor
@@ -5300,9 +5316,16 @@ static bool mesh_separate_native_transfer_probe(
    * their moved native data; the old candidate descriptors are empty. */
   ledger.release_all_to_owner();
   exchange.stage = 0;
+  /* Transfer the BMesh to the private native wrapper explicitly. Unlike
+   * shared_ptr destruction, the native Edit Mesh free API releases bm. */
+  wrapper->bm = remaining_owner.release();
+  target_first->runtime->edit_mesh = wrapper;
+  BKE_editmesh_free_data(wrapper.get());
+  wrapper->bm = nullptr;
+  target_first->runtime->edit_mesh.reset();
   clear(target_second_mmd);
   clear(target_first_mmd);
-  std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_handoff=1 publish=0\n");
+  std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_handoff=1 editmesh_handoff=1 publish=0\n");
   return true;
 }
 
@@ -5928,7 +5951,7 @@ try
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
         if (transfer_native) {
           if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  *remaining, *original_editmesh, candidate_ledger, live_pages))
+                                                  remaining, *original_editmesh, candidate_ledger, live_pages))
           {
             return "Separate detached native transfer or rollback witness failed";
           }
@@ -5988,14 +6011,14 @@ try
         return "Separate detached Edit Mesh native flush mismatch";
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
-        if (transfer_native) {
-          if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  *remaining, *original_editmesh, candidate_ledger, live_pages))
-          {
-            return "Separate detached native transfer or rollback witness failed";
-          }
-          return "Separate detached native transfer and rollback validated; publication is not yet available";
+      if (transfer_native) {
+        if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
+                                                remaining, *original_editmesh, candidate_ledger, live_pages))
+        {
+          return "Separate detached native transfer or rollback witness failed";
         }
+        return "Separate detached native transfer and rollback validated; publication is not yet available";
+      }
     }
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
