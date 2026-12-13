@@ -460,6 +460,7 @@ set(SRC
   BKE_mesh_mirror.hh
   BKE_mesh_remap.hh
   BKE_mesh_remesh_voxel.hh
+  BKE_voxel_remesh_budget.hh
   BKE_mesh_runtime.hh
   BKE_mesh_sample.hh
   BKE_mesh_tangent.hh
