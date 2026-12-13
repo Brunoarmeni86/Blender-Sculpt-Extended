@@ -40,12 +40,14 @@ template<class Row> std::optional<Side> half(const Row &r,int start,int N,int gr
 // CCG-compatible field names; instantiated against synthetic native-shaped
 // fixtures here. Native caller holds topology lease and proves manifold vertex fans.
 template<class CCG> std::optional<Graph> graph(const CCG &c) {
+  if(c.grid_size<2||c.grid_size>4097||c.grids_num<1)return {};
   int N=c.grid_size-1, n=c.grids_num;
-  if(N<1||N>4096||(N&(N-1))||n<1) return {};
+  if(N&(N-1))return {};
   Graph g; std::vector<std::array<bool,4>> used(size_t(n),std::array<bool,4>{});
   auto mark=[&](int a,int s){if(a<0||a>=n||used[a][s])return false;used[a][s]=true;return true;};
   int end=0;
-  for(auto face:c.faces) {
+  for(size_t f=0;f<size_t(c.faces.size());f++) {
+    auto face=c.faces[f];
     if(face.start()!=end||face.size()<3||face.size()>n-end)return {};
     int first=face.start();end+=face.size();
     for(int a=first;a<end;a++) {int b=a+1==end?first:a+1;
@@ -63,7 +65,7 @@ template<class CCG> std::optional<Graph> graph(const CCG &c) {
       if(uint64_t(rows[r].size())!=uint64_t(2*(N+1)))return {};
       for(int h=0;h<2;h++) {
         auto s=half(rows[r],h*(N+1),N,n);
-        if(!s||!mark(s->grid,s->side))return {};
+        if(!s||s->reverse!=(h==0)||!mark(s->grid,s->side))return {};
         halves[r][h]=*s;
       }
       if(halves[r][0].grid==halves[r][1].grid)return {};
@@ -144,6 +146,7 @@ int main(){
     // Independently identify expected shared vertex half-edges: both halves
     // must connect different faces, with endpoint coordinates mapping correctly.
     int outer=0;for(auto e:g->links)if(e.a<4&&e.b>=4){outer++;check(e.sa==1||e.sa==2);check(e.sb==1||e.sb==2);
+      check(e.a==b[e.b-4]); // first quad uses vertex IDs 0,1,2,3
       auto pa=point(e.a,e.sa,0,N),pb=point(e.b,e.sb,e.reverse?N:0,N);
       auto va=(pa.x==N&&pa.y==N),vb=(pb.x==N&&pb.y==N);check(va==vb);
     }check(outer==2);
