@@ -1918,6 +1918,12 @@ class Contract(unittest.TestCase):
         self.assertIn('len(result.get("lanes", [])) == 5', bootstrap)
         seed = (root / "full_bse_separate_seed_native.py").read_text()
         self.assertIn("if not args.reference_free:", seed)
+        self.assertIn('choices=range(2, 9), default=2', seed)
+        self.assertIn("range(args.level)", seed)
+        self.assertIn('receipt.get("level") == args.level', bootstrap)
+        self.assertIn('receipt.get("ccg_samples") == 32 *', bootstrap)
+        self.assertIn('"--level", str(args.level)', bootstrap)
+        self.assertLessEqual(32 * ((1 << 7) + 1) ** 2, 1048576)
 
     def test_sep12g_native_api_compatibility(self):
         root = Path("source/blender/editors")

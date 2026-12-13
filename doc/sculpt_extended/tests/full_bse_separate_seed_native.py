@@ -39,6 +39,8 @@ def positions(obj):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--level", type=int, choices=range(2, 9), default=2,
+                        help="native Multires level; bounded by Separate diagnostic scope")
     parser.add_argument("--reference-free", action="store_true",
                         help="omit material slots for isolated ownership campaign")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
@@ -74,8 +76,9 @@ def main():
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     mod = obj.modifiers.new("SeparateMultires", "MULTIRES")
-    for _ in range(2):
+    for _ in range(args.level):
         done(bpy.ops.object.multires_subdivide(modifier=mod.name), "subdivide")
+    require(mod.total_levels == args.level, "requested Multires level not reached")
     mod.levels = mod.sculpt_levels = mod.total_levels
     done(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt")
     done(bpy.ops.sculpt.multires_layer_add(), "add layer")
@@ -130,6 +133,9 @@ def main():
         "result": "PASS", "object": obj.name, "faces": [0,1,2,3],
         "reference_free": args.reference_free,
         "base_faces": len(obj.data.polygons), "level": mod.total_levels,
+        "evaluated_vertices": len(full),
+        "nominal_quads": len(obj.data.polygons) * 4 ** mod.total_levels,
+        "ccg_samples": len(obj.data.loops) * ((1 << (mod.total_levels - 1)) + 1) ** 2,
         "max_effect_per_island": effect, "corner_ids": ids, "face_cycles": sorted(cycles),
         "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
     }, indent=2), encoding="utf-8")

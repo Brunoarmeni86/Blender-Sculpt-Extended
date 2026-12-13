@@ -32,6 +32,8 @@ def main():
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--level", type=int, choices=range(2, 9), default=2,
+                        help="same Multires level for both newly generated ordinary fixtures")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     if not blender.is_file() or args.timeout <= 0:
@@ -45,7 +47,8 @@ def main():
            if not k.startswith(("BLENDER_MULTIRES_SEPARATE_", "BSE_RC2_"))}
     manifest = dict(result="INCOMPLETE", blender_sha256=sha256(blender),
                     seed_script_sha256=sha256(seed), suite_script_sha256=sha256(suite),
-                    seeds=[], scope="ordinary only; excludes corrected live publication")
+                    seeds=[], level=args.level,
+                    scope="ordinary only; excludes corrected live publication")
     def write():
         (out / "bootstrap.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     config = {}
@@ -57,7 +60,7 @@ def main():
         log = out / ("seed_" + key + ".log")
         command = [str(blender), "--background", "--factory-startup", "--disable-autoexec",
                    "--python-exit-code", "1", "--python", str(seed),
-                   "--", "--output", str(fixture)]
+                   "--", "--output", str(fixture), "--level", str(args.level)]
         if reference_free:
             command.append("--reference-free")
         code = run(command, lane_env, log, args.timeout)
@@ -68,12 +71,20 @@ def main():
             pass
         valid = (code == 0 and fixture.is_file() and receipt.get("result") == "PASS" and
                  receipt.get("reference_free") is reference_free and
+                 receipt.get("level") == args.level and receipt.get("base_faces") == 8 and
+                 receipt.get("nominal_quads") == 8 * 4 ** args.level and
+                 receipt.get("ccg_samples") == 32 * ((1 << (args.level - 1)) + 1) ** 2 and
+                 isinstance(receipt.get("evaluated_vertices"), int) and
+                 receipt["evaluated_vertices"] > 0 and
                  receipt.get("sha256") == sha256(fixture) and
                  receipt.get("object") and receipt.get("faces") and
                  log.read_text(encoding="utf-8", errors="replace").splitlines().count(
                      "BSE_SEPARATE_SEED PASS") == 1)
         manifest["seeds"].append(dict(key=key, exit_code=code, result="PASS" if valid else "FAIL",
-                                      log=log.name))
+                                      log=log.name, level=receipt.get("level"),
+                                      evaluated_vertices=receipt.get("evaluated_vertices"),
+                                      nominal_quads=receipt.get("nominal_quads"),
+                                      ccg_samples=receipt.get("ccg_samples")))
         write()
         if not valid:
             manifest["result"] = "FAIL"
