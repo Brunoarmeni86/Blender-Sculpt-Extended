@@ -32,3 +32,7 @@ Separate executable and opt-in flags. OFF baseline unchanged. Exact independent 
 
 ## 2026-12-08 convergence follow-up
 See [STABLE01 / XPERF / EXTREME convergence memo](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/blob/ff485d6fc555464dc001ba6de6895f940e00da96/doc/sculpt_extended/XPERF_STABLE01_VIRTUAL_SURFACE_CONVERGENCE_20261208.md). The artist S250 observations prioritize topology-sensitive subdivision, bounded baking memory and exact regional evaluation. Extend the existing E00-E08 charter and shared primitives; no third runtime, no blanket merge, no default promotion without native parity and measured benefit. RC1 remains pinned independently.
+
+
+## 2026-12-13 upstream PBVH / Watershed convergence
+See [EXTREME / XPERF / UPB / WAT convergence](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/blob/814943b123149a1a17cc66e2b9fb4d7d0c8d25f6/doc/sculpt_extended/EXTREME_UPB_WAT_CONVERGENCE_20261213.md). UPB and WAT01 extend E05/E06; WAT02 is an E03/E04 candidate. Preserve the existing charter, exact master and regional authority. The isolated research branch contains an executable admission policy reference, not a native implementation. No production merge or default change.
