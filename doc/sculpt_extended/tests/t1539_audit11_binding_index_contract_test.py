@@ -1954,6 +1954,25 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13b_sparse_correction_rollback_contract(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        helper = src.split("static bool mesh_separate_correction_words(", 1)[1].split(
+            "static bool mesh_separate_cumulative_transaction_probe(", 1)[0]
+        self.assertIn("separate_source_ownership_valid(mesh, mmd)", helper)
+        self.assertIn("std::memcmp(grid.disps[record.sample], record.high", helper)
+        self.assertIn("records > 4096", helper)
+        self.assertIn("real(record.tangent_z)", helper)
+        self.assertIn("for (float value : record.low) real(value)", helper)
+        block = src.split("static bool mesh_separate_cumulative_transaction_probe(", 1)[1].split(
+            "/* SEP10C/D:", 1)[0]
+        self.assertIn("observed == expected", block)
+        self.assertIn("correction_matches(live_mesh, live_payload, source_words)", block)
+        self.assertIn("correction_matches(source_snapshot, *original_mod, source_words)", block)
+        self.assertIn("correction_matches(first, first_payload, first_words)", block)
+        self.assertIn("correction_matches(second, second_payload, second_words)", block)
+        self.assertIn("live_wrapper.use_count() == live_wrapper_users", block)
+        self.assertIn("correction_rollback_step=%d", block)
+
     def test_sep13a_corrected_fixture_contract(self):
         root = Path("doc/sculpt_extended/tests")
         for name in ("full_bse_separate_corrected_fixture.py",
@@ -1989,10 +2008,13 @@ class Contract(unittest.TestCase):
             corrected = dict(receipt, mode=mode)
             children = tuple(f"{prefix}_child={i} full_exact=1 muted_exact=1 channels_exact=1 publish=0"
                              for i in (0, 1))
-            self.assertEqual(validate(0, corrected, log(*children,*markers), None, mode=mode), [])
-            self.assertTrue(validate(0, corrected, log(*markers), None, mode=mode))
-            self.assertTrue(validate(0, corrected, log(*reversed(children),*markers), None, mode=mode))
-            self.assertTrue(validate(0, corrected, log(*children,*children,*markers), None, mode=mode))
+            restored = "correction_rollback_step=0 source_exact=1 old_exact=1 children_exact=1 publish=0"
+            self.assertEqual(validate(0, corrected, log(*children,restored,*markers), None, mode=mode), [])
+            self.assertTrue(validate(0, corrected, log(*children,*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(restored,*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(*reversed(children),restored,*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(*children,*children,restored,*markers), None, mode=mode))
+            self.assertTrue(validate(0, corrected, log(*children,restored.replace("old_exact=1","old_exact=0"),*markers), None, mode=mode))
         self.assertTrue(validate(0,receipt,log(*markers[:-1]),None))
         self.assertTrue(validate(1,receipt,log(*markers),None))
         self.assertTrue(validate(0,receipt,log(*markers,"publish=1"),None))

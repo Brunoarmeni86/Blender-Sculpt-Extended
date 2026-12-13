@@ -77,6 +77,13 @@ def validate_case(code, receipt, log, step, direct=False, memory=False, mode="or
                                                "[BSE_SEPARATE] carry_child="))]
         if actual != wanted:
             errors.append("missing, repeated or out-of-order corrected child witnesses")
+        restored_step = 0 if step is None else step
+        correction_witness = [line.strip() for line in log.splitlines()
+                              if line.strip().startswith("[BSE_SEPARATE] correction_rollback_step=")]
+        if correction_witness != [
+            f"[BSE_SEPARATE] correction_rollback_step={restored_step} "
+            "source_exact=1 old_exact=1 children_exact=1 publish=0"]:
+            errors.append("missing exact sparse correction restoration witness")
     if step is None:
         expected_markers.extend([SUCCESS, OLD, HANDOFF, EDIT_JOURNAL, CACHE])
         if receipt.get("required_cache_log") != CACHE:

@@ -5932,6 +5932,91 @@ static bool mesh_separate_private_retire_cache(Mesh &mesh)
          !rt.used_material_indices.is_cached();
 }
 
+/* SEP13B: exact sparse correction witness, not a dense surface copy.
+ * Invoke only after native owner/provenance admission. Store field words,
+ * including signed zeros and the referenced materialized High samples;
+ * never compare padding or mistake a digest for exact equality. */
+static bool mesh_separate_correction_words(const Mesh &mesh,
+                                           const MultiresModifierData &mmd,
+                                           std::vector<uint32_t> &out)
+try
+{
+  using namespace bke::multires_layers;
+  if (!separate_source_ownership_valid(mesh, mmd) || mmd.totlvl < 1 ||
+      mmd.totlvl > 13 || mmd.sculpt_corner_ids_num != mesh.corners_num ||
+      mmd.sculpt_layers.count() > 8)
+  {
+    return false;
+  }
+  std::unordered_map<int, int> grid_by_id;
+  grid_by_id.reserve(mesh.corners_num);
+  for (int g = 0; g < mesh.corners_num; ++g) {
+    const int id = mmd.sculpt_corner_ids[g];
+    if (id <= 0 || !grid_by_id.emplace(id, g).second) return false;
+  }
+  std::vector<uint32_t> words;
+  const auto integer = [&](int value) { words.push_back(uint32_t(value)); };
+  const auto real = [&](float value) {
+    uint32_t bits;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    words.push_back(bits);
+  };
+  integer(mmd.totlvl);
+  integer(mmd.sculpt_layers.count());
+  size_t records = 0;
+  const int side = (1 << (mmd.totlvl - 1)) + 1;
+  const int area = side * side;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!axis_stage_valid(layer) || !residual_stage_valid(layer)) return false;
+    records += size_t(layer.axis_stage_num) + size_t(layer.residual_stage_num);
+    if (records > 4096) return false; /* Bounded diagnostic, no production authority. */
+    integer(layer.sculpt_uid);
+    integer(layer.level);
+    integer(layer.flag);
+    real(layer.strength);
+    integer(layer.axis_stage_num);
+    integer(layer.residual_stage_num);
+    const auto sample = [&](const auto &record) {
+      const auto found = grid_by_id.find(record.corner_id);
+      if (found == grid_by_id.end() || record.sample < 0 || record.sample >= area ||
+          layer.level != mmd.totlvl || !layer.disps ||
+          layer.grids_num != mesh.corners_num ||
+          MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num))
+      {
+        return false;
+      }
+      const MDisps &grid = layer.disps[found->second];
+      if (grid.level != layer.level || grid.totdisp != area || !grid.disps ||
+          MEM_allocN_len(grid.disps) / sizeof(float[3]) < size_t(area) ||
+          std::memcmp(grid.disps[record.sample], record.high, sizeof(record.high)) != 0)
+      {
+        return false;
+      }
+      integer(record.corner_id);
+      integer(record.sample);
+      for (float value : record.high) real(value);
+      for (float value : grid.disps[record.sample]) real(value);
+      return true;
+    };
+    for (int i = 0; i < layer.axis_stage_num; ++i) {
+      const auto &record = layer.axis_stage[i];
+      if (!sample(record)) return false;
+      real(record.tangent_z);
+    }
+    for (int i = 0; i < layer.residual_stage_num; ++i) {
+      const auto &record = layer.residual_stage[i];
+      if (!sample(record)) return false;
+      for (float value : record.low) real(value);
+    }
+  }
+  out.swap(words);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 static bool mesh_separate_cumulative_transaction_probe(
     Mesh &source_snapshot,
     Mesh &first,
@@ -6025,6 +6110,22 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  const bool corrected = correction_stage_present(live_payload);
+  std::vector<uint32_t> source_words, first_words, second_words;
+  if (corrected &&
+      (!mesh_separate_correction_words(live_mesh, live_payload, source_words) ||
+       !mesh_separate_correction_words(first, first_payload, first_words) ||
+       !mesh_separate_correction_words(second, second_payload, second_words)))
+  {
+    return false;
+  }
+  const auto correction_matches = [&](const Mesh &mesh,
+                                      const MultiresModifierData &payload,
+                                      const std::vector<uint32_t> &expected) {
+    if (!corrected) return true;
+    std::vector<uint32_t> observed;
+    return mesh_separate_correction_words(mesh, payload, observed) && observed == expected;
+  };
   int fault = 0;
   if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER")) {
     if (flag[0] < '1' || flag[0] > '7' || flag[1] != '\0') return false;
@@ -6103,6 +6204,7 @@ static bool mesh_separate_cumulative_transaction_probe(
     return separate_modifier_pair_provenance_valid(owner, empty_payload, old_ledger);
   };
   if (!old_graph_valid(*original_mod) ||
+      !correction_matches(source_snapshot, *original_mod, source_words) ||
       original_mod->sculpt_corner_ids == live_payload.sculpt_corner_ids ||
       (live_payload.sculpt_layers.first &&
        original_mod->sculpt_layers.first == live_payload.sculpt_layers.first))
@@ -6238,7 +6340,12 @@ static bool mesh_separate_cumulative_transaction_probe(
            second.id.us == second_users && child->id.us == child_users &&
            (second.id.tag & ID_TAG_NO_MAIN) && (second.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
            (child->id.tag & ID_TAG_NO_MAIN) && (child->id.tag & ID_TAG_NO_USER_REFCOUNT) &&
-           separate_modifier_pair_provenance_valid(first_payload, second_payload, ledger);
+           separate_modifier_pair_provenance_valid(first_payload, second_payload, ledger) &&
+           live_wrapper.use_count() == live_wrapper_users &&
+           correction_matches(live_mesh, live_payload, source_words) &&
+           correction_matches(source_snapshot, *original_mod, source_words) &&
+           correction_matches(first, first_payload, first_words) &&
+           correction_matches(second, second_payload, second_words);
   };
   const auto fail_at = [&](int step) {
     if (fault != step) return false;
@@ -6247,6 +6354,9 @@ static bool mesh_separate_cumulative_transaction_probe(
       std::fprintf(stderr, "[BSE_SEPARATE] cumulative_cache_rollback_after=%d full_cache_rebuilt=1 publish=0\n", step);
       if (step >= 2 && tx.old_edit_restored) {
         std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_rollback_after=%d old_wrapper_restored=1 publish=0\n", step);
+      }
+      if (corrected) {
+        std::fprintf(stderr, "[BSE_SEPARATE] correction_rollback_step=%d source_exact=1 old_exact=1 children_exact=1 publish=0\n", step);
       }
       std::fprintf(stderr, "[BSE_SEPARATE] cumulative_fault_after=%d rollback=1 publish=0\n", step);
     }
@@ -6285,7 +6395,10 @@ static bool mesh_separate_cumulative_transaction_probe(
   if (!(owners(*original, *original_mod) == first_before) ||
       !(owners(second, *child_mod) == second_before) ||
       !separate_modifier_pair_provenance_valid(*original_mod, *child_mod, ledger) ||
-      !old_graph_valid(first_payload) || fail_at(3))
+      !old_graph_valid(first_payload) ||
+      !correction_matches(*original, *original_mod, first_words) ||
+      !correction_matches(second, *child_mod, second_words) ||
+      !correction_matches(first, first_payload, source_words) || fail_at(3))
   {
     return false;
   }
@@ -6341,6 +6454,9 @@ static bool mesh_separate_cumulative_transaction_probe(
   tx.rollback(true);
   if (!restored() || !tx.old_edit_restored || !tx.old_cache_restored ||
       live_wrapper.use_count() != live_wrapper_users) return false;
+  if (corrected) {
+    std::fprintf(stderr, "[BSE_SEPARATE] correction_rollback_step=0 source_exact=1 old_exact=1 children_exact=1 publish=0\n");
+  }
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_private_cache_rebuild=3 full_cache_restored=1 live_reader_inventory_unchanged=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0\n");
