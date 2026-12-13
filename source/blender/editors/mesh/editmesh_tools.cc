@@ -5483,7 +5483,7 @@ static void mesh_separate_exchange_geometry_owners(Mesh &a, Mesh &b)
   swap(a.clone_uv_map_attribute, b.clone_uv_map_attribute);
 }
 
-static bool mesh_separate_stable_identity_probe(Mesh &candidate)
+static bool mesh_separate_stable_identity_probe(Mesh &candidate, Mesh *source_snapshot)
 {
   const auto admitted = [](const Mesh &part) {
     return part.runtime && !part.runtime->edit_mesh && !part.runtime->mesh_eval &&
@@ -5575,7 +5575,6 @@ static bool mesh_separate_stable_identity_probe(Mesh &candidate)
                            part.active_uv_map_attribute, part.default_uv_map_attribute,
                            part.stencil_uv_map_attribute, part.clone_uv_map_attribute};
   };
-  const GeometryWitness before = witness(*original), incoming = witness(candidate);
   struct Exchange {
     Mesh &original, &candidate;
     bool exchanged = false;
@@ -5592,16 +5591,86 @@ static bool mesh_separate_stable_identity_probe(Mesh &candidate)
       }
     }
     ~Exchange() { rollback(); }
-  } exchange{*original, candidate};
+  };
+  const GeometryWitness empty = witness(*original);
+  const GeometryWitness incoming = witness(candidate);
+  /* SEP10D4B: reuse the already allocated private pre-partition snapshot.
+   * Neither its runtime nor the candidate runtime may be evaluated while
+   * their geometry is borrowed by the isolated original. Both are restored
+   * before the diagnostic returns, even on a failed cache check. */
+  std::optional<Exchange> seed;
+  if (source_snapshot) {
+    if (source_snapshot == &candidate || !admitted(*source_snapshot) ||
+        !(source_snapshot->id.tag & ID_TAG_NO_MAIN) ||
+        !(source_snapshot->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+        source_snapshot->key || source_snapshot->adt ||
+        source_snapshot->corners_num <= candidate.corners_num ||
+        source_snapshot->faces_num <= candidate.faces_num)
+    {
+      return false;
+    }
+  }
+  const GeometryWitness full = source_snapshot ? witness(*source_snapshot) : empty;
+  const auto valid_triangle_cache = [](const Mesh &part) {
+    const auto triangles = part.corner_tris();
+    const auto triangle_faces = part.corner_tri_faces();
+    if (triangles.size() != int64_t(part.corners_num) - 2 * int64_t(part.faces_num) ||
+        triangle_faces.size() != triangles.size())
+    {
+      return false;
+    }
+    const OffsetIndices faces = part.faces();
+    for (const int64_t i : triangles.index_range()) {
+      const int f = triangle_faces[i];
+      if (f < 0 || f >= part.faces_num) return false;
+      const IndexRange face = faces[f];
+      const int3 tri = triangles[i];
+      if (!face.contains(tri[0]) || !face.contains(tri[1]) || !face.contains(tri[2]) ||
+          tri[0] == tri[1] || tri[0] == tri[2] || tri[1] == tri[2])
+      {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (source_snapshot) {
+    seed.emplace(Exchange{*original, *source_snapshot});
+    seed->apply();
+    if (!identity() || !(witness(*original) == full) || !(witness(*source_snapshot) == empty)) {
+      return false;
+    }
+    /* Only the isolated original has cache readers. Seed a full-topology
+     * triangulation cache before replacing it with the partition. */
+    original->tag_topology_changed();
+    if (!valid_triangle_cache(*original)) return false;
+  }
+  const GeometryWitness before = witness(*original);
+  Exchange exchange{*original, candidate};
   const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_FAIL");
   if (fault && (fault[0] != '1' || fault[1] != '\0')) return false;
   exchange.apply();
   if (!identity() || !(witness(*original) == incoming) || !(witness(candidate) == before)) {
     return false;
   }
+  if (source_snapshot) {
+    original->tag_topology_changed();
+    if (!valid_triangle_cache(*original)) return false;
+  }
   exchange.rollback();
   if (!identity() || !(witness(*original) == before) || !(witness(candidate) == incoming)) {
     return false;
+  }
+  if (source_snapshot) {
+    original->tag_topology_changed();
+    if (!valid_triangle_cache(*original)) return false;
+    seed->rollback();
+    original->tag_topology_changed();
+    if (!identity() || !(witness(*original) == empty) ||
+        !(witness(*source_snapshot) == full) || !(witness(candidate) == incoming))
+    {
+      return false;
+    }
+    std::fprintf(stderr, "[BSE_SEPARATE] nonempty_identity_exchange=1 isolated_triangulation_rebuild=3 rollback=1 publish=0\n");
   }
   if (fault) {
     std::fprintf(stderr, "[BSE_SEPARATE] stable_identity_fault=1 rollback=1 publish=0\n");
@@ -5756,7 +5825,8 @@ static bool mesh_separate_native_transfer_probe(
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages,
     Main &main,
     const Mesh &source,
-    const Object &source_object)
+    const Object &source_object,
+    Mesh &source_snapshot)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
@@ -5993,8 +6063,10 @@ static bool mesh_separate_native_transfer_probe(
     return false;
   }
   const char *identity_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01");
+  const char *nonempty_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01");
+  const bool nonempty_identity = nonempty_flag && nonempty_flag[0] == '1' && nonempty_flag[1] == '\0';
   if (identity_flag && identity_flag[0] == '1' && identity_flag[1] == '\0' &&
-      !mesh_separate_stable_identity_probe(*target_first))
+      !mesh_separate_stable_identity_probe(*target_first, nonempty_identity ? &source_snapshot : nullptr))
   {
     return false;
   }
@@ -6501,6 +6573,13 @@ try
   {
     return "Separate stable identity rehearsal requires native transfer";
   }
+  const char *nonempty_identity_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01");
+  if (nonempty_identity_flag && nonempty_identity_flag[0] == '1' &&
+      nonempty_identity_flag[1] == '\0' &&
+      !(identity_probe_flag && identity_probe_flag[0] == '1' && identity_probe_flag[1] == '\0'))
+  {
+    return "Separate nonempty identity rehearsal requires stable identity rehearsal";
+  }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";
   }
@@ -6664,7 +6743,7 @@ try
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
         if (transfer_native) {
           if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object))
+                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object, *source_mesh))
           {
             return "Separate detached native transfer or rollback witness failed";
           }
@@ -6726,7 +6805,7 @@ try
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
       if (transfer_native) {
         if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object))
+                                                remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object, *source_mesh))
         {
           return "Separate detached native transfer or rollback witness failed";
         }

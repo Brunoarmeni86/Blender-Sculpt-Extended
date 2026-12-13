@@ -133,6 +133,7 @@ def main():
     parser.add_argument("--object-material-fault", action="store_true")
     parser.add_argument("--stable-identity", action="store_true")
     parser.add_argument("--identity-fault", action="store_true")
+    parser.add_argument("--nonempty-identity", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     if args.stable_identity:
         require(args.transfer and args.transfer_fail_after is None and
@@ -140,6 +141,10 @@ def main():
                 not args.object_material_fault and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01") == "1",
                 "stable identity requires successful preceding rehearsals")
+    if args.nonempty_identity:
+        require(args.stable_identity and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01") == "1",
+                "nonempty identity requires stable identity and matching environment flag")
     if args.identity_fault:
         require(args.stable_identity and os.environ.get("BLENDER_MULTIRES_SEPARATE_IDENTITY_FAIL") == "1",
                 "matching stable identity fault flag required")
@@ -285,6 +290,8 @@ def main():
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
                                                                  if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault else [],
                                           identity_fault=args.identity_fault,
+                                          required_nonempty_identity_log="nonempty_identity_exchange=1 isolated_triangulation_rebuild=3 rollback=1 publish=0"
+                                                                         if args.nonempty_identity else None,
                                           required_identity_log="stable_identity=1 geometry_owner_exchange=1 rollback=1 publish=0"
                                                                 if args.stable_identity and not args.identity_fault else None,
                                           object_material_fault=args.object_material_fault,

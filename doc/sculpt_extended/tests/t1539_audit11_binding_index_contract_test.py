@@ -1763,10 +1763,29 @@ class Contract(unittest.TestCase):
                        "stable_identity=1 geometry_owner_exchange=1 rollback=1 publish=0"):
             self.assertIn(marker,block)
         transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
-        self.assertLess(transfer.index("mesh_separate_stable_identity_probe(*target_first)"),transfer.index("ledger.release_all_to_owner()"))
+        self.assertLess(transfer.index("mesh_separate_stable_identity_probe(*target_first,"),transfer.index("ledger.release_all_to_owner()"))
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
         self.assertIn("--stable-identity",kit)
         self.assertIn("--identity-fault",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_nonempty_identity_exchange_and_cache_rebuild(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block=src.split("static bool mesh_separate_stable_identity_probe(",1)[1].split("/* SEP10D2:",1)[0]
+        for marker in ("std::optional<Exchange> seed", "source_snapshot->corners_num <= candidate.corners_num",
+                       "seed->apply()", "witness(*source_snapshot) == empty", "valid_triangle_cache",
+                       "part.corner_tris()", "part.corner_tri_faces()", "face.contains(tri[0])",
+                       "seed->rollback()", "witness(*source_snapshot) == full",
+                       "nonempty_identity_exchange=1 isolated_triangulation_rebuild=3 rollback=1 publish=0"):
+            self.assertIn(marker,block)
+        self.assertEqual(block.count("valid_triangle_cache(*original)"),3)
+        self.assertNotIn("candidate.tag_topology_changed()",block)
+        self.assertNotIn("source_snapshot->tag_topology_changed()",block)
+        self.assertLess(block.index("seed->apply()"),block.index("exchange.apply()"))
+        self.assertLess(block.index("exchange.rollback()"),block.index("seed->rollback()"))
+        self.assertIn("nonempty_identity ? &source_snapshot : nullptr",src)
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--nonempty-identity",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_main_native_usercount_transition_contract(self):
