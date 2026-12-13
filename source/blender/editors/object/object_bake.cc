@@ -129,8 +129,8 @@ struct MultiresBakerJobData {
 
 /* data passing to multires-baker job */
 struct MultiresBakeJob {
-  Scene *scene;
-  ListBaseT<MultiresBakerJobData> data;
+  Scene *scene = nullptr;
+  ListBaseT<MultiresBakerJobData> data{};
   wmWindowManager *locked_wm = nullptr;
   /** Clear the images before baking */
   bool bake_clear;
@@ -843,7 +843,9 @@ static wmOperatorStatus multiresbake_image_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
-  MultiresBakeJob *bkr = MEM_new_zeroed<MultiresBakeJob>(__func__);
+  /* The job has default member initializers. Construct it through the
+   * typed allocator, matching MEM_delete on every exit. */
+  MultiresBakeJob *bkr = MEM_new<MultiresBakeJob>(__func__);
   if (!init_multiresbake_job(C, bkr, op->reports)) {
     multiresbake_freejob(bkr);
     return OPERATOR_CANCELLED;

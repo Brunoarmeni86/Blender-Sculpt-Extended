@@ -5985,7 +5985,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   }
   const std::shared_ptr<BMEditMesh> live_wrapper = live_mesh.runtime->edit_mesh;
   const BMesh *const live_bmesh = live_wrapper->bm;
-  const bool live_flush = live_wrapper->needs_flush_to_id;
+  const auto live_flush = live_wrapper->needs_flush_to_id;
   const int live_selectmode = live_wrapper->selectmode;
   const int live_mat_nr = live_wrapper->mat_nr;
   /* Read-only source reader inventory, not a synchronization mechanism.

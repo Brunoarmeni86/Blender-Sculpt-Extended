@@ -426,3 +426,8 @@ corrected fixtures. No actual native pass is claimed by this commit.
 ## SEP12F — Windows native compile corrections
 
 User SEP12E report: OptiX 8.0.0 and CUDA 12.8 configured successfully. MSVC compilation failed across sculpt transport, detached baking, Edit Mesh, kernel layer helpers and PBVH drawing. Resolve ID/Mesh pointer comparison, typed ListBase access and BKE_screen declaration, current named custom_normal storage (legacy CD_CUSTOMLOOPNORMAL is deprecated), BLI_getenv declaration and snapshot flags before subsequent calls, const-correct external CustomData read, L0-only staging fields and current GroupedSpan header. No feature removal or dependency changes. Reuse existing Windows build incrementally; native retest required.
+
+
+## SEP12G — second native Windows compile correction
+
+SEP12F_REPORT_20261213_144605.zip: exact SEP12F revision, CUDA 12.8 and OptiX 8.0.0 resolved, standalone CI 49117141723 passed. MSVC reports two remaining errors in this attempt: object_bake.cc instantiates MEM_new_zeroed for non-trivial MultiresBakeJob; editmesh_utils.cc dereferences the untyped ListBase first pointer. Construct the bake job with MEM_new and explicitly initialize its empty list and scene pointer; use the typed ModifierData access after a constant-time is_single check. Preserve the exact native char value of the Edit Mesh flush witness instead of converting to bool (C4805 warning). Kernel, Draw, Sculpt Paint and Cycles static libraries linked in this report; no final Blender link or native campaign yet. No changes to toolchain or GPU configuration. Incremental native rebuild required.

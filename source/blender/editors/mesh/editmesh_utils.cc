@@ -597,7 +597,8 @@ void EDBM_mesh_load_ex(Main *bmain, Object *ob, bool free_data)
   MultiresModifierData *identity_corrected = nullptr;
   const char *identity_flag = std::getenv("BLENDER_MULTIRES_EDIT_IDENTITY_FLUSH_V01");
   if (identity_flag && std::strcmp(identity_flag, "1") == 0 &&
-      ob->modifiers.count() == 1 && ob->modifiers.first->type == eModifierType_Multires)
+      ob->modifiers.is_single() &&
+      static_cast<const ModifierData *>(ob->modifiers.first)->type == eModifierType_Multires)
   {
     auto *mmd = reinterpret_cast<MultiresModifierData *>(ob->modifiers.first);
     if (bke::multires_layers::correction_stage_present(*mmd)) {

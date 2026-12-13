@@ -1919,6 +1919,19 @@ class Contract(unittest.TestCase):
         seed = (root / "full_bse_separate_seed_native.py").read_text()
         self.assertIn("if not args.reference_free:", seed)
 
+    def test_sep12g_native_api_compatibility(self):
+        root = Path("source/blender/editors")
+        bake = (root / "object/object_bake.cc").read_text()
+        self.assertIn("MEM_new<MultiresBakeJob>(__func__)", bake)
+        self.assertNotIn("MEM_new_zeroed<MultiresBakeJob>", bake)
+        self.assertIn("ListBaseT<MultiresBakerJobData> data{};", bake)
+        utils = (root / "mesh/editmesh_utils.cc").read_text()
+        self.assertIn("ob->modifiers.is_single()", utils)
+        self.assertNotIn("ob->modifiers.first->type", utils)
+        self.assertIn("static_cast<const ModifierData *>(ob->modifiers.first)->type", utils)
+        edit = (root / "mesh/editmesh_tools.cc").read_text()
+        self.assertIn("const auto live_flush = live_wrapper->needs_flush_to_id;", edit)
+
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy
         kit=runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
