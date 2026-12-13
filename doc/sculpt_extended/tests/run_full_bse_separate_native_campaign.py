@@ -19,8 +19,9 @@ import sys
 import time
 
 PREFIX = "BLENDER_MULTIRES_SEPARATE_"
-SUCCESS = "cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
+SUCCESS = "cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
 OLD = "cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0"
+EDIT_JOURNAL = "cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0"
 TRANSFER = "native_exchange_rollback=2 publish=0"
 HANDOFF = "native_exchange_handoff=1 editmesh_handoff=1 publish=0"
 FLUSH = "detached_native_flush=1 publish=0"
@@ -55,7 +56,9 @@ def validate_case(code, receipt, log, step):
         return "[BSE_SEPARATE] " + marker in lines
     expected_markers = [TRANSFER, FLUSH]
     if step is None:
-        expected_markers.extend([SUCCESS, OLD, HANDOFF])
+        expected_markers.extend([SUCCESS, OLD, HANDOFF, EDIT_JOURNAL])
+        if receipt.get("required_edit_journal_log") != EDIT_JOURNAL:
+            errors.append("missing edit journal receipt requirement")
         if receipt.get("required_cumulative_log") != SUCCESS or receipt.get("required_old_payload_log") != OLD:
             errors.append("incorrect success receipt requirements")
     else:
@@ -63,7 +66,12 @@ def validate_case(code, receipt, log, step):
         expected_markers.append(fault)
         if receipt.get("required_fault_log") != fault:
             errors.append("incorrect fault receipt requirement")
-        for marker in (SUCCESS, OLD, HANDOFF):
+        if step >= 2:
+            edit_rollback = f"cumulative_edit_rollback_after={step} old_wrapper_restored=1 publish=0"
+            expected_markers.append(edit_rollback)
+            if receipt.get("required_edit_rollback_log") != edit_rollback:
+                errors.append("missing old wrapper rollback receipt requirement")
+        for marker in (SUCCESS, OLD, HANDOFF, EDIT_JOURNAL):
             if has(marker):
                 errors.append("fault executed a success-only path: " + marker)
     for marker in expected_markers:
@@ -195,7 +203,7 @@ def main():
     mode_args = ["--ordinary-sync"] if args.mode == "ordinary" else ["--" + args.mode, "--sync"]
     if args.mode != "ordinary":
         env_base[PREFIX + ("LOW_SOLVE_V01" if args.mode == "numeric" else "CARRY_V01")] = "1"
-    for step in (None, 1, 2, 3, 4, 5, 6):
+    for step in (None, 1, 2, 3, 4, 5, 6, 7):
         label = "success" if step is None else f"fault_{step}"
         receipt_path = output / (label + ".json")
         log_path = output / (label + ".log")
@@ -238,7 +246,7 @@ def main():
         print(label + ": " + manifest["cases"][-1]["result"], flush=True)
         if not unchanged:
             break
-    manifest["result"] = "PASS" if len(manifest["cases"]) == 7 and all(
+    manifest["result"] = "PASS" if len(manifest["cases"]) == 8 and all(
         case["result"] == "PASS" for case in manifest["cases"]) else "FAIL"
     (output / "campaign.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print("CUMULATIVE NATIVE ISOLATED: " + manifest["result"])

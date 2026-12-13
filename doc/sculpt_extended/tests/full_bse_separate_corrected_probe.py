@@ -135,7 +135,7 @@ def main():
     parser.add_argument("--identity-fault", action="store_true")
     parser.add_argument("--nonempty-identity", action="store_true")
     parser.add_argument("--cumulative", action="store_true")
-    parser.add_argument("--cumulative-fail-after", type=int, choices=range(1, 7))
+    parser.add_argument("--cumulative-fail-after", type=int, choices=range(1, 8))
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     if args.cumulative:
         require(args.transfer and not args.isolated_main and not args.material_refs and
@@ -301,9 +301,13 @@ def main():
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
                                                                  if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault and args.cumulative_fail_after is None else [],
                                           cumulative_fail_after=args.cumulative_fail_after,
+                                          required_edit_journal_log="cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0"
+                                                                    if args.cumulative and args.cumulative_fail_after is None else None,
+                                          required_edit_rollback_log=f"cumulative_edit_rollback_after={args.cumulative_fail_after} old_wrapper_restored=1 publish=0"
+                                                                     if args.cumulative_fail_after is not None and args.cumulative_fail_after >= 2 else None,
                                           required_old_payload_log="cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0"
                                                                    if args.cumulative and args.cumulative_fail_after is None else None,
-                                          required_cumulative_log="cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
+                                          required_cumulative_log="cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"
                                                                   if args.cumulative and args.cumulative_fail_after is None else None,
                                           identity_fault=args.identity_fault,
                                           required_nonempty_identity_log="nonempty_identity_exchange=1 isolated_triangulation_rebuild=3 rollback=1 publish=0"

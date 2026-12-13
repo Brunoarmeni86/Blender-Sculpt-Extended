@@ -5824,6 +5824,7 @@ static bool mesh_separate_cumulative_transaction_probe(
     MultiresModifierData &first_payload,
     MultiresModifierData &second_payload,
     const std::shared_ptr<BMEditMesh> &wrapper,
+    const Mesh &live_mesh,
     const bke::multires_layer_residual::SeparateAllocationLedger &ledger,
     const MultiresModifierData &live_payload,
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
@@ -5858,12 +5859,32 @@ static bool mesh_separate_cumulative_transaction_probe(
            !mmd.sculpt_shrinkwrap_target && !mmd.sculpt_shrinkwrap_aux_target &&
            !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled;
   };
+  /* Borrow the existing live wrapper only for an isolated pointer exchange.
+   * Never evaluate or flush it through the surrogate, and never invoke its
+   * native BMesh free API. The actual live Mesh remains its owner. */
+  if (!live_mesh.runtime || !live_mesh.runtime->edit_mesh ||
+      !live_mesh.runtime->edit_mesh->bm || live_mesh.runtime->edit_mesh == wrapper)
+  {
+    return false;
+  }
+  const std::shared_ptr<BMEditMesh> live_wrapper = live_mesh.runtime->edit_mesh;
+  const BMesh *const live_bmesh = live_wrapper->bm;
+  const bool live_flush = live_wrapper->needs_flush_to_id;
+  const int live_selectmode = live_wrapper->selectmode;
+  const int live_mat_nr = live_wrapper->mat_nr;
+  const auto live_edit_unchanged = [&]() {
+    return live_mesh.runtime->edit_mesh == live_wrapper && live_wrapper->bm == live_bmesh &&
+           live_wrapper->needs_flush_to_id == live_flush &&
+           live_wrapper->selectmode == live_selectmode && live_wrapper->mat_nr == live_mat_nr;
+  };
   if (&first == &second || &source_snapshot == &first || &source_snapshot == &second ||
       !admitted(first) || !admitted(second) || !admitted(source_snapshot) ||
       !no_modifier_links(first_payload) || !no_modifier_links(second_payload) ||
       !no_modifier_links(live_payload) || live_payload.totlvl != first_payload.totlvl ||
       !wrapper || !wrapper->bm || wrapper->bm->totloop != first.corners_num ||
       source_snapshot.corners_num != int64_t(first.corners_num) + second.corners_num ||
+      live_bmesh->totloop != source_snapshot.corners_num ||
+      live_bmesh->totface != source_snapshot.faces_num || wrapper->bm == live_bmesh ||
       first.corners_num <= 0 || second.corners_num <= 0 ||
       !separate_modifier_pair_provenance_valid(first_payload, second_payload, ledger))
   {
@@ -5871,7 +5892,7 @@ static bool mesh_separate_cumulative_transaction_probe(
   }
   int fault = 0;
   if (const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER")) {
-    if (flag[0] < '1' || flag[0] > '6' || flag[1] != '\0') return false;
+    if (flag[0] < '1' || flag[0] > '7' || flag[1] != '\0') return false;
     fault = flag[0] - '0';
   }
   std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
@@ -5979,7 +6000,20 @@ static bool mesh_separate_cumulative_transaction_probe(
     Mesh &original, &source, &first, &second;
     Object &child;
     MultiresModifierData &original_mod, &child_mod, &first_payload, &second_payload;
+    /* A nonempty original Edit Mesh must be parked before replacing its
+     * geometry, then returned only after restoring the old geometry.
+     * Keep a strong reference throughout the pending transaction. */
+    std::shared_ptr<BMEditMesh> parked_edit;
+    const BMEditMesh *old_edit_identity = nullptr;
     bool seeded = false, geometry = false, modifiers = false, edit = false, clean = true;
+    bool old_edit_restored = false;
+    void park_edit(const std::shared_ptr<BMEditMesh> &old)
+    {
+      BLI_assert(!original.runtime->edit_mesh && !parked_edit && !old_edit_identity);
+      original.runtime->edit_mesh = old;
+      old_edit_identity = old.get();
+      parked_edit.swap(original.runtime->edit_mesh);
+    }
     void rollback()
     {
       if (edit) { original.runtime->edit_mesh.reset(); edit = false; }
@@ -6000,6 +6034,17 @@ static bool mesh_separate_cumulative_transaction_probe(
         geometry = false;
         original.tag_topology_changed();
       }
+      if (parked_edit) {
+        /* Old geometry and modifier graph are back; restore the old wrapper
+         * without calling any reader, flush or native free function. */
+        clean &= !original.runtime->edit_mesh;
+        parked_edit.swap(original.runtime->edit_mesh);
+        old_edit_restored = original.runtime->edit_mesh.get() == old_edit_identity;
+        clean &= old_edit_restored;
+        /* The surrogate is about to become empty again. Release only its
+         * borrowed strong reference, not the live native BMesh data. */
+        original.runtime->edit_mesh.reset();
+      }
       if (seeded) {
         mesh_separate_exchange_geometry_owners(original, source);
         seeded = false;
@@ -6010,7 +6055,9 @@ static bool mesh_separate_cumulative_transaction_probe(
   } tx{*sandbox, *collection, *original, source_snapshot, first, second, *child,
        *original_mod, *child_mod, first_payload, second_payload};
   const auto restored = [&]() {
-    return tx.clean && identity() && sandbox->objects.count() == 1 && sandbox->meshes.count() == 1 &&
+    return tx.clean && identity() && live_edit_unchanged() && !tx.parked_edit &&
+           (!tx.old_edit_identity || tx.old_edit_restored) &&
+           sandbox->objects.count() == 1 && sandbox->meshes.count() == 1 &&
            !BKE_collection_has_object(collection, child.get()) &&
            !original->runtime->edit_mesh && original->corners_num == 0 &&
            source_snapshot.corners_num == full_corners &&
@@ -6029,6 +6076,9 @@ static bool mesh_separate_cumulative_transaction_probe(
     if (fault != step) return false;
     tx.rollback();
     if (restored()) {
+      if (step >= 2 && tx.old_edit_restored) {
+        std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_rollback_after=%d old_wrapper_restored=1 publish=0\n", step);
+      }
       std::fprintf(stderr, "[BSE_SEPARATE] cumulative_fault_after=%d rollback=1 publish=0\n", step);
     }
     return true;
@@ -6040,6 +6090,12 @@ static bool mesh_separate_cumulative_transaction_probe(
   if (!identity() || original->corners_num != full_corners ||
       old_inventory.rejected || old_inventory.binding != bke::multires_owner::Binding::Matched ||
       !(owners(*original, *original_mod) == old_before) || fail_at(1))
+  {
+    return false;
+  }
+  tx.park_edit(live_wrapper);
+  if (!tx.parked_edit || tx.parked_edit.get() != live_wrapper.get() ||
+      original->runtime->edit_mesh || !live_edit_unchanged())
   {
     return false;
   }
@@ -6079,10 +6135,21 @@ static bool mesh_separate_cumulative_transaction_probe(
   {
     return false;
   }
+  /* A deliberately separate terminal decision after every publication
+   * stage and binding check. This models a rejected commit decision, not
+   * actual MemFile serialization. Old geometry, payload and Edit Mesh
+   * remain reachable until the caller can decide to commit or roll back. */
+  if (tx.parked_edit.get() != live_wrapper.get() || !live_edit_unchanged() ||
+      !(owners(first, first_payload) == old_before) || !old_graph_valid(first_payload) ||
+      fail_at(7))
+  {
+    return false;
+  }
   tx.rollback();
-  if (!restored()) return false;
+  if (!restored() || !tx.old_edit_restored) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_edit_journal=1 old_wrapper_restored=1 terminal_decision=1 publish=0\n");
   std::fprintf(stderr, "[BSE_SEPARATE] cumulative_old_payload=1 dual_ledger=1 rollback=1 publish=0\n");
-  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0\n");
+  std::fprintf(stderr, "[BSE_SEPARATE] cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0\n");
   return true;
 }
 
@@ -6353,7 +6420,7 @@ static bool mesh_separate_native_transfer_probe(
         BKE_modifiers_findby_type(&source_object, eModifierType_Multires));
     if (!live_payload ||
         !mesh_separate_cumulative_transaction_probe(source_snapshot, *target_first, *target_second,
-                                                    target_first_mmd, target_second_mmd, wrapper, ledger,
+                                                    target_first_mmd, target_second_mmd, wrapper, source, ledger,
                                                     *live_payload, census))
     {
       return false;

@@ -302,3 +302,31 @@ three complete Undo/Redo cycles with the same state oracle. No input save.
 Synthetic negative receipts and source ordering checks are not native
 execution. Corrected live Separate, cache-reader retirement and
 persistent-failure scene rollback remain blocked. FIX02 and port54 untouched.
+
+
+## SEP10H2A — retained nonempty Edit Mesh and terminal rollback decision
+
+SEP10H1/SEP12C standalone CI 49097740032 PASS. Strengthen the existing
+reference-free isolated transaction: borrow a strong reference to the actual
+live old Edit Mesh wrapper without replacing the live Mesh pointer or
+copying its BMesh. In the isolated surrogate, park that old wrapper before
+geometry replacement. Retain the old geometry and companion graph together
+with the parked wrapper through child insertion, collection link, new Edit
+Mesh binding and a seventh terminal commit/refusal decision. Reverse order:
+detach new wrapper, remove child links and IDs, restore companion and
+geometry owners, return old wrapper, release only the surrogate's borrowed
+reference, and reverse the seed. No evaluation, native flush or native
+BMesh free through the borrowed old wrapper; live source wrapper and
+selected scalar state are witnessed unchanged. No extra full geometry or
+Edit BMesh copy in this step; the existing full diagnostic companion clone
+and source snapshot are still retained.
+
+The seventh fault is a simulated terminal refusal, not a real failed
+MemFile encode; the separate SEP10H1 lane exercises the real writer.
+The cumulative runner now requires eight processes (success plus seven
+faults), and requires independent old-wrapper restoration markers for
+faults 2–7 and the positive rehearsal. This is a prerequisite for a live
+journal, not permission to attach or replace the live Edit Mesh while
+evaluated readers are active. Persistent failure scene rollback, actual
+live publication and reader retirement remain unimplemented. No native
+compile or run in this block; FIX02 and port54 untouched.

@@ -1811,10 +1811,24 @@ class Contract(unittest.TestCase):
                        "original->runtime->edit_mesh = wrapper", "inspect_storage(*original_mod, *original, true)",
                        "inspect_storage(*child_mod, second, true)", "owners(first, first_payload) == first_before",
                        "owners(second, second_payload) == second_before", "cumulative_fault_after=%d rollback=1 publish=0",
-                       "cumulative_transaction=6 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"):
+                       "cumulative_transaction=7 stable_original=1 native_modifiers=2 editmesh_borrow=1 rollback=1 publish=0"):
             self.assertIn(marker,block)
-        for i in range(1,7):
+        for i in range(1,8):
             self.assertIn("fail_at("+str(i)+")",block)
+        self.assertIn("tx.park_edit(live_wrapper)", block)
+        self.assertIn("parked_edit.swap(original.runtime->edit_mesh)", block)
+        self.assertIn("live_mesh.runtime->edit_mesh == live_wrapper", block)
+        self.assertIn("tx.old_edit_restored", block)
+        self.assertLess(block.index("tx.park_edit(live_wrapper)"),
+                        block.index("mesh_separate_exchange_geometry_owners(*original, first)"))
+        rollback = block.split("void rollback()", 1)[1].split("~Transaction()", 1)[0]
+        self.assertLess(rollback.index("mesh_separate_exchange_geometry_owners(original, first)"),
+                        rollback.index("parked_edit.swap(original.runtime->edit_mesh)"))
+        self.assertLess(rollback.index("parked_edit.swap(original.runtime->edit_mesh)"),
+                        rollback.index("mesh_separate_exchange_geometry_owners(original, source)"))
+        self.assertNotIn("BKE_editmesh_free_data(", block)
+        self.assertLess(block.index("!old_graph_valid(first_payload) ||\n      fail_at(7)"),
+                        block.index("if (!restored() || !tx.old_edit_restored)"))
         self.assertLess(block.index("original.runtime->edit_mesh.reset()"),block.index("BKE_libblock_management_main_remove(&main, &child)"))
         self.assertLess(block.index("storage::exchange_separate_companion_payload(child_mod, second_payload)"),
                         block.index("mesh_separate_exchange_geometry_owners(original, first)"))
@@ -1853,19 +1867,24 @@ class Contract(unittest.TestCase):
             return "\n".join("[BSE_SEPARATE] "+m for m in markers)
         receipt=dict(visible_state_unchanged=True, cumulative_fail_after=None,
                      result=kit["EXPECTED_SUCCESS"], required_cumulative_log=kit["SUCCESS"],
-                     required_old_payload_log=kit["OLD"])
-        markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"])
+                     required_old_payload_log=kit["OLD"], required_edit_journal_log=kit["EDIT_JOURNAL"])
+        markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"],kit["EDIT_JOURNAL"])
         self.assertEqual(validate(0,receipt,log(*markers),None),[])
         self.assertTrue(validate(0,receipt,log(*markers[:-1]),None))
         self.assertTrue(validate(1,receipt,log(*markers),None))
         self.assertTrue(validate(0,receipt,log(*markers,"publish=1"),None))
-        for i in range(1,7):
+        for i in range(1,8):
             fault=f"cumulative_fault_after={i} rollback=1 publish=0"
+            edit_fault=f"cumulative_edit_rollback_after={i} old_wrapper_restored=1 publish=0"
             refusal=dict(visible_state_unchanged=True,cumulative_fail_after=i,
-                         result=kit["REFUSAL"],required_fault_log=fault)
-            self.assertEqual(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault),i),[])
+                         result=kit["REFUSAL"],required_fault_log=fault,
+                         required_edit_rollback_log=edit_fault if i >= 2 else None)
+            valid=[kit["TRANSFER"],kit["FLUSH"],fault]+([edit_fault] if i >= 2 else [])
+            self.assertEqual(validate(0,refusal,log(*valid),i),[])
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"]),i))
-            self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault,kit["HANDOFF"]),i))
+            self.assertTrue(validate(0,refusal,log(*valid,kit["HANDOFF"]),i))
+            if i >= 2:
+                self.assertTrue(validate(0,refusal,log(*valid[:-1]),i))
 
     def test_separate_automatic_edit_undo_receipt_gate(self):
         import runpy
