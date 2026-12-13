@@ -1835,6 +1835,28 @@ class Contract(unittest.TestCase):
         self.assertIn("forget_borrowed_separate_companions(dst)",clone)
         self.assertNotIn("release_all_to_owner()",clone)
 
+    def test_separate_native_campaign_rejects_false_receipts(self):
+        import runpy
+        kit=runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
+        validate=kit["validate_case"]
+        def log(*markers):
+            return "\n".join("[BSE_SEPARATE] "+m for m in markers)
+        receipt=dict(visible_state_unchanged=True, cumulative_fail_after=None,
+                     result=kit["EXPECTED_SUCCESS"], required_cumulative_log=kit["SUCCESS"],
+                     required_old_payload_log=kit["OLD"])
+        markers=(kit["TRANSFER"],kit["FLUSH"],kit["SUCCESS"],kit["OLD"],kit["HANDOFF"])
+        self.assertEqual(validate(0,receipt,log(*markers),None),[])
+        self.assertTrue(validate(0,receipt,log(*markers[:-1]),None))
+        self.assertTrue(validate(1,receipt,log(*markers),None))
+        self.assertTrue(validate(0,receipt,log(*markers,"publish=1"),None))
+        for i in range(1,7):
+            fault=f"cumulative_fault_after={i} rollback=1 publish=0"
+            refusal=dict(visible_state_unchanged=True,cumulative_fail_after=i,
+                         result=kit["REFUSAL"],required_fault_log=fault)
+            self.assertEqual(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault),i),[])
+            self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"]),i))
+            self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault,kit["HANDOFF"]),i))
+
     def test_separate_main_native_usercount_transition_contract(self):
         src=Path("source/blender/blenkernel/intern/lib_id.cc").read_text()
         add=src.split("void BKE_libblock_management_main_add(",1)[1].split("void BKE_libblock_management_main_remove(",1)[0]
