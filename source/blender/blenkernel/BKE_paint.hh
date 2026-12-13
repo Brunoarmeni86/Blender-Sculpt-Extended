@@ -629,6 +629,10 @@ struct SculptSession : NonCopyable, NonMovable {
 void BKE_sculptsession_free(Object *ob);
 void BKE_sculptsession_free_deformMats(SculptSession *ss);
 void BKE_sculptsession_free_pbvh(Object &object);
+/** SEP13E4B: narrowly admitted background idle reader retirement immediately
+ * before the owning evaluated Mesh is destroyed. No permission to evict a
+ * dirty or active live reader; ordinary mandatory teardown is unchanged. */
+void BKE_sculpt_separate_retire_idle_ccg(Object &object, SubdivCCG &ccg);
 void BKE_sculptsession_bm_to_me(Object *ob);
 void BKE_sculptsession_bm_to_me_for_render(Object *object);
 

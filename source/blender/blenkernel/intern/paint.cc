@@ -2590,6 +2590,53 @@ static bool separate_session_lifetime_probe(const Object &object)
   return false;
 }
 
+void BKE_sculpt_separate_retire_idle_ccg(Object &object, SubdivCCG &ccg)
+{
+  if (!separate_session_lifetime_probe(object)) return;
+  auto *ss = object.runtime->sculpt_session;
+  /* During graph teardown a different evaluated view may be destroyed.
+   * Never touch the original session for an unrelated view. */
+  if (!ss || ss->subdiv_ccg != &ccg) return;
+  const uint64_t generation = ss->multires_ccg_lifetime.generation();
+  const uint64_t tree = ss->pbvh ? ss->pbvh->partition_generation() : 0;
+  bool admitted = generation && tree &&
+      ss->multires_ccg_lifetime.same_instance(&ccg, ccg.sculpt_lifetime_witness) &&
+      ss->multires_pbvh_ccg_lifetime.same_instance(&ccg, ccg.sculpt_lifetime_witness) &&
+      ss->pbvh->type() == bke::pbvh::Type::Grids &&
+      !ss->cache && !ss->filter_cache && !ss->expand_cache && !ss->bm &&
+      !ss->multires_mutation_probe.batch_active() &&
+      !ss->multires_mutation_probe.exclusive_active() &&
+      !ccg.dirty.coords && !ccg.dirty.hidden && !ccg.dirty.masks;
+  if (admitted) {
+    using namespace bke::pbvh;
+    for (const auto type : {ChangeType::Positions, ChangeType::Masks,
+                            ChangeType::Visibility, ChangeType::FaceSets,
+                            ChangeType::Topology}) {
+      IndexMaskMemory memory;
+      if (!ss->pbvh->changed_nodes(type, memory).is_empty()) admitted = false;
+    }
+    IndexMaskMemory memory;
+    if (!ss->pbvh->changed_color_nodes(memory).is_empty()) admitted = false;
+  }
+  if (!admitted) {
+    std::printf("[BSE_SEPARATE_SESSION] phase=REFUSED reason=pre_discard_not_idle publish=0\n");
+    std::fflush(stdout);
+    return;
+  }
+  const auto witness = ccg.sculpt_lifetime_witness.observe().lock();
+  BKE_sculptsession_free_pbvh(object);
+  ss->multires_bind_ccg_view(nullptr);
+  const bool retired = witness && witness->alive.load(std::memory_order_acquire) &&
+      !ss->pbvh && !ss->subdiv_ccg &&
+      ss->multires_pbvh_ccg_lifetime.generation() == 0 &&
+      ss->multires_ccg_lifetime.generation() == 0;
+  std::printf("[BSE_SEPARATE_SESSION] phase=%s ccg=%llu pbvh=%llu publish=0\n",
+              retired ? "PBVH_RETIRED" : "REFUSED",
+              static_cast<unsigned long long>(generation),
+              static_cast<unsigned long long>(tree));
+  std::fflush(stdout);
+}
+
 static void separate_session_lifetime_ready(Object &original, Object &evaluated)
 {
   if (!separate_session_lifetime_probe(original)) return;

@@ -2000,7 +2000,20 @@ static void object_discard_derived_caches(Object *ob)
     if (ob->runtime->is_data_eval_owned) {
       ID *data_eval = ob->runtime->data_eval;
       if (GS(data_eval->name) == ID_ME) {
-        BKE_id_free(nullptr, id_cast<Mesh *>(data_eval));
+        Mesh *mesh_eval = id_cast<Mesh *>(data_eval);
+        /* The copy-backup path can reach this destructor BEFORE the
+         * ordinary Sculpt before-eval callback. Only the explicit idle
+         * fixture is admitted; do not modify mandatory teardown semantics. */
+        const char *separate = std::getenv("BLENDER_MULTIRES_SEPARATE_SESSION_V01");
+        if (G.background && separate && separate[0] == '1' && separate[1] == '\0' &&
+            (ob->id.tag & ID_TAG_COPIED_ON_EVAL) && mesh_eval->runtime &&
+            mesh_eval->runtime->subdiv_ccg) {
+          if (Object *original = DEG_get_original(ob)) {
+            BKE_sculpt_separate_retire_idle_ccg(
+                *original, *mesh_eval->runtime->subdiv_ccg);
+          }
+        }
+        BKE_id_free(nullptr, mesh_eval);
       }
       else {
         BKE_libblock_free_data(data_eval, false);

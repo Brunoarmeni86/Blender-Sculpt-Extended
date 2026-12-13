@@ -70,6 +70,8 @@ def verify(log, region, axis):
             require(block.count(marker) == 1 and block.count(dead) == 1
                     and block.index(marker) < block.index(dead),
                     "old PBVH/CCG retirement order " + phase)
+            first_ready = next(i for i, line in enumerate(block) if ready.fullmatch(line))
+            require(block.index(dead) < first_ready, "old CCG not retired before rebuild " + phase)
             require(builds[-1][0] != last[0] and builds[-1][1] != last[1],
                     "old session reused " + phase)
         for pair in builds:
