@@ -116,6 +116,11 @@ def memory_receipt(log):
                 additional_peak_bytes=peak-baseline)
 
 
+def fully_guarded_memory_witness(log):
+    """The creator switches allocator before startup allocations."""
+    return log.splitlines().count("Switching to fully guarded memory allocator.") == 1
+
+
 def validate_edit_undo(code, receipt, log, retry=False):
     """Require the actual automatic WM bridge, not explicit post snapshots."""
     errors = []
@@ -246,7 +251,11 @@ def main():
                         help="disconnected fixtures only; qualify direct BMesh partition")
     parser.add_argument("--memory", action="store_true",
                         help="collect guarded allocator peak; not RSS or VRAM")
+    parser.add_argument("--memory-benchmark", action="store_true",
+                        help="ordinary isolated success only; use fully guarded allocator")
     args = parser.parse_args()
+    if args.memory_benchmark and (args.mode != "ordinary" or not args.memory):
+        parser.error("--memory-benchmark requires --mode ordinary --memory")
     blender = args.blender.resolve(strict=True)
     fixture = args.fixture.resolve(strict=True)
     if not blender.is_file() or not fixture.is_file() or args.timeout <= 0:
@@ -262,7 +271,10 @@ def main():
     manifest = dict(blender=str(blender), blender_sha256=sha256(blender),
                     fixture=str(fixture), fixture_sha256=fixture_before,
                     probe_sha256=sha256(probe), mode=args.mode, object=args.object,
-                    faces=args.faces, direct_copy=args.direct_copy, memory=args.memory, cases=[])
+                    faces=args.faces, direct_copy=args.direct_copy, memory=args.memory,
+                    scope="isolated_memory_success_only" if args.memory_benchmark else "full_isolated_campaign",
+                    allocator="fully_guarded" if args.memory_benchmark else "default",
+                    cases=[])
     # Do not let inherited diagnostic or failure flags change a case.
     env_base = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     for flag in ("PREPARE_V01", "SYNC_V01", "FLUSH_V01", "TRANSFER_V01", "CUMULATIVE_V01"):
@@ -274,7 +286,8 @@ def main():
     mode_args = ["--ordinary-sync"] if args.mode == "ordinary" else ["--" + args.mode, "--sync"]
     if args.mode != "ordinary":
         env_base[PREFIX + ("LOW_SOLVE_V01" if args.mode == "numeric" else "CARRY_V01")] = "1"
-    for step in (None, 1, 2, 3, 4, 5, 6, 7):
+    steps = (None,) if args.memory_benchmark else (None, 1, 2, 3, 4, 5, 6, 7)
+    for step in steps:
         label = "success" if step is None else f"fault_{step}"
         receipt_path = output / (label + ".json")
         log_path = output / (label + ".log")
@@ -285,6 +298,8 @@ def main():
                    str(fixture), "--python-exit-code", "1", "--python", str(probe), "--",
                    "--object", args.object, "--faces", args.faces, "--output", str(receipt_path),
                    *mode_args, "--flush", "--transfer", "--cumulative"]
+        if args.memory_benchmark:
+            command.insert(1, "--debug-memory")
         if step is not None:
             env[PREFIX + "CUMULATIVE_FAIL_AFTER"] = str(step)
             command += ["--cumulative-fail-after", str(step)]
@@ -305,6 +320,8 @@ def main():
             pass
         log = log_path.read_text(encoding="utf-8", errors="replace")
         errors = validate_case(code, receipt, log, step, args.direct_copy, args.memory)
+        if args.memory_benchmark and not fully_guarded_memory_witness(log):
+            errors.append("fully guarded allocator startup witness missing or repeated")
         if launch_error:
             errors.append(launch_error)
         unchanged = sha256(fixture) == fixture_before
@@ -319,10 +336,11 @@ def main():
         print(label + ": " + manifest["cases"][-1]["result"], flush=True)
         if not unchanged:
             break
-    manifest["result"] = "PASS" if len(manifest["cases"]) == 8 and all(
+    manifest["result"] = "PASS" if len(manifest["cases"]) == len(steps) and all(
         case["result"] == "PASS" for case in manifest["cases"]) else "FAIL"
     (output / "campaign.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print("CUMULATIVE NATIVE ISOLATED: " + manifest["result"])
+    label = "ISOLATED MEMORY SUCCESS ONLY" if args.memory_benchmark else "CUMULATIVE NATIVE ISOLATED"
+    print(label + ": " + manifest["result"])
     return 0 if manifest["result"] == "PASS" else 1
 
 

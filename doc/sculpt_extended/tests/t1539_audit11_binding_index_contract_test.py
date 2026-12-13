@@ -1938,6 +1938,22 @@ class Contract(unittest.TestCase):
         edit = (root / "mesh/editmesh_tools.cc").read_text()
         self.assertIn("const auto live_flush = live_wrapper->needs_flush_to_id;", edit)
 
+    def test_separate_memory_benchmark_scope(self):
+        import runpy
+        path = Path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
+        kit = runpy.run_path(str(path))
+        marker = "Switching to fully guarded memory allocator."
+        witness = kit["fully_guarded_memory_witness"]
+        self.assertTrue(witness(marker + "\n"))
+        self.assertFalse(witness(""))
+        self.assertFalse(witness(marker + "\n" + marker))
+        self.assertFalse(witness("prefix " + marker))
+        source = path.read_text()
+        self.assertIn('command.insert(1, "--debug-memory")', source)
+        self.assertIn('steps = (None,) if args.memory_benchmark else (None, 1, 2, 3, 4, 5, 6, 7)', source)
+        self.assertIn('not fully_guarded_memory_witness(log)', source)
+        self.assertIn('scope="isolated_memory_success_only"', source)
+
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy
         kit=runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
