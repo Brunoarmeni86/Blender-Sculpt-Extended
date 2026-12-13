@@ -1316,6 +1316,14 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   optix_assert(optixAccelComputeMemoryUsage(context, &options, &build_input, 1, &sizes));
 
+  /* Requested bytes, not a device-wide memory measurement. No extra CUDA sync. */
+  LOG_DEBUG << "CINC_BVH plan operation=" << static_cast<int>(operation)
+            << " input=" << static_cast<int>(build_input.type)
+            << " scratch=" << sizes.tempSizeInBytes
+            << " update_scratch=" << sizes.tempUpdateSizeInBytes
+            << " output=" << sizes.outputSizeInBytes
+            << " motion_keys=" << num_motion_steps;
+
   /* Allocate required output buffers. */
   device_only_memory<char> temp_mem(this, "optix temp as build mem", true);
   temp_mem.alloc_to_device(align_up(sizes.tempSizeInBytes, 8) + 8);
@@ -1371,6 +1379,9 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     /* Temporary memory is no longer needed, so free it now to make space. */
     temp_mem.free();
 
+    LOG_DEBUG << "CINC_BVH compact plan original=" << sizes.outputSizeInBytes
+              << " candidate=" << compacted_size;
+
     /* There is no point compacting if the size does not change. */
     if (compacted_size < sizes.outputSizeInBytes) {
       device_only_memory<char> compacted_data(this, "optix compacted as", false);
@@ -1378,6 +1389,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
       if (!compacted_data.device_pointer) {
         /* Do not compact if memory allocation for compacted acceleration structure fails.
          * Can just use the uncompacted one then, so succeed here regardless. */
+        LOG_DEBUG << "CINC_BVH compact allocation unavailable";
         return !have_error();
       }
 
@@ -1394,6 +1406,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
       std::swap(out_data.device_size, compacted_data.device_size);
       std::swap(out_data.device_pointer, compacted_data.device_pointer);
+      LOG_DEBUG << "CINC_BVH compact completed bytes=" << out_data.device_size;
       /* Original acceleration structure memory is freed when 'compacted_data' goes out of scope.
        */
     }
