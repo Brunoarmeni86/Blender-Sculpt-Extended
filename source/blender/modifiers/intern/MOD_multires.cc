@@ -762,11 +762,19 @@ static void separate_fixture_corrections(MultiresModifierData &mmd)
   {
     return;
   }
+  const bool seam = std::strcmp(mode, "seed_seam_numeric") == 0 ||
+                    std::strcmp(mode, "seed_seam_carry") == 0 ||
+                    std::strcmp(mode, "verify_seam_numeric") == 0 ||
+                    std::strcmp(mode, "verify_seam_carry") == 0;
   const bool seed = std::strcmp(mode, "seed_numeric") == 0 ||
-                    std::strcmp(mode, "seed_carry") == 0;
+                    std::strcmp(mode, "seed_carry") == 0 ||
+                    std::strcmp(mode, "seed_seam_numeric") == 0 ||
+                    std::strcmp(mode, "seed_seam_carry") == 0;
   const bool carry = std::strcmp(mode, "seed_carry") == 0 ||
-                     std::strcmp(mode, "verify_carry") == 0;
-  if ((!seed && !carry && std::strcmp(mode, "verify_numeric") != 0) ||
+                     std::strcmp(mode, "verify_carry") == 0 ||
+                     std::strcmp(mode, "seed_seam_carry") == 0 ||
+                     std::strcmp(mode, "verify_seam_carry") == 0;
+  if ((!seed && !carry && !seam && std::strcmp(mode, "verify_numeric") != 0) ||
       mmd.totlvl != 3 || mmd.sculptlvl != 3 || !mmd.sculpt_layers.is_single() ||
       !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32 ||
       MEM_allocN_len(mmd.sculpt_corner_ids) < 32 * sizeof(int))
@@ -803,13 +811,14 @@ static void separate_fixture_corrections(MultiresModifierData &mmd)
       return;
     }
     low[i].corner_id = axis[i].corner_id = mmd.sculpt_corner_ids[g];
-    low[i].sample = side + 2;
-    axis[i].sample = side + 1;
+    /* x=0, 0<y<side-1 lies on an intra-face grid seam, not a coarse edge. */
+    low[i].sample = seam ? 2 * side : side + 2;
+    axis[i].sample = seam ? side : side + 1;
     if (page.disps) {
       std::memcpy(low[i].high, page.disps[low[i].sample], sizeof(low[i].high));
       std::memcpy(axis[i].high, page.disps[axis[i].sample], sizeof(axis[i].high));
     }
-    /* Synthetic, nonzero binary fractions, independent interior samples. */
+    /* Synthetic, nonzero binary fractions at distinct sample identities. */
     low[i].low[2] = i == 0 ? 0x1p-10f : -0x1p-10f;
     axis[i].tangent_z = i == 0 ? -0x1p-11f : 0x1p-11f;
   }
@@ -1707,7 +1716,8 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
  * No retained evaluator, no SculptSession binding, no writes to the master. */
 static Mesh *separate_corrected_mesh_eval_probe(MultiresModifierData &mmd,
                                               const ModifierEvalContext &ctx,
-                                              Mesh &mesh)
+                                              Mesh &mesh,
+                                              const bool seam)
 try
 {
   using namespace bke::subdiv;
@@ -1743,12 +1753,12 @@ try
   constexpr int side = 5, area = side * side;
   std::vector<int> corrected_slots;
   const auto collect = [&](const auto &record) {
-    if (record.sample <= 0 || record.sample >= area ||
-        record.sample % side == 0 || record.sample % side == side - 1 ||
-        record.sample / side == 0 || record.sample / side == side - 1)
-    {
-      return false;
-    }
+    if (record.sample <= 0 || record.sample >= area) return false;
+    const bool internal_seam = record.sample % side == 0 &&
+                               record.sample / side > 0 && record.sample / side < side - 1;
+    const bool interior = record.sample % side != 0 && record.sample % side != side - 1 &&
+                          record.sample / side != 0 && record.sample / side != side - 1;
+    if (seam ? !internal_seam : !interior) return false;
     for (int g = 0; g < 32; ++g) {
       if (mmd.sculpt_corner_ids[g] == record.corner_id) {
         corrected_slots.push_back(g * area + record.sample);
@@ -1883,7 +1893,7 @@ try
     if (!full.index_range().contains(index)) return nullptr;
   }
   std::vector<int> grid_to_vertex(plain_ccg->positions.size(), -1);
-  std::vector<unsigned char> covered(full.size(), 0);
+  std::vector<int> covered(full.size(), 0);
   double max_squared = 0.0;
   for (const int face_i : IndexRange(mesh.faces_num)) {
     const IndexRange face = faces[face_i];
@@ -1899,7 +1909,7 @@ try
           const int slot = grid * area + y * side + x;
           const int i = mapping.vertex_by_ptex[face_i * lattice_area + py * resolution + px];
           grid_to_vertex[slot] = i;
-          covered[i] = 1;
+          ++covered[i];
           const double dh = distance_squared(high[i], plain_ccg->positions[slot]);
           const double df = distance_squared(full[i], corrected_ccg->positions[slot]);
           if (dh > 1e-10 || df > 1e-10) return nullptr;
@@ -1914,19 +1924,35 @@ try
   std::vector<unsigned char> changed_vertices(full.size(), 0);
   for (const int slot : corrected_slots) {
     const int i = grid_to_vertex[slot];
-    if (!full.index_range().contains(i) || changed_vertices[i]) return nullptr;
+    if (!full.index_range().contains(i) || changed_vertices[i] ||
+        covered[i] != (seam ? 2 : 1)) return nullptr;
     const auto &a = plain_ccg->positions[slot];
     const auto &b = corrected_ccg->positions[slot];
     if (distance_squared(a, b) <= 1e-12 ||
-        !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
+        distance_squared(high[i], full[i]) <= 1e-12) return nullptr;
+    if (!seam && !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
     changed_vertices[i] = 1;
   }
   for (const int i : full.index_range()) {
     const bool expected = changed_vertices[i] != 0;
     if (equal_bits(high[i], full[i]) == expected) return nullptr;
   }
-  std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
-              corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
+  if (seam) {
+    /* Both CCG aliases of each changed vertex must respond; no other slot
+     * may change. The topology comparison above bounds seam error at 1e-5. */
+    for (const int slot : plain_ccg->positions.index_range()) {
+      const bool expected = changed_vertices[grid_to_vertex[slot]] != 0;
+      const auto &a = plain_ccg->positions[slot];
+      const auto &b = corrected_ccg->positions[slot];
+      if (expected ? distance_squared(a, b) <= 1e-12 : !equal_bits(a, b)) return nullptr;
+    }
+    std::printf("[BSE_SEPARATE_MESH_SEAM_EVAL] vertices=%d faces=%d records=%zu aliases=2 untouched_exact=1 max_surface_error=%.9g publish=0\n",
+                corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
+  }
+  else {
+    std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
+                corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
+  }
   std::fflush(stdout);
   return corrected.release();
 }
@@ -1962,11 +1988,13 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   /* Explicit disposable evaluation only. Keep the existing corrected
    * Separate refusal and all production modifier paths unchanged. */
   const char *mesh_probe = std::getenv("BLENDER_MULTIRES_SEPARATE_MESH_EVAL_V01");
-  if (G.background && mesh_probe && std::strcmp(mesh_probe, "1") == 0 &&
+  if (G.background && mesh_probe &&
+      (std::strcmp(mesh_probe, "1") == 0 || std::strcmp(mesh_probe, "2") == 0) &&
       std::strcmp(mmd->modifier.name, "BSE_SEPARATE_CORRECTED_FIXTURE") == 0 &&
       bke::multires_layers::correction_stage_present(*mmd))
   {
-    if (Mesh *evaluated = separate_corrected_mesh_eval_probe(*mmd, *ctx, *mesh)) {
+    if (Mesh *evaluated = separate_corrected_mesh_eval_probe(
+            *mmd, *ctx, *mesh, std::strcmp(mesh_probe, "2") == 0)) {
       return evaluated;
     }
     BKE_modifier_set_error(ctx->object, md, "Separate corrected Object mesh parity probe refused");
