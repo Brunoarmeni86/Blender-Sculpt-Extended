@@ -70,7 +70,8 @@ def main():
         require("REFUSED" not in log, label + " refusal")
         prefix = "[BSE_SEPARATE_MESH_SEAM_EVAL]" if seam else "[BSE_SEPARATE_MESH_EVAL]"
         records = 2 if mode == "numeric" else 4
-        field = "aliases=2" if seam else "exact_interior=1"
+        axis = 0 if mode == "numeric" else 2
+        field = f"low_seam=2 axis_interior={axis} aliases=2" if seam else "exact_interior=1"
         pattern = re.escape(prefix) + rf" vertices=578 faces=512 records={records} {field} untouched_exact=1 max_surface_error=([^ ]+) publish=0"
         markers = [line for line in log.splitlines() if line.startswith(prefix)]
         require(len(markers) >= 3, label + " missing native evaluations")
@@ -127,6 +128,8 @@ def main():
                 return [line for line in log.splitlines()
                         if line.startswith("[BSE_SEPARATE_FIXTURE] ")] == [
                             f"[BSE_SEPARATE_FIXTURE] mode={phase} " + suffix]
+            require(log.splitlines().count("[BSE_SEPARATE_AXIS_SEAM_REJECT] rejected=1 publish=0")
+                    == (1 if mode == "carry" else 0), "axis seam negative gate")
             require(witness(log, seed_mode) and receipt.get("result") == "PASS"
                     and receipt.get("low") == 2 and receipt["sha256"] == digest(fixture)
                     and digest(template) == initial, "seam seed witness")

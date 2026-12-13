@@ -813,7 +813,9 @@ static void separate_fixture_corrections(MultiresModifierData &mmd)
     low[i].corner_id = axis[i].corner_id = mmd.sculpt_corner_ids[g];
     /* x=0, 0<y<side-1 lies on an intra-face grid seam, not a coarse edge. */
     low[i].sample = seam ? 2 * side : side + 2;
-    axis[i].sample = seam ? side : side + 1;
+    /* Axis storage and its evaluator deliberately admit interior samples only.
+     * Carry seam tests combine Low on the seam with Axis in the interior. */
+    axis[i].sample = side + 1;
     if (page.disps) {
       std::memcpy(low[i].high, page.disps[low[i].sample], sizeof(low[i].high));
       std::memcpy(axis[i].high, page.disps[axis[i].sample], sizeof(axis[i].high));
@@ -828,6 +830,22 @@ static void separate_fixture_corrections(MultiresModifierData &mmd)
     auto *owner = MEM_new<MultiresSculptLayer>("Separate fixture detached correction records");
     owner->sculpt_uid = layer.sculpt_uid;
     owner->level = layer.level;
+    if (seam && carry) {
+      MultiresLayerAxisStage forbidden[2] = {axis[0], axis[1]};
+      for (int i = 0; i < 2; ++i) {
+        forbidden[i].sample = side;
+        const MDisps &page = layer.disps[grids[i]];
+        if (page.disps) {
+          std::memcpy(forbidden[i].high, page.disps[side], sizeof(forbidden[i].high));
+        }
+      }
+      if (axis_stage_set_detached(*owner, Span<MultiresLayerAxisStage>(forbidden, 2)) ||
+          axis_stage_present(*owner)) {
+        destroy_detached(*owner);
+        return;
+      }
+      std::printf("[BSE_SEPARATE_AXIS_SEAM_REJECT] rejected=1 publish=0\n");
+    }
     const bool ready = residual_stage_set_detached(*owner, Span<MultiresLayerResidualStage>(low, 2)) &&
                        (!carry || axis_stage_set_detached(*owner, Span<MultiresLayerAxisStage>(axis, 2)));
     if (!ready) {
@@ -1752,13 +1770,13 @@ try
   }
   constexpr int side = 5, area = side * side;
   std::vector<int> corrected_slots;
-  const auto collect = [&](const auto &record) {
+  const auto collect = [&](const auto &record, const bool on_seam) {
     if (record.sample <= 0 || record.sample >= area) return false;
     const bool internal_seam = record.sample % side == 0 &&
                                record.sample / side > 0 && record.sample / side < side - 1;
     const bool interior = record.sample % side != 0 && record.sample % side != side - 1 &&
                           record.sample / side != 0 && record.sample / side != side - 1;
-    if (seam ? !internal_seam : !interior) return false;
+    if (on_seam ? !internal_seam : !interior) return false;
     for (int g = 0; g < 32; ++g) {
       if (mmd.sculpt_corner_ids[g] == record.corner_id) {
         corrected_slots.push_back(g * area + record.sample);
@@ -1767,8 +1785,10 @@ try
     }
     return false;
   };
-  for (int i = 0; i < layer.axis_stage_num; ++i) if (!collect(layer.axis_stage[i])) return nullptr;
-  for (int i = 0; i < layer.residual_stage_num; ++i) if (!collect(layer.residual_stage[i])) return nullptr;
+  for (int i = 0; i < layer.axis_stage_num; ++i)
+    if (!collect(layer.axis_stage[i], false)) return nullptr;
+  for (int i = 0; i < layer.residual_stage_num; ++i)
+    if (!collect(layer.residual_stage[i], seam)) return nullptr;
   std::sort(corrected_slots.begin(), corrected_slots.end());
   if (std::adjacent_find(corrected_slots.begin(), corrected_slots.end()) != corrected_slots.end())
     return nullptr;
@@ -1924,13 +1944,14 @@ try
   std::vector<unsigned char> changed_vertices(full.size(), 0);
   for (const int slot : corrected_slots) {
     const int i = grid_to_vertex[slot];
+    const bool on_seam = seam && (slot % area) % side == 0;
     if (!full.index_range().contains(i) || changed_vertices[i] ||
-        covered[i] != (seam ? 2 : 1)) return nullptr;
+        covered[i] != (on_seam ? 2 : 1)) return nullptr;
     const auto &a = plain_ccg->positions[slot];
     const auto &b = corrected_ccg->positions[slot];
     if (distance_squared(a, b) <= 1e-12 ||
         distance_squared(high[i], full[i]) <= 1e-12) return nullptr;
-    if (!seam && !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
+    if (!on_seam && !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
     changed_vertices[i] = 1;
   }
   for (const int i : full.index_range()) {
@@ -1946,8 +1967,9 @@ try
       const auto &b = corrected_ccg->positions[slot];
       if (expected ? distance_squared(a, b) <= 1e-12 : !equal_bits(a, b)) return nullptr;
     }
-    std::printf("[BSE_SEPARATE_MESH_SEAM_EVAL] vertices=%d faces=%d records=%zu aliases=2 untouched_exact=1 max_surface_error=%.9g publish=0\n",
-                corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
+    std::printf("[BSE_SEPARATE_MESH_SEAM_EVAL] vertices=%d faces=%d records=%zu low_seam=%d axis_interior=%d aliases=2 untouched_exact=1 max_surface_error=%.9g publish=0\n",
+                corrected->verts_num, corrected->faces_num, corrected_slots.size(),
+                layer.residual_stage_num, layer.axis_stage_num, std::sqrt(max_squared));
   }
   else {
     std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
