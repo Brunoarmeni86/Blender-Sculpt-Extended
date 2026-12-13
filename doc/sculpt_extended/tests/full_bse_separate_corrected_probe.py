@@ -90,10 +90,11 @@ def snapshot(obj):
     indices = sorted(element_key(e) for domain in (bm.verts, bm.edges, bm.faces) for e in domain)
     history = tuple(element_key(e) for e in bm.select_history)
     active = element_key(bm.faces.active) if bm.faces.active else None
-    ids = tuple(sorted((o.name, o.data.name if o.data else None,
+    ids = tuple(sorted((o.name, o.as_pointer(), o.data.name if o.data else None,
+                        o.data.as_pointer() if o.data else None,
                         tuple(sorted(c.name for c in o.users_collection)))
                        for o in bpy.data.objects))
-    mesh_users = tuple(sorted((m.name, m.users) for m in bpy.data.meshes))
+    mesh_users = tuple(sorted((m.name, m.as_pointer(), m.users) for m in bpy.data.meshes))
     materials = tuple(sorted((m.name, m.as_pointer(), m.users) for m in bpy.data.materials))
     slots = tuple(m.as_pointer() if m else None for m in obj.data.materials)
     object_slots = tuple((s.link, s.material.as_pointer() if s.material else None)
@@ -130,7 +131,18 @@ def main():
     parser.add_argument("--material-fail-after", type=int, choices=(1, 2))
     parser.add_argument("--object-materials", action="store_true")
     parser.add_argument("--object-material-fault", action="store_true")
+    parser.add_argument("--stable-identity", action="store_true")
+    parser.add_argument("--identity-fault", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    if args.stable_identity:
+        require(args.transfer and args.transfer_fail_after is None and
+                args.main_fail_after is None and args.material_fail_after is None and
+                not args.object_material_fault and
+                os.environ.get("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01") == "1",
+                "stable identity requires successful preceding rehearsals")
+    if args.identity_fault:
+        require(args.stable_identity and os.environ.get("BLENDER_MULTIRES_SEPARATE_IDENTITY_FAIL") == "1",
+                "matching stable identity fault flag required")
     if args.material_refs:
         require(args.transfer and not args.isolated_main and args.transfer_fail_after is None and
                 os.environ.get("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01") == "1",
@@ -223,7 +235,7 @@ def main():
         element[layer] = 0.75 if element[layer] != 0.75 else 0.125
     bmesh.update_edit_mesh(obj.data)
     before = snapshot(obj)
-    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None or args.material_fail_after is not None or args.object_material_fault else
+    expected = ("Separate detached native transfer or rollback witness failed" if args.transfer_fail_after is not None or args.main_fail_after is not None or args.material_fail_after is not None or args.object_material_fault or args.identity_fault else
                 "Separate detached native transfer and rollback validated; publication is not yet available" if args.transfer else
                 "Separate ordinary subset copy refused" if args.copy_fail_after is not None else
                 "Separate private companion remap or identity witness failed" if args.remap_fail_after is not None else
@@ -245,7 +257,8 @@ def main():
     else:
         raise RuntimeError("expected specific native corrected partition refusal")
     require(snapshot(obj) == before, "refusal changed visible topology, selection or layer metadata")
-    required_fault_log = ("object_material_fault=1 rollback=1 publish=0" if args.object_material_fault else
+    required_fault_log = ("stable_identity_fault=1 rollback=1 publish=0" if args.identity_fault else
+                          "object_material_fault=1 rollback=1 publish=0" if args.object_material_fault else
                           f"material_refs_fault_after={args.material_fail_after} rollback=1 publish=0" if args.material_fail_after is not None else
                           f"isolated_main_fault_after={args.main_fail_after} rollback=1 publish=0" if args.main_fail_after is not None else
                           f"native_exchange_fault_after={args.transfer_fail_after} rollback=1 publish=0" if args.transfer_fail_after is not None else
@@ -270,7 +283,10 @@ def main():
                                           required_flush_log="detached_native_flush=1" if args.flush else None,
                                           required_transfer_logs=["native_exchange_rollback=2 publish=0",
                                                                   "native_exchange_handoff=1 editmesh_handoff=1 publish=0"]
-                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault else [],
+                                                                 if args.transfer and args.transfer_fail_after is None and args.main_fail_after is None and args.material_fail_after is None and not args.object_material_fault and not args.identity_fault else [],
+                                          identity_fault=args.identity_fault,
+                                          required_identity_log="stable_identity=1 geometry_owner_exchange=1 rollback=1 publish=0"
+                                                                if args.stable_identity and not args.identity_fault else None,
                                           object_material_fault=args.object_material_fault,
                                           required_object_material_log="face_materials=2 object_material_slots=1 rollback=1 publish=0"
                                                                        if args.object_materials and not args.object_material_fault else None,

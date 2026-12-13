@@ -1718,7 +1718,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_object_material_and_face_identity_rehearsal(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        probe=src.split("static bool mesh_separate_object_material_probe(",1)[1].split("/* SEP10D2:",1)[0]
+        probe=src.split("static bool mesh_separate_object_material_probe(",1)[1].split("/* SEP10D4A:",1)[0]
         for marker in ("expected.emplace(id, mat).second", 'lookup<int>("material_index"',
                        "found->second != mat", "expected.erase(found)",
                        "check_mesh(first, true)", "check_mesh(second, false)",
@@ -1740,6 +1740,33 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
         self.assertIn("--object-materials",kit)
         self.assertIn("--object-material-fault",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_stable_identity_geometry_owner_exchange(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block=src.split("static void mesh_separate_exchange_geometry_owners(",1)[1].split("/* SEP10D2:",1)[0]
+        swap=block.split("static bool mesh_separate_stable_identity_probe(",1)[0]
+        for field in ("verts_num","edges_num","faces_num","corners_num","face_offset_indices",
+                      "runtime->face_offsets_sharing_info","attribute_storage.runtime","vert_data",
+                      "edge_data","face_data","corner_data","mselect","totselect","act_face",
+                      "vertex_group_names","active_color_attribute","active_uv_map_attribute"):
+            self.assertIn("swap(a."+field+", b."+field+")",swap)
+        for field in ("id","runtime","mat","totcol","adt","key","texcomesh"):
+            self.assertNotIn("swap(a."+field+",",swap)
+        self.assertNotIn("BKE_lib_id_swap(",block)
+        for marker in ("BKE_main_new()", "object->data = &original->id", "now.session_uid == old.session_uid",
+                       "now.properties == old.properties", "original->runtime == original_runtime",
+                       "candidate.runtime == candidate_runtime", "original->mat == material_slots",
+                       "witness(*original) == incoming", "witness(candidate) == before",
+                       "witness(*original) == before", "witness(candidate) == incoming",
+                       "stable_identity_fault=1 rollback=1 publish=0",
+                       "stable_identity=1 geometry_owner_exchange=1 rollback=1 publish=0"):
+            self.assertIn(marker,block)
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        self.assertLess(transfer.index("mesh_separate_stable_identity_probe(*target_first)"),transfer.index("ledger.release_all_to_owner()"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--stable-identity",kit)
+        self.assertIn("--identity-fault",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_main_native_usercount_transition_contract(self):

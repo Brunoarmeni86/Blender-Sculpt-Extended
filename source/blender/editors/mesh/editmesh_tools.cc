@@ -54,6 +54,7 @@
 #include "BKE_key.hh"
 #include "BKE_layer.hh"
 #include "BKE_lib_id.hh"
+#include "BKE_idprop.hh"
 #include "BKE_material.hh"
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
@@ -5448,6 +5449,168 @@ static bool mesh_separate_object_material_probe(Main &main,
   return true;
 }
 
+/* SEP10D4A: reversible geometry-only owner exchange. This helper requires
+ * exclusive access to both meshes and NO cache/evaluation consumers until
+ * rollback or explicit cache retirement. It deliberately does not exchange
+ * the ID, materials, animation, shape keys, texcomesh, or MeshRuntime.
+ * The face-offset sharing owner must travel with the face-offset pointer.
+ * This is exercised only in an isolated Main below, never on a live ID. */
+static void mesh_separate_exchange_geometry_owners(Mesh &a, Mesh &b)
+{
+  using std::swap;
+  swap(a.verts_num, b.verts_num);
+  swap(a.edges_num, b.edges_num);
+  swap(a.faces_num, b.faces_num);
+  swap(a.corners_num, b.corners_num);
+  swap(a.face_offset_indices, b.face_offset_indices);
+  swap(a.runtime->face_offsets_sharing_info, b.runtime->face_offsets_sharing_info);
+  swap(a.attribute_storage.runtime, b.attribute_storage.runtime);
+  swap(a.vert_data, b.vert_data);
+  swap(a.edge_data, b.edge_data);
+  swap(a.face_data, b.face_data);
+  swap(a.corner_data, b.corner_data);
+  swap(a.mselect, b.mselect);
+  swap(a.totselect, b.totselect);
+  swap(a.act_face, b.act_face);
+  swap(a.vertex_group_names, b.vertex_group_names);
+  swap(a.vertex_group_active_index, b.vertex_group_active_index);
+  swap(a.attributes_active_index, b.attributes_active_index);
+  swap(a.active_color_attribute, b.active_color_attribute);
+  swap(a.default_color_attribute, b.default_color_attribute);
+  swap(a.active_uv_map_attribute, b.active_uv_map_attribute);
+  swap(a.default_uv_map_attribute, b.default_uv_map_attribute);
+  swap(a.stencil_uv_map_attribute, b.stencil_uv_map_attribute);
+  swap(a.clone_uv_map_attribute, b.clone_uv_map_attribute);
+}
+
+static bool mesh_separate_stable_identity_probe(Mesh &candidate)
+{
+  const auto admitted = [](const Mesh &part) {
+    return part.runtime && !part.runtime->edit_mesh && !part.runtime->mesh_eval &&
+           !part.runtime->subdiv_ccg && !part.runtime->batch_cache &&
+           !part.attribute_storage.dna_attributes && part.attribute_storage.dna_attributes_num == 0 &&
+           !part.fdata_legacy.layers && part.totface_legacy == 0 &&
+           !part.vert_data.external && !part.edge_data.external &&
+           !part.face_data.external && !part.corner_data.external &&
+           !part.vert_data.pool && !part.edge_data.pool && !part.face_data.pool &&
+           !part.corner_data.pool;
+  };
+  if (!admitted(candidate) || !(candidate.id.tag & ID_TAG_NO_MAIN) ||
+      !(candidate.id.tag & ID_TAG_NO_USER_REFCOUNT) || candidate.corners_num <= 0 ||
+      candidate.key || candidate.adt)
+  {
+    return false;
+  }
+  std::unique_ptr<Main, decltype(&BKE_main_free)> sandbox(BKE_main_new(), BKE_main_free);
+  if (!sandbox) return false;
+  Mesh *original = BKE_id_new<Mesh>(sandbox.get(), "SEP10 stable Mesh");
+  Object *object = BKE_id_new<Object>(sandbox.get(), "SEP10 stable Object");
+  Material *material = BKE_id_new<Material>(sandbox.get(), "SEP10 stable Material");
+  Collection *collection = BKE_collection_add(sandbox.get(), nullptr, "SEP10 stable Collection");
+  if (!original || !object || !material || !collection || !admitted(*original)) return false;
+  original->mat = MEM_new_array_zeroed<Material *>(1, __func__);
+  original->mat[0] = material;
+  original->totcol = 1;
+  id_us_plus(&material->id);
+  object->type = OB_MESH;
+  object->data = &original->id;
+  id_us_plus(&original->id);
+  if (!BKE_collection_object_add_notest(sandbox.get(), collection, object)) return false;
+  IDProperty *properties = IDP_EnsureProperties(&original->id);
+  IDProperty *object_properties = IDP_EnsureProperties(&object->id);
+  if (!properties || !object_properties ||
+      !IDP_AddToGroup(properties, IDP_NewInt(17, "stable_mesh")) ||
+      !IDP_AddToGroup(object_properties, IDP_NewInt(23, "stable_object")))
+  {
+    return false;
+  }
+  const ID mesh_id = original->id;
+  const ID object_id = object->id;
+  Material **const material_slots = original->mat;
+  const int material_users = material->id.us;
+  const auto *const original_runtime = original->runtime;
+  const auto *const candidate_runtime = candidate.runtime;
+  Material **const candidate_slots = candidate.mat;
+  const int candidate_slot_count = candidate.totcol;
+  const ID candidate_id = candidate.id;
+  const auto identity_matches = [](const ID &now, const ID &old) {
+    return now.session_uid == old.session_uid && now.us == old.us &&
+           now.tag == old.tag && now.flag == old.flag && now.lib == old.lib &&
+           now.properties == old.properties && now.system_properties == old.system_properties &&
+           now.recalc == old.recalc && now.prev == old.prev && now.next == old.next &&
+           std::strcmp(now.name, old.name) == 0;
+  };
+  const auto identity = [&]() {
+    return identity_matches(original->id, mesh_id) && identity_matches(object->id, object_id) &&
+           identity_matches(candidate.id, candidate_id) &&
+           object->data == &original->id && original->runtime == original_runtime &&
+           candidate.runtime == candidate_runtime && original->mat == material_slots &&
+           original->totcol == 1 && original->mat[0] == material &&
+           candidate.mat == candidate_slots && candidate.totcol == candidate_slot_count &&
+           material->id.us == material_users &&
+           BKE_collection_has_object(collection, object) &&
+           sandbox->meshes.count() == 1 && sandbox->objects.count() == 1;
+  };
+  struct GeometryWitness {
+    int verts, edges, faces, corners, selected, active_face;
+    const void *offsets, *offset_sharing, *attributes;
+    const void *vertex_data, *edge_data, *face_data, *corner_data;
+    const void *base, *mask, *selection;
+    const void *group_first, *group_last;
+    int group_active, attribute_active;
+    const char *active_color, *default_color, *active_uv, *default_uv, *stencil_uv, *clone_uv;
+    bool operator==(const GeometryWitness &) const = default;
+  };
+  const auto witness = [](const Mesh &part) {
+    return GeometryWitness{part.verts_num, part.edges_num, part.faces_num, part.corners_num,
+                           part.totselect, part.act_face, part.face_offset_indices,
+                           part.runtime->face_offsets_sharing_info, part.attribute_storage.runtime,
+                           part.vert_data.layers, part.edge_data.layers, part.face_data.layers,
+                           part.corner_data.layers,
+                           CustomData_get_layer(&part.corner_data, CD_MDISPS),
+                           CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK), part.mselect,
+                           part.vertex_group_names.first, part.vertex_group_names.last,
+                           part.vertex_group_active_index, part.attributes_active_index,
+                           part.active_color_attribute, part.default_color_attribute,
+                           part.active_uv_map_attribute, part.default_uv_map_attribute,
+                           part.stencil_uv_map_attribute, part.clone_uv_map_attribute};
+  };
+  const GeometryWitness before = witness(*original), incoming = witness(candidate);
+  struct Exchange {
+    Mesh &original, &candidate;
+    bool exchanged = false;
+    void apply()
+    {
+      mesh_separate_exchange_geometry_owners(original, candidate);
+      exchanged = true;
+    }
+    void rollback()
+    {
+      if (exchanged) {
+        mesh_separate_exchange_geometry_owners(original, candidate);
+        exchanged = false;
+      }
+    }
+    ~Exchange() { rollback(); }
+  } exchange{*original, candidate};
+  const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_FAIL");
+  if (fault && (fault[0] != '1' || fault[1] != '\0')) return false;
+  exchange.apply();
+  if (!identity() || !(witness(*original) == incoming) || !(witness(candidate) == before)) {
+    return false;
+  }
+  exchange.rollback();
+  if (!identity() || !(witness(*original) == before) || !(witness(candidate) == incoming)) {
+    return false;
+  }
+  if (fault) {
+    std::fprintf(stderr, "[BSE_SEPARATE] stable_identity_fault=1 rollback=1 publish=0\n");
+    return false;
+  }
+  std::fprintf(stderr, "[BSE_SEPARATE] stable_identity=1 geometry_owner_exchange=1 rollback=1 publish=0\n");
+  return true;
+}
+
 /* SEP10D2: exercise real Main insertion and collection linkage on the
  * actual two detached candidate Mesh IDs, in a non-global Main containing
  * no scenes. Admit no references outside that Main. This is a rollback
@@ -5826,6 +5989,12 @@ static bool mesh_separate_native_transfer_probe(
       (!rehearse_material || !original_editmesh.bm ||
        !mesh_separate_object_material_probe(main, source_object, source, *original_editmesh.bm,
                                             remaining, *target_first, *target_second)))
+  {
+    return false;
+  }
+  const char *identity_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01");
+  if (identity_flag && identity_flag[0] == '1' && identity_flag[1] == '\0' &&
+      !mesh_separate_stable_identity_probe(*target_first))
   {
     return false;
   }
@@ -6325,6 +6494,12 @@ try
       !(material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0'))
   {
     return "Separate Object material rehearsal requires Mesh material reference rehearsal";
+  }
+  const char *identity_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_IDENTITY_V01");
+  if (identity_probe_flag && identity_probe_flag[0] == '1' && identity_probe_flag[1] == '\0' &&
+      !transfer_native)
+  {
+    return "Separate stable identity rehearsal requires native transfer";
   }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";
