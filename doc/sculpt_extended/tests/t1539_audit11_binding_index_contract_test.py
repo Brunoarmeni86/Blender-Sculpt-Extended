@@ -1572,6 +1572,56 @@ class Contract(unittest.TestCase):
             self.assertIn(marker,kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
+    def test_corrected_identity_flush_admission_and_legacy_refusal(self):
+        src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        storage=src.split("bool corrected_identity_storage_valid(",1)[1].split("void initialize_layer_grids(",1)[0]
+        for marker in ("correction_stage_present(mmd)", "inspect_storage(mmd, mesh, true)",
+                       "inventory.binding != multires_owner::Binding::Matched",
+                       "base[g].totdisp != area", "grid_by_id.emplace(mmd.sculpt_corner_ids[g], g)",
+                       "layer.base_deltas || layer.base_verts_num",
+                       "axis_stage_valid(layer)", "residual_stage_valid(layer)",
+                       "std::memcmp(grid.disps[record.sample], record.high, sizeof(float[3]))",
+                       "record_matches(layer.axis_stage[i])", "record_matches(layer.residual_stage[i])",
+                       "inspect_ids(uids, mmd.sculpt_layer_uid_high_water).valid"):
+            self.assertIn(marker,storage)
+        self.assertNotIn("MEM_new_array",storage)
+        self.assertNotIn("MEM_delete",storage)
+        generic=src.split("bool remap_after_topology_edit(",1)[1]
+        self.assertIn("if (correction_stage_present(mmd)) return false;",generic)
+        editor=Path("source/blender/editors/mesh/editmesh_utils.cc").read_text()
+        pre=editor.split("static bool corrected_editmesh_identity_preflight(",1)[1].split("void EDBM_mesh_load_ex(",1)[0]
+        for marker in ("ID_REAL_USERS(&mesh.id) != 1", "eMultiresModifierFlag_UseCustomNormals",
+                       "corrected_identity_storage_valid(mmd, mesh)", "separate_source_ownership_valid(mesh, mmd, &pages)",
+                       "exact_metadata(vertex_id_attribute", "unique_point_ids.insert", "CD_FLAG_NOCOPY",
+                       "BM_ITER_MESH_INDEX (vert", "BM_ITER_MESH_INDEX (edge", "BM_ITER_MESH_INDEX (face",
+                       "mesh_edges[i][0] != v1->second", "corner_verts[g] != v->second",
+                       "corner_edges[g] != e->second", "previous.varray[g] != ids.varray[p]",
+                       "next.varray[g] != ids.varray[n]", "same_float(BM_ELEM_CD_GET_FLOAT",
+                       "sharp_edge.varray[i]", "sharp_face.varray[i]", "pages.add(grid->disps)",
+                       "std::memcmp(grid->disps, stored.disps, bytes)", "std::memcmp(grid->hidden, stored.hidden, hidden_bytes)",
+                       "std::memcmp(mask->data, stored_mask.data, mb)"):
+            self.assertIn(marker,pre)
+        for marker in ("BM_elem_index_set", "BM_ELEM_CD_SET_", "BM_mesh_bm_to_me(", "remap_after_topology_edit("):
+            self.assertNotIn(marker,pre)
+        load=editor.split("void EDBM_mesh_load_ex(",1)[1].split("void EDBM_mesh_load(",1)[0]
+        self.assertIn('std::getenv("BLENDER_MULTIRES_EDIT_IDENTITY_FLUSH_V01")',load)
+        self.assertLess(load.index("corrected_editmesh_identity_preflight(*mesh, *mmd, *bm)"),
+                        load.index("BM_mesh_bm_to_me(bmain, bm, mesh, &params)"))
+        self.assertEqual(load.count("corrected_editmesh_identity_preflight(*mesh, *mmd, *bm)"),2)
+        self.assertLess(load.index("BM_mesh_bm_to_me(bmain, bm, mesh, &params)"),
+                        load.index("if (mmd == identity_corrected &&"))
+        self.assertLess(load.index("corrected_identity_flush=1"),load.index("continue;"))
+        self.assertLess(load.index("continue;"),load.index("remap_after_topology_edit("))
+        self.assertIn("corrected_identity_flush_refused=pre",load)
+        self.assertIn("corrected_identity_flush_refused=post",load)
+        self.assertIn("Sculpt layer topology remap failed; REC disabled",load)
+        kit=Path("doc/sculpt_extended/tests/full_bse_corrected_identity_flush.py").read_text()
+        for marker in ("geometry_digest", "evaluated.to_mesh_clear()", "save_as_mainfile", "open_mainfile",
+                       'snapshot(obj) == before', "changed_position", "changed_crease", "forbidden_log",
+                       'result["rollback_certified"] = False'):
+            self.assertIn(marker,kit)
+        compile(kit,"full_bse_corrected_identity_flush.py","exec")
+
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
         inv=src.split("multires_owner::Inventory inspect_storage(",1)[1].split("void initialize_layer_grids(",1)[0]
