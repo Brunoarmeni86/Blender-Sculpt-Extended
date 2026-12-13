@@ -1697,7 +1697,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_material_reference_rehearsal(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        probe=src.split("static bool mesh_separate_material_reference_probe(",1)[1].split("/* SEP10D2:",1)[0]
+        probe=src.split("static bool mesh_separate_material_reference_probe(",1)[1].split("/* SEP10D3C:",1)[0]
         for marker in ("first.mat[i] != material", "main.materials", "ID_TAG_EXTRAUSER",
                        "ID_TAG_NO_USER_REFCOUNT", "IDWALK_READONLY", "w.part.mat[i]",
                        "walk.seen == expected", "w.users + factor * w.multiplicity",
@@ -1714,6 +1714,32 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
         self.assertIn("--material-refs",kit)
         self.assertIn("--material-fail-after",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_object_material_and_face_identity_rehearsal(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        probe=src.split("static bool mesh_separate_object_material_probe(",1)[1].split("/* SEP10D2:",1)[0]
+        for marker in ("expected.emplace(id, mat).second", 'lookup<int>("material_index"',
+                       "found->second != mat", "expected.erase(found)",
+                       "check_mesh(first, true)", "check_mesh(second, false)",
+                       "visit_bmesh(remaining", "retained.erase(found)",
+                       "std::copy_n(source_object.mat, slots, child->mat)",
+                       "std::copy_n(source_object.matbits, slots, child->matbits)",
+                       "child->actcol = source_object.actcol",
+                       "BKE_object_material_get(child.get(), i + 1)",
+                       "w.material->id.us != w.users + factor * w.count",
+                       "second.id.us != mesh_users + factor",
+                       "BKE_libblock_management_usercounts_set(&main, child.get())",
+                       "BKE_libblock_management_usercounts_clear(&main, &child)",
+                       "object_material_fault=1 rollback=1 publish=0",
+                       "face_materials=2 object_material_slots=1 rollback=1 publish=0"):
+            self.assertIn(marker,probe)
+        self.assertNotIn("BKE_libblock_management_main_add(",probe)
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        self.assertLess(transfer.index("mesh_separate_object_material_probe(main, source_object,"),transfer.index("ledger.release_all_to_owner()"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--object-materials",kit)
+        self.assertIn("--object-material-fault",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_main_native_usercount_transition_contract(self):

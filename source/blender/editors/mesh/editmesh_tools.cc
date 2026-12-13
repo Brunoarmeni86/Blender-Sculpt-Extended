@@ -5240,6 +5240,214 @@ static bool mesh_separate_material_reference_probe(Main &main,
   return true;
 }
 
+/* SEP10D3C: validate material assignments against the live Edit Mesh,
+ * not the possibly stale source Mesh face attributes. Then rehearse the
+ * one additional Object's exact raw slots (including inactive pointers)
+ * and its native outgoing reference counts. No Main insertion. */
+static bool mesh_separate_object_material_probe(Main &main,
+                                                const Object &source_object,
+                                                const Mesh &source,
+                                                BMesh &live,
+                                                BMesh &remaining,
+                                                Mesh &first,
+                                                Mesh &second)
+{
+  using namespace bke::multires_layers;
+  const int slots = source.totcol;
+  if (source_object.data != &source.id || source_object.type != OB_MESH ||
+      slots <= 0 || slots > 64 || source_object.totcol != slots ||
+      first.totcol != slots || second.totcol != slots ||
+      !source_object.mat || !source_object.matbits || !source.mat ||
+      !first.mat || !second.mat ||
+      MEM_allocN_len(source_object.mat) < size_t(slots) * sizeof(Material *) ||
+      MEM_allocN_len(source_object.matbits) < size_t(slots) ||
+      source_object.actcol < 0 || source_object.actcol > slots)
+  {
+    return false;
+  }
+  /* Use each stable corner exactly once across both children. Checking
+   * only a representative corner could miss a mixed or duplicated face. */
+  std::unordered_map<int, int> expected;
+  expected.reserve(live.totloop);
+  const auto visit_bmesh = [&](BMesh &bm, auto &&visit) {
+    const int offset = CustomData_get_offset_named(&bm.ldata, CD_PROP_INT32, corner_id_attribute);
+    if (offset < 0) return false;
+    BMIter iter;
+    BMFace *face;
+    BM_ITER_MESH (face, &iter, &bm, BM_FACES_OF_MESH) {
+      if (face->mat_nr < 0 || face->mat_nr >= slots) return false;
+      BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+      BMLoop *start = loop;
+      do {
+        const int id = BM_ELEM_CD_GET_INT(loop, offset);
+        if (id <= 0 || !visit(id, int(face->mat_nr))) return false;
+      } while ((loop = loop->next) != start);
+    }
+    return true;
+  };
+  if (!visit_bmesh(live, [&](int id, int mat) { return expected.emplace(id, mat).second; }) ||
+      expected.size() != size_t(live.totloop))
+  {
+    return false;
+  }
+  std::unordered_map<int, int> retained;
+  retained.reserve(first.corners_num);
+  const auto check_mesh = [&](const Mesh &part, bool keep) {
+    const auto ids = part.attributes().lookup<int>(corner_id_attribute, bke::AttrDomain::Corner);
+    const auto mats = part.attributes().lookup<int>("material_index", bke::AttrDomain::Face);
+    if (!ids || ids.varray.size() != part.corners_num ||
+        (mats && mats.varray.size() != part.faces_num))
+    {
+      return false;
+    }
+    const OffsetIndices faces = part.faces();
+    for (const int f : faces.index_range()) {
+      const int mat = mats ? mats.varray[f] : 0;
+      if (mat < 0 || mat >= slots) return false;
+      for (const int c : faces[f]) {
+        const int id = ids.varray[c];
+        const auto found = expected.find(id);
+        if (found == expected.end() || found->second != mat) return false;
+        if (keep && !retained.emplace(id, mat).second) return false;
+        expected.erase(found);
+      }
+    }
+    return true;
+  };
+  if (!check_mesh(first, true) || !check_mesh(second, false) || !expected.empty() ||
+      !visit_bmesh(remaining, [&](int id, int mat) {
+        const auto found = retained.find(id);
+        if (found == retained.end() || found->second != mat) return false;
+        retained.erase(found);
+        return true;
+      }) || !retained.empty())
+  {
+    return false;
+  }
+  std::unordered_map<Material *, int> multiplicity;
+  bool has_override = false;
+  for (int i = 0; i < slots; i++) {
+    if (source_object.matbits[i] != 0 && source_object.matbits[i] != 1) return false;
+    has_override |= source_object.matbits[i] != 0;
+    Material *material = source_object.mat[i];
+    if (!material) continue;
+    bool in_main = false;
+    for (const Material &candidate : main.materials) {
+      if (&candidate == material) { in_main = true; break; }
+    }
+    if (!in_main || material->id.lib || material->id.override_library ||
+        (material->id.tag & (ID_TAG_NO_MAIN | ID_TAG_NO_USER_REFCOUNT |
+                             ID_TAG_EXTRAUSER | ID_TAG_EXTRAUSER_SET)) ||
+        material->id.us < 0 || material->id.us > 1000000000)
+    {
+      return false;
+    }
+    multiplicity[material]++;
+  }
+  if (!has_override || multiplicity.empty()) return false;
+  struct Witness {
+    Material *material;
+    int users;
+    int tag;
+    int count;
+  };
+  std::vector<Witness> witnesses;
+  witnesses.reserve(multiplicity.size());
+  for (const auto &[material, count] : multiplicity) {
+    witnesses.push_back({material, material->id.us, material->id.tag, count});
+  }
+  const auto free_object = [](Object *object) { BKE_id_free(nullptr, object); };
+  std::unique_ptr<Object, decltype(free_object)> child(
+      BKE_id_new_nomain<Object>("SEP10 material child"), free_object);
+  if (!child || !(child->id.tag & ID_TAG_NO_MAIN) ||
+      !(child->id.tag & ID_TAG_NO_USER_REFCOUNT) || child->mat || child->matbits ||
+      !(second.id.tag & ID_TAG_NO_MAIN) || !(second.id.tag & ID_TAG_NO_USER_REFCOUNT) ||
+      (second.id.tag & (ID_TAG_EXTRAUSER | ID_TAG_EXTRAUSER_SET)))
+  {
+    return false;
+  }
+  child->type = OB_MESH;
+  child->data = &second.id;
+  child->mat = MEM_new_array_zeroed<Material *>(slots, __func__);
+  child->matbits = MEM_new_array_zeroed<char>(slots, __func__);
+  std::copy_n(source_object.mat, slots, child->mat);
+  std::copy_n(source_object.matbits, slots, child->matbits);
+  child->totcol = slots;
+  child->actcol = source_object.actcol;
+  /* New Object must own only the expected outgoing ID links. */
+  struct Walk {
+    Object &child;
+    int links = 0;
+    bool valid = true;
+  } walk{*child};
+  BKE_library_foreach_ID_link(nullptr, &child->id,
+                              [](LibraryIDLinkCallbackData *data) {
+                                auto &w = *static_cast<Walk *>(data->user_data);
+                                if (!*data->id_pointer) return IDWALK_RET_NOP;
+                                if (data->id_pointer == &w.child.data) {
+                                  w.links++;
+                                  return IDWALK_RET_NOP;
+                                }
+                                for (int i = 0; i < w.child.totcol; i++) {
+                                  if (static_cast<const void *>(data->id_pointer) ==
+                                      static_cast<const void *>(&w.child.mat[i]))
+                                  {
+                                    w.links++;
+                                    return IDWALK_RET_NOP;
+                                  }
+                                }
+                                w.valid = false;
+                                return IDWALK_RET_STOP_ITER;
+                              }, &walk, IDWALK_READONLY);
+  int expected_links = 1;
+  for (int i = 0; i < slots; i++) expected_links += child->mat[i] != nullptr;
+  if (!walk.valid || walk.links != expected_links) return false;
+  const int mesh_users = second.id.us;
+  const int mesh_tag = second.id.tag;
+  const auto matches = [&](int factor) {
+    if (second.id.us != mesh_users + factor || second.id.tag != mesh_tag ||
+        child->data != &second.id || child->totcol != slots ||
+        child->actcol != source_object.actcol ||
+        child->mat == source_object.mat || child->matbits == source_object.matbits)
+    {
+      return false;
+    }
+    for (const Witness &w : witnesses) {
+      if (w.material->id.us != w.users + factor * w.count || w.material->id.tag != w.tag) {
+        return false;
+      }
+    }
+    for (int i = 0; i < slots; i++) {
+      if (child->mat[i] != source_object.mat[i] || child->matbits[i] != source_object.matbits[i]) {
+        return false;
+      }
+      Material *effective = source_object.matbits[i] ? source_object.mat[i] : source.mat[i];
+      /* Native accessor may normalize totcol; call only on the private Object. */
+      if (BKE_object_material_get(child.get(), i + 1) != effective) return false;
+    }
+    return child->totcol == slots;
+  };
+  struct Rollback {
+    Main &main;
+    Object &child;
+    void undo() { BKE_libblock_management_usercounts_clear(&main, &child); }
+    ~Rollback() { undo(); }
+  } rollback{main, *child};
+  const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_FAIL");
+  if (fault && (fault[0] != '1' || fault[1] != '\0')) return false;
+  if (!matches(0)) return false;
+  BKE_libblock_management_usercounts_set(&main, child.get());
+  if (!matches(1) || (child->id.tag & ID_TAG_NO_USER_REFCOUNT)) return false;
+  rollback.undo();
+  if (!matches(0) || !(child->id.tag & ID_TAG_NO_USER_REFCOUNT)) return false;
+  if (fault) {
+    std::fprintf(stderr, "[BSE_SEPARATE] object_material_fault=1 rollback=1 publish=0\n");
+    return false;
+  }
+  std::fprintf(stderr, "[BSE_SEPARATE] face_materials=2 object_material_slots=1 rollback=1 publish=0\n");
+  return true;
+}
+
 /* SEP10D2: exercise real Main insertion and collection linkage on the
  * actual two detached candidate Mesh IDs, in a non-global Main containing
  * no scenes. Admit no references outside that Main. This is a rollback
@@ -5384,7 +5592,8 @@ static bool mesh_separate_native_transfer_probe(
     bke::multires_layer_residual::SeparateAllocationLedger &ledger,
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages,
     Main &main,
-    const Mesh &source)
+    const Mesh &source,
+    const Object &source_object)
 {
   using namespace bke::multires_layers;
   namespace storage = bke::multires_layer_residual;
@@ -5608,6 +5817,16 @@ static bool mesh_separate_native_transfer_probe(
   const char *material_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
   const bool rehearse_material = material_flag && material_flag[0] == '1' && material_flag[1] == '\0';
   if (rehearse_material && !mesh_separate_material_reference_probe(main, source, *target_first, *target_second)) {
+    return false;
+  }
+  const char *object_material_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_V01");
+  const bool rehearse_object_material = object_material_flag && object_material_flag[0] == '1' &&
+                                        object_material_flag[1] == '\0';
+  if (rehearse_object_material &&
+      (!rehearse_material || !original_editmesh.bm ||
+       !mesh_separate_object_material_probe(main, source_object, source, *original_editmesh.bm,
+                                            remaining, *target_first, *target_second)))
+  {
     return false;
   }
   /* No further fallible admission after this point. Detached shells own
@@ -6100,6 +6319,13 @@ try
   {
     return "Separate material reference rehearsal requires native transfer without isolated Main";
   }
+  const char *object_material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_V01");
+  if (object_material_probe_flag && object_material_probe_flag[0] == '1' &&
+      object_material_probe_flag[1] == '\0' &&
+      !(material_probe_flag && material_probe_flag[0] == '1' && material_probe_flag[1] == '\0'))
+  {
+    return "Separate Object material rehearsal requires Mesh material reference rehearsal";
+  }
   if (transfer_native && (!sync_remaining || !verify_flush)) {
     return "Separate native transfer requires synchronization and detached flush";
   }
@@ -6263,7 +6489,7 @@ try
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
         if (transfer_native) {
           if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh))
+                                                  remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object))
           {
             return "Separate detached native transfer or rollback witness failed";
           }
@@ -6325,7 +6551,7 @@ try
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
       if (transfer_native) {
         if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
-                                                remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh))
+                                                remaining, *original_editmesh, candidate_ledger, live_pages, main, *mesh, object))
         {
           return "Separate detached native transfer or rollback witness failed";
         }
