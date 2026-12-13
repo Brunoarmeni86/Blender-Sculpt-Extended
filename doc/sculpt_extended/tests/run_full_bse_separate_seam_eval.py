@@ -77,6 +77,10 @@ def main():
         pattern = re.escape(prefix) + rf" vertices=578 faces=512 records={records} {field} untouched_exact=1 max_surface_error=([^ ]+) publish=0"
         markers = [line for line in log.splitlines() if line.startswith(prefix)]
         require(len(markers) >= 3, label + " missing native evaluations")
+        if region in (3, 4):
+            reference = f"[BSE_SEPARATE_SHARED_REFERENCE] region={region} native_normals=1 samples=800 publish=0"
+            require(log.splitlines().count(reference) == len(markers),
+                    label + " missing stitched native reference")
         errors = []
         for line in markers:
             match = re.fullmatch(pattern, line)
@@ -155,7 +159,7 @@ def main():
     manifest["result"] = "PASS" if len(manifest["stages"]) == 9 and all(
         s["result"] == "PASS" for s in manifest["stages"]) else "FAIL"
     write()
-    print("BSE SEP13D4: " + manifest["result"], flush=True)
+    print("BSE SEP13D5: " + manifest["result"], flush=True)
     return 0 if manifest["result"] == "PASS" else 1
 
 

@@ -1838,6 +1838,12 @@ try
       return std::unique_ptr<SubdivCCG>{};
     SubdivToCCGSettings ccg_settings{};
     ccg_settings.resolution = 9;
+    /* A position-only CCG does NOT stitch shared coarse boundaries:
+     * BKE_subdiv_ccg_recalc_normals returns early without normals.
+     * Compare the native stitched Sculpt representation in shared cases,
+     * not the independent raw per-PTEX samples. Preserve the earlier
+     * interior and intra-face regression paths exactly. */
+    ccg_settings.need_normal = shared;
     return BKE_subdiv_to_ccg(*descriptor.release(), ccg_settings, mesh, nullptr, false);
   };
   auto plain = make_mesh(false);
@@ -1847,8 +1853,17 @@ try
   if (!plain || !corrected || !plain_ccg || !corrected_ccg ||
       plain->verts_num != 578 || corrected->verts_num != plain->verts_num ||
       plain->faces_num != 512 || corrected->faces_num != plain->faces_num ||
-      plain_ccg->positions.size() != 800 || corrected_ccg->positions.size() != 800)
+      plain_ccg->positions.size() != 800 || corrected_ccg->positions.size() != 800 ||
+      (shared && (plain_ccg->normals.size() != 800 || corrected_ccg->normals.size() != 800))) {
+    std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=build_or_layout plain=%d full=%d high_ccg=%d full_ccg=%d publish=0\n",
+                region, int(bool(plain)), int(bool(corrected)), int(bool(plain_ccg)),
+                int(bool(corrected_ccg)));
     return nullptr;
+  }
+  if (shared) {
+    std::printf("[BSE_SEPARATE_SHARED_REFERENCE] region=%d native_normals=1 samples=800 publish=0\n",
+                region);
+  }
   const auto distance_squared = [](const float3 &a, const float3 &b) {
     double sum = 0.0;
     for (int i = 0; i < 3; ++i) {
@@ -1947,7 +1962,11 @@ try
           ++covered[i];
           const double dh = distance_squared(high[i], plain_ccg->positions[slot]);
           const double df = distance_squared(full[i], corrected_ccg->positions[slot]);
-          if (dh > 1e-10 || df > 1e-10) return nullptr;
+          if (dh > 1e-10 || df > 1e-10) {
+            std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=surface_parity grid=%d sample=%d vertex=%d high_error=%.9g full_error=%.9g publish=0\n",
+                        region, grid, y * side + x, i, std::sqrt(dh), std::sqrt(df));
+            return nullptr;
+          }
           max_squared = std::max(max_squared, std::max(dh, df));
         }
       }
@@ -1962,18 +1981,31 @@ try
     const int sample = slot % area;
     const bool on_seam = seam && (sample % side == 0 || sample % side == side - 1);
     const int aliases = on_seam ? (region == 4 ? 4 : 2) : 1;
-    if (!full.index_range().contains(i) || changed_vertices[i] ||
-        covered[i] != aliases) return nullptr;
+    if (!full.index_range().contains(i)) return nullptr;
+    if (changed_vertices[i] || covered[i] != aliases) {
+      std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=alias_identity slot=%d vertex=%d observed=%d expected=%d duplicate=%d publish=0\n",
+                  region, slot, i, covered[i], aliases, int(changed_vertices[i]));
+      return nullptr;
+    }
     const auto &a = plain_ccg->positions[slot];
     const auto &b = corrected_ccg->positions[slot];
-    if (distance_squared(a, b) <= 1e-12 ||
-        distance_squared(high[i], full[i]) <= 1e-12) return nullptr;
+    const double ccg_response = distance_squared(a, b);
+    const double mesh_response = distance_squared(high[i], full[i]);
+    if (ccg_response <= 1e-12 || mesh_response <= 1e-12) {
+      std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=missing_response slot=%d vertex=%d ccg_delta=%.9g mesh_delta=%.9g publish=0\n",
+                  region, slot, i, std::sqrt(ccg_response), std::sqrt(mesh_response));
+      return nullptr;
+    }
     if (!on_seam && !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
     changed_vertices[i] = 1;
   }
   for (const int i : full.index_range()) {
     const bool expected = changed_vertices[i] != 0;
-    if (equal_bits(high[i], full[i]) == expected) return nullptr;
+    if (equal_bits(high[i], full[i]) == expected) {
+      std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=mesh_change_set vertex=%d expected_change=%d publish=0\n",
+                  region, i, int(expected));
+      return nullptr;
+    }
   }
   if (seam) {
     /* Both CCG aliases of each changed vertex must respond; no other slot
@@ -1982,7 +2014,12 @@ try
       const bool expected = changed_vertices[grid_to_vertex[slot]] != 0;
       const auto &a = plain_ccg->positions[slot];
       const auto &b = corrected_ccg->positions[slot];
-      if (expected ? distance_squared(a, b) <= 1e-12 : !equal_bits(a, b)) return nullptr;
+      if (expected ? distance_squared(a, b) <= 1e-12 : !equal_bits(a, b)) {
+        std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=ccg_change_set slot=%d vertex=%d expected_change=%d delta=%.9g publish=0\n",
+                    region, slot, grid_to_vertex[slot], int(expected),
+                    std::sqrt(distance_squared(a, b)));
+        return nullptr;
+      }
     }
     const char *label = region == 2 ? "SEAM" : region == 3 ? "EDGE" : "VERTEX";
     std::printf("[BSE_SEPARATE_MESH_%s_EVAL] vertices=%d faces=%d records=%zu low_seam=%d axis_interior=%d aliases=%d untouched_exact=1 max_surface_error=%.9g publish=0\n",
