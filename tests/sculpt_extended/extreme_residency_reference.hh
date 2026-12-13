@@ -94,6 +94,16 @@ class Ledger {
     i->second.phase = Phase::Retired;
     return true;
   }
+  // Only for caller-certified discardable derived allocations. No real backing here.
+  bool evict_idle(U id) {
+    auto i = records_.find(id);
+    if (i == records_.end()) return false;
+    const auto &r = i->second;
+    if (r.phase != Phase::Ready || r.pins || r.fence > completed_) return false;
+    used_ -= r.bytes + r.staging;
+    records_.erase(i);
+    return true;
+  }
   // Native caller must destroy the actual backing allocation before returning its credit.
   // This detached model has no backing object. Explicit per-ID reclamation; no global scan.
   bool reclaim(U id) {
