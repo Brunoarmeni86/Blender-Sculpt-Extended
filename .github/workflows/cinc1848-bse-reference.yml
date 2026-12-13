@@ -1,0 +1,23 @@
+name: CINC1848 independent reference
+on:
+  push:
+    branches:
+      - 'integration/full-bse-convergence'
+    paths:
+      - 'doc/sculpt_extended/tests/cinc1848_reference_v01.py'
+      - '.github/workflows/cinc1848-bse-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python doc/sculpt_extended/tests/cinc1848_reference_v01.py -v
