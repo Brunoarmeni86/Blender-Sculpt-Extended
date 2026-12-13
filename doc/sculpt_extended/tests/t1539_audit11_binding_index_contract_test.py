@@ -1969,12 +1969,31 @@ class Contract(unittest.TestCase):
                        cycles=[dict(cycle=i, undo="PASS", redo="PASS") for i in (1, 2, 3)],
                        before={"objects": {"Original": {}}},
                        after={"objects": {"Original": {}, "Child": {}}})
+        receipt["restorations"] = [
+            dict(direction=direction, cycle=i, context_mode="EDIT_MESH", exact=True,
+                 differences=[], observed=receipt[state])
+            for i in (1, 2, 3) for direction, state in (("Undo", "before"), ("Redo", "after"))]
         markers = ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
                    "[BSE_SEPARATE_UNDO] post_memfile=1",
                    "BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS"]
+        restore = [f"[BSE_SEPARATE_EDIT_RESTORE] direction={d} restored=1"
+                   for _ in range(3) for d in (-1, 1)]
         def log(lines):
-            return "\n".join(lines)
+            result = list(lines)
+            if markers[2] in result:
+                index = result.index(markers[2])
+                result[index:index] = restore
+            return "\n".join(result)
         self.assertEqual(validate(0, receipt, log(markers)), [])
+        self.assertTrue(validate(0, receipt, "\n".join(markers)))
+        self.assertTrue(validate(0, dict(receipt, restorations=receipt["restorations"][:-1]), log(markers)))
+        wrong = [dict(w) for w in receipt["restorations"]]
+        wrong[0]["observed"] = receipt["after"]
+        self.assertTrue(validate(0, dict(receipt, restorations=wrong), log(markers)))
+        wrong = [dict(w) for w in receipt["restorations"]]
+        wrong[0]["context_mode"] = "OBJECT"
+        self.assertTrue(validate(0, dict(receipt, restorations=wrong), log(markers)))
+        self.assertTrue(validate(0, receipt, log(markers).replace("restored=1", "restored=0", 1)))
         self.assertTrue(validate(0, receipt, log(markers[1:])))
         self.assertTrue(validate(0, receipt, log([markers[1], markers[0], markers[2]])))
         self.assertTrue(validate(0, receipt, log(markers + [markers[1]])))
@@ -1998,8 +2017,12 @@ class Contract(unittest.TestCase):
         tail = src.split('done(bpy.ops.mesh.separate("EXEC_DEFAULT", True', 1)[1]
         self.assertNotIn("bpy.ops.ed.undo_push(", tail)
         self.assertNotIn("bpy.ops.object.mode_set(", tail)
-        self.assertIn("snapshot() == before", tail)
-        self.assertIn("snapshot() == after", tail)
+        self.assertIn('compare_restored(report, before, "Undo", index)', tail)
+        self.assertIn('compare_restored(report, after, "Redo", index)', tail)
+        compare = src.split("def compare_restored(", 1)[1].split("def main(", 1)[0]
+        self.assertIn('witness["exact"] = observed == expected', compare)
+        self.assertIn('require(witness["exact"]', compare)
+        self.assertIn('witness["observed"] = observed', compare)
 
     def test_separate_late_post_retry_requires_exact_history(self):
         src = Path("source/blender/editors/undo/memfile_undo.cc").read_text()

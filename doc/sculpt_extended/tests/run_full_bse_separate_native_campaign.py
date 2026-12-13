@@ -134,11 +134,36 @@ def validate_edit_undo(code, receipt, log, retry=False):
         errors.append("missing state snapshots")
     elif not isinstance(before.get("objects"), dict) or not isinstance(after.get("objects"), dict) or len(before["objects"]) != 1 or len(after["objects"]) != 2:
         errors.append("wrong object inventory")
+    restorations = receipt.get("restorations")
+    expected = [(direction, cycle, state)
+                for cycle in (1, 2, 3)
+                for direction, state in (("Undo", before), ("Redo", after))]
+    if not isinstance(restorations, list) or len(restorations) != len(expected):
+        errors.append("missing six actual restored snapshots")
+    else:
+        for witness, (direction, cycle, state) in zip(restorations, expected):
+            if (not isinstance(witness, dict) or witness.get("direction") != direction or
+                    witness.get("cycle") != cycle or witness.get("context_mode") != "EDIT_MESH" or
+                    witness.get("exact") is not True or witness.get("differences") != [] or
+                    witness.get("observed") != state):
+                errors.append(f"{direction} {cycle}: restored snapshot not exact")
     lines = [line.strip() for line in log.splitlines()]
     markers = [line for line in lines if line.startswith("[BSE_SEPARATE_UNDO] ")]
     if markers != ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
                    "[BSE_SEPARATE_UNDO] post_memfile=1"]:
         errors.append("missing, repeated, failed or out-of-order automatic checkpoint markers")
+    restore_lines = [line for line in lines if line.startswith("[BSE_SEPARATE_EDIT_RESTORE] ")]
+    expected_restore_lines = [
+        f"[BSE_SEPARATE_EDIT_RESTORE] direction={direction} restored=1"
+        for _ in range(3) for direction in (-1, 1)]
+    if restore_lines != expected_restore_lines:
+        errors.append("native Edit Mode restoration markers missing or invalid")
+    elif len(markers) == 2 and not (
+            lines.index(markers[1]) < lines.index(restore_lines[0]) and
+            len(lines) - 1 - lines[::-1].index(restore_lines[-1]) <
+            (lines.index("BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS")
+             if "BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS" in lines else -1)):
+        errors.append("restoration outside post-checkpoint/completion boundary")
     retry_lines = [line for line in lines if line.startswith("[BSE_SEPARATE_UNDO_RETRY] ")]
     if retry:
         import re
