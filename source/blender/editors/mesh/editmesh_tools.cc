@@ -29,6 +29,7 @@
 #include "BLI_array.hh"
 #include "BLI_bitmap.h"
 #include "BLI_heap_simple.h"
+#include "BLI_implicit_sharing.hh"
 #include "BLI_linklist.h"
 #include "BLI_linklist_stack.h"
 #include "BLI_listbase.h"
@@ -5101,6 +5102,210 @@ static bool mesh_separate_verify_detached_flush(
   return true;
 }
 
+/* SEP10C/D: an actual native owner transfer, but only between NO_MAIN,
+ * NO_USER_REFCOUNT Mesh IDs and detached modifier descriptors. The generic
+ * ID swap moves Mesh data, runtime, implicit-sharing handles and system
+ * properties together. Do not use this helper for original/evaluated live
+ * IDs: it does not retire readers or account for Main references. */
+static bool mesh_separate_native_transfer_probe(
+    Mesh &first,
+    Mesh &second,
+    MultiresModifierData &first_candidate,
+    MultiresModifierData &second_candidate,
+    BMesh &remaining,
+    const BMEditMesh &original_editmesh,
+    bke::multires_layer_residual::SeparateAllocationLedger &ledger,
+    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
+{
+  using namespace bke::multires_layers;
+  namespace storage = bke::multires_layer_residual;
+  const auto private_mesh = [](const Mesh &part) {
+    return (part.id.tag & ID_TAG_NO_MAIN) && (part.id.tag & ID_TAG_NO_USER_REFCOUNT) &&
+           !part.id.lib && !part.key && !part.adt && part.texcomesh != &part &&
+           part.runtime && !part.runtime->edit_mesh && !part.runtime->mesh_eval;
+  };
+  if (&first == &second || !private_mesh(first) || !private_mesh(second) ||
+      !separate_modifier_pair_provenance_valid(first_candidate, second_candidate, ledger))
+  {
+    return false;
+  }
+  /* Legal sharing of read-only generic attributes is preserved. Native HR
+   * directories to be transferred must have a unique strong owner. */
+  const auto unique_native_layers = [](const Mesh &part) {
+    for (const eCustomDataType type : {CD_MDISPS, CD_GRID_PAINT_MASK}) {
+      const int index = CustomData_get_active_layer_index(&part.corner_data, type);
+      if (index < 0) {
+        if (type == CD_MDISPS) return false;
+        continue;
+      }
+      const CustomDataLayer &layer = part.corner_data.layers[index];
+      if (!layer.data || !layer.sharing_info || !layer.sharing_info->is_mutable()) return false;
+    }
+    return true;
+  };
+  if (!unique_native_layers(first) || !unique_native_layers(second)) return false;
+  storage::SeparateOwnedPages census = protected_pages;
+  if (!separate_source_ownership_valid(first, first_candidate, &census) ||
+      !separate_source_ownership_valid(second, second_candidate, &census))
+  {
+    return false;
+  }
+  BMIter iter;
+  BMFace *face;
+  BM_ITER_MESH (face, &iter, &remaining, BM_FACES_OF_MESH) {
+    BMLoop *loop = BM_FACE_FIRST_LOOP(face);
+    const BMLoop *start = loop;
+    do {
+      const auto *grid = static_cast<const MDisps *>(
+          CustomData_bmesh_get(&remaining.ldata, loop->head.data, CD_MDISPS));
+      if (!grid || !grid->disps || !census.add(grid->disps) || !census.add(grid->hidden)) return false;
+      if (CustomData_has_layer(&remaining.ldata, CD_GRID_PAINT_MASK)) {
+        const auto *mask = static_cast<const GridPaintMask *>(
+            CustomData_bmesh_get(&remaining.ldata, loop->head.data, CD_GRID_PAINT_MASK));
+        if (!mask || !census.add(mask->data)) return false;
+      }
+    } while ((loop = loop->next) != start);
+  }
+
+  /* Allocate empty native ID shells and all witness storage before exchange.
+   * BKE_id_new_nomain explicitly disables Main, user counts and DEG tags. */
+  const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
+  std::unique_ptr<Mesh, decltype(free_mesh)> target_first(BKE_id_new_nomain<Mesh>("SEP10 remaining"), free_mesh);
+  std::unique_ptr<Mesh, decltype(free_mesh)> target_second(BKE_id_new_nomain<Mesh>("SEP10 separated"), free_mesh);
+  if (!target_first || !target_second || !private_mesh(*target_first) || !private_mesh(*target_second)) {
+    return false;
+  }
+  MultiresModifierData target_first_mmd = dna::shallow_copy(first_candidate);
+  MultiresModifierData target_second_mmd = dna::shallow_copy(second_candidate);
+  storage::forget_borrowed_separate_companions(target_first_mmd);
+  storage::forget_borrowed_separate_companions(target_second_mmd);
+
+  /* Native Edit Mesh wrapper is still borrowed from the caller-owned BMesh.
+   * It travels as a unit with the first runtime; no live pointer is changed. */
+  auto wrapper = std::make_shared<BMEditMesh>();
+  wrapper->bm = &remaining;
+  wrapper->selectmode = original_editmesh.selectmode;
+  wrapper->mat_nr = original_editmesh.mat_nr;
+  wrapper->mirror_cdlayer = -1;
+  wrapper->needs_flush_to_id = 0;
+  BKE_editmesh_looptris_and_normals_calc(wrapper.get());
+
+  struct OwnerWitness {
+    const void *runtime;
+    const void *attributes;
+    const void *offsets;
+    const void *offset_sharing;
+    const void *base;
+    const void *mask;
+    const void *system_properties;
+    const void *binding;
+    const void *layers;
+    int corners;
+    int verts;
+  };
+  const auto witness = [](const Mesh &part, const MultiresModifierData &mmd) {
+    return OwnerWitness{part.runtime, part.attribute_storage.runtime, part.face_offset_indices,
+                        part.runtime->face_offsets_sharing_info,
+                        CustomData_get_layer(&part.corner_data, CD_MDISPS),
+                        CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK),
+                        part.id.system_properties, mmd.sculpt_corner_ids, mmd.sculpt_layers.first,
+                        part.corners_num, part.verts_num};
+  };
+  const auto matches = [&](const Mesh &part, const MultiresModifierData &mmd, const OwnerWitness &w) {
+    const OwnerWitness now = witness(part, mmd);
+    return now.runtime == w.runtime && now.attributes == w.attributes && now.offsets == w.offsets &&
+           now.offset_sharing == w.offset_sharing && now.base == w.base && now.mask == w.mask &&
+           now.system_properties == w.system_properties && now.binding == w.binding &&
+           now.layers == w.layers && now.corners == w.corners && now.verts == w.verts;
+  };
+  const OwnerWitness a = witness(first, first_candidate), b = witness(second, second_candidate);
+  const OwnerWitness empty_a = witness(*target_first, target_first_mmd);
+  const OwnerWitness empty_b = witness(*target_second, target_second_mmd);
+  /* Both native calls are the audited Mesh-only, no-Main, no-self-remap
+   * route. Inverse exchanges run in reverse order. No allocation or
+   * user-count adjustment is expected within the native ID swap itself. */
+  struct Exchange {
+    Mesh &from_a, &from_b, &to_a, &to_b;
+    MultiresModifierData &mod_a, &mod_b, &to_mod_a, &to_mod_b;
+    int stage = 0;
+    void first()
+    {
+      BKE_lib_id_swap(nullptr, &from_a.id, &to_a.id, false, 0);
+      storage::exchange_separate_companion_payload(mod_a, to_mod_a);
+      stage = 1;
+    }
+    void second()
+    {
+      BKE_lib_id_swap(nullptr, &from_b.id, &to_b.id, false, 0);
+      storage::exchange_separate_companion_payload(mod_b, to_mod_b);
+      stage = 2;
+    }
+    void rollback()
+    {
+      if (stage >= 2) {
+        storage::exchange_separate_companion_payload(mod_b, to_mod_b);
+        BKE_lib_id_swap(nullptr, &from_b.id, &to_b.id, false, 0);
+      }
+      if (stage >= 1) {
+        storage::exchange_separate_companion_payload(mod_a, to_mod_a);
+        BKE_lib_id_swap(nullptr, &from_a.id, &to_a.id, false, 0);
+      }
+      stage = 0;
+    }
+    ~Exchange() { rollback(); }
+  } exchange{first, second, *target_first, *target_second,
+             first_candidate, second_candidate, target_first_mmd, target_second_mmd};
+  const auto restored = [&]() {
+    return matches(first, first_candidate, a) && matches(second, second_candidate, b) &&
+           matches(*target_first, target_first_mmd, empty_a) &&
+           matches(*target_second, target_second_mmd, empty_b) &&
+           !first.runtime->edit_mesh && !second.runtime->edit_mesh;
+  };
+  exchange.first();
+  if (!matches(*target_first, target_first_mmd, a)) return false;
+  exchange.rollback();
+  if (!restored()) return false;
+
+  exchange.first();
+  exchange.second();
+  if (!matches(*target_first, target_first_mmd, a) ||
+      !matches(*target_second, target_second_mmd, b)) return false;
+  target_first->runtime->edit_mesh = wrapper;
+  const bool wrapper_matches = target_first->runtime->edit_mesh->bm == &remaining &&
+                               !target_second->runtime->edit_mesh;
+  target_first->runtime->edit_mesh.reset();
+  exchange.rollback();
+  if (!wrapper_matches || !restored()) return false;
+  std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_rollback=2 publish=0\n");
+
+  /* Successful detached handoff. The ordinary native modifier destructor
+   * may now own the verified graphs, not the allocation journal. */
+  exchange.first();
+  exchange.second();
+  if (!matches(*target_first, target_first_mmd, a) ||
+      !matches(*target_second, target_second_mmd, b) ||
+      !separate_modifier_pair_provenance_valid(target_first_mmd, target_second_mmd, ledger))
+  {
+    return false;
+  }
+  const auto inv_a = inspect_storage(target_first_mmd, *target_first, true);
+  const auto inv_b = inspect_storage(target_second_mmd, *target_second, true);
+  if (inv_a.rejected || inv_b.rejected ||
+      inv_a.binding != bke::multires_owner::Binding::Matched ||
+      inv_b.binding != bke::multires_owner::Binding::Matched)
+  {
+    return false;
+  }
+  /* No further fallible admission after this point. Detached shells own
+   * their moved native data; the old candidate descriptors are empty. */
+  ledger.release_all_to_owner();
+  exchange.stage = 0;
+  clear(target_second_mmd);
+  clear(target_first_mmd);
+  std::fprintf(stderr, "[BSE_SEPARATE] native_exchange_handoff=1 publish=0\n");
+  return true;
+}
+
 /* SEP09H1: copy two disconnected, completely selected/unselected
  * face components directly into empty private BMeshes. Each corner's
  * native displacement/visibility/mask is copied once, not first to a
@@ -5558,6 +5763,11 @@ try
   const bool sync_remaining = sync_flag && sync_flag[0] == '1' && sync_flag[1] == '\0';
   const char *flush_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_FLUSH_V01");
   const bool verify_flush = flush_flag && flush_flag[0] == '1' && flush_flag[1] == '\0';
+  const char *transfer_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_TRANSFER_V01");
+  const bool transfer_native = transfer_flag && transfer_flag[0] == '1' && transfer_flag[1] == '\0';
+  if (transfer_native && (!sync_remaining || !verify_flush)) {
+    return "Separate native transfer requires synchronization and detached flush";
+  }
   if (verify_flush && !sync_remaining) {
     return "Separate detached flush requires detached synchronization";
   }
@@ -5716,6 +5926,14 @@ try
           return "Separate detached Edit Mesh native flush mismatch";
         }
         std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+        if (transfer_native) {
+          if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
+                                                  *remaining, *original_editmesh, candidate_ledger, live_pages))
+          {
+            return "Separate detached native transfer or rollback witness failed";
+          }
+          return "Separate detached native transfer and rollback validated; publication is not yet available";
+        }
       }
     }
     if (carry) {
@@ -5770,6 +5988,14 @@ try
         return "Separate detached Edit Mesh native flush mismatch";
       }
       std::fprintf(stderr, "[BSE_SEPARATE] detached_native_flush=1 publish=0\n");
+        if (transfer_native) {
+          if (!mesh_separate_native_transfer_probe(*first, *second, first_candidate, second_candidate,
+                                                  *remaining, *original_editmesh, candidate_ledger, live_pages))
+          {
+            return "Separate detached native transfer or rollback witness failed";
+          }
+          return "Separate detached native transfer and rollback validated; publication is not yet available";
+        }
     }
     return "Separate detached Edit Mesh synchronized; publication is not yet available";
   }
