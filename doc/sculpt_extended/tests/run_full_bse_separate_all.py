@@ -27,12 +27,16 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--ordinary-only", action="store_true",
+                        help="bootstrap ordinary lanes without corrected fixtures")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     config_path = args.config.resolve(strict=True)
     config = json.loads(config_path.read_text(encoding="utf-8"))
     fixtures = {}
-    for key in ("ordinary", "numeric", "carry", "live"):
+    keys = ("ordinary", "live") if args.ordinary_only else ("ordinary", "numeric", "carry", "live")
+    lanes = [(m, direct) for m, direct in LANES if not args.ordinary_only or m not in ("numeric", "carry")]
+    for key in keys:
         item = config[key]
         fixture = Path(item["fixture"]).expanduser().resolve(strict=True)
         if not fixture.is_file() or not item["object"] or not item["faces"]:
@@ -48,9 +52,10 @@ def main():
     sculpt = here / "full_bse_separate_sculpt_roundtrip.py"
     manifest = dict(result="INCOMPLETE", scope="enumerated native lanes only",
                     blender_sha256=sha256(blender), config_sha256=sha256(config_path),
-                    fixtures=fixtures, lanes=[], memory_comparisons={})
+                    fixtures=fixtures, lanes=[], memory_comparisons={},
+                    ordinary_only=args.ordinary_only, expected_lanes=len(lanes))
     env = {k:v for k,v in os.environ.items() if not k.startswith("BLENDER_MULTIRES_SEPARATE_")}
-    for mode, direct in LANES:
+    for mode, direct in lanes:
         key = mode if mode in fixtures else "live"
         item = fixtures[key]
         label = mode + ("-direct" if direct else "")
@@ -123,7 +128,7 @@ def main():
         if "legacy" in comparison and "direct" in comparison:
             comparison["additional_peak_delta_bytes"] = (
                 comparison["direct"]["additional_peak_bytes"] - comparison["legacy"]["additional_peak_bytes"])
-    manifest["result"] = "PASS" if len(manifest["lanes"]) == len(LANES) and all(
+    manifest["result"] = "PASS" if len(manifest["lanes"]) == len(lanes) and all(
         lane["result"] == "PASS" for lane in manifest["lanes"]) else "FAIL"
     (out / "all_campaign.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return 0 if manifest["result"] == "PASS" else 1

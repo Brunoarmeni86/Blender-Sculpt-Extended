@@ -1902,7 +1902,8 @@ class Contract(unittest.TestCase):
         self.assertLess(block.index("separated.reset()"),
                         block.index("MeshOwner first(BKE_mesh_copy_for_eval(*mesh)"))
         self.assertIn("MEM_reset_peak_memory()", block)
-        for name in ("run_full_bse_separate_all.py", "full_bse_separate_sculpt_roundtrip.py"):
+        for name in ("run_full_bse_separate_all.py", "full_bse_separate_sculpt_roundtrip.py",
+                     "run_full_bse_separate_bootstrap.py", "full_bse_separate_seed_native.py"):
             script = root / name
             compile(script.read_text(), str(script), "exec")
         suite = (root / "run_full_bse_separate_all.py").read_text()
@@ -1910,6 +1911,13 @@ class Contract(unittest.TestCase):
         self.assertIn('("edit-undo-retry", False)', suite)
         self.assertIn('("sculpt-roundtrip", False)', suite)
         self.assertIn('additional_peak_delta_bytes', suite)
+        self.assertIn('args.ordinary_only', suite)
+        bootstrap = (root / "run_full_bse_separate_bootstrap.py").read_text()
+        self.assertIn('"--reference-free"', bootstrap)
+        self.assertIn('"--ordinary-only"', bootstrap)
+        self.assertIn('len(result.get("lanes", [])) == 5', bootstrap)
+        seed = (root / "full_bse_separate_seed_native.py").read_text()
+        self.assertIn("if not args.reference_free:", seed)
 
     def test_separate_native_campaign_rejects_false_receipts(self):
         import runpy

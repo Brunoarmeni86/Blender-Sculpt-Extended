@@ -39,6 +39,8 @@ def positions(obj):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--reference-free", action="store_true",
+                        help="omit material slots for isolated ownership campaign")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     out = args.output.resolve()
     receipt = out.with_suffix(".seed.json")
@@ -60,10 +62,11 @@ def main():
     mesh.update()
     obj = bpy.data.objects.new("SeparateSource", mesh)
     bpy.context.collection.objects.link(obj)
-    for i in range(2):
-        mesh.materials.append(bpy.data.materials.new(f"Island_{i}"))
-    for face in mesh.polygons:
-        face.material_index = face.index // 4
+    if not args.reference_free:
+        for i in range(2):
+            mesh.materials.append(bpy.data.materials.new(f"Island_{i}"))
+        for face in mesh.polygons:
+            face.material_index = face.index // 4
     done(bpy.ops.mesh.primitive_plane_add(size=24, location=(0, 0, 0.75)), "target")
     target = bpy.context.object
     target.name = "SeparateTarget"
@@ -125,6 +128,7 @@ def main():
     require(out.is_file(), "fixture missing")
     receipt.write_text(json.dumps({
         "result": "PASS", "object": obj.name, "faces": [0,1,2,3],
+        "reference_free": args.reference_free,
         "base_faces": len(obj.data.polygons), "level": mod.total_levels,
         "max_effect_per_island": effect, "corner_ids": ids, "face_cycles": sorted(cycles),
         "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),

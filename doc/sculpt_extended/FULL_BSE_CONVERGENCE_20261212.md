@@ -398,3 +398,26 @@ ordinary Separate and normal mode transitions, not a native reader
 lifetime proof or corrected live publication. Persistent failure scene
 rollback and general live reader retirement are still outstanding.
 FIX02 and port54 untouched; native compile/run pending.
+
+
+## SEP12E — native compilation attempt and ordinary bootstrap
+
+Add a native Linux Actions workflow scoped to this integration branch and
+explicit workflow changes. It compiles the checked-out revision with the
+existing Linux release recipe, disabling offline CUDA binaries only, and
+records the build/startup/evidence even on failure. Hosted runner disk,
+dependency/LFS availability and time limit can still prevent a build.
+The workflow is not Windows qualification and does not replace FIX02.
+
+A system-Python bootstrap generates two independent real ordinary seeds
+(with and without material references) and runs the five ordinary lanes:
+16 isolated fault processes, two automatic Undo processes and one Sculpt
+roundtrip (19 test processes plus two seeds). It refuses absent/vacuous
+seed receipts and writes only a new output directory. Corrected numeric
+and carry fixtures are intentionally excluded from this first native
+attempt rather than relabeling ordinary fixtures. On Windows or Linux:
+```powershell
+python doc/sculpt_extended/tests/run_full_bse_separate_bootstrap.py --blender C:\path\blender.exe --output C:\path\new-native-evidence
+```
+The full 51-process runner remains available with independently qualified
+corrected fixtures. No actual native pass is claimed by this commit.
