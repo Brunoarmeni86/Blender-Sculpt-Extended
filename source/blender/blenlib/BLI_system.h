@@ -45,6 +45,17 @@ uint64_t BLI_system_memory_physical_total_bytes();
 /** Physical memory currently available to applications, or zero when unknown. */
 uint64_t BLI_system_memory_physical_available_bytes();
 
+/** Read one Windows memory snapshot, including process commit headroom.
+ * On other platforms physical counters are available without commit information.
+ * A successful query may report zero available bytes. */
+struct SystemMemorySnapshot {
+  uint64_t physical_total = 0;
+  uint64_t physical_available = 0;
+  uint64_t commit_available = 0;
+  bool commit_known = false;
+};
+bool BLI_system_memory_snapshot(SystemMemorySnapshot &r_snapshot);
+
 /**
  * Ensure the process can open many files simultaneously.
  * This should be called once on application startup, as it is not thread safe.
