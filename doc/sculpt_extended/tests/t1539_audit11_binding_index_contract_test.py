@@ -1532,7 +1532,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_native_editmesh_flush_witness(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        flush=src.split("static bool mesh_separate_verify_detached_flush(",1)[1].split("/* SEP09H1:",1)[0]
+        flush=src.split("static bool mesh_separate_verify_detached_flush(",1)[1].split("/* SEP10D2:",1)[0]
         for marker in ("std::make_shared<BMEditMesh>()",
                        "staged_editmesh->bm = &bm",
                        "staged_editmesh->selectmode = original_editmesh.selectmode",
@@ -1656,6 +1656,43 @@ class Contract(unittest.TestCase):
         kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
         self.assertIn("--transfer-fail-after",kit)
         self.assertIn("required_transfer_logs",kit)
+        compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_isolated_main_publication_rehearsal(self):
+        src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        main=src.split("static bool mesh_separate_isolated_main_probe(",1)[1].split("/* SEP10C/D:",1)[0]
+        for marker in ("ID_TAG_NO_MAIN", "ID_TAG_NO_USER_REFCOUNT", "mesh.id.override_library",
+                       "BKE_library_foreach_ID_link(nullptr, &mesh.id", "IDWALK_READONLY",
+                       "if (*data->id_pointer)", "BKE_main_new()", "BKE_collection_add(sandbox.get(), nullptr",
+                       "BKE_id_new_nomain<Object>", "BKE_libblock_management_main_add(sandbox.get(), &first)",
+                       "BKE_libblock_management_main_add(sandbox.get(), &second)",
+                       "BKE_libblock_management_main_add(sandbox.get(), a.get())",
+                       "BKE_libblock_management_main_add(sandbox.get(), b.get())",
+                       "BKE_collection_object_add_notest(sandbox.get(), collection, a.get())",
+                       "BKE_collection_object_add_notest(sandbox.get(), collection, b.get())",
+                       "first.id.us != first_users + 1", "second.id.us != second_users + 1",
+                       "a->id.us != a_users + 1", "b->id.us != b_users + 1",
+                       "std::strcmp(a->id.name, b->id.name) == 0",
+                       "sandbox->objects.is_empty()", "sandbox->meshes.is_empty()",
+                       "isolated_main_fault_after=%d rollback=1 publish=0",
+                       "isolated_main_link=2 isolated_main_rollback=1 publish=0"):
+            self.assertIn(marker,main)
+        for i in range(1,7):
+            self.assertIn("fail_at("+str(i)+")",main)
+        remove=main.split("void remove_object(",1)[1].split("void remove_mesh(",1)[0]
+        self.assertLess(remove.index("BKE_collection_object_remove"),remove.index("BKE_libblock_management_main_remove"))
+        self.assertLess(remove.index("BKE_libblock_management_main_remove"),remove.index("BKE_libblock_management_usercounts_clear"))
+        rollback=main.split("void rollback()",1)[1].split("~MainRollback()",1)[0]
+        self.assertLess(rollback.index("remove_object(b)"),rollback.index("remove_object(a)"))
+        self.assertLess(rollback.index("remove_object(a)"),rollback.index("remove_mesh(second)"))
+        self.assertLess(rollback.index("remove_mesh(second)"),rollback.index("remove_mesh(first)"))
+        transfer=src.split("static bool mesh_separate_native_transfer_probe(",1)[1].split("/* SEP09H1:",1)[0]
+        self.assertLess(transfer.index("mesh_separate_isolated_main_probe(*target_first, *target_second)"),
+                        transfer.index("ledger.release_all_to_owner()"))
+        kit=Path("doc/sculpt_extended/tests/full_bse_separate_corrected_probe.py").read_text()
+        self.assertIn("--isolated-main",kit)
+        self.assertIn("--main-fail-after",kit)
+        self.assertIn("required_main_log",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
 
     def test_separate_native_api_and_strict_extent_audit(self):
