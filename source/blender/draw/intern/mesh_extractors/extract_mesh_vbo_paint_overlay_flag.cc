@@ -5,6 +5,7 @@
 #include "extract_mesh.hh"
 
 #include "draw_subdivision.hh"
+#include "extract_mesh_vbo_update.hh"
 
 namespace blender::draw {
 
@@ -113,6 +114,12 @@ static void update_loose_flags(const MeshRenderData &mr,
 {
   const int vbo_size = subdiv_full_vbo_size(mr, subdiv_cache);
   const int loose_geom_start = subdiv_cache.num_subdiv_loops;
+
+  if (extract_mesh_vbo_update<int>(
+          flags, loose_geom_start, vbo_size - loose_geom_start,
+          [](const IndexRange /*range*/, MutableSpan<int> data) { data.fill(0); })) {
+    return;
+  }
 
   /* Push VBO content to the GPU and bind the VBO so that #GPU_vertbuf_update_sub can work. */
   GPU_vertbuf_use(&flags);
