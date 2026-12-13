@@ -276,6 +276,35 @@ uint64_t BLI_system_memory_physical_available_bytes()
 #endif
 }
 
+bool BLI_system_memory_snapshot(SystemMemorySnapshot &r_snapshot)
+{
+  r_snapshot = {};
+#if defined(WIN32)
+  MEMORYSTATUSEX status{};
+  status.dwLength = sizeof(status);
+  if (!GlobalMemoryStatusEx(&status) || !status.ullTotalPhys ||
+      status.ullAvailPhys > status.ullTotalPhys) {
+    return false;
+  }
+  r_snapshot.physical_total = status.ullTotalPhys;
+  r_snapshot.physical_available = status.ullAvailPhys;
+  /* ullAvailPageFile is process commit headroom, not free address space. */
+  r_snapshot.commit_available = status.ullAvailPageFile;
+  r_snapshot.commit_known = true;
+  return true;
+#else
+  /* The legacy physical-available API conflates failure with zero. */
+  const uint64_t total = BLI_system_memory_physical_total_bytes();
+  const uint64_t available = BLI_system_memory_physical_available_bytes();
+  if (!total || !available || available > total) {
+    return false;
+  }
+  r_snapshot.physical_total = total;
+  r_snapshot.physical_available = available;
+  return true;
+#endif
+}
+
 void BLI_system_max_open_files_ensure()
 {
   /* The Windows maximum is documented as 8192. */
