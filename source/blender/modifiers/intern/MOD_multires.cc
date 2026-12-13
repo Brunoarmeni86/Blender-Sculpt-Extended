@@ -1820,43 +1820,109 @@ try
     }
     return true;
   };
-  double max_squared = 0.0;
-  const auto surface_matches = [&](Span<float3> a, Span<float3> b) {
-    for (const float3 &p : a) {
-      double nearest = std::numeric_limits<double>::infinity();
-      for (const float3 &q : b) nearest = std::min(nearest, distance_squared(p, q));
-      if (!std::isfinite(nearest) || nearest > 1e-10) return false;
-      max_squared = std::max(max_squared, nearest);
-    }
-    return true;
+  /* SEP13D1: use the subdivision topology's own loop indices rather than
+   * nearest positions. Each coarse face is traversed by one worker, so
+   * its PTEX lattice row has a single writer, including repeated loops. */
+  constexpr int resolution = 2 * side - 1;
+  constexpr int lattice_area = resolution * resolution;
+  struct Mapping {
+    Span<int> high_corners;
+    Span<int> full_corners;
+    std::vector<int> vertex_by_ptex;
+    std::atomic<bool> valid{true};
   };
+  Mapping mapping{plain->corner_verts(),
+                  corrected->corner_verts(),
+                  std::vector<int>(mesh.faces_num * lattice_area, -1)};
+  ForeachContext traversal{};
+  traversal.user_data = &mapping;
+  traversal.loop = [](const ForeachContext *context,
+                      void *,
+                      int ptex,
+                      float u,
+                      float v,
+                      int,
+                      int face_i,
+                      int,
+                      int loop_i,
+                      int vertex_i,
+                      int) {
+    auto &map = *static_cast<Mapping *>(context->user_data);
+    if (ptex != face_i || ptex < 0 ||
+        ptex >= int(map.vertex_by_ptex.size()) / lattice_area ||
+        !std::isfinite(u) || !std::isfinite(v) || u < 0 || u > 1 || v < 0 || v > 1 ||
+        !map.high_corners.index_range().contains(loop_i) ||
+        !map.full_corners.index_range().contains(loop_i) ||
+        map.high_corners[loop_i] != vertex_i || map.full_corners[loop_i] != vertex_i) {
+      map.valid.store(false, std::memory_order_relaxed);
+      return;
+    }
+    const int x = int(std::lround(u * (resolution - 1)));
+    const int y = int(std::lround(v * (resolution - 1)));
+    if (x < 0 || x >= resolution || y < 0 || y >= resolution ||
+        u != float(x) / (resolution - 1) || v != float(y) / (resolution - 1)) {
+      map.valid.store(false, std::memory_order_relaxed);
+      return;
+    }
+    int &entry = map.vertex_by_ptex[ptex * lattice_area + y * resolution + x];
+    if (entry != -1 && entry != vertex_i) {
+      map.valid.store(false, std::memory_order_relaxed);
+      return;
+    }
+    entry = vertex_i;
+  };
+  Descriptor topology(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+  if (!topology ||
+      !foreach_subdiv_geometry(topology.get(), &traversal, &mesh_settings, &mesh) ||
+      !mapping.valid.load(std::memory_order_relaxed)) {
+    return nullptr;
+  }
   const auto high = plain->vert_positions();
   const auto full = corrected->vert_positions();
-  if (!surface_matches(high, plain_ccg->positions) ||
-      !surface_matches(plain_ccg->positions, high) ||
-      !surface_matches(full, corrected_ccg->positions) ||
-      !surface_matches(corrected_ccg->positions, full))
-    return nullptr;
-  /* Independent CCG sample identity: require exact float words at every
-   * corrected interior sample and a nonzero response relative to High. */
-  std::vector<int> changed_vertices;
-  for (const int slot : corrected_slots) {
-    const auto &a = plain_ccg->positions[slot];
-    const auto &b = corrected_ccg->positions[slot];
-    if (distance_squared(a, b) <= 1e-12) return nullptr;
-    int match = -1;
-    for (const int i : full.index_range()) {
-      if (equal_bits(high[i], a) && equal_bits(full[i], b)) {
-        if (match >= 0) return nullptr;
-        match = i;
+  for (const int index : mapping.vertex_by_ptex) {
+    if (!full.index_range().contains(index)) return nullptr;
+  }
+  std::vector<int> grid_to_vertex(plain_ccg->positions.size(), -1);
+  std::vector<unsigned char> covered(full.size(), 0);
+  double max_squared = 0.0;
+  for (const int face_i : IndexRange(mesh.faces_num)) {
+    const IndexRange face = faces[face_i];
+    for (int corner = 0; corner < 4; ++corner) {
+      const int grid = face[corner];
+      for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+          float u, v;
+          rotate_grid_to_quad(corner, float(x) / (side - 1), float(y) / (side - 1), &u, &v);
+          const int px = int(std::lround(u * (resolution - 1)));
+          const int py = int(std::lround(v * (resolution - 1)));
+          if (px < 0 || px >= resolution || py < 0 || py >= resolution) return nullptr;
+          const int slot = grid * area + y * side + x;
+          const int i = mapping.vertex_by_ptex[face_i * lattice_area + py * resolution + px];
+          grid_to_vertex[slot] = i;
+          covered[i] = 1;
+          const double dh = distance_squared(high[i], plain_ccg->positions[slot]);
+          const double df = distance_squared(full[i], corrected_ccg->positions[slot]);
+          if (dh > 1e-10 || df > 1e-10) return nullptr;
+          max_squared = std::max(max_squared, std::max(dh, df));
+        }
       }
     }
-    if (match < 0 || std::find(changed_vertices.begin(), changed_vertices.end(), match) !=
-                         changed_vertices.end()) return nullptr;
-    changed_vertices.push_back(match);
+  }
+  if (std::find(covered.begin(), covered.end(), 0) != covered.end()) return nullptr;
+  /* Independent CCG sample identity: exact float words at every corrected
+   * interior sample, with no change at any other output vertex. */
+  std::vector<unsigned char> changed_vertices(full.size(), 0);
+  for (const int slot : corrected_slots) {
+    const int i = grid_to_vertex[slot];
+    if (!full.index_range().contains(i) || changed_vertices[i]) return nullptr;
+    const auto &a = plain_ccg->positions[slot];
+    const auto &b = corrected_ccg->positions[slot];
+    if (distance_squared(a, b) <= 1e-12 ||
+        !(equal_bits(high[i], a) && equal_bits(full[i], b))) return nullptr;
+    changed_vertices[i] = 1;
   }
   for (const int i : full.index_range()) {
-    const bool expected = std::find(changed_vertices.begin(), changed_vertices.end(), i) != changed_vertices.end();
+    const bool expected = changed_vertices[i] != 0;
     if (equal_bits(high[i], full[i]) == expected) return nullptr;
   }
   std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
