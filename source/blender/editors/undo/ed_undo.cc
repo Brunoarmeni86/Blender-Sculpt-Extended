@@ -156,6 +156,10 @@ bool ED_undo_layered_separate_begin(bContext *C)
   }
   UndoStack *ustack = wm->runtime->undo_stack;
   if (!BKE_undosys_editmesh_step_pair_memfile(ustack, C)) return false;
+  if (!ED_memfile_mark_separate_edit(C, ustack->step_active)) {
+    std::fprintf(stderr, "[BSE_SEPARATE_EDIT_RESTORE] pre_mark=0\n");
+    return false;
+  }
   std::fprintf(stderr, "[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0\n");
   return true;
 }
@@ -264,7 +268,7 @@ static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *for
 
   const bool encoded = (push_retval & UNDO_PUSH_RET_SUCCESS) != 0;
   if (separate_post) {
-    if (encoded) {
+    if (encoded && ED_memfile_mark_separate_edit(C, ustack->step_active)) {
       std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=1\n");
     }
     else {

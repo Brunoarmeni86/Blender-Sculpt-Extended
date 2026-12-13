@@ -34,6 +34,7 @@
 #include "BKE_multires_undo_cache_guard.hh"
 #include "BKE_paint.hh"
 #include "BKE_object_types.hh"
+#include "BKE_object.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "DNA_modifier_types.h"
 #include <cstdio>
@@ -49,6 +50,7 @@
 #include "WM_types.hh"
 
 #include "ED_render.hh"
+#include "ED_object.hh"
 #include "ED_undo.hh"
 #include "ED_util.hh"
 
@@ -65,7 +67,49 @@ namespace blender {
 struct MemFileUndoStep {
   UndoStep step;
   MemFileUndoData *data;
+  /* SEP12I: only explicitly paired Separate checkpoints restore Edit Mode.
+   * Blender intentionally serializes MemFile objects outside Edit Mode.
+   * These POD identities belong to the history step, not to the scene. */
+  unsigned int separate_edit_object_uid;
+  unsigned int separate_edit_mesh_uid;
 };
+
+bool ED_memfile_mark_separate_edit(bContext *C, UndoStep *step)
+{
+  const Object *ob = CTX_data_active_object(C);
+  if (!step || step->type != BKE_UNDOSYS_TYPE_MEMFILE || !ob ||
+      ob->type != OB_MESH || ob->mode != OB_MODE_EDIT || !ob->data ||
+      !ob->id.session_uid || !ob->data->session_uid || !BKE_object_is_in_editmode(ob))
+  {
+    return false;
+  }
+  auto &mem = *reinterpret_cast<MemFileUndoStep *>(step);
+  if (!mem.data) {
+    return false;
+  }
+  mem.separate_edit_object_uid = ob->id.session_uid;
+  mem.separate_edit_mesh_uid = ob->data->session_uid;
+  return true;
+}
+
+/* Recreate only the active Edit Mesh from the already-restored Main.
+ * Never retain an Object/BMesh pointer across the MemFile decode, and
+ * never restore a mode while loading a checkpoint solely for ID lookup. */
+static bool memfile_separate_restore_edit(bContext *C, const MemFileUndoStep &step)
+{
+  Main *bmain = CTX_data_main(C);
+  Scene *scene = CTX_data_scene(C);
+  Object *ob = CTX_data_active_object(C);
+  if (!bmain || !scene || !ob || ob->type != OB_MESH || !ob->data ||
+      ob->id.session_uid != step.separate_edit_object_uid ||
+      ob->data->session_uid != step.separate_edit_mesh_uid ||
+      ob->mode != OB_MODE_OBJECT || BKE_object_is_in_editmode(ob))
+  {
+    return false;
+  }
+  return ed::object::editmode_enter_ex(bmain, scene, ob, 0) &&
+         ob->mode == OB_MODE_EDIT && BKE_object_is_in_editmode(ob);
+}
 
 static bool memfile_undosys_poll(bContext *C)
 {
@@ -175,7 +219,7 @@ static int memfile_undosys_step_id_reused_cb(LibraryIDLinkCallbackData *cb_data)
 }
 
 static void memfile_undosys_step_decode(
-    bContext *C, Main *bmain, UndoStep *us_p, const eUndoStepDir undo_direction, bool /*is_final*/)
+    bContext *C, Main *bmain, UndoStep *us_p, const eUndoStepDir undo_direction, bool is_final)
 {
   const char *trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
   const bool trace = trace_env && trace_env[0] && trace_env[0] != '0';
@@ -266,7 +310,7 @@ static void memfile_undosys_step_decode(
   ED_preview_kill_jobs(CTX_wm_manager(C), bmain);
 
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
-  BKE_memfile_undo_decode(us->data, undo_direction, use_old_bmain_data, C);
+  const bool decoded = BKE_memfile_undo_decode(us->data, undo_direction, use_old_bmain_data, C);
 
   for (UndoStep *us_iter = us_p->next; us_iter; us_iter = us_iter->next) {
     if (BKE_UNDOSYS_TYPE_IS_MEMFILE_SKIP(us_iter->type)) {
@@ -395,6 +439,14 @@ static void memfile_undosys_step_decode(
       }
     }
     FOREACH_MAIN_ID_END;
+  }
+
+  if (is_final && us->separate_edit_object_uid) {
+    const bool restored = decoded && memfile_separate_restore_edit(C, *us);
+    /* A mode refusal is not an atomic rollback of the already-read Main.
+     * Keep the diagnostic explicit; exact native campaign must reject it. */
+    std::fprintf(stderr, "[BSE_SEPARATE_EDIT_RESTORE] direction=%d restored=%d\n",
+                 int(undo_direction), int(restored));
   }
 
   WM_event_add_notifier(C, NC_SCENE | ND_LAYER_CONTENT, CTX_data_scene(C));
@@ -554,6 +606,8 @@ struct SeparatePostHistoryWitness {
       ptr(us.data);
       const MemFile &mf = us.data->memfile;
       ptr(mf.shared_storage);
+      fields.push_back(us.separate_edit_object_uid);
+      fields.push_back(us.separate_edit_mesh_uid);
       fields.push_back(mf.size);
       fields.push_back(us.data->undo_size);
       for (const MemFileChunk &chunk : mf.chunks) {
