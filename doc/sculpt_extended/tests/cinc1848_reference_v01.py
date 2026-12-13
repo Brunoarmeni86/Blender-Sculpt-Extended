@@ -93,5 +93,34 @@ class Tests(unittest.TestCase):
     def test_subpixel(self):
         self.assertEqual(relief(lambda x: 1e-10, 1e-10, 0, 1, .01)[0], "subpixel")
 
+# V02: a 2D chart is sampled along the projected ray; uniqueness is certified
+# by the caller's Euclidean gradient bound. No claim about occluded silhouettes.
+def relief_chart(height, bound, gradient_bound, direction, footprint, tolerance=1e-8):
+    if len(direction) != 2 or not all(math.isfinite(x) for x in direction):
+        raise ValueError("invalid chart direction")
+    dx, dy = direction
+    norm = math.hypot(dx, dy)
+    if norm == 0:
+        return relief(lambda _: height(0.0, 0.0), bound, gradient_bound,
+                      0.0, footprint, tolerance)
+    return relief(lambda q: height(q*dx/norm, q*dy/norm),
+                  bound, gradient_bound, norm, footprint, tolerance)
+
+class ChartTests(unittest.TestCase):
+    def test_plane(self):
+        h = lambda x,y: .1+.1*x-.05*y
+        status,z = relief_chart(h,.4,.12,(2,1),.01)
+        self.assertEqual(status,"resolved")
+        self.assertAlmostEqual(z,.1/(1-.2+.05),places=7)
+    def test_radial(self):
+        h = lambda x,y: .1+.03*math.sin(math.hypot(x,y))
+        status,z = relief_chart(h,.15,.03,(2,3),.01)
+        self.assertEqual(status,"resolved")
+        self.assertLess(abs(z-h(2*z,3*z)),2e-8)
+    def test_uncertainty(self):
+        self.assertEqual(relief_chart(lambda x,y: 0.,1.,1.,(1.,1.),0.)[0],"fallback")
+    def test_normal_ray(self):
+        self.assertAlmostEqual(relief_chart(lambda x,y:.1,.2,0.,(0.,0.),.1)[1],.1,places=7)
+
 if __name__ == "__main__":
     unittest.main()
