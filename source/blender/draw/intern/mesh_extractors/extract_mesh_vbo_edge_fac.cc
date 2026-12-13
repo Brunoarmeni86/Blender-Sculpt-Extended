@@ -12,6 +12,7 @@
 
 #include "draw_subdivision.hh"
 #include "extract_mesh.hh"
+#include "extract_mesh_vbo_update.hh"
 
 namespace blender::draw {
 
@@ -195,6 +196,13 @@ gpu::VertBufPtr extract_edge_factor_subdiv(const DRWSubdivCache &subdiv_cache,
 
   const int loose_edges_num = subdiv_loose_edges_num(mr, subdiv_cache);
   if (loose_edges_num == 0) {
+    return vbo;
+  }
+
+  if (int64_t(loose_edges_num) * 2 <= std::numeric_limits<int>::max() &&
+      extract_mesh_vbo_update<float>(
+          *vbo, subdiv_cache.num_subdiv_loops, loose_edges_num * 2,
+          [](const IndexRange /*range*/, MutableSpan<float> data) { data.fill(1.0f); })) {
     return vbo;
   }
 
