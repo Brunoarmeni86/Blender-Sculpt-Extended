@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "BKE_undo_system.hh"
+
 namespace blender {
 
 /* internal exports only */
@@ -15,10 +17,14 @@ namespace blender {
 struct UndoType;
 struct bContext;
 
+
 /* memfile_undo.cc */
 
 /** Export for ED_undo_sys. */
 void ED_memfile_undosys_type(UndoType *ut);
 bool ED_memfile_late_failure_probe(bContext *C, bool test_editor_limits);
+/* Diagnostic only: force a late writer refusal, prove old history unchanged,
+ * then retry encoding the already-published ordinary Separate exactly once. */
+eUndoPushReturn ED_memfile_separate_post_retry_probe(bContext *C, const char *name);
 
 }  // namespace blender

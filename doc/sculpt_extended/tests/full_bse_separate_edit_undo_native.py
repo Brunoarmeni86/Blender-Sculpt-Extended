@@ -128,6 +128,18 @@ def main():
         bmesh.update_edit_mesh(obj.data)
         del bm
         done(bpy.ops.ed.undo_push(message="BSE SEP native selected baseline"), "native Edit baseline")
+        retry = os.environ.get("BLENDER_MULTIRES_SEPARATE_POST_RETRY_V01") == "1"
+        if retry:
+            # Create an actual native Edit Redo tail, then return to the
+            # selected predecessor before Separate pairs it with MemFile.
+            done(bpy.ops.mesh.select_all("EXEC_DEFAULT", True, action="DESELECT"),
+                 "create native redo tail")
+            del obj, m
+            done(bpy.ops.ed.undo(), "return to selected predecessor")
+            require(bpy.ops.ed.redo.poll(), "missing native redo tail")
+            obj = bpy.data.objects[args.object]
+            m = modifier(obj)
+        report["retry_requested"] = retry
         before = snapshot()
         source = before["objects"][args.object]
         require(source["selections"][2] == len(chosen), "unexpected live selection")
@@ -138,6 +150,8 @@ def main():
         obj = bpy.data.objects[args.object]
         require((obj.as_pointer(), obj.data.as_pointer()) == identity, "original ID replaced")
         report["original_id_survived"] = True
+        if retry:
+            require(not bpy.ops.ed.redo.poll(), "successful replacement retained obsolete redo")
         del obj
         after = snapshot()
         require(len(after["objects"]) == 2 and after["objects"][args.object]["mode"] == "EDIT",

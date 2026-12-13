@@ -272,3 +272,33 @@ changed input. Synthetic receipt tests are not native execution. This remains
 a background automatic-operator test, not an interactive event-loop or raw
 High/Axis/Low equality certificate. Corrected Separate still refuses; do not
 enable globally. FIX02 and port54 untouched. Native compile/run pending.
+
+
+## SEP10H1 / SEP12C — real late post-encode fault and bounded retry
+
+SEP10G1/SEP12B source CI 49095489193 PASS. Audit: ordinary Separate
+already changes the live scene before WM calls the post encoder. A blind
+MemFile decode inside that call would replace Main while the WM/operator
+stack retains pointers; it is not a valid general rollback. Instead add a
+diagnostic-only BLENDER_MULTIRES_SEPARATE_POST_RETRY_V01=1 path on the
+existing forced post checkpoint. Requires a visible MemFile predecessor
+and an actual native Redo tail. Bounded history witness (32 MiB of chunk
+bytes, metadata bound) includes mixed native step list identities, active
+and active MemFile, per-MemFile storage/chunk identity, bytes and future
+flags. Arm the existing real late serializer fault only after capture.
+Require refusal, positive writer match count and exact history equality,
+with no override creation, before one retry; rearm full reuse barrier and
+flush flag. Successful retry must publish a single post step and retire
+the old redo tail. No dense witness or retry when diagnostic disabled.
+No generic retry on unwitnessed failure; if arming is unavailable the
+normal checkpoint is attempted, and the diagnostic lane fails its receipt.
+This is recovery by completing a previously refused Undo encode, not
+rollback of scene mutation or a solution for a persistent encode failure.
+
+The runner adds --mode edit-undo-retry. It creates a native Edit Redo
+tail, returns to the chosen selection, executes actual WM Separate,
+requires the exact ordered pre/refusal/retry/post receipts and checks
+three complete Undo/Redo cycles with the same state oracle. No input save.
+Synthetic negative receipts and source ordering checks are not native
+execution. Corrected live Separate, cache-reader retirement and
+persistent-failure scene rollback remain blocked. FIX02 and port54 untouched.

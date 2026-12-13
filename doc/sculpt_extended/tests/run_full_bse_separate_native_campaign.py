@@ -75,7 +75,7 @@ def validate_case(code, receipt, log, step):
     return errors
 
 
-def validate_edit_undo(code, receipt, log):
+def validate_edit_undo(code, receipt, log, retry=False):
     """Require the actual automatic WM bridge, not explicit post snapshots."""
     errors = []
     if code != 0:
@@ -98,6 +98,19 @@ def validate_edit_undo(code, receipt, log):
     if markers != ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
                    "[BSE_SEPARATE_UNDO] post_memfile=1"]:
         errors.append("missing, repeated, failed or out-of-order automatic checkpoint markers")
+    retry_lines = [line for line in lines if line.startswith("[BSE_SEPARATE_UNDO_RETRY] ")]
+    if retry:
+        import re
+        first = r"\[BSE_SEPARATE_UNDO_RETRY\] late_matches=[1-9][0-9]* refused=1 history_exact=1 redo_retained=1"
+        second = "[BSE_SEPARATE_UNDO_RETRY] retry_committed=1 redo_retired=1"
+        if (receipt.get("retry_requested") is not True or len(retry_lines) != 2 or
+                not re.fullmatch(first, retry_lines[0]) or retry_lines[1] != second):
+            errors.append("late refusal/retry not independently witnessed")
+        elif len(markers) == 2 and not (lines.index(markers[0]) < lines.index(retry_lines[0]) <
+                                        lines.index(retry_lines[1]) < lines.index(markers[1])):
+            errors.append("retry outside automatic pre/post boundary")
+    elif retry_lines or receipt.get("retry_requested") is True:
+        errors.append("unexpected retry path")
     if lines.count("BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS") != 1:
         errors.append("missing or repeated probe completion")
     return errors
@@ -107,11 +120,14 @@ def run_edit_undo(args, blender, fixture, output):
     probe = Path(__file__).with_name("full_bse_separate_edit_undo_native.py").resolve(strict=True)
     helper = probe.with_name("full_bse_separate_layer_fixture.py").resolve(strict=True)
     fixture_before = sha256(fixture)
-    manifest = dict(mode="edit-undo", blender_sha256=sha256(blender),
+    retry = args.mode == "edit-undo-retry"
+    manifest = dict(mode=args.mode, blender_sha256=sha256(blender),
                     fixture_sha256=fixture_before, probe_sha256=sha256(probe),
                     helper_sha256=sha256(helper), object=args.object, faces=args.faces)
     env = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     env[PREFIX + "MEMFILE_V01"] = "1"
+    if retry:
+        env[PREFIX + "POST_RETRY_V01"] = "1"
     config = output / "config_edit_undo"
     config.mkdir()
     env["BLENDER_USER_CONFIG"] = str(config)
@@ -134,7 +150,7 @@ def run_edit_undo(args, blender, fixture, output):
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"))
+    errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"), retry)
     if launch_error:
         errors.append(launch_error)
     unchanged = sha256(fixture) == fixture_before
@@ -154,7 +170,7 @@ def main():
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--object", required=True)
     parser.add_argument("--faces", required=True)
-    parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo"), default="ordinary")
+    parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo", "edit-undo-retry"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
     args = parser.parse_args()
@@ -164,7 +180,7 @@ def main():
         parser.error("existing executable, fixture and positive timeout required")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    if args.mode == "edit-undo":
+    if args.mode in ("edit-undo", "edit-undo-retry"):
         return run_edit_undo(args, blender, fixture, output)
     probe = Path(__file__).with_name("full_bse_separate_corrected_probe.py").resolve(strict=True)
     fixture_before = sha256(fixture)

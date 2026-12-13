@@ -252,7 +252,14 @@ static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *for
   }
   trace_phase("pre_limit");
 
-  push_retval = BKE_undosys_step_push_with_type(ustack, C, str, ut);
+  const char *retry_probe = separate_post ? std::getenv(
+      "BLENDER_MULTIRES_SEPARATE_POST_RETRY_V01") : nullptr;
+  if (retry_probe && std::strcmp(retry_probe, "1") == 0) {
+    push_retval = ED_memfile_separate_post_retry_probe(C, str);
+  }
+  else {
+    push_retval = BKE_undosys_step_push_with_type(ustack, C, str, ut);
+  }
   trace_phase("encode");
 
   const bool encoded = (push_retval & UNDO_PUSH_RET_SUCCESS) != 0;

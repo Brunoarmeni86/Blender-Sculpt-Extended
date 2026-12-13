@@ -1888,6 +1888,16 @@ class Contract(unittest.TestCase):
         self.assertTrue(validate(1, receipt, log(markers)))
         self.assertTrue(validate(0, dict(receipt, cycles=receipt["cycles"][:2]), log(markers)))
         self.assertTrue(validate(0, dict(receipt, original_id_survived=False), log(markers)))
+        retry_receipt = dict(receipt, retry_requested=True)
+        refusal = "[BSE_SEPARATE_UNDO_RETRY] late_matches=7 refused=1 history_exact=1 redo_retained=1"
+        retry = "[BSE_SEPARATE_UNDO_RETRY] retry_committed=1 redo_retired=1"
+        ordered = [markers[0], refusal, retry, markers[1], markers[2]]
+        self.assertEqual(validate(0, retry_receipt, log(ordered), True), [])
+        self.assertTrue(validate(0, retry_receipt, log(ordered), False))
+        self.assertTrue(validate(0, retry_receipt, log(markers), True))
+        self.assertTrue(validate(0, retry_receipt, log([markers[0], retry, refusal, markers[1], markers[2]]), True))
+        self.assertTrue(validate(0, retry_receipt, log([markers[0], refusal.replace("history_exact=1", "history_exact=0"), retry, markers[1], markers[2]]), True))
+        self.assertTrue(validate(0, retry_receipt, log([markers[0], refusal.replace("late_matches=7", "late_matches=0"), retry, markers[1], markers[2]]), True))
         probe = Path("doc/sculpt_extended/tests/full_bse_separate_edit_undo_native.py")
         src = probe.read_text()
         compile(src, str(probe), "exec")
@@ -1896,6 +1906,23 @@ class Contract(unittest.TestCase):
         self.assertNotIn("bpy.ops.object.mode_set(", tail)
         self.assertIn("snapshot() == before", tail)
         self.assertIn("snapshot() == after", tail)
+
+    def test_separate_late_post_retry_requires_exact_history(self):
+        src = Path("source/blender/editors/undo/memfile_undo.cc").read_text()
+        witness = src.split("struct SeparatePostHistoryWitness {", 1)[1].split("eUndoPushReturn ED_memfile_separate_post_retry_probe(", 1)[0]
+        self.assertLess(witness.index("step.type != BKE_UNDOSYS_TYPE_MEMFILE"), witness.index("reinterpret_cast<const MemFileUndoStep"))
+        self.assertIn("chunk.is_identical_future", witness)
+        self.assertIn("bytes.insert(bytes.end()", witness)
+        retry = src.split("eUndoPushReturn ED_memfile_separate_post_retry_probe(", 1)[1].split("void ED_memfile_undosys_type(", 1)[0]
+        self.assertLess(retry.index("before.capture(*stack)"), retry.index("BLO_memfile_late_failure_probe_begin()"))
+        self.assertIn("before.fields == after.fields", retry)
+        self.assertIn("before.bytes == after.bytes", retry)
+        self.assertLess(retry.index("!refused || !matches || !exact"), retry.index("const eUndoPushReturn second"))
+        self.assertIn("bmain->use_memfile_full_barrier = true", retry)
+        self.assertNotIn("BKE_memfile_undo_decode(", retry)
+        editor = Path("source/blender/editors/undo/ed_undo.cc").read_text()
+        self.assertIn('BLENDER_MULTIRES_SEPARATE_POST_RETRY_V01', editor)
+        self.assertIn("push_retval = ED_memfile_separate_post_retry_probe(C, str)", editor)
 
     def test_layered_separate_global_undo_checkpoint_contract(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()

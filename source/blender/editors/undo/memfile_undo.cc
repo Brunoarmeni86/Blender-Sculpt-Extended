@@ -517,6 +517,123 @@ bool ED_memfile_late_failure_probe(bContext *C, bool test_editor_limits)
   return pass;
 }
 
+/* SEP10H1: bounded history witness for the actual forced Separate post push.
+ * The native Edit steps may coexist with MemFile steps. Capture their list
+ * metadata, and exact chunk identity/bytes for every MemFile, before any
+ * injected failure. Never interpret a native step as MemFileUndoStep. */
+struct SeparatePostHistoryWitness {
+  std::vector<uint64_t> fields;
+  std::vector<unsigned char> bytes;
+
+  bool capture(const UndoStack &stack)
+  {
+    constexpr size_t budget = size_t(32) * 1024 * 1024;
+    const auto ptr = [&](const void *p) { fields.push_back(uint64_t(uintptr_t(p))); };
+    ptr(stack.step_active);
+    ptr(stack.step_active_memfile);
+    ptr(stack.step_init);
+    fields.push_back(uint64_t(stack.group_level));
+    for (const UndoStep &step : stack.steps) {
+      if (fields.size() > 1024 * 1024) {
+        return false;
+      }
+      ptr(&step);
+      ptr(step.next);
+      ptr(step.prev);
+      ptr(step.type);
+      fields.insert(fields.end(), {uint64_t(step.skip), uint64_t(step.is_applied),
+          uint64_t(step.use_memfile_step), uint64_t(step.use_old_bmain_data),
+          uint64_t(step.data_size)});
+      if (step.type != BKE_UNDOSYS_TYPE_MEMFILE) {
+        continue;
+      }
+      const auto &us = reinterpret_cast<const MemFileUndoStep &>(step);
+      if (!us.data) {
+        return false;
+      }
+      ptr(us.data);
+      const MemFile &mf = us.data->memfile;
+      ptr(mf.shared_storage);
+      fields.push_back(mf.size);
+      fields.push_back(us.data->undo_size);
+      for (const MemFileChunk &chunk : mf.chunks) {
+        if (!chunk.buf || chunk.size > budget - bytes.size() ||
+            fields.size() > 1024 * 1024)
+        {
+          return false;
+        }
+        ptr(&chunk);
+        ptr(chunk.buf);
+        fields.insert(fields.end(), {uint64_t(chunk.size), uint64_t(chunk.id_session_uid),
+            uint64_t(chunk.is_identical), uint64_t(chunk.is_identical_future)});
+        const auto *data = reinterpret_cast<const unsigned char *>(chunk.buf);
+        bytes.insert(bytes.end(), data, data + chunk.size);
+      }
+    }
+    return !bytes.empty();
+  }
+};
+
+eUndoPushReturn ED_memfile_separate_post_retry_probe(bContext *C, const char *name)
+{
+  UndoStack *stack = ED_undo_stack_get();
+  Main *bmain = CTX_data_main(C);
+  /* The caller has already checked ordinary Separate post-state admission.
+   * Require an actual Redo tail so that retention is not a vacuous witness.
+   * If this diagnostic cannot arm, attempt the normal push rather than
+   * intentionally leaving a changed scene without any Undo checkpoint. */
+  SeparatePostHistoryWitness before, after;
+  if (!stack || !bmain) {
+    return UNDO_PUSH_RET_FAILURE;
+  }
+  if (!stack->step_active ||
+      stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE ||
+      !stack->step_active->next || stack->step_init || stack->group_level != 0 ||
+      !before.capture(*stack))
+  {
+    std::fprintf(stderr, "[BSE_SEPARATE_UNDO_RETRY] not_armed=1\n");
+    return BKE_undosys_step_push_with_type(stack, C, name, BKE_UNDOSYS_TYPE_MEMFILE);
+  }
+
+  UndoStep *const predecessor = stack->step_active;
+  BLO_memfile_late_failure_probe_begin();
+  struct Disarm {
+    ~Disarm() { BLO_memfile_late_failure_probe_end(); }
+  };
+  eUndoPushReturn first = UNDO_PUSH_RET_FAILURE;
+  size_t matches = 0;
+  {
+    Disarm disarm;
+    first = BKE_undosys_step_push_with_type(stack, C, name, BKE_UNDOSYS_TYPE_MEMFILE);
+    matches = BLO_memfile_late_failure_probe_end();
+  }
+  const bool exact = after.capture(*stack) && before.fields == after.fields &&
+                     before.bytes == after.bytes;
+  const bool refused = !(first & UNDO_PUSH_RET_SUCCESS);
+  std::fprintf(stderr,
+               "[BSE_SEPARATE_UNDO_RETRY] late_matches=%zu refused=%d history_exact=%d redo_retained=%d\n",
+               matches, int(refused), int(exact),
+               int(stack->step_active == predecessor && predecessor->next != nullptr));
+  /* Never retry an unproven failure or a push which already committed.
+   * In particular, do not claim to roll back the scene on writer refusal. */
+  if (!refused || !matches || !exact || (first & UNDO_PUSH_RET_OVERRIDE_CHANGED)) {
+    return first;
+  }
+  bmain->use_memfile_full_barrier = true;
+  bmain->is_memfile_undo_flush_needed = true;
+  const eUndoPushReturn second = BKE_undosys_step_push_with_type(
+      stack, C, name, BKE_UNDOSYS_TYPE_MEMFILE);
+  const bool committed = (second & UNDO_PUSH_RET_SUCCESS) &&
+                         stack->step_active != predecessor &&
+                         stack->step_active->type == BKE_UNDOSYS_TYPE_MEMFILE &&
+                         stack->step_active->prev == predecessor &&
+                         !stack->step_active->next &&
+                         !stack->step_active->use_old_bmain_data;
+  std::fprintf(stderr, "[BSE_SEPARATE_UNDO_RETRY] retry_committed=%d redo_retired=%d\n",
+               int(committed), int(stack->step_active && !stack->step_active->next));
+  return second;
+}
+
 void ED_memfile_undosys_type(UndoType *ut)
 {
   ut->name = "Global Undo";
