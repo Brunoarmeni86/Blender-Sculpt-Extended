@@ -20,6 +20,7 @@
 #include "BLI_math_vector.h"
 #include "BLI_span.hh"
 #include "BLI_task.hh"
+#include "BLI_system.h"
 
 #include "BKE_attribute.h"
 #include "BKE_attribute.hh"
@@ -31,6 +32,7 @@
 #include "BKE_mesh_sample.hh"
 #include "BKE_modifier.hh"
 #include "BKE_report.hh"
+#include "BKE_voxel_remesh_budget.hh"
 
 #include "bmesh.hh"
 #include "bmesh_tools.hh"
@@ -46,6 +48,80 @@
 #endif
 
 namespace blender {
+
+namespace bke::ang03_research {
+std::optional<MeshSample> sample_mesh(const Mesh &mesh, const Bytes edge_scratch_cap)
+{
+  if (mesh.faces_num <= 0 || mesh.edges_num < 0 ||
+      Bytes(mesh.edges_num) > edge_scratch_cap)
+  {
+    return {};
+  }
+  /* Reuse Blender's native triangulation, exactly as the OpenVDB input does.
+   * Creating that cache is outside this explicit edge scratch budget. */
+  const Span<int3> tris = mesh.corner_tris();
+  const Span<int> corners = mesh.corner_verts();
+  const Span<float3> positions = mesh.vert_positions();
+  if (tris.is_empty()) {
+    return {};
+  }
+  double area = 0.0;
+  for (const int3 &tri : tris) {
+    double p[3][3];
+    for (int i = 0; i < 3; i++) {
+      const int corner = tri[i];
+      if (corner < 0 || corner >= corners.size()) {
+        return {};
+      }
+      const int vert = corners[corner];
+      if (vert < 0 || vert >= positions.size()) {
+        return {};
+      }
+      for (int axis = 0; axis < 3; axis++) {
+        p[i][axis] = positions[vert][axis];
+        if (!std::isfinite(p[i][axis])) {
+          return {};
+        }
+      }
+    }
+    const double x = p[1][0] - p[0][0], y = p[1][1] - p[0][1], z = p[1][2] - p[0][2];
+    const double u = p[2][0] - p[0][0], v = p[2][1] - p[0][1], w = p[2][2] - p[0][2];
+    area += 0.5 * (std::abs(y * w - z * v) + std::abs(z * u - x * w) +
+                   std::abs(x * v - y * u));
+  }
+  if (!(area > 0.0) || !std::isfinite(area)) {
+    return {};
+  }
+  Array<uint8_t> incidence(mesh.edges_num, uint8_t(0));
+  for (const int edge : mesh.corner_edges()) {
+    if (edge < 0 || edge >= incidence.size()) {
+      return {};
+    }
+    if (incidence[edge] < 3) {
+      ++incidence[edge];
+    }
+  }
+  bool open = false;
+  for (const uint8_t count : incidence) {
+    open |= count == 1 || count > 2;
+  }
+  return MeshSample{area, Bytes(tris.size()), open};
+}
+
+std::optional<MemorySample> sample_memory()
+{
+  SystemMemorySnapshot snapshot;
+  if (!BLI_system_memory_snapshot(snapshot)) {
+    return {};
+  }
+  MemorySample result{snapshot.physical_total, snapshot.physical_available, {}};
+  if (snapshot.commit_known) {
+    result.commit_headroom = snapshot.commit_available;
+  }
+  return result;
+}
+}  // namespace bke::ang03_research
+
 
 #ifdef WITH_QUADRIFLOW
 static Mesh *remesh_quadriflow(const Mesh *input_mesh,
