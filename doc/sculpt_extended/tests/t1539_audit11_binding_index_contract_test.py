@@ -1197,7 +1197,17 @@ class Contract(unittest.TestCase):
         self.assertIn("CustomData_external_test(",preflight)
         entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate(",1)[0]
         self.assertLess(entry.index("mesh_separate_correction_preflight("),entry.index("mesh_separate_selected("))
-        self.assertEqual(entry.count("mesh_separate_correction_preflight("),2)
+        edit_path, object_path = entry.split("/* Preflight all selected objects before separating any of them. */", 1)
+        first = edit_path.index("mesh_separate_correction_preflight(")
+        checkpoint = edit_path.index("ED_undo_layered_separate_begin(C)")
+        second = edit_path.index("mesh_separate_correction_preflight(", first + 1)
+        self.assertLess(first, checkpoint)
+        self.assertLess(checkpoint, second)
+        self.assertLess(second, edit_path.index("changed = mesh_separate_selected("))
+        self.assertEqual(edit_path.count("mesh_separate_correction_preflight("), 2)
+        self.assertEqual(object_path.count("mesh_separate_correction_preflight("), 1)
+        self.assertLess(object_path.index("mesh_separate_correction_preflight("),
+                        object_path.index("/* object mode separate */"))
 
     def test_separate_rebase_checks_layer_extents_and_dry_run(self):
         src=Path("source/blender/blenkernel/intern/multires_reshape.cc").read_text()
@@ -1857,6 +1867,36 @@ class Contract(unittest.TestCase):
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"]),i))
             self.assertTrue(validate(0,refusal,log(kit["TRANSFER"],kit["FLUSH"],fault,kit["HANDOFF"]),i))
 
+    def test_separate_automatic_edit_undo_receipt_gate(self):
+        import runpy
+        kit = runpy.run_path("doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py")
+        validate = kit["validate_edit_undo"]
+        receipt = dict(result="PASS_AUTOMATIC_EDIT_MEMFILE", original_id_survived=True,
+                       cycles=[dict(cycle=i, undo="PASS", redo="PASS") for i in (1, 2, 3)],
+                       before={"objects": {"Original": {}}},
+                       after={"objects": {"Original": {}, "Child": {}}})
+        markers = ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
+                   "[BSE_SEPARATE_UNDO] post_memfile=1",
+                   "BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS"]
+        def log(lines):
+            return "\n".join(lines)
+        self.assertEqual(validate(0, receipt, log(markers)), [])
+        self.assertTrue(validate(0, receipt, log(markers[1:])))
+        self.assertTrue(validate(0, receipt, log([markers[1], markers[0], markers[2]])))
+        self.assertTrue(validate(0, receipt, log(markers + [markers[1]])))
+        self.assertTrue(validate(0, receipt, log(markers + ["[BSE_SEPARATE_UNDO] post_memfile=0"])))
+        self.assertTrue(validate(1, receipt, log(markers)))
+        self.assertTrue(validate(0, dict(receipt, cycles=receipt["cycles"][:2]), log(markers)))
+        self.assertTrue(validate(0, dict(receipt, original_id_survived=False), log(markers)))
+        probe = Path("doc/sculpt_extended/tests/full_bse_separate_edit_undo_native.py")
+        src = probe.read_text()
+        compile(src, str(probe), "exec")
+        tail = src.split('done(bpy.ops.mesh.separate("EXEC_DEFAULT", True', 1)[1]
+        self.assertNotIn("bpy.ops.ed.undo_push(", tail)
+        self.assertNotIn("bpy.ops.object.mode_set(", tail)
+        self.assertIn("snapshot() == before", tail)
+        self.assertIn("snapshot() == after", tail)
+
     def test_layered_separate_global_undo_checkpoint_contract(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         entry=src.split("static wmOperatorStatus edbm_separate_exec(",1)[1].split("void MESH_OT_separate",1)[0]
@@ -1881,6 +1921,11 @@ class Contract(unittest.TestCase):
         self.assertIn("bmain->use_memfile_full_barrier = true",push)
         self.assertIn("ed_undo_push_typed(C, op->type->name, BKE_UNDOSYS_TYPE_MEMFILE, op->reports)",push)
         self.assertIn("Separate changed the scene but its global Undo checkpoint failed",editor)
+        typed = editor.split("static void ed_undo_push_typed(", 1)[1].split("void ED_undo_push(", 1)[0]
+        self.assertLess(typed.index("stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE"),
+                        typed.index("BKE_undosys_step_push_with_type("))
+        self.assertIn("stack->group_level != 0", typed)
+        self.assertIn("separate_post_failure();", typed)
 
     def test_separate_main_native_usercount_transition_contract(self):
         src=Path("source/blender/blenkernel/intern/lib_id.cc").read_text()

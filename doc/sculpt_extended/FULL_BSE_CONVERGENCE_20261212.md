@@ -240,3 +240,35 @@ Repeat with corrected numeric and carry fixtures as applicable. Seven independen
 
 ## SEP10G — experimental global checkpoint bridge for ordinary layered Separate
 SEP12A standalone CI 49094259764 PASS. Registered an explicit Edit Mesh UndoType pointer and factored the existing native Sculpt/MemFile pairing into a shared typed helper, preserving the existing Sculpt entrypoint and redo-tail handling. New opt-in BLENDER_MULTIRES_SEPARATE_MEMFILE_V01=1 uses a pre-mutation paired MemFile checkpoint for the EXISTING ordinary layered Selection Separate path only: one partial face selection, one Edit Mesh, top-level operator, global undo enabled, at least two undo steps, active native Edit Mesh step. Reacquire bases and preflight after flush. Successful operation marks an ephemeral operator flag, consumed by the ordinary WM undo push to force a post-state MemFile with full reuse barrier. No extra visible pre-checkpoint step. Corrected Separate still refuses before this path; the new isolated corrected transaction is not published. Post-encode failure is explicitly reported, not rolled back; a fully atomic publish/undo commit still needs a preallocated or recoverable post-encode strategy. Nested/multi-object and repeated MemFile-active cases are deliberately not admitted. No native run; do not enable by default. Also corrected a false alias rejection for empty original layer lists in cumulative probe.
+
+
+## SEP10G1 / SEP12B — automatic Edit Mode checkpoint qualification and post-state guard
+
+SEP10G CI 49094948416 failed only the older exact-count structural contract
+(three preflight calls rather than two). Preserve and strengthen admission
+ordering: both Edit Mode preflights surround the checkpoint, the second is
+before any Separate mutation, and the independent Object Mode preflight
+precedes its mutation loop. Forced post-state encoding now checks that the
+active predecessor is a visible MemFile step and that standalone/global Undo
+admission remains valid. An unavailable or invalid stack reports a failed
+post checkpoint rather than silently returning or using a native Edit step.
+No attempt is made to load a MemFile from inside the operator call stack;
+scene rollback after a failed post encode is still unresolved.
+
+New separate native lane:
+```powershell
+python doc/sculpt_extended/tests/run_full_bse_separate_native_campaign.py --blender C:\path\to\blender.exe --fixture C:\path\to\fixture.blend --object Object --faces 0,1 --mode edit-undo --output C:\path\to\new-edit-undo-evidence
+```
+Use an ordinary layered single-user mesh with two disconnected face subsets.
+The probe initializes the history, records the native Edit selection baseline,
+then calls the existing Separate operator with WM Undo enabled. No explicit
+post push, mode change or other mutation between Separate and Undo/Redo.
+Requires exactly one pre/post native checkpoint pair in order, stable original
+Object/Mesh identities at publication, an exact corner partition and three
+Undo/Redo cycles comparing topology, live BMesh positions/selection, layer
+metadata, evaluated preview hashes, collections, material users and mode.
+The launcher rejects generic Python success, repeated or failed markers and
+changed input. Synthetic receipt tests are not native execution. This remains
+a background automatic-operator test, not an interactive event-loop or raw
+High/Axis/Low equality certificate. Corrected Separate still refuses; do not
+enable globally. FIX02 and port54 untouched. Native compile/run pending.

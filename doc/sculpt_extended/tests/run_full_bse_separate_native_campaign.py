@@ -6,7 +6,8 @@ reference-free, bounded, layered Multires fixture with canonical identities,
 a proper face partition and no linked IDs or external displacement.
 Use --mode carry or numeric for their respective corrected fixtures.
 Each case uses a fresh Blender process and never saves the input.
-This is isolated native qualification, NOT live publication/undo validation.
+The ordinary/numeric/carry lanes qualify isolated transactions, not live publication.
+The edit-undo lane separately probes automatic WM checkpoints for ordinary layers.
 """
 import argparse
 import hashlib
@@ -74,13 +75,86 @@ def validate_case(code, receipt, log, step):
     return errors
 
 
+def validate_edit_undo(code, receipt, log):
+    """Require the actual automatic WM bridge, not explicit post snapshots."""
+    errors = []
+    if code != 0:
+        errors.append("Blender exit code " + str(code))
+    if not isinstance(receipt, dict):
+        return errors + ["missing/invalid JSON receipt"]
+    if receipt.get("result") != "PASS_AUTOMATIC_EDIT_MEMFILE":
+        errors.append("wrong automatic Undo outcome")
+    if receipt.get("original_id_survived") is not True:
+        errors.append("original ID survival not witnessed")
+    if receipt.get("cycles") != [dict(cycle=i, undo="PASS", redo="PASS") for i in (1, 2, 3)]:
+        errors.append("three exact Undo/Redo cycles not witnessed")
+    before, after = receipt.get("before"), receipt.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        errors.append("missing state snapshots")
+    elif not isinstance(before.get("objects"), dict) or not isinstance(after.get("objects"), dict) or len(before["objects"]) != 1 or len(after["objects"]) != 2:
+        errors.append("wrong object inventory")
+    lines = [line.strip() for line in log.splitlines()]
+    markers = [line for line in lines if line.startswith("[BSE_SEPARATE_UNDO] ")]
+    if markers != ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
+                   "[BSE_SEPARATE_UNDO] post_memfile=1"]:
+        errors.append("missing, repeated, failed or out-of-order automatic checkpoint markers")
+    if lines.count("BSE_SEPARATE_AUTOMATIC_EDIT_UNDO PASS") != 1:
+        errors.append("missing or repeated probe completion")
+    return errors
+
+
+def run_edit_undo(args, blender, fixture, output):
+    probe = Path(__file__).with_name("full_bse_separate_edit_undo_native.py").resolve(strict=True)
+    helper = probe.with_name("full_bse_separate_layer_fixture.py").resolve(strict=True)
+    fixture_before = sha256(fixture)
+    manifest = dict(mode="edit-undo", blender_sha256=sha256(blender),
+                    fixture_sha256=fixture_before, probe_sha256=sha256(probe),
+                    helper_sha256=sha256(helper), object=args.object, faces=args.faces)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
+    env[PREFIX + "MEMFILE_V01"] = "1"
+    config = output / "config_edit_undo"
+    config.mkdir()
+    env["BLENDER_USER_CONFIG"] = str(config)
+    receipt_path = output / "edit_undo.json"
+    log_path = output / "edit_undo.log"
+    command = [str(blender), "--background", "--factory-startup", "--disable-autoexec",
+               str(fixture), "--python-exit-code", "1", "--python", str(probe), "--",
+               "--object", args.object, "--faces", args.faces, "--output", str(receipt_path)]
+    code = -1
+    launch_error = None
+    start = time.monotonic()
+    with log_path.open("wb") as stream:
+        try:
+            code = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                                  timeout=args.timeout, check=False).returncode
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            launch_error = str(exc)
+    receipt = None
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"))
+    if launch_error:
+        errors.append(launch_error)
+    unchanged = sha256(fixture) == fixture_before
+    if not unchanged:
+        errors.append("input fixture changed")
+    manifest.update(exit_code=code, seconds=time.monotonic() - start,
+                    input_unchanged=unchanged, errors=errors,
+                    result="PASS" if not errors else "FAIL")
+    (output / "campaign.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print("AUTOMATIC EDIT MEMFILE: " + manifest["result"], flush=True)
+    return 0 if not errors else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--object", required=True)
     parser.add_argument("--faces", required=True)
-    parser.add_argument("--mode", choices=("ordinary", "numeric", "carry"), default="ordinary")
+    parser.add_argument("--mode", choices=("ordinary", "numeric", "carry", "edit-undo"), default="ordinary")
     parser.add_argument("--output", type=Path, required=True, help="new directory, never overwrite evidence")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per process")
     args = parser.parse_args()
@@ -90,6 +164,8 @@ def main():
         parser.error("existing executable, fixture and positive timeout required")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    if args.mode == "edit-undo":
+        return run_edit_undo(args, blender, fixture, output)
     probe = Path(__file__).with_name("full_bse_separate_corrected_probe.py").resolve(strict=True)
     fixture_before = sha256(fixture)
     manifest = dict(blender=str(blender), blender_sha256=sha256(blender),

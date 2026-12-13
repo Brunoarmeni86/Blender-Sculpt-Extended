@@ -181,6 +181,24 @@ static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *for
   WM_file_tag_modified();
 
   wmWindowManager *wm = CTX_wm_manager(C);
+  const bool separate_post = forced_type && forced_type == BKE_UNDOSYS_TYPE_MEMFILE;
+  const auto separate_post_failure = [&]() {
+    BKE_report(reports, RPT_ERROR, "Separate changed the scene but its global Undo checkpoint failed");
+    std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=0\n");
+  };
+  if (separate_post) {
+    /* A paired visible pre-state must still be the active predecessor.
+     * Never fall through to a native Edit step or silently skip a forced post-state.
+     * This is a diagnostic failure boundary, not a scene rollback. */
+    UndoStack *stack = wm && wm->runtime ? wm->runtime->undo_stack : nullptr;
+    if (!stack || !stack->step_active || stack->step_init || stack->group_level != 0 ||
+        stack->step_active->skip || stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE ||
+        U.undosteps < 2 || !(U.uiflag & USER_GLOBALUNDO))
+    {
+      separate_post_failure();
+      return;
+    }
+  }
   if (G.background) {
     /* Python developers may have explicitly created the undo stack in background mode,
      * otherwise allow it to be nullptr, see: #60934.
@@ -238,15 +256,14 @@ static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *for
   trace_phase("encode");
 
   const bool encoded = (push_retval & UNDO_PUSH_RET_SUCCESS) != 0;
-  if (forced_type == BKE_UNDOSYS_TYPE_MEMFILE) {
+  if (separate_post) {
     if (encoded) {
       std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=1\n");
     }
     else {
       /* A failed post encode is not a successful Undo transaction. The
        * operation has already happened; report instead of claiming rollback. */
-      BKE_report(reports, RPT_ERROR, "Separate changed the scene but its global Undo checkpoint failed");
-      std::fprintf(stderr, "[BSE_SEPARATE_UNDO] post_memfile=0\n");
+      separate_post_failure();
     }
   }
   if (defer_limits && encoded) {
