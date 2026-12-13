@@ -1139,9 +1139,7 @@ void BKE_libblock_management_main_add(Main *bmain, void *idv)
   }
 
   /* We cannot allow non-userrefcounting IDs in Main database! */
-  if ((id->tag & ID_TAG_NO_USER_REFCOUNT) != 0) {
-    BKE_library_foreach_ID_link(bmain, id, libblock_management_us_plus, nullptr, IDWALK_NOP);
-  }
+  BKE_libblock_management_usercounts_set(bmain, id);
 
   if (ID_IS_PACKED(id)) {
     BLI_assert(ID_IS_LINKED(id));
@@ -1197,16 +1195,19 @@ void BKE_libblock_management_usercounts_set(Main *bmain, void *idv)
     return;
   }
 
-  BKE_library_foreach_ID_link(bmain, id, libblock_management_us_plus, nullptr, IDWALK_NOP);
+  /* The ID walker masks USER and USER_ONE while NO_USER_REFCOUNT is set.
+   * Enable reference accounting before walking, not after. */
   id->tag &= ~ID_TAG_NO_USER_REFCOUNT;
+  BKE_library_foreach_ID_link(bmain, id, libblock_management_us_plus, nullptr, IDWALK_NOP);
 }
 
 void BKE_libblock_management_usercounts_clear(Main *bmain, void *idv)
 {
   ID *id = static_cast<ID *>(idv);
 
-  /* We do not allow IDs in Main database to not be userrefcounting. */
-  if ((id->tag & ID_TAG_NO_USER_REFCOUNT) != 0 || (id->tag & ID_TAG_NO_MAIN) != 0) {
+  /* We do not allow IDs in Main database to not be userrefcounting.
+   * A removed ID still counts its outgoing links until explicitly cleared. */
+  if ((id->tag & ID_TAG_NO_USER_REFCOUNT) != 0 || (id->tag & ID_TAG_NO_MAIN) == 0) {
     return;
   }
 

@@ -14,6 +14,11 @@
 #include "BKE_main_namemap.hh"
 
 #include "DNA_ID.h"
+#include "DNA_material_types.h"
+#include "DNA_mesh_types.h"
+#include "DNA_object_types.h"
+
+#include "MEM_guardedalloc.h"
 
 #include <string>
 
@@ -46,6 +51,71 @@ static void test_lib_id_main_sort_check_order(std::initializer_list<ID *> list)
 }
 
 class LibIDMainSortTest : public BlenderGTestBase {};
+
+TEST_F(LibIDMainSortTest, detached_usercounts_and_main_roundtrip)
+{
+  LibIDMainSortTestContext ctx;
+  Main *main = ctx.bmain;
+  auto *material = static_cast<Material *>(BKE_id_new(main, ID_MA, "Shared"));
+  auto *first = BKE_id_new_nomain<Mesh>("First");
+  auto *second = BKE_id_new_nomain<Mesh>("Second");
+  auto *object = BKE_id_new_nomain<Object>("Owner");
+  first->totcol = 3;
+  first->mat = MEM_new_array_zeroed<Material *>(3, __func__);
+  first->mat[0] = first->mat[2] = material;
+  second->totcol = 1;
+  second->mat = MEM_new_array_zeroed<Material *>(1, __func__);
+  second->mat[0] = material;
+  object->type = OB_MESH;
+  object->data = &first->id;
+  const int material_users = material->id.us;
+  const int first_users = first->id.us;
+
+  /* A detached counted ID can be enabled/disabled repeatedly, including
+   * duplicated material references and a null slot. */
+  BKE_libblock_management_usercounts_set(main, first);
+  EXPECT_EQ(material->id.us, material_users + 2);
+  BKE_libblock_management_usercounts_set(main, first);
+  EXPECT_EQ(material->id.us, material_users + 2);
+  BKE_libblock_management_usercounts_clear(main, first);
+  EXPECT_EQ(material->id.us, material_users);
+  BKE_libblock_management_usercounts_clear(main, first);
+  EXPECT_EQ(material->id.us, material_users);
+
+  BKE_libblock_management_main_add(main, first);
+  BKE_libblock_management_main_add(main, second);
+  EXPECT_EQ(material->id.us, material_users + 3);
+  BKE_libblock_management_main_add(main, object);
+  EXPECT_EQ(first->id.us, first_users + 1);
+  /* Clearing a Main ID is forbidden and must not change its counts. */
+  BKE_libblock_management_usercounts_clear(main, first);
+  EXPECT_EQ(material->id.us, material_users + 3);
+  EXPECT_FALSE(first->id.tag & ID_TAG_NO_USER_REFCOUNT);
+  BKE_libblock_management_main_remove(main, object);
+  EXPECT_EQ(first->id.us, first_users + 1);
+  BKE_libblock_management_usercounts_clear(main, object);
+  EXPECT_EQ(first->id.us, first_users);
+  BKE_libblock_management_main_remove(main, second);
+  BKE_libblock_management_usercounts_clear(main, second);
+  EXPECT_EQ(material->id.us, material_users + 2);
+  BKE_libblock_management_main_remove(main, first);
+  BKE_libblock_management_usercounts_clear(main, first);
+  EXPECT_EQ(material->id.us, material_users);
+  EXPECT_TRUE(main->objects.is_empty());
+  EXPECT_TRUE(main->meshes.is_empty());
+  for (const ID *id : {&object->id, &first->id, &second->id}) {
+    EXPECT_TRUE(id->tag & ID_TAG_NO_MAIN);
+    EXPECT_TRUE(id->tag & ID_TAG_NO_USER_REFCOUNT);
+  }
+  EXPECT_EQ(first->mat[0], material);
+  EXPECT_EQ(first->mat[1], nullptr);
+  EXPECT_EQ(first->mat[2], material);
+  EXPECT_EQ(second->mat[0], material);
+  BKE_id_free(nullptr, object);
+  BKE_id_free(nullptr, second);
+  BKE_id_free(nullptr, first);
+  EXPECT_EQ(material->id.us, material_users);
+}
 
 TEST_F(LibIDMainSortTest, local_ids_1)
 {

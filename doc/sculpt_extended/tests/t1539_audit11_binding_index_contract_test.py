@@ -1380,7 +1380,7 @@ class Contract(unittest.TestCase):
 
     def test_separate_detached_editmesh_sync_is_prevalidated_and_opt_in(self):
         src=Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
-        sync=src.split("static bool mesh_separate_sync_detached_remaining(",1)[1].split("/* SEP06:",1)[0]
+        sync=src.split("static bool mesh_separate_sync_detached_remaining(",1)[1].split("/* SEP10A:",1)[0]
         for marker in ("BM_elem_index_get(loop)", "ids[g] != candidate.sculpt_corner_ids[g]",
                        "previous[g] != ids[p]", "next[g] != ids[n]", "sizes[g] != face->len",
                        "!protected_pages.contains(address)", "scratch_pages.add(address)",
@@ -1694,6 +1694,20 @@ class Contract(unittest.TestCase):
         self.assertIn("--main-fail-after",kit)
         self.assertIn("required_main_log",kit)
         compile(kit,"full_bse_separate_corrected_probe.py","exec")
+
+    def test_separate_main_native_usercount_transition_contract(self):
+        src=Path("source/blender/blenkernel/intern/lib_id.cc").read_text()
+        add=src.split("void BKE_libblock_management_main_add(",1)[1].split("void BKE_libblock_management_main_remove(",1)[0]
+        enable=src.split("void BKE_libblock_management_usercounts_set(",1)[1].split("void BKE_libblock_management_usercounts_clear(",1)[0]
+        disable=src.split("void BKE_libblock_management_usercounts_clear(",1)[1].split("void BKE_main_id_tag_listbase(",1)[0]
+        self.assertIn("BKE_libblock_management_usercounts_set(bmain, id)",add)
+        self.assertLess(enable.index("id->tag &= ~ID_TAG_NO_USER_REFCOUNT"),enable.index("libblock_management_us_plus"))
+        self.assertIn("(id->tag & ID_TAG_NO_MAIN) == 0",disable)
+        self.assertLess(disable.index("libblock_management_us_min"),disable.index("id->tag |= ID_TAG_NO_USER_REFCOUNT"))
+        native=Path("source/blender/blenkernel/intern/lib_id_test.cc").read_text()
+        self.assertIn("detached_usercounts_and_main_roundtrip",native)
+        self.assertIn("material_users + 3",native)
+        self.assertIn("first_users + 1",native)
 
     def test_separate_native_api_and_strict_extent_audit(self):
         src=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
