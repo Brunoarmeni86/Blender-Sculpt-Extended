@@ -12826,9 +12826,18 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   /* Capture independent bytes, not just pointer or epoch equality.
    * Do this before candidate preparation and compare even on refusal. */
   std::vector<unsigned char> master_bytes;
-  if (!multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,false) ||
-      master_bytes.empty())
-    return fail("Symmetry exchange: master byte witness refused");
+  try {
+    if (!multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,false) ||
+        master_bytes.empty())
+    {
+      return fail("Symmetry exchange: master byte witness refused");
+    }
+  }
+  catch (...) {
+    /* No candidate has been installed. Let the boundary release normally
+     * when the diagnostic snapshot cannot be constructed. */
+    return fail("Symmetry exchange: master byte witness preparation failed");
+  }
   bool admitted=false;
   if (original) {
     /* Match the STABLE01 disposable-only original-store policy. No actual
