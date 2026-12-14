@@ -275,7 +275,7 @@ struct SymmetrySourceWitness {
   bool capture(const Mesh &mesh)
   {
     if (!mesh.runtime) return false;
-    runtime=mesh.runtime.get();
+    runtime=mesh.runtime;
     writes=mesh.runtime->multires_master_writes.correction_observations();
     captured=std::all_of(writes.begin(),writes.end(),[](const auto &w) {
       return w.usable_private();
@@ -284,7 +284,7 @@ struct SymmetrySourceWitness {
   }
   bool matches(const Mesh &mesh) const
   {
-    if (!captured || !mesh.runtime || mesh.runtime.get()!=runtime) return false;
+    if (!captured || !mesh.runtime || mesh.runtime!=runtime) return false;
     const auto now=mesh.runtime->multires_master_writes.correction_observations();
     return std::equal(writes.begin(),writes.end(),now.begin(),[](const auto &a,const auto &b) {
       return b.usable_private() && a==b;

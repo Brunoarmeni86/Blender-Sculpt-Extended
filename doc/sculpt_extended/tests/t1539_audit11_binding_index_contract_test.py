@@ -1989,7 +1989,7 @@ class Contract(unittest.TestCase):
         self.assertIn("correction_observations()",witness)
         self.assertIn("w.usable_private()",witness)
         self.assertIn("b.usable_private() && a==b",witness)
-        self.assertIn("mesh.runtime.get()!=runtime",witness)
+        self.assertIn("mesh.runtime!=runtime",witness)
         self.assertIn("!source_witness.matches(mesh)",src)
         self.assertLess(src.index("source_witness.capture(mesh)"),
                         src.index("std::vector<int> uids;"))
