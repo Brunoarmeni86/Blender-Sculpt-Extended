@@ -1892,17 +1892,26 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
 static Mesh *separate_corrected_mesh_eval_probe(MultiresModifierData &mmd,
                                               const ModifierEvalContext &ctx,
                                               Mesh &mesh,
-                                              const int region)
+                                              const int region,
+                                              const bool child = false)
 try
 {
   using namespace bke::subdiv;
   using namespace bke::multires_layers;
+  const int coarse_faces = child ? 4 : 8;
+  const int coarse_corners = child ? 16 : 32;
+  const int coarse_verts = child ? 9 : 18;
+  const int records = child ? 1 : 2;
+  const int evaluated_verts = child ? 289 : 578;
+  const int evaluated_faces = child ? 256 : 512;
+  const int grid_samples = coarse_corners * 25;
   const bool seam = region != 1;
   const bool shared = region == 3 || region == 4;
   if (ctx.object->mode != OB_MODE_OBJECT ||
       (ctx.flag & (MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL)) ||
       mmd.totlvl != 3 || mmd.lvl != 3 || mmd.sculptlvl != 3 ||
-      mesh.faces_num != 8 || mesh.corners_num != 32 || mesh.verts_num != 18 ||
+      mesh.faces_num != coarse_faces || mesh.corners_num != coarse_corners ||
+      mesh.verts_num != coarse_verts ||
       !mmd.sculpt_layers.is_single() || mmd.sculpt_displacement_enabled ||
       mmd.sculpt_shrinkwrap_enabled || (mmd.flags & eMultiresModifierFlag_UseCustomNormals))
   {
@@ -1917,13 +1926,14 @@ try
   const auto &layer = *static_cast<const MultiresSculptLayer *>(mmd.sculpt_layers.first);
   if (!is_effective(layer) || layer.base_deltas || layer.base_verts_num ||
       !axis_stage_valid(layer) || !residual_stage_valid(layer) ||
-      layer.residual_stage_num != 2 || (layer.axis_stage_num != 0 && layer.axis_stage_num != 2))
+      layer.residual_stage_num != records ||
+      (layer.axis_stage_num != 0 && layer.axis_stage_num != records))
   {
     return nullptr;
   }
   const auto inventory = inspect_storage(mmd, mesh, true);
   if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
-      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32)
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != coarse_corners)
   {
     return nullptr;
   }
@@ -1940,7 +1950,7 @@ try
     const bool coarse_vertex = record.sample == area - 1;
     if (on_seam ? !(region == 2 ? internal_seam :
                     region == 3 ? coarse_edge : coarse_vertex) : !interior) return false;
-    for (int g = 0; g < 32; ++g) {
+    for (int g = 0; g < coarse_corners; ++g) {
       if (mmd.sculpt_corner_ids[g] == record.corner_id) {
         corrected_slots.push_back(g * area + record.sample);
         return true;
@@ -2001,18 +2011,18 @@ try
   auto plain_ccg = make_ccg(false);
   auto corrected_ccg = make_ccg(true);
   if (!plain || !corrected || !plain_ccg || !corrected_ccg ||
-      plain->verts_num != 578 || corrected->verts_num != plain->verts_num ||
-      plain->faces_num != 512 || corrected->faces_num != plain->faces_num ||
-      plain_ccg->positions.size() != 800 || corrected_ccg->positions.size() != 800 ||
-      (shared && (plain_ccg->normals.size() != 800 || corrected_ccg->normals.size() != 800))) {
+      plain->verts_num != evaluated_verts || corrected->verts_num != plain->verts_num ||
+      plain->faces_num != evaluated_faces || corrected->faces_num != plain->faces_num ||
+      plain_ccg->positions.size() != grid_samples || corrected_ccg->positions.size() != grid_samples ||
+      (shared && (plain_ccg->normals.size() != grid_samples || corrected_ccg->normals.size() != grid_samples))) {
     std::printf("[BSE_SEPARATE_MESH_EVAL_DETAIL] region=%d reason=build_or_layout plain=%d full=%d high_ccg=%d full_ccg=%d publish=0\n",
                 region, int(bool(plain)), int(bool(corrected)), int(bool(plain_ccg)),
                 int(bool(corrected_ccg)));
     return nullptr;
   }
   if (shared) {
-    std::printf("[BSE_SEPARATE_SHARED_REFERENCE] region=%d native_normals=1 samples=800 publish=0\n",
-                region);
+    std::printf("[BSE_SEPARATE_SHARED_REFERENCE] region=%d native_normals=1 samples=%d publish=0\n",
+                region, grid_samples);
   }
   const auto distance_squared = [](const float3 &a, const float3 &b) {
     double sum = 0.0;
@@ -2181,6 +2191,11 @@ try
     std::printf("[BSE_SEPARATE_MESH_EVAL] vertices=%d faces=%d records=%zu exact_interior=1 untouched_exact=1 max_surface_error=%.9g publish=0\n",
                 corrected->verts_num, corrected->faces_num, corrected_slots.size(), std::sqrt(max_squared));
   }
+  if (child) {
+    std::printf("[BSE_SEPARATE_CHILD_MESH] region=%d vertices=%d faces=%d grids=%d low=%d axis=%d max_surface_error=%.9g publish=0\n",
+                region, corrected->verts_num, corrected->faces_num, coarse_corners,
+                layer.residual_stage_num, layer.axis_stage_num, std::sqrt(max_squared));
+  }
   std::fflush(stdout);
   return corrected.release();
 }
@@ -2221,8 +2236,13 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
       std::strcmp(mmd->modifier.name, "BSE_SEPARATE_CORRECTED_FIXTURE") == 0 &&
       bke::multires_layers::correction_stage_present(*mmd))
   {
+    /* E5F2A: only admit the exact separated child layout with its own
+     * independent opt-in. The original D5 source path is unchanged. */
+    const char *child_probe = std::getenv("BLENDER_MULTIRES_SEPARATE_CHILD_MESH_V01");
+    const bool child = child_probe && child_probe[0] == '1' && child_probe[1] == '\0' &&
+                       mesh->faces_num == 4 && mesh->corners_num == 16;
     if (Mesh *evaluated = separate_corrected_mesh_eval_probe(
-            *mmd, *ctx, *mesh, int(mesh_probe[0] - '0'))) {
+            *mmd, *ctx, *mesh, int(mesh_probe[0] - '0'), child)) {
       return evaluated;
     }
     BKE_modifier_set_error(ctx->object, md, "Separate corrected Object mesh parity probe refused");

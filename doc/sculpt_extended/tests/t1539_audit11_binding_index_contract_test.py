@@ -1954,6 +1954,24 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13e5f2a_child_object_eval(self):
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        block = src.split("static Mesh *separate_corrected_mesh_eval_probe(", 1)[1].split(
+            "static Mesh *modify_mesh(", 1)[0]
+        for marker in ("child ? 4 : 8", "child ? 16 : 32", "child ? 9 : 18",
+                       "child ? 1 : 2", "child ? 289 : 578", "child ? 256 : 512",
+                       "layer.residual_stage_num != records", "BSE_SEPARATE_CHILD_MESH",
+                       "mmd.sculpt_corner_ids_num != coarse_corners",
+                       "grid_samples = coarse_corners * 25"):
+            self.assertIn(marker, block)
+        route = src.split("static Mesh *modify_mesh(", 1)[1]
+        self.assertIn('std::getenv("BLENDER_MULTIRES_SEPARATE_CHILD_MESH_V01")', route)
+        self.assertIn("mesh->faces_num == 4 && mesh->corners_num == 16", route)
+        for name in ("full_bse_separate_child_object_native.py",
+                     "run_full_bse_separate_child_object.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13c_corrected_object_mesh_eval_contract(self):
         src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
         block = src.split("static Mesh *separate_corrected_mesh_eval_probe(", 1)[1].split(
