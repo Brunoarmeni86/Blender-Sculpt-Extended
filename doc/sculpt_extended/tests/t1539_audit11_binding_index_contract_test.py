@@ -2348,6 +2348,29 @@ class Contract(unittest.TestCase):
         self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
         self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
 
+    def test_sym01_reader_retirement_blocks_publication_until_destruction(self):
+        source=read("intern/subdiv_displacement_multires.cc")
+        free=source.split("static void free_displacement(",1)[1].split(
+            "static int count_num_ptex_faces(",1)[0]
+        self.assertIn("retire(generation, [&]() noexcept { MEM_delete(data); })",free)
+        self.assertNotIn(".remove(generation)",free)
+        self.assertLess(free.index(".retire(generation"),free.index("BSE_SYMMETRY_READER_RETIRE"))
+        census=read("BKE_multires_reader_census_stable01.hh")
+        retire=census.split("void retire(",1)[1].split("void mark_incomplete(",1)[0]
+        self.assertLess(retire.index("it->second.complete=false"),retire.index("destroy();",retire.index("marked=true")))
+        self.assertLess(retire.index("destroy();",retire.index("marked=true")),retire.index("readers_.erase(it)"))
+        lock="displacement_lock_multires_fixture_read()"
+        for name, first_read in (
+            ("displacement_swap_owned_corrected_rc2","std::getenv"),
+            ("displacement_set_multires_axis_shadow","subdiv.displacement_evaluator"),
+            ("displacement_observe_multires_readers_rc2","subdiv.displacement_evaluator"),
+            ("displacement_observe_disjoint_fixture_stack","rc2_layer_dependencies(")):
+            block=source.split("bool "+name+"(",1)[1]
+            self.assertLess(block.index(lock),block.index(first_read))
+        sample=source.split("static void eval_displacement(",1)[1].split(
+            "bool displacement_raw_layer_response_stable01(",1)[0]
+        self.assertNotIn(lock,sample)
+
     def test_sym01_fixture_dependency_boundary_covers_copy_and_save(self):
         lock = "displacement_lock_multires_fixture_read()"
         source = read("intern/subdiv_displacement_multires.cc")

@@ -997,8 +997,12 @@ static void free_displacement(Displacement *displacement)
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(
       displacement->user_data);
   const uint64_t generation=data->reader_generation;
-  if (generation) rc2_reader_census().remove(generation);
-  MEM_delete(data);
+  if (generation) {
+    rc2_reader_census().retire(generation, [&]() noexcept { MEM_delete(data); });
+  }
+  else {
+    MEM_delete(data);
+  }
   /* Disposable symmetry rebuild campaign: report actual retirement only
    * after the private reader's owned data has been destroyed. Do not
    * dereference its old address or introduce production lifetime authority. */
@@ -1318,6 +1322,7 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
  * No general-purpose rebind of borrowed DNA or concurrent evaluator. */
 bool displacement_swap_owned_corrected_rc2(Subdiv &a, Subdiv &b)
 {
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
   const char *enabled=std::getenv("BSE_RC2_LIVE_PUBLISH");
   if (!enabled || std::strcmp(enabled,"1")!=0 || &a==&b ||
       !a.evaluator || !b.evaluator || a.evaluator==b.evaluator ||
@@ -1379,6 +1384,7 @@ bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
                                             const MultiresSculptLayer &layer,
                                             const Span<MultiresAxisCorrection> corrections)
 {
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
   Displacement *binding = subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement != static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data) {
     return false;
@@ -1843,6 +1849,7 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
 {
   result={};
   if (!multires_journal::rc2_reader_census_enabled()) return false;
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
   const auto *binding=subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data)
     return false;
@@ -1875,6 +1882,7 @@ bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
   r_generation = 0;
   if (!multires_journal::rc2_reader_census_enabled()) return false;
   try {
+    const auto reader_binding_lock = displacement_lock_multires_fixture_read();
     auto target = rc2_layer_dependencies(mesh, mmd, layer, true);
     const auto receipt = rc2_reader_census().inspect(0, std::move(target));
     if (!receipt.valid || !receipt.complete || !receipt.matches.empty() || receipt.readers > 1) {

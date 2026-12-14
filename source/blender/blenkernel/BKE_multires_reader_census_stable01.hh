@@ -21,6 +21,8 @@ class ReaderCensus {
   struct Dependencies {
     std::vector<uintptr_t> keys;
     bool complete = true;
+    /* Internal lifecycle state; callers must not supply a retiring entry. */
+    bool retiring = false;
   };
   struct Receipt {
     bool valid = false, complete = false, self = false, self_matches = false;
@@ -92,7 +94,7 @@ class ReaderCensus {
   {
     normalize(d);
     std::lock_guard lock(mutex_);
-    if (readers_.size()>=reader_limit || d.keys.size()>key_limit-keys_) {
+    if (d.retiring || readers_.size()>=reader_limit || d.keys.size()>key_limit-keys_) {
       incomplete_=true;
       return 0;
     }
@@ -117,7 +119,10 @@ class ReaderCensus {
     normalize(d);
     std::lock_guard lock(mutex_);
     const auto it=readers_.find(id);
-    if (!id || it==readers_.end()) { incomplete_=true; return false; }
+    if (!id || it==readers_.end() || it->second.retiring || d.retiring) {
+      incomplete_=true;
+      return false;
+    }
     const size_t other=keys_-it->second.keys.size();
     if (d.keys.size()>key_limit-other) {
       incomplete_=true;
@@ -132,9 +137,50 @@ class ReaderCensus {
     if (!id) return;
     std::lock_guard lock(mutex_);
     const auto it=readers_.find(id);
-    if (it==readers_.end()) {incomplete_=true;return;}
+    if (it==readers_.end() || it->second.retiring) {incomplete_=true;return;}
     keys_-=it->second.keys.size();
     readers_.erase(it);
+  }
+
+  /* Keep a retiring reader visible but incomplete until its destructor
+   * actually finishes. Acquire the existing mutex before marking it so
+   * a prior store must finish first. Do NOT hold that mutex across
+   * destruction (native cleanup can acquire other locks). While the
+   * callback runs even a disjoint store is refused. This does not pin the
+   * evaluator object or make concurrent use/destruction legal. */
+  template<typename Destroy>
+  void retire(uint64_t id, const Destroy &destroy)
+  {
+    static_assert(std::is_nothrow_invocable_v<const Destroy &>);
+    if (!id) {
+      destroy();
+      return;
+    }
+    bool marked=false;
+    {
+      std::lock_guard lock(mutex_);
+      const auto it=readers_.find(id);
+      if (it==readers_.end() || it->second.retiring) {
+        incomplete_=true;
+      }
+      else {
+        it->second.retiring=true;
+        it->second.complete=false;
+        marked=true;
+      }
+    }
+    destroy();
+    if (!marked) return;
+    {
+      std::lock_guard lock(mutex_);
+      const auto it=readers_.find(id);
+      if (it==readers_.end() || !it->second.retiring) {
+        incomplete_=true;
+        return;
+      }
+      keys_-=it->second.keys.size();
+      readers_.erase(it);
+    }
   }
   void mark_incomplete()
   {

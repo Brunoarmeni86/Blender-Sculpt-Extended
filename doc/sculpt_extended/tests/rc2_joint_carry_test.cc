@@ -142,6 +142,55 @@ static void reader_census_contract()
   const auto added = reader.get();
   check(added != 0 && !publication.store_if_disjoint({{22},true}, disjoint, store),
         "newly registered evaluator is seen on the next store");
+
+  ReaderCensus retirement;
+  const auto retiring = retirement.add({{77},true});
+  std::promise<void> destroy_entered, destroy_release;
+  auto entered = destroy_entered.get_future();
+  auto release = destroy_release.get_future();
+  auto retiring_task = std::async(std::launch::async, [&] {
+    retirement.retire(retiring, [&]() noexcept {
+      destroy_entered.set_value();
+      release.wait();
+    });
+  });
+  entered.wait();
+  const auto during = retirement.inspect(retiring,{{22},true});
+  bool premature_store=false;
+  const auto publish=[&]() noexcept {premature_store=true;return true;};
+  const bool refused=!retirement.store_if_disjoint({{22},true},retiring,publish);
+  const bool empty_refused=!retirement.store_if_disjoint({{22},true},0,publish);
+  destroy_release.set_value();
+  retiring_task.get();
+  check(during.self && during.readers==1 && !during.complete &&
+        refused && empty_refused && !premature_store,
+        "retiring reader remains visible and blocks even disjoint stores");
+  const auto after=retirement.inspect(retiring,{{22},true});
+  check(after.complete && !after.self && after.readers==0 &&
+        retirement.store_if_disjoint({{22},true},0,publish),
+        "store admitted only after completed destruction");
+
+  ReaderCensus stale_retirement;
+  const auto stale=stale_retirement.add({{77},true});
+  bool update_refused=false;
+  stale_retirement.retire(stale,[&]() noexcept {
+    update_refused=!stale_retirement.update(stale,{{99},true});
+  });
+  const auto stale_after=stale_retirement.inspect(stale,{});
+  check(update_refused && !stale_after.self && !stale_after.complete,
+        "retiring generation cannot become complete by rebind");
+
+  ReaderCensus reentrant;
+  const auto nested_id=reentrant.add({{77},true});
+  bool nested_callback=false,nested_still_retiring=false;
+  reentrant.retire(nested_id,[&]() noexcept {
+    reentrant.retire(nested_id,[&]() noexcept {nested_callback=true;});
+    const auto observed=reentrant.inspect(nested_id,{});
+    nested_still_retiring=observed.self && !observed.complete;
+  });
+  check(nested_callback && nested_still_retiring &&
+        !reentrant.inspect(nested_id,{}).self && !reentrant.inspect(0,{}).complete,
+        "invalid duplicate retirement cannot remove the first retirement record");
 }
 
 int main()
