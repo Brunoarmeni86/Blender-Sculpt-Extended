@@ -95,4 +95,41 @@ int main()
     check(page[0][0]==1.0f && page[1][2]==6.0f, "native-shaped page reverse");
   }
   delete[] page;
+
+  /* High, Axis and Low groups can have different allocations and count
+   * fields. The shared rehearsal must reverse in exact inverse order,
+   * even when a verifier throws after all stores. */
+  for (int stop=1;stop<=3;++stop) {
+    int a[3]={1,2,3}, b[3]={10,20,30};
+    int order[6]={}, n=0;
+    const auto ready=[]() noexcept { return true; };
+    const auto step=[&](int i) noexcept {
+      order[n++]=i;
+      std::swap(a[i-1],b[i-1]);
+    };
+    const auto result=rehearse_steps(stop,ready,step,[&]() -> bool {
+      for (int i=0;i<stop;++i) check(a[i]==10*(i+1),"forward installed prefix");
+      throw 1;
+    });
+    check(result==RehearsalResult::RolledBack && n==2*stop &&
+          a[0]==1 && a[1]==2 && a[2]==3,"throw restores all groups");
+    for (int i=0;i<stop;++i)
+      check(order[i]==i+1 && order[stop+i]==stop-i,"reverse group order");
+  }
+  {
+    int slot=1, stores=0;
+    bool bound=true;
+    const auto ready=[&]() noexcept { return bound; };
+    const auto step=[&](int) noexcept { slot=11-slot; ++stores; };
+    check(rehearse_steps(1,ready,step,[&]{return false;})==RehearsalResult::RolledBack &&
+          slot==1 && stores==2,"failed verifier restores");
+    check(rehearse_steps(1,ready,step,[&]{return true;})==RehearsalResult::Verified &&
+          slot==1 && stores==4,"verified rehearsal still restores");
+    bound=false;
+    check(rehearse_steps(1,ready,step,[&]{return true;})==RehearsalResult::Refused &&
+          slot==1 && stores==4,"stale admission never stores");
+    bound=true;
+    check(rehearse_steps(1,ready,step,[&]{bound=false;return false;})==RehearsalResult::Fatal &&
+          slot==10 && stores==5,"lost binding forbids unsafe reverse");
+  }
 }

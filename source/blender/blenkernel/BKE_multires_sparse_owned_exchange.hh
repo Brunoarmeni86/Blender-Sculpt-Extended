@@ -143,4 +143,42 @@ template<typename T, typename Release> class SparseOwnedExchange {
   }
 };
 
+/* A reversible, heterogeneous store sequence, not a publication authority.
+ * The caller owns all slot lifetimes and holds exclusion across the entire
+ * call. Each step is its own inverse, does not allocate and cannot throw.
+ * The readiness callback must not dereference retired storage; it checks
+ * already pinned, bound slots. The verifier may fail or throw, but must
+ * never retire the binding or mutate the installed slots. */
+enum class RehearsalResult { Refused, Verified, RolledBack, Fatal };
+
+template<typename Ready, typename Step, typename Verify>
+RehearsalResult rehearse_steps(const int count,
+                               const Ready &ready,
+                               const Step &step,
+                               const Verify &verify) noexcept
+{
+  static_assert(std::is_nothrow_invocable_r_v<bool,const Ready &>);
+  static_assert(std::is_nothrow_invocable_v<const Step &,int>);
+  if (count<=0 || !ready()) return RehearsalResult::Refused;
+  for (int i=1;i<=count;++i) {
+    step(i);
+    /* If a slot is no longer the expected one, never exchange it again.
+     * Caller must quarantine the owner instead of unwinding unknown slots. */
+    if (!ready()) return RehearsalResult::Fatal;
+  }
+  bool verified=false;
+  try {
+    verified=bool(verify());
+  }
+  catch (...) {
+    verified=false;
+  }
+  if (!ready()) return RehearsalResult::Fatal;
+  for (int i=count;i>=1;--i) {
+    step(i);
+    if (!ready()) return RehearsalResult::Fatal;
+  }
+  return verified ? RehearsalResult::Verified : RehearsalResult::RolledBack;
+}
+
 }  // namespace blender::bke::multires_transaction

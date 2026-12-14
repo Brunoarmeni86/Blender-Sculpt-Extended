@@ -2358,24 +2358,32 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     }
     return false;
   };
-  /* Simulated fault after each group; never evaluate an intermediate state. */
+  using multires_transaction::RehearsalResult;
+  using multires_transaction::rehearse_steps;
+  const auto admitted_restore=[&](RehearsalResult result) {
+    if (result==RehearsalResult::Fatal) {
+      /* A failed binding check means the helper deliberately did not
+       * touch an unknown slot. Never destroy ambiguous alternate owners. */
+      std::fprintf(stderr,"[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    }
+    return result!=RehearsalResult::Refused && restore_verified();
+  };
+  /* Real exception unwinding at each simulated group boundary; no
+   * evaluator may read an intermediate state. */
   for (int stop=1;stop<=3;++stop) {
-    for (int stage=1;stage<=stop;++stage) step(stage);
-    for (int stage=stop;stage>=1;--stage) step(stage);
-    if (!restore_verified()) return false;
+    const auto result=rehearse_steps(stop,ready,step,[]() -> bool { throw 1; });
+    if (!admitted_restore(result) || result!=RehearsalResult::RolledBack) return false;
   }
-  for (int stage=1;stage<=3;++stage) step(stage);
-  bool forward=false;
-  try {
+  const auto result=rehearse_steps(3,ready,step,[&]() {
     Surface actual;
-    forward=ready() && axis_stage_valid(target) && residual_stage_valid(target) &&
-            capture(target,actual) && equal_surface(actual,expected) &&
-            live_surface_unchanged();
-  }
-  catch (...) { forward=false; }
-  /* Reversal also runs after a failed/throwing forward evaluation. */
-  for (int stage=3;stage>=1;--stage) step(stage);
-  if (!restore_verified()) return false;
+    return axis_stage_valid(target) && residual_stage_valid(target) &&
+           capture(target,actual) && equal_surface(actual,expected) &&
+           live_surface_unchanged();
+  });
+  if (!admitted_restore(result)) return false;
+  const bool forward=result==RehearsalResult::Verified;
   Surface reverse;
   if (live) {
     payload_index_invalidate(live);
