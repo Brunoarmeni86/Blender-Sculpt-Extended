@@ -11,7 +11,11 @@ PHASE = os.environ["BSE_SYM01_PHASE"]
 REPORT = ROOT / (PHASE + ".json")
 OBJ = "SYM01_CORRECTED_DISPOSABLE"
 MOD = "RC2_Q09_CORRECTED_FIXTURE"
-report = {"phase": PHASE, "result": "INCOMPLETE", "checks": []}
+build_hash = bpy.app.build_hash
+report = {"phase": PHASE, "result": "INCOMPLETE", "checks": [],
+          "version": bpy.app.version_string,
+          "build_hash": build_hash.decode("ascii", "replace")
+                        if isinstance(build_hash, bytes) else str(build_hash)}
 
 def checkpoint(label):
     report["checkpoint"] = label
@@ -87,6 +91,7 @@ def probe():
         # The diagnostic intentionally reports RPT_ERROR on cancellation.
         # Only the host's exact native receipts can distinguish success.
         report["operator_error"] = str(exc)
+        print("[BSE_SYM01_OPERATOR_ERROR]", str(exc), flush=True)
         result = {"CANCELLED"}
     check(result == {"CANCELLED"}, "no permanent publication")
     check(metadata(bpy.context.active_object) == before,

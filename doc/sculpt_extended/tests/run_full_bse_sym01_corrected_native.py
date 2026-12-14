@@ -123,17 +123,25 @@ def main():
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
     worker = Path(__file__).with_name("full_bse_sym01_corrected_native.py")
-    clean = {k:v for k,v in os.environ.items() if not k.startswith(
-        ("BLENDER_MULTIRES_", "BLENDER_SCULPT_", "T1539_", "BSE_", "BLENDER_LAYER_"))}
+    removed = sorted(k for k in os.environ if k.upper().startswith(
+        ("BLENDER_MULTIRES_", "BLENDER_SCULPT_", "T1539_", "BSE_", "BLENDER_LAYER_")))
+    clean = {k:v for k,v in os.environ.items() if k not in removed}
     report = {"result": "INCOMPLETE", "scope": "BOUNDED_CORRECTED_REHEARSAL",
               "blender": str(blender), "blender_sha256": digest(blender), "phases": {},
               "full_symmetry_certified": False, "publication_certified": False,
-              "undo_certified": False}
+              "undo_certified": False, "removed_environment_keys": removed,
+              "runner_sha256": digest(__file__), "worker_sha256": digest(worker)}
+    (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     for phase in ("prepare", "private", "original", "refused", "support", "boundary", "sparse",
                   "seam_low", "seam_high"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
-        command = [str(blender), "--background", "--factory-startup"]
+        cfg = root / ("config_" + phase)
+        tmp = root / ("temp_" + phase)
+        cfg.mkdir()
+        tmp.mkdir()
+        env.update(BLENDER_USER_CONFIG=str(cfg), TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp))
+        command = [str(blender), "--background", "--factory-startup", "--disable-autoexec"]
         if phase != "prepare":
             command.append(str(root / "prepared.blend"))
             env.update(BSE_SYM01_CORRECTED_SEED="1", T1539_AUDIT11_FIXTURE="1",
@@ -167,6 +175,7 @@ def main():
         row = report["phases"][phase] = {"result": "INCOMPLETE", "command": command}
         try:
             input_path = root / "prepared.blend"
+            before = None
             before = digest(input_path) if phase != "prepare" else None
             with (root / (phase + ".log")).open("wb") as stream:
                 proc = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT,
@@ -174,6 +183,8 @@ def main():
             row["returncode"] = proc.returncode
             native = json.loads((root / (phase + ".json")).read_text(encoding="utf-8"))
             row["native"] = native
+            if native.get("phase") != phase or not native.get("build_hash"):
+                raise RuntimeError("native receipt identity missing or mismatched")
             if proc.returncode or native["result"] != "PASS":
                 raise RuntimeError("worker failed")
             row["receipts"] = validate(phase, (root / (phase + ".log")).read_text(
@@ -184,11 +195,23 @@ def main():
         except Exception as exc:
             row["result"] = "FAIL"
             row["error"] = repr(exc)
+        finally:
+            row["crash_files"] = [str(q.relative_to(root)) for q in sorted(tmp.rglob("*"))
+                                  if q.is_file() and "crash" in q.name.lower()]
+            if phase != "prepare" and before is not None:
+                row["input_unchanged"] = input_path.is_file() and digest(input_path) == before
+                if not row["input_unchanged"]:
+                    row["result"] = "FAIL"
+                    row["error"] = "fixture input changed"
         (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         if phase == "prepare" and row["result"] != "PASS":
             break
-    report["result"] = "PASS" if len(report["phases"]) == 9 and all(
-        row["result"] == "PASS" for row in report["phases"].values()) else "FAIL"
+    report["binary_unchanged"] = digest(blender) == report["blender_sha256"]
+    build_hashes = {row.get("native", {}).get("build_hash") for row in report["phases"].values()}
+    report["consistent_build_hash"] = len(build_hashes) == 1 and None not in build_hashes
+    report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
+        len(report["phases"]) == 9 and all(
+        row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
     return int(report["result"] != "PASS")

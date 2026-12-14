@@ -1,0 +1,101 @@
+name: Full BSE SYM01 native qualification (Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - integration/full-bse-convergence
+    paths:
+      - ".github/workflows/full-bse-sym01-native.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-bse-sym01-native-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile-and-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - name: Check out exact integration revision
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+      - name: Establish evidence directory
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bse-sym01-evidence"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/bse-sym01-evidence/commit.txt"
+          df -h | tee "$RUNNER_TEMP/bse-sym01-evidence/disk-before.txt"
+      - name: Materialize Blender dependencies and runtime assets
+        shell: bash
+        run: |
+          set -o pipefail
+          make update 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/update.log"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if grep -RIl --fixed-strings "version https://git-lfs.github.com/spec/v1" release scripts; then
+            echo "Unresolved runtime Git LFS assets"
+            exit 1
+          fi
+      - name: Install Linux toolchain and dependencies
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14
+          sudo ./build_files/build_environment/install_linux_packages.py 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/packages.log"
+      - name: Compile release candidate without offline CUDA binaries
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          make release NPROCS=2 BUILD_CMAKE_ARGS="-DWITH_CYCLES_CUDA_BINARIES=OFF" 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/build.log"
+      - name: Verify native executable
+        id: startup
+        shell: bash
+        run: |
+          set -o pipefail
+          blender="$(realpath ../build_linux_release/bin/blender)"
+          test -x "$blender"
+          sha256sum "$blender" > "$RUNNER_TEMP/bse-sym01-evidence/blender.sha256"
+          echo "blender=$blender" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$blender" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          "$blender" --background --factory-startup --disable-autoexec --python-exit-code 1 --python-expr "import bpy; assert bpy.app.build_options.opensubdiv; print(bpy.app.version_string, bpy.app.build_hash)" 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/startup.log"
+      - name: Corrected Multires symmetry campaign
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' }}
+        shell: bash
+        env:
+          BLENDER_EXE: ${{ steps.startup.outputs.blender }}
+        run: |
+          set -o pipefail
+          python3 doc/sculpt_extended/tests/run_full_bse_sym01_corrected_native.py --blender "$BLENDER_EXE" --out "$RUNNER_TEMP/bse-sym01-evidence/corrected" --timeout 600 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/corrected.log"
+      - name: Ordinary and masked symmetry operator regression
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' }}
+        shell: bash
+        env:
+          BLENDER_EXE: ${{ steps.startup.outputs.blender }}
+          BLENDER_SHA: ${{ steps.startup.outputs.sha }}
+        run: |
+          set -o pipefail
+          python3 doc/sculpt_extended/tests/run_full_bse_sym01_native.py --blender "$BLENDER_EXE" --expected-binary "$BLENDER_SHA" --output "$RUNNER_TEMP/bse-sym01-evidence/ordinary" --scope bse --masked 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/ordinary.log"
+      - name: Record disk and upload evidence even on failure
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bse-sym01-evidence"
+          df -h > "$RUNNER_TEMP/bse-sym01-evidence/disk-after.txt"
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BSE-SYM01-native-${{ github.run_id }}
+          path: ${{ runner.temp }}/bse-sym01-evidence
+          if-no-files-found: warn
+          retention-days: 14
