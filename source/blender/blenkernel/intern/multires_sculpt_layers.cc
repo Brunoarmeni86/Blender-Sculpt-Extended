@@ -169,8 +169,17 @@ static bool l0_reference_prepare(const MultiresSculptLayer &layer,
     slot = std::make_unique<SmoothL0Reference>();
     slot->values.settings = ccg.subdiv->settings;
     slot->values.topology_refiner = ccg.subdiv->topology_refiner;
+    /* Pin the immutable refiner when S02 owns it. Numeric evaluators remain
+     * independent; the non-shared route still relies on the CCG boundary. */
+    slot->values.shared_cpu_topology_s02 = ccg.subdiv->shared_cpu_topology_s02;
   }
   SmoothL0Reference &entry = *slot;
+  if (entry.values.topology_refiner != ccg.subdiv->topology_refiner ||
+      entry.values.shared_cpu_topology_s02 != ccg.subdiv->shared_cpu_topology_s02)
+  {
+    /* Never use numeric values prepared for a different refiner. */
+    return false;
+  }
   static_assert(sizeof(float3) == sizeof(float[3]));
   const size_t bytes = size_t(mesh.verts_num) * sizeof(float3);
   if (entry.snapshot_valid && entry.coarse_snapshot.size() == mesh.verts_num &&
@@ -275,13 +284,14 @@ struct LayerPayloadIndex {
   const MDisps *descriptors = nullptr;
   int grids_num = 0;
   int level = 0;
+  int uid = 0;
   Vector<int> grids;
 
   void clear()
   {
     layer = nullptr;
     descriptors = nullptr;
-    grids_num = level = 0;
+    grids_num = level = uid = 0;
     grids.clear();
   }
 };
@@ -449,8 +459,9 @@ bool payload_grids(const MultiresSculptLayer &layer,
                    Vector<int> &r_grids)
 {
   r_grids.clear();
-  if (layer.disps == nullptr || layer.grids_num != expected_grids ||
-      layer.level <= 0 || layer.level > 13)
+  if (layer.disps == nullptr || expected_grids <= 0 || layer.grids_num != expected_grids ||
+      layer.level <= 0 || layer.level > 13 ||
+      MEM_allocN_len(layer.disps) < size_t(expected_grids) * sizeof(MDisps))
   {
     return false;
   }
@@ -470,7 +481,8 @@ bool payload_grids(const MultiresSculptLayer &layer,
     for (const int i : caches.index_range()) {
       const LayerPayloadIndex &candidate = caches[i];
       if (candidate.layer == &layer && candidate.descriptors == layer.disps &&
-          candidate.grids_num == expected_grids && candidate.level == layer.level)
+          candidate.grids_num == expected_grids && candidate.level == layer.level &&
+          candidate.uid == layer.sculpt_uid)
       {
         cache_index = i;
         break;
@@ -483,8 +495,31 @@ bool payload_grids(const MultiresSculptLayer &layer,
      * the index via grid_ensure before the next property transaction. */
     LayerPayloadIndex &cache = caches[cache_index];
     for (const int grid : cache.grids) {
+      if (grid < 0 || grid >= expected_grids) {
+        caches.remove(cache_index);
+        return false;
+      }
       const MDisps &data = layer.disps[grid];
       if (data.disps == nullptr || data.level != layer.level || data.totdisp != area) {
+        caches.remove(cache_index);
+        return false;
+      }
+    }
+    /* A hit validates positive entries, but cannot by itself prove that
+     * a formerly empty descriptor did not acquire a page. Audit the entire
+     * support only in the lifetime diagnostic, not in the hot path. */
+    if (multires_journal::native_lifetime_probe_enabled()) {
+      size_t occupied = 0;
+      for (int grid = 0; grid < expected_grids; ++grid) {
+        if (layer.disps[grid].disps) {
+          if (occupied >= size_t(cache.grids.size()) || cache.grids[occupied] != grid) {
+            caches.remove(cache_index);
+            return false;
+          }
+          ++occupied;
+        }
+      }
+      if (occupied != size_t(cache.grids.size())) {
         caches.remove(cache_index);
         return false;
       }
@@ -512,6 +547,7 @@ bool payload_grids(const MultiresSculptLayer &layer,
       cache.descriptors = layer.disps;
       cache.grids_num = expected_grids;
       cache.level = layer.level;
+      cache.uid = layer.sculpt_uid;
       cache.grids.extend(r_grids.as_span());
     }
   }
@@ -5929,6 +5965,9 @@ void destroy_detached(MultiresSculptLayer &layer)
 
 void detach(MultiresModifierData &mmd, MultiresSculptLayer &layer)
 {
+  /* Undo can transfer a still-live descriptor into another owner. Its
+   * address is not proof of the old cache's owner or payload epoch. */
+  weight_hot_delta_cache_invalidate(&layer);
   BLI_remlink(&mmd.sculpt_layers, &layer);
   mmd.sculpt_layer_recording = 0;
 }

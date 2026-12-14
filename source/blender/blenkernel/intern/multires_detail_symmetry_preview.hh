@@ -2315,12 +2315,37 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
            bytes_match(original.residual_stage,low_bytes);
   };
   if (!restored() || !candidate.source_witness.matches(mesh) || !disjoint()) return false;
+  /* Observe all eight channels independently of the payload byte witness.
+   * Exhaustion is not an unobserved zero. No epoch is a publication ticket. */
+  const auto observe_channels=[&]() {
+    const auto &w=mesh.runtime->multires_master_writes;
+    return std::array<multires_owner::WriteObservation,8>{
+        w.layout.snapshot(),w.grid_mask.snapshot(),w.base_mask.snapshot(),
+        w.displacement.snapshot(),w.layer_payload.snapshot(),w.colors.snapshot(),
+        w.face_sets.snapshot(),w.visibility.snapshot()};
+  };
+  const auto prior_channels=observe_channels();
+  const auto usable=[](const auto &channels) {
+    return std::all_of(channels.begin(),channels.end(),[](const auto &w) {
+      return w.usable_private();
+    });
+  };
+  if (!multires_owner::master_generation_probe_enabled() || !usable(prior_channels))
+    return false;
   /* Revoke observations before any real writable acquisition. Cache
    * invalidation is deliberately conservative; no rollback of epochs. */
   if (live) {
     mesh.runtime->multires_master_writes.before_layer_payload_write();
     payload_index_invalidate(live);
     weight_hot_delta_cache_invalidate(live);
+  }
+  const auto admitted_channels=observe_channels();
+  if (!usable(admitted_channels)) return false;
+  for (size_t j=0;j<prior_channels.size();++j) {
+    if (live && j==4) {
+      if (admitted_channels[j].token<=prior_channels[j].token) return false;
+    }
+    else if (!(admitted_channels[j]==prior_channels[j])) return false;
   }
   /* If original ownership cannot be proven restored, follow STABLE01's
    * disposable rehearsal policy: do not unwind unknown owners or save. */
@@ -2359,7 +2384,10 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   if (!forward || !capture(target,reverse) || !equal_surface(reverse,baseline) ||
       (!live && !candidate.source_witness.matches(mesh)) ||
       !live_surface_unchanged() || !disjoint()) return false;
-  if (!restore_verified() || retired_captures!=4) return false;
+  if (!restore_verified() || retired_captures!=4 ||
+      observe_channels()!=admitted_channels) return false;
+  std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 "
+              "layer_revoked=%d original=%d authority=0\n",int(live!=nullptr),int(live!=nullptr));
   std::printf("[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 "
               "distinct=8 readers=4 ccg=4 authority=0\n");
   std::printf("[BSE_SYMMETRY_RESTORE_BYTES] result=EXACT bytes=%llu pages=%llu "
