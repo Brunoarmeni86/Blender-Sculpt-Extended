@@ -432,7 +432,10 @@ static void sym01_seed_master(MultiresModifierData &mmd)
   low.get()[0].low[2]=0x1p-12f;
   /* Face zero is the negative-X cap of the runner's symmetric quad box.
    * Nonzero retained layer on the same grid tests a nonvacuous other lane. */
+  const char *extra_mode=std::getenv("BSE_SYM01_SUPPORT_EXTRA");
+  const bool sparse=extra_mode && std::strcmp(extra_mode,"SPARSE")==0;
   for (int g=0;g<40;++g) {
+    if (sparse && g!=0) continue;
     PageSwap::Pointer page(MEM_new_array_zeroed<Grid>(area,"SYM01 seed active High"));
     if (!page) return;
     if (g==0) {
@@ -461,7 +464,8 @@ static void sym01_seed_master(MultiresModifierData &mmd)
   pages.release_binding();
   axes.release_binding();
   lows.release_binding();
-  std::printf("[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD\n");
+  std::printf("[BSE_SYM01_SEED] result=SEEDED active_pages=%d other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD\n",
+              sparse?1:40);
   std::fflush(stdout);
 }
 

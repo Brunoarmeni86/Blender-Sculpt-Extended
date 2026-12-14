@@ -512,7 +512,8 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
                                               int writer_grid,
                                               int writer_sample,
                                               int axis,
-                                              float3 &response);
+                                              float3 &response,
+                                              bool allow_implicit_interior = false);
 
 /* RC2-C1: structural address census of the native direct, exact-level
  * displacement reader, including its ordered same-face neighbor reads.

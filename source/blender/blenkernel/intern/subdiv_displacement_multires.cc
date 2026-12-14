@@ -791,7 +791,8 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
                                               int writer_grid,
                                               int writer_sample,
                                               int axis,
-                                              float3 &response)
+                                              float3 &response,
+                                              const bool allow_implicit_interior)
 {
   const Displacement *binding=subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement!=eval_displacement ||
@@ -842,9 +843,15 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
     if (!lattice(grid_u,grid_v,sample)) return false;
     if (g!=writer_grid || sample!=writer_sample || !grid.disps) return true;
     const MDisps &layer_grid=active_directory[g];
-    if (!layer_grid.disps || grid.level!=data.top_level ||
-        grid.totdisp!=side*side || layer_grid.level!=grid.level ||
-        layer_grid.totdisp!=grid.totdisp) return false;
+    if (grid.level!=data.top_level || grid.totdisp!=side*side ||
+        layer_grid.level!=grid.level || layer_grid.totdisp!=grid.totdisp) return false;
+    /* Hypothetical response of a fresh zero page, never an actual reader.
+     * Only the exact native interior single-writer lattice is admitted.
+     * Shared samples and ordinary callers retain the old refusal. */
+    if (!layer_grid.disps &&
+        (!allow_implicit_interior || count!=1 || x<=0 || y<=0 ||
+         x>=side-1 || y>=side-1 || grid_u!=gu || grid_v!=gv))
+      return false;
     float3x3 tangent;
     average_construct_tangent_matrix(subdiv,4,ptex,c,query_u,query_v,tangent);
     const float3 basis=axis==0?tangent.x_axis():axis==1?tangent.y_axis():tangent.z_axis();

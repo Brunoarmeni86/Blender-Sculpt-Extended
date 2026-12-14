@@ -761,6 +761,8 @@ static bool symmetry_correction_prepare(const Object &object,
       samples.reserve(raw_keys.size());
       size_t low_active=0, reader_visits=0, response_columns=0;
       const bool read_active=!base_surface && selected && selected->disps && is_effective(*selected);
+      const char *sparse_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SPARSE");
+      const bool sparse_trial=sparse_probe && std::strcmp(sparse_probe,"1")==0;
       for (const auto &key : raw_keys) {
         const auto found=resolved.find(key.first);
         if (found==resolved.end() || key.second>=uint32_t(area))
@@ -810,6 +812,26 @@ static bool symmetry_correction_prepare(const Object &object,
             return fail("Correction symmetry response: raw reader census failed");
           reader_visits+=size_t(count);
           sample.single_writer=count==1 && readers[0]==uint64_t(g)*area+key.second;
+          if (sparse_trial && count==0 && !selected->disps[g].disps &&
+              key.second%side>0 && key.second%side<uint32_t(side-1) &&
+              key.second/side>0 && key.second/side<uint32_t(side-1)) {
+            const auto &page=selected->disps[g];
+            if (page.level!=mmd.totlvl || page.totdisp!=area)
+              return fail("Correction symmetry response: invalid implicit descriptor");
+            /* This is a hypothetical column, not an observed read slot.
+             * The full native candidate oracle must confirm it later. */
+            sample.single_writer=true;
+            for (int a=0;a<3;++a) {
+              float3 response;
+              if (!subdiv::displacement_raw_layer_response_stable01(
+                      *evaluator,selected->disps,sample.ptex,sample.u,sample.v,
+                      g,int(key.second),a,response,true) ||
+                  !finite(response) || math::length_squared(response)==0.0f)
+                return fail("Correction symmetry response: implicit writer unavailable");
+              sample.columns[a]={response.x,response.y,response.z};
+              ++response_columns;
+            }
+          }
           for (int j=0;j<count;++j) {
             if (readers[j]>=uint64_t(mesh.corners_num)*area ||
                 std::find(readers.begin(),readers.begin()+j,readers[j])!=readers.begin()+j)
@@ -1107,22 +1129,27 @@ static bool symmetry_correction_prepare(const Object &object,
                 const int g=resolved.at(p.key.first);
                 const auto &old=selected->disps[g];
                 auto &dst=high.directory[g];
-                if (!old.disps || old.level!=selected->level || old.totdisp!=area ||
-                    MEM_allocN_len(old.disps)<page_bytes)
-                  return fail("Correction symmetry High trial: missing High page");
+                if ((!old.disps && !sparse_trial) || old.level!=selected->level ||
+                    old.totdisp!=area || (old.disps && MEM_allocN_len(old.disps)<page_bytes))
+                  return fail("Correction symmetry High trial: missing or invalid High page");
+                const float3 old_value=old.disps ? float3(old.disps[p.key.second]) : float3(0.0f);
                 response::F3 proposal{};
                 if (!response::propose_interior_high(
                         {f3(p.limit),f3(p.high_axis),f3(p.final),p.low},targets[j].target,
-                        f3(float3(old.disps[p.key.second])),p.columns,proposal))
+                        f3(old_value),p.columns,proposal))
                   return fail("Correction symmetry High trial: solver refused");
-                if (bits(proposal.data())==bits(old.disps[p.key.second])) continue;
+                const auto old_components=f3(old_value);
+                /* An implicit destination can need Low even if rounded
+                 * High is zero. Materialize its private page in that case. */
+                if (old.disps && bits(proposal.data())==bits(old_components.data())) continue;
                 if (dst.disps==old.disps) {
                   if (high.pages.size()>=(budget-directory_bytes)/page_bytes)
                     return fail("Correction symmetry High trial: page budget exceeded");
                   auto *page=MEM_new_array<float[3]>(area,"symmetry candidate High page");
                   if (!page) return fail("Correction symmetry High trial: allocation failed");
                   high.pages.push_back({g,p.key.first,old.disps,page});
-                  std::memcpy(page,old.disps,page_bytes);
+                  if (old.disps) std::memcpy(page,old.disps,page_bytes);
+                  else std::memset(page,0,page_bytes);
                   dst.disps=page;
                 }
                 std::memcpy(dst.disps[p.key.second],proposal.data(),sizeof(float)*3);
@@ -1194,11 +1221,13 @@ static bool symmetry_correction_prepare(const Object &object,
                 return fail("Correction symmetry Low trial: shared or protected writer");
               const int g=resolved.at(p.key.first);
               const auto &grid=selected->disps[g];
-              if (!grid.disps || grid.level!=selected->level || grid.totdisp!=area ||
-                  MEM_allocN_len(grid.disps)<size_t(area)*sizeof(float[3]))
-                return fail("Correction symmetry Low trial: missing High page");
               const auto &plain=high_trial ? candidate_plain[j] : no_low[j];
               const auto &candidate_grid=high_trial ? high.directory[g] : grid;
+              if (!candidate_grid.disps || candidate_grid.level!=selected->level ||
+                  candidate_grid.totdisp!=area ||
+                  MEM_allocN_len(candidate_grid.disps)<size_t(area)*sizeof(float[3]) ||
+                  (!grid.disps && (!sparse_trial || !high_trial)))
+                return fail("Correction symmetry Low trial: missing High page");
               response::F3 low{};
               if (!response::propose_interior_low(
                       {f3(plain.limit),f3(plain.displacement),f3(plain.final),plain.low},
@@ -1524,12 +1553,17 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     slots.layer.axis_stage=nullptr;
     slots.layer.residual_stage=nullptr;
     for (const auto &page : candidate.high.pages) {
-      if (!page.original || !page.replacement ||
-          MEM_allocN_len(page.original)<size_t(area)*sizeof(Grid)) return false;
-      auto *copy=MEM_new_array<Grid>(area,"symmetry private original page");
-      if (!copy) return false;
-      std::memcpy(copy,page.original,size_t(area)*sizeof(Grid));
-      slots.directory[page.grid].disps=copy;
+      if (!page.replacement ||
+          (page.original && MEM_allocN_len(page.original)<size_t(area)*sizeof(Grid)))
+        return false;
+      if (page.original) {
+        auto *copy=MEM_new_array<Grid>(area,"symmetry private original page");
+        if (!copy) return false;
+        std::memcpy(copy,page.original,size_t(area)*sizeof(Grid));
+        slots.directory[page.grid].disps=copy;
+      }
+      /* Track the null slot as well: after a forward exchange the private
+       * directory owns the newly installed allocation. */
       slots.owned.push_back(page.grid);
     }
     if (original.axis_stage_num) {
@@ -1553,8 +1587,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   AxisSwap axis;
   LowSwap low;
   for (auto &page : candidate.high.pages) {
-    if (!page.original || !page.replacement || page.grid<0 ||
-        page.grid>=candidate.grids) return false;
+    if (!page.replacement || page.grid<0 || page.grid>=candidate.grids) return false;
     PageSwap::Pointer next(page.replacement);
     page.replacement=nullptr;
     if (!pages.add(uint64_t(page.corner_id),target.disps[page.grid].disps,next)) return false;
@@ -1590,8 +1623,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
         target.residual_stage_num!=original.residual_stage_num) return false;
     for (const auto &page : candidate.high.pages) {
       if (live && target.disps[page.grid].disps!=page.original) return false;
-      if (std::memcmp(target.disps[page.grid].disps,page.original,
-                      size_t(area)*sizeof(Grid))!=0) return false;
+      if (bool(target.disps[page.grid].disps)!=bool(page.original)) return false;
+      if (page.original && std::memcmp(target.disps[page.grid].disps,page.original,
+                                      size_t(area)*sizeof(Grid))!=0) return false;
     }
     if (live && (target.axis_stage!=original.axis_stage ||
                  target.residual_stage!=original.residual_stage ||
@@ -1654,6 +1688,14 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   pages.release_binding();
   axis.release_binding();
   low.release_binding();
+  size_t implicit_pages=0;
+  for (const auto &page : candidate.high.pages) implicit_pages+=page.original==nullptr;
+  if (implicit_pages) {
+    std::printf("[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=%llu "
+                "null_restored=1 master_stores=%d authority=0\n",
+                static_cast<unsigned long long>(implicit_pages),int(live!=nullptr));
+    std::fflush(stdout);
+  }
   if (live) {
     std::printf("[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 "
                 "pages=%llu forward_exact=1 reverse_exact=1 normals_exact=1 "

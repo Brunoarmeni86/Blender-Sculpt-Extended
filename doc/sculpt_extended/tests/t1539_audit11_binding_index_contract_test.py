@@ -1994,6 +1994,17 @@ class Contract(unittest.TestCase):
         self.assertLess(block.index("if (support.boundary_keys)"),block.index("raw_keys.swap(support.keys)"))
         self.assertIn("master_stores=0 authority=0",block)
 
+    def test_sym01d7c2_sparse_hypothetical_writer_and_null_restore(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        self.assertIn("sparse_trial && count==0 && !selected->disps[g].disps",src)
+        self.assertIn("g,int(key.second),a,response,true",src)
+        self.assertIn("else std::memset(page,0,page_bytes)",src)
+        self.assertIn("bool(target.disps[page.grid].disps)!=bool(page.original)",src)
+        self.assertIn("null_restored=1 master_stores=%d authority=0",src)
+        evaluator=Path("source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
+        self.assertIn("!allow_implicit_interior || count!=1",evaluator)
+        self.assertIn("x>=side-1 || y>=side-1",evaluator)
+
     def test_sym01d7d_boundary_closure_uses_native_stages_and_refuses_stores(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_boundary_closure_probe(",1)[1].split(
@@ -2014,11 +2025,15 @@ class Contract(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
         try:
-            from run_full_bse_sym01_corrected_native import validate, SEED
+            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED
             private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
             original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
             reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
             self.assertEqual(validate("private",[SEED,private,reader])["pages"],2)
+            sparse="[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=1 null_restored=1 master_stores=0 authority=0"
+            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse])["implicit_pages"],1)
+            with self.assertRaises(RuntimeError):
+                validate("sparse",[SPARSE_SEED,private,reader])
             self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1")])["master_stores"],1)
             for bad in ([SEED,private], [SEED,private,private,reader],
                         [SEED,private.replace("pages=2","pages=0"),reader],

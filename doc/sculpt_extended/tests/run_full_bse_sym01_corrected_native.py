@@ -14,6 +14,8 @@ import subprocess
 import sys
 
 SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD"
+SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
+SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 PRIVATE = re.compile(r"\[BSE_SYMMETRY_PRIVATE_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0")
 ORIGINAL = re.compile(r"\[BSE_SYMMETRY_ORIGINAL_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0")
 READER = re.compile(r"\[BSE_SYMMETRY_LIVE_READER\] result=UNCHANGED generation=(\d+) bindings=(\d+) overlap=(\d+) retired=0 master_stores=([01]) authority=0")
@@ -35,7 +37,8 @@ def validate(phase, lines):
         return tuple(int(v) for v in found[0].groups())
     if phase == "prepare":
         return {}
-    if lines.count(SEED) != 1:
+    expected_seed = SPARSE_SEED if phase == "sparse" else SEED
+    if lines.count(expected_seed) != 1:
         raise RuntimeError("fixture seed missing or duplicate")
     if any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in x for x in lines):
         raise RuntimeError("fatal restore")
@@ -72,6 +75,11 @@ def validate(phase, lines):
         raise RuntimeError("original reader overlap")
     if any((PRIVATE if phase == "original" else ORIGINAL).fullmatch(x) for x in lines):
         raise RuntimeError("mixed exchange routes")
+    if phase == "sparse":
+        implicit, sparse_stores = one(SPARSE)
+        if implicit < 1 or implicit > pages or sparse_stores:
+            raise RuntimeError("vacuous or wrong-scope sparse receipt")
+        support_receipt["implicit_pages"] = implicit
     return dict(support_receipt, pages=pages, generation=generation, bindings=bindings,
                 overlap=overlap, master_stores=stores)
 
@@ -91,7 +99,7 @@ def main():
               "blender": str(blender), "blender_sha256": digest(blender), "phases": {},
               "full_symmetry_certified": False, "publication_certified": False,
               "undo_certified": False}
-    for phase in ("prepare", "private", "original", "refused", "support", "boundary"):
+    for phase in ("prepare", "private", "original", "refused", "support", "boundary", "sparse"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
         command = [str(blender), "--background", "--factory-startup"]
@@ -117,6 +125,9 @@ def main():
                 env["BSE_SYM01_SUPPORT_EXTRA"] = "INTERIOR" if phase == "support" else "BOUNDARY"
                 if phase == "boundary":
                     env["BLENDER_MULTIRES_SYMMETRY_BOUNDARY_CLOSURE"] = "1"
+            if phase == "sparse":
+                env["BSE_SYM01_SUPPORT_EXTRA"] = "SPARSE"
+                env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SPARSE"] = "1"
         command += ["--python-exit-code", "1", "--python", str(worker)]
         row = report["phases"][phase] = {"result": "INCOMPLETE", "command": command}
         try:
@@ -141,7 +152,7 @@ def main():
         (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         if phase == "prepare" and row["result"] != "PASS":
             break
-    report["result"] = "PASS" if len(report["phases"]) == 6 and all(
+    report["result"] = "PASS" if len(report["phases"]) == 7 and all(
         row["result"] == "PASS" for row in report["phases"].values()) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
