@@ -2070,7 +2070,7 @@ class Contract(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
         try:
-            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED, PLAN
+            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED, PLAN, ORIGINAL_PLAN
             private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
             original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
             reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
@@ -2134,7 +2134,15 @@ class Contract(unittest.TestCase):
             self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs,view,master,PLAN])["implicit_pages"],1)
             with self.assertRaises(RuntimeError):
                 validate("sparse",[SPARSE_SEED,private,reader])
-            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view,original_master])["master_stores"],1)
+            original_evidence=[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view,original_master]
+            self.assertEqual(validate("original",original_evidence+[ORIGINAL_PLAN])["master_stores"],1)
+            for bad in (original_evidence,original_evidence+[PLAN],
+                        original_evidence+[ORIGINAL_PLAN,ORIGINAL_PLAN],
+                        original_evidence+[ORIGINAL_PLAN.replace("live_commit=0","live_commit=1")]):
+                with self.assertRaises(RuntimeError):
+                    validate("original",bad)
+            with self.assertRaises(RuntimeError):
+                validate("private",[SEED,private,reader,restored,lifetime,epochs,view,master,ORIGINAL_PLAN])
             for bad in ([SEED,private], [SEED,private,private,reader],
                         [SEED,private.replace("pages=2","pages=0"),reader],
                         [SEED,private,reader,original]):
@@ -2263,11 +2271,15 @@ class Contract(unittest.TestCase):
         self.assertIn("target.residual_stage_num==expected_low_count",block)
         private=block.split("/* D7E preparation:",1)[1].split(
             'std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS]',1)[0]
-        self.assertIn("if (!live)",private)
+        self.assertIn("if (live)",private)
         self.assertIn("stale.publish(local_epoch,wrong",private)
-        self.assertIn("plan.publish(local_epoch,local_revisions",private)
-        self.assertIn("pass<4",private)
+        self.assertIn("pair<2",private)
+        self.assertLess(private.index("reverse_plan.seal("),private.index("install.publish("))
+        self.assertLess(private.index("reverse_plan.publish("),private.index("if (!verified"))
+        self.assertIn("catch (...) { verified=false; }",private)
+        self.assertIn("fatal_plan();",private)
         self.assertIn("BSE_SYMMETRY_PRIVATE_PLAN",private)
+        self.assertIn("BSE_SYMMETRY_ORIGINAL_PLAN",private)
 
     def test_sym01_master_byte_oracle_independent_of_epoch(self):
         core=read("intern/multires.cc")

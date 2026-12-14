@@ -19,6 +19,7 @@ SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
 PLAN = "[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0"
+ORIGINAL_PLAN = "[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=1 live_commit=0 authority=0"
 MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) original=([01]) authority=0")
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
@@ -75,11 +76,14 @@ def validate(phase, lines):
         return tuple(int(v) for v in found[0].groups())
     if phase == "prepare":
         return {}
-    # Only the admitted detached route has the local four-exchange plan.
-    plan_lines = [line for line in lines if line.startswith("[BSE_SYMMETRY_PRIVATE_PLAN]")]
-    expected_plan = int(phase in ("private", "support", "sparse"))
-    if len(plan_lines) != expected_plan or any(line != PLAN for line in plan_lines):
-        raise RuntimeError("missing, duplicate or wrong-scope private plan receipt")
+    # Original and detached plans are mutually exclusive. No local
+    # exchange-plan receipt may be present on a refused route.
+    plan_lines = [line for line in lines if line.startswith(
+        ("[BSE_SYMMETRY_PRIVATE_PLAN]", "[BSE_SYMMETRY_ORIGINAL_PLAN]"))]
+    expected_plan = ([ORIGINAL_PLAN] if phase == "original" else
+                     [PLAN] if phase in ("private", "support", "sparse") else [])
+    if plan_lines != expected_plan:
+        raise RuntimeError("missing, duplicate or wrong-scope exchange plan receipt")
     expected_seed = SPARSE_SEED if phase == "sparse" else SEED
     if lines.count(expected_seed) != 1:
         raise RuntimeError("fixture seed missing or duplicate")

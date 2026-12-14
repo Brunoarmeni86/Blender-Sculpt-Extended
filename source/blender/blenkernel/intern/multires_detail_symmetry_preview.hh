@@ -2406,11 +2406,11 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   if (!restore_verified() || retired_captures!=4 ||
       observe_channels()!=admitted_channels) return false;
 
-  /* D7E preparation: exercise the existing ChannelPlan on the detached
-   * owner only. These are local revisions, not PBVH notifications or a
-   * Blender Undo step. Install, reverse, reinstall, reverse; the original
-   * master is never a target of this new path. */
-  if (!live) {
+  /* D7E preparation: replay ChannelPlan on private slots or on the
+   * already admitted disposable ORIGINAL_RESTORE owner. These local
+   * revisions are not PBVH notifications, a commit or a Blender Undo
+   * step. Pre-seal both directions before installing any payload. */
+  {
     using namespace multires_changes;
     Revisions local_revisions;
     constexpr uint64_t local_epoch=1;
@@ -2441,24 +2441,58 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     bool called=false;
     if (stale.publish(local_epoch,wrong,[&]() noexcept {called=true;}) ||
         called || !restored()) return false;
-    for (int pass=0;pass<4;++pass) {
-      const bool install=(pass%2)==0;
-      multires_transaction::ChannelPlan plan(snapshot_budget,local_epoch,local_revisions,writes,all_channels);
-      if (!charge(plan) ||
-          !plan.seal(local_epoch,local_revisions,install?restored():proposed_installed()))
+    const auto fatal_plan=[]() {
+      std::fprintf(stderr,"[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    };
+    for (int pair=0;pair<2;++pair) {
+      /* Refresh admission while the original is intact. Do not query
+       * the reader census or call a graph/cache consumer mid-exchange. */
+      if (!restored() || !disjoint() || observe_channels()!=admitted_channels)
         return false;
-      if (!plan.publish(local_epoch,local_revisions,[&]() noexcept {
-            if (install) {for (int j=1;j<=3;++j) step(j);}
-            else {for (int j=3;j>=1;--j) step(j);}
+      Revisions forward_revision=local_revisions;
+      if (!forward_revision.notify(writes)) return false;
+      multires_transaction::ChannelPlan install(snapshot_budget,local_epoch,local_revisions,writes,all_channels);
+      multires_transaction::ChannelPlan reverse_plan(snapshot_budget,local_epoch,forward_revision,writes,all_channels);
+      if (!charge(install) || !charge(reverse_plan) ||
+          !install.seal(local_epoch,local_revisions,restored()) ||
+          !reverse_plan.seal(local_epoch,forward_revision,restored()))
+        return false;
+      if (!install.publish(local_epoch,local_revisions,[&]() noexcept {
+            for (int j=1;j<=3;++j) step(j);
           })) return false;
-      if (!(install?proposed_installed():restored())) return false;
+      /* From this point there is no ordinary early return. Even a failed
+       * or throwing installed-state verifier must reverse first. If
+       * slots are no longer provably bound, refuse unsafe reversal and
+       * terminate the disposable process rather than free ambiguous data. */
+      bool verified=false;
+      try {
+        verified=proposed_installed() && live_surface_unchanged();
+      }
+      catch (...) { verified=false; }
+      if (!ready() || !reverse_plan.publish(local_epoch,local_revisions,[&]() noexcept {
+            for (int j=3;j>=1;--j) step(j);
+          }))
+        fatal_plan();
+      if (!restore_verified()) return false;
+      if (!verified || !disjoint() || observe_channels()!=admitted_channels)
+        return false;
     }
     for (size_t j=0;j<channel_count;++j)
       if (local_revisions.channel[j]!=(j==size_t(Channel::Positions)?4u:0u)) return false;
-    if (!restored() || !candidate.source_witness.matches(mesh) ||
+    if (!restored() || (!live && !candidate.source_witness.matches(mesh)) ||
         observe_channels()!=admitted_channels) return false;
-    std::printf("[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 "
-                "position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0\n");
+    if (live) {
+      payload_index_invalidate(live);
+      weight_hot_delta_cache_invalidate(live);
+      std::printf("[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=4 "
+                  "position_revisions=4 protected=5 stale_refused=1 master_stores=1 live_commit=0 authority=0\n");
+    }
+    else {
+      std::printf("[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 "
+                  "position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0\n");
+    }
   }
   std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 "
               "layer_revoked=%d original=%d authority=0\n",int(live!=nullptr),int(live!=nullptr));
