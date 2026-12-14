@@ -1132,9 +1132,12 @@ void displacement_attach_from_multires(Subdiv *subdiv,
                                        const MultiresModifierData *mmd,
                                        const float4x4 &texture_matrix)
 {
-  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
-  /* Make sure we don't have previously assigned displacement. */
+  /* Retire the prior binding before taking the preparation lock.
+   * A caller already holding the recursive boundary still owns its
+   * outer reservation. The new descriptor is read and installed under
+   * one lock, after the old slot has been unpublished. */
   displacement_detach(subdiv);
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
   /* It is possible to have mesh without CD_MDISPS layer. Happens when using
    * dynamic topology. */
   if (!CustomData_has_layer(&mesh->corner_data, CD_MDISPS)) {

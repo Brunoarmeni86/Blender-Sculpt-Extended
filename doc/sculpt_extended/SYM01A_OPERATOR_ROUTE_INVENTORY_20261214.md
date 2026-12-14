@@ -316,3 +316,22 @@ The 167 local source/runner contracts and ASan/UBSan carry and reader concurrenc
 ## SYMFINAL01 — registered evaluator retirement and boundary audit (R01)
 
 Parent 75de4c69d4c4e35bd1f4964677b0268f11066860 standalone CI 49373740894 PASS. ReaderCensus previously removed a generation before destroying its private descriptor/cage owner, permitting an empty or disjoint observation during cleanup. Mark it incomplete under the existing mutex, retain its entry through destruction, and remove only afterwards; reject rebind to retiring generations. The destructor runs outside the registry mutex, avoiding a new mutex held across owner cleanup. This protocol requires the existing evaluator lifetime contract: it is not permission for concurrent destruction/use. Extend the diagnostic binding mutex to Axis setup, owned binding swap and both dependency observation paths. No per-sample mutex or dense storage. Standalone concurrency tests cover refusal during cleanup, completed retirement, stale rebind and duplicate registry retirement. Source contracts cover integration and no lock in sample callback. Native audit still open: caller lifetime before acquiring the optional lock, deferred GPU frees, evaluator batches and raw correction consumers, synchronous layer writers, depsgraph/CoE and other nonregistered Sculpt consumers. Normal-session exclusion remains unproved; corrected interactive operator stays disabled. No native build or cloud dispatch. FIX02 and integration unchanged.
+
+## SYMFINAL01 — binding slot withdrawal and callback entry (R02)
+
+Parent b94e90afa4b4e6628d4e88b805a05636b12c1cf4. The old generic Subdiv detach left displacement_evaluator pointing at data being destroyed. Withdraw the binding and reset borrowed correction indexes under the existing optional boundary before invoking the detached callback. Multires retains its census entry through the callback (R01); the outer detach scope does not add a lock across cleanup. Acquire the same boundary before looking up the initialization callback, and retire the previous binding before taking the new attachment's preparation lock. A caller that already owns the recursive boundary still holds it. Source contracts verify ordering. These changes do not pin Subdiv, protect arbitrary per-sample callers from concurrent detach, or make graph writes safe outside the native gate. Do not enable corrected Sculpt publication. No workflow/build changes.
+
+### Reader route inventory for the next exclusion increment
+
+| Route | Current evidence / remaining obligation |
+| --- | --- |
+| subdiv_displacement_multires.cc attachment, initialization, typed Axis/Low bind, retarget, owned swap | Optional binding mutex; registry captures sampled layer dependency addresses. Need lifetime and production admission, including directory changes by other writers. |
+| subdiv_displacement.cc detach / subdiv_eval.cc init | R01/R02 withdrawal and retirement; caller must own Subdiv and quiesce numerical jobs. |
+| subdiv_ccg.cc scalar, face batch and parallel chunk evaluators; subdiv_mesh.cc conversion | Numeric reads may run on worker threads. Keep sample hot path lock-free. Need batch/owner reservation covering all jobs and correction directory reads, or prove immutable owned evaluator isolation. |
+| raw response/read-slot/writer and texture queries in subdiv_displacement_multires.cc | Use direct descriptor/array reads; lifetime from caller. Audit call graph including solver and bake, not just ordinary CCG evaluation. |
+| subdiv.cc free / draw GPU callback | CPU destruction retires the binding; GPU destruction may be deferred. Need explicit deferred lifetime evidence, not inference from mode exit. |
+| MOD_multires.cc copy_data / blend_write and multires_sculpt_layers.cc copy_impl | Existing optional synchronous read boundary; normal mode remains uninstrumented. |
+| MOD_multires.cc free_data / multires_sculpt_layers.cc clear, layer mutation, flush, Undo, Separate | Owner lifetime and writer exclusion are not established by the reader census. Reuse native gate and audit lock ordering before expanding scope. |
+| CCG/PBVH, depsgraph/CoE, UI, render, file IO | Derived consumers can outlive specific callbacks. Require owner-generation/lifetime and actual quiescence rather than pointer observations. |
+
+No new native test result. Windows qualification of the disposable publication route is required before subsequent changes depend on it. FIX02 and integration untouched.

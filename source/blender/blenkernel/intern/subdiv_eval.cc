@@ -292,6 +292,10 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
 
 void eval_init_displacement(Subdiv *subdiv)
 {
+  /* Protect acquisition of the callback as well as Multires initialization.
+   * Only the diagnostic boundary is joined; sample evaluation remains
+   * outside this lock and relies on the caller's evaluator lifetime. */
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
   if (subdiv->displacement_evaluator == nullptr) {
     return;
   }

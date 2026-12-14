@@ -2371,6 +2371,26 @@ class Contract(unittest.TestCase):
             "bool displacement_raw_layer_response_stable01(",1)[0]
         self.assertNotIn(lock,sample)
 
+    def test_sym01_binding_slot_withdrawal_precedes_destruction(self):
+        lock="displacement_lock_multires_fixture_read()"
+        detach=read("intern/subdiv_displacement.cc").split("void displacement_detach(",1)[1]
+        self.assertLess(detach.index(lock),detach.index("detached = subdiv->displacement_evaluator"))
+        self.assertLess(detach.index("subdiv->displacement_evaluator = nullptr"),
+                        detach.index("detached->free(detached)"))
+        self.assertLess(detach.index("subdiv->rc2_bound_residuals = {}"),
+                        detach.index("detached->free(detached)"))
+        self.assertLess(detach.index("detached->free(detached)"),detach.index("MEM_delete(detached)"))
+        self.assertNotIn("MEM_delete(subdiv->displacement_evaluator)",detach)
+        init=read("intern/subdiv_eval.cc").split("void eval_init_displacement(",1)[1].split(
+            "Single point queries",1)[0]
+        self.assertLess(init.index(lock),init.index("subdiv->displacement_evaluator"))
+        attach=read("intern/subdiv_displacement_multires.cc").split(
+            "void displacement_attach_from_multires(",1)[1].split(
+            "bool displacement_attach_owned_corrected_rc2(",1)[0]
+        self.assertLess(attach.index("displacement_detach(subdiv)"),attach.index(lock))
+        self.assertLess(attach.index(lock),attach.index("CustomData_has_layer("))
+        self.assertLess(attach.index(lock),attach.index("displacement_build_multires_binding("))
+
     def test_sym01_fixture_dependency_boundary_covers_copy_and_save(self):
         lock = "displacement_lock_multires_fixture_read()"
         source = read("intern/subdiv_displacement_multires.cc")
