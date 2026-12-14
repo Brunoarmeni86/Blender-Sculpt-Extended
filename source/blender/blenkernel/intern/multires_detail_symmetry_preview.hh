@@ -2086,16 +2086,25 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   struct Surface {
     Array<float3> positions, normals;
   };
+  /* Fixed-size witnesses: each of the four successful captures must have
+   * a distinct CCG and registered evaluator, retired before returning.
+   * This observes destruction under the diagnostic boundary, not a lease. */
+  std::array<uint64_t,8> capture_generations{};
+  size_t retired_captures=0;
   const auto capture=[&](const MultiresSculptLayer &replacement,Surface &surface) {
     MultiresModifierData shadow=dna::shallow_copy(mmd);
     Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
     int index=0, matched=0;
+    const MultiresSculptLayer *bound_layer=nullptr;
     for (const auto &entry : mmd.sculpt_layers) {
       auto &dst=stack[index++];
       dst=&entry==candidate.source_layer ? replacement : entry;
-      matched+=&entry==candidate.source_layer;
+      if (&entry==candidate.source_layer) {
+        ++matched;
+        bound_layer=&dst;
+      }
     }
-    if (matched!=1 || index!=stack.size()) return false;
+    if (matched!=1 || index!=stack.size() || !bound_layer) return false;
     for (int j=0;j<stack.size();++j) {
       stack[j].prev=j?&stack[j-1]:nullptr;
       stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
@@ -2116,9 +2125,32 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     if (!full || full->grids_num!=candidate.grids || full->grid_size!=side ||
         full->positions.size()!=int64_t(candidate.grids)*area ||
         full->normals.size()!=full->positions.size()) return false;
+    if (!full->subdiv || retired_captures>=capture_generations.size()/2) return false;
+    const auto ccg_state=full->sculpt_lifetime_witness.observe().lock();
+    subdiv::MultiresReaderObservation reader;
+    if (!ccg_state || !ccg_state->generation ||
+        !ccg_state->alive.load(std::memory_order_acquire) ||
+        !subdiv::displacement_observe_multires_readers_rc2(
+            *full->subdiv,mesh,shadow,*bound_layer,reader) ||
+        !reader.registered || !reader.complete || !reader.generation ||
+        !reader.self_matches || !reader.same_mesh || !reader.same_modifier ||
+        reader.generation==ccg_state->generation)
+      return false;
+    const auto end=capture_generations.begin()+2*retired_captures;
+    if (std::find(capture_generations.begin(),end,reader.generation)!=end ||
+        std::find(capture_generations.begin(),end,ccg_state->generation)!=end)
+      return false;
     surface.positions=std::move(full->positions);
     surface.normals=std::move(full->normals);
     full.reset(); /* Retire all private readers before a descriptor exchange. */
+    bool registered=true,complete=false;
+    if (ccg_state->alive.load(std::memory_order_acquire) ||
+        !subdiv::displacement_reader_generation_rc2(reader.generation,registered,complete) ||
+        registered || !complete)
+      return false;
+    capture_generations[2*retired_captures]=reader.generation;
+    capture_generations[2*retired_captures+1]=ccg_state->generation;
+    ++retired_captures;
     return true;
   };
   const auto exact=[](const Array<float3> &a,const Array<float3> &b) {
@@ -2327,7 +2359,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   if (!forward || !capture(target,reverse) || !equal_surface(reverse,baseline) ||
       (!live && !candidate.source_witness.matches(mesh)) ||
       !live_surface_unchanged() || !disjoint()) return false;
-  if (!restore_verified()) return false;
+  if (!restore_verified() || retired_captures!=4) return false;
+  std::printf("[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 "
+              "distinct=8 readers=4 ccg=4 authority=0\n");
   std::printf("[BSE_SYMMETRY_RESTORE_BYTES] result=EXACT bytes=%llu pages=%llu "
               "axis=%d low=%d original=%d authority=0\n",
               static_cast<unsigned long long>(snapshot_bytes),

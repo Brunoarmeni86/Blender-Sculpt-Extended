@@ -18,6 +18,7 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
+LIFETIME = re.compile(r"\[BSE_SYMMETRY_CAPTURE_LIFETIME\] result=RETIRED captures=(\d+) distinct=(\d+) readers=(\d+) ccg=(\d+) authority=0")
 PRIVATE = re.compile(r"\[BSE_SYMMETRY_PRIVATE_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0")
 ORIGINAL = re.compile(r"\[BSE_SYMMETRY_ORIGINAL_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0")
 READER = re.compile(r"\[BSE_SYMMETRY_LIVE_READER\] result=UNCHANGED generation=(\d+) bindings=(\d+) overlap=(\d+) retired=0 master_stores=([01]) authority=0")
@@ -48,7 +49,7 @@ def validate(phase, lines):
     if any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in x for x in lines):
         raise RuntimeError("fatal restore")
     if phase == "refused":
-        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES)):
+        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME)):
             raise RuntimeError("unexpected admitted exchange on refused control")
         if not any("native diagnostic gate required" in x for x in lines):
             raise RuntimeError("wrong refusal reason")
@@ -64,7 +65,7 @@ def validate(phase, lines):
             seeds, closure, raw, visits, rounds = one(BOUNDARY)
             if boundary < 1 or seeds != boundary or closure < seeds or raw < 1 or visits < 1 or not 1 <= rounds <= 8:
                 raise RuntimeError("incomplete boundary closure")
-            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES)):
+            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME)):
                 raise RuntimeError("boundary solver must remain refused")
             if not any("shared boundary solver required" in x for x in lines):
                 raise RuntimeError("wrong boundary refusal reason")
@@ -110,6 +111,10 @@ def validate(phase, lines):
     if not (0 < byte_count <= 32 * 1024 * 1024 and snapshot_pages == pages and
             axis_count == 1 and low_count == 1 and original == int(phase == "original")):
         raise RuntimeError("invalid independent rollback byte witness")
+    captures, distinct, retired_readers, retired_ccg = one(LIFETIME)
+    if (captures, distinct, retired_readers, retired_ccg) != (4, 8, 4, 4):
+        raise RuntimeError("invalid private capture lifetime witness")
+    support_receipt["retired_captures"] = captures
     support_receipt["restore_bytes"] = byte_count
     if phase == "sparse":
         implicit, sparse_stores = one(SPARSE)
