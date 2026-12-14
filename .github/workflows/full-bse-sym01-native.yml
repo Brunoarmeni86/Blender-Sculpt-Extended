@@ -1,9 +1,14 @@
 name: Full BSE SYM01 native qualification (Linux)
 
-# D7E-C1: qualify both restored-state rebuild routes and CCG fingerprints.
+# Qualify the disposable original-master publication and rollback campaign.
 
 on:
   workflow_dispatch:
+    inputs:
+      build_only:
+        description: "Publish the Linux candidate for a separate test campaign"
+        type: boolean
+        default: false
   push:
     branches:
       - integration/full-bse-convergence
@@ -15,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: full-bse-sym01-native-${{ github.ref }}
+  group: full-bse-sym01-native-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -71,8 +76,32 @@ jobs:
           echo "blender=$blender" >> "$GITHUB_OUTPUT"
           echo "sha=$(sha256sum "$blender" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           "$blender" --background --factory-startup --disable-autoexec --python-exit-code 1 --python-expr "import bpy; assert bpy.app.build_options.opensubdiv; print(bpy.app.version_string, bpy.app.build_hash)" 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/startup.log"
-      - name: Corrected Multires symmetry campaign
+      - name: Package Linux candidate
         if: ${{ !cancelled() && steps.startup.outcome == 'success' }}
+        shell: bash
+        env:
+          BLENDER_EXE: ${{ steps.startup.outputs.blender }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bse-sym01-candidate"
+          mkdir -p "$out"
+          package="BSE-SYM01-Linux-${GITHUB_SHA}.tar.xz"
+          tar --exclude='*.pdb' --exclude='*.lib' --exclude='*.a' \
+            -C "$(dirname "$BLENDER_EXE")" -cJf "$out/$package" .
+          sha256sum "$BLENDER_EXE" | cut -d' ' -f1 > "$out/blender.sha256"
+          printf '%s\n' "$GITHUB_SHA" > "$out/source-commit.txt"
+          cd "$out"
+          sha256sum "$package" > "$package.sha256"
+      - name: Upload Linux candidate
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BSE-SYM01-Linux-${{ github.sha }}
+          path: ${{ runner.temp }}/bse-sym01-candidate
+          if-no-files-found: error
+          retention-days: 14
+      - name: Corrected Multires symmetry campaign
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' && !inputs.build_only }}
         shell: bash
         env:
           BLENDER_EXE: ${{ steps.startup.outputs.blender }}
@@ -80,7 +109,7 @@ jobs:
           set -o pipefail
           python3 doc/sculpt_extended/tests/run_full_bse_sym01_corrected_native.py --blender "$BLENDER_EXE" --out "$RUNNER_TEMP/bse-sym01-evidence/corrected" --timeout 600 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/corrected.log"
       - name: Ordinary and masked symmetry operator regression
-        if: ${{ !cancelled() && steps.startup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' && !inputs.build_only }}
         shell: bash
         env:
           BLENDER_EXE: ${{ steps.startup.outputs.blender }}
