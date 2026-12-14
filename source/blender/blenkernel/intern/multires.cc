@@ -12773,6 +12773,7 @@ static bool multires_symmetry_empty_footprint(const SculptSession &session,const
 
 bool multires_symmetry_legacy_ready(Object &object,
                                    const MultiresModifierData &mmd,
+                                   const bool base_surface,
                                    std::string &error)
 {
   const auto fail=[&](const char *why) { error=why; return false; };
@@ -12786,6 +12787,12 @@ bool multires_symmetry_legacy_ready(Object &object,
       mesh->id.lib || mesh->id.override_library || mesh->id.us > 1 || mesh->key ||
       CustomData_external_test(&mesh->corner_data, CD_MDISPS))
     return fail("Multires symmetry: requires local single-user mesh without shape keys or external displacement");
+  if (base_surface && (mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled)) {
+    return fail("Base preview requires subdivided Multires without shared data, shape keys or live displacement/shrinkwrap");
+  }
+  if (!base_surface && !bke::multires_layers::symmetry_legacy_detail_available(*mesh, mmd)) {
+    return fail("Select a visible, non-zero-strength Multires detail layer; no shared mesh or shape keys");
+  }
   if (!multires_native_ccg_witness_valid(&object))
     return fail("Multires symmetry: stale native view witness");
   const auto *ss=object.runtime->sculpt_session;
@@ -19737,7 +19744,7 @@ bool multires_symmetry_legacy_transfer(Object &object,
   /* Recheck AFTER the editor's Undo preparation, and retain the same
    * optional native reservation through staging, store and retirement.
    * The transfer owns candidate staging; never flush an unrelated stroke. */
-  if (!multires_symmetry_legacy_ready(object,mmd,error)) return false;
+  if (!multires_symmetry_legacy_ready(object, mmd, base_surface, error)) return false;
   const auto transfer=base_surface ? bke::multires_layers::symmetrize_multires_base :
                                      bke::multires_layers::symmetrize_active_detail;
   /* The kernel transfers detached pages to this outer owner. Its local

@@ -2583,10 +2583,14 @@ class Contract(unittest.TestCase):
                        "live->data != original_mesh_id", "session_uid != mesh_uid",
                        "ED_undo_stack_get() != stack", "live_mmd != mmd",
                        "persistent_uid != modifier_uid",
-                       "multires_symmetry_legacy_ready(*live, *live_mmd, error)"):
+                       "multires_symmetry_legacy_ready(*live, *live_mmd, base_surface, error)"):
             self.assertLess(pair,legacy.index(marker))
             self.assertLess(legacy.index(marker),tag)
         self.assertLess(tag,legacy.index("multires_symmetry_legacy_transfer("))
+        self.assertIn("!multires_symmetry_legacy_ready(*ob, *mmd, base_surface, error)",ops)
+        ordinary_ready=read("intern/multires.cc").split("bool multires_symmetry_legacy_ready(",1)[1]
+        self.assertLess(ordinary_ready.index("symmetry_legacy_detail_available(*mesh, mmd)"),
+                        ordinary_ready.index("const auto *ss="))
         ready=read("intern/multires.cc").split("bool multires_symmetry_legacy_ready(",1)[1].split(
             "bool multires_symmetry_private_exchange_probe(",1)[0]
         for marker in ("mesh->id.us > 1", "mesh->key", "mesh->id.override_library",

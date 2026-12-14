@@ -82,6 +82,7 @@ bool multires_force_sculpt_rebuild(Object *object);
  * must not implicitly publish an earlier stroke. */
 bool multires_symmetry_legacy_ready(Object &object,
                                    const MultiresModifierData &mmd,
+                                   bool base_surface,
                                    std::string &error);
 /** Recheck clean admission under the existing optional native boundary,
  * transfer and retire derived view without a second implicit flush. */

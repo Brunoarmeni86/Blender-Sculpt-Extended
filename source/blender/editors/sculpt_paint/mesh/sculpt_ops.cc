@@ -3368,7 +3368,8 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
   /* This experimental route cannot roll back a separately published
    * pending stroke if symmetry later refuses. Require a clean view before
    * Undo pairing rather than implicitly changing the user's master. */
-  if (!multires_symmetry_legacy_ready(*ob,*mmd,error)) {
+  const bool base_surface = RNA_boolean_get(op->ptr, "base_surface");
+  if (!multires_symmetry_legacy_ready(*ob, *mmd, base_surface, error)) {
     BKE_report(op->reports, RPT_ERROR, error.c_str());
     return OPERATOR_CANCELLED;
   }
@@ -3400,7 +3401,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     }
     const MultiresModifierData *live_mmd = sculpt_multires_layer_modifier(*live);
     if (!live_mmd || live_mmd != mmd || live_mmd->modifier.persistent_uid != modifier_uid ||
-        !multires_symmetry_legacy_ready(*live, *live_mmd, error))
+        !multires_symmetry_legacy_ready(*live, *live_mmd, base_surface, error))
     {
       BKE_report(op->reports, RPT_ERROR,
                  error.empty() ? "Multires symmetry: modifier changed during Undo preparation" : error.c_str());
@@ -3414,7 +3415,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
   if (!multires_symmetry_legacy_transfer(*ob,*mmd,origin,normal,distance,
         RNA_boolean_get(op->ptr, "positive_source") ? 1.0f : -1.0f,
         RNA_boolean_get(op->ptr, "respect_mask"),
-        RNA_boolean_get(op->ptr, "base_surface"),error)) {
+        base_surface,error)) {
     BKE_report(op->reports, RPT_ERROR, error.c_str());
     return OPERATOR_CANCELLED;
   }

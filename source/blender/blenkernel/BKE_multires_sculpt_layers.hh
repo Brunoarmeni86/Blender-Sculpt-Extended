@@ -113,6 +113,8 @@ class LegacySymmetryRetiredPages {
   void adopt(float (*&page)[3]) noexcept;
 };
 
+bool symmetry_legacy_detail_available(const Mesh &mesh, const MultiresModifierData &mmd);
+
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error, LegacySymmetryRetiredPages &retired);
 bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error, LegacySymmetryRetiredPages &retired);
 

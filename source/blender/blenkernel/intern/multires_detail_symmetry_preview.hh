@@ -2881,6 +2881,15 @@ void LegacySymmetryRetiredPages::adopt(float (*&page)[3]) noexcept
   }
 }
 
+bool symmetry_legacy_detail_available(const Mesh &mesh, const MultiresModifierData &mmd)
+{
+  const MultiresSculptLayer *layer = active(mmd);
+  return layer && layer->disps && layer->level >= 1 && layer->level <= 13 &&
+         layer->level == mmd.totlvl && layer->grids_num == mesh.corners_num &&
+         (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) && std::isfinite(layer->strength) &&
+         std::abs(layer->strength) >= 1e-8f;
+}
+
 bool symmetrize_active_detail(Object &object,
                              const float3 &origin,
                              const float3 &normal,
@@ -2903,16 +2912,13 @@ bool symmetrize_active_detail(Object &object,
   const auto finite = [](const float3 &v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
   Mesh *mesh = BKE_mesh_from_object(&object);
   auto *mmd = reinterpret_cast<MultiresModifierData *>(BKE_modifiers_findby_type(&object, eModifierType_Multires));
-  MultiresSculptLayer *layer = mmd ? active(*mmd) : nullptr;
   auto fail = [&](const char *message) { error = message; return false; };
-  if (!mesh || mesh->key || mesh->id.us > 1 || mesh->id.lib || object.id.lib || !layer || !layer->disps ||
-      layer->level < 1 || layer->level > 13 || layer->level != mmd->totlvl ||
-      layer->grids_num != mesh->corners_num ||
-      !(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
-      !std::isfinite(layer->strength) || std::abs(layer->strength) < 1e-8f)
+  if (!mesh || !mmd || mesh->key || mesh->id.us > 1 || mesh->id.lib || object.id.lib ||
+      !symmetry_legacy_detail_available(*mesh, *mmd))
   {
     return fail("Select a visible, non-zero-strength Multires detail layer; no shared mesh or shape keys");
   }
+  MultiresSculptLayer *layer = active(*mmd);
   /* The legacy tangent transfer cannot rebind the Axis/Low corrections.
    * Refuse the entire stack, including malformed nonempty descriptors, before
    * reading payloads or constructing evaluators. Never silently drop Low. */
