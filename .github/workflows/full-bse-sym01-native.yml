@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - integration/full-bse-convergence
-      - fix/sym01-native-allocator-ownership
     paths:
       - ".github/workflows/full-bse-sym01-native.yml"
 
