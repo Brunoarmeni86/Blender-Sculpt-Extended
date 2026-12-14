@@ -76,9 +76,9 @@ def validate(phase, lines):
     if phase == "prepare":
         return {}
     # Only the admitted detached route has the local four-exchange plan.
-    plan_count = lines.count(PLAN)
+    plan_lines = [line for line in lines if line.startswith("[BSE_SYMMETRY_PRIVATE_PLAN]")]
     expected_plan = int(phase in ("private", "support", "sparse"))
-    if plan_count != expected_plan:
+    if len(plan_lines) != expected_plan or any(line != PLAN for line in plan_lines):
         raise RuntimeError("missing, duplicate or wrong-scope private plan receipt")
     expected_seed = SPARSE_SEED if phase == "sparse" else SEED
     if lines.count(expected_seed) != 1:

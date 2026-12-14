@@ -2093,38 +2093,39 @@ class Contract(unittest.TestCase):
                         [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN.replace("exchanges=4","exchanges=3")]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
-            with self.assertRaises(RuntimeError):
-                validate("refused",[SEED,PLAN,"Error: Symmetry exchange: native diagnostic gate required"])
-            for bad in ([SEED,private,reader,restored], [SEED,private,reader,restored,lifetime,lifetime,epochs,view,master],
-                        [SEED,private,reader,restored,lifetime.replace("distinct=8","distinct=7"),epochs,view,master],
-                        [SEED,private,reader,restored,lifetime.replace("ccg=4","ccg=3"),epochs,view,master]):
+            for unwanted in (PLAN,PLAN.replace("exchanges=4","exchanges=3")):
+                with self.assertRaises(RuntimeError):
+                    validate("refused",[SEED,unwanted,"Error: Symmetry exchange: native diagnostic gate required"])
+            for bad in ([SEED,private,reader,restored,PLAN], [SEED,private,reader,restored,lifetime,lifetime,epochs,view,master,PLAN],
+                        [SEED,private,reader,restored,lifetime.replace("distinct=8","distinct=7"),epochs,view,master,PLAN],
+                        [SEED,private,reader,restored,lifetime.replace("ccg=4","ccg=3"),epochs,view,master,PLAN]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",lifetime])
-            for bad in ([SEED,private,reader,lifetime,epochs,view,master], [SEED,private,reader,restored,restored,lifetime,epochs,view,master],
-                        [SEED,private,reader,restored.replace("pages=2","pages=1"),lifetime,epochs,view,master],
-                        [SEED,private,reader,restored.replace("bytes=640","bytes=0"),lifetime,epochs,view,master],
-                        [SEED,private,reader,restored.replace("original=0","original=1"),lifetime,epochs,view,master]):
+            for bad in ([SEED,private,reader,lifetime,epochs,view,master,PLAN], [SEED,private,reader,restored,restored,lifetime,epochs,view,master,PLAN],
+                        [SEED,private,reader,restored.replace("pages=2","pages=1"),lifetime,epochs,view,master,PLAN],
+                        [SEED,private,reader,restored.replace("bytes=640","bytes=0"),lifetime,epochs,view,master,PLAN],
+                        [SEED,private,reader,restored.replace("original=0","original=1"),lifetime,epochs,view,master,PLAN]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
-            for bad in ([SEED,private,reader,restored,lifetime],
-                        [SEED,private,reader,restored,lifetime,epochs,epochs,view,master],
-                        [SEED,private,reader,restored,lifetime,original_epochs,view,master],
-                        [SEED,private,reader,restored,lifetime,epochs.replace("protected=7","protected=6"),view,master]):
+            for bad in ([SEED,private,reader,restored,lifetime,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,epochs,view,master,PLAN],
+                        [SEED,private,reader,restored,lifetime,original_epochs,view,master,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs.replace("protected=7","protected=6"),view,master,PLAN]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",epochs])
-            for bad in ([SEED,private,reader,restored,lifetime,epochs],
-                        [SEED,private,reader,restored,lifetime,epochs,view,view,master],
-                        [SEED,private,reader,restored,lifetime,epochs,view.replace("partition=12","partition=0"),master]):
+            for bad in ([SEED,private,reader,restored,lifetime,epochs,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view,view,master,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view.replace("partition=12","partition=0"),master,PLAN]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
-            for bad in ([SEED,private,reader,restored,lifetime,epochs,view],
-                        [SEED,private,reader,restored,lifetime,epochs,view,master,master],
-                        [SEED,private,reader,restored,lifetime,epochs,view,original_master],
-                        [SEED,private,reader,restored,lifetime,epochs,view,master.replace("bytes=4096","bytes=0")]):
+            for bad in ([SEED,private,reader,restored,lifetime,epochs,view,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view,master,master,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view,original_master,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view,master.replace("bytes=4096","bytes=0"),PLAN]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):

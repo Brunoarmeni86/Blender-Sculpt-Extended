@@ -2280,12 +2280,16 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       (use_low && (!low.add(target.residual_stage,next_low) || !low.seal())))
     return false;
   int axis_count=proposed.axis_stage_num,low_count=proposed.residual_stage_num;
-  int expected_axis_count=original.axis_stage_num,expected_low_count=original.residual_stage_num;
+  bool axis_forward=false,low_forward=false;
   const auto ready=[&]() noexcept {
+    const int expected_axis_count=axis_forward?proposed.axis_stage_num:original.axis_stage_num;
+    const int expected_low_count=low_forward?proposed.residual_stage_num:original.residual_stage_num;
     return (!pages.size() || pages.ready()) && (!use_axis || axis.ready()) &&
            (!use_low || low.ready()) &&
            target.axis_stage_num==expected_axis_count &&
            target.residual_stage_num==expected_low_count &&
+           axis_count==(axis_forward?original.axis_stage_num:proposed.axis_stage_num) &&
+           low_count==(low_forward?original.residual_stage_num:proposed.residual_stage_num) &&
            bool(target.axis_stage)==bool(expected_axis_count) &&
            bool(target.residual_stage)==bool(expected_low_count);
   };
@@ -2294,12 +2298,12 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     if (stage==2) {
       if (use_axis) axis.exchange_unchecked();
       std::swap(target.axis_stage_num,axis_count);
-      expected_axis_count=target.axis_stage_num;
+      axis_forward=!axis_forward;
     }
     if (stage==3) {
       if (use_low) low.exchange_unchecked();
       std::swap(target.residual_stage_num,low_count);
-      expected_low_count=target.residual_stage_num;
+      low_forward=!low_forward;
     }
   };
   const auto restored=[&]() {
@@ -2413,6 +2417,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     constexpr auto writes=bit(Channel::Positions);
     const auto charge=[&](multires_transaction::ChannelPlan &plan) {
       return plan.reserve(Channel::Positions,pages.size(),page_bytes) &&
+          plan.reserve(Channel::Positions,pages.size(),page_bytes) &&
           plan.reserve(Channel::Positions,size_t(proposed.axis_stage_num),sizeof(MultiresLayerAxisStage)) &&
           plan.reserve(Channel::Positions,size_t(proposed.residual_stage_num),sizeof(MultiresLayerResidualStage)) &&
           plan.reserve(Channel::Positions,size_t(original.axis_stage_num),sizeof(MultiresLayerAxisStage)) &&
