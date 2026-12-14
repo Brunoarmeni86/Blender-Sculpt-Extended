@@ -1996,6 +1996,24 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e5f1_persisted_read_only_oracle(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static bool mesh_separate_persisted_snapshot(", 1)[1].split(
+            "static wmOperatorStatus edbm_separate_exec(", 1)[0]
+        for marker in ("mesh_separate_checkpoint_words", "displacement_bind_staged_corrections",
+                       "ccg_settings.need_normal = true", "ccg->positions", "ccg->normals",
+                       "ids[i] != i + 1", "BSE_SEPARATE_RAW", "BSE_SEPARATE_HR"):
+            self.assertIn(marker, block)
+        self.assertNotIn("BKE_mesh_runtime_clear_cache", block)
+        self.assertNotIn("DEG_id_tag_update", block)
+        entry = src.split("static wmOperatorStatus edbm_separate_exec(", 1)[1]
+        early = entry.split("bool changed_multi = false;", 1)[0]
+        self.assertIn("type == MESH_SEPARATE_LOOSE", early)
+        self.assertIn("return OPERATOR_CANCELLED", early)
+        for name in ("full_bse_separate_persisted_native.py", "run_full_bse_separate_persisted.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13e5e_terminal_after_writer(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         block = src.split("static bool mesh_separate_main_rehearsal(", 1)[1].split(

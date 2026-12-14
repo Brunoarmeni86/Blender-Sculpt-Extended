@@ -8364,12 +8364,124 @@ catch (...) {
   return false;
 }
 
+/* SEP13E5F1: read persistent originals after actual Undo/Redo and disk
+ * reopen. A private native CCG is reconstructed for each owner; this is
+ * an oracle, not the live SculptSession or production Object evaluator.
+ * The caller compares complete byte streams, not a lossy numeric hash. */
+static bool mesh_separate_persisted_snapshot(const Main &main)
+try
+{
+  using namespace bke::multires_layers;
+  using namespace bke::subdiv;
+  if (!G.background || !BLI_thread_is_main() || main.scenes.count() != 1 ||
+      main.objects.count() < 1 || main.objects.count() > 2 ||
+      main.meshes.count() != main.objects.count()) return false;
+  std::vector<int> ids;
+  struct Row {
+    int first_id;
+    std::vector<unsigned char> bytes;
+    std::vector<std::pair<int, std::vector<uint32_t>>> grids;
+  };
+  std::vector<Row> rows;
+  for (const Object &ob : main.objects) {
+    if (ob.type != OB_MESH || !(ob.mode == OB_MODE_EDIT || ob.mode == OB_MODE_OBJECT) ||
+        ob.modifiers.count() != 1 || !ob.runtime || ob.id.lib || ob.id.override_library)
+      return false;
+    const auto *mesh = id_cast<const Mesh *>(ob.data);
+    const auto *mmd = reinterpret_cast<const MultiresModifierData *>(
+        BKE_modifiers_findby_type(&ob, eModifierType_Multires));
+    if (!mesh || !mesh->runtime || !mmd ||
+        std::strcmp(mmd->modifier.name, "BSE_SEPARATE_CORRECTED_FIXTURE") != 0 ||
+        mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled ||
+        mmd->lvl != 3 || mmd->sculptlvl != 3 || ID_REAL_USERS(&mesh->id) != 1 ||
+        mesh->runtime->subdiv_ccg) return false;
+    Row row{};
+    if (!mesh_separate_checkpoint_words(*mesh, *mmd, row.bytes)) return false;
+    const auto faces = mesh->faces();
+    for (const int f : faces.index_range()) if (faces[f].size() != 4) return false;
+    Settings settings{};
+    BKE_multires_subdiv_settings_init(&settings, mmd);
+    std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> subdiv(
+        new_from_mesh(&settings, mesh), bke::subdiv::free);
+    if (!subdiv) return false;
+    displacement_attach_from_multires(subdiv.get(), mesh, mmd, float4x4::identity());
+    if (!subdiv->displacement_evaluator ||
+        !displacement_bind_staged_corrections(*subdiv, *mesh, *mmd) ||
+        !eval_begin_from_mesh(subdiv.get(), mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+      return false;
+    SubdivToCCGSettings ccg_settings{};
+    ccg_settings.resolution = 9;
+    ccg_settings.need_normal = true;
+    ccg_settings.need_mask = false;
+    std::unique_ptr<SubdivCCG> ccg(
+        BKE_subdiv_to_ccg(*subdiv.release(), ccg_settings, *mesh, nullptr, false));
+    if (!ccg || ccg->positions.size() != mesh->corners_num * 25 ||
+        ccg->normals.size() != ccg->positions.size()) return false;
+    for (int g = 0; g < mesh->corners_num; ++g) {
+      const int id = mmd->sculpt_corner_ids[g];
+      if (id < 1 || id > 32) return false;
+      ids.push_back(id);
+      std::vector<uint32_t> words;
+      words.reserve(150);
+      for (int i = 0; i < 25; ++i) {
+        const int slot = g * 25 + i;
+        for (const float3 *v : {&ccg->positions[slot], &ccg->normals[slot]}) {
+          for (int a = 0; a < 3; ++a) {
+            const float value = (*v)[a];
+            if (!std::isfinite(value)) return false;
+            uint32_t bits;
+            std::memcpy(&bits, &value, sizeof(bits));
+            words.push_back(bits);
+          }
+        }
+      }
+      row.grids.emplace_back(id, std::move(words));
+    }
+    std::sort(row.grids.begin(), row.grids.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    row.first_id = row.grids.front().first;
+    rows.push_back(std::move(row));
+  }
+  std::sort(ids.begin(), ids.end());
+  if (ids.size() != 32) return false;
+  for (int i = 0; i < 32; ++i) if (ids[i] != i + 1) return false;
+  std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+    return a.first_id < b.first_id;
+  });
+  std::printf("[BSE_SEPARATE_PERSISTED] owners=%zu grids=32 samples=800 publish=0\n", rows.size());
+  for (const Row &row : rows) {
+    std::printf("[BSE_SEPARATE_RAW] owner=%d bytes=%zu data=", row.first_id, row.bytes.size());
+    for (const unsigned char value : row.bytes) std::printf("%02x", unsigned(value));
+    std::printf("\n");
+    for (const auto &grid : row.grids) {
+      std::printf("[BSE_SEPARATE_HR] corner=%d data=", grid.first);
+      for (const uint32_t bits : grid.second) std::printf("%08x", unsigned(bits));
+      std::printf("\n");
+    }
+  }
+  std::fflush(stdout);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
   Scene *scene = CTX_data_scene(C);
   ViewLayer *view_layer = CTX_data_view_layer(C);
   const int type = RNA_enum_get(op->ptr, "type");
+  const char *snapshot = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PERSISTED_V01");
+  if (snapshot && snapshot[0] == '1' && snapshot[1] == '\0' &&
+      type == MESH_SEPARATE_LOOSE) {
+    /* Diagnostic route always cancels before any topology or Undo mutation.
+     * SELECTED retains the already qualified E5E terminal path. */
+    BKE_report(op->reports, RPT_ERROR,
+               mesh_separate_persisted_snapshot(*bmain) ?
+                   "Separate persisted snapshot captured" : "Separate persisted snapshot refused");
+    return OPERATOR_CANCELLED;
+  }
   bool changed_multi = false;
   bool layered_memfile = false;
   op->flag &= ~(OP_BSE_SEPARATE_MEMFILE | OP_BSE_SEPARATE_COMMITTED);
