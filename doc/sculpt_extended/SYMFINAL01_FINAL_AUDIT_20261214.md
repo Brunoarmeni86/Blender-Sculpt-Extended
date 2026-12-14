@@ -73,3 +73,7 @@ Report `SYMFINAL01_20261214_232330_896_00f4f6138968.zip` contains only the prefl
 #### Windows launcher follow-up — scalar exit code
 
 The Windows PowerShell regression on `b7066a97696bc0ad78a86f1f666ac16849657326` failed at the quick-process return-value assertion. The redirected stream tasks can surface completion values in PowerShell's success stream alongside the process exit code. Discard both task completion values explicitly and assert that the return is a single integer for success, failure and full-pipe cases. Run the same tests under Windows PowerShell 5.1 and PowerShell 7. Blender source and native qualification remain unchanged.
+
+### Windows preflight follow-up: empty stdout
+
+The Windows run at `4c690899c65a6d84e9606ee8d1a3c9546d74fe39` confirms the process runner correction: all mandatory child commands through library validation exited 0, the source SHA and library gitlink matched, and GitHub fetch succeeded. The final successful command was a clean `git status --porcelain` with zero-byte stdout; the launcher then reported a null-method invocation before checkout. The report did not include a source line. Replace the log reader's nullable PowerShell content pipeline with explicit .NET file reading and an empty-string guard; record error identity, location and stack on subsequent failures. No native build was reached. This is a launcher-only correction; repeat on Windows to confirm.

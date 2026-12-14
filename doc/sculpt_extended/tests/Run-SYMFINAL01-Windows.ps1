@@ -122,8 +122,12 @@ function Invoke-Logged {
 }
 
 function Read-Step([string] $Name) {
-    $value = Get-Content -LiteralPath (Join-Path $evidence "$Name.stdout.log") -Raw
-    return ([string] $value).Trim()
+    # Empty stdout is a valid result (e.g. a clean Git status). Windows
+    # PowerShell can return null from Get-Content -Raw for an empty file.
+    $path = Join-Path $evidence "$Name.stdout.log"
+    $value = [IO.File]::ReadAllText($path)
+    if ([string]::IsNullOrEmpty($value)) { return '' }
+    return $value.Trim()
 }
 
 function Assert-CleanSource([string] $Label) {
@@ -282,7 +286,11 @@ try {
 }
 catch {
     $result.error = $_.Exception.Message
+    $result.error_id = $_.FullyQualifiedErrorId
+    $result.error_position = $_.InvocationInfo.PositionMessage
+    $result.error_stack = $_.ScriptStackTrace
     [Console]::Error.WriteLine($result.error)
+    [Console]::Error.WriteLine($result.error_position)
 }
 finally {
     try {
