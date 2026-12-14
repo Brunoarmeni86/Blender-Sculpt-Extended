@@ -26,6 +26,31 @@ int main()
   static_assert(std::is_copy_constructible_v<Gate::Batch>);
   static_assert(std::is_copy_constructible_v<Gate::Read>);
   {
+    Gate previous, current;
+    bind(previous);
+    bind(current);
+    auto exclusive = previous.try_exclusive(initial);
+    auto next = current.try_exclusive(initial);
+    check(previous.owns_exclusive(exclusive, initial));
+    check(current.owns_exclusive(next, initial));
+    exclusive = std::move(next);
+    check(!next && current.owns_exclusive(exclusive, initial));
+    check(bool(previous.try_read(initial)) && !current.try_read(initial));
+    exclusive = {};
+    check(bool(current.try_read(initial)));
+  }
+  {
+    Gate::Exclusive exclusive;
+    {
+      Gate retired;
+      bind(retired);
+      exclusive = retired.try_exclusive(initial);
+      check(retired.owns_exclusive(exclusive, initial));
+    }
+    check(bool(exclusive));
+    exclusive = {};
+  }
+  {
     Gate g;
     check(!g.try_begin({}) && !g.try_begin(initial));
     bind(g);
@@ -321,5 +346,5 @@ int main()
       native_batch_record(stage, true);
     }
   }
-  std::puts("T1539_MUTATION_BATCH_PASS cases=20");
+  std::puts("T1539_MUTATION_BATCH_PASS cases=22");
 }

@@ -192,22 +192,40 @@ class MutationBatchGate {
    */
   class Exclusive {
     friend class MutationBatchGate;
-    std::shared_ptr<Reservation> lease_;
-    explicit Exclusive(std::shared_ptr<Reservation> lease) : lease_(std::move(lease)) {}
+    std::shared_ptr<State> state_;
+    explicit Exclusive(const std::shared_ptr<State> &state) noexcept : state_(state) {}
+
+    void release() noexcept
+    {
+      auto state = std::move(state_);
+      if (state) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->mode = Mode::Idle;
+      }
+    }
+
    public:
     Exclusive() = default;
     Exclusive(const Exclusive &) = delete;
     Exclusive &operator=(const Exclusive &) = delete;
-    Exclusive(Exclusive &&) = default;
-    Exclusive &operator=(Exclusive &&) = default;
-    explicit operator bool() const { return bool(lease_); }
+    Exclusive(Exclusive &&) noexcept = default;
+    Exclusive &operator=(Exclusive &&other) noexcept
+    {
+      if (this != &other) {
+        release();
+        state_ = std::move(other.state_);
+      }
+      return *this;
+    }
+    ~Exclusive() { release(); }
+    explicit operator bool() const { return bool(state_); }
 
     bool rebind(const MutationBinding &next)
     {
-      if (!lease_ || !next.valid()) {
+      if (!state_ || !next.valid()) {
         return false;
       }
-      State &s = *lease_->state;
+      State &s = *state_;
       std::lock_guard<std::mutex> lock(s.mutex);
       if (next.generation <= s.binding.generation) {
         return false;
@@ -250,7 +268,7 @@ class MutationBatchGate {
 
   bool owns_exclusive(const Exclusive &token, const MutationBinding &expected) const
   {
-    if (!token.lease_ || token.lease_->state != state_ || !expected.valid()) {
+    if (token.state_ != state_ || !expected.valid()) {
       return false;
     }
     std::lock_guard<std::mutex> lock(state_->mutex);
@@ -301,7 +319,7 @@ class MutationBatchGate {
 
   /* An all-zero expected binding is accepted only before initial bind.
    * No blocking upgrade. Nested workers must inherit a batch token instead.
-   * Allocation precedes setting busy, so allocation failure cannot strand it.
+   * Exclusive owns the existing state directly and requires no allocation.
    */
   Exclusive try_exclusive(const MutationBinding &expected)
   {
@@ -309,9 +327,8 @@ class MutationBatchGate {
     if (!(state_->binding == expected) || state_->mode != Mode::Idle) {
       return {};
     }
-    auto lease = std::make_shared<Reservation>(state_, expected);
     state_->mode = Mode::Exclusive;
-    return Exclusive(std::move(lease));
+    return Exclusive(state_);
   }
 };
 

@@ -240,3 +240,9 @@ The 164 source and runner checks passed. The ASan/UBSan standalone test verifies
 Branch `fix/sym01-native-allocator-ownership`, parent `0c9fe12dffc2905ffdbc2cd8e822cb13d03c1fb3`, checkout `/workspace/bse-head`. D4D8 and SYM01 use the same native High/Axis/Low exchange type, guarded allocator deleters, and sparse binding reservation. This removes the duplicate native allocation adapters and keeps the existing SparseOwnedExchange as the ownership implementation. Slot lifetime and reader exclusion remain obligations of the caller.
 
 Both preceding standalone CI runs 49360645636 and 49361652626 passed. The 164 local source/runner contracts and an isolated GCC C++20 syntax check of the native adapter with actual DNA types passed. No native build, install or executable was produced and no timing was measured. SYM01 still needs to retain this exchange across view retirement and validate forward and reverse rebuild through native reader exclusion.
+
+## SYMFINAL01 — exclusive boundary acquisition without allocation
+
+Branch `fix/sym01-native-allocator-ownership`, parent `0ac9c63ddbe20397640d3f3a29b56ac25e4de26d`, checkout `/workspace/bse-head`. The existing noncopyable exclusive reservation now keeps the gate state alive directly, avoiding allocation at acquisition and retaining the same mutex, mode and binding. Move assignment releases the previous reservation. Read and batch behavior remains unchanged. This state lifetime does not pin native views or extend exclusion to unregistered readers.
+
+Standalone CI 49362369440 passed for the parent. The 164 source/runner contracts and the standalone ASan/UBSan mutation gate test passed, including move assignment between owner gates and release after wrapper destruction. Local LeakSanitizer was disabled. No native build, install or executable was produced and no timing was measured. Publication still needs reader participation and the retained exchange threaded through rebuild and rollback.
