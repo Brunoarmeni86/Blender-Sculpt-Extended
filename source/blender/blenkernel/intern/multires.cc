@@ -12882,6 +12882,40 @@ bool multires_symmetry_private_exchange_probe(Object &object,
       after.self_matches!=before.self_matches || after.same_mesh!=before.same_mesh ||
       after.same_modifier!=before.same_modifier)
     return fail("Symmetry exchange: live reader observation changed");
+  /* D7E-C1: compare logical CCG samples across separate view lifetimes.
+   * The original byte oracle above includes owner addresses and therefore
+   * cannot be compared across a mode/graph rebuild. Hash only the three
+   * finite float components, not allocation identity or vector padding.
+   * Diagnostic FNV-1a fingerprints are not a collision-free byte proof. */
+  if (const char *rebuild_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_REBUILD_PROBE");
+      rebuild_probe && std::strcmp(rebuild_probe,"1")==0) {
+    const auto fingerprint=[](const auto &values,uint64_t &hash) {
+      hash=14695981039346656037ULL;
+      for (const auto &sample:values) {
+        for (int axis=0;axis<3;++axis) {
+          const float component=sample[axis];
+          if (!std::isfinite(component)) return false;
+          uint32_t bits;
+          static_assert(sizeof(bits)==sizeof(component));
+          std::memcpy(&bits,&component,sizeof(bits));
+          for (int byte=0;byte<4;++byte) {
+            hash^=(bits>>(8*byte))&0xffu;
+            hash*=1099511628211ULL;
+          }
+        }
+      }
+      return true;
+    };
+    uint64_t position_hash=0,normal_hash=0;
+    if (!fingerprint(ccg->positions,position_hash) ||
+        !fingerprint(ccg->normals,normal_hash))
+      return fail("Symmetry exchange: nonfinite rebuilt surface witness");
+    std::printf("[BSE_SYMMETRY_REBUILD_SURFACE] samples=%llu positions=%016llx "
+                "normals=%016llx original=%d authority=0\n",
+                static_cast<unsigned long long>(samples),
+                static_cast<unsigned long long>(position_hash),
+                static_cast<unsigned long long>(normal_hash),int(original));
+  }
   std::printf("[BSE_SYMMETRY_MASTER_BYTES] result=EXACT bytes=%llu "
               "original=%d authority=0\n",
               static_cast<unsigned long long>(master_bytes.size()),int(original));

@@ -1,5 +1,7 @@
 name: Full BSE SYM01 native qualification (Linux)
 
+# D7E-C1: qualify both restored-state rebuild routes and CCG fingerprints.
+
 on:
   workflow_dispatch:
   push:

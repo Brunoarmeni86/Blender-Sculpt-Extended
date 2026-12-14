@@ -2246,22 +2246,56 @@ class Contract(unittest.TestCase):
             end="[BSE_SYMMETRY_REBUILD] phase=END"
             ccg_retire="[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=11"
             reader_retire="[BSE_SYMMETRY_READER_RETIRE] generation=7 absent=1 complete=1 authority=0"
-            prefix=[SEED]+exchange(7,11,12)+[begin]
-            suffix=[enter]+exchange(17,21,22)+[end]
+            surface="[BSE_SYMMETRY_REBUILD_SURFACE] samples=100 positions=0123456789abcdef normals=fedcba9876543210 original=0 authority=0"
+            prefix=[SEED]+exchange(7,11,12)+[surface,begin]
+            suffix=[enter]+exchange(17,21,22)+[surface,end]
             self.assertTrue(validate("rebuild",prefix+[ccg_retire,reader_retire]+suffix)["old_reader_retired"])
             for bad in (prefix+[reader_retire]+suffix, prefix+[ccg_retire]+suffix,
                         prefix+[reader_retire,ccg_retire]+suffix,
                         prefix+[ccg_retire,reader_retire.replace("complete=1","complete=0")]+suffix,
-                        prefix+[ccg_retire,reader_retire,enter]+exchange(7,21,22)+[end],
-                        prefix+[ccg_retire,reader_retire,enter]+exchange(17,21,12)+[end]):
+                        prefix+[ccg_retire,reader_retire,enter]+exchange(7,21,22)+[surface,end],
+                        prefix+[ccg_retire,reader_retire,enter]+exchange(17,21,12)+[surface,end],
+                        prefix+[ccg_retire,reader_retire]+[x.replace("samples=100","samples=101") for x in suffix],
+                        prefix+[ccg_retire,reader_retire]+[x.replace("normals=fedcba9876543210","normals=0000000000000000") for x in suffix],
+                        prefix+[ccg_retire,reader_retire]+[x.replace("positions=0123456789abcdef","positions=0000000000000000") for x in suffix],
+                        prefix+[ccg_retire,reader_retire]+[x for x in suffix if x!=surface],
+                        prefix+[ccg_retire,reader_retire,surface]+suffix,
+                        prefix+[ccg_retire,reader_retire]+suffix+["[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0"]):
                 with self.assertRaises(RuntimeError):
                     validate("rebuild",bad)
+            from run_full_bse_sym01_corrected_native import ORIGINAL_PLAN
+            def original_line(line):
+                if line == PLAN:
+                    return ORIGINAL_PLAN
+                if line.startswith("[BSE_SYMMETRY_PRIVATE_EXCHANGE]"):
+                    return line.replace("PRIVATE_EXCHANGE","ORIGINAL_EXCHANGE").replace(
+                        "master_stores=0","original_slots_restored=1 master_stores=1 live_commit=0")
+                return line.replace("original=0","original=1").replace(
+                    "master_stores=0","master_stores=1").replace("layer_revoked=0","layer_revoked=1")
+            original=[original_line(x) for x in prefix+[ccg_retire,reader_retire]+suffix]
+            result=validate("original_rebuild",original)
+            self.assertEqual(result["route"],"original")
+            self.assertTrue(result["ccg_surface_fingerprint_equal"])
+            self.assertFalse(result["publication_certified"])
+            for phase,bad in (("rebuild",original),("original_rebuild",prefix+[ccg_retire,reader_retire]+suffix),
+                              ("original_rebuild",[x.replace("original=1","original=0")
+                                  if x.startswith("[BSE_SYMMETRY_REBUILD_SURFACE]") else x for x in original]),
+                              ("private",[SEED]+exchange(7,11,12)+[surface])):
+                with self.assertRaises(RuntimeError):
+                    validate(phase,bad)
         finally:
             sys.path.pop(0)
         src=read("intern/subdiv_displacement_multires.cc")
         free=src.split("static void free_displacement(",1)[1].split("static int count_num_ptex_faces(",1)[0]
         self.assertLess(free.index("MEM_delete(data)"),free.index("BSE_SYMMETRY_READER_RETIRE"))
         self.assertIn("receipt.valid && !receipt.self",free)
+        core=read("intern/multires.cc")
+        gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
+            "static bool multires_flush_visibility_for_extract_impl(",1)[0]
+        self.assertLess(gate.index("if (!restored_boundary())"),gate.index("fingerprint(ccg->positions"))
+        self.assertIn("fingerprint(ccg->normals",gate)
+        self.assertIn("std::isfinite(component)",gate)
+        self.assertIn("BLENDER_MULTIRES_SYMMETRY_REBUILD_PROBE",gate)
 
     def test_sym01_detached_channel_plan_and_count_admission(self):
         src=read("intern/multires_detail_symmetry_preview.hh")

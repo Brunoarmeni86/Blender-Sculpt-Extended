@@ -97,7 +97,7 @@ def probe():
     check(metadata(bpy.context.active_object) == before,
           "layer metadata restored")
     report["metadata"] = before
-    if PHASE == "rebuild":
+    if PHASE in ("rebuild", "original_rebuild"):
         # Actual mode/graph lifecycle, after the first exchange has been
         # restored and its exclusive diagnostic reservation released.
         # Never save, and never reuse a Python handle to an evaluated ID.
@@ -129,7 +129,7 @@ try:
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "support", "boundary", "sparse", "seam_low", "seam_high"):
+    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high"):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)

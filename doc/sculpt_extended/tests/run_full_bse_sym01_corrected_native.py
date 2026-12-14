@@ -22,6 +22,10 @@ PLAN = "[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 position_revisio
 ORIGINAL_PLAN = "[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=1 live_commit=0 authority=0"
 MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) original=([01]) authority=0")
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
+REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) positions=([0-9a-f]{16}) normals=([0-9a-f]{16}) original=([01]) authority=0")
+REBUILD_PHASES = {"rebuild": "private", "original_rebuild": "original"}
+PHASES = ("prepare", "private", "original", "refused", "pending", "rebuild",
+          "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
 EPOCHS = re.compile(r"\[BSE_SYMMETRY_CHANNEL_EPOCHS\] result=UNCHANGED protected=(\d+) layer_revoked=([01]) original=([01]) authority=0")
 LIFETIME = re.compile(r"\[BSE_SYMMETRY_CAPTURE_LIFETIME\] result=RETIRED captures=(\d+) distinct=(\d+) readers=(\d+) ccg=(\d+) authority=0")
@@ -41,19 +45,38 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
-def validate_rebuild(lines):
+def validate_rebuild(phase, lines):
+    route = REBUILD_PHASES[phase]
+    if any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in x for x in lines):
+        raise RuntimeError("fatal restore during rebuild")
     marks = ["[BSE_SYMMETRY_REBUILD] phase=" + p for p in ("BEGIN", "REENTERED", "END")]
     if lines.count(SEED) != 1 or any(lines.count(m) != 1 for m in marks):
         raise RuntimeError("missing or duplicate rebuild markers")
     begin, reentered, end = [lines.index(m) for m in marks]
     if not begin < reentered < end or lines.index(SEED) >= begin:
         raise RuntimeError("rebuild ordering")
-    first = validate("private", lines[:begin])
-    second = validate("private", [SEED] + lines[reentered+1:end])
+    surface_prefix = "[BSE_SYMMETRY_REBUILD_SURFACE]"
+    if sum(x.startswith(surface_prefix) for x in lines) != 2:
+        raise RuntimeError("missing, duplicate or out-of-scope rebuilt surface witness")
+
+    def exchange(segment):
+        hits = [x for x in segment if x.startswith(surface_prefix)]
+        if len(hits) != 1 or not (m := REBUILD_SURFACE.fullmatch(hits[0])):
+            raise RuntimeError("invalid rebuilt surface witness")
+        count, positions, normals, original = m.groups()
+        if not 0 < int(count) <= 131072 or int(original) != int(route == "original"):
+            raise RuntimeError("vacuous or wrong-scope rebuilt surface witness")
+        evidence = validate(route, [x for x in segment if not x.startswith(surface_prefix)])
+        return evidence, (int(count), positions, normals)
+
+    first, first_surface = exchange(lines[:begin])
+    second, second_surface = exchange([SEED] + lines[reentered+1:end])
+    if first_surface != second_surface:
+        raise RuntimeError("rebuilt CCG position or normal fingerprint changed")
     for key in ("generation", "ccg_generation", "pbvh_partition"):
         if first[key] == second[key]:
             raise RuntimeError("old view identity reused: " + key)
-    if first["pages"] != second["pages"] or first["master_bytes"] != second["master_bytes"]:
+    if any(first[key] != second[key] for key in ("pages", "master_bytes", "restore_bytes")):
         raise RuntimeError("rebuild witness extent changed")
     old_ccg = f"[AUDIT12_CCG_LIFETIME] phase=RETIRE generation={first['ccg_generation']}"
     old_reader = (f"[BSE_SYMMETRY_READER_RETIRE] generation={first['generation']}"
@@ -64,11 +87,16 @@ def validate_rebuild(lines):
     if interval.index(old_ccg) >= interval.index(old_reader):
         raise RuntimeError("reader retired outside expected CCG destruction order")
     return {"before": first, "after": second, "old_ccg_retired": True,
-            "old_reader_retired": True, "pbvh_partition_changed": True}
+            "old_reader_retired": True, "pbvh_partition_changed": True,
+            "route": route, "ccg_surface_fingerprint_equal": True,
+            "ccg_samples": first_surface[0], "position_fingerprint": first_surface[1],
+            "normal_fingerprint": first_surface[2], "publication_certified": False}
 
 def validate(phase, lines):
-    if phase == "rebuild":
-        return validate_rebuild(lines)
+    if phase in REBUILD_PHASES:
+        return validate_rebuild(phase, lines)
+    if any(x.startswith("[BSE_SYMMETRY_REBUILD_SURFACE]") for x in lines):
+        raise RuntimeError("unexpected rebuilt surface witness")
     def one(pattern):
         found = [m for line in lines if (m := pattern.fullmatch(line))]
         if len(found) != 1:
@@ -205,8 +233,7 @@ def main():
               "undo_certified": False, "removed_environment_keys": removed,
               "runner_sha256": digest(__file__), "worker_sha256": digest(worker)}
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    for phase in ("prepare", "private", "original", "refused", "pending", "rebuild", "support", "boundary", "sparse",
-                  "seam_low", "seam_high"):
+    for phase in PHASES:
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
         cfg = root / ("config_" + phase)
@@ -229,12 +256,12 @@ def main():
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_SOLVE_HIGH="1",
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_WHOLE="1",
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE=(
-                           "ORIGINAL_RESTORE" if phase == "original" else "1"))
+                           "ORIGINAL_RESTORE" if phase in ("original", "original_rebuild") else "1"))
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
             if phase == "pending":
                 env["BLENDER_MULTIRES_SYMMETRY_PENDING_PROBE"] = "1"
-            if phase == "rebuild":
+            if phase in REBUILD_PHASES:
                 env["BLENDER_MULTIRES_SYMMETRY_REBUILD_PROBE"] = "1"
             if phase in ("support", "boundary", "seam_low", "seam_high"):
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT"] = "1"
@@ -275,6 +302,9 @@ def main():
         finally:
             row["crash_files"] = [str(q.relative_to(root)) for q in sorted(tmp.rglob("*"))
                                   if q.is_file() and "crash" in q.name.lower()]
+            if row["crash_files"]:
+                row["result"] = "FAIL"
+                row["error"] = "crash evidence present"
             if phase != "prepare" and before is not None:
                 row["input_unchanged"] = input_path.is_file() and digest(input_path) == before
                 if not row["input_unchanged"]:
@@ -287,7 +317,7 @@ def main():
     build_hashes = {row.get("native", {}).get("build_hash") for row in report["phases"].values()}
     report["consistent_build_hash"] = len(build_hashes) == 1 and None not in build_hashes
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
-        len(report["phases"]) == 11 and all(
+        set(report["phases"]) == set(PHASES) and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
