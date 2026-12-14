@@ -2154,6 +2154,13 @@ class Contract(unittest.TestCase):
             self.assertIn(marker, idle)
         self.assertNotIn("BKE_object_free_derived_caches", idle)
         entry = src.split("static wmOperatorStatus edbm_separate_exec(", 1)[1]
+        # SEP14 has a distinct unconditional CANCELLED diagnostic before the
+        # publication route. The real prepared-pair route must still checkpoint
+        # before preparation; the earlier detached probe must never reach it.
+        diagnostic, entry = entry.split('const char *snapshot = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PERSISTED_V01");', 1)
+        self.assertIn("return OPERATOR_CANCELLED;", diagnostic)
+        self.assertNotIn("mesh_separate_checkpoint_probe(C,", diagnostic)
+        self.assertNotIn("mesh_separate_main_rehearsal", diagnostic)
         self.assertLess(entry.index("mesh_separate_checkpoint_probe(C,"),
                         entry.index("mesh_separate_prepare_selected_probe("))
         for name in ("full_bse_separate_checkpoint_native.py", "run_full_bse_separate_checkpoint.py"):
