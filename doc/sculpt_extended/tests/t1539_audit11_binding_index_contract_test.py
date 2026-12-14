@@ -2084,6 +2084,18 @@ class Contract(unittest.TestCase):
             closure="[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=2 closure=16 raw=16 visits=32 rounds=2 master_stores=0 authority=0"
             refusal="Error: Correction symmetry support: shared boundary solver required"
             self.assertEqual(validate("boundary",[SEED,boundary,closure,refusal])["closure"],16)
+            numeric="[BSE_SYMMETRY_BOUNDARY_NUMERIC] result=LOW_TRIAL_EXACT changed_raw=2 changed_ccg=2 writers=2 equations=6 shared=2 protected=2 terms=3 master_stores=0 authority=0"
+            high="[BSE_SYMMETRY_BOUNDARY_HIGH] result=HIGH_FIRST_EXACT writers=2 pages=1 axis=1 isolated=1 max_high_delta=0.01 max_low_delta=1e-8 master_stores=0 authority=0"
+            evidence=[SEED,boundary,closure,numeric,refusal]
+            self.assertEqual(validate("seam_low",evidence)["shared"],2)
+            self.assertEqual(validate("seam_high",evidence+[high])["high_pages"],1)
+            for bad in (evidence, evidence+[high,high], evidence+[high.replace("isolated=1","isolated=0")],
+                        evidence+[high.replace("max_low_delta=1e-8","max_low_delta=0.02")],
+                        evidence+[high.replace("max_high_delta=0.01","max_high_delta=nan")]):
+                with self.assertRaises(RuntimeError):
+                    validate("seam_high",bad)
+            with self.assertRaises(RuntimeError):
+                validate("boundary",evidence)
             for bad in ([SEED,boundary,refusal], [SEED,boundary,closure,private,refusal],
                         [SEED,boundary,closure.replace("seeds=2","seeds=1"),refusal]):
                 with self.assertRaises(RuntimeError):

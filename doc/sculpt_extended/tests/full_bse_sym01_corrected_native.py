@@ -99,7 +99,7 @@ try:
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "support", "boundary", "sparse"):
+    elif PHASE in ("private", "original", "refused", "support", "boundary", "sparse", "seam_low", "seam_high"):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)

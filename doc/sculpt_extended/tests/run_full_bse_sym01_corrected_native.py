@@ -7,6 +7,7 @@ All outputs are in a fresh directory, never overwrite the input installation.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,9 @@ ORIGINAL = re.compile(r"\[BSE_SYMMETRY_ORIGINAL_EXCHANGE\] result=RESTORED fault
 READER = re.compile(r"\[BSE_SYMMETRY_LIVE_READER\] result=UNCHANGED generation=(\d+) bindings=(\d+) overlap=(\d+) retired=0 master_stores=([01]) authority=0")
 SUPPORT = re.compile(r"\[BSE_SYMMETRY_SUPPORT\] result=PLANNED materialized=(\d+) nonzero_high=(\d+) additional_high=(\d+) keys=(\d+) boundary=(\d+) master_stores=0 authority=0")
 BOUNDARY = re.compile(r"\[BSE_SYMMETRY_BOUNDARY_CLOSURE\] result=BASELINE_EXACT seeds=(\d+) closure=(\d+) raw=(\d+) visits=(\d+) rounds=(\d+) master_stores=0 authority=0")
+
+NUMERIC = re.compile(r"\[BSE_SYMMETRY_BOUNDARY_NUMERIC\] result=LOW_TRIAL_EXACT changed_raw=(\d+) changed_ccg=(\d+) writers=(\d+) equations=(\d+) shared=(\d+) protected=(\d+) terms=(\d+) master_stores=0 authority=0")
+HIGH = re.compile(r"\[BSE_SYMMETRY_BOUNDARY_HIGH\] result=HIGH_FIRST_EXACT writers=(\d+) pages=(\d+) axis=(\d+) isolated=(\d+) max_high_delta=(\S+) max_low_delta=(\S+) master_stores=0 authority=0")
 
 def digest(path):
     h = hashlib.sha256()
@@ -49,13 +53,13 @@ def validate(phase, lines):
             raise RuntimeError("wrong refusal reason")
         return {"expected_refusal": True}
     support_receipt = {}
-    if phase in ("support", "boundary"):
+    if phase in ("support", "boundary", "seam_low", "seam_high"):
         materialized, nonzero, additional, keys, boundary = one(SUPPORT)
         if materialized != 40 or nonzero < 2 or additional < 1 or keys < 6:
             raise RuntimeError("vacuous expanded High footprint")
         support_receipt = {"nonzero_high": nonzero, "additional_high": additional,
                            "keys": keys, "boundary": boundary}
-        if phase == "boundary":
+        if phase in ("boundary", "seam_low", "seam_high"):
             seeds, closure, raw, visits, rounds = one(BOUNDARY)
             if boundary < 1 or seeds != boundary or closure < seeds or raw < 1 or visits < 1 or not 1 <= rounds <= 8:
                 raise RuntimeError("incomplete boundary closure")
@@ -63,7 +67,33 @@ def validate(phase, lines):
                 raise RuntimeError("boundary solver must remain refused")
             if not any("shared boundary solver required" in x for x in lines):
                 raise RuntimeError("wrong boundary refusal reason")
-            return dict(support_receipt, closure=closure, raw=raw, visits=visits, rounds=rounds)
+            evidence = dict(support_receipt, closure=closure, raw=raw, visits=visits, rounds=rounds)
+            if phase in ("seam_low", "seam_high"):
+                changed_raw, changed_ccg, writers, equations, shared, protected, terms = one(NUMERIC)
+                if not (1 <= changed_raw <= 128 and changed_ccg > 0 and
+                        1 <= writers <= 128 and equations > 0 and shared > 0 and
+                        protected > 0 and 0 <= terms <= 512):
+                    raise RuntimeError("vacuous numeric seam witness")
+                evidence.update(changed_raw=changed_raw, changed_ccg=changed_ccg,
+                                writers=writers, equations=equations, shared=shared,
+                                protected=protected, terms=terms)
+            high = [m for line in lines if (m := HIGH.fullmatch(line))]
+            if phase == "seam_high":
+                if len(high) != 1:
+                    raise RuntimeError("missing or duplicate High-first receipt")
+                hw, hp, axis, isolated = map(int, high[0].groups()[:4])
+                high_delta, low_delta = map(float, high[0].groups()[4:])
+                if not (1 <= hp <= hw <= evidence["writers"] and axis == 1 and
+                        isolated == 1 and math.isfinite(high_delta) and math.isfinite(low_delta) and
+                        0 <= low_delta <= high_delta and high_delta > 0):
+                    raise RuntimeError("invalid High-first receipt")
+                evidence.update(high_writers=hw, high_pages=hp, axis=axis, isolated=isolated,
+                                max_high_delta=high_delta, max_low_delta=low_delta)
+            elif high:
+                raise RuntimeError("unexpected High-first receipt")
+            if phase == "boundary" and any(NUMERIC.fullmatch(line) for line in lines):
+                raise RuntimeError("unexpected numeric receipt")
+            return evidence
         if boundary:
             raise RuntimeError("unexpected boundary in interior support fixture")
     pattern = ORIGINAL if phase == "original" else PRIVATE
@@ -99,7 +129,8 @@ def main():
               "blender": str(blender), "blender_sha256": digest(blender), "phases": {},
               "full_symmetry_certified": False, "publication_certified": False,
               "undo_certified": False}
-    for phase in ("prepare", "private", "original", "refused", "support", "boundary", "sparse"):
+    for phase in ("prepare", "private", "original", "refused", "support", "boundary", "sparse",
+                  "seam_low", "seam_high"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
         command = [str(blender), "--background", "--factory-startup"]
@@ -120,11 +151,15 @@ def main():
                            "ORIGINAL_RESTORE" if phase == "original" else "1"))
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
-            if phase in ("support", "boundary"):
+            if phase in ("support", "boundary", "seam_low", "seam_high"):
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT"] = "1"
                 env["BSE_SYM01_SUPPORT_EXTRA"] = "INTERIOR" if phase == "support" else "BOUNDARY"
-                if phase == "boundary":
+                if phase in ("boundary", "seam_low", "seam_high"):
                     env["BLENDER_MULTIRES_SYMMETRY_BOUNDARY_CLOSURE"] = "1"
+                if phase in ("seam_low", "seam_high"):
+                    env["BLENDER_MULTIRES_SYMMETRY_BOUNDARY_NUMERIC"] = "1"
+                if phase == "seam_high":
+                    env["BLENDER_MULTIRES_SYMMETRY_BOUNDARY_HIGH"] = "1"
             if phase == "sparse":
                 env["BSE_SYM01_SUPPORT_EXTRA"] = "SPARSE"
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SPARSE"] = "1"
@@ -152,7 +187,7 @@ def main():
         (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         if phase == "prepare" and row["result"] != "PASS":
             break
-    report["result"] = "PASS" if len(report["phases"]) == 7 and all(
+    report["result"] = "PASS" if len(report["phases"]) == 9 and all(
         row["result"] == "PASS" for row in report["phases"].values()) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
