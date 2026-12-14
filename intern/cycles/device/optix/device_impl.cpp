@@ -1334,19 +1334,32 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   };
   cinc_memory_snapshot("before_build_alloc");
 
+  /* OptiX reports distinct workspace requirements for BUILD and UPDATE.
+   * Keep the existing allocation lifetime and emit-property padding. */
+  const size_t scratch_bytes = (operation == OPTIX_BUILD_OPERATION_UPDATE) ?
+                                   sizes.tempUpdateSizeInBytes :
+                                   sizes.tempSizeInBytes;
+  const size_t scratch_alloc_bytes = align_up(scratch_bytes, 8) + 8;
+  if (scratch_alloc_bytes < scratch_bytes) {
+    return false;
+  }
+
   /* Requested bytes, not a device-wide memory measurement. No extra CUDA sync. */
   LOG_DEBUG << "CINC_BVH plan operation=" << static_cast<int>(operation)
             << " input=" << static_cast<int>(build_input.type)
             << " scratch=" << sizes.tempSizeInBytes
             << " update_scratch=" << sizes.tempUpdateSizeInBytes
+            << " selected_scratch=" << scratch_bytes
+            << " scratch_allocation=" << scratch_alloc_bytes
             << " output=" << sizes.outputSizeInBytes
             << " motion_keys=" << num_motion_steps;
 
   /* Allocate required output buffers. */
   device_only_memory<char> temp_mem(this, "optix temp as build mem", true);
-  temp_mem.alloc_to_device(align_up(sizes.tempSizeInBytes, 8) + 8);
+  temp_mem.alloc_to_device(scratch_alloc_bytes);
   if (!temp_mem.device_pointer) {
     /* Make sure temporary memory allocation succeeded. */
+    LOG_DEBUG << "CINC_BVH scratch allocation unavailable";
     return false;
   }
 
@@ -1356,6 +1369,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     assert(out_data.device == this);
     out_data.alloc_to_device(sizes.outputSizeInBytes);
     if (!out_data.device_pointer) {
+      LOG_DEBUG << "CINC_BVH output allocation unavailable";
       return false;
     }
   }
@@ -1363,6 +1377,8 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     assert(out_data.device_pointer && out_data.device_size >= sizes.outputSizeInBytes);
   }
 
+  LOG_DEBUG << "CINC_BVH live scratch=" << temp_mem.device_size
+            << " output=" << out_data.device_size;
   cinc_memory_snapshot("build_buffers_live");
 
   /* Finally build the acceleration structure. */
@@ -1370,7 +1386,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   compacted_size_prop.type = OPTIX_PROPERTY_TYPE_COMPACTED_SIZE;
   /* A tiny space was allocated for this property at the end of the temporary buffer above.
    * Make sure this pointer is 8-byte aligned. */
-  compacted_size_prop.result = align_up(temp_mem.device_pointer + sizes.tempSizeInBytes, 8);
+  compacted_size_prop.result = align_up(temp_mem.device_pointer + scratch_bytes, 8);
 
   OptixTraversableHandle out_handle = 0;
   optix_assert(optixAccelBuild(context,
@@ -1379,7 +1395,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
                                &build_input,
                                1,
                                temp_mem.device_pointer,
-                               sizes.tempSizeInBytes,
+                               scratch_bytes,
                                out_data.device_pointer,
                                sizes.outputSizeInBytes,
                                &out_handle,
