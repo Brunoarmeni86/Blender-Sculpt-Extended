@@ -150,6 +150,18 @@ def json_value(value):
     return [json_value(v) for v in value]
 
 
+def check_multires_plane_defaults(operators):
+    row=operators.get("sculpt.multires_detail_symmetrize_preview")
+    require(row is not None,"native Multires symmetry operator missing")
+    props={p["id"]:p for p in row["properties"]}
+    for name,expected in (("plane_origin",[0.,0.,0.]),
+                          ("plane_normal",[1.,0.,0.])):
+        prop=props.get(name,{})
+        require(prop.get("type")=="FLOAT" and prop.get("default")==expected,
+                "Invalid Multires RNA default "+name+": "+repr(prop.get("default")))
+    return True
+
+
 def phase(name):
     print("SYM01_PHASE "+name,flush=True)
 
@@ -305,6 +317,8 @@ def native(argv):
             configure(obj, args.context)
             row.update(inventory(obj, args.scope))
             require(not row["missing_required"], "required operator registration missing")
+            if args.scope=="bse":
+                row["multires_plane_defaults_exact"]=check_multires_plane_defaults(row["operators"])
         else:
             # Blender intentionally leaves the Undo stack uninitialized in
             # background. Both native Sculpt symmetrize routes assume it

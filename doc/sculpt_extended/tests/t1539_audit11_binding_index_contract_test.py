@@ -1954,6 +1954,32 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sym01_multires_plane_defaults_lifetime_and_inventory(self):
+        import sys
+        path = Path("doc/sculpt_extended/tests")
+        sys.path.insert(0,str(path.resolve()))
+        try:
+            from run_full_bse_sym01_native import check_multires_plane_defaults
+            key="sculpt.multires_detail_symmetrize_preview"
+            props=[{"id":"plane_origin","type":"FLOAT","default":[0.,0.,0.]},
+                   {"id":"plane_normal","type":"FLOAT","default":[1.,0.,0.]}]
+            rows={key:{"properties":props}}
+            self.assertTrue(check_multires_plane_defaults(rows))
+            for invalid in ([{"nonfinite_float":"nan"},0.,0.],[0.,0.,0.],[1.,0.,0.1]):
+                props[1]["default"]=invalid
+                with self.assertRaises(RuntimeError):
+                    check_multires_plane_defaults(rows)
+            with self.assertRaises(RuntimeError):
+                check_multires_plane_defaults({})
+        finally:
+            sys.path.pop(0)
+        source=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        block=source.split("static void SCULPT_OT_multires_detail_symmetrize_preview(",1)[1].split(
+            "static wmOperatorStatus sculpt_multires_layer_duplicate_exec",1)[0]
+        self.assertIn("static constexpr float origin[3] = {0, 0, 0}, normal[3] = {1, 0, 0};",block)
+        self.assertIn('3, origin, -FLT_MAX',block)
+        self.assertIn('3, normal, -1, 1',block)
+
     def test_sym01_json_nonfinite_rna_defaults(self):
         import sys, json
         path = Path("doc/sculpt_extended/tests")

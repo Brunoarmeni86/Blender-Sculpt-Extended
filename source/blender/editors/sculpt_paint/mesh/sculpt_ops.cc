@@ -3368,7 +3368,9 @@ static void SCULPT_OT_multires_detail_symmetrize_preview(wmOperatorType *ot)
   ot->exec = sculpt_multires_detail_symmetrize_exec;
   ot->poll = sculpt_mode_poll;
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
-  const float origin[3] = {0, 0, 0}, normal[3] = {1, 0, 0};
+  /* RNA retains the default-array pointer rather than copying its values.
+   * Keep these arrays alive for the lifetime of the operator RNA. */
+  static constexpr float origin[3] = {0, 0, 0}, normal[3] = {1, 0, 0};
   RNA_def_float_vector(ot->srna, "plane_origin", 3, origin, -FLT_MAX, FLT_MAX, "Plane origin", "Object-space point", -10000, 10000);
   RNA_def_float_vector(ot->srna, "plane_normal", 3, normal, -1, 1, "Plane normal", "Unit object-space normal", -1, 1);
   RNA_def_boolean(ot->srna, "base_surface", false, "Native base", "Mirror cage and native Multires base; rebase retained layer detail");
