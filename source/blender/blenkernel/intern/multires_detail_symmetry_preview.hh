@@ -756,16 +756,23 @@ static bool symmetry_boundary_numeric_probe(
       return true;
     };
     for (int j=0;j<high.axis_count;++j) if (!rebind(high.axis[j])) return false;
-    std::vector<MultiresLayerResidualStage> rebound;
-    rebound.reserve(records.size());
+    /* The native correction binder calls MEM_allocN_len() on this
+     * descriptor. A std::vector data pointer is not an admissible owner. */
+    auto &rebound=staged.terms;
+    if (!records.empty()) {
+      rebound.data=MEM_new_array<MultiresLayerResidualStage>(
+          records.size(),"symmetry seam rebound Low");
+      if (!rebound.data) return false;
+    }
+    size_t rebound_index=0;
     for (auto &[key,term] : records) {
       if (!rebind(term)) return false;
-      rebound.push_back(term);
+      rebound.data[rebound_index++]=term;
     }
     /* Re-evaluate the real proposed High/Axis/retained Low before
      * computing residual demand. No old evaluator sees these writes. */
     use_high=true;
-    if (!lane(false,rebound.data(),int(rebound.size()),[&](auto &eval) {
+    if (!lane(false,rebound.data,int(records.size()),[&](auto &eval) {
           for (auto &system : systems) {
             std::vector<double> rhs;
             rhs.reserve(system.readers.size()*3);
@@ -790,6 +797,7 @@ static bool symmetry_boundary_numeric_probe(
           }
           return true;
         })) return false;
+    MEM_SAFE_DELETE(rebound.data); /* The borrowed evaluator is gone. */
     /* Only now add the residual increment to the rebound original Low.
      * Refuse a trial whose new Low exceeds the actual High step. This
      * is a diagnostic bound, not a production ULP policy. */
@@ -2012,13 +2020,15 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       bool(candidate.terms.data)!=bool(candidate.next_low_count)) return false;
 
   struct PrivateSlots {
-    std::vector<MDisps> directory;
+    /* Native storage validation reads the guarded allocation extent. */
+    MDisps *directory=nullptr;
     std::vector<int> owned;
     MultiresSculptLayer layer{};
     ~PrivateSlots() {
       for (int g : owned) MEM_SAFE_DELETE(directory[g].disps);
       MEM_SAFE_DELETE(layer.axis_stage);
       MEM_SAFE_DELETE(layer.residual_stage);
+      MEM_SAFE_DELETE(directory);
     }
   } slots;
   struct Surface {
@@ -2087,10 +2097,12 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   if (!live_surface_unchanged()) return false;
 
   if (!live) {
-    slots.directory.assign(original.disps,original.disps+candidate.grids);
+    slots.directory=MEM_new_array<MDisps>(candidate.grids,"symmetry private directory");
+    if (!slots.directory) return false;
+    std::copy_n(original.disps,candidate.grids,slots.directory);
     slots.owned.reserve(candidate.high.pages.size());
     slots.layer=original;
-    slots.layer.disps=slots.directory.data();
+    slots.layer.disps=slots.directory;
     slots.layer.axis_stage=nullptr;
     slots.layer.residual_stage=nullptr;
     for (const auto &page : candidate.high.pages) {

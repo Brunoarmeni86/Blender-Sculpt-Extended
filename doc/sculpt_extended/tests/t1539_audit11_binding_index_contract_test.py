@@ -2129,12 +2129,34 @@ class Contract(unittest.TestCase):
         self.assertIn("symmetry_correction_original_rehearsal(",gate)
         self.assertNotIn("DEG_id_tag_update(",gate)
 
+    def test_sym01_native_borrowed_descriptor_allocator_provenance(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        binder=Path("source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
+        layers=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        self.assertIn("MEM_allocN_len(entry.disps)",binder)
+        self.assertIn("MEM_allocN_len(layer.residual_stage)",layers)
+        seam=src.split("static bool symmetry_boundary_numeric_probe(",1)[1].split(
+            "static bool symmetry_boundary_closure_probe(",1)[0]
+        self.assertIn("auto &rebound=staged.terms",seam)
+        self.assertIn("rebound.data=MEM_new_array<MultiresLayerResidualStage>",seam)
+        self.assertIn("lane(false,rebound.data,int(records.size())",seam)
+        self.assertLess(seam.index("lane(false,rebound.data,int(records.size())"),
+                        seam.index("MEM_SAFE_DELETE(rebound.data)"))
+        self.assertNotIn("rebound.data()",seam)
+        private=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertIn("MDisps *directory=nullptr",private)
+        self.assertIn("slots.directory=MEM_new_array<MDisps>",private)
+        self.assertIn("slots.layer.disps=slots.directory;",private)
+        self.assertIn("MEM_SAFE_DELETE(directory)",private)
+        self.assertNotIn("slots.directory.data()",private)
+
     def test_sym01d6d7_private_exchange_and_reader_boundary(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
             "bool symmetry_correction_preflight(",1)[0]
         self.assertIn("SparseOwnedExchange<Grid,PageRelease>",block)
-        self.assertIn("slots.directory.assign(original.disps",block)
+        self.assertIn("std::copy_n(original.disps,candidate.grids,slots.directory)",block)
         self.assertIn("MEM_new_array<Grid>(area",block)
         self.assertIn("slots.directory[page.grid].disps=copy",block)
         self.assertIn("page.replacement=nullptr",block)
