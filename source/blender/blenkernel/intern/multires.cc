@@ -12748,7 +12748,8 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> expected_positions,
     Span<float3> expected_normals,
     const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness,
-    const bke::multires_journal::UnboundNativeBoundary &boundary);
+    const bke::multires_journal::UnboundNativeBoundary &boundary,
+    const MultiresSymmetryUndoTerminal *terminal);
 
 /* Shared clean-view admission for both legacy and corrected symmetry.
  * This is a conservative observation, not a proof of writer participation. */
@@ -12802,7 +12803,8 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                                                const bool respect_mask,
                                                std::string &error,
                                                Depsgraph *depsgraph,
-                                               Main *bmain)
+                                               Main *bmain,
+                                               const MultiresSymmetryUndoTerminal *terminal)
 {
   const auto fail=[&](const char *why) { error=why; return false; };
   if (!BLI_thread_is_main() || object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT ||
@@ -12891,6 +12893,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   const bool publish=mode && std::strcmp(mode,"ORIGINAL_PUBLISH")==0;
   const bool original=publish || (mode && std::strcmp(mode,"ORIGINAL_RESTORE")==0);
   if (publish && (!depsgraph || !bmain)) return fail("Symmetry publication: graph required");
+  if (terminal && !publish) return fail("Symmetry Undo terminal requires original fixture publication");
   /* Capture independent bytes, not just pointer or epoch equality.
    * Do this before candidate preparation and compare even on refusal. */
   std::vector<unsigned char> master_bytes;
@@ -12941,7 +12944,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                                                  *depsgraph, *bmain, exchange,
                                                  baseline_positions, baseline_normals,
                                                  expected_positions, expected_normals,
-                                                 payload_witness, boundary);
+                                                 payload_witness, boundary, terminal);
       };
       const bke::multires_layers::SymmetryPublicationProbe handoff(run);
       /* A rebuild invalidates every borrowed view used by the rehearsal.
@@ -16046,7 +16049,8 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
                                                 const bool channels_only = false,
                                                 const bool omit_positions = false,
                                                 const bool include_normals = false,
-                                                const bool protect_other_layers = false)
+                                                const bool protect_other_layers = false,
+                                                const bool logical_full = false)
 {
   if (r_payload_offset) *r_payload_offset = 0;
   if (r_allocations) *r_allocations = {};
@@ -16081,7 +16085,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   };
   const auto value = [&](const auto &v) { return append(&v,sizeof(v)); };
   const auto identity = [&](const void *p) {
-    const uintptr_t address = channels_only ? uintptr_t(p!=nullptr) : uintptr_t(p);
+    const uintptr_t address = (channels_only || logical_full) ? uintptr_t(p!=nullptr) : uintptr_t(p);
     return value(address);
   };
   const auto block = [&](const void *p, size_t count) {
@@ -16122,7 +16126,7 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       const size_t hidden_bytes=grid.hidden ? BLI_BITMAP_SIZE(grid.totdisp) : 0;
       if (grid.hidden && (!hidden_bytes || MEM_allocN_len(grid.hidden)<hidden_bytes))
         return false;
-      if (channels_only) {
+      if (channels_only || logical_full) {
         /* Serialize logical bits only; bitmap padding is not a channel. */
         if (grid.hidden) for (int i=0;i<grid.totdisp;++i)
           if (!value(static_cast<unsigned char>(BLI_BITMAP_TEST_BOOL(grid.hidden,i)))) return false;
@@ -16158,6 +16162,12 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   /* Preserve layer identity/order and hidden channels even when High
    * pages and correction arrays are deliberately changed by a carry. */
   if (!value(mmd.sculpt_layers.count())) return false;
+  if (logical_full) {
+    const auto *active_layer=bke::multires_layers::active(mmd);
+    if (!active_layer || !value(active_layer->sculpt_uid) ||
+        !value(mmd.sculpt_layer_uid_high_water) || !value(mmd.totlvl) ||
+        !value(mmd.sculptlvl) || !value(mmd.lvl)) return false;
+  }
   const auto *selected = protect_other_layers ? bke::multires_layers::active(mmd) : nullptr;
   for (const auto &layer : mmd.sculpt_layers) {
     const bool preserve_payload = !channels_only || (protect_other_layers && &layer != selected);
@@ -16167,6 +16177,16 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
         !value(layer.flag) || !value(layer.strength) ||
         !grids(layer.disps,layer.grids_num,preserve_payload))
       return false;
+    if (logical_full) {
+      const auto name=[&](const char *text,size_t extent) {
+        const auto *end=static_cast<const char *>(std::memchr(text,'\0',extent));
+        if (!end) return false;
+        const size_t length=size_t(end-text);
+        return value(length) && append(text,length);
+      };
+      if (!name(layer.name,sizeof(layer.name)) || !name(layer.group_name,sizeof(layer.group_name)) ||
+          !value(layer.group_id) || !value(layer.group_flag)) return false;
+    }
     if (preserve_payload && (
         !bke::multires_layers::axis_stage_valid(layer) ||
         !bke::multires_layers::residual_stage_valid(layer) ||
@@ -16279,6 +16299,58 @@ static bool multires_symmetry_master_bytes(const Mesh &mesh,
       mesh,mmd,ccg,bytes,compare,nullptr,nullptr,false,false,true);
 }
 
+bool multires_symmetry_logical_snapshot_probe(Object &object, const char *path)
+{
+  const char *fixture=std::getenv("T1539_AUDIT11_FIXTURE");
+  const char *enabled=std::getenv("BSE_SYM01_LOGICAL_SNAPSHOT");
+  if (!G.background || !BLI_thread_is_main() || !fixture || std::strcmp(fixture,"1") ||
+      !enabled || std::strcmp(enabled,"1") || !path || !*path ||
+      object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT ||
+      std::strcmp(object.id.name+2,"SYM01_CORRECTED_DISPOSABLE") ||
+      !object.modifiers.is_single() || multires_publication_recovery_required(object) ||
+      DEG_is_evaluated_id(&object.id) || object.id.lib || object.id.override_library)
+    return false;
+  using namespace bke::multires_journal;
+  auto *gate=multires_native_boundary_gate(&object);
+  if (!gate) return false;
+  UnboundNativeBoundary boundary(gate);
+  if (!boundary || !boundary.owns_unbound(*gate)) return false;
+  auto *mesh=BKE_mesh_from_object(&object);
+  const auto *ss=object.runtime->sculpt_session;
+  const auto *mmd=reinterpret_cast<const MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object,eModifierType_Multires));
+  if (!mesh || !mmd || !ss || !ss->pbvh || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      ss->multires_modifier!=mmd || ss->cache || ss->filter_cache || ss->expand_cache || ss->bm ||
+      mesh->key || mesh->id.lib || mesh->id.override_library || ID_REAL_USERS(&mesh->id)!=1 ||
+      std::strcmp(mmd->modifier.name,"RC2_Q09_CORRECTED_FIXTURE") ||
+      mmd->totlvl!=3 || mmd->sculptlvl!=3 || mesh->corners_num!=40 ||
+      mmd->sculpt_layers.count()!=2 || !bke::multires_layers::correction_stage_present(*mmd))
+    return false;
+  const auto &ccg=*ss->subdiv_ccg;
+  if (ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+      !multires_symmetry_empty_footprint(*ss,ccg) ||
+      !ss->multires_pbvh_ccg_lifetime.same_instance(&ccg,ccg.sculpt_lifetime_witness))
+    return false;
+  try {
+    std::vector<unsigned char> bytes;
+    RC2MasterAllocationCensus allocations;
+    if (!multires_rc2_carry_geometry_witness(*mesh,*mmd,ccg,bytes,false,
+                                               nullptr,&allocations,false,false,true,false,true) ||
+        bytes.empty() || !allocations.complete || allocations.duplicates || !allocations.occurrences)
+      return false;
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(bytes.data()),std::streamsize(bytes.size()));
+    out.close();
+    if (!out) return false;
+    std::printf("[BSE_SYMMETRY_LOGICAL_SNAPSHOT] bytes=%llu allocations=%llu authority=0\n",
+                static_cast<unsigned long long>(bytes.size()),
+                static_cast<unsigned long long>(allocations.occurrences));
+    std::fflush(stdout);
+    return true;
+  }
+  catch (...) { return false; }
+}
+
 static void multires_retire_sculpt_view_after_flush(Object *object);
 
 /* Disposable, synchronous graph only. The caller holds the diagnostic
@@ -16298,7 +16370,8 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> expected_positions,
     Span<float3> expected_normals,
     const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness,
-    const bke::multires_journal::UnboundNativeBoundary &boundary)
+    const bke::multires_journal::UnboundNativeBoundary &boundary,
+    const MultiresSymmetryUndoTerminal *terminal)
 {
   using bke::multires_reconstruction_audit::finite_exact;
   const auto owns_boundary = [&]() {
@@ -16609,9 +16682,33 @@ static bool multires_symmetry_publish_fixture(
         }
         if (exact_payload && !inject_validation)
         {
-          std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=COMMITTED authority=0\n");
-          std::fflush(stdout);
-          return true;
+          bool terminal_ok=true;
+          if (terminal) {
+            /* The verified rebuilt grid and journal are clean. Consume
+             * only the redundant scheduling flag for this fixture so the
+             * existing MemFile preflight does not recursively acquire
+             * the same T1539 writer reservation. Other objects are
+             * checked by the editor's bounded terminal adapter. */
+            auto *session=object.runtime->sculpt_session;
+            const bool old_flush=session->needs_flush_to_id;
+            session->needs_flush_to_id=false;
+            try {
+              terminal_ok=(*terminal)();
+            }
+            catch (...) {
+              /* We cannot reverse a possibly linked terminal history step. */
+              fatal();
+            }
+            if (!terminal_ok) {
+              if (!owns_boundary() || object.runtime->sculpt_session!=session) fatal();
+              session->needs_flush_to_id=old_flush;
+            }
+          }
+          if (terminal_ok) {
+            std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=COMMITTED authority=0\n");
+            std::fflush(stdout);
+            return true;
+          }
         }
         validation_fault_reached = exact_payload && inject_validation;
       }

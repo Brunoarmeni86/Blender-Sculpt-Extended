@@ -3281,6 +3281,7 @@ static void SCULPT_OT_multires_layer_delete(wmOperatorType *ot)
 
 static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOperator *op)
 {
+  op->flag &= ~OP_BSE_SYMMETRY_COMMITTED;
   const char *preview = std::getenv("BLENDER_SCULPT_SYMMETRY_REFERENCE_V01");
   if (!preview || preview[0] != '1' || preview[1] != '\0') return OPERATOR_CANCELLED;
   Object *ob = CTX_data_active_object(C);
@@ -3333,14 +3334,25 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
       const float sign=RNA_boolean_get(op->ptr,"positive_source") ? 1.0f : -1.0f;
       const bool respect_mask=RNA_boolean_get(op->ptr,"respect_mask");
       const bool base_surface=RNA_boolean_get(op->ptr,"base_surface");
+      const char *undo_env=std::getenv("BSE_SYM01_UNDO_FIXTURE");
+      const bool undo_fixture=publish_fixture && undo_env && std::strcmp(undo_env,"1")==0;
+      const auto encode_terminal=[&]() {
+        const char *fault=std::getenv("BSE_SYM01_UNDO_LATE_FAULT");
+        return ED_memfile_symmetry_commit(C,fault && std::strcmp(fault,"1")==0);
+      };
+      const MultiresSymmetryUndoTerminal terminal(encode_terminal);
       const bool valid=mesh && (rehearse ?
           (!base_surface && multires_symmetry_private_exchange_probe(
               *ob,*mmd,origin,normal,distance,sign,respect_mask,error,
               publish_fixture ? CTX_data_depsgraph_pointer(C) : nullptr,
-              publish_fixture ? CTX_data_main(C) : nullptr)) :
+              publish_fixture ? CTX_data_main(C) : nullptr,
+              undo_fixture ? &terminal : nullptr)) :
           bke::multires_layers::symmetry_correction_preflight(
               *ob,*mesh,*mmd,origin,normal,distance,sign,respect_mask,base_surface,error));
-      if (publish_fixture && valid) return OPERATOR_FINISHED;
+      if (publish_fixture && valid) {
+        if (undo_fixture) op->flag |= OP_BSE_SYMMETRY_COMMITTED;
+        return OPERATOR_FINISHED;
+      }
       if (!valid) {
         BKE_report(op->reports, RPT_ERROR,
                    error.empty() ? "Correction symmetry preflight failed" : error.c_str());
@@ -3374,6 +3386,34 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
   DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
   WM_event_add_notifier(C, NC_OBJECT | ND_MODIFIER, ob);
   return OPERATOR_FINISHED;
+}
+
+static bool sym01_snapshot_poll(bContext *C)
+{
+  const char *enabled=std::getenv("BSE_SYM01_LOGICAL_SNAPSHOT");
+  return G.background && enabled && std::strcmp(enabled,"1")==0 && CTX_data_active_object(C);
+}
+
+static wmOperatorStatus sym01_snapshot_exec(bContext *C,wmOperator *op)
+{
+  if (!sym01_snapshot_poll(C) ||
+      !multires_symmetry_logical_snapshot_probe(*CTX_data_active_object(C),
+                                                std::getenv("BSE_SYM01_SNAPSHOT_PATH")))
+    return OPERATOR_CANCELLED;
+  if (RNA_boolean_get(op->ptr,"prepare_undo") && !ED_memfile_symmetry_anchor(C))
+    return OPERATOR_CANCELLED;
+  return OPERATOR_FINISHED;
+}
+
+static void SCULPT_OT_multires_sym01_snapshot_probe(wmOperatorType *ot)
+{
+  ot->name="SYM01 Fixture Snapshot";
+  ot->idname="SCULPT_OT_multires_sym01_snapshot_probe";
+  ot->description="Disposable pointer-free payload witness and optional native Undo baseline";
+  ot->poll=sym01_snapshot_poll;
+  ot->exec=sym01_snapshot_exec;
+  ot->flag=OPTYPE_INTERNAL;
+  RNA_def_boolean(ot->srna,"prepare_undo",false,"Prepare Undo","Encode the disposable baseline");
 }
 
 static void SCULPT_OT_multires_detail_symmetrize_preview(wmOperatorType *ot)
@@ -5780,6 +5820,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_layer_delete);
   WM_operatortype_append(SCULPT_OT_multires_layer_duplicate);
   WM_operatortype_append(SCULPT_OT_multires_detail_symmetrize_preview);
+  WM_operatortype_append(SCULPT_OT_multires_sym01_snapshot_probe);
   WM_operatortype_append(SCULPT_OT_multires_layer_set_active);
   WM_operatortype_append(SCULPT_OT_multires_layer_group_create);
   WM_operatortype_append(SCULPT_OT_multires_layer_group_add_active);

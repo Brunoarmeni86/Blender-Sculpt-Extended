@@ -43,6 +43,10 @@ bool ED_undo_sculpt_controls_begin(bContext *C);
 bool ED_undo_layered_separate_begin(bContext *C);
 /** Bounded background terminal Separate: encode while rollback owns old data. */
 bool ED_undo_layered_separate_commit(bContext *C, const char *name, bool inject_late_failure);
+/** Disposable corrected Symmetry MemFile baseline and terminal writer.
+ * The terminal is called while original sparse escrow remains owned. */
+bool ED_memfile_symmetry_anchor(bContext *C);
+bool ED_memfile_symmetry_commit(bContext *C, bool inject_late_failure);
 void ED_undo_push_op(bContext *C, wmOperator *op);
 void ED_undo_grouped_push(bContext *C, const char *str);
 void ED_undo_grouped_push_op(bContext *C, wmOperator *op);

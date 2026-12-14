@@ -12,6 +12,7 @@
 
 #include "BLI_array.hh"
 #include "BLI_enum_flags.hh"
+#include "BLI_function_ref.hh"
 #include "BLI_math_matrix_types.hh"
 
 namespace blender {
@@ -93,8 +94,12 @@ bool multires_symmetry_legacy_transfer(Object &object,
                                       bool respect_mask,
                                       bool base_surface,
                                       std::string &error);
-/** Clean idle corrected-symmetry rehearsal under the optional native gate.
- * Does not flush, retire the live view, publish master data or encode Undo. */
+/** Disposable corrected fixture terminal callback. Called synchronously
+ * only after exact candidate publication and before releasing old escrow.
+ * False permits rollback; true means the native MemFile step is terminal. */
+using MultiresSymmetryUndoTerminal = FunctionRef<bool()>;
+/** Clean idle corrected-symmetry rehearsal. Original publication and the
+ * optional terminal Undo callback are restricted to disposable fixtures. */
 bool multires_symmetry_private_exchange_probe(Object &object,
                                                const MultiresModifierData &mmd,
                                                const float3 &origin,
@@ -104,7 +109,10 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                                                bool respect_mask,
                                                std::string &error,
                                                Depsgraph *depsgraph = nullptr,
-                                               Main *bmain = nullptr);
+                                               Main *bmain = nullptr,
+                                               const MultiresSymmetryUndoTerminal *terminal = nullptr);
+/** Pointer-free full payload/view witness for bounded native Undo/Redo/IO tests. */
+bool multires_symmetry_logical_snapshot_probe(Object &object, const char *path);
 /** Disposable RC2 clean corrected CCG rebuild diagnostic, never a writer. */
 bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain);
 /** Disposable RC2 channel fixture seed or logical persistent snapshot. */

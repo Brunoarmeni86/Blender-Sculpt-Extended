@@ -747,6 +747,12 @@ void ED_undo_redo(bContext *C)
 void ED_undo_push_op(bContext *C, wmOperator *op)
 {
   /* in future, get undo string info? */
+  if (op->flag & OP_BSE_SYMMETRY_COMMITTED) {
+    op->flag &= ~OP_BSE_SYMMETRY_COMMITTED;
+    WM_file_tag_modified();
+    std::fprintf(stderr,"[BSE_SYMMETRY_UNDO] duplicate_wm_push_skipped=1\n");
+    return;
+  }
   if (op->flag & OP_BSE_SEPARATE_COMMITTED) {
     op->flag &= ~OP_BSE_SEPARATE_COMMITTED;
     WM_file_tag_modified();

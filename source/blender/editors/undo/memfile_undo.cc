@@ -31,6 +31,9 @@
 #include "BKE_context.hh"
 #include "BKE_lib_query.hh"
 #include "BKE_main.hh"
+#include "BKE_global.hh"
+#include "BKE_multires.hh"
+#include "BKE_mesh.hh"
 #include "BKE_multires_undo_cache_guard.hh"
 #include "BKE_paint.hh"
 #include "BKE_object_types.hh"
@@ -51,6 +54,7 @@
 
 #include "ED_render.hh"
 #include "ED_object.hh"
+#include "ED_sculpt.hh"
 #include "ED_undo.hh"
 #include "ED_util.hh"
 
@@ -72,6 +76,9 @@ struct MemFileUndoStep {
    * These POD identities belong to the history step, not to the scene. */
   unsigned int separate_edit_object_uid;
   unsigned int separate_edit_mesh_uid;
+  /* Disposable corrected Symmetry checkpoint; independent of Edit mode. */
+  unsigned int symmetry_sculpt_object_uid;
+  unsigned int symmetry_sculpt_mesh_uid;
 };
 
 bool ED_memfile_mark_separate_edit(bContext *C, UndoStep *step)
@@ -111,6 +118,32 @@ static bool memfile_separate_restore_edit(bContext *C, const MemFileUndoStep &st
          ob->mode == OB_MODE_EDIT && BKE_object_is_in_editmode(ob);
 }
 
+static bool memfile_symmetry_restore_sculpt(bContext *C, const MemFileUndoStep &step)
+{
+  Main *main=CTX_data_main(C);
+  Scene *scene=CTX_data_scene(C);
+  Object *ob=CTX_data_active_object(C);
+  if (!G.background || !main || !scene || !ob || ob->type!=OB_MESH || !ob->data ||
+      ob->id.session_uid!=step.symmetry_sculpt_object_uid ||
+      ob->data->session_uid!=step.symmetry_sculpt_mesh_uid ||
+      std::strcmp(ob->id.name+2,"SYM01_CORRECTED_DISPOSABLE") ||
+      (ob->mode!=OB_MODE_OBJECT && ob->mode!=OB_MODE_SCULPT) ||
+      (id_cast<Mesh *>(ob->data)->flag & ME_SCULPT_DYNAMIC_TOPOLOGY) ||
+      multires_publication_recovery_required(*ob)) return false;
+  if (!ob->runtime->sculpt_session) {
+    ob->mode=OB_MODE_OBJECT;
+    DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL);
+    Depsgraph *depsgraph=CTX_data_ensure_evaluated_depsgraph(C);
+    if (!depsgraph) return false;
+    ed::sculpt_paint::object_sculpt_mode_enter(*main,*depsgraph,*scene,*ob,false,nullptr);
+  }
+  Depsgraph *depsgraph=CTX_data_ensure_evaluated_depsgraph(C);
+  if (!depsgraph || ob->mode!=OB_MODE_SCULPT) return false;
+  BKE_sculpt_update_object_for_edit(depsgraph,ob,false);
+  const auto *ss=ob->runtime->sculpt_session;
+  return ss && ss->subdiv_ccg && ss->pbvh && ss->multires_ccg_view_valid();
+}
+
 static bool memfile_undosys_poll(bContext *C)
 {
   /* other poll functions must run first, this is a catch-all. */
@@ -142,6 +175,8 @@ struct SeparatePendingEditMark {
   unsigned int object_uid = 0, mesh_uid = 0;
 };
 static thread_local SeparatePendingEditMark separate_pending_edit_mark;
+/* Same existing MemFile encode lane, separate mode metadata only. */
+static thread_local SeparatePendingEditMark symmetry_pending_sculpt_mark;
 
 static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
 {
@@ -177,6 +212,11 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
   if (separate_pending_edit_mark.object_uid) {
     us->separate_edit_object_uid = separate_pending_edit_mark.object_uid;
     us->separate_edit_mesh_uid = separate_pending_edit_mark.mesh_uid;
+  }
+
+  if (symmetry_pending_sculpt_mark.object_uid) {
+    us->symmetry_sculpt_object_uid=symmetry_pending_sculpt_mark.object_uid;
+    us->symmetry_sculpt_mesh_uid=symmetry_pending_sculpt_mark.mesh_uid;
   }
 
   /* Store the fact that we should not re-use old data with that undo step, and reset the Main
@@ -453,6 +493,12 @@ static void memfile_undosys_step_decode(
     FOREACH_MAIN_ID_END;
   }
 
+  if (is_final && us->symmetry_sculpt_object_uid) {
+    const bool restored=decoded && memfile_symmetry_restore_sculpt(C,*us);
+    std::fprintf(stderr,"[BSE_SYMMETRY_UNDO_MODE] direction=%d restored=%d\n",
+                 int(undo_direction),int(restored));
+  }
+
   if (is_final && us->separate_edit_object_uid) {
     const bool restored = decoded && memfile_separate_restore_edit(C, *us);
     /* A mode refusal is not an atomic rollback of the already-read Main.
@@ -620,6 +666,8 @@ struct SeparatePostHistoryWitness {
       ptr(mf.shared_storage);
       fields.push_back(us.separate_edit_object_uid);
       fields.push_back(us.separate_edit_mesh_uid);
+      fields.push_back(us.symmetry_sculpt_object_uid);
+      fields.push_back(us.symmetry_sculpt_mesh_uid);
       fields.push_back(mf.size);
       fields.push_back(us.data->undo_size);
       for (const MemFileChunk &chunk : mf.chunks) {
@@ -694,6 +742,91 @@ bool ED_memfile_separate_commit(bContext *C, const char *name, bool inject_late_
   std::fprintf(stderr,
       "[BSE_SEPARATE_POST_DECISION] committed=1 late_matches=%zu history_exact=0\n", matches);
   return true;
+}
+
+/* Reuse the deferred-redo MemFile writer and its actual chunk witness.
+ * The caller holds the corrected original escrow for the terminal call.
+ * No parallel history or manual snapshot is introduced. */
+static bool memfile_symmetry_checkpoint(bContext *C,bool anchor,bool inject_late_failure)
+{
+  const char *enabled=std::getenv("BSE_SYM01_UNDO_FIXTURE");
+  auto *stack=ED_undo_stack_get();
+  Main *main=CTX_data_main(C);
+  auto *ob=CTX_data_active_object(C);
+  const auto *wm=CTX_wm_manager(C);
+  if (!G.background || !enabled || std::strcmp(enabled,"1") || !stack || !main || !ob ||
+      !wm || wm->op_undo_depth!=1 || !(U.uiflag & USER_GLOBALUNDO) ||
+      U.undosteps<3 || U.undomemory!=0 || stack->steps.count()>=U.undosteps ||
+      !stack->step_active || stack->step_active->skip || stack->step_init || stack->group_level ||
+      ob->type!=OB_MESH || ob->mode!=OB_MODE_SCULPT || !ob->data ||
+      std::strcmp(ob->id.name+2,"SYM01_CORRECTED_DISPOSABLE") ||
+      !ob->id.session_uid || !ob->data->session_uid ||
+      multires_publication_recovery_required(*ob) ||
+      separate_pending_edit_mark.object_uid || symmetry_pending_sculpt_mark.object_uid)
+    return false;
+  for (const Object &other:main->objects) {
+    if (&other!=ob && (other.mode!=OB_MODE_OBJECT || other.id.lib || other.id.override_library))
+      return false;
+  }
+  const auto *ss=ob->runtime->sculpt_session;
+  if (!ss || !ss->subdiv_ccg || !ss->multires_ccg_view_valid() ||
+      ss->cache || ss->filter_cache || ss->expand_cache || ss->bm ||
+      ss->subdiv_ccg->dirty.coords || ss->subdiv_ccg->dirty.masks ||
+      ss->subdiv_ccg->dirty.hidden || (!anchor && ss->needs_flush_to_id)) return false;
+  if (!anchor) {
+    if (stack->step_active->type!=BKE_UNDOSYS_TYPE_MEMFILE ||
+        stack->step_active_memfile!=stack->step_active ||
+        std::strcmp(stack->step_active->name,"SYM01 Corrected Baseline")) return false;
+    const auto &pre=*reinterpret_cast<const MemFileUndoStep *>(stack->step_active);
+    if (pre.symmetry_sculpt_object_uid!=ob->id.session_uid ||
+        pre.symmetry_sculpt_mesh_uid!=ob->data->session_uid) return false;
+  }
+  SeparatePostHistoryWitness before,after;
+  if (!anchor && !before.capture(*stack)) return false;
+  struct ScopedMark {
+    ~ScopedMark() { symmetry_pending_sculpt_mark={}; }
+  } mark;
+  symmetry_pending_sculpt_mark={ob->id.session_uid,ob->data->session_uid};
+  const bool old_barrier=main->use_memfile_full_barrier;
+  main->use_memfile_full_barrier=true;
+  main->is_memfile_undo_flush_needed=true;
+  struct ScopedFault {
+    bool armed;
+    ~ScopedFault() { if (armed) BLO_memfile_late_failure_probe_end(); }
+  } fault{inject_late_failure};
+  if (fault.armed) BLO_memfile_late_failure_probe_begin();
+  const eUndoPushReturn result=BKE_undosys_step_push_with_type(
+      stack,C,anchor?"SYM01 Corrected Baseline":"SYM01 Corrected Symmetry",BKE_UNDOSYS_TYPE_MEMFILE);
+  const size_t matches=fault.armed?BLO_memfile_late_failure_probe_end():0;
+  fault.armed=false;
+  if (!(result & UNDO_PUSH_RET_SUCCESS)) {
+    main->use_memfile_full_barrier=old_barrier;
+    main->is_memfile_undo_flush_needed=true;
+    bool exact=anchor;
+    if (!anchor) {
+      try { exact=after.capture(*stack) && before.fields==after.fields && before.bytes==after.bytes; }
+      catch (...) { exact=false; }
+    }
+    std::fprintf(stderr,"[BSE_SYMMETRY_UNDO_DECISION] anchor=%d committed=0 late_matches=%zu history_exact=%d\n",
+                 int(anchor),matches,int(exact));
+    /* Only the disposable fault lane: ambiguous history must not be
+     * reported as an ordinary rollback of an unlinked post-step. */
+    if (!exact) std::abort();
+    return false;
+  }
+  std::fprintf(stderr,"[BSE_SYMMETRY_UNDO_DECISION] anchor=%d committed=1 late_matches=%zu history_exact=0\n",
+               int(anchor),matches);
+  return true;
+}
+
+bool ED_memfile_symmetry_anchor(bContext *C)
+{
+  return memfile_symmetry_checkpoint(C,true,false);
+}
+
+bool ED_memfile_symmetry_commit(bContext *C,bool inject_late_failure)
+{
+  return memfile_symmetry_checkpoint(C,false,inject_late_failure);
 }
 
 eUndoPushReturn ED_memfile_separate_post_retry_probe(bContext *C, const char *name)
