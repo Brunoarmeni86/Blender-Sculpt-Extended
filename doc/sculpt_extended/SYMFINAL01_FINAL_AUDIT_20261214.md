@@ -61,3 +61,7 @@ Total campaign identities: **238** (214 OPMATRIX and 24 corrected phases). OPMAT
 #### Windows invocation
 
 Locate `doc/sculpt_extended/tests/Run-SYMFINAL01-Windows.ps1` at the final branch commit, then pass that full SHA to the script. `-PreflightOnly` checks the source pin and dependencies without configuring or compiling. `-Libraries` selects the exact existing Windows x64 dependency checkout if discovery is ambiguous, and `-PythonExe` selects a Python executable when it is absent from PATH. Omit `-PreflightOnly` for the campaign. The final ZIP contains the JSON manifests, per-process wall time and working set where available, stdout/stderr, crash evidence and source/executable provenance.
+
+#### Cumulative standalone follow-up
+
+When enabled on the operational branch, the extracted multipass bake harness failed to compile because its mocks predated corrected-source admission. It now extracts the real admission function, supplies the mock fixture fields and tests background L0 eligibility, foreground refusal, refusal to enter detached preparation with a corrected source, and rejection of corrected live displacement. The existing multipass assertions remain in place. The extracted harness, the 22-case mutation batch suite and the reader/retirement and coupled carry suite compiled and passed on VS2022 using the repository's existing C4996 treatment.

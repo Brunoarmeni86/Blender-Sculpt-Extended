@@ -1,6 +1,7 @@
 """Test actual multipass orchestration with mocked Blender geometry and image services.
 Does not validate native image output, subdivision math, or editor lifetime exclusion.
 """
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -9,11 +10,14 @@ root=pathlib.Path(__file__).resolve().parents[3]
 src=(root/"source/blender/render/intern/multires_bake.cc").read_text()
 section="static bool bake_passes_impl("+src.split("static bool bake_passes_impl(",1)[1].split(
     "}  // namespace blender",1)[0]
+source_guard="bool RE_multires_bake_source_supported("+src.split(
+    "bool RE_multires_bake_source_supported(",1)[1].split("\nnamespace render {",1)[0]
 mocks=r'''
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <set>
 #include <string>
@@ -50,8 +54,19 @@ struct Mesh {
 };
 struct MultiresSculptLayer{bool base_deltas=false;int base_verts_num=0;bool effective=false;float weight=0;};
 struct Object{};struct Depsgraph{};
-struct MultiresModifierData{int lvl=1,totlvl=4;std::vector<MultiresSculptLayer> sculpt_layers;bool sculpt_shrinkwrap_enabled=false;Object *sculpt_shrinkwrap_target=nullptr;float sculpt_shrinkwrap_strength=1;};
+struct MultiresModifierData {
+  int lvl=1,totlvl=4;
+  std::vector<MultiresSculptLayer> sculpt_layers;
+  bool sculpt_shrinkwrap_enabled=false;
+  Object *sculpt_shrinkwrap_target=nullptr;
+  float sculpt_shrinkwrap_strength=1;
+  bool sculpt_displacement_enabled=false;
+  bool has_correction=false;
+};
+struct {bool background=false;} G;
+bool BLI_thread_is_main(){return true;}
 namespace bke::multires_layers {
+bool correction_stage_present(const MultiresModifierData &mmd){return mmd.has_correction;}
 bool is_effective(const MultiresSculptLayer &layer){return layer.effective;}
 bool base_deltas_apply(const MultiresModifierData &mmd,float &position){
   for(const auto &layer:mmd.sculpt_layers)if(layer.effective){
@@ -78,7 +93,7 @@ int ccg_create=0,level_create=0,ccg_destroy=0,mesh_destroy=0;
 int cage_copies=0,detach_calls=0;
 bool detach_enabled=false;
 float ccg_source_position=0,level_source_position=0;
-int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reuse_reference=true;
+int completed=0,normal_calls=0,reference_builds=0;bool release_high_normals=true,reference_reuse_enabled=true;
 Mesh *shared_mesh=nullptr;const void *shared_ccg=nullptr;
 namespace subdiv {struct Settings {};struct Subdiv {};void displacement_detach(Subdiv *s){assert(s);++detach_calls;}}
 struct SubdivCCG{
@@ -92,7 +107,7 @@ bool multiresbake_test_break(const MultiresBakeRender &p){return p.stop;}
 bool bake_vse_flag(const char *n){
   return (std::string(n)=="BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01"&&detach_enabled)||
          (std::string(n)=="BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03"&&release_high_normals)||
-         (std::string(n)=="BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"&&reuse_reference);
+         (std::string(n)=="BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01"&&reference_reuse_enabled);
 }
 struct BakeGeometrySettings {int level;int top_level;subdiv::Settings subdivision;};
 void BKE_multires_subdiv_settings_init(subdiv::Settings*,const MultiresModifierData*){}
@@ -153,7 +168,7 @@ void reset(){
   ccg_create=level_create=ccg_destroy=mesh_destroy=completed=normal_calls=reference_builds=cage_copies=0;
   ccg_source_position=level_source_position=0;
   detach_calls=0;detach_enabled=false;
-  shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;reuse_reference=true;
+  shared_mesh=nullptr;shared_ccg=nullptr;release_high_normals=true;reference_reuse_enabled=true;
 }
 '''
 tests=r'''
@@ -184,6 +199,16 @@ int main(){
     if(mode==8)p[1].texture_mapping_matrix.data[3][0]=NAN;
     assert(!run(p));assert(ccg_create==0&&level_create==0&&completed==0);
   }
+  reset();m.has_correction=true;
+  std::vector<MultiresBakeRender> corrected{normal};
+  assert(!run(corrected) && !RE_multires_bake_prepare(normal) && ccg_create==0);
+  G.background=true;m.lvl=0;
+  assert(RE_multires_bake_source_supported(m));
+  // Even the admitted background L0 source must not enter detached prepare.
+  assert(!RE_multires_bake_prepare(normal) && ccg_create==0);
+  m.sculpt_displacement_enabled=true;
+  assert(!RE_multires_bake_source_supported(m) && !run(corrected) && ccg_create==0);
+  G.background=false;m.sculpt_displacement_enabled=false;m.has_correction=false;m.lvl=1;
   reset();std::vector<MultiresBakeRender> p{scalar,normal,vector};
   assert(run(p));assert(ccg_create==1&&level_create==1&&completed==3&&normal_calls==1);
   assert(ccg_destroy==1&&mesh_destroy==1);
@@ -196,7 +221,7 @@ int main(){
   reset();scalar.high_reference=vector.high_reference=true;
   p={normal,scalar,vector};assert(run(p));assert(reference_builds==2);
   reset();p={scalar,normal,vector};assert(run(p));assert(reference_builds==3);
-  reset();reuse_reference=false;p={normal,scalar,vector};assert(run(p));assert(reference_builds==3);
+  reset();reference_reuse_enabled=false;p={normal,scalar,vector};assert(run(p));assert(reference_builds==3);
   reset();m.lvl=0;assert(RE_multires_bake_images(normal));
   assert(ccg_create==1&&level_create==0&&mesh_destroy==0&&ccg_destroy==1);
   reset();m.lvl=5;assert(!RE_multires_bake_images(normal));assert(ccg_create==0);
@@ -226,7 +251,8 @@ int main(){
 '''
 with tempfile.TemporaryDirectory() as d:
     p=pathlib.Path(d)
-    (p/"batch.cc").write_text(mocks+section+tests)
+    (p/"batch.cc").write_text(mocks+source_guard+section+tests)
     subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-Werror","-O2",
                     str(p/"batch.cc"),"-o",str(p/"batch")],check=True)
-    subprocess.run([str(p/"batch")],check=True)
+    subprocess.run([str(p/"batch")],check=True,
+                   env=dict(os.environ, BLENDER_MULTIRES_BAKE_CORRECTED_L0_R05="1"))
