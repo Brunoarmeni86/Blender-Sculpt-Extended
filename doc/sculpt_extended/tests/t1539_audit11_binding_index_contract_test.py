@@ -2361,6 +2361,33 @@ class Contract(unittest.TestCase):
         self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
         self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
 
+    def test_sym01_corrected_bake_refuses_unqualified_levels_and_binds_before_init(self):
+        bake = Path("source/blender/render/intern/multires_bake.cc").read_text()
+        gate = bake.split("bool RE_multires_bake_source_supported(", 1)[1].split(
+            "namespace render {", 1)[0]
+        self.assertIn("!bke::multires_layers::correction_stage_present(mmd)", gate)
+        for token in ("G.background", "BLI_thread_is_main()", "mmd.lvl==0",
+                      "BLENDER_MULTIRES_BAKE_CORRECTED_L0_R05",
+                      "!mmd.sculpt_displacement_enabled", "!mmd.sculpt_shrinkwrap_enabled"):
+            self.assertIn(token, gate)
+        create = bake.split("static subdiv::Subdiv *create_subdiv(", 1)[1].split(
+            "static std::unique_ptr<SubdivCCG> create_subdiv_ccg(", 1)[0]
+        self.assertLess(create.index("displacement_attach_from_multires("),
+                        create.index("displacement_bind_staged_corrections("))
+        self.assertLess(create.index("displacement_bind_staged_corrections("),
+                        create.index("if (defer_evaluation)"))
+        self.assertLess(create.index("displacement_bind_staged_corrections("),
+                        create.index("eval_begin_from_mesh("))
+        passes = bake.split("static bool bake_passes_impl(", 1)[1]
+        self.assertLess(passes.index("RE_multires_bake_source_supported("),
+                        passes.index("create_subdiv_ccg("))
+        self.assertIn("prepare_only && bke::multires_layers::correction_stage_present", passes)
+        editor = Path("source/blender/editors/object/object_bake.cc").read_text()
+        capture = editor.split("static bool multiresbake_capture_source(", 1)[1].split(
+            "static wmOperatorStatus multiresbake_image_exec_locked(", 1)[0]
+        self.assertIn("RE_multires_bake_source_supported(mmd)", capture)
+        self.assertIn("RE_multires_bake_source_supported(r_frame ? r_frame->modifier : mmd)", capture)
+
     def test_sym01_gpu_queue_revokes_before_actual_retirement(self):
         census = read("BKE_multires_reader_census_stable01.hh")
         queued = census.split("bool defer_retirement(", 1)[1].split(

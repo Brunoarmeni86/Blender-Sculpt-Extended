@@ -540,6 +540,13 @@ static bool multiresbake_capture_source(Depsgraph *depsgraph,
   if (frame_differs) {
     r_frame = std::make_unique<BakeLayerFrameView>(mmd, mmd_eval);
   }
+  if (!RE_multires_bake_source_supported(mmd) ||
+      !RE_multires_bake_source_supported(r_frame ? r_frame->modifier : mmd))
+  {
+    BKE_report(reports, RPT_ERROR,
+               "Corrected Multires Axis/Low bake is not yet qualified for this mode or level");
+    return false;
+  }
   r_mapping = multires_texture_mapping_matrix(mmd_eval, *object_eval);
   for (int col = 0; col < 4; ++col) {
     for (int row = 0; row < 4; ++row) {

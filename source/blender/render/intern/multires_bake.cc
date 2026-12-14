@@ -118,6 +118,22 @@
 
 namespace blender {
 
+bool RE_multires_bake_source_supported(const MultiresModifierData &mmd)
+{
+  if (!bke::multires_layers::correction_stage_present(mmd)) {
+    return true;
+  }
+  /* Lower-level displaced mesh conversion has no general corrected shared
+   * sample contract yet. L0 uses the original cage as its reference.
+   * Keep this exact-level high CCG route background-only until native tests
+   * qualify the baked pixels, and never silently drop Axis/Low terms. */
+  const char *enabled=std::getenv("BLENDER_MULTIRES_BAKE_CORRECTED_L0_R05");
+  return G.background && BLI_thread_is_main() && enabled &&
+         enabled[0]=='1' && enabled[1]=='\0' && mmd.lvl==0 &&
+         mmd.totlvl>=2 && mmd.totlvl<=9 &&
+         !mmd.sculpt_displacement_enabled && !mmd.sculpt_shrinkwrap_enabled;
+}
+
 namespace render {
 namespace {
 
@@ -3145,6 +3161,17 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
     return nullptr;
   }
   subdiv::displacement_attach_from_multires(subdiv, &mesh, &multires_modifier, texture_mapping_matrix);
+  if (bke::multires_layers::correction_stage_present(multires_modifier)) {
+    /* Bind the same persistent correction records as the exact-level
+     * CPU CCG oracle, before any numeric evaluator initialization. Never
+     * fall back to a visually plausible but uncorrected surface. */
+    if (!RE_multires_bake_source_supported(multires_modifier) || defer_evaluation ||
+        !subdiv::displacement_bind_staged_corrections(*subdiv, mesh, multires_modifier))
+    {
+      subdiv::free(subdiv);
+      return nullptr;
+    }
+  }
 
   /* subdiv_to_mesh initializes/refines its own evaluator. When preparing
    * only its input descriptor, do not perform that work a second time. */
@@ -3596,6 +3623,12 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       first.multires_modifier->lvl < 0 ||
       first.multires_modifier->totlvl < first.multires_modifier->lvl ||
       first.multires_modifier->totlvl > 13)
+  {
+    return false;
+  }
+
+  if (!RE_multires_bake_source_supported(*first.multires_modifier) ||
+      (prepare_only && bke::multires_layers::correction_stage_present(*first.multires_modifier)))
   {
     return false;
   }

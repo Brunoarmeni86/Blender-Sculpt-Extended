@@ -79,6 +79,11 @@ MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake);
 bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared);
 void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared);
 
+/** Ordinary sources retain their normal path. Corrected Axis/Low sources
+ * require the explicitly bounded background L0 experiment; this is only
+ * scope admission, not storage or numerical certification. */
+bool RE_multires_bake_source_supported(const MultiresModifierData &mmd);
+
 /** False if the native bake surface could not be prepared. */
 bool RE_multires_bake_images(MultiresBakeRender &bake);
 
