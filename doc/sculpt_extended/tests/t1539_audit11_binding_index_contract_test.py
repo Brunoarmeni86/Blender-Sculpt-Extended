@@ -2023,6 +2023,23 @@ class Contract(unittest.TestCase):
         self.assertNotIn("exchange_unchecked",block)
         self.assertNotIn("before_layer_payload_write",block)
 
+    def test_sym01d7d3b_seam_high_first_rebind_and_residual(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_boundary_numeric_probe(",1)[1].split(
+            "static bool symmetry_boundary_closure_probe(",1)[0]
+        self.assertIn("BLENDER_MULTIRES_SYMMETRY_BOUNDARY_HIGH",block)
+        self.assertIn("systems.push_back({writers",block)
+        self.assertIn("high.pages.push_back({g,mmd.sculpt_corner_ids[g],old.disps,page})",block)
+        self.assertIn("std::memcmp(term.high,old.disps[term.sample]",block)
+        self.assertIn("std::memcpy(term.high,next.disps[term.sample]",block)
+        self.assertLess(block.index("use_high=true;"),block.index("read(*eval,slot,actual)",block.index("use_high=true;")))
+        self.assertIn("original[k]-sum[k]",block)
+        self.assertIn("max_low_delta>max_high_delta",block)
+        self.assertIn("compare(nullptr)",block)
+        self.assertIn("compare(&other)",block)
+        self.assertIn("result=HIGH_FIRST_EXACT",block)
+        self.assertNotIn("exchange_unchecked",block)
+
     def test_sym01d7d_boundary_closure_uses_native_stages_and_refuses_stores(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_boundary_closure_probe(",1)[1].split(

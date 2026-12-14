@@ -434,18 +434,39 @@ static bool symmetry_boundary_numeric_probe(
     return subdiv::eval_bound_multires_residual_rc2(&eval,ptex,u,v,point.low) &&
            response::raw_sum(point,sum);
   };
+  const char *high_mode=std::getenv("BLENDER_MULTIRES_SYMMETRY_BOUNDARY_HIGH");
+  const bool high_trial=high_mode && std::strcmp(high_mode,"1")==0;
+  SymmetryPreparedCandidate staged;
+  auto &high=staged.high;
+  bool use_high=false;
   /* Each lane owns its temporary descriptor stack until its evaluator or
    * CCG is destroyed. No evaluator is retargeted while readers exist. */
   const auto lane=[&](bool mute,MultiresLayerResidualStage *terms,int count,
-                      const auto &visit) {
+                      const auto &visit,const MultiresSculptLayer *only_other=nullptr) {
     MultiresModifierData shadow=dna::shallow_copy(mmd);
     Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
-    int index=0,matched=0;
+    int index=0,matched=0,isolated=0;
+    if (only_other && (!mute || only_other==&selected)) return false;
     for (const auto &entry : mmd.sculpt_layers) {
       auto &dst=stack[index++];
       dst=entry;
-      if (&entry!=&selected) continue;
+      if (&entry==only_other) ++isolated;
+      if (&entry!=&selected) {
+        if (only_other && &entry!=only_other) {
+          dst.strength=0.0f;
+          dst.axis_stage=nullptr;
+          dst.axis_stage_num=0;
+          dst.residual_stage=nullptr;
+          dst.residual_stage_num=0;
+        }
+        continue;
+      }
       ++matched;
+      if (use_high) {
+        dst.disps=high.directory;
+        dst.axis_stage=high.axis;
+        dst.axis_stage_num=high.axis_count;
+      }
       if (mute) {
         dst.strength=0.0f;
         dst.axis_stage=nullptr;
@@ -458,7 +479,7 @@ static bool symmetry_boundary_numeric_probe(
         dst.residual_stage_num=count;
       }
     }
-    if (matched!=1 || index!=stack.size()) return false;
+    if (matched!=1 || index!=stack.size() || (only_other && isolated!=1)) return false;
     for (int j=0;j<stack.size();++j) {
       stack[j].prev=j?&stack[j-1]:nullptr;
       stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
@@ -582,6 +603,12 @@ static bool symmetry_boundary_numeric_probe(
     const auto &term=selected.residual_stage[j];
     if (!records.emplace(Key{term.corner_id,uint32_t(term.sample)},term).second) return false;
   }
+  struct FaceSystem {
+    std::vector<Slot> writers,readers;
+    std::vector<std::vector<double>> matrix;
+    std::vector<float> delta;
+  };
+  std::vector<FaceSystem> systems;
   size_t writer_total=0,equations=0,shared_rows=0;
   std::set<Slot> covered_changed;
   for (const auto &[face,writer_set] : writers_by_face) {
@@ -589,6 +616,7 @@ static bool symmetry_boundary_numeric_probe(
     writer_total+=writers.size();
     if (writer_total>128 || writers.empty() || writers.size()>128) return false;
     std::vector<std::vector<double>> matrix;
+    std::vector<Slot> reader_slots;
     std::vector<double> rhs;
     std::vector<bool> visited(writers.size(),false);
     /* Enumerate every raw sample of the affected PTex face. Reject any
@@ -617,6 +645,7 @@ static bool symmetry_boundary_numeric_probe(
         const auto it=rows.find(slot);
         if (it==rows.end() || matrix.size()>=384) return false;
         const Row &row=it->second;
+        reader_slots.push_back(slot);
         if (row.changed) covered_changed.insert(slot);
         shared_rows+=count>1;
         response::D3 baseline{};
@@ -641,6 +670,10 @@ static bool symmetry_boundary_numeric_probe(
     std::vector<float> delta;
     if (!solve::propose_coupled_low(matrix,rhs,delta)) return false;
     equations+=matrix.size();
+    if (high_trial) {
+      systems.push_back({writers,std::move(reader_slots),std::move(matrix),std::move(delta)});
+      continue;
+    }
     for (size_t j=0;j<writers.size();++j) {
       const int g=int(writers[j]/area),sample=int(writers[j]%area);
       if (!selected.disps[g].disps) return false;
@@ -660,6 +693,128 @@ static bool symmetry_boundary_numeric_probe(
     }
   }
   if (covered_changed.size()!=changed || !shared_rows || records.size()>512) return false;
+  size_t high_writers=0;
+  double max_low_delta=0.0,max_high_delta=0.0;
+  if (high_trial) {
+    constexpr size_t budget=32ULL*1024*1024;
+    const size_t directory_bytes=size_t(mesh.corners_num)*sizeof(MDisps);
+    const size_t page_bytes=size_t(area)*sizeof(float[3]);
+    if (directory_bytes>budget || page_bytes>budget-directory_bytes) return false;
+    high.pages.reserve(writer_total);
+    high.directory=MEM_new_array<MDisps>(mesh.corners_num,"symmetry seam candidate directory");
+    if (!high.directory) return false;
+    std::copy_n(selected.disps,mesh.corners_num,high.directory);
+    std::map<int,int> grid_by_id;
+    for (int g=0;g<mesh.corners_num;++g)
+      if (!grid_by_id.emplace(mmd.sculpt_corner_ids[g],g).second) return false;
+
+    /* First spend the coupled proposal on High, not on permanent Low.
+     * The matrix is only a linearization of native float32 composition. */
+    for (const auto &system : systems) {
+      for (size_t j=0;j<system.writers.size();++j) {
+        const int g=int(system.writers[j]/area),sample=int(system.writers[j]%area);
+        const auto &old=selected.disps[g];
+        auto &dst=high.directory[g];
+        if (!old.disps || old.level!=mmd.totlvl || old.totdisp!=area ||
+            MEM_allocN_len(old.disps)<page_bytes) return false;
+        float proposal[3];
+        for (int k=0;k<3;++k) {
+          proposal[k]=float(double(old.disps[sample][k])+double(system.delta[j*3+k]));
+          if (!std::isfinite(proposal[k])) return false;
+          max_high_delta=std::max(max_high_delta,
+              std::abs(double(proposal[k])-double(old.disps[sample][k])));
+        }
+        if (std::memcmp(proposal,old.disps[sample],sizeof(proposal))==0) continue;
+        if (dst.disps==old.disps) {
+          if (high.pages.size()>=(budget-directory_bytes)/page_bytes) return false;
+          auto *page=MEM_new_array<float[3]>(area,"symmetry seam candidate High");
+          if (!page) return false;
+          high.pages.push_back({g,mmd.sculpt_corner_ids[g],old.disps,page});
+          std::memcpy(page,old.disps,page_bytes);
+          dst.disps=page;
+        }
+        std::memcpy(dst.disps[sample],proposal,sizeof(proposal));
+        ++high_writers;
+      }
+    }
+    if (!high_writers) return false;
+    /* Axis is retained, not optimized. Rebind its expected High and
+     * every pre-existing Low to the actual proposed High bits. */
+    high.axis_count=selected.axis_stage_num;
+    if (high.axis_count) {
+      high.axis=MEM_new_array<MultiresLayerAxisStage>(high.axis_count,"symmetry seam candidate Axis");
+      if (!high.axis) return false;
+      std::copy_n(selected.axis_stage,high.axis_count,high.axis);
+    }
+    const auto rebind=[&](auto &term) {
+      const auto it=grid_by_id.find(term.corner_id);
+      if (it==grid_by_id.end() || term.sample<0 || term.sample>=area) return false;
+      const auto &old=selected.disps[it->second],&next=high.directory[it->second];
+      if (!old.disps || !next.disps ||
+          std::memcmp(term.high,old.disps[term.sample],sizeof(term.high))!=0) return false;
+      std::memcpy(term.high,next.disps[term.sample],sizeof(term.high));
+      return true;
+    };
+    for (int j=0;j<high.axis_count;++j) if (!rebind(high.axis[j])) return false;
+    std::vector<MultiresLayerResidualStage> rebound;
+    rebound.reserve(records.size());
+    for (auto &[key,term] : records) {
+      if (!rebind(term)) return false;
+      rebound.push_back(term);
+    }
+    /* Re-evaluate the real proposed High/Axis/retained Low before
+     * computing residual demand. No old evaluator sees these writes. */
+    use_high=true;
+    if (!lane(false,rebound.data(),int(rebound.size()),[&](auto &eval) {
+          for (auto &system : systems) {
+            std::vector<double> rhs;
+            rhs.reserve(system.readers.size()*3);
+            bool already_exact=true;
+            for (Slot slot : system.readers) {
+              response::RawPoint actual{};
+              response::D3 sum{},original{};
+              const Row &row=rows.at(slot);
+              if (!read(*eval,slot,actual) || !response::raw_sum(actual,sum) ||
+                  !response::raw_sum(row.full,original)) return false;
+              already_exact &= response::exact(actual.final,row.target);
+              for (int k=0;k<3;++k) {
+                /* Preserve the unrounded contribution of fixed readers.
+                 * Do not turn a rounded equality into a lost correction. */
+                rhs.push_back(row.changed ? double(row.target[k])-sum[k] : original[k]-sum[k]);
+              }
+            }
+            if (already_exact && std::all_of(rhs.begin(),rhs.end(),[](double v){return v==0.0;})) {
+              system.delta.assign(system.writers.size()*3,0.0f);
+            }
+            else if (!solve::propose_coupled_low(system.matrix,rhs,system.delta)) return false;
+          }
+          return true;
+        })) return false;
+    /* Only now add the residual increment to the rebound original Low.
+     * Refuse a trial whose new Low exceeds the actual High step. This
+     * is a diagnostic bound, not a production ULP policy. */
+    for (const auto &system : systems) {
+      for (size_t j=0;j<system.writers.size();++j) {
+        const int g=int(system.writers[j]/area),sample=int(system.writers[j]%area);
+        const Key key{mmd.sculpt_corner_ids[g],uint32_t(sample)};
+        MultiresLayerResidualStage term{};
+        const auto previous=records.find(key);
+        if (previous!=records.end()) term=previous->second;
+        term.corner_id=key.first;
+        term.sample=sample;
+        std::memcpy(term.high,high.directory[g].disps[sample],sizeof(term.high));
+        for (int k=0;k<3;++k) {
+          const float old=term.low[k];
+          term.low[k]=float(double(old)+double(system.delta[j*3+k]));
+          if (!std::isfinite(term.low[k])) return false;
+          max_low_delta=std::max(max_low_delta,std::abs(double(term.low[k])-double(old)));
+        }
+        if (term.low[0]==0.0f && term.low[1]==0.0f && term.low[2]==0.0f) records.erase(key);
+        else records[key]=term;
+      }
+    }
+    if (max_low_delta>max_high_delta || records.size()>512) return false;
+  }
   struct Terms {
     MultiresLayerResidualStage *data=nullptr;
     ~Terms() { MEM_SAFE_DELETE(data); }
@@ -692,6 +847,43 @@ static bool symmetry_boundary_numeric_probe(
         }
         return changed_stitched>0;
       })) return false;
+  /* Independently reconstruct each retained layer and the combined
+   * other-only lane. Never infer isolation from the active result. */
+  size_t isolated=0;
+  if (high_trial) {
+    const auto capture_positions=[&](const MultiresSculptLayer *other,Array<float3> &out) {
+      return lane(true,nullptr,-1,[&](auto &eval) {
+        const SubdivToCCGSettings settings{2*side-1,true,false};
+        auto ccg=BKE_subdiv_to_ccg(*eval.release(),settings,mesh,nullptr,false);
+        if (!ccg || ccg->positions.size()!=full.positions.size()) return false;
+        out=std::move(ccg->positions);
+        return true;
+      },other);
+    };
+    const auto compare=[&](const MultiresSculptLayer *other) {
+      Array<float3> before,after;
+      use_high=false;
+      if (!capture_positions(other,before)) return false;
+      use_high=true;
+      if (!capture_positions(other,after) || before.size()!=after.size()) return false;
+      for (int64_t j=0;j<before.size();++j)
+        if (!response::exact(f3(before[j]),f3(after[j]))) return false;
+      return true;
+    };
+    if (!compare(nullptr)) return false;
+    for (const auto &other : mmd.sculpt_layers) {
+      if (&other==&selected) continue;
+      if (!compare(&other)) return false;
+      ++isolated;
+    }
+    std::printf("[BSE_SYMMETRY_BOUNDARY_HIGH] result=HIGH_FIRST_EXACT "
+                "writers=%llu pages=%llu axis=%d isolated=%llu max_high_delta=%.17g "
+                "max_low_delta=%.17g master_stores=0 authority=0\n",
+                static_cast<unsigned long long>(high_writers),
+                static_cast<unsigned long long>(high.pages.size()),high.axis_count,
+                static_cast<unsigned long long>(isolated),max_high_delta,max_low_delta);
+    std::fflush(stdout);
+  }
   std::printf("[BSE_SYMMETRY_BOUNDARY_NUMERIC] result=LOW_TRIAL_EXACT "
               "changed_raw=%llu changed_ccg=%llu writers=%llu equations=%llu shared=%llu "
               "protected=%llu terms=%llu master_stores=0 authority=0\n",
