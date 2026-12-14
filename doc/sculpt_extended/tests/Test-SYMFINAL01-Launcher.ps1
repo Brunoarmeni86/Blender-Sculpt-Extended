@@ -7,7 +7,7 @@ $errors = $null
 $launcher = Join-Path $PSScriptRoot 'Run-SYMFINAL01-Windows.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($launcher, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Launcher parse errors: $errors" }
-foreach ($name in @('Quote-Argument', 'Invoke-Logged')) {
+foreach ($name in @('Quote-Argument', 'Invoke-Logged', 'Read-Step', 'Restore-RuntimeLfs')) {
     $fn = $ast.Find({ param($n)
         $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
     }, $true)
@@ -45,6 +45,8 @@ try {
     $code = Invoke-Logged 'pipes' $exe (Child-Args '[Console]::Out.Write("x" * 131072); [Console]::Error.Write("y" * 131072); exit 0')
     if ($code -isnot [int] -or $code -ne 0 -or (Get-Item (Join-Path $evidence 'pipes.stdout.log')).Length -ne 131072 -or
         (Get-Item (Join-Path $evidence 'pipes.stderr.log')).Length -ne 131072) { throw 'Pipe drain failed.' }
+    $null = Invoke-Logged 'empty' $exe (Child-Args 'exit 0')
+    if ((Read-Step 'empty') -ne '') { throw 'Empty stdout was not handled.' }
     Write-Host 'SYMFINAL01_LAUNCHER_PROCESS_PASS'
 }
 finally {

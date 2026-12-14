@@ -130,6 +130,35 @@ function Read-Step([string] $Name) {
     return $value.Trim()
 }
 
+function Restore-RuntimeLfs {
+    # GitHub forks may contain LFS pointers but not the original objects.
+    # Blender's own make_update.py uses this official fallback repository.
+    # Only configure it in the isolated candidate, not in the user's checkout.
+    $null = Invoke-Logged 'lfs-fallback-remote' $git @('remote', 'add', 'lfs-fallback',
+        'https://projects.blender.org/blender/blender.git') -At $source
+    $null = Invoke-Logged 'lfs-fallback-no-push' $git @('remote', 'set-url', '--push',
+        'lfs-fallback', 'no_push') -At $source
+    $filter = @('--include=', '--exclude=tests/files/**')
+    $originExit = Invoke-Logged 'runtime-lfs' $git (@('lfs', 'pull') + $filter + @('origin')) -At $source -AllowFailure
+    $null = Invoke-Logged 'runtime-lfs-origin-check' $git @('lfs', 'ls-files') -At $source
+    $pattern = '^[0-9a-f]+ - (?!tests/files/)'
+    if ($originExit -ne 0 -or (Select-String -LiteralPath (Join-Path $evidence 'runtime-lfs-origin-check.stdout.log') -Pattern $pattern -Quiet)) {
+        $fallbackExit = Invoke-Logged 'runtime-lfs-upstream' $git (@('lfs', 'pull') + $filter + @('lfs-fallback')) -At $source -AllowFailure
+        if ($fallbackExit -ne 0) {
+            Write-Host "Official Blender LFS fallback exited $fallbackExit; checking materialization."
+        }
+    }
+    $null = Invoke-Logged 'runtime-lfs-check' $git @('lfs', 'ls-files') -At $source
+    $missing = @(Select-String -LiteralPath (Join-Path $evidence 'runtime-lfs-check.stdout.log') -Pattern $pattern)
+    if ($missing.Count -gt 0) {
+        $missing | ForEach-Object { $_.Line } | Set-Content -LiteralPath (Join-Path $evidence 'runtime-lfs-missing.txt') -Encoding UTF8
+        throw "Unresolved build/runtime Git LFS payloads: $($missing.Count). See runtime-lfs-missing.txt."
+    }
+    # Do not silently accept failed transport even when the pointer listing is
+    # empty: the final local checkout must itself complete successfully.
+    $null = Invoke-Logged 'runtime-lfs-checkout' $git @('lfs', 'checkout') -At $source
+}
+
 function Assert-CleanSource([string] $Label) {
     $null = Invoke-Logged "$Label-head" $git @('rev-parse', 'HEAD') -At $source
     if ((Read-Step "$Label-head") -cne $ExpectedCommit) { throw 'Candidate source commit changed.' }
@@ -237,14 +266,7 @@ try {
         }
         # The campaign generates its own .blend files. Fetch all build/runtime
         # assets, excluding the separate tests/files corpus.
-        $null = Invoke-Logged 'runtime-lfs' $git @('lfs', 'pull', '--include=', '--exclude=tests/files/**', 'origin') -At $source
-        $unresolved = @{
-            LiteralPath = Join-Path $evidence 'runtime-lfs-check.stdout.log'
-            Pattern = '^[0-9a-f]+ - (?!tests/files/)'
-            Quiet = $true
-        }
-        $null = Invoke-Logged 'runtime-lfs-check' $git @('lfs', 'ls-files') -At $source
-        if (Select-String @unresolved) { throw 'A source build/runtime Git LFS payload is unresolved.' }
+        Restore-RuntimeLfs
         Assert-CleanSource 'prebuild'
         $result.phase = 'configure-build-install'
         $preset = Join-Path $source 'build_files\cmake\config\blender_release.cmake'
