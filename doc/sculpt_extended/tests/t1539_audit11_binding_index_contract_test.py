@@ -1992,6 +1992,33 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01_final_legacy_owner_and_numeric_admission(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        owner=src.split("static bool symmetry_legacy_ownership_valid(",1)[1].split(
+            "static bool symmetry_legacy_mask_values_valid(",1)[0]
+        self.assertIn("CustomData_external_test",owner)
+        self.assertIn("separate_collect_owned_pages(mesh, mmd, census, true)",owner)
+        self.assertIn("catch (...)",owner)
+        mask=src.split("static bool symmetry_legacy_mask_values_valid(",1)[1].split(
+            "static bool symmetry_tangent_frame_valid(",1)[0]
+        self.assertIn("std::isfinite(mask.data[sample])",mask)
+        detail,base=src.split("bool symmetrize_active_detail(",1)[1].split(
+            "bool symmetrize_multires_base(",1)
+        for block in (detail,base):
+            self.assertLess(block.index("symmetry_legacy_ownership_valid(*mesh, *mmd)"),
+                            block.index("build_topological_mirror_map("))
+            self.assertLess(block.index("symmetry_mask_storage_valid(masks, mesh->corners_num)"),
+                            block.index("symmetry_legacy_mask_values_valid(masks, mesh->corners_num)"))
+            self.assertLess(block.index("symmetry_legacy_mask_values_valid(masks, mesh->corners_num)"),
+                            block.index("mask_at ="))
+        self.assertIn("(!masks && point_masks[i] > 0)",detail)
+        layers=Path("source/blender/blenkernel/intern/multires_sculpt_layers.cc").read_text()
+        census=layers.split("static bool separate_collect_owned_pages(",1)[1].split(
+            "bool separate_source_ownership_valid(",1)[0]
+        self.assertIn("const bool permit_legacy_absent = false",census)
+        self.assertIn("Binding::LegacyAbsent",census)
+        self.assertIn("inventory.rejected || !binding_ok",census)
+
     def test_sym01d7c_full_high_support_is_bounded_and_fail_closed(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split('const char *support_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT");',1)[1].split(

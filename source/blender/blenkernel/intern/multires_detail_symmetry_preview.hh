@@ -2810,6 +2810,42 @@ static bool symmetry_mask_storage_valid(const GridPaintMask *masks, const int gr
   return true;
 }
 
+/* Legacy High transfers still retire old allocations after swapping pointers.
+ * Reject aliases among all original Multires payload owners, not only the
+ * pages changed by this operation. Unlike Separate/corrected publication,
+ * older unbound files may be admitted; a present but stale binding is not.
+ * This local inventory does not establish reader quiescence. */
+static bool symmetry_legacy_ownership_valid(const Mesh &mesh,
+                                             const MultiresModifierData &mmd)
+try
+{
+  if (mesh.id.override_library ||
+      CustomData_external_test(&mesh.corner_data, CD_MDISPS)) return false;
+  multires_layer_residual::SeparateOwnedPages census;
+  return separate_collect_owned_pages(mesh, mmd, census, true);
+}
+catch (...) {
+  return false;
+}
+
+/* The descriptor check above proves bounds, not numeric validity. A NaN
+ * in a sample outside the edited region must not silently become protection
+ * or be skipped by an early fully-masked/occupancy test. Explicit ignore
+ * mask continues to bypass numeric interpretation, not owner validation. */
+static bool symmetry_legacy_mask_values_valid(const GridPaintMask *masks, const int grids)
+{
+  if (!masks) return true;
+  for (int g = 0; g < grids; ++g) {
+    const auto &mask = masks[g];
+    if (!mask.data) continue;
+    const int side = subdiv::grid_size_from_level(mask.level);
+    for (int sample = 0; sample < side * side; ++sample) {
+      if (!std::isfinite(mask.data[sample])) return false;
+    }
+  }
+  return true;
+}
+
 /* A NaN determinant bypasses a plain absolute-value threshold. */
 static bool symmetry_tangent_frame_valid(const float3x3 &basis)
 {
@@ -2863,6 +2899,9 @@ bool symmetrize_active_detail(Object &object,
   }
   if (!compatible(*mmd, *mesh)) {
     return fail("Incompatible Multires layer stack");
+  }
+  if (object.id.override_library || !symmetry_legacy_ownership_valid(*mesh, *mmd)) {
+    return fail("Multires symmetry: invalid or aliased original payload ownership");
   }
   const int side = subdiv::grid_size_from_level(layer->level), area = side * side;
   if (MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps)) {
@@ -2928,11 +2967,14 @@ bool symmetrize_active_detail(Object &object,
   if (!symmetry_mask_storage_valid(masks, mesh->corners_num)) {
     return fail("Invalid Multires mask storage");
   }
-  if (respect_mask && !masks) {
+  if (!symmetry_legacy_mask_values_valid(masks, mesh->corners_num)) {
+    return fail("Non-finite Multires grid mask; no changes applied");
+  }
+  if (respect_mask) {
     const VArray<float> point_masks = mesh->attributes().lookup_or_default<float>(
         ".sculpt_mask", AttrDomain::Point, 0.0f).varray;
     for (const int i : positions.index_range()) {
-      if (!std::isfinite(point_masks[i]) || point_masks[i] > 0)
+      if (!std::isfinite(point_masks[i]) || (!masks && point_masks[i] > 0))
         return fail("Commit a valid current point mask before detail transfer");
     }
   }
@@ -3233,6 +3275,9 @@ bool symmetrize_multires_base(Object &object,
       (source_sign != 1.0f && source_sign != -1.0f) ||
       !std::isfinite(tolerance) || tolerance <= 0) return fail("Invalid symmetry plane");
   if (!compatible(*mmd, *mesh)) return fail("Incompatible Multires layer stack");
+  if (object.id.override_library || !symmetry_legacy_ownership_valid(*mesh, *mmd)) {
+    return fail("Multires symmetry: invalid or aliased original payload ownership");
+  }
   const int level=mmd->totlvl, side=subdiv::grid_size_from_level(level), area=side*side;
   const MDisps *native=static_cast<const MDisps *>(CustomData_get_layer(&mesh->corner_data,CD_MDISPS));
   if (!native) return fail("Native Multires grids are missing");
@@ -3275,6 +3320,9 @@ bool symmetrize_multires_base(Object &object,
   const GridPaintMask *masks=respect_mask ? static_cast<const GridPaintMask *>(CustomData_get_layer(&mesh->corner_data,CD_GRID_PAINT_MASK)) : nullptr;
   if (!symmetry_mask_storage_valid(masks, mesh->corners_num)) {
     return fail("Invalid Multires mask storage");
+  }
+  if (!symmetry_legacy_mask_values_valid(masks, mesh->corners_num)) {
+    return fail("Non-finite Multires grid mask; no changes applied");
   }
   const VArray<float> point_masks=mesh->attributes().lookup_or_default<float>(".sculpt_mask",AttrDomain::Point,0.0f).varray;
   const auto mask_at = [&](int g,float u,float v) {

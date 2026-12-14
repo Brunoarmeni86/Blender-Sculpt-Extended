@@ -3405,7 +3405,7 @@ static wmOperatorStatus sym01_dyntopo_snapshot_exec(bContext *C,wmOperator *op)
 {
   if (!sym01_dyntopo_snapshot_poll(C)) return OPERATOR_CANCELLED;
   const SculptSession &ss=*CTX_data_active_object(C)->runtime->sculpt_session;
-  if (ss.cache || ss.filter_cache) return OPERATOR_CANCELLED;
+  if (ss.cache || ss.filter_cache || ss.expand_cache) return OPERATOR_CANCELLED;
   BMesh *bm=ss.bm;
   if (bm->totvert<=0 || bm->totvert>4096 || bm->totedge<=0 ||
       bm->totedge>16384 || bm->totface<=0 || bm->totface>8192) return OPERATOR_CANCELLED;

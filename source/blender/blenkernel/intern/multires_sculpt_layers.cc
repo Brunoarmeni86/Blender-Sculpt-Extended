@@ -3452,10 +3452,14 @@ static bool faceset_remap_orientation_unproven(const MultiresModifierData &mmd)
 static bool separate_collect_owned_pages(
     const Mesh &mesh,
     const MultiresModifierData &mmd,
-    multires_layer_residual::SeparateOwnedPages &pages)
+    multires_layer_residual::SeparateOwnedPages &pages,
+    const bool permit_legacy_absent = false)
 {
   const auto inventory = inspect_storage(mmd, mesh, true);
-  if (inventory.rejected || inventory.binding != multires_owner::Binding::Matched ||
+  const bool binding_ok = inventory.binding == multires_owner::Binding::Matched ||
+                          (permit_legacy_absent &&
+                           inventory.binding == multires_owner::Binding::LegacyAbsent);
+  if (inventory.rejected || !binding_ok ||
       mesh.corners_num <= 0 || !pages.add(&mesh) || !pages.add(&mmd) ||
       !pages.add(mmd.sculpt_corner_ids))
   {
