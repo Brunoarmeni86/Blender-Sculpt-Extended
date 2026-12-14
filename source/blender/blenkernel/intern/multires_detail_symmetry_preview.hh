@@ -364,6 +364,348 @@ struct SymmetryPreparedCandidate {
 
 static bool symmetry_mask_storage_valid(const GridPaintMask *masks, int grids);
 
+/* D7D2/D7D3A: bounded Low-only reachability trial for a closed native
+ * boundary footprint. Reuse Separate's coupled raw-reader solver. High
+ * and Axis remain fixed; do not treat large Low as production detail.
+ * All candidate terms and evaluators are detached. */
+static bool symmetry_boundary_numeric_probe(
+    const Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const MultiresSculptLayer &selected,
+    const Array<int> &corner_map,
+    const float3 &origin,
+    const float3 &normal,
+    float source_sign,
+    bool respect_mask,
+    const SubdivCCG &full,
+    const multires_canonical_seam::Plan &replay,
+    const std::unordered_set<uint64_t> &slots,
+    const std::vector<uint64_t> &raw)
+{
+  namespace response=multires_corrections::symmetry;
+  namespace solve=multires_corrections::separate;
+  using Slot=uint64_t;
+  using Position=multires_canonical_seam::Position;
+  const int side=full.grid_size,area=full.grid_area;
+  const Slot extent=uint64_t(full.positions.size());
+  if (!full.subdiv || raw.empty() || raw.size()>4096 || slots.empty() ||
+      !selected.disps || !residual_stage_valid(selected) ||
+      !axis_stage_valid(selected) || side<3 || area!=side*side)
+    return false;
+  const auto faces=mesh.faces();
+  const auto grid_faces=mesh.corner_to_face_map();
+  const auto *base=static_cast<const MDisps *>(
+      CustomData_get_layer(&mesh.corner_data,CD_MDISPS));
+  const auto *masks=respect_mask ? static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK)) : nullptr;
+  if (!base || MEM_allocN_len(base)<size_t(mesh.corners_num)*sizeof(MDisps) ||
+      !symmetry_mask_storage_valid(masks,mesh.corners_num)) return false;
+  if (respect_mask) {
+    const auto point=mesh.attributes().lookup_or_default<float>(
+        ".sculpt_mask",AttrDomain::Point,0.0f).varray;
+    for (int v=0;v<mesh.verts_num;++v)
+      if (!std::isfinite(point[v]) || point[v]!=0.0f) return false;
+  }
+  const auto hidden_faces=mesh.attributes().lookup_or_default<bool>(
+      ".hide_poly",AttrDomain::Face,false).varray;
+  const auto f3=[](const float3 &v) { return response::F3{v.x,v.y,v.z}; };
+  const auto coord=[&](subdiv::Subdiv &eval,Slot slot,int &ptex,float &u,float &v) {
+    if (slot>=extent) return false;
+    const int g=int(slot/area),f=grid_faces[g],sample=int(slot%area);
+    const auto offsets=subdiv::face_ptex_offset_get(&eval);
+    if (!faces.index_range().contains(f) || faces[f].size()!=4 ||
+        !faces[f].contains(g) || offsets.size()!=faces.size()+1 ||
+        offsets[f]<0 || offsets[f+1]-offsets[f]!=1) return false;
+    ptex=offsets[f];
+    const float inv=1.0f/float(side-1);
+    subdiv::rotate_grid_to_quad(g-faces[f].start(),float(sample%side)*inv,
+                                float(sample/side)*inv,&u,&v);
+    return true;
+  };
+  const auto read=[&](subdiv::Subdiv &eval,Slot slot,response::RawPoint &point) {
+    int ptex;
+    float u,v;
+    if (!coord(eval,slot,ptex,u,v)) return false;
+    float3 limit,du,dv,displacement;
+    subdiv::eval_limit_point_and_derivatives(&eval,ptex,u,v,limit,du,dv);
+    subdiv::eval_displacement(&eval,ptex,u,v,du,dv,displacement);
+    point={f3(limit),f3(displacement),f3(subdiv::eval_final_point(&eval,ptex,u,v)),{}};
+    response::D3 sum{};
+    return subdiv::eval_bound_multires_residual_rc2(&eval,ptex,u,v,point.low) &&
+           response::raw_sum(point,sum);
+  };
+  /* Each lane owns its temporary descriptor stack until its evaluator or
+   * CCG is destroyed. No evaluator is retargeted while readers exist. */
+  const auto lane=[&](bool mute,MultiresLayerResidualStage *terms,int count,
+                      const auto &visit) {
+    MultiresModifierData shadow=dna::shallow_copy(mmd);
+    Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
+    int index=0,matched=0;
+    for (const auto &entry : mmd.sculpt_layers) {
+      auto &dst=stack[index++];
+      dst=entry;
+      if (&entry!=&selected) continue;
+      ++matched;
+      if (mute) {
+        dst.strength=0.0f;
+        dst.axis_stage=nullptr;
+        dst.axis_stage_num=0;
+        dst.residual_stage=nullptr;
+        dst.residual_stage_num=0;
+      }
+      else if (count>=0) {
+        dst.residual_stage=terms;
+        dst.residual_stage_num=count;
+      }
+    }
+    if (matched!=1 || index!=stack.size()) return false;
+    for (int j=0;j<stack.size();++j) {
+      stack[j].prev=j?&stack[j-1]:nullptr;
+      stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
+    }
+    shadow.sculpt_layers.first=&stack.first();
+    shadow.sculpt_layers.last=&stack.last();
+    subdiv::Settings settings;
+    BKE_multires_subdiv_settings_init(&settings,&shadow);
+    std::unique_ptr<subdiv::Subdiv,decltype(&subdiv::free)> eval(
+        subdiv::new_from_mesh(&settings,&mesh),subdiv::free);
+    if (!eval) return false;
+    subdiv::displacement_attach_from_multires(eval.get(),&mesh,&shadow,float4x4::identity());
+    if (!subdiv::displacement_bind_staged_corrections(*eval,mesh,shadow) ||
+        !subdiv::eval_begin_from_mesh(eval.get(),&mesh,subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+      return false;
+    return visit(eval);
+  };
+  struct Row {
+    response::RawPoint full{},muted{};
+    response::D3 baseline{},marginal{};
+    response::F3 target{};
+    std::array<Slot,4> readers{};
+    int count=0;
+    double signed_side=0;
+    float mask=0;
+    bool hidden=false,protect=false,changed=false;
+  };
+  std::map<Slot,Row> rows;
+  response::D3 unit{double(normal.x),double(normal.y),double(normal.z)};
+  const double length=std::sqrt(unit[0]*unit[0]+unit[1]*unit[1]+unit[2]*unit[2]);
+  if (!std::isfinite(length) || length<=0) return false;
+  for (auto &v : unit) v/=length;
+  for (Slot slot : raw) {
+    if (slot>=extent || !slots.count(slot)) return false;
+    auto &row=rows[slot];
+    const int g=int(slot/area),sample=int(slot%area);
+    int ptex;
+    float u,v;
+    if (!read(*full.subdiv,slot,row.full) || !coord(*full.subdiv,slot,ptex,u,v) ||
+        !subdiv::displacement_raw_read_slots_rc2(
+            *full.subdiv,selected.disps,ptex,u,v,row.readers,row.count) ||
+        row.count<0 || row.count>4) return false;
+    for (int k=0;k<row.count;++k)
+      if (!slots.count(row.readers[k]) ||
+          std::find(row.readers.begin(),row.readers.begin()+k,row.readers[k])!=
+              row.readers.begin()+k) return false;
+    const auto &grid=base[g];
+    if (!grid.disps || grid.level!=mmd.totlvl || grid.totdisp!=area ||
+        (grid.hidden && MEM_allocN_len(grid.hidden)<BLI_BITMAP_SIZE(area))) return false;
+    row.hidden=hidden_faces[grid_faces[g]] ||
+               (grid.hidden && BLI_BITMAP_TEST_BOOL(grid.hidden,sample));
+    if (masks && masks[g].data) {
+      if (masks[g].level!=mmd.totlvl || !std::isfinite(masks[g].data[sample])) return false;
+      row.mask=std::clamp(masks[g].data[sample],0.0f,1.0f);
+    }
+    const float3 limit(row.full.limit[0],row.full.limit[1],row.full.limit[2]);
+    row.signed_side=double(math::dot(limit-origin,normal))*source_sign;
+    if (!std::isfinite(row.signed_side)) return false;
+    row.protect=row.signed_side>=-1e-7 || row.hidden || row.mask==1.0f;
+  }
+  if (!lane(true,nullptr,-1,[&](auto &eval) {
+        for (auto &[slot,row] : rows)
+          if (!read(*eval,slot,row.muted) ||
+              !response::native_marginal(row.full,row.muted,row.baseline,row.marginal))
+            return false;
+        return true;
+      })) return false;
+
+  std::map<int,std::set<Slot>> writers_by_face;
+  size_t changed=0,protected_count=0;
+  for (auto &[slot,row] : rows) {
+    const int g=int(slot/area),other=corner_map[g];
+    const Slot sample=slot%area;
+    if (other<0 || other>=mesh.corners_num || corner_map[other]!=g) return false;
+    const Slot mirrored=Slot(other)*area+(sample%side)*side+sample/side;
+    const auto it=rows.find(mirrored);
+    if (it==rows.end()) return false;
+    row.target=row.full.final;
+    if (!row.protect) {
+      if (it->second.signed_side<-1e-7 || it->second.hidden ||
+          !response::mirror_response_target(row.baseline,it->second.marginal,row.marginal,
+                                           row.full.final,unit,row.mask,false,row.target))
+        return false;
+    }
+    row.changed=!response::exact(row.target,row.full.final);
+    changed+=row.changed;
+    protected_count+=row.protect;
+    if (!row.changed) continue;
+    for (int k=0;k<row.count;++k) {
+      const Slot writer=row.readers[k];
+      const auto w=rows.find(writer);
+      if (w==rows.end() || w->second.protect ||
+          grid_faces[int(writer/area)]!=grid_faces[g]) continue;
+      writers_by_face[grid_faces[g]].insert(writer);
+    }
+  }
+  if (!changed || changed>128 || writers_by_face.empty()) return false;
+  /* Independent expected stitched target, with exact protection of every
+   * canonical output outside the raw writable destination. */
+  std::map<Slot,Position> stitched;
+  if (!replay.replay([&](Slot slot,Position &p) {
+        const auto it=rows.find(slot);
+        if (it==rows.end()) return false;
+        p=it->second.target;
+        return true;
+      },[&](const auto &values) {
+        for (Slot slot : slots) {
+          const auto it=rows.find(slot);
+          if (it==rows.end()) return false;
+          const auto &p=values.at(slot);
+          if (it->second.protect &&
+              !response::exact(p,f3(full.positions[int64_t(slot)]))) return false;
+          stitched.emplace(slot,p);
+        }
+        return true;
+      })) return false;
+
+  using Key=multires_layer_residual::ResidualKey;
+  std::map<Key,MultiresLayerResidualStage> records;
+  for (int j=0;j<selected.residual_stage_num;++j) {
+    const auto &term=selected.residual_stage[j];
+    if (!records.emplace(Key{term.corner_id,uint32_t(term.sample)},term).second) return false;
+  }
+  size_t writer_total=0,equations=0,shared_rows=0;
+  std::set<Slot> covered_changed;
+  for (const auto &[face,writer_set] : writers_by_face) {
+    const std::vector<Slot> writers(writer_set.begin(),writer_set.end());
+    writer_total+=writers.size();
+    if (writer_total>128 || writers.empty() || writers.size()>128) return false;
+    std::vector<std::vector<double>> matrix;
+    std::vector<double> rhs;
+    std::vector<bool> visited(writers.size(),false);
+    /* Enumerate every raw sample of the affected PTex face. Reject any
+     * consumer outside the independently closed footprint. Unchanged
+     * readers enter the same system with zero right-hand side. */
+    for (int g : faces[face]) {
+      for (int sample=0;sample<area;++sample) {
+        const Slot slot=Slot(g)*area+sample;
+        int ptex,count=0;
+        float u,v;
+        std::array<Slot,4> readers{};
+        if (!coord(*full.subdiv,slot,ptex,u,v) ||
+            !subdiv::displacement_raw_read_slots_rc2(
+                *full.subdiv,selected.disps,ptex,u,v,readers,count) ||
+            count<0 || count>4) return false;
+        std::vector<size_t> used;
+        for (int k=0;k<count;++k) {
+          const auto w=std::lower_bound(writers.begin(),writers.end(),readers[k]);
+          if (w==writers.end() || *w!=readers[k]) continue;
+          const size_t j=size_t(w-writers.begin());
+          if (std::find(used.begin(),used.end(),j)!=used.end()) return false;
+          used.push_back(j);
+          visited[j]=true;
+        }
+        if (used.empty()) continue;
+        const auto it=rows.find(slot);
+        if (it==rows.end() || matrix.size()>=384) return false;
+        const Row &row=it->second;
+        if (row.changed) covered_changed.insert(slot);
+        shared_rows+=count>1;
+        response::D3 baseline{};
+        if (!response::raw_sum(row.full,baseline)) return false;
+        const size_t first=matrix.size();
+        matrix.resize(first+3,std::vector<double>(writers.size()*3,0.0));
+        for (int a=0;a<3;++a)
+          rhs.push_back(row.changed ? double(row.target[a])-baseline[a] : 0.0);
+        for (size_t j : used) {
+          for (int a=0;a<3;++a) {
+            float3 column;
+            if (!subdiv::displacement_raw_layer_response_stable01(
+                    *full.subdiv,selected.disps,ptex,u,v,
+                    int(writers[j]/area),int(writers[j]%area),a,column))
+              return false;
+            for (int k=0;k<3;++k) matrix[first+k][j*3+a]=double(column[k]);
+          }
+        }
+      }
+    }
+    if (std::find(visited.begin(),visited.end(),false)!=visited.end()) return false;
+    std::vector<float> delta;
+    if (!solve::propose_coupled_low(matrix,rhs,delta)) return false;
+    equations+=matrix.size();
+    for (size_t j=0;j<writers.size();++j) {
+      const int g=int(writers[j]/area),sample=int(writers[j]%area);
+      if (!selected.disps[g].disps) return false;
+      const Key key{mmd.sculpt_corner_ids[g],uint32_t(sample)};
+      MultiresLayerResidualStage term{};
+      const auto previous=records.find(key);
+      if (previous!=records.end()) term=previous->second;
+      term.corner_id=key.first;
+      term.sample=sample;
+      std::memcpy(term.high,selected.disps[g].disps[sample],sizeof(term.high));
+      for (int a=0;a<3;++a) {
+        term.low[a]=float(double(term.low[a])+double(delta[j*3+a]));
+        if (!std::isfinite(term.low[a])) return false;
+      }
+      if (term.low[0]==0.0f && term.low[1]==0.0f && term.low[2]==0.0f) records.erase(key);
+      else records[key]=term;
+    }
+  }
+  if (covered_changed.size()!=changed || !shared_rows || records.size()>512) return false;
+  struct Terms {
+    MultiresLayerResidualStage *data=nullptr;
+    ~Terms() { MEM_SAFE_DELETE(data); }
+  } candidate;
+  if (!records.empty()) {
+    candidate.data=MEM_new_array<MultiresLayerResidualStage>(records.size(),"symmetry seam Low trial");
+    if (!candidate.data) return false;
+    size_t j=0;
+    for (const auto &[key,term] : records) candidate.data[j++]=term;
+  }
+  /* Fresh native reconstruction, not the solver's predicted response.
+   * Check every raw reader and every stitched CCG sample, including
+   * outside the closure; no original descriptor or allocation is edited. */
+  size_t changed_stitched=0;
+  if (!lane(false,candidate.data,int(records.size()),[&](auto &eval) {
+        for (const auto &[slot,row] : rows) {
+          response::RawPoint actual{};
+          if (!read(*eval,slot,actual) || !response::exact(actual.final,row.target))
+            return false;
+        }
+        const SubdivToCCGSettings settings{2*side-1,true,false};
+        auto ccg=BKE_subdiv_to_ccg(*eval.release(),settings,mesh,nullptr,false);
+        if (!ccg || ccg->positions.size()!=full.positions.size()) return false;
+        for (Slot slot=0;slot<extent;++slot) {
+          const auto it=stitched.find(slot);
+          const auto original=f3(full.positions[int64_t(slot)]);
+          const auto expected=it==stitched.end()?original:it->second;
+          if (!response::exact(f3(ccg->positions[int64_t(slot)]),expected)) return false;
+          changed_stitched+=!response::exact(expected,original);
+        }
+        return changed_stitched>0;
+      })) return false;
+  std::printf("[BSE_SYMMETRY_BOUNDARY_NUMERIC] result=LOW_TRIAL_EXACT "
+              "changed_raw=%llu changed_ccg=%llu writers=%llu equations=%llu shared=%llu "
+              "protected=%llu terms=%llu master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(changed),
+              static_cast<unsigned long long>(changed_stitched),
+              static_cast<unsigned long long>(writer_total),
+              static_cast<unsigned long long>(equations),
+              static_cast<unsigned long long>(shared_rows),
+              static_cast<unsigned long long>(protected_count),
+              static_cast<unsigned long long>(records.size()));
+  std::fflush(stdout);
+  return true;
+}
+
 /* D7D1: conservative native boundary closure, not a seam solver.
  * Use the existing six ordered CCG stitch stages. Expand reciprocal and
  * raw-face perimeter dependencies to a fixed point; replay the untouched
@@ -375,7 +717,8 @@ static bool symmetry_boundary_closure_probe(
     const MultiresSculptLayer &selected,
     const Array<int> &corner_map,
     const std::map<int,int> &resolved,
-    const multires_layer_residual::SymmetrySupportPlan &support)
+    const multires_layer_residual::SymmetrySupportPlan &support,
+    const float3 &origin,const float3 &normal,float source_sign,bool respect_mask)
 {
   using namespace multires_canonical_seam;
   const int side=subdiv::grid_size_from_level(mmd.totlvl),area=side*side;
@@ -506,6 +849,11 @@ static bool symmetry_boundary_closure_probe(
         }
         return true;
       })) return false;
+  const char *numeric=std::getenv("BLENDER_MULTIRES_SYMMETRY_BOUNDARY_NUMERIC");
+  if (numeric && std::strcmp(numeric,"1")==0 &&
+      !symmetry_boundary_numeric_probe(mesh,mmd,selected,corner_map,origin,normal,
+                                       source_sign,respect_mask,*full,replay,slots,raw))
+    return false;
   full.reset();
   std::printf("[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=%llu "
               "closure=%llu raw=%llu visits=%llu rounds=%u master_stores=0 authority=0\n",
@@ -724,7 +1072,8 @@ static bool symmetry_correction_prepare(const Object &object,
         if (support.boundary_keys) {
           const char *boundary_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_BOUNDARY_CLOSURE");
           if (boundary_probe && std::strcmp(boundary_probe,"1")==0 &&
-              !symmetry_boundary_closure_probe(mesh,mmd,*selected,corner_map,resolved,support))
+              !symmetry_boundary_closure_probe(mesh,mmd,*selected,corner_map,resolved,support,
+                                               origin,normal,source_sign,respect_mask))
             return fail("Correction symmetry support: native boundary closure refused");
           return fail("Correction symmetry support: shared boundary solver required");
         }

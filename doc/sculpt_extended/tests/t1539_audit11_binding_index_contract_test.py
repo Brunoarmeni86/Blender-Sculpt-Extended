@@ -2005,6 +2005,24 @@ class Contract(unittest.TestCase):
         self.assertIn("!allow_implicit_interior || count!=1",evaluator)
         self.assertIn("x>=side-1 || y>=side-1",evaluator)
 
+    def test_sym01d7d2_boundary_coupled_low_trial_is_detached(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_boundary_numeric_probe(",1)[1].split(
+            "static bool symmetry_boundary_closure_probe(",1)[0]
+        self.assertIn("response::native_marginal",block)
+        self.assertIn("response::mirror_response_target",block)
+        self.assertIn("w->second.protect",block)
+        self.assertIn("for (int g : faces[face])",block)
+        self.assertIn("it==rows.end() || matrix.size()>=384",block)
+        self.assertIn("row.changed ? double(row.target[a])-baseline[a] : 0.0",block)
+        self.assertIn("solve::propose_coupled_low(matrix,rhs,delta)",block)
+        self.assertIn("covered_changed.size()!=changed",block)
+        self.assertIn("response::exact(actual.final,row.target)",block)
+        self.assertIn("for (Slot slot=0;slot<extent;++slot)",block)
+        self.assertIn("result=LOW_TRIAL_EXACT",block)
+        self.assertNotIn("exchange_unchecked",block)
+        self.assertNotIn("before_layer_payload_write",block)
+
     def test_sym01d7d_boundary_closure_uses_native_stages_and_refuses_stores(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_boundary_closure_probe(",1)[1].split(

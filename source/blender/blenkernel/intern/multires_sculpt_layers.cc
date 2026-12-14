@@ -21,6 +21,7 @@
 #include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_symmetry_correction_plan.hh"
 #include "BKE_multires_symmetry_response.hh"
+#include "BKE_multires_separate_low_response.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
 #include "BKE_multires_graph_output_probe.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
