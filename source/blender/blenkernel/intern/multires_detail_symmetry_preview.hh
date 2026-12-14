@@ -1977,6 +1977,59 @@ static bool symmetry_correction_prepare(const Object &object,
  * private descriptor directory. Only affected old pages and correction
  * arrays are duplicated. Original pages never enter an owning exchange.
  * The detached candidate is consumed; no original slot is written. */
+/* The candidate directory borrows untouched pages and hidden bits.
+ * Audit its exact ownership partition, not as a second independent master.
+ * Candidate allocations originate in the preparation owners; the census
+ * is admission evidence, not an allocator/deallocator or reader lease. */
+static bool symmetry_exchange_ownership_valid(const SymmetryPreparedCandidate &candidate,
+                                              const Mesh &mesh,
+                                              const MultiresModifierData &mmd)
+{
+  using multires_layer_residual::SeparateOwnedPages;
+  SeparateOwnedPages census;
+  if (!corrected_identity_storage_valid(mmd,mesh) ||
+      !separate_source_ownership_valid(mesh,mmd,&census) ||
+      candidate.grids<=0 || candidate.grids!=mesh.corners_num ||
+      candidate.level<1 || candidate.level>13 ||
+      !candidate.high.directory || !candidate.source_directory ||
+      !census.add(candidate.high.directory) ||
+      !census.add(candidate.high.axis) || !census.add(candidate.terms.data) ||
+      bool(candidate.high.axis)!=bool(candidate.high.axis_count) ||
+      bool(candidate.terms.data)!=bool(candidate.next_low_count) ||
+      candidate.high.axis_count<0 || candidate.next_low_count<0 ||
+      MEM_allocN_len(candidate.high.directory)<size_t(candidate.grids)*sizeof(MDisps))
+    return false;
+  const int side=subdiv::grid_size_from_level(candidate.level);
+  const size_t page_bytes=size_t(side)*side*sizeof(float[3]);
+  if ((candidate.high.axis &&
+       MEM_allocN_len(candidate.high.axis)<size_t(candidate.high.axis_count)*sizeof(MultiresLayerAxisStage)) ||
+      (candidate.terms.data &&
+       MEM_allocN_len(candidate.terms.data)<size_t(candidate.next_low_count)*sizeof(MultiresLayerResidualStage)))
+    return false;
+  std::map<int,const SymmetryPreparedCandidate::Page *> replacements;
+  for (const auto &page : candidate.high.pages) {
+    if (page.grid<0 || page.grid>=candidate.grids || !page.replacement ||
+        !replacements.emplace(page.grid,&page).second ||
+        !census.add(page.replacement) || MEM_allocN_len(page.replacement)<page_bytes)
+      return false;
+  }
+  for (int g=0;g<candidate.grids;++g) {
+    const auto &old=candidate.source_directory[g];
+    const auto &next=candidate.high.directory[g];
+    if (old.level!=next.level || old.totdisp!=next.totdisp || old.hidden!=next.hidden)
+      return false;
+    const auto it=replacements.find(g);
+    if (it==replacements.end()) {
+      if (next.disps!=old.disps) return false;
+    }
+    else if (old.disps!=it->second->original ||
+             next.disps!=it->second->replacement ||
+             candidate.source_corner_ids[g]!=it->second->corner_id)
+      return false;
+  }
+  return true;
+}
+
 static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candidate,
                                                 const Object &object,
                                                 const Mesh &mesh,
@@ -1984,7 +2037,8 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
                                                 MultiresSculptLayer *live=nullptr,
                                                 const SubdivCCG *live_ccg=nullptr)
 {
-  if (!candidate.binding_matches(object,mesh,mmd)) return false;
+  if (!candidate.binding_matches(object,mesh,mmd) ||
+      !symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return false;
   using Grid=float[3];
   struct PageRelease { void operator()(Grid *p) const noexcept { if (p) MEM_delete(p); } };
   struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { if (p) MEM_delete(p); } };
@@ -1994,9 +2048,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   using LowSwap=multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
   const MultiresSculptLayer original=*candidate.source_layer;
   if (bool(live)!=bool(live_ccg) ||
-      (live && (live!=candidate.source_layer || !live_ccg->subdiv ||
-                !corrected_identity_storage_valid(mmd,mesh) ||
-                !separate_source_ownership_valid(mesh,mmd,nullptr)))) return false;
+      (live && (live!=candidate.source_layer || !live_ccg->subdiv))) return false;
   /* This census is a diagnostic revocation witness, not a read lease. */
   subdiv::MultiresReaderObservation observed;
   const auto disjoint=[&]() {

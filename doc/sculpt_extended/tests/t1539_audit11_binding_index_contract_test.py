@@ -2064,12 +2064,19 @@ class Contract(unittest.TestCase):
             private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
             original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
             reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
-            self.assertEqual(validate("private",[SEED,private,reader])["pages"],2)
+            restored="[BSE_SYMMETRY_RESTORE_BYTES] result=EXACT bytes=640 pages=2 axis=1 low=1 original=0 authority=0"
+            self.assertEqual(validate("private",[SEED,private,reader,restored])["restore_bytes"],640)
+            for bad in ([SEED,private,reader], [SEED,private,reader,restored,restored],
+                        [SEED,private,reader,restored.replace("pages=2","pages=1")],
+                        [SEED,private,reader,restored.replace("bytes=640","bytes=0")],
+                        [SEED,private,reader,restored.replace("original=0","original=1")]):
+                with self.assertRaises(RuntimeError):
+                    validate("private",bad)
             sparse="[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=1 null_restored=1 master_stores=0 authority=0"
-            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse])["implicit_pages"],1)
+            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored])["implicit_pages"],1)
             with self.assertRaises(RuntimeError):
                 validate("sparse",[SPARSE_SEED,private,reader])
-            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1")])["master_stores"],1)
+            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1")])["master_stores"],1)
             for bad in ([SEED,private], [SEED,private,private,reader],
                         [SEED,private.replace("pages=2","pages=0"),reader],
                         [SEED,private,reader,original]):
@@ -2077,9 +2084,11 @@ class Contract(unittest.TestCase):
                     validate("private",bad)
             self.assertTrue(validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required"])["expected_refusal"])
             with self.assertRaises(RuntimeError):
+                validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",restored])
+            with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,private,reader])
             support="[BSE_SYMMETRY_SUPPORT] result=PLANNED materialized=40 nonzero_high=2 additional_high=1 keys=6 boundary=0 master_stores=0 authority=0"
-            self.assertEqual(validate("support",[SEED,support,private,reader])["keys"],6)
+            self.assertEqual(validate("support",[SEED,support,private,reader,restored])["keys"],6)
             boundary=support.replace("boundary=0","boundary=2")
             closure="[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=2 closure=16 raw=16 visits=32 rounds=2 master_stores=0 authority=0"
             refusal="Error: Correction symmetry support: shared boundary solver required"
@@ -2110,8 +2119,7 @@ class Contract(unittest.TestCase):
         self.assertIn("MultiresSculptLayer &target=live ? *live : slots.layer",block)
         self.assertIn("!now.matching.empty()",block)
         self.assertIn("now.bindings!=1",block)
-        self.assertIn("separate_source_ownership_valid(mesh,mmd,nullptr)",block)
-        self.assertIn("corrected_identity_storage_valid(mmd,mesh)",block)
+        self.assertIn("symmetry_exchange_ownership_valid(candidate,mesh,mmd)",block)
         self.assertIn("live_surface_unchanged()",block)
         self.assertIn("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL",block)
         self.assertIn("std::abort()",block)
@@ -2128,6 +2136,24 @@ class Contract(unittest.TestCase):
         self.assertIn("!before.matching.empty()",gate)
         self.assertIn("symmetry_correction_original_rehearsal(",gate)
         self.assertNotIn("DEG_id_tag_update(",gate)
+
+    def test_sym01_candidate_ownership_partition(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_exchange_ownership_valid(",1)[1].split(
+            "static bool symmetry_private_exchange_rehearsal(",1)[0]
+        for marker in ("corrected_identity_storage_valid(mmd,mesh)",
+                       "separate_source_ownership_valid(mesh,mmd,&census)",
+                       "census.add(candidate.high.directory)", "census.add(candidate.high.axis)",
+                       "census.add(candidate.terms.data)", "census.add(page.replacement)",
+                       "replacements.emplace(page.grid,&page).second",
+                       "old.hidden!=next.hidden", "next.disps!=old.disps",
+                       "next.disps!=it->second->replacement"):
+            self.assertIn(marker,block)
+        exchange=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertLess(exchange.index("symmetry_exchange_ownership_valid(candidate,mesh,mmd)"),
+                        exchange.index("capture(original,baseline)"))
+        self.assertNotIn("MEM_SAFE_DELETE",block)
 
     def test_sym01_original_restore_uses_independent_pre_store_bytes(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
