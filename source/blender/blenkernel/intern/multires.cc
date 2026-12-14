@@ -13124,6 +13124,47 @@ struct RC2OwnedCarryProposal {
   float strength = 0.0f;
   const MDisps *original_directory = nullptr;
   std::vector<Page> pages;
+  /* Sparse corner-to-page index. Built before master stores and kept
+   * across rebuild without holding any descriptor slot addresses. */
+  std::vector<std::pair<uint64_t, size_t>> pages_by_corner;
+
+  bool prepare_page_index()
+  {
+    pages_by_corner.clear();
+    pages_by_corner.reserve(pages.size());
+    for (size_t i = 0; i < pages.size(); ++i) {
+      if (pages[i].corner <= 0) return false;
+      pages_by_corner.emplace_back(uint64_t(pages[i].corner), i);
+    }
+    std::sort(pages_by_corner.begin(), pages_by_corner.end());
+    return std::adjacent_find(pages_by_corner.begin(), pages_by_corner.end(),
+                              [](const auto &a, const auto &b) { return a.first == b.first; }) ==
+           pages_by_corner.end();
+  }
+
+  const Page *page_for_corner(const uint64_t key) const
+  {
+    const auto it = std::lower_bound(pages_by_corner.begin(), pages_by_corner.end(), key,
+                                    [](const auto &entry, uint64_t key) {
+                                      return entry.first < key;
+                                    });
+    return it != pages_by_corner.end() && it->first == key ? &pages[it->second] : nullptr;
+  }
+
+  Grid **resolve_grid_slot(const uint64_t key,
+                           const MultiresModifierData &mmd,
+                           MultiresSculptLayer &layer) const
+  {
+    const Page *page = page_for_corner(key);
+    if (!page || page->grid < 0 || page->grid >= grids || !mmd.sculpt_corner_ids ||
+        !layer.disps || mmd.sculpt_corner_ids_num != grids || layer.grids_num != grids ||
+        mmd.sculpt_corner_ids[page->grid] != page->corner)
+    {
+      return nullptr;
+    }
+    return &layer.disps[page->grid].disps;
+  }
+
   MultiresSculptLayer *terms = nullptr;
   RC2OwnedCarryProposal() = default;
   RC2OwnedCarryProposal(const RC2OwnedCarryProposal &) = delete;
@@ -15324,17 +15365,13 @@ static bool multires_rc2_prepare_original_slots(
       proposal.terms->axis_stage_num<0 || proposal.terms->residual_stage_num<0 ||
       std::memcmp(&layer->strength,&proposal.strength,sizeof(float))!=0)
     return fail("proposal_identity");
+  if (!proposal.prepare_page_index()) return fail("proposal_corner_ids");
   const auto resolve_page=[&](uint64_t key) -> Grid ** {
     if (bke::multires_layers::active(mmd)!=layer ||
         layer->disps!=proposal.original_directory) return nullptr;
-    for (const auto &page:proposal.pages) {
-      if (uint64_t(page.corner)!=key) continue;
-      if (page.grid<0 || page.grid>=proposal.grids ||
-          mmd.sculpt_corner_ids[page.grid]!=page.corner ||
-          layer->disps[page.grid].disps!=page.original) return nullptr;
-      return &layer->disps[page.grid].disps;
-    }
-    return nullptr;
+    const auto *page = proposal.page_for_corner(key);
+    auto **slot = proposal.resolve_grid_slot(key, mmd, *layer);
+    return page && slot && *slot == page->original ? slot : nullptr;
   };
   const int next_axis_count=proposal.terms->axis_stage_num;
   const int next_low_count=proposal.terms->residual_stage_num;
@@ -16400,12 +16437,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           retained.axis.ready() || retained.low.ready())
         fatal("escrow_admission");
       const auto resolve_page=[&](uint64_t key) -> RC2OriginalExchange::Grid ** {
-        for (const auto &page:proposal->pages) {
-          if (uint64_t(page.corner)==key && page.grid>=0 && page.grid<proposal->grids &&
-              next_mmd->sculpt_corner_ids[page.grid]==page.corner)
-            return &next_layer->disps[page.grid].disps;
-        }
-        return nullptr;
+        return proposal->resolve_grid_slot(key, *next_mmd, *next_layer);
       };
       const auto resolve_axis=[&](uint64_t key) -> MultiresLayerAxisStage ** {
         return key==0 ? &next_layer->axis_stage : nullptr;
@@ -16494,11 +16526,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                 redo?bytes:forward_bytes,true))
           fatal("reverse_admission");
         const auto page_slot=[&](uint64_t key) -> RC2OriginalExchange::Grid ** {
-          for (const auto &page:proposal->pages)
-            if (uint64_t(page.corner)==key && page.grid>=0 && page.grid<proposal->grids &&
-                current_mmd->sculpt_corner_ids[page.grid]==page.corner)
-              return &current_layer->disps[page.grid].disps;
-          return nullptr;
+          return proposal->resolve_grid_slot(key, *current_mmd, *current_layer);
         };
         const auto axis_slot=[&](uint64_t key) -> MultiresLayerAxisStage ** {
           return key==0 ? &current_layer->axis_stage : nullptr;

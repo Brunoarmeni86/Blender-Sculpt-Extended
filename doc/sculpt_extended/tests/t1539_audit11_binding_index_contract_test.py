@@ -2328,6 +2328,20 @@ class Contract(unittest.TestCase):
         self.assertIn("BSE_SYMMETRY_PRIVATE_PLAN",private)
         self.assertIn("BSE_SYMMETRY_ORIGINAL_PLAN",private)
 
+    def test_stable01_rebuilt_exchange_resolves_sparse_corner_ids(self):
+        core = read("intern/multires.cc")
+        proposal = core.split("struct RC2OwnedCarryProposal {", 1)[1].split(
+            "static const char *multires_rc2_second_stroke_trial_impl(", 1)[0]
+        self.assertIn("std::adjacent_find(pages_by_corner", proposal)
+        self.assertIn("std::lower_bound(pages_by_corner", proposal)
+        self.assertIn("mmd.sculpt_corner_ids[page->grid] != page->corner", proposal)
+        self.assertNotIn("Grid **>", proposal.split("bool prepare_page_index()", 1)[0])
+        prepare = core.split("using PageSwap=RC2OriginalExchange::PageSwap;", 1)[1]
+        self.assertLess(prepare.index("proposal.prepare_page_index()"),
+                        prepare.index("pages.add("))
+        self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
+        self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
+
     def test_sym01_master_byte_oracle_independent_of_epoch(self):
         core=read("intern/multires.cc")
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
