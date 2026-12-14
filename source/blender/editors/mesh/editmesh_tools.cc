@@ -7272,12 +7272,13 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
 static const char *mesh_separate_prepare_selected_probe(
     Object &object, BMesh &live_bm, Main &main,
     std::unique_ptr<SeparatePreparedPair> *prepared = nullptr,
-    const bool connected_topology = false)
+    const bool connected_topology = false,
+    const bool connected_rebase = false)
 try
 {
   using namespace bke::multires_layers;
   const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
-  if (!connected_topology && (!flag || flag[0] != '1' || flag[1] != '\0')) {
+  if (!connected_topology && !connected_rebase && (!flag || flag[0] != '1' || flag[1] != '\0')) {
     return nullptr;
   }
   auto *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -7538,12 +7539,14 @@ try
    * above, including the live page census, before creating any candidate.
    * This explicit lane proves only face closure and cage correspondence,
    * not changed limit frames, corrected HR surfaces or publication. */
-  if (connected_topology) {
-    if (!G.background || prepared || mmd->totlvl > 7 ||
-        live_bm.totfacesel <= 0 || live_bm.totfacesel >= live_bm.totface)
+  if (connected_topology || connected_rebase) {
+    if (!G.background || prepared || (connected_topology && connected_rebase) ||
+        mmd->totlvl > 7 || live_bm.totfacesel <= 0 || live_bm.totfacesel >= live_bm.totface)
     {
-      return "SEP14 connected topology refused";
+      return "SEP14 connected diagnostic refused";
     }
+  }
+  if (connected_topology) {
     const size_t baseline = MEM_get_memory_in_use();
     MEM_reset_peak_memory();
     bool ok = false;
@@ -7583,13 +7586,15 @@ try
                      before, MEM_get_peak_memory(), MEM_get_memory_in_use());
       }
     }
-  } memory_receipt{memory_flag && memory_flag[0] == '1' && memory_flag[1] == '\0', 0};
+  } memory_receipt{connected_rebase ||
+                       (memory_flag && memory_flag[0] == '1' && memory_flag[1] == '\0'), 0};
   if (memory_receipt.enabled) {
     memory_receipt.before = MEM_get_memory_in_use();
     MEM_reset_peak_memory();
   }
   const char *direct_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01");
-  const bool direct_subset = direct_flag && direct_flag[0] == '1' && direct_flag[1] == '\0';
+  const bool direct_subset = connected_rebase ||
+                             (direct_flag && direct_flag[0] == '1' && direct_flag[1] == '\0');
   MeshOwner source_mesh(BKE_mesh_copy_for_eval(*mesh), free_mesh);
   BMeshCreateParams create_params{};
   create_params.use_toolflags = !direct_subset;
@@ -7632,8 +7637,9 @@ try
     return "Separate private preparation allocation failed";
   }
   if (direct_subset) {
-    if (!mesh_separate_copy_disconnected_probe(live_bm, *remaining, *separated)) {
-      return "Separate direct subset requires disconnected fully selected face components without loose geometry or custom normals";
+    if (!mesh_separate_copy_disconnected_probe(live_bm, *remaining, *separated, connected_rebase)) {
+      return connected_rebase ? "SEP14 connected private subset refused" :
+          "Separate direct subset requires disconnected fully selected face components without loose geometry or custom normals";
     }
     std::fprintf(stderr, "[BSE_SEPARATE] direct_subset=1 native_corner_copies=%d publish=0\n", live_bm.totloop);
   }
@@ -7687,6 +7693,9 @@ try
   const bool rehearse_main = main_probe_flag && main_probe_flag[0] == '1' && main_probe_flag[1] == '\0';
   if (prepared && (!transfer_native || rehearse_main))
     return "Separate prepared pair requires cumulative native transfer";
+  if (connected_rebase && (sync_remaining || verify_flush || transfer_native || rehearse_main)) {
+    return "SEP14 connected rebase excludes transfer and live publication";
+  }
   const char *material_probe_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MATERIAL_V01");
   const bool rehearse_material = material_probe_flag && material_probe_flag[0] == '1' &&
                                   material_probe_flag[1] == '\0';
@@ -7931,6 +7940,11 @@ try
     if (!child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids) ||
         !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
       return "Separate private HR channel ownership or payload mismatch";
+    }
+    if (connected_rebase) {
+      std::fprintf(stderr,
+                   "[BSE_SEP14_REBASE] child=%d layers=%d local_frames=1 channels_exact=1 publish=0\n",
+                   child_index, int(candidate.sculpt_layers.count()));
     }
   }
   if (!separate_modifier_pair_provenance_valid(first_candidate, second_candidate, candidate_ledger)) {
@@ -8578,16 +8592,21 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   ViewLayer *view_layer = CTX_data_view_layer(C);
   const int type = RNA_enum_get(op->ptr, "type");
   const char *sep14 = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CONNECTED_TOPOLOGY_V01");
-  if (sep14 && sep14[0] == '1' && sep14[1] == '\0') {
-    const char *receipt = "SEP14 connected topology refused";
-    if (G.background && ED_operator_editmesh(C) && type == MESH_SEPARATE_SELECTED) {
+  const bool topology_only = sep14 && sep14[0] == '1' && sep14[1] == '\0';
+  const char *sep14_rebase = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CONNECTED_REBASE_V01");
+  const bool rebase_only = sep14_rebase && sep14_rebase[0] == '1' && sep14_rebase[1] == '\0';
+  if (topology_only || rebase_only) {
+    const char *receipt = "SEP14 connected diagnostic refused";
+    if (topology_only != rebase_only && G.background && ED_operator_editmesh(C) &&
+        type == MESH_SEPARATE_SELECTED)
+    {
       const Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
           *bmain, scene, view_layer, CTX_wm_view3d(C));
       if (bases.size() == 1 && mesh_separate_checkpoint_idle(C, *bases[0]->object)) {
         BMEditMesh *em = BKE_editmesh_from_object(bases[0]->object);
         if (em && em->bm && em->bm->totfacesel > 0 && em->bm->totfacesel < em->bm->totface) {
           if (const char *detail = mesh_separate_prepare_selected_probe(
-                  *bases[0]->object, *em->bm, *bmain, nullptr, true))
+                  *bases[0]->object, *em->bm, *bmain, nullptr, topology_only, rebase_only))
           {
             receipt = detail;
           }
