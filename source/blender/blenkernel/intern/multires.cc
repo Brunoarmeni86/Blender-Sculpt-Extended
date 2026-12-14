@@ -12781,6 +12781,13 @@ bool multires_symmetry_legacy_ready(Object &object,
       multires_publication_recovery_required(object) ||
       bke::multires_layers::correction_stage_present(mmd))
     return fail("Multires symmetry: unsupported original owner");
+  const Mesh *mesh = BKE_mesh_from_object(&object);
+  if (!mesh || object.id.lib || object.id.override_library ||
+      mesh->id.lib || mesh->id.override_library || mesh->id.us > 1 || mesh->key ||
+      CustomData_external_test(&mesh->corner_data, CD_MDISPS))
+    return fail("Multires symmetry: requires local single-user mesh without shape keys or external displacement");
+  if (!multires_native_ccg_witness_valid(&object))
+    return fail("Multires symmetry: stale native view witness");
   const auto *ss=object.runtime->sculpt_session;
   if (!ss || ss->cache || ss->filter_cache || ss->expand_cache || ss->bm ||
       !ss->pbvh || ss->pbvh->type()!=bke::pbvh::Type::Grids ||
@@ -12788,6 +12795,8 @@ bool multires_symmetry_legacy_ready(Object &object,
       !ss->subdiv_ccg)
     return fail("Multires symmetry: clean idle grid session required");
   const auto &ccg=*ss->subdiv_ccg;
+  if (!ccg.subdiv || ccg.level != mmd.totlvl)
+    return fail("Multires symmetry: stale grid level");
   if (ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
       !multires_symmetry_empty_footprint(*ss,ccg))
     return fail("Record pending Multires Sculpt edits before symmetry; no changes applied");

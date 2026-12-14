@@ -2536,6 +2536,28 @@ class Contract(unittest.TestCase):
                         transfer.index("multires_retire_sculpt_view_after_flush("))
         self.assertNotIn("multires_flush_sculpt_updates",transfer)
 
+    def test_sym01_final_legacy_undo_owner_revalidation(self):
+        ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        legacy=ops.split("const Mesh *original_mesh = id_cast<const Mesh *>(ob->data);",1)[1].split(
+            "static bool sym01_dyntopo_snapshot_poll(",1)[0]
+        self.assertIn("needs_pair && !BKE_undosys_sculpt_step_pair_memfile(stack, C)",legacy)
+        pair=legacy.index("BKE_undosys_sculpt_step_pair_memfile(")
+        tag=legacy.index("ED_undosys_stack_memfile_id_changed_tag(")
+        for marker in ("live != ob", "live->id.session_uid != object_uid",
+                       "live->data != original_mesh", "session_uid != mesh_uid",
+                       "ED_undo_stack_get() != stack", "live_mmd != mmd",
+                       "persistent_uid != modifier_uid",
+                       "multires_symmetry_legacy_ready(*live, *live_mmd, error)"):
+            self.assertLess(pair,legacy.index(marker))
+            self.assertLess(legacy.index(marker),tag)
+        self.assertLess(tag,legacy.index("multires_symmetry_legacy_transfer("))
+        ready=read("intern/multires.cc").split("bool multires_symmetry_legacy_ready(",1)[1].split(
+            "bool multires_symmetry_private_exchange_probe(",1)[0]
+        for marker in ("mesh->id.us > 1", "mesh->key", "mesh->id.override_library",
+                       "CustomData_external_test", "multires_native_ccg_witness_valid(&object)",
+                       "ccg.level != mmd.totlvl"):
+            self.assertIn(marker,ready)
+
     def test_sym01_original_store_inherits_current_t1539_capability(self):
         gate = read("BKE_multires_mutation_batch.hh")
         self.assertIn("token.state_ != state_", gate.split("bool owns_unbound_exclusive(", 1)[1])

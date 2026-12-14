@@ -562,6 +562,8 @@ def runner(argv):
         temp = out / ("temp_"+label)
         temp.mkdir()
         stage = {"id": label, "result": "FAIL"}
+        input_hash = None
+        prepared = None
         try:
             cmd = [str(exe), "--background", "--factory-startup", "--disable-autoexec",
                    "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
@@ -573,8 +575,6 @@ def runner(argv):
                 case_env["BLENDER_SCULPT_SYMMETRY_REFERENCE_V01"] = "1"
             if kind.startswith("dyntopo_"):
                 case_env["BSE_SYM01_DYNTOPO_SNAPSHOT"] = "1"
-            input_hash = None
-            prepared = None
             if kind.startswith("detail_high_"):
                 # Separate clean preparation process, then a single explicit fixture load.
                 worker = Path(__file__).with_name("full_bse_sym01_corrected_native.py")

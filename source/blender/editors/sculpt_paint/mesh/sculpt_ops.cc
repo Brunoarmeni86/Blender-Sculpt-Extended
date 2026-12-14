@@ -3372,8 +3372,41 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     BKE_report(op->reports, RPT_ERROR, error.c_str());
     return OPERATOR_CANCELLED;
   }
+  /* Pairing can invoke the actual MemFile encoder. Do not retain a
+   * dereferenceable assumption about the old active owner across that call.
+   * If a native step requires a companion, a refused encode is not a
+   * valid baseline for this topology/payload-changing operation. */
+  const Mesh *original_mesh = id_cast<const Mesh *>(ob->data);
+  const auto object_uid = ob->id.session_uid;
+  const auto mesh_uid = original_mesh->id.session_uid;
+  const auto modifier_uid = mmd->modifier.persistent_uid;
   if (UndoStack *stack = ED_undo_stack_get()) {
-    BKE_undosys_sculpt_step_pair_memfile(stack, C);
+    const UndoStep *active = stack->step_active;
+    const bool needs_pair = active && active->type == BKE_UNDOSYS_TYPE_SCULPT &&
+                            !active->skip && !active->use_memfile_step;
+    if (needs_pair && !BKE_undosys_sculpt_step_pair_memfile(stack, C)) {
+      BKE_report(op->reports, RPT_ERROR, "Multires symmetry: native Undo baseline refused");
+      return OPERATOR_CANCELLED;
+    }
+    Object *live = CTX_data_active_object(C);
+    if (!live || live != ob || live->id.session_uid != object_uid ||
+        live->type != OB_MESH || live->data != original_mesh ||
+        id_cast<const Mesh *>(live->data)->id.session_uid != mesh_uid ||
+        ED_undo_stack_get() != stack)
+    {
+      BKE_report(op->reports, RPT_ERROR, "Multires symmetry: owner changed during Undo preparation");
+      return OPERATOR_CANCELLED;
+    }
+    const MultiresModifierData *live_mmd = sculpt_multires_layer_modifier(*live);
+    if (!live_mmd || live_mmd != mmd || live_mmd->modifier.persistent_uid != modifier_uid ||
+        !multires_symmetry_legacy_ready(*live, *live_mmd, error))
+    {
+      BKE_report(op->reports, RPT_ERROR,
+                 error.empty() ? "Multires symmetry: modifier changed during Undo preparation" : error.c_str());
+      return OPERATOR_CANCELLED;
+    }
+    ob = live;
+    mmd = live_mmd;
     ED_undosys_stack_memfile_id_changed_tag(stack, &ob->id);
     ED_undosys_stack_memfile_id_changed_tag(stack, ob->data);
   }

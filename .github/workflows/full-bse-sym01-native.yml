@@ -47,6 +47,8 @@ jobs:
           set -o pipefail
           make update 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/update.log"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet --ignore-submodules
+          git diff --cached --quiet --ignore-submodules
           if grep -RIl --fixed-strings "version https://git-lfs.github.com/spec/v1" release scripts; then
             echo "Unresolved runtime Git LFS assets"
             exit 1
