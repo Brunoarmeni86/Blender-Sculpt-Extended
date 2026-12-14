@@ -18,8 +18,8 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
-PLAN = "[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0"
-ORIGINAL_PLAN = "[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=1 live_commit=0 authority=0"
+PLAN = "[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=6 position_revisions=6 protected=5 stale_refused=1 verify_false=1 alloc_exception=1 master_stores=0 authority=0"
+ORIGINAL_PLAN = "[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=6 position_revisions=6 protected=5 stale_refused=1 verify_false=1 alloc_exception=1 master_stores=1 live_commit=0 authority=0"
 MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) original=([01]) authority=0")
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
 REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) positions=([0-9a-f]{16}) normals=([0-9a-f]{16}) original=([01]) authority=0")

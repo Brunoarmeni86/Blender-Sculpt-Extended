@@ -2456,7 +2456,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       std::fflush(stderr);
       std::abort();
     };
-    for (int pair=0;pair<2;++pair) {
+    for (int pair=0;pair<3;++pair) {
       /* Refresh admission while the original is intact. Do not query
        * the reader census or call a graph/cache consumer mid-exchange. */
       if (!restored() || !disjoint() || observe_channels()!=admitted_channels)
@@ -2472,7 +2472,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
           !reverse_plan.seal(local_epoch,forward_revision,restored()))
         return false;
       using multires_transaction::PairedExchangeResult;
-      bool injected = false;
+      bool fault_exercised = false;
       const auto result = multires_transaction::verify_and_restore(
           install,
           reverse_plan,
@@ -2483,12 +2483,13 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
             for (int j = 1; j <= 3; ++j) step(j);
           },
           [&]() {
-            if (pair == 0) return proposed_installed() && live_surface_unchanged();
-            /* Exercise exception recovery on the same owned slots and
-             * require the same independent restored-state witnesses. */
             if (!proposed_installed() || !live_surface_unchanged()) return false;
-            injected = true;
-            throw std::runtime_error("injected SYM01 installed-state failure");
+            if (pair == 0) return true;
+            /* Both injected failures start from independently checked
+             * installed slots. Keep this verifier free of allocations. */
+            fault_exercised = true;
+            if (pair == 1) return false;
+            throw std::bad_alloc();
           },
           [&]() noexcept {
             for (int j = 3; j >= 1; --j) step(j);
@@ -2499,22 +2500,25 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
                                                PairedExchangeResult::FailedAndRestored;
       if (!restore_verified()) return false;
       if (local_revisions.exhausted || local_revisions.channel!=restored_revision.channel ||
-          result != expected_result || injected != (pair == 1) || !disjoint() || observe_channels()!=admitted_channels)
+          result != expected_result || fault_exercised != (pair != 0) || !disjoint() ||
+          observe_channels()!=admitted_channels)
         return false;
     }
     for (size_t j=0;j<channel_count;++j)
-      if (local_revisions.channel[j]!=(j==size_t(Channel::Positions)?4u:0u)) return false;
+      if (local_revisions.channel[j]!=(j==size_t(Channel::Positions)?6u:0u)) return false;
     if (!restored() || (!live && !candidate.source_witness.matches(mesh)) ||
         observe_channels()!=admitted_channels) return false;
     if (live) {
       payload_index_invalidate(live);
       weight_hot_delta_cache_invalidate(live);
-      std::printf("[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=4 "
-                  "position_revisions=4 protected=5 stale_refused=1 master_stores=1 live_commit=0 authority=0\n");
+      std::printf("[BSE_SYMMETRY_ORIGINAL_PLAN] result=RESTORED exchanges=6 "
+                  "position_revisions=6 protected=5 stale_refused=1 verify_false=1 alloc_exception=1 "
+                  "master_stores=1 live_commit=0 authority=0\n");
     }
     else {
-      std::printf("[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 "
-                  "position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0\n");
+      std::printf("[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=6 "
+                  "position_revisions=6 protected=5 stale_refused=1 verify_false=1 alloc_exception=1 "
+                  "master_stores=0 authority=0\n");
     }
   }
   std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 "

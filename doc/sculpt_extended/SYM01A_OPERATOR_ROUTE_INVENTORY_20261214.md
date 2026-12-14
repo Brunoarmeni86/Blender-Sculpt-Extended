@@ -258,3 +258,9 @@ Standalone CI 49362905218 passed on the parent. On this increment, all 164 sourc
 Branch `fix/sym01-native-allocator-ownership`, parent `b176742c024bfc0f6c1eb45733950a218d689714`, checkout `/workspace/bse-head`. STABLE01 prebuilds a sparse sorted corner-ID index before adopting proposals or storing original payloads. Initial binding, post-rebuild rebind, reversal and reinstall share the lookup and repeat the corner identity check against the current directory. The index retains only keys and proposal offsets, and neither reorders proposal pages nor retains descriptor addresses.
 
 The 165 local source/runner contracts passed. Standalone CI 49363676679 passed for the parent. There is no native build, install or executable for this increment and no measured timing. The indexed lookup replaces repeated proposal scans during rebind. Other ownership checks are unchanged. SYM01 persistent publication, native reader exclusion and rebuilt-view rollback remain open.
+
+## SYMFINAL01 — distinct post-install failure evidence
+
+Branch `fix/sym01-native-allocator-ownership`, parent `28c493d7ff522b30e352fea075fb7c4aa9591958`, checkout `/workspace/bse-head`. The disposable paired exchange now separately exercises verified installation, verifier rejection, and injected `std::bad_alloc` after verification of the installed slots. Each attempt reverses and verifies original allocation identities, bytes and protected observations. The runner demands both fault receipts on the original and detached routes, including each side of the mode rebuild. A failure to reach the intended injection cannot certify the case.
+
+All 165 local contracts and the ownership test under ASan/UBSan passed. LeakSanitizer was disabled locally. The injected exception exercises unwinding and does not exhaust host memory. No Blender executable was built or exercised and no performance metrics were collected. Persistent publication, reader exclusion and rebuilt-view rollback remain open.

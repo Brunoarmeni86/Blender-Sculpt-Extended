@@ -2090,10 +2090,10 @@ class Contract(unittest.TestCase):
             self.assertEqual(validate("private",[SEED,private,reader,restored,lifetime,epochs,view,master,PLAN])["restore_bytes"],640)
             for bad in ([SEED,private,reader,restored,lifetime,epochs,view,master],
                         [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN,PLAN],
-                        [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN.replace("exchanges=4","exchanges=3")]):
+                        [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN.replace("exchanges=6","exchanges=5")]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
-            for unwanted in (PLAN,PLAN.replace("exchanges=4","exchanges=3")):
+            for unwanted in (PLAN,PLAN.replace("exchanges=6","exchanges=5")):
                 with self.assertRaises(RuntimeError):
                     validate("refused",[SEED,unwanted,"Error: Symmetry exchange: native diagnostic gate required"])
             for bad in ([SEED,private,reader,restored,PLAN], [SEED,private,reader,restored,lifetime,lifetime,epochs,view,master,PLAN],
@@ -2138,6 +2138,8 @@ class Contract(unittest.TestCase):
             self.assertEqual(validate("original",original_evidence+[ORIGINAL_PLAN])["master_stores"],1)
             for bad in (original_evidence,original_evidence+[PLAN],
                         original_evidence+[ORIGINAL_PLAN,ORIGINAL_PLAN],
+                        original_evidence+[ORIGINAL_PLAN.replace("verify_false=1","verify_false=0")],
+                        original_evidence+[ORIGINAL_PLAN.replace("alloc_exception=1","alloc_exception=0")],
                         original_evidence+[ORIGINAL_PLAN.replace("live_commit=0","live_commit=1")]):
                 with self.assertRaises(RuntimeError):
                     validate("original",bad)
@@ -2307,7 +2309,7 @@ class Contract(unittest.TestCase):
             'std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS]',1)[0]
         self.assertIn("if (live)",private)
         self.assertIn("stale.publish(local_epoch,wrong",private)
-        self.assertIn("pair<2",private)
+        self.assertIn("pair<3",private)
         paired_call = private.index("verify_and_restore(")
         self.assertLess(private.index("restored_revision.notify(writes)"), paired_call)
         self.assertLess(private.index("reverse_plan.seal("), paired_call)
@@ -2316,11 +2318,11 @@ class Contract(unittest.TestCase):
         final_condition=private[final_check:private.index("return false;",final_check)]
         self.assertIn("local_revisions.channel!=restored_revision.channel",final_condition)
         self.assertIn("result != expected_result",final_condition)
-        self.assertIn("injected != (pair == 1)",final_condition)
+        self.assertIn("fault_exercised != (pair != 0)",final_condition)
         self.assertIn("!disjoint()",final_condition)
         self.assertIn("observe_channels()!=admitted_channels",final_condition)
         self.assertIn("PairedExchangeResult::Unsafe) fatal_plan();",private)
-        self.assertIn("throw std::runtime_error",private)
+        self.assertIn("throw std::bad_alloc()",private)
         pair = read("BKE_multires_transaction.hh").split("PairedExchangeResult verify_and_restore(",1)[1]
         self.assertLess(pair.index("reverse.prepare_next("),pair.index("forward.publish("))
         self.assertLess(pair.index("catch (...)"),pair.index("reverse.publish("))

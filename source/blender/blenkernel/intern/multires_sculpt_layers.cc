@@ -29,6 +29,7 @@
 #include "BKE_sculpt_cold_start_profile.hh"
 #include <unordered_map>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include "polypaint_cpu_math.hh"
 #include "BLI_color.hh"
