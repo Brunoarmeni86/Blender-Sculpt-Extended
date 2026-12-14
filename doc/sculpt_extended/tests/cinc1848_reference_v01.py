@@ -247,6 +247,154 @@ class TraceTests(unittest.TestCase):
         row=parse_trace(["CINC_BVH id=1 device=0 plan operation=1 mode=update input=0 scratch=1024 update_scratch=65 selected_scratch=1024 scratch_allocation=1032 output=512"])[0]
         self.assertIn("workspace size mismatch",row["issues"])
 
+# V05: offline cache-policy comparison, never a live VRAM reservation.
+# Each resident count excludes the simulated scratch allocation and includes
+# any existing BVH output. New output is allocated only for a BUILD.
+@dataclass(frozen=True)
+class WorkspaceStep:
+    resident: int
+    scratch: int
+    new_output: int = 0
+    compacted: int = 0
+    update: bool = True
+
+def workspace_replay(steps, limit, reserve, cache_cap=0):
+    """Single device/context, sequential completed builds.
+    Exact-size reuse only. Release before compaction and on pressure/change.
+    Report both allocation count and modeled extra resident bytes.
+    A trace of free-memory snapshots is NOT sufficient to populate resident.
+    """
+    if any(type(x) is not int or x<0 for x in (limit,reserve,cache_cap)) or reserve>limit:
+        raise ValueError("invalid workspace budget")
+    usable=limit-reserve
+    held=0
+    allocations=reuses=evictions=peak=idle_peak=0
+    rows=[]
+    for step in steps:
+        if len(rows)>=100000:
+            raise ValueError("replay step budget")
+        if not isinstance(step,WorkspaceStep) or type(step.update) is not bool:
+            raise ValueError("invalid workspace step")
+        b,w,o,c=step.resident,step.scratch,step.new_output,step.compacted
+        if any(type(x) is not int or x<0 for x in (b,w,o,c)):
+            raise ValueError("invalid workspace bytes")
+        if (step.update and (o or c)) or c>o or (not step.update and not o):
+            raise ValueError("invalid operation lifetimes")
+        # External residency may change between calls. Count this exposure
+        # even if we can evict on entry; it is a risk of keeping memory live.
+        idle_peak=max(idle_peak,b+held)
+        reuse=bool(held and step.update and held==w and b+o+held<=usable)
+        if held and not reuse:
+            evictions+=1
+            held=0
+        if b+o+w>usable:
+            rows.append({"fits":False,"reuse":False,"retained":0})
+            held=0
+            continue
+        if reuse:
+            reuses+=1
+        elif w:
+            allocations+=1
+        peak=max(peak,b+o+w)
+        # Existing scratch must be released before allocating compacted BVH.
+        compact=bool(c and c<o and b+o+c<=usable)
+        if compact:
+            peak=max(peak,b+o+c)
+        held=w if step.update and w<=cache_cap else 0
+        rows.append({"fits":True,"reuse":reuse,"compact":compact,"retained":held})
+    return {"allocations":allocations,"reuses":reuses,"evictions":evictions,
+            "modeled_active_peak":peak,"modeled_entry_peak":idle_peak,
+            "max_retained":max((r["retained"] for r in rows),default=0),
+            "rows":rows}
+
+# V05: exact rectangular-footprint average for separable analytic sinusoids.
+# Frequencies are radians per rest-chart unit, footprint is half width.
+# The resulting height/gradient bounds apply only to this filtered field.
+@dataclass(frozen=True)
+class Band:
+    amplitude: float
+    fx: float
+    fy: float
+
+def filtered_bands(bands, footprint, omit_budget=0.0):
+    if (not isinstance(bands,(tuple,list)) or not 1<=len(bands)<=16 or
+        len(footprint)!=2 or not all(math.isfinite(x) and x>=0 for x in (*footprint,omit_budget))):
+        raise ValueError("invalid detail profile")
+    def sinc(x):
+        return 1.0 if x==0 else math.sin(x)/x
+    retained=[]
+    omitted=0.0
+    for b in bands:
+        if not isinstance(b,Band) or not all(math.isfinite(v) for v in (b.amplitude,b.fx,b.fy)):
+            raise ValueError("invalid band")
+        tx,ty=b.fx*footprint[0],b.fy*footprint[1]
+        if not math.isfinite(tx) or not math.isfinite(ty):
+            raise ValueError("footprint overflow")
+        amp=b.amplitude*sinc(tx)*sinc(ty)
+        if omitted+abs(amp)<=omit_budget:
+            omitted+=abs(amp)
+        else:
+            retained.append(Band(amp,b.fx,b.fy))
+    height_bound=math.fsum(abs(b.amplitude) for b in retained)
+    gradient_bound=math.fsum(abs(b.amplitude)*(abs(b.fx)+abs(b.fy)) for b in retained)
+    if not all(math.isfinite(x) for x in (height_bound,gradient_bound,omitted)):
+        raise ValueError("detail bound overflow")
+    return tuple(retained),height_bound,gradient_bound,omitted
+
+def evaluate_bands(bands,x,y):
+    return math.fsum(b.amplitude*math.sin(b.fx*x)*math.sin(b.fy*y) for b in bands)
+
+class V05Tests(unittest.TestCase):
+    def test_workspace_reuse_and_release(self):
+        steps=[WorkspaceStep(100,80)]*5+[WorkspaceStep(100,40,120,60,False),
+                                        WorkspaceStep(100,80)]
+        baseline=workspace_replay(steps,400,20)
+        candidate=workspace_replay(steps,400,20,80)
+        self.assertEqual((baseline["allocations"],candidate["allocations"]), (7,3))
+        self.assertEqual(candidate["reuses"],4)
+        self.assertEqual(candidate["max_retained"],80)
+        self.assertTrue(candidate["rows"][5]["compact"])
+        self.assertEqual(candidate["modeled_active_peak"],baseline["modeled_active_peak"])
+    def test_pressure_exposure_not_hidden(self):
+        steps=[WorkspaceStep(100,80),WorkspaceStep(350,20)]
+        a=workspace_replay(steps,400,20,80)
+        self.assertEqual(a["modeled_entry_peak"],430)
+        self.assertEqual(a["evictions"],1)
+        self.assertTrue(a["rows"][1]["fits"])
+        self.assertFalse(a["rows"][1]["reuse"])
+    def test_no_reuse_across_compaction(self):
+        a=workspace_replay([WorkspaceStep(100,80),
+            WorkspaceStep(100,80,120,60,False),WorkspaceStep(100,80)],400,0,80)
+        self.assertEqual(a["reuses"],0)
+        self.assertEqual(a["rows"][1]["retained"],0)
+    def test_footprint_average(self):
+        b=Band(.1,2.,3.)
+        p=(.2,.3)
+        f,h,g,e=filtered_bands([b],p)
+        n=200
+        numeric=math.fsum(evaluate_bands([b],.4+(i+.5-n/2)*2*p[0]/n,
+            .7+(j+.5-n/2)*2*p[1]/n) for i in range(n) for j in range(n))/(n*n)
+        self.assertAlmostEqual(evaluate_bands(f,.4,.7),numeric,places=6)
+        self.assertLess(h,.1)
+        self.assertGreater(g,0.)
+        self.assertEqual(e,0.)
+    def test_omission_bound(self):
+        b=[Band(.04,1.,2.),Band(.0001,300.,200.)]
+        full,_,_,_=filtered_bands(b,(.01,.01))
+        short,h,g,e=filtered_bands(b,(.01,.01),.0001)
+        self.assertEqual(len(short),1)
+        for k in range(100):
+            x=k*.013
+            self.assertLessEqual(abs(evaluate_bands(full,x,x)-evaluate_bands(short,x,x)),e+1e-15)
+        self.assertLessEqual(abs(evaluate_bands(short,.3,.2)),h)
+        self.assertGreater(g,0.)
+    def test_filtered_field_root(self):
+        f,h,g,e=filtered_bands([Band(.01,2.,3.),Band(.0003,20.,10.)],(.03,.02))
+        height=lambda x,y:evaluate_bands(f,.4+x,.7+y)
+        status,z=relief_chart(height,h+1e-12,g,(1.,.5),.03)
+        self.assertEqual(status,"resolved")
+        self.assertLess(abs(z-height(z,.5*z)),2e-8)
+
 if __name__ == "__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--trace":
         with open(sys.argv[2],encoding="utf-8",errors="replace") as stream:
