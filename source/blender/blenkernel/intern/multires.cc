@@ -16535,15 +16535,14 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
           return key==0 ? &current_layer->residual_stage : nullptr;
         };
         if (!bke::multires_transaction::rebind_owned_exchange_groups(
-                retained.pages, retained.axis, retained.low, page_slot, axis_slot, low_slot))
+                retained.pages, retained.axis, retained.low, page_slot, axis_slot, low_slot) ||
+            !retained.ready_for(*current_layer, expected_axis, expected_low))
           fatal("reverse_bind");
         const auto prior_writes=mesh->runtime->multires_master_writes.correction_observations();
         mesh->runtime->multires_master_writes.before_layer_payload_write();
-        retained.pages.exchange_unchecked();
-        if (retained.axis.size()) retained.axis.exchange_unchecked();
-        if (retained.low.size()) retained.low.exchange_unchecked();
-        std::swap(current_layer->axis_stage_num,alternate_axis);
-        std::swap(current_layer->residual_stage_num,alternate_low);
+        const int installed_axis = alternate_axis;
+        const int installed_low = alternate_low;
+        retained.exchange_unchecked(*current_layer, alternate_axis, alternate_low);
         bke::multires_layers::payload_index_invalidate(current_layer);
         bke::multires_layers::weight_hot_delta_cache_invalidate(current_layer);
         const auto after_writes=mesh->runtime->multires_master_writes.correction_observations();
@@ -16551,9 +16550,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
                             after_writes[2].usable_private();
         for (size_t j=0;j<prior_writes.size();++j)
           if (j!=2) observed_write &= after_writes[j]==prior_writes[j];
-        if (!observed_write || !retained.pages.ready() ||
-            (retained.axis.size() && !retained.axis.ready()) ||
-            (retained.low.size() && !retained.low.ready()) ||
+        if (!observed_write || !retained.ready_for(*current_layer, installed_axis, installed_low) ||
             !bke::multires_layers::axis_stage_valid(*current_layer) ||
             !bke::multires_layers::residual_stage_valid(*current_layer))
           fatal("reverse_store");

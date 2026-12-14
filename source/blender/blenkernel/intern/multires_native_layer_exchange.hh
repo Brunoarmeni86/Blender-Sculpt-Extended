@@ -44,6 +44,30 @@ struct NativeLayerExchange {
     return pages.reserve(page_count) && axis.reserve(has_axis ? 1 : 0) &&
            low.reserve(has_low ? 1 : 0);
   }
+
+  bool ready_for(const MultiresSculptLayer &layer,
+                 const int installed_axis,
+                 const int installed_low) const noexcept
+  {
+    return (!pages.size() || pages.ready()) && (!axis.size() || axis.ready()) &&
+           (!low.size() || low.ready()) && layer.axis_stage_num == installed_axis &&
+           layer.residual_stage_num == installed_low &&
+           bool(layer.axis_stage) == bool(installed_axis) &&
+           bool(layer.residual_stage) == bool(installed_low);
+  }
+
+  /* The caller holds exclusion and has just checked the bound slots and
+   * counts. The same operation restores the previous owned payload. */
+  void exchange_unchecked(MultiresSculptLayer &layer,
+                          int &alternate_axis,
+                          int &alternate_low) noexcept
+  {
+    if (pages.size()) pages.exchange_unchecked();
+    if (axis.size()) axis.exchange_unchecked();
+    if (low.size()) low.exchange_unchecked();
+    std::swap(layer.axis_stage_num, alternate_axis);
+    std::swap(layer.residual_stage_num, alternate_low);
+  }
 };
 
 }  // namespace blender::bke::multires_transaction

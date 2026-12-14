@@ -2303,8 +2303,12 @@ class Contract(unittest.TestCase):
         src=read("intern/multires_detail_symmetry_preview.hh")
         block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
             "bool symmetry_correction_preflight(",1)[0]
-        self.assertIn("target.axis_stage_num==expected_axis_count",block)
-        self.assertIn("target.residual_stage_num==expected_low_count",block)
+        self.assertIn("exchange.ready_for(target, expected_axis_count, expected_low_count)",block)
+        native = read("intern/multires_native_layer_exchange.hh")
+        self.assertIn("layer.axis_stage_num == installed_axis",native)
+        self.assertIn("layer.residual_stage_num == installed_low",native)
+        self.assertIn("bool(layer.axis_stage) == bool(installed_axis)",native)
+        self.assertIn("bool(layer.residual_stage) == bool(installed_low)",native)
         private=block.split("/* D7E preparation:",1)[1].split(
             'std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS]',1)[0]
         self.assertIn("if (live)",private)

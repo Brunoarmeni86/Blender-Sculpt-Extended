@@ -264,3 +264,9 @@ The 165 local source/runner contracts passed. Standalone CI 49363676679 passed f
 Branch `fix/sym01-native-allocator-ownership`, parent `28c493d7ff522b30e352fea075fb7c4aa9591958`, checkout `/workspace/bse-head`. The disposable paired exchange now separately exercises verified installation, verifier rejection, and injected `std::bad_alloc` after verification of the installed slots. Each attempt reverses and verifies original allocation identities, bytes and protected observations. The runner demands both fault receipts on the original and detached routes, including each side of the mode rebuild. A failure to reach the intended injection cannot certify the case.
 
 All 165 local contracts and the ownership test under ASan/UBSan passed. LeakSanitizer was disabled locally. The injected exception exercises unwinding and does not exhaust host memory. No Blender executable was built or exercised and no performance metrics were collected. Persistent publication, reader exclusion and rebuilt-view rollback remain open.
+
+## SYMFINAL01 — shared native slot and descriptor checks
+
+Branch `fix/sym01-native-allocator-ownership`, parent `df2cb1948a192c2281bf735cfbe20397e633998e`, checkout `/workspace/bse-head`. The native exchange checks proven slot bindings and exact Axis/Low descriptor counts together. SYM01 uses that check at each staged exchange. D4D8 uses it before and after the shared no-allocation reversal/reinstall, exchanging the descriptor counts with their payload allocations under the caller's existing boundary.
+
+The 165 local contracts and isolated GCC C++20 syntax check with the real DNA types passed. Standalone CI 49364585707 passed for the parent. There is no native build, install or executable for this increment and no timing measurement. The SYM01 diagnostic remains reversible. The persistent SYM01 operator route, effective reader exclusion and rebuilt-view rollback remain open.

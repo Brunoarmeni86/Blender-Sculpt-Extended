@@ -2289,14 +2289,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   const auto ready=[&]() noexcept {
     const int expected_axis_count=axis_forward?proposed.axis_stage_num:original.axis_stage_num;
     const int expected_low_count=low_forward?proposed.residual_stage_num:original.residual_stage_num;
-    return (!pages.size() || pages.ready()) && (!use_axis || axis.ready()) &&
-           (!use_low || low.ready()) &&
-           target.axis_stage_num==expected_axis_count &&
-           target.residual_stage_num==expected_low_count &&
+    return exchange.ready_for(target, expected_axis_count, expected_low_count) &&
            axis_count==(axis_forward?original.axis_stage_num:proposed.axis_stage_num) &&
-           low_count==(low_forward?original.residual_stage_num:proposed.residual_stage_num) &&
-           bool(target.axis_stage)==bool(expected_axis_count) &&
-           bool(target.residual_stage)==bool(expected_low_count);
+           low_count==(low_forward?original.residual_stage_num:proposed.residual_stage_num);
   };
   const auto step=[&](int stage) noexcept {
     if (stage==1 && pages.size()) pages.exchange_unchecked();
